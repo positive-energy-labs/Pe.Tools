@@ -29,10 +29,10 @@ const bridge = {
       target: { session: "S", document: null },
     }),
 };
-const registryCancel = () =>
-  commandRegistry(bridge as never, testOffer(), {} as never, () => Effect.fail(Error("unused")))(
-    "work.start",
-  ).cancel!;
+const registryCancel = (nativeBridge = bridge) =>
+  commandRegistry(nativeBridge as never, testOffer(), {} as never, () =>
+    Effect.fail(Error("unused")),
+  )("work.start").cancel!;
 
 // sdk: an SDK-lane step, which carries neither `dispatchedAt` nor `touched` (sdk-dispatch.ts).
 type Shape = {
@@ -40,6 +40,8 @@ type Shape = {
   native?: "ok" | "cancelled";
   holdFirst?: boolean;
   sdk?: boolean;
+  requestStop?: () => Promise<void>;
+  nativeBridge?: typeof bridge;
 };
 async function fixture(shape: Shape) {
   const dir = await mkdtemp(join(tmpdir(), "pe-stop-after-write-"));
@@ -56,6 +58,25 @@ async function fixture(shape: Shape) {
   const ran: string[] = [];
   journal.bindCommands({
     probe: async () => null,
+    readOwnership: shape.requestStop
+      ? {
+          open: ({ ownership }) => {
+            const terminal = { kind: "settled", requiredDescendants: [], evidence: [] } as const;
+            return {
+              ownership,
+              native: async () => {
+                throw Error("unused");
+              },
+              requestStop: shape.requestStop!,
+              state: () => terminal,
+              settle: async () => terminal,
+            };
+          },
+          flight: () => {
+            throw Error("unused");
+          },
+        }
+      : undefined,
     resolve: () =>
       command(
         {
@@ -105,7 +126,7 @@ async function fixture(shape: Shape) {
                 );
               return null;
             }),
-          cancel: registryCancel(),
+          cancel: registryCancel(shape.nativeBridge),
         },
       ),
   });
@@ -124,6 +145,43 @@ async function fixture(shape: Shape) {
     },
   };
 }
+
+test("D1: settlement during owned-read Stop leaves the terminal revision unchanged", async () => {
+  const stopping = Promise.withResolvers<void>();
+  const releaseStop = Promise.withResolvers<void>();
+  const invoke = vi.fn(bridge.invoke);
+  const f = await fixture({
+    requestStop: () => {
+      stopping.resolve();
+      return releaseStop.promise;
+    },
+    nativeBridge: { invoke },
+  });
+  try {
+    const id = "stop-during-settle";
+    await f.journal.invoke(
+      { id, key: "w", target: { kind: "host" }, input: {} },
+      { caller: human, basis: null },
+    );
+    await vi.waitFor(async () => {
+      const [row] = await f.journal.list(undefined, id);
+      expect(f.replied, JSON.stringify(row)).toHaveLength(1);
+    });
+    const stoppingAction = f.journal.cancel(id).catch((error: unknown) => String(error));
+    await stopping.promise;
+    f.release();
+    const terminal = await f.journal.wait(id);
+    expect(terminal.state).toBe("succeeded");
+    releaseStop.resolve();
+    const response = await stoppingAction;
+    expect((await f.journal.list(undefined, id))[0]).toEqual(terminal);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(response).toContain("only an active action can be cancelled");
+  } finally {
+    releaseStop.resolve();
+    await f.dispose();
+  }
+});
 
 test("a Stop saved after Revit replied answers with the row, not 'nothing to cancel'", async () => {
   const f = await fixture({});

@@ -14,7 +14,25 @@ import { settle } from "./effect-test.ts";
 import { executableActionReceiptSchema } from "@pe/agent-contracts";
 
 // A compaction that dies before its rename: the journal's own write throws, as a crash would.
-const crash = vi.hoisted(() => ({ compaction: false, hit: 0 }));
+const crash = vi.hoisted(() => ({
+  compaction: false,
+  hit: 0,
+  append: undefined as { path: string; kind: "torn" | "complete" } | undefined,
+}));
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return {
+    ...fs,
+    appendFile: async (path: string, text: string, encoding: BufferEncoding) => {
+      if (crash.append?.path !== path) return fs.appendFile(path, text, encoding);
+      const { kind } = crash.append;
+      crash.append = undefined;
+      const bytes = Buffer.from(text, encoding);
+      await fs.appendFile(path, kind === "complete" ? bytes : bytes.subarray(0, 5));
+      throw Error("append acknowledgement lost");
+    },
+  };
+});
 vi.mock("@pe/host-contracts/kinds", async (original) => {
   const kinds = await original<typeof import("@pe/host-contracts/kinds")>();
   return {
@@ -120,6 +138,43 @@ const run = async (
   );
   return journal.wait(id);
 };
+
+test.each(["torn", "complete"] as const)(
+  "D3: a %s append that throws cannot change the prefix replayed after another commit",
+  async (kind) => {
+    const dir = await mkdtemp(join(tmpdir(), "pe-append-repair-"));
+    const path = join(dir, "partition-operations.json");
+    const { journal, close } = await open(dir);
+    try {
+      const input = { scriptContent: "// é\nreturn 1;" };
+      const first = await run(journal, "committed", input);
+      expect(first, JSON.stringify(first)).toMatchObject({ state: "succeeded" });
+      const prefix = await readFile(path);
+      crash.append = { path, kind };
+      await expect(run(journal, "unacknowledged", input)).rejects.toThrow(
+        "append acknowledgement lost",
+      );
+      expect((await readFile(path)).length).toBeGreaterThan(prefix.length);
+      expect(await journal.list(undefined, "unacknowledged")).toEqual([]);
+      expect(await run(journal, "next", input)).toMatchObject({ state: "succeeded" });
+      await close();
+      const reopened = await open(dir);
+      try {
+        expect((await reopened.journal.list()).map(({ id, state }) => [id, state]).sort()).toEqual([
+          ["committed", "succeeded"],
+          ["next", "succeeded"],
+        ]);
+        expect((await readFile(path)).subarray(0, prefix.length)).toEqual(prefix);
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      crash.append = undefined;
+      await close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 async function measure(kind: "plain" | "pod" | "pod-real", runs: number) {
   const dir = await mkdtemp(join(tmpdir(), "pe-k2-bytes-"));
