@@ -451,12 +451,12 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         kind: "turn-element-names",
         thread: CONVERSATION_THREADS.office,
         turnId: NAMES_TURN,
-        ids: [1001, 1002],
+        ids: [11001, 11002],
       });
-      await p.waitText("Review 1001 and 1002.");
-      expect(await p.count("[data-chat-transcript] [data-revit-ids]")).toBe(0);
+      await p.waitText("Review 11001 and 11002.");
+      expect(await p.count("[data-chat-transcript] [data-subject-doc]")).toBe(0);
       receipt.coverage.turnNames = {
-        ids: [1001, 1002],
+        ids: [11001, 11002],
         requests: requests.length,
         status: 200,
         unresolvedStayPlain: true,
