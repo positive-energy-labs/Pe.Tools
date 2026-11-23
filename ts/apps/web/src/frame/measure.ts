@@ -1,4 +1,17 @@
-import { createContext, useEffect, useLayoutEffect, useState, type RefObject } from "react";
+import {
+  createContext,
+  createElement,
+  useCallback,
+  useContext,
+  useEffect,
+  useInsertionEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import type { Extent, FrameSolution, Measured, Rect } from "./solve";
 
 /** The frame's one geometry adapter: the Window Controls Overlay, ResizeObserver rects and the
@@ -47,13 +60,26 @@ export function useTitlebarArea(): Rect | null {
 /** The solved `compact`, for the bar: its band moves to the drawer below `COMPACT_WIDTH`. */
 export const FrameCompact = createContext(false);
 
+/** Content's hard floor, reported to the frame leaf it renders in. The frame folds that leaf
+ * rather than draw it narrower. A nested frame reports its own `hardFloor` the same way. */
+const FloorReport = createContext<((id: symbol, width: number) => void) | null>(null);
+
+export function useReportFloor(width: number) {
+  const report = useContext(FloorReport);
+  const [id] = useState(() => Symbol());
+  useLayoutEffect(() => report?.(id, Math.ceil(width)), [report, id, width]);
+  // A folded leaf hides its body in an Activity, which disconnects layout effects. Releasing then
+  // would reopen the leaf and fold it again forever, so the floor holds until real removal.
+  useInsertionEffect(() => () => queueMicrotask(() => report?.(id, 0)), [report, id]);
+}
+
 /** jsdom and a first render have no layout: the solve reads the declared teaching extent. */
 const UNLAID: Extent = { width: 1440, height: 800 };
 const px = (style: CSSStyleDeclaration, name: string, fallback: number) =>
   parseFloat(style.getPropertyValue(name)) || fallback;
 
 /** The host's extent and the seam and rail tokens, as the solve's `Measured` less the caption. */
-export function useMeasured(host: RefObject<HTMLElement | null>): Omit<Measured, "caption"> {
+export function useMeasured(host: RefObject<HTMLElement | null>) {
   const [measured, setMeasured] = useState<Omit<Measured, "caption">>({
     viewport: UNLAID,
     minimums: {},
@@ -68,19 +94,15 @@ export function useMeasured(host: RefObject<HTMLElement | null>): Omit<Measured,
       if (rect.width <= 0 || rect.height <= 0) return;
       const style = getComputedStyle(node);
       const gutter = px(style, "--gutter", 8);
-      const next = {
-        viewport: { width: Math.round(rect.width), height: Math.round(rect.height) },
-        minimums: {},
-        rail: gutter + px(style, "--control-h", 24),
-        gutter,
-      };
+      const viewport = { width: Math.round(rect.width), height: Math.round(rect.height) };
+      const rail = gutter + px(style, "--control-h", 24);
       setMeasured((prior) =>
-        prior.viewport.width === next.viewport.width &&
-        prior.viewport.height === next.viewport.height &&
-        prior.rail === next.rail &&
-        prior.gutter === next.gutter
+        prior.viewport.width === viewport.width &&
+        prior.viewport.height === viewport.height &&
+        prior.rail === rail &&
+        prior.gutter === gutter
           ? prior
-          : next,
+          : { ...prior, viewport, rail, gutter },
       );
     };
     read(node.getBoundingClientRect());
@@ -89,7 +111,29 @@ export function useMeasured(host: RefObject<HTMLElement | null>): Omit<Measured,
     observer.observe(node);
     return () => observer.disconnect();
   }, [host]);
-  return measured;
+  // Floors reported per leaf, by reporter; a leaf's floor is its widest report.
+  const reports = useRef(new Map<string, Map<symbol, number>>());
+  const reporters = useRef(new Map<string, (id: symbol, width: number) => void>());
+  const leaf = useCallback((id: string, node: ReactNode) => {
+    let report = reporters.current.get(id);
+    if (!report) {
+      report = (reporter, width) => {
+        const own = reports.current.get(id) ?? new Map<symbol, number>();
+        if (width > 0) own.set(reporter, width);
+        else own.delete(reporter);
+        reports.current.set(id, own);
+        const floor = Math.max(0, ...own.values());
+        setMeasured((prior) =>
+          (prior.minimums[id]?.width ?? 0) === floor
+            ? prior
+            : { ...prior, minimums: { ...prior.minimums, [id]: { width: floor } } },
+        );
+      };
+      reporters.current.set(id, report);
+    }
+    return createElement(FloorReport, { value: report }, node);
+  }, []);
+  return useMemo(() => ({ measured, leaf }), [measured, leaf]);
 }
 
 /** The band's caption clearance, as solved, for `frame.css`. Removed in a plain tab. */

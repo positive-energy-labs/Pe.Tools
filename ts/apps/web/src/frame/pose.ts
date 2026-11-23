@@ -2,8 +2,8 @@ import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { z } from "zod";
 import type { LayoutNode } from "@pe/agent-contracts";
 import type { GraphFrameAct } from "@pe/kit";
-import { useMeasured } from "./measure";
-import { solveFrame, type Interaction, type Pose, type Rect } from "./solve";
+import { useMeasured, useReportFloor } from "./measure";
+import { hardFloor, solveFrame, type Interaction, type Pose, type Rect } from "./solve";
 
 /** Device pose by admitted Place id (or the dock's fixed key): sizes and folds the person chose.
  * One writer, last write wins. Widths and folds saved before the frame are not read: they reset
@@ -114,11 +114,14 @@ function usePose(key: string) {
 /** One solved layout host: measure the host, read the pose at `key`, solve the reduced tree. */
 export function useFrameSolve(tree: LayoutNode | null, key: string, caption: Rect | null = null) {
   const host = useRef<HTMLDivElement>(null);
-  const measured = useMeasured(host);
+  const { measured, leaf } = useMeasured(host);
   const { pose, history, dispatch } = usePose(key);
-  const solution = useMemo(
-    () => solveFrame({ tree, measured: { ...measured, caption }, pose, history }),
+  const input = useMemo(
+    () => ({ tree, measured: { ...measured, caption }, pose, history }),
     [tree, measured, caption, pose, history],
   );
-  return { host, solution, dispatch, viewport: measured.viewport };
+  const solution = useMemo(() => solveFrame(input), [input]);
+  // A frame nested in another frame's leaf holds that leaf open only at its own hard floor.
+  useReportFloor(useMemo(() => hardFloor(input), [input]));
+  return { host, solution, dispatch, leaf, viewport: measured.viewport };
 }

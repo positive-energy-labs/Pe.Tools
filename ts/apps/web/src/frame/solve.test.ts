@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { pane, split, type LayoutNode } from "@pe/agent-contracts";
-import { COMPACT_WIDTH, minimumExtent, solveFrame, type FrameInput } from "./solve";
+import { COMPACT_WIDTH, hardFloor, minimumExtent, solveFrame, type FrameInput } from "./solve";
 
 // ponytail: a seeded loop over a small generator, not fast-check (not installed, and not added).
 function random(seed: number) {
@@ -271,4 +271,43 @@ test("a chosen fold beats the last focus when a split of rails picks its survivo
     history: { focused: "end", expanded: null },
   });
   expect(solved.folded).toEqual(["end"]);
+});
+
+// DRIVER-J4-CONTENT-FLOOR: at 620px Pea drew at 192px and crushed the composer it measured at 356.
+test("a measured content floor folds its leaf instead of crushing it", () => {
+  const at = (width: number) =>
+    solveFrame({
+      tree: dock,
+      measured: {
+        viewport: { width, height: 800 },
+        caption: null,
+        minimums: { start: { width: 356 } },
+        rail: 32,
+        gutter: 8,
+      },
+      pose: { sizes: {}, folded: [] },
+      history: { focused: null, expanded: null },
+    });
+  expect(at(620).folded).toEqual(["start"]);
+  expect(at(800).folded).toEqual([]);
+  expect(at(800).splits.dock!.sizes[0]).toBeGreaterThanOrEqual(356);
+});
+
+test("a frame's hard floor holds measured floors and rails, not declared fold preferences", () => {
+  const chat = split(
+    "chat-threads",
+    { axis: "h", sized: "start", size: 300, minSize: 240, minOtherSize: 643 },
+    pane("threads"),
+    pane("chat"),
+  );
+  const measured = { viewport: { width: 1, height: 1 }, caption: null, rail: 32, gutter: 8 };
+  const floor = (minimums: FrameInput["measured"]["minimums"]) =>
+    hardFloor({
+      tree: chat,
+      measured: { ...measured, minimums },
+      pose: { sizes: {}, folded: [] },
+      history: { focused: null, expanded: null },
+    });
+  expect(floor({ chat: { width: 316 } })).toBe(32 + 8 + 316);
+  expect(floor({})).toBe(32 + 8);
 });

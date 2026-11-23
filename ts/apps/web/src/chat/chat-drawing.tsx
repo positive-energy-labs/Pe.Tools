@@ -31,6 +31,7 @@ import { useSurfaceHost } from "#/navigation/surface-host";
 import { Ledger } from "#/navigation/ledger";
 import { LEDGER_PRESENTATIONS } from "#/navigation/ledger-model";
 import { PaneActions } from "#/shell/contributions";
+import { useReportFloor } from "#/frame/measure";
 import { useRevealPane } from "@pe/kit/lang/pane-reveal";
 
 import type { ChatHandle } from "./owner-ports";
@@ -161,6 +162,8 @@ export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
 function ChatSurface({ target, handle }: { target?: string; handle: ChatHandle }) {
   const columnRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
+  const [floor, setFloor] = useState(0);
+  useReportFloor(floor);
   useLayoutEffect(() => {
     const column = columnRef.current;
     const composer = composerRef.current;
@@ -168,6 +171,16 @@ function ChatSurface({ target, handle }: { target?: string; handle: ChatHandle }
     const measure = () => {
       if (composer.offsetHeight > 0)
         column.style.setProperty("--chat-composer-height", `${composer.offsetHeight}px`);
+      // The column's hard floor: the composer's controls unwrapped, between both side lanes.
+      // ponytail: measured on composer resize only; a wider control row added later waits for one.
+      const box = composer.firstElementChild;
+      const lane = column.querySelector<HTMLElement>("[data-chat-context]")?.offsetWidth ?? 0;
+      if (!(box instanceof HTMLElement) || composer.offsetWidth <= 0) return;
+      const width = box.style.width;
+      box.style.width = "min-content";
+      const need = box.getBoundingClientRect().width;
+      box.style.width = width;
+      setFloor(Math.ceil(need + lane * 2));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(composer);
