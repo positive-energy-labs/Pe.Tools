@@ -107,11 +107,15 @@ function value<T>(outcome: ReadingOutcome<T, string>): T {
   return outcome.value;
 }
 
+function placeUrl(link: string) {
+  if (!link.startsWith("/") || link.startsWith("//")) return null;
+  const url = URL.parse(link, "https://place.invalid");
+  return url?.origin === "https://place.invalid" ? url : null;
+}
+
 function moveTab(link: string, from: DocumentKey, to: DocumentKey) {
-  if (!link.startsWith("/") || link.startsWith("//")) return link;
-  const url = new URL(link, "https://place.invalid");
-  if (url.origin !== "https://place.invalid" || url.searchParams.get("target") !== from)
-    return link;
+  const url = placeUrl(link);
+  if (url?.searchParams.get("target") !== from) return link;
   const params = url.search
     .slice(1)
     .split("&")
@@ -303,6 +307,30 @@ export function createShellState({ incarnation, initial, persist, now }: Options
     if (fence && !isDeepStrictEqual(fence, matches[0]?.fence)) return refuse("stale-fence");
     return undefined;
   }
+  function keepSavedTargets(tabs: PlacesFile["places"]) {
+    const journal = shared.saveAs;
+    if (!journal?.length) return tabs;
+    const earlier = new Map(shared.places.places.map((tab) => [tab.id, tab]));
+    const openKeys = new Set<string>(inventory().map(({ key }) => key));
+    return tabs.map((tab) => {
+      const saved = earlier.get(tab.id);
+      if (saved?.route !== tab.route || saved.link === tab.link) return tab;
+      const kept = placeUrl(saved.link)?.searchParams.get("target");
+      let key = placeUrl(tab.link)?.searchParams.get("target");
+      if (!kept || !key || key === kept || openKeys.has(key)) return tab;
+
+      // A browser can read the new Places basis before its URL adopts the Save As.
+      // Keep the new Page edits and project the retired pin up to this Place's committed key.
+      let link = tab.link;
+      for (const move of journal) {
+        if (move.fromKey !== key) continue;
+        link = moveTab(link, move.fromKey, move.toKey);
+        key = move.toKey;
+        if (key === kept) return { ...tab, link };
+      }
+      return tab;
+    });
+  }
   function apply(act: ShellAct): ShellActResult {
     const stale = check(act.kind, act.reads);
     if (stale) return stale;
@@ -310,7 +338,7 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       return (act.kind === "write-fields" ? target(act.key) : undefined) ?? refuse("stale-basis");
     switch (act.kind) {
       case "replace-tabs": {
-        const places = { ...shared.places, places: act.places };
+        const places = { ...shared.places, places: keepSavedTargets(act.places) };
         return { kind: "committed", bases: commit({ Places: ok(places) }, { ...shared, places }) };
       }
       case "write-fields": {

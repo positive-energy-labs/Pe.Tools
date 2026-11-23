@@ -185,6 +185,77 @@ test("Save As persists its chain and merges parked writes in the same cut across
   }
 });
 
+test("a Rooms tab replaying its old URL on the latest Places basis cannot undo either Save As hop", async () => {
+  const shell = owner();
+  const finalKey = documentKeySchema.parse("project:file:final");
+  const finalFence = { ...toFence, keyEpoch: 2 };
+  const second = documentLineageEventSchema.parse({
+    ...lineage,
+    lineageId: "save-2",
+    seq: 2,
+    fromKey: toKey,
+    toKey: finalKey,
+    fromFence: toFence,
+    toFence: finalFence,
+  });
+  const tab = {
+    id: "94605661-b0f5-4b6c-9169-ade6c9a4e928",
+    route: "rooms",
+    link: "",
+    at: "2026-11-23T14:16:46.957Z",
+  };
+  const link = (key: string, plan: string) =>
+    `/rooms?view=${encodeURIComponent(JSON.stringify(plan))}&target=${encodeURIComponent(key)}`;
+  const write = (key: typeof fromKey, plan: string) =>
+    shell.act({
+      kind: "replace-tabs",
+      reads: { Places: shell.read().Places.basis },
+      places: [{ ...tab, link: link(key, plan) }],
+    });
+  const frames: ShellTransfer[] = [];
+  shell.subscribe((frame) => frames.push(frame));
+  await shell.ingest(roster());
+  expect(write(fromKey, "main").kind).toBe("committed");
+  const start = frames.length;
+
+  await shell.ingest(roster(toKey, [lineage]), (_, finish) => finish());
+  expect(places(shell).places).toEqual([{ ...tab, link: link(toKey, "main") }]);
+  expect(write(fromKey, "level-2").kind).toBe("committed");
+  expect(places(shell).places).toEqual([{ ...tab, link: link(toKey, "level-2") }]);
+
+  await shell.ingest(
+    { ...roster(), documents: [{ key: finalKey, fence: finalFence }], lineage: [lineage, second] },
+    (_, finish) => finish(),
+  );
+  expect(write(fromKey, "level-3").kind).toBe("committed");
+  const published = frames
+    .slice(start)
+    .flatMap(({ frames }) =>
+      frames.flatMap((frame) =>
+        frame.domain === "Places" && frame.outcome.kind === "success"
+          ? placesFileSchema.parse(frame.outcome.value).places.map(({ link }) => link)
+          : [],
+      ),
+    );
+  expect(published).toEqual([
+    link(toKey, "main"),
+    link(toKey, "level-2"),
+    link(finalKey, "level-2"),
+    link(finalKey, "level-3"),
+  ]);
+
+  // A genuinely reopened source can still be picked under its new lifetime.
+  await shell.ingest({
+    ...roster(),
+    documents: [
+      { key: finalKey, fence: finalFence },
+      { key: fromKey, fence: { ...fromFence, openId: "reopened" } },
+    ],
+  });
+  expect(write(fromKey, "reopened").kind).toBe("committed");
+  expect(places(shell).places).toEqual([{ ...tab, link: link(fromKey, "reopened") }]);
+});
+
 test("exact admission preserves unrelated churn, refuses moved bases and stale field revisions", () => {
   const shell = owner();
   shell.ingest(roster());

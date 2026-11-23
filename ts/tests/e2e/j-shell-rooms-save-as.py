@@ -129,6 +129,19 @@ place_id = place_ids[0]
 write(f"j1-start-state-{start_title.lower()}", {"native": before, "work": original, "places": places})
 until(lambda: first_inventory(before["key"]), "initial owned inventory")
 
+
+def assert_place_history(key, first, end=None):
+    for packet in frames[:]:
+        sequence = packet["sequence"]
+        if sequence < first or (end is not None and sequence >= end):
+            continue
+        for frame in packet["frames"]:
+            if frame["domain"] == "Places":
+                actual = dict(targets(frame["outcome"]["value"])).get(place_id)
+                assert actual == key, f"Place {place_id} at cut {sequence}: expected {key}, got {actual}"
+
+
+first_cut = None
 try:
     for title in (("B", "C") if start_title == "A" else ("C",)):
         destination = doc_dir / (title + ".rvt")
@@ -144,11 +157,18 @@ try:
         assert "Places" in cut, "The first post-Save-As Inventory arrived without Places"
         assert cut["Inventory"]["vector"] == cut["Places"]["vector"]
         assert dict(targets(cut["Places"]["outcome"]["value"]))[place_id] == after["key"]
+        if first_cut is not None:
+            assert_place_history(before["key"], first_cut, commit["sequence"])
+        first_cut = commit["sequence"]
         moved = work(after["key"])
         assert moved and moved["value"]["doc"] == original["value"]["doc"], "Staged Work changed"
         assert not work(before["key"]), "Old key still owns Work"
         write(f"j1-work-{title.lower()}", moved)
         print(f"{before['title']} to {title}: Inventory and Places published together and staged Work was preserved", flush=True)
         before = after
+    assert_place_history(before["key"], first_cut)
+    persisted = json.loads(places_path.read_text(encoding="utf8"))
+    assert dict(targets(persisted)).get(place_id) == before["key"]
+    write(f"j1-places-after-{before['title'].lower()}", persisted)
 finally:
     write(f"j1-shell-cuts-{start_title.lower()}", frames)
