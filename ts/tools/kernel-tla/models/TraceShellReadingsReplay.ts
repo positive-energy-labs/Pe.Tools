@@ -32,6 +32,7 @@ const events = z
   .parse(JSON.parse(readFileSync(input, "utf8")));
 const index = events.findIndex((event) => event.kind === "shell-commit" && event.lineage?.length);
 if (index < 0) throw Error("Shell capture did not reach the lineage commit");
+const chain = (events[index]?.lineage?.length ?? 0) > 1;
 const places =
   events[index]?.transfer?.frames.findIndex((frame) => frame.domain === "Places") ?? -1;
 if (places < 0) throw Error("Lineage commit did not carry the moved Places");
@@ -46,6 +47,7 @@ const model = [
     "].transfer.frames[" +
     (places + 1) +
     "].outcome.value.fields = [k \\in {} |-> k]]",
+  ...(chain ? [`MissingIntermediate == [Events EXCEPT ![${index + 1}].lineage = Tail(@)]`] : []),
   "====",
 ].join("\n");
 const cfg = (trace: string) =>
@@ -54,6 +56,12 @@ const files = {
   [name + ".tla"]: model,
   [name + ".cfg"]: cfg("Events"),
   [name + "__Mutant_SplitLineage.cfg"]: "\\* target: TraceConforms\n" + cfg("SplitLineage"),
+  ...(chain
+    ? {
+        [name + "__Mutant_MissingIntermediate.cfg"]:
+          "\\* target: TraceConforms\n" + cfg("MissingIntermediate"),
+      }
+    : {}),
 };
 const written: string[] = [];
 try {

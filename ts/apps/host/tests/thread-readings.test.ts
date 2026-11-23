@@ -227,6 +227,10 @@ test.each(["live", "cold", "reordered", "gap"] as const)(
         await expect(shell.ingest(snapshot(last, 2, [b]), relocate)).rejects.toThrow(
           "expected 1, received 2",
         );
+        const later = event(3, middle, last);
+        await expect(shell.ingest(snapshot(last, 3, [a, later]), relocate)).rejects.toThrow(
+          "expected 2, received 3",
+        );
         expect(relocations).toBe(0);
         expect(transfers).toHaveLength(1);
         expect(persisted.places.fields).toEqual({ [first]: field });
