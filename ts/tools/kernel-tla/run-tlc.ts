@@ -202,7 +202,6 @@ function invokeTlc(check: Check, javaBin: string, classPath: string, workers: nu
       output,
     );
   const initialDepth = violation?.[2] === " by the initial state:" ? "1" : undefined;
-  const depth = completeDepth?.[1] ?? traceDepth?.[1] ?? initialDepth ?? progressDepth?.[1];
   const livenessFailure = /^Error: Temporal properties were violated\./m.test(output);
   const killer =
     violation?.[1] ?? (livenessFailure && check.soleTemporalProperty ? check.target : null);
@@ -219,6 +218,11 @@ function invokeTlc(check: Check, javaBin: string, classPath: string, workers: nu
     verdict = check.target ? (killer === check.target ? "KILLED" : "WRONG_KILL") : "INVARIANT";
   }
 
+  // On failure TLC's search frontier can be shorter or longer than its printed witness.
+  const depth =
+    initialDepth ??
+    traceDepth?.[1] ??
+    (passed ? completeDepth?.[1] : verdict === "TIMEOUT" ? progressDepth?.[1] : undefined);
   const run: Run = {
     model: check.model,
     cfg: check.cfg,
