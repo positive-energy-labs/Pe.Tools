@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { documentKeySchema } from "./document-key.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 import { pageKeySchema } from "./contribution.ts";
 import { documentRefSchema, executionTargetSchema } from "./target.ts";
@@ -146,7 +147,7 @@ export type Refusal = z.infer<typeof refusalSchema>;
  */
 export const pageChoiceSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("thread"), thread: z.string().min(1) }),
-  z.strictObject({ kind: z.literal("pinned"), ref: documentRefSchema }),
+  z.strictObject({ kind: z.literal("pinned"), key: documentKeySchema }),
   z.strictObject({ kind: z.literal("none") }),
 ]);
 export type PageChoice = z.infer<typeof pageChoiceSchema>;
@@ -161,9 +162,14 @@ export type PageChoice = z.infer<typeof pageChoiceSchema>;
 export const pageBindingSchema = z.strictObject({
   slots: z.object({ default: pageChoiceSchema }).catchall(pageChoiceSchema),
   boundBy: z.record(z.string(), z.enum(["human", "agent"])).default({}),
+  pinLifetimes: z.record(z.string(), documentRefSchema).default({}),
 });
 export type PageBinding = z.infer<typeof pageBindingSchema>;
-export const unboundPage: PageBinding = { slots: { default: { kind: "none" } }, boundBy: {} };
+export const unboundPage: PageBinding = {
+  slots: { default: { kind: "none" } },
+  boundBy: {},
+  pinLifetimes: {},
+};
 
 /** What a write from a Page's slot would do now, decided as its act door decides. */
 export type PageWrite =

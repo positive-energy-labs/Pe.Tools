@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -44,7 +45,11 @@ test.each([null, unreadableRooms])(
         },
       }),
     );
-    const key = { binding: "address" as const, target: address("C:/model.rvt"), route: "rooms" };
+    const key = {
+      binding: "document" as const,
+      target: fixtureDocumentKey(address("C:/model.rvt")),
+      route: "rooms",
+    };
     const post = native.actions(
       { workspace, marks: testDocumentMarks(native.bridge) },
       captureStore(directory),
@@ -128,7 +133,11 @@ test.each(["adopt", "partition"] as const)(
         },
       },
     });
-    const key = { binding: "address" as const, route: "takeoffs", target: address("C:/model.rvt") };
+    const key = {
+      binding: "document" as const,
+      route: "takeoffs",
+      target: fixtureDocumentKey(address("C:/model.rvt")),
+    };
     const post = native.actions(
       { workspace, marks: testDocumentMarks(native.bridge) },
       captureStore(directory),
@@ -215,8 +224,10 @@ test.each([
     const socket = await native.connect();
     // "elsewhere": the Work was staged on another document than the one the commands target.
     const key = {
-      binding: "address" as const,
-      target: address(changed === "elsewhere" ? "C:/other.rvt" : "C:/model.rvt"),
+      binding: "document" as const,
+      target: fixtureDocumentKey(
+        address(changed === "elsewhere" ? "C:/other.rvt" : "C:/model.rvt"),
+      ),
       route: "rooms",
     };
     const regions = nativeRecordingRequest("fresh-rooms.write").regions as {
@@ -458,7 +469,11 @@ test("a room field under a key that is no region is refused by Work before any n
       },
     }),
   );
-  const key = { binding: "address" as const, target: address("C:/model.rvt"), route: "rooms" };
+  const key = {
+    binding: "document" as const,
+    target: fixtureDocumentKey(address("C:/model.rvt")),
+    route: "rooms",
+  };
   try {
     // A region is keyed by its SubjectRef: Work refuses any other key, so no command ever derives it.
     const published = await work.publish(
@@ -499,7 +514,11 @@ test("foreign Rooms Work is refused by real action admission before native prepa
       },
     }),
   );
-  const key = { binding: "address" as const, route: "rooms", target: address("C:/another.rvt") };
+  const key = {
+    binding: "document" as const,
+    route: "rooms",
+    target: fixtureDocumentKey(address("C:/another.rvt")),
+  };
   try {
     await workspace.publish(
       key,

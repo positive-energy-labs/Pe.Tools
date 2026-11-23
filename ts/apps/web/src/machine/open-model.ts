@@ -414,7 +414,6 @@ export function launchPlan(
 export interface PeaJob {
   readonly thread: HarnessThreadSummary;
   readonly session: MachineSession;
-  readonly openId: string | null;
 }
 
 /** Thread activity in Pea's sessions, one row per targeted document; this conveys no write authority. */
@@ -424,22 +423,14 @@ export function jobsOf(
 ): PeaJob[] {
   return (threads ?? []).flatMap((thread) =>
     thread.head.targets.flatMap(({ request }) => {
-      const ref = request.kind === "open" ? request.ref : null;
-      if (!ref) return [];
-      const session = sessions.find(
-        (each) => each.whose === "pea" && each.attachment?.session === ref.session,
+      const matches = sessions.flatMap((session) =>
+        session.whose === "pea"
+          ? (session.documents ?? [])
+              .filter((doc) => doc.key === request.key)
+              .map(() => ({ thread, session }))
+          : [],
       );
-      return session
-        ? [
-            {
-              thread,
-              session,
-              openId: session.documents?.some((doc) => doc.openId === ref.openId)
-                ? ref.openId
-                : null,
-            },
-          ]
-        : [];
+      return matches.length === 1 ? matches : [];
     }),
   );
 }

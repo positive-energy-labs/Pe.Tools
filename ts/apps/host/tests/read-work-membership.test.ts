@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, publicationSchema, workKeySchema } from "@pe/agent-contracts";
@@ -71,11 +72,11 @@ test("document Timeline reaches registered Works at that document without route 
       },
     },
   });
-  const document = bindWork("chat", null, undefined, { session: "proof", openId: "a" });
-  if (document.binding !== "open") throw Error("Expected the unsaved document fixture");
+  const document = bindWork("chat", fixtureDocumentKey({ session: "proof", openId: "a" }));
+  if (document.binding !== "document") throw Error("Expected the unsaved document fixture");
   const fans = { ...document, route: "fans" },
     schedules = { ...document, route: "schedules" };
-  const other = bindWork("fans", null, undefined, { session: "proof", openId: "b" });
+  const other = bindWork("fans", fixtureDocumentKey({ session: "proof", openId: "b" }));
   for (const key of [fans, schedules, other]) {
     await workspace.view(key, key.route);
     expect(
@@ -103,7 +104,8 @@ test("document Timeline reaches registered Works at that document without route 
   ).toEqual(expect.arrayContaining([fans, schedules]));
   expect(
     shown.rows.some(
-      (row) => "work" in row && row.work?.binding === "open" && row.work.open.openId === "b",
+      (row) =>
+        "work" in row && row.work?.binding === "document" && row.work.target === other.target,
     ),
   ).toBe(false);
   expect(

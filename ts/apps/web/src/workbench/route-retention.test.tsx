@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { useMemo } from "react";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -25,7 +26,7 @@ test.each(["families", "fans", "duct-systems"])(
       subject: JSON.stringify({ kind: "ids", ids: ["one"] }),
       selected: JSON.stringify([{ kind: "item", id: "one" }]),
       pose: JSON.stringify({ x: 21, y: 34 }),
-      target: JSON.stringify({ kind: "open", ref: { session: "primary", openId: "document" } }),
+      target: fixtureDocumentKey({ session: "primary", openId: "document" }),
     });
     const path = `/${route}`;
     const tab = {

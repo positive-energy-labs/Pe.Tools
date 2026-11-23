@@ -2,12 +2,11 @@ import { RevitTarget } from "@pe/kit/lang/revit-target";
 import { createContext, useContext, type ReactNode } from "react";
 import type { RevitElementReference } from "@pe/kit/lang/revit-target";
 import { type ElementTarget, type RevitObservationScope } from "./element-target.ts";
-import { documentRefSchema, type DocumentRef } from "@pe/agent-contracts";
+import { documentRefSchema, type DocumentKey, type DocumentRef } from "@pe/agent-contracts";
 import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import {
-  HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_ORIGIN_HEADER,
   type OpRequestOf,
   type OpResponseOf,
@@ -67,6 +66,7 @@ export function observedElements(
 /** Keep response authority when a native read will feed a later action. */
 export async function readFamilyPlacements(
   request: OpRequestOf<"revit.resolve.family-instances">,
+  documentKey: DocumentKey,
   document: DocumentRef,
 ): Promise<
   | {
@@ -83,8 +83,7 @@ export async function readFamilyPlacements(
     { body: { key, request } },
     {
       headers: {
-        [HOST_RPC_BRIDGE_SESSION_HEADER]: document.session,
-        [HOST_RPC_DOCUMENT_HEADER]: document.openId,
+        [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(documentKey),
         [HOST_RPC_ORIGIN_HEADER]: `web:${window.location.pathname}`,
       },
     },

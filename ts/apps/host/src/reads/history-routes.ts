@@ -1,6 +1,6 @@
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
-import { addressSchema, historyPoseSchema } from "@pe/agent-contracts";
+import { documentKeySchema, historyPoseSchema } from "@pe/agent-contracts";
 import { z } from "zod";
 import { localHistory, type History } from "./history.ts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
@@ -41,7 +41,7 @@ export const historyRoutes = (history?: History) =>
               const point = await owner().get(z.uuid().parse(id));
               return { point, work: await owner().work(id) };
             }
-            return owner().list(addressSchema.parse(query.get("document")));
+            return owner().list(documentKeySchema.parse(query.get("document")));
           }),
         ).pipe(Effect.map(HttpServerResponse.jsonUnsafe)),
       );
@@ -58,10 +58,10 @@ export const historyRoutes = (history?: History) =>
           return yield* run(async () => {
             const input = z
               .discriminatedUnion("kind", [
-                z.object({ kind: z.literal("captured"), document: addressSchema }),
+                z.object({ kind: z.literal("captured"), document: documentKeySchema }),
                 z.object({
                   kind: z.literal("page"),
-                  document: addressSchema,
+                  document: documentKeySchema,
                   pose: historyPoseSchema,
                 }),
               ])

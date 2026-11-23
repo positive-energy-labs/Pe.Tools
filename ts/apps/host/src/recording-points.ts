@@ -1,8 +1,6 @@
 /** ADR0031 epochs: metadata over the existing recording and consumption graph, never a journal. */
 import { Effect, Schema } from "effect";
 import {
-  addressSchema,
-  sameAddress,
   workHandleSchema,
   workKey,
   type RecordingPoint,
@@ -41,7 +39,7 @@ export interface RecordingPoints {
 }
 
 const documentRow = Schema.Struct({
-  address: Schema.String,
+  key: Schema.String,
   session: Schema.String,
   openId: Schema.String,
 });
@@ -55,11 +53,9 @@ export const recordingReadSetReferences = Effect.fn("RecordingPoints.references"
 ) {
   if (!documentKeySchema.safeParse(document).success)
     return yield* refuse("scope", "Invalid declared document identity");
-  const wanted = addressSchema.safeParse(document);
-  if (!wanted.success) return yield* refuse("scope", "Document has no recorded Address authority");
   const records = yield* readSetRecords(reader, id);
   const ids = new Set<string>();
-  const documents = new Map<string, { session: string; openId: string }>();
+  const documents = new Map<string, Schema.Schema.Type<typeof documentRow>>();
   let workAuthority = false;
   let metadata = 0;
   for (const record of records) {
@@ -83,18 +79,17 @@ export const recordingReadSetReferences = Effect.fn("RecordingPoints.references"
         const handle = workHandleSchema.safeParse(value.handle);
         if (!handle.success || workKey(handle.data.key) !== taking.input.key)
           return yield* refuse("scope", "Recorded Work handle differs from its taking");
-        if (handle.data.key.binding === "address") {
-          if (!sameAddress(wanted.data, handle.data.key.target))
+        if (handle.data.key.binding === "document") {
+          if (document !== handle.data.key.target)
             return yield* refuse("scope", "Recorded Work belongs to another document");
           workAuthority = true;
         }
       }
       if (taking.input.kind === "document" && taking.input.scope.startsWith('["document",')) {
         const row = yield* Schema.decodeUnknownEffect(documentRow)(value).pipe(
-          Effect.mapError(() => refuse("scope", "Recorded document has no Address authority")),
+          Effect.mapError(() => refuse("scope", "Recorded document has no SDK document key")),
         );
-        const address = addressSchema.safeParse(row.address);
-        if (!address.success || !sameAddress(wanted.data, address.data))
+        if (row.key !== document)
           return yield* refuse("scope", "Point consumption belongs to another document");
         if (
           taking.input.scope !==
@@ -123,10 +118,11 @@ export const recordingReadSetReferences = Effect.fn("RecordingPoints.references"
         Effect.mapError(() => refuse("scope", "Native taking has no valid document scope")),
       );
       if (
-        !scope.bridgeSessionId ||
+        (!scope.bridgeSessionId && !scope.documentKey) ||
         ![...documents.values()].some(
           (row) =>
-            row.session === scope.bridgeSessionId &&
+            (scope.documentKey === undefined || row.key === scope.documentKey) &&
+            (scope.bridgeSessionId === undefined || row.session === scope.bridgeSessionId) &&
             (scope.openDocumentId === undefined || row.openId === scope.openDocumentId),
         )
       )

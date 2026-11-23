@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -56,7 +57,12 @@ test("file inputs retain the target pointer for project Catalogs", async () => {
         ),
         inventory: Layer.succeed(HostSessionInventory, {
           document: () =>
-            Effect.succeed({ ...f.target.ref, address: null, projectHome: "Projects/Example" }),
+            Effect.succeed({
+              ...f.target.ref,
+              key: fixtureDocumentKey(f.target.ref),
+              address: null,
+              projectHome: "Projects/Example",
+            }),
           list: () => Effect.die("Unexpected list"),
           session: () => Effect.die("Unexpected session"),
           attachment: () => Effect.die("Unexpected attachment"),

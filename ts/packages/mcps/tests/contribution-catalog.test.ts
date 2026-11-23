@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import { createHash } from "node:crypto";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -225,7 +226,9 @@ test("Page shelf follows its projected URL and never borrows the Page action doo
   await peDo.execute(
     {
       key: pod.contributions[1]!.key,
-      input: { binding: { kind: "pinned", ref: { session: "S", openId: "D" } } },
+      input: {
+        binding: { kind: "pinned", key: fixtureDocumentKey({ session: "S", openId: "D" }) },
+      },
       timeoutSeconds: 30,
     },
     undefined,

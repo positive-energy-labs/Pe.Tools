@@ -69,7 +69,7 @@ export function OpForm({
 }) {
   const schema = useMemo(() => (schemaJson ? parseSchema(schemaJson) : undefined), [schemaJson]);
   // x-options fields sit on document ops; a host or session target reads no options.
-  const optionsFrom = target.kind === "document" ? target.ref : null;
+  const optionsFrom = target.kind === "document" ? target.key : null;
   if (!schema) return <RawRequest values={values} onChange={onChange} />;
   return (
     <SchemaToFieldRender

@@ -12,7 +12,12 @@ import { ListPopup } from "@pe/kit/lang/list-popup";
 import { Button } from "@pe/kit/lang/button";
 import { FactChip } from "@pe/kit/lang/chip";
 import { revitTarget } from "@pe/kit/lang/revit-target";
-import type { ActionAdmission, ActionReceipt, DetachedAction } from "@pe/agent-contracts";
+import {
+  documentActTargetSchema,
+  type ActionAdmission,
+  type ActionReceipt,
+  type DetachedAction,
+} from "@pe/agent-contracts";
 import {
   elementTargetOf as targetOf,
   prepareElements,
@@ -63,13 +68,22 @@ export async function showInRevit(
   selectOnly: boolean,
   submitAction: Submit,
 ): Promise<ShowElementsResult> {
+  const act = documentActTargetSchema.safeParse(
+    target.scope && "act" in target.scope ? target.scope.act : null,
+  ).data;
   let prepared = prepareElements(target, selectOnly);
   if (prepared.kind === "refused") return prepared;
+  if (!act || act.fence.openId !== prepared.document.openId)
+    return {
+      kind: "refused",
+      code: "stale-fence",
+      message: "The displayed document's execution fence is unavailable.",
+    };
   try {
     if (prepared.kind === "family") {
       const captured = prepared;
       const scope = captured.scope;
-      const reading = await readFamilyPlacements(captured.request, captured.document);
+      const reading = await readFamilyPlacements(captured.request, act.key, captured.document);
       if (reading.kind === "refused") return reading;
       if (!target.isCurrent?.())
         return {
@@ -92,7 +106,7 @@ export async function showInRevit(
       {
         id: crypto.randomUUID(),
         key: "revit.context.show-elements",
-        target: { kind: "document", ref: prepared.document },
+        target: { kind: "document", ref: prepared.document, ...act },
         input: { ...prepared.request },
       },
       "",

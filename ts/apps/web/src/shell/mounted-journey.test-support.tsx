@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 /**
  * One mounted route over the real host: the HTTP read graph, the Work store and the typed mount
  * are production. Two parts are recorded: the native boundary (`native`), and the command door,
@@ -47,6 +48,7 @@ export async function hosted(
           openDocuments: [
             {
               ...ref,
+              key: fixtureDocumentKey(path),
               title,
               address: path,
               isActive: true,
@@ -233,7 +235,7 @@ export async function mounted(
     module as never,
     {
       fixture: null,
-      target: { kind: "document", ref },
+      target: { kind: "document", ref, key: fixtureDocumentKey(path) },
       work: { address: path, open: ref },
       custody: { current: () => true },
       memory: () => ({}),
@@ -258,7 +260,7 @@ export async function mounted(
     actions,
     nativeCalls,
     writes,
-    key: bindWork(route as never, path, undefined, ref),
+    key: bindWork(route as never, fixtureDocumentKey(path)),
     search: () => new URLSearchParams(search),
     reread,
     /** The core reading is delivered and Work is open: the screen can be edited. */

@@ -1,47 +1,40 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { targetInventory, retainTargetInventory } from "#/host/resource-state";
 import { expect, test } from "vite-plus/test";
-import { documentRequestSchema, sameAddress } from "@pe/agent-contracts";
+import {
+  documentKeyCodec,
+  resolveInventoryDocument,
+  type TargetInventory,
+} from "@pe/agent-contracts";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture";
 import { retainSoleDocument, parseTarget } from "./route-target";
+import { searchCodec } from "./address-transport";
+import { routeAddress } from "@pe/agent-contracts";
 
-test("an admitted exact open request retains both executable identities through the URL", () => {
-  const request = documentRequestSchema.parse({
-    kind: "open",
-    ref: { session: "incarnation-A", openId: "document-lifetime-1" },
+test("a route key resolves the same document after a reopen", () => {
+  const key = documentKeyCodec.decode("project:file:c:/models/review.rvt");
+  const cut = (openId: string): Extract<TargetInventory, { kind: "ready" }> => ({
+    kind: "ready",
+    sessions: {
+      revit: { kind: "ready", values: [{ key, openId, address: null, kind: "project" }] },
+    },
   });
-  expect(parseTarget(JSON.stringify(request))).toEqual({ kind: "request", request });
-  const successor = documentRequestSchema.parse({
-    kind: "open",
-    ref: { session: "incarnation-B", openId: "document-lifetime-1" },
+  expect(parseTarget(key)).toBe(key);
+  expect(resolveInventoryDocument(key, cut("before"))).toMatchObject({
+    kind: "resolved",
+    target: { key, ref: { openId: "before" } },
   });
-  expect(parseTarget(JSON.stringify(successor))).toEqual({ kind: "request", request: successor });
-  expect(parseTarget(JSON.stringify(successor))).not.toEqual(parseTarget(JSON.stringify(request)));
+  expect(resolveInventoryDocument(key, cut("after"))).toMatchObject({
+    kind: "resolved",
+    target: { key, ref: { openId: "after" } },
+  });
+  expect(
+    resolveInventoryDocument(key, {
+      kind: "ready",
+      sessions: { ...cut("before").sessions, second: cut("after").sessions.revit },
+    }),
+  ).toEqual({ kind: "choose", reason: "ambiguous" });
 });
-
-test("named requests with the same document address retain their distinct sessions", () => {
-  const first = documentRequestSchema.parse({
-    kind: "named",
-    session: "A",
-    address: "C:/Models/Review.rvt",
-  });
-  const second = documentRequestSchema.parse({
-    kind: "named",
-    session: "B",
-    address: "c:\\models\\review.rvt",
-  });
-  if (first.kind !== "named" || second.kind !== "named") throw Error("expected named requests");
-  expect(sameAddress(first.address, second.address)).toBe(true);
-  expect(parseTarget(JSON.stringify(first))).toEqual({ kind: "request", request: first });
-  expect(parseTarget(JSON.stringify(second))).toEqual({ kind: "request", request: second });
-  expect(parseTarget(JSON.stringify(second))).not.toEqual(parseTarget(JSON.stringify(first)));
-});
-
-test.each(['{"kind":"open"', ' {"kind":"wrong"}', '[{"kind":"open"}]'])(
-  "access-063: JSON target %s is never reinterpreted as a session",
-  (raw) => {
-    expect(parseTarget(raw)).toMatchObject({ kind: "invalid", raw });
-  },
-);
 
 test("an incomplete or failed census retains the exact fallback; a confirmed close clears it", () => {
   const machine = machineFixture([
@@ -59,7 +52,10 @@ test("an incomplete or failed census retains the exact fallback; a confirmed clo
     },
   ]);
   const first = retainSoleDocument(machine, null);
-  expect(first).toMatchObject({ busy: false, request: { ref: { session: "one", openId: "doc" } } });
+  expect(first).toMatchObject({
+    busy: false,
+    request: { key: fixtureDocumentKey({ session: "one", openId: "doc" }) },
+  });
   const slow = structuredClone(machine);
   Object.assign(slow.legs, { attachments: { ...slow.legs.attachments!, error: "Revit is busy" } });
   expect(retainSoleDocument(slow, first.request)).toEqual({ request: first.request, busy: true });
@@ -89,18 +85,19 @@ test("N4: a fresh page mid-read (machine census busy, nothing kept) binds the li
   ]);
   const busy = structuredClone(machine);
   Object.assign(busy.revit.sessions![0]!.attachment!, { documents: null });
+  const key = fixtureDocumentKey({ session: "one", openId: "doc" });
   const live = {
     kind: "ready" as const,
     sessions: {
       one: {
         kind: "ready" as const,
-        values: [{ openId: "doc", address: null, kind: "project" as const }],
+        values: [{ key, openId: "doc", address: null, kind: "project" as const }],
       },
     },
   };
   expect(retainSoleDocument(busy, null)).toEqual({ request: null, busy: true });
   expect(retainSoleDocument(busy, null, live)).toEqual({
-    request: { kind: "open", ref: { session: "one", openId: "doc" } },
+    request: { kind: "document", key },
     busy: true,
   });
   // Two open documents name no sole one. A held lifetime wins only while it still exists.
@@ -117,9 +114,9 @@ test("N4: a fresh page mid-read (machine census busy, nothing kept) binds the li
     },
   };
   expect(retainSoleDocument(busy, null, two).request).toBeNull();
-  const kept = { kind: "open" as const, ref: { session: "one", openId: "doc" } };
+  const kept = { kind: "document" as const, key };
   expect(retainSoleDocument(busy, kept, two).request).toBe(kept);
-  const closed = { kind: "open" as const, ref: { session: "one", openId: "closed" } };
+  const closed = { kind: "document" as const, key: fixtureDocumentKey("closed") };
   expect(retainSoleDocument(busy, closed, live).request).toEqual(kept);
 
   // Live inventory does not carry access. Later evidence for this exact open can exclude it.
@@ -162,12 +159,13 @@ test("an unavailable open-document list is checking, not a confirmed empty list"
 });
 
 test("target facts survive a refetch and an incomplete session but not a confirmed close", () => {
+  const key = fixtureDocumentKey({ session: "one", openId: "doc" });
   const ready = {
     kind: "ready" as const,
     sessions: {
       one: {
         kind: "ready" as const,
-        values: [{ openId: "doc", address: null, kind: "project" as const }],
+        values: [{ key, openId: "doc", address: null, kind: "project" as const }],
       },
     },
   };
@@ -204,4 +202,13 @@ test("an automatic target is tab memory while still open, even if preview opens 
     },
   ]);
   expect(retainSoleDocument(expanded, first.request)).toMatchObject({ request: first.request });
+});
+
+test("a route link and router navigation encode the SDK key once", () => {
+  const key = documentKeyCodec.decode(" project:file:c:/models/A %+?#雪.rvt ");
+  const query = `?target=${encodeURIComponent(key)}`;
+  expect(routeAddress("duct-systems").link({}, { target: key })).toBe("/duct-systems" + query);
+  expect(routeAddress("duct-systems").read(searchCodec.parseSearch(query)).carry.target).toBe(key);
+  expect(searchCodec.stringifySearch({ target: key })).toBe(query);
+  expect(parseTarget(searchCodec.parseSearch(query).target)).toBe(key);
 });

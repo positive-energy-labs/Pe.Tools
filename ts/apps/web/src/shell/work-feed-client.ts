@@ -9,6 +9,8 @@ import { isReadEffect } from "@pe/host-contracts/contracts";
 import {
   actionStatusSchema,
   actionReceiptSchema,
+  documentKeySchema,
+  documentRefSchema,
   workHandleSchema,
   workKey,
   workWriteAckSchema,
@@ -36,7 +38,7 @@ import { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { familyReadingRoute, savedFamilyRead, scheduleReadingRoute } from "@pe/agent-contracts";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { peClient } from "../host/pe-client";
 import { publicationSource } from "../host/publication-source";
@@ -168,8 +170,8 @@ export async function sendCommand(
     path = "/call";
     body = { key: op.key, request: admission.input.request };
     if (admission.target.kind === "document") {
-      headers[HOST_RPC_BRIDGE_SESSION_HEADER] = admission.target.ref.session;
-      headers[HOST_RPC_DOCUMENT_HEADER] = admission.target.ref.openId;
+      if (!admission.target.key) throw Error("A native document read requires a document key");
+      headers[HOST_RPC_DOCUMENT_KEY_HEADER] = encodeURIComponent(admission.target.key);
     } else if (admission.target.kind === "session")
       headers[HOST_RPC_BRIDGE_SESSION_HEADER] = admission.target.session;
   } else if (route === familyReadingRoute || route === scheduleReadingRoute) {
@@ -182,7 +184,7 @@ export async function sendCommand(
     body = {
       key: command.key,
       input,
-      target: admission.target.kind === "document" ? admission.target.ref : undefined,
+      target: admission.target.kind === "document" ? admission.target.key : undefined,
       ...(scope ? { scope } : {}),
     };
   } else throw Error(`Unsupported command transport: ${route}`);
@@ -210,19 +212,26 @@ export async function sendCommand(
     if (!row) throw Error("Original action not found");
     return { state: "answered", result: row };
   }
+  if (nativeKey === undefined) return { state: "answered", result };
+  const resolvedOpenId = response.headers.get("x-pe-resolved-open-id");
+  const resolvedKey = response.headers.get("x-pe-resolved-document-key");
+  const observed = documentRefSchema.safeParse({
+    session: response.headers.get("x-pe-resolved-session"),
+    openId: resolvedOpenId ? decodeURIComponent(resolvedOpenId) : undefined,
+  });
   return {
     state: "answered",
-    result:
-      nativeKey !== undefined
-        ? {
-            kind: "value",
-            value: await ports.decode(nativeKey, result),
-            elapsedMs: Math.round(performance.now() - started),
-            op: nativeKey,
-            request: admission.input.request,
-            document: admission.target.kind === "document" ? admission.target.ref : null,
-          }
-        : result,
+    result: {
+      kind: "value",
+      value: await ports.decode(nativeKey, result),
+      elapsedMs: Math.round(performance.now() - started),
+      op: nativeKey,
+      request: admission.input.request,
+      document: observed.data ?? null,
+      documentKey: resolvedKey
+        ? documentKeySchema.parse(decodeURIComponent(resolvedKey))
+        : undefined,
+    },
   };
 }
 

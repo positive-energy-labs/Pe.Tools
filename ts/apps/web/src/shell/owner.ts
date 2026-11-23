@@ -399,16 +399,7 @@ export function routeSearch(search: Record<string, unknown>): {
   work?: string;
   thread?: string;
 } {
-  // The app router's `searchCodec` hands `?target` over as its raw text. A router built without it
-  // (tests mount their own) JSON-parses an exact `?target={"kind":"open",...}` into an object; it is
-  // re-serialized so `parseTarget` reads one string grammar (an object threw in render and hung SSR).
-  const raw = search.target;
-  const target =
-    typeof raw === "string"
-      ? raw.trim()
-      : raw !== null && typeof raw === "object"
-        ? JSON.stringify(raw)
-        : "";
+  const target = typeof search.target === "string" ? search.target : "";
   const work = typeof search.work === "string" ? search.work.trim() : "";
   const thread = typeof search.thread === "string" ? search.thread.trim() : "";
   return {

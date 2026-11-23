@@ -1,3 +1,4 @@
+import { parseTarget } from "../route/target-codec";
 import { boundedOpenSet, isOpenSet, openSet } from "@pe/web-kernel/shell/subject-set";
 import { homeHandle } from "../route/slots/sheet/index.ts";
 import { peReadings, type Readings } from "#/host/resource-stream";
@@ -121,7 +122,9 @@ export function mountTypedRoute(
     const subjectRead = subjectSpec?.read ?? spec.core;
     // An unbound presentation can use its supplied readings without acquiring host authority.
     const detachedSources =
-      input.target === null && !input.work.open && !input.work.address ? ports.sources : undefined;
+      input.target === null && !parseTarget(input.address.read().get("target"))
+        ? ports.sources
+        : undefined;
     const fields = Object.entries(spec.fields);
     const targetFields =
       input.fixture !== null || input.history ? [] : fields.filter(([, field]) => field.target);
@@ -375,8 +378,17 @@ export function mountTypedRoute(
         const member = edits.key(projection.admitted);
         return member === null ? null : bindWork(own, null, member);
       }
-      return bindWork(own, input.work.address, undefined, input.work.open ?? undefined);
+      return bindWork(
+        own,
+        input.target?.kind === "document"
+          ? (input.target.key ?? null)
+          : parseTarget(input.address.read().get("target")),
+      );
     };
+    const claimedKey =
+      input.target?.kind === "document"
+        ? input.target.key
+        : parseTarget(input.address.read().get("target"));
     let key = selectedKey();
     let timelineState: import("@pe/agent-contracts").WorkTimeline | null = null;
     let timelineProblem: string | null = "Reading Timeline";
@@ -431,13 +443,9 @@ export function mountTypedRoute(
     // The document head has no writable owner. Its host scope is independent of route read membership.
     const timelineDocument = () => {
       if (edits || input.target?.kind !== "document") return undefined;
-      const bound = bindWork(
-        spec.key,
-        input.work.address,
-        undefined,
-        input.work.open ?? input.target.ref,
-      );
-      return bound.binding === "address" || bound.binding === "open" ? bound : undefined;
+      return input.target.key
+        ? { binding: "document" as const, route: spec.key, target: input.target.key }
+        : undefined;
     };
     let timelineMembership: string | undefined;
     const connectTimeline = (force = false) => {
@@ -1268,9 +1276,7 @@ export function mountTypedRoute(
     cleanups.push(() => stopFindings());
     const findingsKey = () =>
       (!edits?.key && owners.get(own)?.handle?.key) ||
-      (input.work.address || input.work.open
-        ? bindWork(FINDINGS_OWNER, input.work.address, undefined, input.work.open ?? undefined)
-        : null);
+      (claimedKey ? bindWork(FINDINGS_OWNER, claimedKey) : null);
     const watchFindings = () => {
       const key = findingsKey(),
         at = key ? workKey(key) : "";
@@ -1330,7 +1336,7 @@ export function mountTypedRoute(
         // The host decodes the input (K2): a malformed one returns as its typed refusal.
         const request = declared(key)?.work && work ? { ...proposed, work } : proposed;
         // A journaled command resolves its own target; a route keeps the Place's (`ops.read` runs on a host, a session or a document).
-        const target =
+        const destination =
           verb.handle.via === "command"
             ? commandTarget(
                 key,
@@ -1338,6 +1344,14 @@ export function mountTypedRoute(
                 input.target?.kind === "document" ? input.target.ref : undefined,
               )
             : (input.target ?? { kind: "host" as const });
+        const held = input.target;
+        const target =
+          destination.kind === "document" &&
+          held?.kind === "document" &&
+          destination.ref.session === held.ref.session &&
+          destination.ref.openId === held.ref.openId
+            ? held
+            : destination;
         const receipt = z
           .object({ receiptId: z.string().optional(), result: z.unknown().optional() })
           .parse(

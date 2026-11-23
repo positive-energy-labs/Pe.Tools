@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { addressSchema } from "./target.ts";
+import { documentKeySchema, openFenceSchema } from "./document-key.ts";
 import { basisSchema } from "./caller.ts";
 import { consumedSchema, commandRefusalSchema } from "./command.ts";
 import { effectSchema } from "./run-registry.ts";
@@ -30,7 +31,12 @@ export const retainedOriginalTargetSchema = z.discriminatedUnion("kind", [
     session: z.string().min(1),
     processIncarnation: incarnation.optional(),
   }),
-  z.strictObject({ kind: z.literal("document"), ref: retainedDocumentRefSchema }),
+  z.strictObject({
+    kind: z.literal("document"),
+    ref: retainedDocumentRefSchema,
+    key: documentKeySchema.optional(),
+    fence: openFenceSchema.optional(),
+  }),
 ]);
 export type RetainedOriginalTarget = z.infer<typeof retainedOriginalTargetSchema>;
 
@@ -41,6 +47,7 @@ const workFields = {
   open: z.never().optional(),
 };
 export const retainedWorkKeySchema = z.discriminatedUnion("binding", [
+  z.strictObject({ ...workFields, binding: z.literal("document"), target: documentKeySchema }),
   z.object({
     ...workFields,
     binding: z.literal("address"),

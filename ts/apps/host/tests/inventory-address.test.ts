@@ -1,7 +1,11 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
+import { readFileSync } from "node:fs";
+import { Schema } from "effect";
 import { pageChoiceSchema, resolveCallTarget } from "@pe/agent-contracts";
-import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
+import { bridgeFrameSchema, type BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import { decodeInventoryState } from "../src/bridge.ts";
+import { sessionView } from "./effect-test.ts";
 
 test.each([
   "Chadds_detached.rvt",
@@ -10,6 +14,7 @@ test.each([
   "C:/Jobs/Chadds.rvt",
   "12345678-abcd-1234-abcd-123456789abc",
 ])("native inventory decodes %s without losing its bindable lifetime", (address) => {
+  const key = fixtureDocumentKey("project:unsaved:detached-draft");
   const state: BridgeStateSnapshot = {
     activeDocumentCloudModelGuid: null,
     activeDocumentCloudModelUrn: null,
@@ -30,6 +35,7 @@ test.each([
     openDocuments: [
       {
         openId: "detached",
+        key,
         title: "Chadds",
         address,
         isFamilyDocument: false,
@@ -42,22 +48,80 @@ test.each([
   expect(row.address).toBe(address?.includes(":/") || address?.includes("abcd") ? address : null);
   const choice = pageChoiceSchema.parse({
     kind: "pinned",
-    ref: { session: "S", openId: row.openId },
+    key,
   });
   expect(choice.kind).toBe("pinned");
   expect(
     resolveCallTarget(
-      { needs: "document", target: { kind: "open", ref: { session: "S", openId: row.openId } } },
+      {
+        needs: "document",
+        target: { kind: "document", key },
+      },
       [],
       {
         kind: "ready",
         sessions: {
-          S: { kind: "ready", values: [{ openId: row.openId, address: null, kind: "project" }] },
+          S: {
+            kind: "ready",
+            values: [{ key, openId: row.openId, address: null, kind: "project" }],
+          },
         },
       },
     ),
   ).toEqual({
     kind: "resolved",
-    target: { kind: "document", ref: { session: "S", openId: "detached" } },
+    target: { kind: "document", key, ref: { session: "S", openId: "detached" } },
   });
+});
+
+test("one SDK state-sync frame carries the re-keyed roster and its Save As lineage", () => {
+  const fromKey = "project:file:c:/local-a.rvt";
+  const toKey = "project:file:c:/local-b.rvt";
+  const fromFence = { incarnationId: "instance-a", openId: "open-a", keyEpoch: 0 };
+  const toFence = { ...fromFence, keyEpoch: 1 };
+  const held = sessionView({
+    connected: true,
+    sessionId: "attachment",
+    state: {
+      openDocuments: [{ openId: toFence.openId, key: toKey, fence: toFence }],
+      documentLineage: [
+        {
+          lineageId: "save-1",
+          seq: 1,
+          incarnationId: toFence.incarnationId,
+          kind: "save-as",
+          fromKey,
+          toKey,
+          fromFence,
+          toFence,
+        },
+      ],
+    },
+  });
+  const frame = Schema.decodeUnknownSync(bridgeFrameSchema)({
+    kind: "StateSync",
+    stateSync: { state: held.state },
+  });
+  const state = frame.stateSync?.state;
+  const [row] = state?.openDocuments ?? [];
+  const [event] = state?.documentLineage ?? [];
+  if (!row?.fence || !event?.fromFence || !event.toFence)
+    throw Error("The SDK frame did not disclose a complete Save As");
+  const tuple = ({ incarnationId, openId, keyEpoch }: typeof fromFence) => [
+    incarnationId,
+    openId,
+    keyEpoch,
+  ];
+  const observed = JSON.stringify([
+    row.key,
+    tuple(row.fence),
+    [event.kind, event.fromKey, event.toKey, tuple(event.fromFence), tuple(event.toFence)],
+  ])
+    .replaceAll("[", "<<")
+    .replaceAll("]", ">>");
+  const trace = readFileSync(
+    new URL("../../../tools/kernel-tla/models/TraceDocumentIdentityConsumer.tla", import.meta.url),
+    "utf8",
+  );
+  expect(trace.replace(/\s+/g, "")).toContain(`WireIngest==${observed}`);
 });

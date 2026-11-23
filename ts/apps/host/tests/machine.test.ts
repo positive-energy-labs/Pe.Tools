@@ -81,6 +81,11 @@ const docs: DocListResult = {
       path: null,
       isModified: false,
       isActive: true,
+      key: null,
+      fence: null,
+      kind: null,
+      changeRevision: null,
+      persistence: null,
       isFamily: false,
       window: null,
       isWorkshared: null,
@@ -583,6 +588,7 @@ const controlled = (documents: { openId: string; isWorkshared: boolean | null }[
     receipt: { receiptPath: "C:/receipts/dev.json" },
     bridge: {
       bridge: "ready",
+      lineage: [],
       documents: documents.map((doc) => ({ ...doc, isDetached: false, title: doc.openId })),
     },
   }) as unknown as SessionObservation;

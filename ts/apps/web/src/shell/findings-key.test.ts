@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,7 +43,11 @@ function mountPods(readings: NonNullable<Ports["readings"]>) {
   return mountTypedRoute(
     pods,
     {
-      address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
+      address: {
+        read: () => new URLSearchParams({ target: fixtureDocumentKey(address) }),
+        write() {},
+        subscribe: () => () => {},
+      },
       fixture: null,
       target: { kind: "host" },
       work: { address, open: null },
@@ -136,7 +141,7 @@ test("a member-keyed route reads the document findings without adding them to it
     mount.findings();
     mount.findings();
     expect(seen).toEqual([
-      { kind: "work", binding: "address", route: "findings", target: address },
+      { kind: "work", binding: "document", route: "findings", target: fixtureDocumentKey(address) },
     ]);
     expect(await mount.stepTimeline("undo")).toEqual({
       message: "Member Work has no document Timeline (B41)",

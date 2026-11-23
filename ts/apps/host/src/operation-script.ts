@@ -36,7 +36,11 @@ export const scriptNeedsDocument =
 /** Every Pod script door reaches this sealed bundle and exact target immediately before execution. */
 export function runPodScript(
   bridge: RevitBridge["Service"],
-  target: { session: string; openId?: string | null },
+  target: {
+    session: string;
+    openId?: string | null;
+    act?: import("@pe/agent-contracts").DocumentActTarget;
+  },
   input: Record<string, unknown>,
   requestId: string,
 ) {

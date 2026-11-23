@@ -1126,7 +1126,11 @@ export class RouteWorkspace {
     void this.#serialized(async () => {
       const spec = this.#registry.get(scope.route)?.spec;
       if (!spec || disposed) return;
-      const decoded = await this.#decodeStored(key, spec, await this.#carryOver(scope, spec.route));
+      const decoded = await this.#decodeStored(
+        key,
+        spec,
+        await this.#store.getState({ targetKey: workKey(scope), route: spec.route }),
+      );
       const raw = decoded?.raw;
       this.#inverses.set(
         key,
@@ -1448,7 +1452,7 @@ export class RouteWorkspace {
     const decoded = await this.#decodeStored(
       workKey(scope),
       spec,
-      await this.#carryOver(scope, spec.route),
+      await this.#store.getState({ targetKey: workKey(scope), route: spec.route }),
     );
     if (!decoded) {
       this.#inverses.delete(workKey(scope));
@@ -1460,37 +1464,6 @@ export class RouteWorkspace {
       this.#retain(this.#stored((raw as { history?: unknown }).history, scope), envelope.revision),
     );
     return envelope;
-  }
-
-  /**
-   * Save As gives an unsaved document an Address. Its staged Work moves to the Address key,
-   * preserving its revision and history. Work that wins the Address first stays there.
-   */
-  async #carryOver(scope: WorkKey, route: string): Promise<unknown> {
-    const store = this.#store;
-    const targetKey = workKey(scope);
-    const destination = { targetKey, route };
-    const raw = await store.getState(destination);
-    const openWork =
-      scope.binding === "address" && scope.from
-        ? bindWork(scope.route, null, undefined, scope.from)
-        : null;
-    if (raw != null || !openWork) return raw;
-    const fromTargetKey = workKey(openWork);
-    const carried = await store.getState({ targetKey: fromTargetKey, route });
-    if (carried == null) return null;
-    if (
-      await store.moveState({
-        route,
-        fromTargetKey,
-        toTargetKey: targetKey,
-        expectedSource: carried,
-      })
-    )
-      return carried;
-    const current = await store.getState(destination);
-    if (current != null) return current;
-    throw new Error("Work changed during Save As. Retry the read.");
   }
 
   async #persist(
@@ -1608,18 +1581,10 @@ function storedWorkKey(value: string, route: string): WorkKey | null {
   let candidate: unknown;
   if (suffix.startsWith("workspace:"))
     candidate = bindWork(route, null, suffix.slice("workspace:".length));
-  else if (suffix.startsWith("target:")) {
-    const target = suffix.slice("target:".length);
-    candidate = { binding: target ? "address" : "host", route, target: target || null };
-  } else if (suffix.startsWith("open:")) {
-    const parts = suffix.slice("open:".length).split("/");
-    if (parts.length !== 2) return null;
-    candidate = {
-      binding: "open",
-      route,
-      target: null,
-      open: { session: parts[0], openId: parts[1] },
-    };
+  else if (suffix.startsWith("document:")) {
+    candidate = { binding: "document", route, target: suffix.slice("document:".length) };
+  } else if (suffix === "target:") {
+    candidate = { binding: "host", route, target: null };
   } else return null;
   const parsed = workKeySchema.safeParse(candidate);
   return parsed.success && workKey(parsed.data) === value ? parsed.data : null;

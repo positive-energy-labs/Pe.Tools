@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { addressSchema } from "./target.ts";
+import { documentKeySchema } from "./document-key.ts";
 import { documentRefSchema } from "./target.ts";
 import { workHandleSchema } from "./command.ts";
 
@@ -25,14 +25,14 @@ export const historyBindingSchema = z.object({
   reason: z.string().optional(),
 });
 export const historyStateSchema = z.object({
-  address: addressSchema,
+  address: documentKeySchema,
   target: documentRefSchema,
   poses: z.array(historyPoseSchema),
   publications: z.array(historyBindingSchema).max(128),
 });
 export const historyPointSchema = z.object({
   id: z.uuid(),
-  document: z.string(),
+  document: documentKeySchema,
   at: z.number(),
   takingRange: z.object({
     start: z.number().int().nonnegative(),

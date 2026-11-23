@@ -6,8 +6,8 @@ import type { SessionObservation } from "../vendor/generated/pe-revit-contract.t
 import type { HostLane } from "../service-identity.ts";
 
 export const HOST_CONTRACT_VERSION = 55 as const;
-// 25: open ids are the SDK bridge's (beta.202 sole document identity authority), attested per snapshot.
-export const BRIDGE_CONTRACT_VERSION = 25 as const;
+// 26: SDK keys, exact act fences and ordered lineage accompany the document roster.
+export const BRIDGE_CONTRACT_VERSION = 26 as const;
 /** Snapshot marker: every listed openId is the SDK's id for that open lifetime. Absent = no join. */
 export const DOCUMENT_IDENTITY_AUTHORITY = "sdk-open-v1" as const;
 export type DocumentIdentityAuthority = typeof DOCUMENT_IDENTITY_AUTHORITY;
@@ -15,6 +15,7 @@ export const BRIDGE_PATH = "/api/bridge" as const;
 export const HOST_RPC_SDK_SESSION_HEADER = "x-pe-sdk-session" as const;
 /** Private exact attachment identity; never an SDK name or selector language. */
 export const HOST_RPC_BRIDGE_SESSION_HEADER = "x-pe-bridge-session-id" as const;
+export const HOST_RPC_DOCUMENT_KEY_HEADER = "x-pe-document-key" as const;
 export const HOST_RPC_DOCUMENT_HEADER = "x-pe-open-document-id" as const;
 
 /** Same process incarnation across bridge reconnects and SDK census observations. */
@@ -90,8 +91,36 @@ export type BridgeRegistrationAck = Schema.Schema.Type<typeof bridgeRegistration
 
 /** `openId` is the SDK bridge's open-lifetime id when the snapshot carries `documentIdentity`.
  * `address` is null until the document is saved (detached, new, or an EditFamily family). */
+const bridgeOpenFenceSchema = Schema.Struct({
+  incarnationId: Schema.String,
+  openId: Schema.String,
+  keyEpoch: Schema.Int,
+});
+
+export const bridgeDocumentLineageEventSchema = Schema.Struct({
+  lineageId: Schema.String,
+  seq: Schema.Int,
+  incarnationId: Schema.String,
+  kind: Schema.Literals(["save-as", "detach", "clone"]),
+  fromKey: Schema.String,
+  toKey: Schema.String,
+  fromFence: Schema.NullOr(bridgeOpenFenceSchema),
+  toFence: Schema.NullOr(bridgeOpenFenceSchema),
+});
+
 export const bridgeDocumentSnapshotSchema = Schema.Struct({
   openId: Schema.String,
+  key: nullableString,
+  fence: Schema.optional(Schema.NullOr(bridgeOpenFenceSchema)),
+  kind: Schema.optional(Schema.NullOr(Schema.Literals(["project", "family"]))),
+  persistence: Schema.optional(
+    Schema.NullOr(Schema.Literals(["cloud", "local-workshared", "local", "unsaved"])),
+  ),
+  path: nullableString,
+  centralPath: nullableString,
+  window: Schema.optional(Schema.NullOr(Schema.Literals(["windowed", "headless"]))),
+  isModified: Schema.optional(Schema.NullOr(Schema.Boolean)),
+  changeRevision: Schema.optional(Schema.NullOr(Schema.Int)),
   title: Schema.String,
   address: nullableString,
   isFamilyDocument: Schema.Boolean,
@@ -114,6 +143,7 @@ export const bridgeStateSnapshotSchema = Schema.Struct({
   activeDocumentTitle: nullableString,
   // DOCUMENT_IDENTITY_AUTHORITY only when the payload attested every openId; anything else is no join.
   documentIdentity: nullableString,
+  documentLineage: Schema.optional(Schema.NullOr(Schema.Array(bridgeDocumentLineageEventSchema))),
   hasActiveDocument: Schema.Boolean,
   openDocuments: Schema.Array(bridgeDocumentSnapshotSchema),
   revitVersion: Schema.String,
@@ -195,6 +225,8 @@ export const bridgeRequestSchema = Schema.Struct({
   operationKey: Schema.String,
   payloadJson: Schema.String,
   requestId: Schema.String,
+  targetDocumentKey: nullableString,
+  targetDocumentFence: Schema.optional(Schema.NullOr(bridgeOpenFenceSchema)),
 });
 export type BridgeRequest = Schema.Schema.Type<typeof bridgeRequestSchema>;
 

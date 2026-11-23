@@ -7,9 +7,12 @@ test("the SubjectRef codec has a zod-only subpath door a Pod can bundle", () => 
   const key = uniqueIdSchema.parse("abc-123");
   const code = subjectCode({ keyKind: "UniqueId", key });
   expect(decode(code)).toEqual({ ok: true, value: { keyKind: "UniqueId", key } });
-  const imports =
-    readFileSync(new URL("../src/subject-ref.ts", import.meta.url), "utf8").match(
-      /^import .* from "([^"]+)";$/gm,
-    ) ?? [];
-  expect(imports.map((line) => line.replace(/^.* from "([^"]+)";$/, "$1"))).toEqual(["zod"]);
+  const runtimeImports = (file: string) =>
+    [
+      ...readFileSync(new URL(file, import.meta.url), "utf8").matchAll(
+        /^import (?!type).* from "([^"]+)";$/gm,
+      ),
+    ].map((match) => match[1]);
+  expect(runtimeImports("../src/subject-ref.ts")).toEqual(["zod", "./document-key.ts"]);
+  expect(runtimeImports("../src/document-key.ts")).toEqual(["zod"]);
 });

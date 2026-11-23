@@ -3,14 +3,14 @@ import { observeWorkReceipts } from "./work-receipt-feed.ts";
 import { invocationContext, hostFetch as fetch } from "@pe/runtime/context";
 import {
   HOST_RUNTIME_SERVICE_HEADER,
-  HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/contracts";
 import { hostOwnership } from "./host-ownership.ts";
 import { peRouteUrl } from "@pe/agent-contracts/pe-api";
 import { Effect } from "effect";
 import {
   discoveryMachine,
+  documentRefSchema,
   readingKey,
   actionStatusSchema,
   receiptsForWork,
@@ -76,10 +76,7 @@ const documentOf = (request: { kind: string } & Record<string, unknown>): Docume
     ? ((request.target as DocumentRef | undefined) ?? null)
     : request.kind === "family-readings"
       ? (((request.work as { open?: DocumentRef }).open ?? null) as DocumentRef | null)
-      : request.kind === "work"
-        ? (((request.binding === "address" ? request.from : request.open) ??
-            null) as DocumentRef | null)
-        : null;
+      : null;
 
 /**
  * When the observation in a served value was taken, on the host's clock. A stored capture served
@@ -247,7 +244,7 @@ export function hostResourceObserver(
     const oneShot = (
       paths: ReadonlyArray<readonly [string, RequestInit?]>,
       periodMs?: number,
-      project: (value: unknown) => unknown = (value) => value,
+      project: (value: unknown, replyHeaders?: Headers) => unknown = (value) => value,
     ) => {
       const controller = new AbortController();
       const pump = () =>
@@ -273,13 +270,13 @@ export function hostResourceObserver(
                 (value as { error?: string } | null)?.error ??
                   `${path} failed (${response.status})`,
               );
-            return value;
+            return { value, headers: response.headers };
           }),
         ).then(
           (bodies) => {
             if (controller.signal.aborted) return;
             try {
-              accept({ value: project(bodies[0]) });
+              accept({ value: project(bodies[0]?.value, bodies[0]?.headers) });
             } catch (error) {
               accept({ error: String(error) });
             }
@@ -391,8 +388,7 @@ export function hostResourceObserver(
                   method: "POST",
                   headers: {
                     "content-type": "application/json",
-                    [HOST_RPC_BRIDGE_SESSION_HEADER]: target.session,
-                    [HOST_RPC_DOCUMENT_HEADER]: target.openId,
+                    [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(target),
                   },
                   body: JSON.stringify({
                     key: "revit.catalog.field-options",
@@ -402,10 +398,15 @@ export function hostResourceObserver(
               ],
             ],
             undefined,
-            (value) => {
+            (value, headers) => {
               const { descriptor } = value as { descriptor: { requiredRuntimeMode: string } };
-              return descriptor.requiredRuntimeMode === "LiveDocument"
-                ? { ...(value as object), target }
+              const openId = headers?.get("x-pe-resolved-open-id");
+              const observed = documentRefSchema.safeParse({
+                session: headers?.get("x-pe-resolved-session"),
+                openId: openId ? decodeURIComponent(openId) : undefined,
+              });
+              return descriptor.requiredRuntimeMode === "LiveDocument" && observed.success
+                ? { ...(value as object), target: observed.data }
                 : value;
             },
           );

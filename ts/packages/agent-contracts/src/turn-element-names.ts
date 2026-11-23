@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { documentRefSchema } from "./target.ts";
+import { documentKeySchema } from "./document-key.ts";
 
 export const TURN_ELEMENT_NAMES_LIMIT = 256;
 export const TURN_ELEMENT_NAME_MAX_LENGTH = 512;
@@ -7,6 +8,7 @@ export const TURN_ELEMENT_UNIQUE_ID_MAX_LENGTH = 256;
 const pinnedDocumentRefSchema = documentRefSchema.extend({
   session: z.string().min(1).max(256),
   openId: z.string().min(1).max(256),
+  key: documentKeySchema.optional(),
 });
 const elementIdSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 

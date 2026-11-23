@@ -8,6 +8,8 @@ import { canonicalRouteInput } from "../../../../packages/agent-contracts/src/ro
  */
 import {
   addressSchema,
+  documentKeySchema,
+  type DocumentKey,
   type Reading,
   type ReadingRequest,
   type TargetInventory,
@@ -242,7 +244,7 @@ export interface SessionInventory {
   activeDocumentTitle?: string;
   openDocumentCount: number;
   openDocuments?: BridgeSessionListEntry["openDocuments"];
-  openDocumentId?: string;
+  documentKey?: string;
   observedAtUnixMs?: number;
 }
 
@@ -294,6 +296,8 @@ export function targetInventory(
             kind: "ready",
             values: session.openDocuments.map((doc) => ({
               openId: doc.openId,
+              key: documentKeySchema.safeParse(doc.key).data ?? null,
+              fence: doc.fence ?? null,
               address: addressSchema.safeParse(doc.address).data ?? null,
               kind: doc.isFamilyDocument ? ("family" as const) : ("project" as const),
             })),
@@ -311,7 +315,7 @@ export type FieldOptionsData = HostOpResponse<"revit.catalog.field-options">;
  * Reading carries Revit's change mark (`changedInRevit`).
  */
 export const useFieldOptionsReading = (
-  target: { session: string; openId: string } | null | undefined,
+  target: DocumentKey | null | undefined,
   key: string | undefined,
   context: Record<string, string> = {},
 ): Reading<FieldOptionsData> =>
@@ -319,7 +323,7 @@ export const useFieldOptionsReading = (
     target && key
       ? {
           kind: "field-options",
-          target: { session: target.session, openId: target.openId },
+          target,
           key,
           context,
         }

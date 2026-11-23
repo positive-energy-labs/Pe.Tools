@@ -1,13 +1,11 @@
 import { tutorialProducts } from "../route/tutorial-products.generated.ts";
 import {
   routeAddress,
+  documentKeySchema,
   encode,
   actionControls,
   parseContributionKey,
   routeCallOf,
-  addressSchema,
-  documentRefSchema,
-  documentRequestSchema,
   workKeySchema,
   podMemberSchema,
   routeOf,
@@ -16,7 +14,6 @@ import {
   type RouteKey,
   type WorkKey,
   type ActionReceipt,
-  type DocumentRequest,
 } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
 
@@ -62,7 +59,7 @@ export function capturedPlace(
   route: string,
   scope: WorkKey | null,
   source: unknown,
-  named?: DocumentRequest,
+  _named?: unknown,
   /** A live Work head keeps the current Page subject. */
   subject = true,
 ): CapturedPlace {
@@ -90,12 +87,7 @@ export function capturedPlace(
       };
     }
   }
-  const target =
-    scope.binding === "open"
-      ? { kind: "open", ref: scope.open }
-      : scope.binding === "address" && scope.from
-        ? { kind: "open", ref: scope.from }
-        : (named ?? null);
+  const target = scope.target;
   const needs = publicRoutes.get(route)?.manifest.needs;
   if (!target && needs && needs !== "nothing")
     return {
@@ -104,7 +96,7 @@ export function capturedPlace(
         "This reading did not record its document target; the current chat target cannot replace it.",
     };
   const carry = {
-    target: target ? JSON.stringify(target) : "",
+    target: target ?? "",
     work: scope.binding === "workspace" ? scope.work : "",
   };
   const at = routeAddress(key);
@@ -134,13 +126,13 @@ export function actionPlace(route: string, receipt: ActionReceipt | undefined): 
     route,
     scope.success
       ? scope.data
-      : target?.kind === "document"
-        ? { binding: "open", route, target: null, open: target.ref }
+      : target?.kind === "document" && target.key
+        ? { binding: "document", route, target: target.key }
         : target?.kind === "host"
           ? { binding: "host", route, target: null }
           : null,
     receipt?.input,
-    target?.kind === "document" ? { kind: "open", ref: target.ref } : undefined,
+    target?.kind === "document" && target.key ? { kind: "document", key: target.key } : undefined,
   );
 }
 
@@ -172,28 +164,17 @@ export function proposedRecord(
     }),
   );
   const target = isRecord(outer.target) ? outer.target : {};
-  const observation = isRecord(target.nativeObservation) ? target.nativeObservation : null;
-  const ref = documentRefSchema.safeParse(
-    observation?.source === "native" ? observation.document : undefined,
-  );
-  const address = addressSchema.safeParse(target.document);
-  const named = documentRequestSchema.safeParse({
-    kind: "named",
-    session: target.session,
-    address: target.document,
-  });
+  const key = documentKeySchema.safeParse(target.documentKey).data;
   const scope: WorkKey | null =
     typeof request.workspaceId === "string" && request.workspaceId.trim()
       ? { binding: "workspace", route, target: null, work: request.workspaceId }
-      : ref.success && ref.data.session === target.session
-        ? { binding: "open", route, target: null, open: ref.data }
-        : address.success && named.success
-          ? { binding: "address", route, target: address.data }
-          : null;
+      : key
+        ? { binding: "document", route, target: key }
+        : null;
   return {
     route,
     changes: cells.size,
-    place: capturedPlace(route, scope, input, named.success ? named.data : undefined),
+    place: capturedPlace(route, scope, input),
     subject:
       typeof target.document === "string"
         ? target.document

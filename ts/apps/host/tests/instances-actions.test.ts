@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { noticeRows } from "../src/notice-feed.ts";
 import { testHostInputs, journalAt, callRouteOver, testOffer } from "./effect-test.ts";
@@ -456,8 +457,13 @@ function grantHead(): ThreadHead {
   return {
     targets: [
       {
-        request: { kind: "open", ref: grantedLifetime },
-        admission: { revision: 1, at: new Date().toISOString(), via: "local" },
+        request: { kind: "document", key: fixtureDocumentKey(grantedLifetime) },
+        admission: {
+          lifetime: grantedLifetime,
+          revision: 1,
+          at: new Date().toISOString(),
+          via: "local",
+        },
       },
     ],
     revision: 1,

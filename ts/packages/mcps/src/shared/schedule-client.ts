@@ -5,7 +5,7 @@ import {
   type ScheduleCatalog,
   type ScheduleReading,
   type ScheduleReadKey,
-  type DocumentRef,
+  type DocumentKey,
 } from "@pe/agent-contracts";
 type ScheduleResult<K extends ScheduleReadKey> = K extends "schedule.grid.catalog"
   ? ScheduleCatalog
@@ -14,7 +14,7 @@ type ScheduleResult<K extends ScheduleReadKey> = K extends "schedule.grid.catalo
 export async function readScheduleCapture<K extends ScheduleReadKey>(
   key: K,
   input: Record<string, unknown>,
-  target?: DocumentRef,
+  target?: DocumentKey,
   base = "",
 ): Promise<ScheduleResult<K>> {
   const response = await fetch(`${base}/schedules/readings`, {

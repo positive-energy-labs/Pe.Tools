@@ -1,6 +1,7 @@
 import type { Command } from "./command.ts";
 import { z } from "zod";
-import { addressSchema, documentRefSchema } from "./target.ts";
+import { documentRefSchema } from "./target.ts";
+import { documentKeySchema } from "./document-key.ts";
 import { nativeProcessSchema } from "./action-receipts.ts";
 import { scheduleGridSnapshotSchema } from "./schedule-grid-data.ts";
 
@@ -9,7 +10,7 @@ export const scheduleReadingSchema = z.object({
   capturedAt: z.string(),
   target: documentRefSchema,
   process: nativeProcessSchema,
-  document: addressSchema,
+  document: documentKeySchema,
   workspaceId: z.string().min(1),
   snapshot: scheduleGridSnapshotSchema,
 });

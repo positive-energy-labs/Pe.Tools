@@ -62,12 +62,16 @@ export const io = <A>(work: () => Promise<A>): Effect.Effect<A, unknown> =>
 /** One native step on the attempt fiber: the bridge's typed failures become the step's outcome. */
 export const nativeStep = <A = unknown>(
   bridge: RevitBridge["Service"],
-  target: { session: string; openId?: string | null },
+  target: {
+    session: string;
+    openId?: string | null;
+    act?: import("@pe/agent-contracts").DocumentActTarget;
+  },
   key: string,
   input: unknown,
   requestId?: string,
 ): Effect.Effect<A, StepFailure> =>
-  bridge.invoke(key, input, target.session, target.openId ?? null, requestId).pipe(
+  bridge.invoke(key, input, target.session, target.openId ?? null, requestId, target.act).pipe(
     Effect.map(({ value }) => value as A),
     Effect.mapError((error) =>
       error._tag === "BridgeError"

@@ -5,6 +5,7 @@ import { chatSeedChoices } from "./chat-example-choices.ts";
  */
 import {
   address,
+  documentKeySchema,
   contributionSourcePath,
   documentRows,
   parseContributionKey,
@@ -296,12 +297,13 @@ export const CHAT_SEED_THREADS = [
   { id: "demo-followup", title: "Air terminal follow-up", updatedAt: at(12).toISOString() },
 ];
 
+const DEMO_KEY = documentKeySchema.parse("project:file:c:/review/operations demo.rvt");
 const DEMO_ADDRESS = address("C:\\Review\\Operations Demo.rvt");
 
 const HEAD = {
   targets: [
     {
-      request: { kind: "named", session: "pe.app-26", address: DEMO_ADDRESS },
+      request: { kind: "document", key: DEMO_KEY },
       admission: null,
     },
   ],
@@ -312,7 +314,7 @@ const HEAD = {
 const CLOSED_HEAD = {
   targets: [
     {
-      request: { kind: "named", session: "pe.app-25", address: DEMO_ADDRESS },
+      request: { kind: "document", key: DEMO_KEY },
       label: "Operations Demo.rvt",
       admission: null,
     },
@@ -345,6 +347,8 @@ const CATALOG = {
               {
                 session: "pe.app-26",
                 openId: "open-1",
+                key: DEMO_KEY,
+                fence: { incarnationId: "demo", openId: "open-1", keyEpoch: 0 },
                 title: "Operations Demo.rvt",
                 address: DEMO_ADDRESS,
                 isFamilyDocument: false,
@@ -570,9 +574,8 @@ export const CHAT_SEEDS = {
           ...HEAD.targets,
           {
             request: {
-              kind: "named",
-              session: "pe.app-26",
-              address: address("C:\\Review\\Level 2.rvt"),
+              kind: "document",
+              key: documentKeySchema.parse("project:file:c:/review/level 2.rvt"),
             },
             label: "Level 2.rvt",
             admission: null,

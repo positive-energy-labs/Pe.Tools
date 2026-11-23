@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -125,7 +126,8 @@ async function setup(mode = "normal") {
     inventory: Layer.succeed(HostSessionInventory, {
       list: () => Effect.die("no inventory list"),
       subscribe: () => () => {},
-      document: () => Effect.succeed({ ...ref, address: addressValue }),
+      document: () =>
+        Effect.succeed({ ...ref, key: fixtureDocumentKey(ref), address: addressValue }),
       session: () => Effect.succeed({ sessionId: ref.session }),
       attachment: () => Effect.succeed({ sessionId: ref.session }),
     }),

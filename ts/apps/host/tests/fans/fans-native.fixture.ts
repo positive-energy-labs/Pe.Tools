@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
 import { HostNativeRead } from "@pe/host-internal/native-read";
@@ -100,8 +101,15 @@ export async function nativeFixture(
     journal = transport.journal;
   const captures = captureStore(join(dir, "captures"));
   const connection = await transport.connect();
-  const target = { kind: "document" as const, ref: connection.target };
-  const key = bindWork("duct-systems", address, undefined, target.ref);
+  const row = connection.openDocuments.find((doc) => doc.openId === connection.target.openId);
+  const docKey = fixtureDocumentKey(row?.key ?? connection.target);
+  const target = {
+    kind: "document" as const,
+    ref: connection.target,
+    key: docKey,
+    fence: row?.fence ?? undefined,
+  };
+  const key = bindWork("duct-systems", address ? fixtureDocumentKey(address) : docKey);
   const rootReads: { native?: HostNativeRead["Service"]; shared?: NativeReads["Service"] } = {};
   const sdkInput = { read: sdkSessions };
   const http = transport.actions(
@@ -183,7 +191,7 @@ export async function nativeFixture(
     heads: { observe: () => () => {} },
     navigation: {
       threads: async () => [],
-      documents: async () => [{ ...target.ref, address }],
+      documents: async () => [{ ...target.ref, key: docKey, address }],
     },
     readGraph: async (raw) => {
       const port = calcPort(
@@ -191,7 +199,7 @@ export async function nativeFixture(
           firm: (owner) => settle(testDuctFiles().firm(owner)),
           catalogs: () => settle(testDuctFiles().home("catalogs", undefined)),
           call: readDucts,
-          workKey: async (ref) => bindWork("duct-systems", address, undefined, ref),
+          workKey: async () => key,
         },
         saved,
       );

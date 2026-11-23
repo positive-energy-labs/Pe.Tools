@@ -1,5 +1,6 @@
 {
   "result": {
+    "lifecycle": null,
     "id": "acc-r2",
     "phase": "stopped",
     "borrowsRequestId": "781110cd-aa27-40a0-829d-d13c473f8105",

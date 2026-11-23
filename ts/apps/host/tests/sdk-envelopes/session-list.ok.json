@@ -1,5 +1,6 @@
 {
   "result": {
+    "lifecycle": null,
     "phase": "ok",
     "registryRoot": "C:\\Users\\person\\AppData\\Local\\Pe.Revit.Sdk\\sessions",
     "sessions": [
@@ -12,6 +13,7 @@
         },
         "bridge": {
           "bridge": "ready",
+          "lineage": null,
           "sessionDescriptor": "C:/Users/person/AppData/Local/Pe.Revit.Sdk/sessions/acc-r1/generations/20261014040555790/payload/Pe.App/Pe.App.session.json",
           "queue": {
             "health": "responsive",
@@ -34,6 +36,10 @@
               "modelGuid": null,
               "region": null,
               "openId": "36720a38fc29437da66eac4e43db77f0",
+              "key": null,
+              "fence": null,
+              "kind": null,
+              "changeRevision": null,
               "window": "windowed",
               "isWorkshared": false,
               "isDetached": false,
@@ -54,6 +60,10 @@
               "modelGuid": null,
               "region": null,
               "openId": "e54ad67d7ce64e61bf552c35c914e2a9",
+              "key": null,
+              "fence": null,
+              "kind": null,
+              "changeRevision": null,
               "window": "windowed",
               "isWorkshared": false,
               "isDetached": false,
@@ -98,6 +108,7 @@
       },
       {
         "case": "gone-receipt",
+        "processKnowledge": { "end": null, "evidencePath": null, "problem": null, "state": "gone" },
         "process": {
           "pid": 73872,
           "processStartUtc": "2026-10-13T04:08:31.4923720Z",

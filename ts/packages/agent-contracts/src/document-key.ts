@@ -1,24 +1,16 @@
 import { z } from "zod";
-
-declare const documentKeyBrand: unique symbol;
+import type { DocumentKey as SdkDocumentKey } from "@pe/host-contracts/pe-revit-contract";
 
 /** The SDK mints this address. Its spelling is opaque to consumers. */
-export type DocumentKey = string & { readonly [documentKeyBrand]: true };
+export type DocumentKey = SdkDocumentKey;
 
-const isDocumentKey = (value: unknown): value is DocumentKey =>
-  typeof value === "string" && value.length > 0;
-const invalidDocumentKey = "Expected a non-empty document key";
+const wireKey = z.string().min(1);
+export const documentKeySchema: z.ZodType<DocumentKey, string> = wireKey.refine(
+  (value): value is DocumentKey => value.length > 0,
+);
 
-export const documentKeySchema = z.custom<DocumentKey>(isDocumentKey, {
-  message: invalidDocumentKey,
-});
-
-export const documentKeyCodec = z.codec(z.string(), documentKeySchema, {
-  decode: (value, ctx) => {
-    if (isDocumentKey(value)) return value;
-    ctx.issues.push({ code: "custom", input: value, message: invalidDocumentKey });
-    return z.NEVER;
-  },
+export const documentKeyCodec = z.codec(wireKey, documentKeySchema, {
+  decode: (value) => documentKeySchema.parse(value),
   encode: (key) => key,
 });
 
@@ -63,7 +55,6 @@ export const documentLineageEventSchema = z
     toKey: documentKeySchema,
     fromFence: openFenceSchema.nullable(),
     toFence: openFenceSchema.nullable(),
-    sourceClosed: z.boolean(),
   })
   .readonly();
 export type DocumentLineageEvent = z.infer<typeof documentLineageEventSchema>;

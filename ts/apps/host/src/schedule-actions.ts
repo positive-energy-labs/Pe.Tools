@@ -5,12 +5,10 @@ import { Effect } from "effect";
 import {
   scheduleReadingSchema,
   canonicalRouteInput,
-  documentRefSchema,
-  addressSchema,
   scheduleReads,
   scheduleGridSnapshotSchema,
   scheduleCatalogSchema,
-  type Address,
+  type DocumentKey,
   type DocumentRef,
   type ScheduleReadKey,
 } from "@pe/agent-contracts";
@@ -27,7 +25,7 @@ import {
   type SdkReceiptReader,
 } from "./native-receipts.ts";
 
-const scheduleWorkId = (document: Address, scheduleUniqueId: string) =>
+const scheduleWorkId = (document: DocumentKey, scheduleUniqueId: string) =>
   `schedule:${createHash("sha256")
     .update(canonicalRouteInput([document, scheduleUniqueId]))
     .digest("hex")}`;
@@ -35,6 +33,7 @@ const scheduleWorkId = (document: Address, scheduleUniqueId: string) =>
 async function current(
   bridge: RevitBridge["Service"],
   target: DocumentRef,
+  documentKey: DocumentKey,
   process?: NativeProcess,
 ) {
   // effect-edge: island, phase 5
@@ -46,6 +45,7 @@ async function current(
   const doc = session.state?.openDocuments.find((d) => d.openId === target.openId);
   if (
     !doc ||
+    doc.key !== documentKey ||
     doc.isFamilyDocument ||
     (process &&
       (session.processId !== process.pid ||
@@ -55,7 +55,7 @@ async function current(
   return { session, doc };
 }
 export async function readSchedule(
-  raw: { key: string; input?: unknown; target?: unknown },
+  raw: { key: string; input?: unknown; target?: { key: DocumentKey; ref: DocumentRef } },
   captures: ObservationFiles,
   bridge: RevitBridge["Service"],
   deps: { sdk?: SdkReceiptReader } = {},
@@ -68,13 +68,14 @@ export async function readSchedule(
     return captures.scheduleHistory(scheduleReads[key].input.parse(raw.input).workspaceId);
   if (key === "schedule.grid.work")
     return captures.scheduleWork(scheduleReads[key].input.parse(raw.input).workspaceId);
-  const target = documentRefSchema.parse(raw.target);
+  if (!raw.target) throw refused("A document key is required for a live Schedule reading");
+  const { key: document, ref: target } = raw.target;
   await resolveSdkSession(
     bridge,
-    { bridgeSessionId: target.session, openDocumentId: target.openId },
+    { documentKey: document, bridgeSessionId: target.session },
     deps.sdk,
   );
-  const { session, doc } = await current(bridge, target);
+  const { session } = await current(bridge, target, document);
   if (!session.processId || session.processStartUtcUnixMs == null)
     throw refused("Original process identity unavailable");
   const process = await readOriginalProcess(
@@ -82,23 +83,20 @@ export async function readSchedule(
     session.processStartUtcUnixMs,
     deps.sdk,
   );
-  await current(bridge, target, process);
+  await current(bridge, target, document, process);
   if (key === "schedule.grid.catalog") {
     scheduleReads[key].input.parse(raw.input ?? {});
     const catalog = (await invoke(bridge, target, "revit.catalog.schedules", {
       projection: { view: "Summary" },
       budget: { maxEntries: 500 },
     })) as RevitCatalogSchedules.Res.Response;
-    await current(bridge, target, process);
-    // An unsaved document has no address, so its schedules have no Work yet (a read refuses too).
-    const address = doc.address ? addressSchema.parse(doc.address) : null;
+    await current(bridge, target, document, process);
     return scheduleCatalogSchema.parse({
       schedules: catalog.entries
         .filter((e) => !e.isTemplate)
         .map((e) => ({
           scheduleId: e.scheduleId,
-          workspaceId:
-            address && e.scheduleUniqueId ? scheduleWorkId(address, e.scheduleUniqueId) : null,
+          workspaceId: e.scheduleUniqueId ? scheduleWorkId(document, e.scheduleUniqueId) : null,
           name: e.name,
           categoryName: e.categoryName,
           rowCount: e.visibleBodyRowCount,
@@ -107,10 +105,6 @@ export async function readSchedule(
     });
   }
   const input = scheduleReads["schedule.grid.snapshot"].input.parse(raw.input ?? {});
-  // A reading is filed under its document's address; an unsaved or detached document has none.
-  if (!doc.address)
-    throw refused(`Save '${doc.title}' to a file before reading its schedules; it has no path.`);
-  const document = addressSchema.parse(doc.address);
   const query = {
     ...(input.scheduleId != null
       ? { kind: "ScheduleReferences", scheduleIds: [input.scheduleId] }
@@ -142,7 +136,7 @@ export async function readSchedule(
   });
   if (!snapshot.scheduleUniqueId) throw refused("Schedule unique identity is missing");
   const workspaceId = scheduleWorkId(document, snapshot.scheduleUniqueId);
-  await current(bridge, target, process);
+  await current(bridge, target, document, process);
   const value = {
     target,
     process,
@@ -151,7 +145,6 @@ export async function readSchedule(
     snapshot,
     capturedAt,
   };
-  await current(bridge, target, process);
   return scheduleReadingSchema.parse({
     ...value,
     id: createHash("sha256").update(canonicalRouteInput(value)).digest("hex"),

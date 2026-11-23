@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { afterEach, expect, test } from "vite-plus/test";
 import { existsSync, readFileSync } from "node:fs";
@@ -37,8 +38,8 @@ const pea: Caller = { kind: "pea", context: "c1", thread: "t1" };
 /** A head whose targets a human added at `revision`. */
 const headWith = (lifetimes: DocumentRef[], revision = 3): ThreadHead => ({
   targets: lifetimes.map((ref) => ({
-    request: { kind: "open", ref },
-    admission: { revision, at: "2026-10-12T12:00:00.000Z", via: "local" },
+    request: { kind: "document", key: fixtureDocumentKey(ref) },
+    admission: { lifetime: ref, revision, at: "2026-10-12T12:00:00.000Z", via: "local" },
   })),
   revision,
 });
@@ -64,7 +65,7 @@ test("a script needs authority over its target alone, whatever else is open besi
   const device: Caller = { kind: "external-mcp", context: "m", label: "MCP", device: "d1" };
   const minted = mintPageDoor(
     "page:@pages/pin",
-    { kind: "pinned", ref: docA },
+    { kind: "pinned", key: fixtureDocumentKey(docA) },
     "/pages/pin/act",
     true,
     docA,
@@ -153,7 +154,7 @@ test("a human Page pin consents only to the exact minted document lifetime", () 
   bind();
   const minted = mintPageDoor(
     "page:@pages/pin",
-    { kind: "pinned", ref: docA },
+    { kind: "pinned", key: fixtureDocumentKey(docA) },
     "/pages/pin/act",
     true,
     docA,
@@ -198,7 +199,7 @@ test("an agent Page pin cannot borrow a person's write consent", () => {
   bind();
   const minted = mintPageDoor(
     "page:@pages/pin",
-    { kind: "pinned", ref: docA },
+    { kind: "pinned", key: fixtureDocumentKey(docA) },
     "/pages/pin/act",
     false,
     docA,
@@ -287,7 +288,7 @@ test("a page native read keeps only its minted door through request admission", 
     "page:@pages/pin",
     {
       kind: "pinned",
-      ref: docA,
+      key: fixtureDocumentKey(docA),
     },
     "/pages/pin/act",
     true,

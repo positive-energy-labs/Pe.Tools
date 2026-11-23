@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { rm } from "node:fs/promises";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
@@ -35,7 +36,7 @@ async function fixture() {
   });
   await settle(Layer.buildWithScope(admittedBuiltinsLayer(workspace), scope));
   const ref = { session: "B", openId: "open-B" };
-  const key = bindWork("families", null, undefined, ref);
+  const key = bindWork("families", fixtureDocumentKey(ref));
   await workspace.view(key, "families");
   await workspace.apply(
     key,

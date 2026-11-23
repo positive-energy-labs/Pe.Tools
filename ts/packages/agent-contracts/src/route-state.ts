@@ -5,13 +5,7 @@ import type { GraphJsonValue as JsonValue } from "./route-graph.ts";
  * belong to ActionJournal; observations and readback use trusted host publication contracts.
  */
 import { z } from "zod";
-import {
-  addressSchema,
-  documentRefSchema,
-  sameAddress,
-  type Address,
-  type DocumentRef,
-} from "./target.ts";
+import { documentKeySchema, type DocumentKey } from "./document-key.ts";
 
 export interface RouteStateSpec<TSchema extends z.ZodType> {
   /** Route name, e.g. `parameter-links` — the URL segment transport adapters key on. */
@@ -62,39 +56,30 @@ export type RouteWriteAdmission = (
   ctx: { scope: WorkKey; by: import("./route-doc.ts").WorkAuthor; prior: unknown },
 ) => Promise<import("./families.ts").FamiliesRefusal | null>;
 
-/** Work has one binding. `from` is the Save As source, never its identity. */
+/** Work has one binding. A Revit document is named by its SDK key. */
 const workFields = {
   route: z.string().min(1).max(100),
   target: z.null(),
   work: z.never().optional(),
-  open: z.never().optional(),
 };
 export const workKeySchema = z.discriminatedUnion("binding", [
-  z.object({
-    ...workFields,
-    binding: z.literal("address"),
-    target: addressSchema,
-    from: documentRefSchema.optional(),
-  }),
-  z.object({ ...workFields, binding: z.literal("open"), open: documentRefSchema }),
-  z.object({
+  z.strictObject({ ...workFields, binding: z.literal("document"), target: documentKeySchema }),
+  z.strictObject({
     ...workFields,
     binding: z.literal("workspace"),
     work: z.string().trim().min(1).max(200),
   }),
-  z.object({ ...workFields, binding: z.literal("host") }),
+  z.strictObject({ ...workFields, binding: z.literal("host") }),
 ]);
 export type WorkKey = z.infer<typeof workKeySchema>;
 
-/** Each closed binding owns admission; adapters supply current identity, never provenance. */
+/** Each binding owns admission against the current document key or named workspace. */
 export function workBinding(key: WorkKey) {
   return {
-    admits(target: DocumentRef, address: string | null | undefined, workspace = false): boolean {
+    admits(document: DocumentKey | null, workspace = false): boolean {
       switch (key.binding) {
-        case "open":
-          return key.open.session === target.session && key.open.openId === target.openId;
-        case "address":
-          return !!address && sameAddress(key.target, address as Address);
+        case "document":
+          return key.target === document;
         case "workspace":
           return workspace;
         case "host":
@@ -104,42 +89,23 @@ export function workBinding(key: WorkKey) {
   };
 }
 
-/** Construct a binding from the caller's resolved document or explicit workspace. */
-export function bindWork(
-  route: string,
-  target: Address | null,
-  work?: string,
-  open?: z.infer<typeof documentRefSchema>,
-): WorkKey {
+export function bindWork(route: string, target: DocumentKey | null, work?: string): WorkKey {
   if (work !== undefined) return { binding: "workspace", route, target: null, work };
-  if (target !== null)
-    return { binding: "address", route, target, ...(open ? { from: open } : {}) };
-  if (open) return { binding: "open", route, target: null, open };
+  if (target !== null) return { binding: "document", route, target };
   return { binding: "host", route, target: null };
 }
 
-/**
- * ADR 0030 rule 9: the one stored identity however a caller spelled it. GUID and Windows path case and
- * separators fold, as `sameAddress` compares them. Save As `from` is transport, not identity: it rides
- * until the first read carries the open-document Work onto the Address (RouteWorkspace #carryOver).
- */
-export function canonicalWorkKey(key: WorkKey): WorkKey {
-  if (key.binding !== "address") return key;
-  return { ...key, target: key.target.replaceAll("/", "\\").toLowerCase() as Address };
-}
+export const canonicalWorkKey = (key: WorkKey): WorkKey =>
+  bindWork(key.route, key.target, key.work);
 
-/** The one encoder for the persisted identity; `from` never enters it. */
 export function workKey(key: WorkKey): string {
-  const canonical = canonicalWorkKey(key);
-  switch (canonical.binding) {
+  switch (key.binding) {
     case "workspace":
-      return `${canonical.route}/workspace:${canonical.work}`;
-    case "open":
-      return `${canonical.route}/open:${canonical.open.session}/${canonical.open.openId}`;
-    case "address":
-      return `${canonical.route}/target:${canonical.target}`;
+      return `${key.route}/workspace:${key.work}`;
+    case "document":
+      return `${key.route}/document:${key.target}`;
     case "host":
-      return `${canonical.route}/target:`;
+      return `${key.route}/target:`;
   }
 }
 

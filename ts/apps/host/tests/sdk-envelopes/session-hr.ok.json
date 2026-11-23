@@ -1,5 +1,6 @@
 {
   "result": {
+    "lifecycle": null,
     "id": "acc-r2",
     "phase": "no-change",
     "how": "hot",
@@ -13,6 +14,7 @@
       },
       "bridge": {
         "bridge": "ready",
+        "lineage": null,
         "sessionDescriptor": "C:/Users/person/AppData/Local/Pe.Revit.Sdk/sessions/acc-r2/generations/20261014044702384/payload/Pe.App/Pe.App.session.json",
         "queue": {
           "health": "responsive",
@@ -35,6 +37,10 @@
             "modelGuid": null,
             "region": null,
             "openId": "ccf966d3488249b399dd81f90c0b5ef5",
+            "key": null,
+            "fence": null,
+            "kind": null,
+            "changeRevision": null,
             "window": "windowed",
             "isWorkshared": false,
             "isDetached": false,

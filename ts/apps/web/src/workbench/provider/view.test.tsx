@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import * as Atom from "effect/reactivity/Atom";
 // @vitest-environment jsdom
 /** First Send from a standalone tool: one chat, seeded only by the composer, the tool kept. */
@@ -286,7 +287,9 @@ test.each([false, true])(
     );
     await screen.findByText("fans");
     expect(draftTarget).toEqual(
-      missing ? null : { kind: "open", ref: { session: "s1", openId: "B" } },
+      missing
+        ? null
+        : { kind: "document", key: fixtureDocumentKey({ session: "s1", openId: "B" }) },
     );
   },
 );
@@ -307,7 +310,10 @@ function DraftDocumentControl() {
           options: [{ id: "A", label: "A.rvt" }],
           checked: () => head.targets.length > 0,
           pick: () => {
-            void head.toggle({ kind: "open", ref: { session: "s1", openId: "A" } });
+            void head.toggle({
+              kind: "document",
+              key: fixtureDocumentKey({ session: "s1", openId: "A" }),
+            });
           },
         },
       ]}
@@ -341,7 +347,11 @@ test("on /fans?target=A a new thread's draft binds to A among two open documents
     routeTree: root.addChildren([
       createRoute({ getParentRoute: () => root, path: "/fans", component: () => <p>fans</p> }),
     ]),
-    history: createMemoryHistory({ initialEntries: ["/fans?target=C%3A%2FJobs%2FA.rvt"] }),
+    history: createMemoryHistory({
+      initialEntries: [
+        `/fans?target=${encodeURIComponent(fixtureDocumentKey({ session: "s1", openId: "A" }))}`,
+      ],
+    }),
   });
   await router.load();
   client.threads.mockImplementation(async () => []);
@@ -352,7 +362,10 @@ test("on /fans?target=A a new thread's draft binds to A among two open documents
   );
   await screen.findByText("fans");
   expect(router.state.location.search).not.toHaveProperty("thread");
-  expect(draftTarget).toEqual({ kind: "open", ref: { session: "s1", openId: "A" } });
+  expect(draftTarget).toEqual({
+    kind: "document",
+    key: fixtureDocumentKey({ session: "s1", openId: "A" }),
+  });
   const control = screen.getByRole("button", { name: "Choose document" });
   expect(control.hasAttribute("disabled")).toBe(false);
   fireEvent.click(control);
@@ -361,12 +374,15 @@ test("on /fans?target=A a new thread's draft binds to A among two open documents
   // Toggling the same document back on restores the first-Send seed.
   fireEvent.click(screen.getByRole("option", { name: "A.rvt" }));
   await waitFor(() =>
-    expect(draftTarget).toEqual({ kind: "open", ref: { session: "s1", openId: "A" } }),
+    expect(draftTarget).toEqual({
+      kind: "document",
+      key: fixtureDocumentKey({ session: "s1", openId: "A" }),
+    }),
   );
   await act(() => send!("size it"));
   expect(client.create).toHaveBeenCalledTimes(1);
   expect(client.target).toHaveBeenCalledTimes(1);
-  expect(JSON.stringify(client.target.mock.calls[0])).toContain('"openId":"A"');
+  expect(JSON.stringify(client.target.mock.calls[0])).toContain('"key":"fixture:s1/A"');
 });
 
 // Review of c6bd362b, probe 2: a `?target` that names a document which is not open binds nothing.
@@ -396,7 +412,11 @@ test("a ?target naming a document that is not open leaves the draft unbound, nev
     routeTree: root.addChildren([
       createRoute({ getParentRoute: () => root, path: "/fans", component: () => <p>fans</p> }),
     ]),
-    history: createMemoryHistory({ initialEntries: ["/fans?target=C%3A%2FJobs%2FA.rvt"] }),
+    history: createMemoryHistory({
+      initialEntries: [
+        `/fans?target=${encodeURIComponent(fixtureDocumentKey({ session: "s1", openId: "A" }))}`,
+      ],
+    }),
   });
   await router.load();
   client.threads.mockImplementation(async () => []);
@@ -413,6 +433,9 @@ test("a ?target naming a document that is not open leaves the draft unbound, nev
   // With no pin, the same machine's sole document is the default, as before.
   act(() => router.history.push("/fans"));
   await waitFor(() =>
-    expect(draftTarget).toEqual({ kind: "open", ref: { session: "s1", openId: "B" } }),
+    expect(draftTarget).toEqual({
+      kind: "document",
+      key: fixtureDocumentKey({ session: "s1", openId: "B" }),
+    }),
   );
 });

@@ -11,8 +11,6 @@ import {
   routeOf,
   routeAt,
   placeCarry,
-  sameAddress,
-  type DocumentRef,
   type Carry,
   type LinkPage,
   type RouteKey,
@@ -76,41 +74,13 @@ const bindingOf = (route: string, link: string) => {
   return JSON.stringify([target ?? null, work ?? null, page]);
 };
 
-const sameRef = (a: DocumentRef, b: DocumentRef) =>
-  a.session === b.session && a.openId === b.openId;
-
-/** Work key semantics: the Place names the same workspace, Address (or a known exact lifetime of
- *  it), or exact open document as the resumed Work. No route-only guess. */
+/** Reuse a Place only when it owns the same Work key. */
 function holdsWork(tab: ThreadTab, route: string, resumed: Resumed): boolean {
   const key = resumed.key;
   if (tab.route !== route || !key) return false;
-  const { target: raw, work } = placeCarry(tab.route, tab.link);
+  const { target, work } = placeCarry(tab.route, tab.link);
   if (key.binding === "workspace") return work === key.work;
-  if (work !== undefined) return false;
-  const target = parseTarget(raw);
-  const request = target?.kind === "request" ? target.request : null;
-  const open = request?.kind === "open" ? request.ref : null;
-  switch (key.binding) {
-    case "host":
-      return target === null;
-    case "open":
-      return open !== null && sameRef(open, key.open);
-    case "address": {
-      const address =
-        target?.kind === "address"
-          ? target.address
-          : request?.kind === "named"
-            ? request.address
-            : null;
-      if (address) return sameAddress(address, key.target);
-      return (
-        open !== null &&
-        [...resumed.knownOpenRefs, ...(key.from ? [key.from] : [])].some((ref) =>
-          sameRef(ref, open),
-        )
-      );
-    }
-  }
+  return work === undefined && parseTarget(target) === key.target;
 }
 
 /** The route a tab holds at `pathname`: any but Pea's own page. */

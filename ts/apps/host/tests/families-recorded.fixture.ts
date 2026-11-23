@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -33,7 +34,7 @@ export async function familiesRecorded() {
       },
     },
   });
-  const key = bindWork("families", address("C:/model.rvt"));
+  const key = bindWork("families", fixtureDocumentKey(address("C:/model.rvt")));
   const recorded = nativeRecordings("retained-families-prepared").responses[
     "revit.matrix.loaded-families"
   ] as any;

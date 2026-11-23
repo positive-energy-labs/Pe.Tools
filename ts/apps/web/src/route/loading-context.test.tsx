@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { module as ducts } from "@pe/duct-systems-web/route";
 import { module as families } from "../families/route";
 import { publicRoutes } from "./route-discovery";
@@ -291,6 +292,7 @@ test("the real inventory hook feeds picker labels without fabricated pid and ret
         openDocuments: [
           {
             openId: "recorded-document",
+            key: fixtureDocumentKey({ session: "recorded-session", openId: "recorded-document" }),
             title: "Recorded project",
             address: null,
             isActive: true,
@@ -308,10 +310,9 @@ test("the real inventory hook feeds picker labels without fabricated pid and ret
   expect(document.body.textContent).not.toMatch(/pid (null|0)|observed/);
   act(() => send({ kind: "snapshot", key: "inventory", value: { sessions: "bad" } }));
   fireEvent.click(screen.getByText("Recorded project"));
-  expect(JSON.parse(write.mock.calls[0][0].get("target"))).toEqual({
-    kind: "open",
-    ref: { session: "recorded-session", openId: "recorded-document" },
-  });
+  expect(write.mock.calls[0][0].get("target")).toBe(
+    fixtureDocumentKey({ session: "recorded-session", openId: "recorded-document" }),
+  );
   view.unmount();
   registry.dispose();
 });

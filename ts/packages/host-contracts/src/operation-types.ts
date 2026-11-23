@@ -5,6 +5,7 @@ import {
 } from "./contracts/index.ts";
 import { hostOpKeys, type HostOps } from "./generated/host-ops.generated.ts";
 import { Schema } from "effect";
+import { bridgeDocumentLineageEventSchema } from "./contracts/bridge-protocol.ts";
 
 /** Bridge op keys, sourced from the checked-in live-session typegen output. */
 export type HostOperationKey = keyof HostOps;
@@ -72,6 +73,7 @@ export {
   HOST_RPC_SDK_SESSION_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_ORIGIN_HEADER,
 } from "./contracts/bridge-protocol.ts";
 
@@ -89,6 +91,14 @@ export const hostSessionScopeSchema = Schema.Struct({
   // Private exact attachment and product document lifetime, never selector text.
   bridgeSessionId: Schema.optional(Schema.String),
   openDocumentId: Schema.optional(Schema.String),
+  documentKey: Schema.optional(Schema.NonEmptyString),
+  documentFence: Schema.optional(
+    Schema.Struct({
+      incarnationId: Schema.NonEmptyString,
+      openId: Schema.NonEmptyString,
+      keyEpoch: Schema.Int,
+    }),
+  ),
 });
 
 export type HostSessionScope = Schema.Schema.Type<typeof hostSessionScopeSchema>;
@@ -497,6 +507,7 @@ export const bridgeSessionsListSchema = Schema.Struct({
       lane: Schema.optional(Schema.NullOr(Schema.String)),
       openDocumentCount: Schema.Number,
       openDocuments: Schema.NullOr(Schema.Array(bridgeDocumentSnapshotSchema)),
+      lineage: Schema.optional(Schema.NullOr(Schema.Array(bridgeDocumentLineageEventSchema))),
       processId: Schema.optional(Schema.NullOr(Schema.Number)),
       processStartUtcUnixMs: Schema.optional(Schema.NullOr(Schema.Number)),
       revitVersion: Schema.optional(Schema.NullOr(Schema.String)),

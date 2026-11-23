@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/agent-contracts";
 import { hostOffer } from "./host-ownership.ts";
 import type { HostOffers } from "@pe/host-internal/product";
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
@@ -311,8 +312,16 @@ function callRoutes(
       }
 
       if (entry.reading && composition?.retainedRead) {
+        const retainedScope = scope.documentKey
+          ? yield* (yield* SdkSession).resolve(scope).pipe(
+              Effect.map((session) => ({
+                bridgeSessionId: session.sessionId,
+                openDocumentId: session.openDocumentId,
+              })),
+            )
+          : scope;
         const response = yield* composition.retainedRead(
-          { key, input: request ?? {}, scope },
+          { key, input: request ?? {}, scope: retainedScope },
           readingBasisHeaders(req.headers),
         );
         recordOperation(
@@ -328,6 +337,7 @@ function callRoutes(
           ? yield* (yield* SdkSession).resolve(scope)
           : undefined;
       bridgeSessionId = resolvedSession?.sessionId ?? bridgeSessionId;
+      if (scope.documentKey && !entry.hostOnly) openDocumentId = resolvedSession?.openDocumentId;
       op = {
         key,
         tsOnly: isTsOnlyOperationKey(key),
@@ -427,6 +437,7 @@ function callRoutes(
                   ? Effect.succeed({
                       ...ref,
                       address: addressSchema.nullable().parse(document.address ?? null),
+                      key: documentKeySchema.safeParse(document.key).data ?? null,
                     })
                   : Effect.fail(
                       new InvalidRead({
@@ -567,6 +578,8 @@ function callRoutes(
                   bridgeSessionId,
                   openDocumentId,
                   requestId,
+                  undefined,
+                  openDocumentId === null ? undefined : scope.documentKey,
                 );
       // A joined Read names the dispatch that actually ran, never this caller's unsent id.
       const nativeRequestId =
@@ -848,31 +861,53 @@ function callRoutes(
       );
     },
   );
+  const captureTarget = (raw: unknown) =>
+    Effect.gen(function* () {
+      if (raw === undefined) return undefined;
+      const key = yield* Effect.try(() => documentKeySchema.parse(raw));
+      const session = yield* (yield* SdkSession).resolve({ documentKey: key });
+      return session.openDocumentId
+        ? { key, ref: { session: session.sessionId, openId: session.openDocumentId } }
+        : undefined;
+    });
+  const captureReader = (
+    bridge: RevitBridge["Service"],
+    target: { key: string } | undefined,
+  ): RevitBridge["Service"] =>
+    target
+      ? {
+          ...bridge,
+          invoke: (operation, input, session, open, request, act) =>
+            bridge.invoke(operation, input, session, open, request, act, target.key),
+        }
+      : bridge;
   const familyReadings = HttpRouter.add("*", "/family/readings", (req) =>
     RevitBridge.use((bridge) =>
       Effect.flatMap(req.method === "POST" ? req.json : Effect.succeed<Schema.Json>(null), (body) =>
-        Effect.tryPromise({
-          try: async () => {
-            if (req.method === "POST") {
-              if (!isRecord(body) || typeof body.key !== "string")
-                throw Error("A Family read key is required");
-              return Response.jsonUnsafe(
-                await readFamily(
-                  { ...body, key: body.key, scope: body.scope },
-                  observations(),
-                  bridge,
-                  actionDeps,
-                ),
-              );
-            }
-            const query = new URL(req.url, "http://host").searchParams;
-            if (query.has("id"))
-              return Response.jsonUnsafe(await observations().family(query.get("id")!));
-            const scope = workKeySchema.parse(JSON.parse(query.get("scope") ?? "{}"));
-            return Response.jsonUnsafe(await observations().familyReadings(scope));
-          },
-          catch: (error) => error,
-        }),
+        Effect.flatMap(captureTarget(isRecord(body) ? body.target : undefined), (target) =>
+          Effect.tryPromise({
+            try: async () => {
+              if (req.method === "POST") {
+                if (!isRecord(body) || typeof body.key !== "string")
+                  throw Error("A Family read key is required");
+                return Response.jsonUnsafe(
+                  await readFamily(
+                    { ...body, key: body.key, scope: body.scope, target },
+                    observations(),
+                    captureReader(bridge, target),
+                    actionDeps,
+                  ),
+                );
+              }
+              const query = new URL(req.url, "http://host").searchParams;
+              if (query.has("id"))
+                return Response.jsonUnsafe(await observations().family(query.get("id")!));
+              const scope = workKeySchema.parse(JSON.parse(query.get("scope") ?? "{}"));
+              return Response.jsonUnsafe(await observations().familyReadings(scope));
+            },
+            catch: (error) => error,
+          }),
+        ),
       ).pipe(
         Effect.catch((error) =>
           Effect.succeed(Response.jsonUnsafe({ error: said(error) }, { status: 409 })),
@@ -883,21 +918,23 @@ function callRoutes(
   const scheduleReadings = HttpRouter.add("POST", "/schedules/readings", (req) =>
     RevitBridge.use((bridge) =>
       Effect.flatMap(req.json, (body) =>
-        Effect.tryPromise({
-          try: async () => {
-            if (!isRecord(body) || typeof body.key !== "string")
-              throw Error("Schedule read key required");
-            return Response.jsonUnsafe(
-              await readSchedule(
-                { key: body.key, input: body.input, target: body.target },
-                observations(),
-                bridge,
-                actionDeps,
-              ),
-            );
-          },
-          catch: (error) => error,
-        }),
+        Effect.flatMap(captureTarget(isRecord(body) ? body.target : undefined), (target) =>
+          Effect.tryPromise({
+            try: async () => {
+              if (!isRecord(body) || typeof body.key !== "string")
+                throw Error("Schedule read key required");
+              return Response.jsonUnsafe(
+                await readSchedule(
+                  { key: body.key, input: body.input, target },
+                  observations(),
+                  captureReader(bridge, target),
+                  actionDeps,
+                ),
+              );
+            },
+            catch: (error) => error,
+          }),
+        ),
       ).pipe(
         Effect.catch((error) =>
           Effect.succeed(Response.jsonUnsafe({ error: said(error) }, { status: 409 })),
@@ -1053,12 +1090,15 @@ const RESOLVED_SESSION_HEADER = "x-pe-resolved-session";
 function resolvedTargetHeaders({
   session,
   documentRef,
+  documentKey,
 }: {
   session: string;
   documentRef?: { session: string; openId: string };
+  documentKey?: string;
 }): Record<string, string> {
   const headers: Record<string, string> = {};
   headers[RESOLVED_SESSION_HEADER] = session;
+  if (documentKey) headers["x-pe-resolved-document-key"] = encodeURIComponent(documentKey);
   if (documentRef?.session === session && documentRef.openId)
     headers["x-pe-resolved-open-id"] = encodeURIComponent(documentRef.openId);
   return headers;

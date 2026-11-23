@@ -51,7 +51,7 @@ export function registerTimelineSource(source: TimelineSource): () => void {
  * it; a client never sends it.
  */
 const timelineMembers = (works: readonly WorkKey[]): WorkKey[] => {
-  const bound = works.find((key) => key.binding === "address" || key.binding === "open");
+  const bound = works.find((key) => key.binding === "document");
   const members = works.filter((key) => key.route !== FINDINGS_OWNER);
   return bound ? [...members, { ...bound, route: FINDINGS_OWNER }] : members;
 };

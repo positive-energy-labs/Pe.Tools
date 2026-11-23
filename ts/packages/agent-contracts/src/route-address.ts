@@ -1,5 +1,6 @@
 import { routeDirectory } from "./generated/route-directory.ts";
 import { z } from "zod";
+import { documentKeyCodec, encodeDocumentKeyForUrl } from "./document-key.ts";
 import { INVALID } from "./page-keys.ts";
 import {
   bare,
@@ -73,6 +74,14 @@ const carryKeys = [
   "compare",
 ] as const;
 export type Carry = Partial<Record<(typeof carryKeys)[number], string>>;
+export function serializeRouteQuery(query: URLSearchParams): string {
+  const rest = new URLSearchParams(query);
+  rest.delete("target");
+  const target = documentKeyCodec.safeParse(query.get("target")).data;
+  return [rest.toString(), target ? `target=${encodeDocumentKeyForUrl(target)}` : ""]
+    .filter(Boolean)
+    .join("&");
+}
 type LinkedPage<R extends RouteKey> = R extends RouteKey
   ? LinkPage<R> & Omit<Carry, keyof FieldsOf<R>>
   : never;
@@ -263,7 +272,10 @@ function build(route: RouteKey) {
     );
     const carry: Carry = {};
     for (const key of carryKeys) {
-      const value = textOf(search[key])?.trim();
+      const value =
+        key === "target"
+          ? documentKeyCodec.safeParse(search[key]).data
+          : textOf(search[key])?.trim();
       if (value) carry[key] = value;
       else if (search[key] != null) problems.push({ kind: "non-text", field: key });
     }
@@ -286,7 +298,7 @@ function build(route: RouteKey) {
       if (written !== undefined) params.set(key, written);
     }
     for (const key of carryKeys) if (carry[key]) params.set(key, carry[key]);
-    const search = params.toString();
+    const search = serializeRouteQuery(params);
     return `${spec.path}${search ? `?${search}` : ""}`;
   };
 

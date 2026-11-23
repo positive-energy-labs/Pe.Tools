@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -46,7 +47,7 @@ afterEach(() =>
   }),
 );
 
-test("HTTP Work shares edits independently of thread targets and refuses forged live identities", async () => {
+test("HTTP Work shares edits by document key independently of thread targets", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pe-work-crossing-"));
   const a = { session: "session", openId: "a", address: address("C:/Models/A.rvt") };
   const b = { session: "session", openId: "b", address: address("C:/Models/B.rvt") };
@@ -69,10 +70,24 @@ test("HTTP Work shares edits independently of thread targets and refuses forged 
     revision: 4,
     targets: [
       {
-        request: { kind: "open", ref: { session: a.session, openId: a.openId } },
-        admission: { revision: 4, at: "2026-10-23T00:00:00Z", via: "local" },
+        request: {
+          kind: "document",
+          key: fixtureDocumentKey({ session: a.session, openId: a.openId }),
+        },
+        admission: {
+          lifetime: { session: a.session, openId: a.openId },
+          revision: 4,
+          at: "2026-10-23T00:00:00Z",
+          via: "local",
+        },
       },
-      { request: { kind: "open", ref: { session: b.session, openId: b.openId } }, admission: null },
+      {
+        request: {
+          kind: "document",
+          key: fixtureDocumentKey({ session: b.session, openId: b.openId }),
+        },
+        admission: null,
+      },
     ],
   };
   bindControl({
@@ -118,8 +133,8 @@ test("HTTP Work shares edits independently of thread targets and refuses forged 
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const query = (doc = b, target = doc.address) =>
-    new URLSearchParams({ open: `${doc.session}/${doc.openId}`, target }).toString();
+  const query = (doc = b) =>
+    new URLSearchParams({ target: fixtureDocumentKey(doc.address) }).toString();
   const request = (search: string, patches?: unknown[], revision = 0, caller: Caller = pea()) =>
     fetch(`${base}/pe/route-state/duct-systems${patches ? "/apply" : ""}?${search}`, {
       headers: { "content-type": "application/json", "x-test-author": caller.kind },
@@ -167,8 +182,7 @@ test("HTTP Work shares edits independently of thread targets and refuses forged 
       revision: 0,
       doc: { workingPhase: {} },
     });
-    // Omitting target= still resolves the saved B address, rather than inventing ephemeral Work.
-    const retained = await (await request("open=session/b")).json();
+    const retained = await (await request(query(b))).json();
     expect(retained).toMatchObject({
       revision: 1,
       doc: { workingPhase: { edit: { value: "Existing" } } },
@@ -203,16 +217,8 @@ test("HTTP Work shares edits independently of thread targets and refuses forged 
         )
       ).json(),
     ).toMatchObject({ ok: true, revision: 3 });
-    for (const search of [query(b, a.address)]) {
-      expect((await request(search)).status).toBe(403);
-      expect((await request(search, proposed, 3)).status).toBe(403);
-    }
-    for (const search of [
-      query(outside),
-      "open=session/closed",
-      `target=${encodeURIComponent(outside.address)}`,
-    ])
-      expect(await (await request(search)).json()).toMatchObject({ revision: 0 });
+    expect((await request("open=session/b", proposed, 3)).status).toBe(400);
+    expect(await (await request(query(outside))).json()).toMatchObject({ revision: 0 });
     documents = [a, outside];
     expect(await (await request(query())).json()).toMatchObject({ revision: 3 });
     documents = [a, b, outside];
@@ -222,7 +228,7 @@ test("HTTP Work shares edits independently of thread targets and refuses forged 
       ok: true,
       revision: 4,
     });
-    const key = bindWork("duct-systems", b.address);
+    const key = bindWork("duct-systems", fixtureDocumentKey(b.address));
     const before = await app.workspace.readRaw(key, "duct-systems");
     expect(before).toMatchObject({
       revision: 4,
@@ -278,14 +284,13 @@ const registrations = [
   },
 ];
 const open = {
-  binding: "open",
+  binding: "document",
   route: "test",
-  target: null,
-  open: { session: "session", openId: "closed" },
+  target: fixtureDocumentKey({ session: "session", openId: "closed" }),
 } as const;
-const path = "http://host/pe/route-state/test?open=session/closed";
+const path = `http://host/pe/route-state/test?target=${encodeURIComponent(open.target)}`;
 
-test("HTTP addressless Work survives workspace recreation and Save As carries it once", async () => {
+test("HTTP unsaved Work survives workspace recreation under its SDK key", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pe-work-"));
   try {
     const store = fileRouteDocumentStore(stateFixture(join(directory, "work")));
@@ -312,30 +317,11 @@ test("HTTP addressless Work survives workspace recreation and Save As carries it
     const read = await asHuman(app)(new Request(path));
     expect(await read.json()).toMatchObject({ revision: 1, doc: { count: 7 } });
     expect(
-      await restarted.read({ ...open, open: { ...open.open, openId: "replacement" } }, "test"),
+      await restarted.read(
+        { ...open, target: fixtureDocumentKey("project:unsaved:replacement") },
+        "test",
+      ),
     ).toBeNull();
-
-    // Save As still moves these exact lifetime bytes onto the stable Address.
-    const apply = () =>
-      new Request(path.replace("?", "/apply?"), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          expectedRevision: 1,
-          press: crypto.randomUUID(),
-          patches: [{ path: ["count"], value: 9 }],
-        }),
-      });
-    expect(await (await asHuman(app)(apply())).json()).toMatchObject({ ok: true });
-    const addressed = `${path}&target=${encodeURIComponent("C:\\Models\\Saved.rvt")}`;
-    expect(await (await asHuman(app)(new Request(addressed))).json()).toMatchObject({
-      revision: 2,
-      doc: { count: 9 },
-    });
-    expect(await (await asHuman(app)(new Request(addressed))).json()).toMatchObject({
-      revision: 2,
-      doc: { count: 9 },
-    });
   } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(
       () => {},
@@ -441,7 +427,12 @@ test("host HTTP preserves addressless Work through close and replacement bridge 
                 const read = await asHuman(host)(new Request(path));
                 expect(await read.json()).toMatchObject({ revision: 1, doc: { count: 7 } });
                 const replacement = await asHuman(host)(
-                  new Request(path.replace("session/closed", "session/replacement")),
+                  new Request(
+                    path.replace(
+                      encodeURIComponent(open.target),
+                      encodeURIComponent(fixtureDocumentKey("project:unsaved:replacement")),
+                    ),
+                  ),
                 );
                 expect(await replacement.json()).toMatchObject({ revision: 0, doc: { count: 0 } });
                 expect(frames.filter((frame) => frame.value?.action === "discard")).toEqual([]);
@@ -474,7 +465,7 @@ test("HTTP authored writes enforce short local revision checks", async () => {
       revision: 1,
       targets: [
         {
-          request: { kind: "named", session: "session", address: address("C:/Models/A.rvt") },
+          request: { kind: "document", key: fixtureDocumentKey(address("C:/Models/A.rvt")) },
           admission: null,
         },
       ],
@@ -541,12 +532,16 @@ test("HTTP authored writes enforce short local revision checks", async () => {
   expect(
     await asHuman(app)(new Request("http://local/pe/capabilities?session=session-exact")),
   ).toMatchObject({ status: 200 });
-  expect(catalogReads).toContainEqual({ bridgeSessionId: "session-exact", session: undefined });
+  expect(catalogReads).toContainEqual({
+    bridgeSessionId: "session-exact",
+    documentKey: undefined,
+    session: undefined,
+  });
   const response = await asHuman(app)(
-    new Request("http://local/pe/route-state/test-route?target=not-an-address"),
+    new Request("http://local/pe/route-state/test-route?target="),
   );
   expect(response.status).toBe(400);
-  expect(await response.json()).toMatchObject({ error: /invalid Target/ });
+  expect(await response.json()).toMatchObject({ error: /Expected a document key/ });
   // E2E-J1: a registered route with no Work reads the empty document at r0.
   const absent = await asHuman(app)(
     new Request(`http://local/pe/route-state/test-route?${queryA}`),

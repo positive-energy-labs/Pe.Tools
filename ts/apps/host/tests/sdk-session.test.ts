@@ -5,6 +5,7 @@ import { SdkSession, SdkDriver, readSessionScope } from "../src/sdk-session.ts";
 import {
   HOST_RPC_SDK_SESSION_HEADER,
   HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
@@ -26,6 +27,13 @@ test("the public session header decodes exact identity without a private broker 
   ).toThrow();
 });
 
+test("the document read header carries the opaque key once and excludes a lifetime", () => {
+  const key = "project:file:c:/models/A %2B+#.rvt";
+  const header = { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key) };
+  expect(readSessionScope(header)).toEqual({ documentKey: key });
+  expect(() => readSessionScope({ ...header, [HOST_RPC_DOCUMENT_HEADER]: "old" })).toThrow();
+});
+
 effectTest(
   "scoped SDK cache invalidates on bridge changes and never falls back across incarnations or owners",
   () =>
@@ -37,6 +45,8 @@ effectTest(
       let changesDuringResolution = 0;
       let changed: (() => void) | undefined;
       let duplicate = false;
+      let lifetime = "open";
+      const documentKey = "project:file:c:/models/a.rvt";
       const bridge = detachedBridge({
         list: Effect.sync(() => [
           sessionView({
@@ -46,7 +56,7 @@ effectTest(
             sdkSessionId: "sdk-session",
             processId: process.pid,
             processStartUtcUnixMs: startedAt,
-            state: { openDocuments: [{ openId: "open" }] },
+            state: { openDocuments: [{ openId: lifetime, key: documentKey }] },
           }),
           ...(duplicate
             ? [
@@ -57,6 +67,7 @@ effectTest(
                   sdkSessionId: "sdk-session",
                   processId: process.pid + 1,
                   processStartUtcUnixMs: startedAt,
+                  state: { openDocuments: [{ openId: "another-open", key: documentKey }] },
                 }),
               ]
             : []),
@@ -178,5 +189,22 @@ effectTest(
       expect(
         (yield* exactRead({ ...exact, openDocumentId: "closed" }).pipe(Effect.result))._tag,
       ).toBe("Failure");
+
+      const keyed = { documentKey };
+      const readByKey = sdk
+        .resolve(keyed)
+        .pipe(
+          Effect.provideService(
+            RequestIdentity,
+            admittedRequestIdentity({ kind: "anonymous" }, keyed),
+          ),
+        );
+      expect((yield* readByKey).openDocumentLifetime).toEqual({ openId: "open" });
+      lifetime = "reopened";
+      changed?.();
+      expect((yield* readByKey).openDocumentLifetime).toEqual({ openId: "reopened" });
+      duplicate = true;
+      const ambiguous = yield* readByKey.pipe(Effect.result);
+      expect(ambiguous).toMatchObject({ _tag: "Failure", failure: { message: "ambiguous" } });
     }),
 );

@@ -24,7 +24,7 @@ export interface Pinnable {
   title: string;
   address: string | null;
   revit: string;
-  ref: { session: string; openId: string };
+  key: import("@pe/agent-contracts").DocumentKey;
 }
 
 /** What a write would do, in the chip's own words. */
@@ -42,9 +42,7 @@ const THREADS = "Follow a thread";
 const DOCUMENTS = "Pin a document";
 const BINDING = "Binding… the host answers once it has listed the Pods.";
 const keyOf = (choice: Choice) =>
-  choice.kind === "thread"
-    ? `thread:${choice.thread.id}`
-    : `doc:${choice.doc.ref.session}/${choice.doc.ref.openId}`;
+  choice.kind === "thread" ? `thread:${choice.thread.id}` : `doc:${choice.doc.key}`;
 const search = (choice: Choice) => ({
   text:
     choice.kind === "thread"
@@ -84,14 +82,7 @@ export function BindPicker({
   const writes = (thread: HarnessThreadSummary) =>
     thread.head.targets.some(
       (target) =>
-        target.admission !== null &&
-        target.request.kind === "open" &&
-        documents?.some(
-          (doc) =>
-            target.request.kind === "open" &&
-            doc.ref.session === target.request.ref.session &&
-            doc.ref.openId === target.request.ref.openId,
-        ),
+        target.admission !== null && documents?.some((doc) => doc.key === target.request.key),
     );
   const items = useMemo<Choice[]>(
     () => [
@@ -103,9 +94,7 @@ export function BindPicker({
   const bound = items.find((choice) =>
     choice.kind === "thread"
       ? binding?.kind === "thread" && binding.thread === choice.thread.id
-      : binding?.kind === "pinned" &&
-        binding.ref.session === choice.doc.ref.session &&
-        binding.ref.openId === choice.doc.ref.openId,
+      : binding?.kind === "pinned" && binding.key === choice.doc.key,
   );
   const list = useList({
     ...(inventory ? listOf(inventory, () => items) : {}),
@@ -122,7 +111,7 @@ export function BindPicker({
     onPick: (choice) =>
       choice.kind === "thread"
         ? onBind({ kind: "thread", thread: choice.thread.id })
-        : onBind({ kind: "pinned", ref: choice.doc.ref }),
+        : onBind({ kind: "pinned", key: choice.doc.key }),
   });
   return (
     <div

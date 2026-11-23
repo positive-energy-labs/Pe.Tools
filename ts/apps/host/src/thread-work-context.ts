@@ -3,12 +3,11 @@ import { z } from "zod";
 import {
   addressSchema,
   bindWork,
-  documentRefSchema,
-  documentRequestSchema,
+  documentKeySchema,
   routeAddress,
   routeOf,
   placeCarry,
-  sameAddress,
+  type DocumentKey,
   workKey,
   workKeySchema,
   type Address,
@@ -17,6 +16,7 @@ import {
 } from "@pe/agent-contracts";
 
 interface DocumentObservation {
+  key: DocumentKey | null;
   ref: DocumentRef;
   address: Address | null;
   name: string;
@@ -30,7 +30,7 @@ const threadWorkContextSchema = z.object({
       id: z.string().min(1),
       name: z.string().min(1).nullable(),
       address: addressSchema.nullable(),
-      refs: z.array(documentRefSchema),
+      key: documentKeySchema,
     }),
   ),
   works: z.array(z.object({ key: workKeySchema, documentId: z.string().min(1).nullable() })),
@@ -42,24 +42,15 @@ export const readWorkContext = (value: unknown): ThreadWorkContext | null =>
     ? emptyWorkContext()
     : (threadWorkContextSchema.safeParse(value).data ?? null);
 
-export const sameDocumentRef = (a: DocumentRef | null, b: DocumentRef | null) =>
-  a !== null && b !== null && a.session === b.session && a.openId === b.openId;
-
 function rememberDocument(
   context: ThreadWorkContext,
-  input: { address: Address | null; ref: DocumentRef | null; name?: string },
+  input: { key: DocumentKey; address: Address | null; name?: string },
 ): { context: ThreadWorkContext; document: ThreadWorkContext["documents"][number] | null } {
-  // Save As keeps the old Address's context: one open lifetime is not authority to merge two files.
-  const matches = context.documents.filter(
-    (doc) =>
-      (input.address !== null && doc.address !== null && sameAddress(doc.address, input.address)) ||
-      ((input.address === null || doc.address === null) &&
-        doc.refs.some((ref) => sameDocumentRef(ref, input.ref))),
-  );
-  if (matches.length > 1) return { context, document: null };
+  const matches = context.documents.filter((doc) => doc.key === input.key);
   const held = matches[0];
   const document = {
     id: held?.id ?? randomUUID(),
+    key: input.key,
     // No title evidence means no label. A cloud id or an open lifetime is not a document name.
     name:
       input.name?.trim() ||
@@ -67,10 +58,6 @@ function rememberDocument(
       (input.address && /[\\/]/.test(input.address) ? input.address.split(/[\\/]/).at(-1) : null) ||
       null,
     address: input.address ?? held?.address ?? null,
-    refs:
-      input.ref && !held?.refs.some((ref) => sameDocumentRef(ref, input.ref))
-        ? [...(held?.refs ?? []), input.ref]
-        : (held?.refs ?? []),
   };
   return {
     document,
@@ -91,8 +78,8 @@ export function rememberTarget(
 ) {
   const live = observe?.(request);
   return rememberDocument(context, {
-    address: live?.address ?? (request.kind === "named" ? request.address : null),
-    ref: live?.ref ?? (request.kind === "open" ? request.ref : null),
+    key: request.key,
+    address: live?.address ?? null,
     name: live?.name || label,
   });
 }
@@ -102,7 +89,7 @@ export function rememberPlace(
   context: ThreadWorkContext,
   route: string,
   link: string,
-  observe?: ObserveDocument,
+  _observe?: ObserveDocument,
 ): ThreadWorkContext {
   const carry = placeCarry(route, link);
   const builtin = routeOf(route);
@@ -112,34 +99,18 @@ export function rememberPlace(
       ).page
     : {};
   let document: ThreadWorkContext["documents"][number] | null = null;
-  if (carry.target) {
-    const namedAddress = addressSchema.safeParse(carry.target);
-    if (namedAddress.success) {
-      ({ context, document } = rememberDocument(context, {
-        address: namedAddress.data,
-        ref: null,
-      }));
-    } else {
-      try {
-        const request = documentRequestSchema.safeParse(JSON.parse(carry.target));
-        if (request.success)
-          ({ context, document } = rememberTarget(context, request.data, undefined, observe));
-      } catch (error) {
-        console.warn("ts/apps/host/src/thread-work-context.ts: fallback after failure", error);
-        // A legacy session shorthand is not enough to invent a document relationship.
-      }
-    }
+  const parsed = documentKeySchema.safeParse(carry.target);
+  if (parsed.success) {
+    ({ context, document } = rememberDocument(context, {
+      key: parsed.data,
+      address: null,
+    }));
   }
   const workspace =
     carry.work ||
     ("workspaceId" in page && typeof page.workspaceId === "string" ? page.workspaceId : undefined);
   if (carry.target && !document) return context;
-  const key = bindWork(
-    route,
-    document?.address ?? null,
-    workspace,
-    document?.address ? undefined : document?.refs.at(-1),
-  );
+  const key = bindWork(route, document?.key ?? null, workspace);
   const id = workKey(key);
   const documentId = document?.id ?? null;
   const previous = context.works.filter(

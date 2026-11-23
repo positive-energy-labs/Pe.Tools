@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { settle } from "../effect-test.ts";
 import { Exit, Layer, Scope } from "effect";
 import { admittedBuiltinsLayer } from "../../src/admitted-builtins.ts";
@@ -57,7 +58,7 @@ async function admittedWorkspace(
 }
 
 const at = address("c:\\models\\j1.rvt");
-const scope = { binding: "address" as const, route: "families", target: at };
+const scope = { binding: "document" as const, route: "families", target: fixtureDocumentKey(at) };
 // One loaded family, "Casework", with one type. Its element id changes on every reload; its name does not.
 const loaded = [{ familyId: 3573700, familyName: "Casework", types: [{ typeName: "12 X 4" }] }];
 
@@ -106,7 +107,12 @@ const liveHost = (): HostCall =>
             connected: true,
             sessionId: "session-0875810ce11c3ab9",
             openDocuments: [
-              { openId: "4f27e503561449978eab2c0d293ebd38", address: projectA, isActive: true },
+              {
+                openId: "4f27e503561449978eab2c0d293ebd38",
+                key: fixtureDocumentKey(projectA),
+                address: projectA,
+                isActive: true,
+              },
             ],
           },
         ],
@@ -120,7 +126,11 @@ const liveHost = (): HostCall =>
 async function ProjectAWork(familyNames: string[], categoryNames = ["Air Terminals"]) {
   const target = address(projectA);
   const work = await admittedWorkspace(hostLoadedFamilies(undefined, liveHost()));
-  const at = { binding: "address" as const, route: "families", target };
+  const at = {
+    binding: "document" as const,
+    route: "families",
+    target: fixtureDocumentKey(target),
+  };
   const scoped = { categoryNames, familyNames, placementScope: "AllLoaded" };
   return {
     work,
@@ -219,7 +229,11 @@ async function seededWork(doc: unknown, host: HostCall = liveHost()) {
     }) as HostCall),
     { version: 1, schemaVersion: familiesSpec.schemaVersion ?? 1, revision: 1, doc },
   );
-  return { work, at: { binding: "address" as const, route: "families", target }, calls };
+  return {
+    work,
+    at: { binding: "document" as const, route: "families", target: fixtureDocumentKey(target) },
+    calls,
+  };
 }
 
 const exhaustScope = {

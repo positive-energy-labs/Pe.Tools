@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { notices as storedNotices } from "@pe/host-contracts/kinds";
 import { stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { dirname as storedParent } from "node:path";
@@ -51,7 +55,10 @@ test.each(["firm", "project"] as const)(
         /^\.\.(?:[\\/]|$)/,
       );
       let target: unknown = { kind: "host" };
-      let documentRef: { session: string; openId: string } | undefined;
+      const openId = "target-open";
+      const fence = fixtureFence({ openId });
+      const documentKey =
+        tier === "project" ? fixtureDocumentKey("project:unsaved:settings") : null;
       if (tier === "project") {
         socket = new WebSocket(
           `${host.base.replace("http:", "ws:")}${BRIDGE_PATH}?${HOST_RUNTIME_SERVICE_QUERY}=${hostOwnership.serviceName}`,
@@ -84,7 +91,9 @@ test.each(["firm", "project"] as const)(
                 runtimeAssemblies: [],
                 openDocuments: [
                   {
-                    openId: "target-open",
+                    openId,
+                    key: documentKey,
+                    fence,
                     title: "Target",
                     address: null,
                     isActive: false,
@@ -98,8 +107,8 @@ test.each(["firm", "project"] as const)(
         );
         const registered = await ack;
         expect(registered.registrationAck?.accepted).toBe(true);
-        documentRef = { session: registered.registrationAck!.sessionId!, openId: "target-open" };
-        target = { kind: "document", ref: documentRef };
+        const ref = { session: registered.registrationAck!.sessionId!, openId };
+        target = { kind: "document", ref, key: documentKey, fence };
       }
       const headers = { "content-type": "application/json", "x-pe-context": host.terminal };
       const id = randomUUID();
@@ -227,9 +236,7 @@ test.each(["firm", "project"] as const)(
           reason: expect.stringContaining(sha256Hex(prior)),
         },
       ]);
-      const works = [
-        bindWork("duct-systems", null, documentRef ? undefined : "tier-proof", documentRef),
-      ];
+      const works = [bindWork("duct-systems", documentKey, documentKey ? undefined : "tier-proof")];
       const timeline = async () => {
         const response = await fetch(`${host.base}/pe/reads/value`, {
           method: "POST",
@@ -245,9 +252,7 @@ test.each(["firm", "project"] as const)(
         expect(wire, JSON.stringify(wire)).toMatchObject({ state: "current" });
         return workTimelineSchema.parse(wire.value.data);
       };
-      const query = documentRef
-        ? `open=${encodeURIComponent(`${documentRef.session}/${documentRef.openId}`)}`
-        : "work=tier-proof";
+      const query = documentKey ? `target=${encodeURIComponent(documentKey)}` : "work=tier-proof";
       const undo = async (expected: unknown) =>
         (
           await fetch(`${host.base}/pe/route-state/duct-systems/history?${query}`, {

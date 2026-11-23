@@ -37,6 +37,7 @@ export const opsCatalogRoute = (spa: SpaFallback) =>
             !scope.session &&
             !scope.bridgeSessionId &&
             !scope.openDocumentId &&
+            !scope.documentKey &&
             !sessionParam &&
             (yield* (yield* RevitBridge).list).length === 0
           )

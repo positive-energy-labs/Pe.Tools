@@ -35,14 +35,13 @@ export {
 async function captureCaller(override?: DocumentRequest) {
   const scope = await scopeOf();
   const target = override ?? soleTarget(scope ? headRequests(scope) : []);
-  if (target?.kind !== "open")
+  if (!target)
     throw new Error(
-      "capture_view requires one exact open document. Pass target {kind: open, ref: {session, openId}} from pe_find, or ask the user to add the document to this thread in the composer.",
+      "capture_view requires one exact open document. Pass target {kind: document, key: <DocumentKey>} from pe_find, or ask the user to add the document to this thread in the composer.",
     );
   return new HostRpcCaller({
     hostBaseUrl: peaHostBaseUrl(),
-    bridgeSessionId: target.ref.session,
-    openDocumentId: target.ref.openId,
+    documentKey: target.key,
   });
 }
 
@@ -52,7 +51,7 @@ const captureView = createTool({
   description: `${capture.description} Reads need no grant. An exact document target overrides this capture only; omission follows the thread head.`,
   inputSchema: capture.inputSchema.extend({
     target: z
-      .union([documentRequestSchema.options[0], capture.inputSchema.shape.target.unwrap().strict()])
+      .union([documentRequestSchema, capture.inputSchema.shape.target.unwrap().strict()])
       .optional()
       .describe(
         "Exact open document read override, or a view selector within the thread head's document. Omit to follow the current head.",

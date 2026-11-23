@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import {
   address,
   emptyThreadHead,
@@ -21,7 +22,7 @@ import { BindPicker } from "./bind-picker";
 afterEach(cleanup);
 
 test.each(["Chadds_detached.rvt", null])(
-  "a detached inventory row (%s) can be picked by lifetime",
+  "a detached inventory row (%s) can be picked by its key",
   (address) => {
     const onBind = vi.fn();
     const ref = { session: "S", openId: "detached" };
@@ -31,14 +32,19 @@ test.each(["Chadds_detached.rvt", null])(
         back="/bind"
         reading={null}
         threads={[]}
-        documents={[{ title: "Chadds detached", address, ref, revit: "Revit 2025" }]}
+        documents={[
+          { title: "Chadds detached", address, key: fixtureDocumentKey(ref), revit: "Revit 2025" },
+        ]}
         outcome={null}
         onBind={onBind}
       />,
     );
     fireEvent.click(screen.getByText("Chadds detached"));
     expect(onBind).toHaveBeenCalledOnce();
-    expect(pageChoiceSchema.parse(onBind.mock.calls[0]![0])).toEqual({ kind: "pinned", ref });
+    expect(pageChoiceSchema.parse(onBind.mock.calls[0]![0])).toEqual({
+      kind: "pinned",
+      key: fixtureDocumentKey(ref),
+    });
   },
 );
 
@@ -66,7 +72,7 @@ const thread = (id: string, title: string): HarnessThreadSummary =>
       ...emptyThreadHead,
       targets: [
         {
-          request: { kind: "named", session: "S", address: address(MODEL) },
+          request: { kind: "document", key: fixtureDocumentKey(address(MODEL)) },
           label: "Project A MEP",
           admission: null,
         },
@@ -87,13 +93,13 @@ test("the picker shows what the host resolved and binds a thread, a pin, or noth
           title: "Project A MEP",
           address: MODEL,
           revit: "Revit 2025 · pid 10",
-          ref: { session: "S", openId: "A" },
+          key: fixtureDocumentKey({ session: "S", openId: "A" }),
         },
         {
           title: "Project1",
           address: null,
           revit: "Revit 2025 · pid 10",
-          ref: { session: "S", openId: "B" },
+          key: fixtureDocumentKey({ session: "S", openId: "B" }),
         },
       ]}
       outcome={null}
@@ -107,8 +113,14 @@ test("the picker shows what the host resolved and binds a thread, a pin, or noth
   fireEvent.click(screen.getByText("Duct loss walk"));
   expect(onBind).toHaveBeenLastCalledWith({ kind: "thread", thread: "t-duct-1" });
   fireEvent.click(screen.getAllByText("Project A MEP").at(-1)!);
-  expect(onBind).toHaveBeenLastCalledWith({ kind: "pinned", ref: { session: "S", openId: "A" } });
+  expect(onBind).toHaveBeenLastCalledWith({
+    kind: "pinned",
+    key: fixtureDocumentKey({ session: "S", openId: "A" }),
+  });
   // An unsaved document still has an exact lifetime to pin.
   fireEvent.click(screen.getByText("Project1"));
-  expect(onBind).toHaveBeenLastCalledWith({ kind: "pinned", ref: { session: "S", openId: "B" } });
+  expect(onBind).toHaveBeenLastCalledWith({
+    kind: "pinned",
+    key: fixtureDocumentKey({ session: "S", openId: "B" }),
+  });
 });

@@ -10,6 +10,11 @@ import {
   writeState,
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
+import {
+  documentKeySchema,
+  documentLineageEventSchema,
+  openFenceSchema,
+} from "@pe/agent-contracts";
 import type {
   ActionReceipt,
   DocumentRef,
@@ -1122,6 +1127,11 @@ export function machineSources(
               z.object({
                 sessionId: z.string(),
                 openId: z.string().nullable(),
+                key: documentKeySchema.nullable(),
+                fence: openFenceSchema.nullable(),
+                kind: z.string().nullable(),
+                persistence: z.string().nullable(),
+                changeRevision: z.number().nullable(),
                 title: z.string().nullable(),
                 path: z.string().nullable(),
                 isModified: z.boolean(),
@@ -1203,12 +1213,15 @@ export const bridgeAttachments = Effect.fn("machine.attachments")(function* (
               view.state?.documentIdentity === DOCUMENT_IDENTITY_AUTHORITY
                 ? DOCUMENT_IDENTITY_AUTHORITY
                 : null,
+            lineage: documentLineageEventSchema.array().safeParse(view.state?.documentLineage).data,
             documents: view.state
               ? view.state.openDocuments.map((doc) => ({
                   session: view.sessionId!,
                   openId: doc.openId,
                   title: doc.title,
                   address: doc.address ?? null,
+                  key: documentKeySchema.safeParse(doc.key).data ?? null,
+                  fence: doc.fence ?? null,
                   isFamilyDocument: doc.isFamilyDocument,
                   isActive: doc.isActive,
                 }))

@@ -1,13 +1,11 @@
+import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
-import { address, bindWork, workKey } from "@pe/agent-contracts";
+import { bindWork, workKey } from "@pe/agent-contracts";
 import { RouteWorkspace, type RouteDocumentStore } from "../src/route-workspace.ts";
 
 test("instance discovery validates actual persisted Work and never reads, creates, or migrates a scope", async () => {
-  const scope = bindWork("family", address("C:\\Models\\Saved.rvt"), undefined, {
-    session: "s",
-    openId: "before-save",
-  });
+  const scope = bindWork("family", fixtureDocumentKey("project:file:c:/models/saved.rvt"));
   const getState = vi.fn(async () => null);
   const setState = vi.fn(async () => {});
   const store: RouteDocumentStore = {
@@ -47,7 +45,7 @@ test("instance discovery validates actual persisted Work and never reads, create
   expect(result.works).toEqual([
     {
       id: workKey(scope),
-      scope: bindWork("family", address("c:\\models\\saved.rvt")),
+      scope,
       route: "family",
       title: "Family",
       revision: 5,

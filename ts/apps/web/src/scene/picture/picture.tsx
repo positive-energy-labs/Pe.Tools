@@ -27,7 +27,7 @@ import { PictureReadout } from "@pe/kit/lang/readout";
 import { nameOrFallback } from "@pe/kit/lang/subject-text";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import type { TeachingPaneRender } from "@pe/kit/lang/teaching-layout";
-import { toggleLayer, type PicturePage } from "@pe/agent-contracts";
+import { toggleLayer, type DocumentKey, type PicturePage } from "@pe/agent-contracts";
 import { useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { useElementIndex, type ElementIndex } from "@pe/web-kernel/element-index";
@@ -66,7 +66,6 @@ export type PictureContext = Extract<ContextRepresentation, "overview" | "meshes
 /** Zero-native-geometry overview is the default; detail is an explicit read (kaitpw, 2026-11-02). */
 export const CONTEXT_DEFAULT = "overview" satisfies PictureContext;
 
-type DocRef = { session: string; openId: string };
 type Move = { history: "push" | "replace" };
 /** The capture request a focus asks for; null when nothing is walked or near. */
 function captureRequest(
@@ -159,8 +158,8 @@ export function Picture<L extends string, F extends string>({
   /** `native` follows the snapshot revision; `doc` is the bound document that keeps retention;
    * `label` names what a retained read shows; `refreshing` holds the last read while re-reading. */
   source: {
-    native: DocRef | null;
-    doc: DocRef | null;
+    native: DocumentKey | null;
+    doc: DocumentKey | null;
     version: string;
     label: string;
     refreshing: boolean;
@@ -251,8 +250,7 @@ export function Picture<L extends string, F extends string>({
   // Capture provenance owns visual retention; the bound document remains its fallback
   // while pricing withdraws capture readiness. Neither grants native action authority.
   const pictureDocument = native ?? source.doc;
-  const pictureKey =
-    pictureDocument && request ? `${pictureDocument.session}/${pictureDocument.openId}` : null;
+  const pictureKey = request ? pictureDocument : null;
   const { read, holding } = usePictureRead(capture, pictureKey, source.label, source.refreshing);
   const bounds = usePictureBounds(read.meshes, content.lines);
   // Dev only: `?strands=fixture` draws strands from the content's centrelines (else the meshes').

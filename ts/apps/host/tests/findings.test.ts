@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { settle } from "./effect-test.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
@@ -70,7 +71,7 @@ async function doors() {
   const socket = await native.connect();
   const { saved, workspace } = memory();
   const target = address("C:/model.rvt");
-  const key = bindWork("findings", target);
+  const key = bindWork("findings", fixtureDocumentKey(target));
   const revision = async () => (await workspace.view(key, "findings"))?.revision ?? 0;
   const peaCaller = approvedPea("findings-doors");
   const post = native.actions({ workspace });
@@ -170,7 +171,7 @@ async function doors() {
       ),
     /** As a client presses undo: it names its route's Work only, and sends back the step the read shows. */
     async undo(caller: Caller, by: "human" | "pea") {
-      const works = [bindWork("pumps", target)];
+      const works = [bindWork("pumps", fixtureDocumentKey(target))];
       const shown = await hostTimeline(workspace, native.journal).read(works, by);
       return this.door("history", { direction: "undo", works, expected: shown.undo }, caller);
     },
@@ -310,7 +311,7 @@ test("either author retracts any finding; retracting one that is gone is refused
  */
 test("findings.say twice mints two ids from ids.mint() and two times from clock.now(); rule and retract each take a press of their own", async () => {
   const { workspace } = memory();
-  const key = bindWork("findings", address("C:/model.rvt"));
+  const key = bindWork("findings", fixtureDocumentKey(address("C:/model.rvt")));
   const minted: string[] = [];
   const ctx = {
     caller: human,
@@ -462,7 +463,7 @@ test("a row verb's own route handle (Pumps, Families) addresses the same documen
 test("journal admission refuses findings.say with another document's Work", async () => {
   const d = await doors();
   try {
-    const other = bindWork("findings", address("C:/other.rvt"));
+    const other = bindWork("findings", fixtureDocumentKey(address("C:/other.rvt")));
     const refusal = await d.refusedCall(
       "findings.say",
       { ...input("x1", port, "note"), work: workHandle(other, 0) },

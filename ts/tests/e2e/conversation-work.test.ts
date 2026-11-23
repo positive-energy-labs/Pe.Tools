@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../packages/agent-contracts/tests/document-fixture.ts";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -842,7 +843,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
             return null;
           }
         }, "retained unsaved Work opens at its exact original lifetime");
-        expect(request).toEqual({ kind: "open", ref: UNSAVED_REF });
+        expect(request).toEqual({ kind: "document", key: fixtureDocumentKey(UNSAVED_REF) });
         const expectedKey = readingKey({
           kind: "work",
           ...bindWork("fans", null, undefined, UNSAVED_REF),

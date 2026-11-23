@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { ObservationFiles } from "@pe/host-internal/observation-files";
 import { captureStore } from "./effect-test.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -16,7 +17,7 @@ test("progress survives reconstruction, shares family blobs, and never replaces 
     familyNames: [],
     placementScope: "AllLoaded" as const,
   };
-  const work = bindWork("families", address("C:/air.rvt"), undefined, document);
+  const work = bindWork("families", fixtureDocumentKey(address("C:/air.rvt")));
   const family = {
     familyId: 1,
     familyUniqueId: "u1",

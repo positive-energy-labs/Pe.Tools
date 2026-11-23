@@ -237,7 +237,7 @@ function KernelPicture({
   );
 
   // The capture follows the pane's own read unless the overlay names another (a geometry read that outlives a re-price).
-  const doc = draw.target?.kind === "document" ? draw.target.ref : null;
+  const doc = draw.target?.kind === "document" ? (draw.target.key ?? null) : null;
   const follows = parts.source ?? {
     version: draw.value.state === "ready" ? (draw.value.publication?.evaluation ?? "") : "",
     current: draw.value.state === "ready",

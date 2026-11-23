@@ -27,6 +27,8 @@ export function processOf(row: SessionObservation): ProcessIdentity | null {
       return row.attempt.attempt === "launched" ? row.attempt.process : null;
     case "failed-receipt":
       return row.failure.source === "journal" ? row.failure.process : null;
+    case "unverifiable-receipt":
+      return row.process;
   }
 }
 
@@ -56,6 +58,8 @@ export function phaseOf(row: SessionObservation): Phase {
     case "gone-receipt":
       return "gone";
     case "failed-receipt":
+      return "failed";
+    case "unverifiable-receipt":
       return "failed";
   }
 }

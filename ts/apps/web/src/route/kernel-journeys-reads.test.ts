@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { VOCABULARY } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
@@ -221,7 +225,7 @@ test("JZ Plan route switch: Ducts reads preserve the Fans seal; changed Work sta
     )!;
     for (const route of ["fans", "duct-systems"])
       expect(
-        (await j.host.workspace.start(bindWork(route, path, undefined, ref), {}, "human")).ok,
+        (await j.host.workspace.start(bindWork(route, fixtureDocumentKey(path)), {}, "human")).ok,
       ).toBe(true);
     const work = createWorkFeedClient(
       { subscribe: observeResources(j.host.workspace, { observe: () => () => {} }), dirty() {} },
@@ -507,7 +511,7 @@ async function journey(recorded: Parameters<typeof fixture>[1] = {}) {
   );
   let search = new URLSearchParams();
   const input = {
-    target: { kind: "document" as const, ref },
+    target: { kind: "document" as const, ref, key: fixtureDocumentKey(path) },
     fixture: null,
     work: { address: path, open: ref },
     address: {
@@ -800,7 +804,7 @@ async function compareSystemAnswers() {
   const mount = mountTypedRoute(
     ducts,
     {
-      target: { kind: "document", ref },
+      target: { kind: "document", ref, key: fixtureDocumentKey(path) },
       fixture: null,
       work: { address: path, open: ref },
       memory: () => ({}),
@@ -815,7 +819,7 @@ async function compareSystemAnswers() {
       timeout: 20_000,
     });
     const staged = await host.workspace.apply(
-      { route: "fans", binding: "address", target: path },
+      { route: "fans", binding: "document", target: fixtureDocumentKey(path) },
       "fans",
       "human",
       [
@@ -923,7 +927,7 @@ async function closeDocumentLifetime() {
   const host = await fixture(false, {
     document: (requested) =>
       open && requested.session === ref.session && requested.openId === ref.openId
-        ? Effect.succeed({ ...ref, address: path })
+        ? Effect.succeed({ ...ref, key: fixtureDocumentKey(path), address: path })
         : Effect.fail(
             new InvalidRead({
               message: "Document lifetime is closed or unknown",
@@ -969,7 +973,7 @@ async function closeDocumentLifetime() {
 test("JX4 Families apply readback cannot overwrite a newer manual read or certify an unread family", async () => {
   const dir = await mkdtemp(join(tmpdir(), "jx-families-"));
   const target = { session: "session-a", openId: "open-a" };
-  const key = bindWork("families", path, undefined, target);
+  const key = bindWork("families", fixtureDocumentKey(path));
   const workspace = new RouteWorkspace({
     publicationAuthor: () => "human",
     registrations: [],
@@ -1024,6 +1028,8 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
           openDocuments: [
             {
               openId: target.openId,
+              key: fixtureDocumentKey(path),
+              fence: fixtureFence(target),
               address: path,
               title: "Families.rvt",
               isFamilyDocument: false,
@@ -1282,7 +1288,12 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
     const mounted = mountTypedRoute(
       module,
       {
-        target: { kind: "document", ref: target },
+        target: {
+          kind: "document",
+          ref: target,
+          key: fixtureDocumentKey(path),
+          fence: fixtureFence(target),
+        },
         fixture: null,
         work: { address: path, open: target },
         address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },

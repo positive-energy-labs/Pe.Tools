@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { registryService, harnessThreads, testSpawner } from "./effect-test.ts";
@@ -10,6 +11,7 @@ import {
   HARNESS_EVENT_MAX_BYTES,
   address,
   type DocumentRequest,
+  type DocumentRef,
   type HarnessEvent,
   type HarnessThreadBody,
 } from "@pe/agent-contracts";
@@ -34,7 +36,7 @@ afterAll(async () => {
   delete process.env.PE_HARNESS_ADAPTER_CLAUDE;
   await rm(root, { recursive: true, force: true });
 });
-async function host(home: string, observeDocument?: ObserveDocument) {
+async function host(home: string, observeDocument: ObserveDocument = observedDocuments(a, b)) {
   const log = new HostLog(stateFixture(join(home, "log")), Date.now);
   const threads = await harnessThreads({
     runs: registryService(),
@@ -104,11 +106,17 @@ async function host(home: string, observeDocument?: ObserveDocument) {
 }
 const a = { session: "original-process", openId: "original-document" };
 const b = { session: "original-process", openId: "second-document" };
+const addressB = address("C:/Models/B.rvt");
 const named: DocumentRequest = {
-  kind: "named",
-  session: b.session,
-  address: address("C:/Models/B.rvt"),
+  kind: "document",
+  key: fixtureDocumentKey(addressB),
 };
+function observedDocuments(...refs: DocumentRef[]): ObserveDocument {
+  return ({ key }) => {
+    const ref = refs.find((item) => fixtureDocumentKey(item) === key);
+    return ref ? { key, ref, address: null, name: ref.openId } : null;
+  };
+}
 const request = (thread: string, turnId: string, ids: number[]) => ({
   kind: "turn-element-names" as const,
   thread,
@@ -130,10 +138,12 @@ const nativeValue = (
 
 test("HTTP prompt pins exact refs; concurrent reads persist once and restart freezes every earlier outcome", async () => {
   const home = join(root, randomUUID());
-  let observed = { ref: b, address: named.address, name: "B" };
-  let h = await host(home, () => observed);
+  let observed = { key: named.key, ref: b, address: addressB, name: "B" };
+  let h = await host(home, (request) =>
+    request.key === named.key ? observed : observedDocuments(a)(request),
+  );
   const id = await h.create();
-  await h.set(id, [{ kind: "open", ref: a }, named]);
+  await h.set(id, [{ kind: "document", key: fixtureDocumentKey(a) }, named]);
   const turnId = await h.prompt(id);
   const head = JSON.stringify(h.threads.heads.read(id));
   observed = { ...observed, ref: { ...b, openId: "replacement-document" } };
@@ -166,7 +176,10 @@ test("HTTP prompt pins exact refs; concurrent reads persist once and restart fre
   release();
   const [first, duplicate] = await Promise.all(reads);
   expect(duplicate).toEqual(first);
-  expect(first.snapshot.targets).toEqual([a, b]);
+  expect(first.snapshot.targets).toEqual([
+    { ...a, key: fixtureDocumentKey(a) },
+    { ...b, key: named.key },
+  ]);
   expect(first.entries.map((entry) => entry.state)).toEqual([
     "ambiguous",
     "resolved",
@@ -239,10 +252,10 @@ test("HTTP prompt pins exact refs; concurrent reads persist once and restart fre
   ).toBe(false);
 });
 
-test("unavailable named metadata keeps delivery successful and the whole pin set incomplete", async () => {
-  const h = await host(join(root, randomUUID()), () => null);
+test("a closed document key keeps delivery successful and the whole pin set incomplete", async () => {
+  const h = await host(join(root, randomUUID()), observedDocuments(a));
   const id = await h.create();
-  await h.set(id, [{ kind: "open", ref: a }, named]);
+  await h.set(id, [{ kind: "document", key: fixtureDocumentKey(a) }, named]);
   const turnId = await h.prompt(id);
   const result = await h.threads.readTurnElementNames(request(id, turnId, [101]), async () => {
     throw Error("must not call native");
@@ -256,15 +269,15 @@ test("unavailable named metadata keeps delivery successful and the whole pin set
 test.each(["refs", "string"] as const)(
   "pin %s bounds keep prompt delivery successful and names unresolved",
   async (bound) => {
-    const h = await host(join(root, randomUUID()));
-    const id = await h.create();
     const refs =
       bound === "refs"
         ? Array.from({ length: 33 }, (_, index) => ({ ...a, openId: `document-${index}` }))
         : [{ ...a, openId: "x".repeat(257) }];
+    const h = await host(join(root, randomUUID()), observedDocuments(...refs));
+    const id = await h.create();
     await h.set(
       id,
-      refs.map((ref) => ({ kind: "open", ref })),
+      refs.map((ref) => ({ kind: "document", key: fixtureDocumentKey(ref) })),
     );
     const turnId = await h.prompt(id);
     const result = await h.threads.readTurnElementNames(request(id, turnId, [101]), async () => {
@@ -280,7 +293,7 @@ test.each(["refs", "string"] as const)(
 test("a queued prompt pins its documents at delivery after the head changes", async () => {
   const h = await host(join(root, randomUUID()));
   const id = await h.create();
-  await h.set(id, [{ kind: "open", ref: a }]);
+  await h.set(id, [{ kind: "document", key: fixtureDocumentKey(a) }]);
   const running = randomUUID();
   expect(
     (await h.call("POST", `/pe/threads/${id}/prompt`, { id: running, text: "hang" })).status,
@@ -295,7 +308,7 @@ test("a queued prompt pins its documents at delivery after the head changes", as
       })
     ).body.state,
   ).toBe("queued");
-  await h.set(id, [{ kind: "open", ref: b }]);
+  await h.set(id, [{ kind: "document", key: fixtureDocumentKey(b) }]);
   const cancelled = await h.call("POST", `/pe/threads/${id}/cancel`, {});
   expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
   await expect
@@ -319,7 +332,7 @@ test("a queued prompt pins its documents at delivery after the head changes", as
       target: { documentRef: { ...ref } },
     }),
   );
-  expect(result.snapshot.targets).toEqual([b]);
+  expect(result.snapshot.targets).toEqual([{ ...b, key: fixtureDocumentKey(b) }]);
 });
 
 test.each(["open", "named"] as const)(
@@ -328,7 +341,7 @@ test.each(["open", "named"] as const)(
     const home = join(root, randomUUID());
     let h = await host(home);
     const id = await h.create();
-    await h.set(id, [kind === "open" ? { kind: "open", ref: a } : named]);
+    await h.set(id, [kind === "open" ? { kind: "document", key: fixtureDocumentKey(a) } : named]);
     const turnId = await h.prompt(id);
     // The store's registry ends with its scope, so the log is read while it is still open.
     const logged = (await h.read(id)).events;
@@ -341,8 +354,9 @@ test.each(["open", "named"] as const)(
       });
     await writeFile(h.file(id), old.map((event) => JSON.stringify(event)).join("\n") + "\n");
     h = await host(home, () => ({
+      key: named.key,
       ref: { ...a, openId: "new-lifetime" },
-      address: named.address,
+      address: addressB,
       name: "Today",
     }));
     let calls = 0;
@@ -359,23 +373,23 @@ test.each(["open", "named"] as const)(
     );
     expect(result.entries[0]).toMatchObject({
       state: "unresolved",
-      reason: kind === "open" ? "read-unavailable" : "targets-unpinned",
+      reason: "targets-unpinned",
     });
-    expect(calls).toBe(kind === "open" ? 1 : 0);
+    expect(calls).toBe(0);
   },
 );
 
 test("escaped maximum refs/names are byte-chunked and incomplete or altered replay refuses native rereads", async () => {
   const home = join(root, randomUUID());
-  let h = await host(home);
-  const id = await h.create();
   const refs = Array.from({ length: 32 }, (_, index) => ({
     session: "\u0000".repeat(256),
     openId: "\u0000".repeat(254) + String(index).padStart(2, "0"),
   }));
+  let h = await host(home, observedDocuments(...refs));
+  const id = await h.create();
   await h.set(
     id,
-    refs.map((ref) => ({ kind: "open", ref })),
+    refs.map((ref) => ({ kind: "document", key: fixtureDocumentKey(ref) })),
   );
   const turnId = await h.prompt(id);
   const ids = Array.from({ length: 256 }, (_, index) => index + 1);
@@ -438,16 +452,21 @@ test("metadata refresh enriches remembered context once and leaves native admiss
   let observation: ReturnType<ObserveDocument> = null;
   const h = await host(join(root, randomUUID()), () => observation);
   const id = await h.create();
-  await h.set(id, [{ kind: "open", ref: a }]);
+  await h.set(id, [{ kind: "document", key: fixtureDocumentKey(a) }]);
   const before = h.threads.heads.read(id);
-  observation = { ref: a, address: address("C:/Models/A.rvt"), name: "Remembered A" };
+  observation = {
+    key: fixtureDocumentKey(a),
+    ref: a,
+    address: address("C:/Models/A.rvt"),
+    name: "Remembered A",
+  };
   h.threads.refreshWorkContexts();
   const enriched = h.threads.workContexts().find((item) => item.threadId === id)!.context!;
   expect(enriched.documents).toHaveLength(1);
   expect(enriched.documents[0]).toMatchObject({
     name: "Remembered A",
     address: observation.address,
-    refs: [a],
+    key: observation.key,
   });
   h.threads.refreshWorkContexts();
   expect(h.threads.workContexts().find((item) => item.threadId === id)!.context).toEqual(enriched);

@@ -18,7 +18,6 @@ import {
   findCapabilities,
   mentionOf,
   mentionToken,
-  parseOpenDocumentRef,
   recentKey,
   recentRows,
   recentSegments,
@@ -38,17 +37,16 @@ export function mentionFace(
   row: Capability,
   catalog: CapabilityCatalog,
 ): { title: string; fact: string | null; mono: boolean; detail: string } {
-  const doc = parseOpenDocumentRef(row.key);
-  if (doc) {
+  if (row.kind === "document") {
     const address = machineAttachments(catalog.machine)
-      .find((session) => session.session === doc.session)
-      ?.documents?.find((document) => document.openId === doc.openId)?.address;
+      .flatMap((session) => session.documents ?? [])
+      .find((document) => document.key === row.key)?.address;
     const folders = address?.split(/[\\/]/).slice(0, -1).slice(-2).join("\\");
     return {
       title: row.title,
       fact: folders || null,
       mono: false,
-      detail: [row.description, address, doc.session].filter(Boolean).join(" · "),
+      detail: [row.description, address].filter(Boolean).join(" · "),
     };
   }
   if (row.kind === "recent") {
