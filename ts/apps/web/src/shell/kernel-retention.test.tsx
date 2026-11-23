@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { module as rooms } from "@pe/rooms-web/routes/rooms";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { useMemo } from "react";
@@ -18,7 +19,75 @@ import { RetainedRoutes, ShellKernelRoot, useRouteAddress } from "./kernel-root"
 import { admittedRouterAddress } from "./typed-address";
 import { hostList } from "./kernel-places.test-support";
 import { shellReadings } from "#/host/resource-stream";
+import { hostedRouteAddress } from "../workbench/hosted-route";
+import { createPageAdmission } from "./admission-store";
+import { AdmissionScope } from "./admission-port";
+import { placeInput } from "./route-address.test-support";
 afterEach(cleanup);
+
+test("a hosted Place admits its local entry through its own lease", async () => {
+  const ref = { session: "primary", openId: "document" };
+  const key = fixtureDocumentKey(ref);
+  const hosted = hostedRouteAddress(rooms, { thread: "caller", target: key, visible: true });
+  const history = createMemoryEntryHistory({ initialEntries: ["/?outside=1"] });
+  const outside = admittedRouterAddress(history);
+  const readings = shellReadings(hostList().stream);
+  let parent: ReturnType<typeof useRouteAddress> | undefined;
+  let child: ReturnType<typeof useRouteAddress> | undefined;
+  function Hosted() {
+    child = useRouteAddress(rooms.spec.key, hosted);
+    return null;
+  }
+  function Parent() {
+    parent = useRouteAddress(rooms.spec.key, outside);
+    return (
+      <AdmissionScope value={parent.admission ?? null}>
+        <Hosted />
+      </AdmissionScope>
+    );
+  }
+  const route = createRootRoute({
+    component: () => (
+      <ShellKernelRoot
+        readings={readings}
+        savePlaces={async () => ({ kind: "refused", reason: "closed" })}
+      >
+        <Parent />
+      </ShellKernelRoot>
+    ),
+  });
+  const router = createRouter({ routeTree: route, history });
+  await router.load();
+  render(<RouterProvider router={router} />);
+  await waitFor(() => expect(child?.admission?.current()).toBe(true));
+  const { address, admission } = child!;
+  expect(parent?.admission?.current()).toBe(true);
+  expect(admission).not.toBe(parent?.admission);
+  const project = ({ address, admission }: ReturnType<typeof useRouteAddress>) =>
+    createPageAdmission(
+      rooms.spec,
+      placeInput(address, { admission, target: { kind: "document", ref, key } }),
+      {
+        live: true,
+        freeze: (page) => page,
+        roster: () => null,
+        bound: (page) => page,
+        current: address.current,
+      },
+    ).project();
+  expect(admission?.work(key)).toBeNull();
+  project(child!);
+  expect(admission?.work(key)).toEqual({ place: rooms.spec.key, document: key });
+  expect(parent?.admission?.work(key)).toBeNull();
+  project(parent!);
+  expect(parent?.admission?.work(key)).toEqual({ place: rooms.spec.key, document: key });
+  const entry = address.historyEntry();
+  expect(entry.token).not.toBe(outside.historyEntry().token);
+  expect(entry.position).toBe(0);
+  address.write(new URLSearchParams("panel=rooms"), "push");
+  expect(address.historyEntry()).toEqual(entry);
+  expect(history.location.search).toBe("?outside=1");
+});
 
 test.each(["families", "fans", "duct-systems"])(
   "N-03 %s retains codec bytes before resolving Page or target on return",

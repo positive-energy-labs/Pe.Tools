@@ -27,17 +27,18 @@ async function journey() {
   let search = new URLSearchParams(),
     cursor = 0,
     generation = 0;
-  const addresses = [search];
+  const addresses = [{ search, token: crypto.randomUUID() }];
   const listeners = new Set<() => void>();
   const address = {
     read: () => new URLSearchParams(search),
+    historyEntry: () => ({ token: addresses[cursor]!.token, position: cursor }),
     write(next: URLSearchParams, intent?: "push" | "replace") {
       search = new URLSearchParams(next);
       if (intent === "push") {
         addresses.splice(cursor + 1);
-        addresses.push(search);
+        addresses.push({ search, token: crypto.randomUUID() });
         cursor++;
-      } else addresses[cursor] = search;
+      } else addresses[cursor]!.search = search;
       listeners.forEach((notify) => notify());
     },
     subscribe(notify: () => void) {
@@ -106,7 +107,7 @@ async function journey() {
     },
     visit(index: number) {
       cursor = index;
-      search = addresses[index]!;
+      search = addresses[index]!.search;
       listeners.forEach((notify) => notify());
     },
     async close() {

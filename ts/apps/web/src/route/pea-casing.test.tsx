@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { systemCode } from "@pe/ducts-web/identity";
 import { useSyncExternalStore } from "react";
@@ -164,13 +165,13 @@ test.each([
       fixture: null,
       work: { address: null, open: null },
       custody: { current: () => true },
-      address: {
+      address: withTestHistory({
         read: () => search,
         write: (next) => {
           search = next;
         },
         subscribe: () => () => {},
-      },
+      }),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     {

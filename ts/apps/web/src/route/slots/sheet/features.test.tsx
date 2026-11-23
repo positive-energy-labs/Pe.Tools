@@ -1,3 +1,4 @@
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { contract } from "@pe/agent-contracts/handle";
 import { native } from "@pe/agent-contracts/handle";
 import * as resources from "../../../host/resource-state";
@@ -487,7 +488,7 @@ test.each(["ready", "stale"] as const)(
         target,
         fixture: null,
         work: { address: null, open: target.ref },
-        address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
+        address: withTestHistory(),
         custody: { current: () => true },
       },
       workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

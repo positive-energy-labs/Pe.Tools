@@ -1,3 +1,4 @@
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { host, seedPlaces, shellTestPorts } from "#/shell/kernel-places.test-support";
@@ -934,7 +935,7 @@ test("6.1 the URL mark appears only after the Place's URL write", async () => {
   let search = new URLSearchParams(),
     held: URLSearchParams | null = null;
   const listeners = new Set<() => void>();
-  const port = {
+  const port = withTestHistory({
     read: () => new URLSearchParams(search),
     write: (next: URLSearchParams) => {
       held = new URLSearchParams(next);
@@ -943,7 +944,7 @@ test("6.1 the URL mark appears only after the Place's URL write", async () => {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-  };
+  });
   const flush = () => {
     search = held!;
     held = null;

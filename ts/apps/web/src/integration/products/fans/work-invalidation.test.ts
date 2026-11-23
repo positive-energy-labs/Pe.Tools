@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { expect, test, vi } from "vite-plus/test";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { createElement, useSyncExternalStore } from "react";
@@ -101,14 +102,14 @@ test.each(["with-from", "without-from", "path-only", "canonical-handle"] as cons
           target: { kind: "document", ref },
           work: { address: path, open: ref },
           custody: { current: () => true },
-          address: {
+          address: withTestHistory({
             read: () =>
               new URLSearchParams({
                 fan: JSON.stringify({ kind: "ids", ids: [stableFanKey(fan)] }),
               }),
             write() {},
             subscribe: () => () => {},
-          },
+          }),
         },
         workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
         {

@@ -1,3 +1,4 @@
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { fixtureTimeline } from "../shell/fixture-work-door";
 import { timelineReceipts } from "../../../host/src/reads/work-timeline";
@@ -156,7 +157,7 @@ test("S6 the route publishes its roster while a declared alone image is held", a
       target: { kind: "document", ref, key: fixtureDocumentKey(path) },
       fixture: null,
       work: { address: path, open: ref },
-      address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
+      address: withTestHistory(),
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
@@ -310,7 +311,7 @@ test("JZ Families History offers published values and marks ambiguous publicatio
   };
   try {
     await j.ready();
-    const address = { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} };
+    const address = withTestHistory();
     const lifecyclePose = { ...pose, instance: "families:hide-show" };
     const requests: { subscription: string; generation: number; release: boolean }[] = [];
     const source = publicationSource({
@@ -630,13 +631,13 @@ test("JZ DuctLoss numeric drafts refuse negatives without changing the URL and r
   const mount = mounts.mountTypedRoute(
     ductLoss,
     {
-      address: {
+      address: withTestHistory({
         read: () => new URLSearchParams(search),
         write: (next) => {
           search = new URLSearchParams(next);
         },
         subscribe: () => () => {},
-      },
+      }),
       fixture: null,
       target: { kind: "host" },
       work: { address: null, open: null },
@@ -841,7 +842,7 @@ test("JZ Fans undo after apply: public write journey leaves an honest toolbar re
       target: f.target,
       fixture: null,
       work: { address: null, open: f.target.ref },
-      address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
+      address: withTestHistory(),
       custody: { current: () => true },
     },
     routeRegistry.fans!.fingerprint,
@@ -955,7 +956,7 @@ test("JM H17 browse an optional host route without a pin, then refuse malformed 
   const stamp = workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`);
   let search = new URLSearchParams();
   const listeners = new Set<() => void>();
-  const address = {
+  const address = withTestHistory({
     read: () => new URLSearchParams(search),
     write(next: URLSearchParams) {
       search = next;
@@ -967,7 +968,7 @@ test("JM H17 browse an optional host route without a pin, then refuse malformed 
         listeners.delete(f);
       };
     },
-  };
+  });
   const root = createRootRoute({
     component: () => <TypedShell module={module} fingerprint={stamp} address={address} />,
   });
@@ -977,7 +978,7 @@ test("JM H17 browse an optional host route without a pin, then refuse malformed 
   });
   render(<RouterProvider router={router} />);
   await screen.findByText("Host browsing");
-  address.write(new URLSearchParams({ target: "not JSON" }));
+  address.write(new URLSearchParams({ target: "not JSON" }), "replace");
   await waitFor(() =>
     expect(
       screen.queryByText("Host browsing"),
@@ -1076,11 +1077,7 @@ test("JZ B02 undo follows focus between typed routes, portal and hidden pane; te
   const a = make("jz-a"),
     b = make("jz-b");
   const stamp = workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`);
-  const address = () => ({
-    read: () => new URLSearchParams(),
-    write: () => {},
-    subscribe: () => () => {},
-  });
+  const address = () => withTestHistory();
   const addressA = address(),
     addressB = address();
   function Journey() {
@@ -1679,13 +1676,13 @@ async function pendingFamiliesChoice() {
   const mount = mounts.mountTypedRoute(
     families,
     {
-      address: {
+      address: withTestHistory({
         read: () => new URLSearchParams(search),
         write: (next) => {
           search = new URLSearchParams(next);
         },
         subscribe: () => () => {},
-      },
+      }),
       fixture: null,
       target: { kind: "document", ref: { session: "b03-families", openId: "project" } },
       work: { address: address("C:/Models/B03-Families.rvt"), open: null },
@@ -2127,7 +2124,7 @@ test.each(["Fans", "Ducts"] as const)(
           target: { kind: "host" },
           fixture: "layout",
           work: { address: null, open: null },
-          address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
+          address: withTestHistory(),
           custody: { current: () => true },
         },
         workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
@@ -2217,14 +2214,14 @@ test("JZ audit named subject choices preserve all none add and toggle without ra
       fixture: null,
       work: { address: documentPath, open: ref },
       custody: { current: () => true },
-      address: {
+      address: withTestHistory({
         read: () => new URLSearchParams(search),
         write(next, history) {
           search = next;
           moves.push(history);
         },
         subscribe: () => () => {},
-      },
+      }),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     { sources: { "fans.calc": source } },
@@ -2358,7 +2355,7 @@ test("JZ audit optional document pins retain exact source authority and retire r
   });
   let search = new URLSearchParams();
   const listeners = new Set<() => void>();
-  const address = {
+  const address = withTestHistory({
     read: () => new URLSearchParams(search),
     write(next: URLSearchParams) {
       search = next;
@@ -2370,7 +2367,7 @@ test("JZ audit optional document pins retain exact source authority and retire r
         listeners.delete(f);
       };
     },
-  };
+  });
   const router = createRouter({
     routeTree: createRootRoute({
       component: () => (
@@ -2387,7 +2384,7 @@ test("JZ audit optional document pins retain exact source authority and retire r
   const pin = (openId: string) => new URLSearchParams({ target: fixtureDocumentKey({ openId }) });
   try {
     await screen.findByText("Host browsing");
-    await act(async () => address.write(pin("project-one")));
+    await act(async () => address.write(pin("project-one"), "replace"));
     await screen.findByText("Pinned bridge-one/project-one");
     const first = created.at(-1)!;
     expect(first.target()).toMatchObject({
@@ -2395,7 +2392,7 @@ test("JZ audit optional document pins retain exact source authority and retire r
       key: fixtureDocumentKey({ openId: "project-one" }),
       ref: { session: "bridge-one", openId: "project-one" },
     });
-    await act(async () => address.write(pin("family-one")));
+    await act(async () => address.write(pin("family-one"), "replace"));
     await screen.findByText("Pinned bridge-one/family-one");
     expect(first.available(), "Old exact source custody is retired").toBe(false);
     expect(first.target()).toMatchObject({
@@ -2404,14 +2401,14 @@ test("JZ audit optional document pins retain exact source authority and retire r
       ref: { session: "bridge-one", openId: "project-one" },
     });
     for (const params of [pin("closed"), new URLSearchParams({ target: "{invalid" })]) {
-      await act(async () => address.write(params));
+      await act(async () => address.write(params, "replace"));
       expect(
         screen.queryByText("Host browsing"),
         "An invalid pin never becomes host authority",
       ).toBeNull();
       expect(screen.queryByText("Pinned bridge-one/family-one")).toBeNull();
     }
-    await act(async () => address.write(new URLSearchParams()));
+    await act(async () => address.write(new URLSearchParams(), "replace"));
     await screen.findByText("Host browsing");
   } finally {
     view.unmount();

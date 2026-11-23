@@ -9,7 +9,7 @@ export function dockChatAddress(
 ): AdmittedAddressPort {
   // Fixture pages prohibit host transport; Pea uses the same attach seed as its workbench provider.
   return {
-    entry: address.entry,
+    ownLease: address.ownLease,
     historyEntry: address.historyEntry,
     checkpoint: address.checkpoint,
     read() {
@@ -42,6 +42,7 @@ export function hostedRouteAddress(
   route: TypedRoute,
   { thread, target, work }: HostedRouteProps,
 ): AdmittedAddressPort {
+  const entry = { token: `hosted:${route.spec.key}:${thread}`, position: 0 };
   let search = new URLSearchParams({ thread, target: target ?? "", work: work ?? "" });
   const listeners = new Set<() => void>();
   const retainSubject = () => {
@@ -59,13 +60,17 @@ export function hostedRouteAddress(
   };
   retainSubject();
   return {
+    ownLease: true,
+    historyEntry: () => entry,
     read: () => new URLSearchParams(search),
     write(next) {
+      const before = search.toString();
       search = new URLSearchParams(next);
       search.set("thread", thread);
       search.set("target", target ?? "");
       search.set("work", work ?? "");
       retainSubject();
+      if (search.toString() === before) return;
       for (const listener of listeners) listener();
     },
     subscribe(listener) {

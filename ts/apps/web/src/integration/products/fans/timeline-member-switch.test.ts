@@ -1,3 +1,4 @@
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { expect, test, vi } from "vite-plus/test";
 import {
   bindWork,
@@ -79,14 +80,14 @@ test.each(["answer", "refuse"] as const)(
     const mount = mountTypedRoute(
       pods,
       {
-        address: {
+        address: withTestHistory({
           read: () =>
             new URLSearchParams({
               member: JSON.stringify({ kind: "ids", ids: [podMemberCode(a)] }),
             }),
           write() {},
           subscribe: () => () => {},
-        },
+        }),
         fixture: null,
         target: { kind: "host" },
         work: { address: null, open: null },
