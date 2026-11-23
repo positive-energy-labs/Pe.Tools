@@ -11,7 +11,7 @@ import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
  *
  * This is static declaration metadata only (labels, decoding, fingerprints). It is NOT an
  * executable lookup: a declaration becomes executable only by leasing through
- * shell/contributions (`leasedRouteAt`), so a withdrawn route is never executable (S6).
+ * shell/builtin-contributions (`leasedRouteAt`), so a withdrawn route is never executable (S6).
  */
 // Literal globs mirror routeFolderCandidates in ts/apps/web/route-startup.ts.
 const declarations = import.meta.glob<{

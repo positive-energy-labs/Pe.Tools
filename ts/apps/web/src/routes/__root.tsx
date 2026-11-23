@@ -1,4 +1,4 @@
-import { registerBuiltinContributions } from "../shell/contributions";
+import { registerBuiltinContributions } from "../shell/builtin-contributions";
 
 registerBuiltinContributions();
 import { OpenControlsFactory } from "../machine/context";

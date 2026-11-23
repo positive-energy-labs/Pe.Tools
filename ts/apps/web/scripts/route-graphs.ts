@@ -135,8 +135,13 @@ const jiti = createJiti(import.meta.url, {
     "./generated/route-directory.ts": fileURLToPath(
       new URL("./route-projection-runtime.ts", import.meta.url),
     ),
-    "./builtin-routes": fileURLToPath(new URL("./route-projection-runtime.ts", import.meta.url)),
-    "#/route/builtin-routes": fileURLToPath(
+    "./builtin-contributions": fileURLToPath(
+      new URL("./route-projection-runtime.ts", import.meta.url),
+    ),
+    "../shell/builtin-contributions": fileURLToPath(
+      new URL("./route-projection-runtime.ts", import.meta.url),
+    ),
+    "#/shell/builtin-contributions": fileURLToPath(
       new URL("./route-projection-runtime.ts", import.meta.url),
     ),
     "./build-stamp": fileURLToPath(new URL("./route-projection-runtime.ts", import.meta.url)),

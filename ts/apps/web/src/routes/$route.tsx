@@ -1,7 +1,7 @@
 import { createFileRoute, notFound, useRouterState } from "@tanstack/react-router";
 import type { RouteKey } from "@pe/agent-contracts";
 import { useRouteActivity } from "@pe/web-kernel/route/activity";
-import { leasedRouteAt } from "../shell/contributions";
+import { leasedRouteAt } from "../shell/builtin-contributions";
 import { routeFile } from "../shell/route-file";
 import { TypedShell } from "../shell/typed-shell";
 

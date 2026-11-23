@@ -25,7 +25,7 @@ import { address, routeAddress, type ThreadTab, type WorkKey } from "@pe/agent-c
 import { RegistryContext } from "@effect/atom-react";
 import { appAtomRegistry, routeSearch } from "#/shell/owner";
 import { RouteDock } from "./route-panes";
-import { registerBuiltinContributions } from "../shell/contributions";
+import { registerBuiltinContributions } from "../shell/builtin-contributions";
 
 // The dock leases its chat route through the contribution registry, as in __root.
 registerBuiltinContributions();

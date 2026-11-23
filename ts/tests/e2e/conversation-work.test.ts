@@ -1231,7 +1231,7 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
   const subscribe = async () => {
     await page.read(`(async () => {
       const { createWorkFeedClient } = await import('/src/shell/work-feed-client.ts');
-      const { publicRoutes } = await import('/src/route/builtin-routes.tsx');
+      const { publicRoutes } = await import('/src/route/route-discovery.ts');
       const admission = publicRoutes.get('fans').work.admission;
       globalThis.__workJourney?.close();
       const state = globalThis.__workJourney = { frames: [], close: () => {} };

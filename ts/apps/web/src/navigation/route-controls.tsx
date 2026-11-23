@@ -12,7 +12,7 @@ import { createPortal } from "react-dom";
 import { useRouterState } from "@tanstack/react-router";
 import { routePath } from "./model";
 import { useKernelFrame } from "#/shell/kernel-root";
-import { attachLeaseChild } from "#/shell/contributions";
+import { attachLeaseChild, routeLeaseBound } from "#/shell/contributions";
 
 export type RouteControlName = "controls" | "lamp" | "palette" | "inspector";
 type Slot = {
@@ -57,11 +57,13 @@ export function RouteBand({ route, children }: { route: string; children: ReactN
   );
   useLayoutEffect(() => {
     if (!target || !host) return;
+    // Lease gate FIRST: attach the band host as a child of the route's
+    // contribution lease before publishing into the outlet. A bound route
+    // whose lease is not active (retired) publishes nothing.
+    const detach = attachLeaseChild(route, "band", () => host.remove());
+    if (!detach && routeLeaseBound(route)) return;
     host.className = "contents";
     target.replaceChildren(host);
-    // The band host is a child of the route's contribution lease: retiring
-    // the route removes it on the same axis as every other child outlet.
-    const detach = attachLeaseChild(route, "band", () => host.remove());
     return () => {
       detach?.();
       host.remove();
@@ -184,16 +186,16 @@ export function usePublishPagePalette(route: string, open: boolean, set: (open: 
   const clear = context?.clearPagePalette;
   useEffect(() => {
     if (!primary || !publish || !clear) return;
-    publish({ owner, open, set: (next) => setter.current(next) });
-  }, [primary, open, publish, clear, owner]);
-  useEffect(() => {
-    if (!primary || !clear) return;
+    // Lease gate FIRST: attach before publishing, so a retired route's
+    // effect can never republish its palette into the shell.
     const detach = attachLeaseChild(route, "palette:page", () => clear(owner));
+    if (!detach && routeLeaseBound(route)) return;
+    publish({ owner, open, set: (next) => setter.current(next) });
     return () => {
       detach?.();
       clear(owner);
     };
-  }, [primary, clear, owner, route]);
+  }, [primary, open, publish, clear, owner, route]);
 }
 /** The shell's one palette state: at most one of the page palette and the global palette is open. */
 export function usePalette() {
@@ -287,10 +289,12 @@ export function PrimaryRouteControls({
   const owns = slot?.owners[name] === token;
   useLayoutEffect(() => {
     if (!primary || !present || !claim || !release) return;
-    claim(name, token);
-    // The claim is also a child of the route's contribution lease, so a
-    // route retire releases it even if the Activity never unmounts cleanly.
+    // Lease gate FIRST: attach before claiming, so a bound route whose
+    // lease has retired publishes no claim; while active, retire releases
+    // the claim even if the Activity never unmounts cleanly.
     const detach = attachLeaseChild(route, `control:${name}`, () => release(name, token));
+    if (!detach && routeLeaseBound(route)) return;
+    claim(name, token);
     return () => {
       detach?.();
       release(name, token);

@@ -16,7 +16,7 @@ import { ref } from "../../../host/tests/host-read-graph.test-support";
 import { peReadings } from "../host/resource-stream";
 import { readingAtom } from "../host/resource-state";
 import { routeRegistry } from "../route/registry";
-import { registerBuiltinContributions } from "./contributions";
+import { registerBuiltinContributions } from "./builtin-contributions";
 
 registerBuiltinContributions();
 import { RestoreShellPage, RetainedRoutes, ShellKernelRoot } from "./kernel-root";

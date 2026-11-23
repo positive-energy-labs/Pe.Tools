@@ -1,6 +1,7 @@
 import { direct, mountTypedRoute, type TypedMount } from "../shell/typed-mount";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
-import { leasedRoute } from "../shell/contributions";
+import { leasedRoute } from "../shell/builtin-contributions";
+import { activeRouteLease, attachLeaseChild } from "../shell/contributions";
 import { useOpenTypedOwner, type OpenSource } from "./typed-owner";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { OpenOwnerContext } from "./context";
@@ -36,9 +37,28 @@ export function OpenControls({ children }: { children: ReactNode }) {
       open.fingerprint,
     );
     setMount(mounted);
-    return () => {
+    let disposed = false;
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
       active = false;
       mounted.dispose();
+    };
+    // Collapse with the open route's lease: subscribing disposes the mount
+    // the moment the lease leaves active, and the lease child attach makes
+    // retire itself run the disposal on the same axis.
+    const lease = activeRouteLease("open");
+    const detach = attachLeaseChild("open", "controls", dispose);
+    const unsubscribe = lease?.subscribe(() => {
+      if (lease.state() !== "active") {
+        dispose();
+        setMount(null);
+      }
+    });
+    return () => {
+      unsubscribe?.();
+      detach?.();
+      dispose();
     };
   }, []);
   return mount ? <Controls mount={mount}>{children}</Controls> : null;

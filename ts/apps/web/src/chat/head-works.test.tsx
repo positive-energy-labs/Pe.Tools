@@ -4,7 +4,7 @@ import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { regionCode, roomsWork } from "@pe/rooms-contract/product";
 import { publicRoutes } from "../route/route-discovery";
-import { registerBuiltinContributions } from "../shell/contributions";
+import { registerBuiltinContributions } from "../shell/builtin-contributions";
 
 registerBuiltinContributions();
 import { useHeadWorks } from "./head-works";

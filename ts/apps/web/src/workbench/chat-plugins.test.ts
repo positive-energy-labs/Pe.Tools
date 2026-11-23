@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 // Builtins lease in explicitly, as in `routes/__root.tsx`.
-import { registerBuiltinContributions } from "../shell/contributions";
+import { registerBuiltinContributions } from "../shell/builtin-contributions";
 
 registerBuiltinContributions();
 

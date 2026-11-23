@@ -610,7 +610,7 @@ function layout(node: TypedRoute["spec"]["layout"]): LayoutNode {
 }
 export function TypedShell(props: Parameters<typeof TypedRouteView>[0]) {
   return (
-    <PaneActionSlots>
+    <PaneActionSlots route={props.module.spec.key}>
       <TypedRouteView {...props} />
     </PaneActionSlots>
   );
