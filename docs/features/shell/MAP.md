@@ -128,6 +128,7 @@ The plan check is done (all five groups, `Pe.Tools/.artifacts/runs/shell-crusade
 Wave: 0 W0-tla (the one model home and the `pnpm tla` loop), W0-key (the identity contract, two sealed drafts, written into this map by the root)
 Wave-Status: 0 CLOSED
 Wave-Status: 1 CLOSED
+Wave-Status: 2 CLOSED
 Wave: 1 S0, S1, S2-sdk, S2, S3-drifts (D1/D3, D4, D7, D8, I13, fork authority), S-noask   blocked by: W0-tla merged (S-noask and S2-sdk by nothing)
 Wave: 2 S3            blocked by: S1, and S2's first commit (the key type and codec, no consumers)
 Wave: 3 S4 + S5 on one tip, then S6   blocked by: S3, S0
@@ -156,7 +157,7 @@ Estimate: shell/s7-frames          2.5h  750-1150L  +
 Estimate: shell/s-noask            0.5h  UNPROVEN   -   (no plan check yet; the question form alone is 386 lines)
 ```
 
-Wave 1 measured (`wave/1.md`): hours ran at a median near 1.0 of estimate (0.4 to 1.9; S2 ran 1.9 with the restart and the SDK wait). The 400 lines per writer-hour rate held, so waves 3 and 4 keep the estimates above. Wave 2's S3 took about 1.8 hours against 3.
+Wave 1 measured (`wave/1.md`): hours ran at a median near 1.0 of estimate (0.4 to 1.9; S2 ran 1.9 with the restart and the SDK wait). The 400 lines per writer-hour rate held, so waves 3 and 4 keep the estimates above. Wave 2 (`wave/2.md`): S3 took about 152 writer-minutes against 3 hours, a ratio near 0.85.
 
 ### Rows
 
