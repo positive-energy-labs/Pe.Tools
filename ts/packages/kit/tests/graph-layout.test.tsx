@@ -241,18 +241,16 @@ test("an empty projection removes all regions and can mount again", () => {
 // ADR 0035 rule 5: layout is data. The declaration's `frame` knobs are deleted; a pane's furniture
 // is what its body hands the frame (the kernel's `paneFrame` reading of the body kind). A legend is
 // a picture's own furniture: the picture draws its own Pane (scene/picture, until slice 8).
-test("graph layout passes the body's furniture and bounded persisted resizing", () => {
-  localStorage.setItem("graph-layout-policy", "350");
+test("graph layout passes the body's furniture and bounded resizing", () => {
   const declaration = split(
     "policy",
     {
       axis: "h",
       sized: "start",
-      size: 320,
+      size: 350,
       minSize: 300,
       maxSize: 360,
       minOtherSize: 400,
-      persist: "graph-layout-policy",
     },
     pane("plan"),
     pane("regions"),
@@ -281,7 +279,6 @@ test("graph layout passes the body's furniture and bounded persisted resizing", 
   expect(seam.getAttribute("aria-valuenow")).toBe("350");
   fireEvent.keyDown(seam, { key: "ArrowRight" });
   expect(seam.getAttribute("aria-valuenow")).toBe("360");
-  expect(localStorage.getItem("graph-layout-policy")).toBe("360");
   expect(view.container.querySelectorAll('[data-pane-id="plan"]')).toHaveLength(1);
   const body = view.container.querySelector('[data-pane-id="plan"] [data-slot="pane-body"]')!;
   expect(body.hasAttribute("data-scroll"), "a fill body's pane clips; it draws no Scroll").toBe(
@@ -290,14 +287,12 @@ test("graph layout passes the body's furniture and bounded persisted resizing", 
   expect(view.queryByText("Plan legend"), "the layout draws no picture legend").toBeNull();
   expect(view.getByText("Plan metadata")).toBeTruthy();
   expect(view.getByRole("button", { name: "Layer action" })).toBeTruthy();
-  localStorage.removeItem("graph-layout-policy");
 });
 
 test("the dock's explicit opposite floor permits narrowing a nested Pea layout", () => {
   vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockReturnValue(
     new DOMRect(0, 0, 1600, 600),
   );
-  localStorage.setItem("pe.toolsWidth", "1410");
   const view = render(
     <GraphLayoutView
       layout={split(
@@ -305,10 +300,9 @@ test("the dock's explicit opposite floor permits narrowing a nested Pea layout",
         {
           axis: "h",
           sized: "end",
-          size: 720,
+          size: 1410,
           minSize: 420,
           minOtherSize: 140,
-          persist: "pe.toolsWidth",
         },
         split(
           "pea",

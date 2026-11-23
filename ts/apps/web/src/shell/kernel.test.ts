@@ -51,13 +51,15 @@ function undoOf(result: ReturnType<ReturnType<typeof kernel>["frame"]["dispatch"
 test("a retained frame reads immutable bytes and only the current minted view can dispatch", () => {
   const { frame, root } = kernel();
   const before = frame.view();
-  const layout = { start: { folded: true } };
   root.docked(true);
   const current = frame.view();
-  expect(frame.dispatch(current, { kind: "layout", value: layout })).toEqual({ kind: "applied" });
-  layout.start.folded = false;
-  expect(frame.read(frame.view())?.layout.panes.start?.folded).toBe(true);
-  expect(frame.read(before)?.layout.panes.start?.folded).toBe(false);
+  expect(frame.dispatch(current, { kind: "pinned", value: true })).toMatchObject({
+    kind: "applied",
+  });
+  expect(frame.read(frame.view())?.slots.map(({ body }) => body)).toEqual(["start", "end"]);
+  expect(frame.read(before)?.slots.map(({ body }) => body)).toEqual(["start"]);
+  expect(frame.read(frame.view())?.chrome.pinned).toBe(true);
+  expect(frame.read(current)?.chrome.pinned).toBe(false);
   expect(frame.read({ ...current })).toBeUndefined();
   expect(frame.dispatch({ ...frame.view() }, { kind: "drawer", value: true })).toEqual({
     kind: "stale",

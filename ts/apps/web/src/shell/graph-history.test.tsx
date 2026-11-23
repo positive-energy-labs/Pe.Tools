@@ -26,7 +26,7 @@ import { BandOutlet, RouteControlsProvider } from "../navigation/route-controls"
 import { createFixtureWorkDoor } from "./fixture-work-door";
 import { GraphHistory } from "./graph-history";
 import { TimelineHead, type TimelineOwner } from "./situation-band";
-import { TypedChrome } from "./typed-shell";
+import { TypedChrome } from "#/frame/chrome";
 import { mountTypedRoute } from "./typed-mount";
 import { createTimelineClient } from "./work-feed-client";
 import { RecordedPoints } from "./history-rail";

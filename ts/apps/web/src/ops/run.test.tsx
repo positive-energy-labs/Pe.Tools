@@ -12,7 +12,7 @@ import { KeyScopeHost } from "@pe/kit/keys";
 import { documentKeySchema, workFingerprintSchema } from "@pe/agent-contracts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { oneName } from "@pe/web-kernel/route/typed-route";
-import { TypedChrome } from "../shell/typed-shell";
+import { TypedChrome } from "#/frame/chrome";
 import * as mounts from "../shell/typed-mount";
 import type { UseSource } from "@pe/agent-contracts/route";
 import { fixtureTimeline } from "../shell/fixture-work-door";

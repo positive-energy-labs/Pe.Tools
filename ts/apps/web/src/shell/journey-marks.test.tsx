@@ -15,7 +15,7 @@ import { module } from "@pe/rooms-web/routes/rooms";
 import { scrollBody } from "@pe/web-kernel/route/body";
 import { mountTypedRoute } from "./typed-mount";
 import { createFixtureWorkDoor } from "./fixture-work-door";
-import { TypedChrome } from "./typed-shell";
+import { TypedChrome } from "#/frame/chrome";
 import { settled } from "../test-journey";
 import type { UseSource } from "@pe/agent-contracts/route";
 import { route } from "@pe/web-kernel/route/typed-route";

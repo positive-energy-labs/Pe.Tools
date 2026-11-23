@@ -8,7 +8,7 @@
 import { expect, test } from "vite-plus/test";
 import { podMemberCode, podMemberOfCode } from "@pe/agent-contracts";
 import { memberFields, fieldsEmpty } from "./fields.tsx";
-import { titlePane } from "../shell/typed-shell.tsx";
+import { titlePane } from "#/frame/chrome";
 import { member, module } from "./route.ts";
 
 const code = podMemberCode({ pod: "share-pipes", path: "settings/checks.json" });

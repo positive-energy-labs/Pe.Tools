@@ -1,7 +1,8 @@
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { routeAt } from "@pe/agent-contracts";
 import { SHELL_REGIONS } from "#/route/teaching";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { FrameCompact } from "#/frame/measure";
 import { useCanGoBack, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -77,18 +78,9 @@ export function AppBar() {
   const go = useDestination();
   const bar = useRef<HTMLElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
-  const [compact, setCompact] = useState(false);
+  const compact = useContext(FrameCompact);
   const rowRef = useRef<HTMLDivElement>(null);
   const [captionOverflow, setCaptionOverflow] = useState(false);
-  useEffect(() => {
-    const node = bar.current;
-    if (!node) return;
-    const measure = () => setCompact(node.clientWidth <= 700);
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    observer?.observe(node);
-    return () => observer?.disconnect();
-  }, []);
   useEffect(() => {
     const row = rowRef.current;
     const area = host.titlebarArea;
@@ -385,19 +377,10 @@ export function AppBar() {
         <nav
           ref={bar}
           aria-label={SHELL_REGIONS.navigation.label}
-          className="pe-appbar"
+          className="pe-appbar pe-frame-caption"
           data-surface="page"
           data-overlay={host.overlay}
           data-shell={host.surface}
-          style={
-            host.titlebarArea
-              ? ({
-                  "--app-titlebar-x": `${host.titlebarArea.x}px`,
-                  "--app-titlebar-width": `${host.titlebarArea.width}px`,
-                  "--app-titlebar-height": `${host.titlebarArea.height}px`,
-                } as CSSProperties)
-              : undefined
-          }
         >
           {!captionOverflow && row}
         </nav>

@@ -28,12 +28,14 @@ test("/pea declares two fill bodies, threads and chat, each owning its track", (
   );
 });
 
-test("the dock hosts two route surfaces, so neither dock pane adds a track", () => {
-  const { frame } = createShellKernel({
+test("the kernel hands the dock slots, the secondary only while a route docks", () => {
+  const { frame, root } = createShellKernel({
     savePlaces: async () => ({ kind: "refused", reason: "closed" }),
   });
-  expect(frame.read(frame.view())?.layout.slots).toEqual([
-    { kind: "pane-body", body: "pea" },
-    { kind: "pane-body", body: "tools" },
+  expect(frame.read(frame.view())?.slots).toEqual([{ kind: "pane-body", body: "start" }]);
+  root.docked(true);
+  expect(frame.read(frame.view())?.slots).toEqual([
+    { kind: "pane-body", body: "start" },
+    { kind: "pane-body", body: "end" },
   ]);
 });

@@ -1,6 +1,6 @@
 import { useContext, useEffect, useId, useRef, type ComponentProps, type ReactNode } from "react";
 import { Pane } from "./pane";
-import { PaneSplit, type PaneSide } from "./pane-resize";
+import { PaneSplit, type PaneSide, type PaneSolved } from "./pane-resize";
 import { declaredTeaching, registerTeaching, type Teaching, type TeachingLayout } from "./teach";
 import { registerTeachingMeasure, teachingBox, teachingTitle } from "./teach-measure";
 import { TeachInstance, TeachLive, TeachPage, TeachPane } from "./use-teach";
@@ -35,6 +35,7 @@ type Furniture = Pick<
 export type TeachingPaneRender = (body: ReactNode, furniture?: Furniture) => ReactNode;
 type TeachingContent = (pane: TeachingPaneRender) => ReactNode;
 type TeachingLayoutState = {
+  solved?: Readonly<Record<string, PaneSolved>>;
   sizes?: Readonly<Record<string, { size?: number; onChange: (size: number) => void }>>;
   conditions?: Readonly<Record<string, { available: boolean; reason?: string }>>;
   choices?: Readonly<Record<string, { value: PaneSide; onChange: (side: PaneSide) => void }>>;
@@ -238,7 +239,6 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
           minSize: node.minSize ?? 0,
           minOtherSize: minimumOther,
           maxSize: node.maxSize,
-          persist: node.persist,
           collapse: node.rails
             ? {
                 ...rails,
@@ -251,6 +251,7 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
               }
             : undefined,
         }}
+        solved={state.solved?.[node.id]}
         start={render(node.start)}
         end={render(node.end)}
       />

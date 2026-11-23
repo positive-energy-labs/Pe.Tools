@@ -22,13 +22,7 @@ import {
   type NativeWebView,
   type NativeMessageEvent,
 } from "@pe/host-contracts/native-adapter";
-
-type Overlay = {
-  visible: boolean;
-  getTitlebarAreaRect(): DOMRect;
-  addEventListener(event: "geometrychange", listener: () => void): void;
-  removeEventListener(event: "geometrychange", listener: () => void): void;
-};
+import { useTitlebarArea } from "#/frame/measure";
 type NativeWindow = Window & {
   chrome?: {
     webview?: NativeWebView;
@@ -75,17 +69,6 @@ function navigateNativeHistory(direction: "back" | "forward"): boolean {
   const native = (window as NativeWindow).chrome?.webview;
   if (!native) return false;
   return postRendererMessage(native, { type: "navigate-history", direction });
-}
-
-function usableOverlay(visible: boolean, rect: Pick<DOMRect, "x" | "y" | "width" | "height">) {
-  return (
-    visible &&
-    [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) &&
-    rect.x >= 0 &&
-    rect.y >= 0 &&
-    rect.width > 0 &&
-    rect.height > 0
-  );
 }
 
 /** Presentation state never changes the resource address handed to another surface. */
@@ -143,7 +126,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const lastTrayLocation = useRef("/open?shell=tray");
   const [navigationRefusal, setNavigationRefusal] = useState<string | null>(null);
   const [standalone, setStandalone] = useState(false);
-  const [browserArea, setBrowserArea] = useState<SurfaceHost["titlebarArea"]>(null);
+  const browserArea = useTitlebarArea();
   const [pinned, syncPinned] = useState(false);
   const [native, setNative] = useState(false);
   const [nativeHistory, setNativeHistory] = useState<SurfaceHost["nativeHistory"]>(null);
@@ -170,21 +153,9 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
     const syncMode = () => setStandalone(media.matches);
     syncMode();
     media.addEventListener("change", syncMode);
-    const controls = (navigator as Navigator & { windowControlsOverlay?: Overlay })
-      .windowControlsOverlay;
-    const syncOverlay = () => {
-      const rect = controls?.getTitlebarAreaRect();
-      const usable = !!controls && !!rect && usableOverlay(controls.visible, rect);
-      setBrowserArea(
-        usable && rect ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height } : null,
-      );
-    };
-    syncOverlay();
-    controls?.addEventListener("geometrychange", syncOverlay);
     return () => {
       webview?.removeEventListener("message", syncNative);
       media.removeEventListener("change", syncMode);
-      controls?.removeEventListener("geometrychange", syncOverlay);
     };
   }, []);
   const titlebarArea = native || shell === "tray" ? null : browserArea;

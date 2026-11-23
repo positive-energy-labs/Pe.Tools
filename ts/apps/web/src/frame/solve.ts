@@ -53,6 +53,9 @@ type Split = Extract<LayoutNode, { kind: "split" }>;
 type Axis = "width" | "height";
 const along = (split: Split): Axis => (split.axis === "h" ? "width" : "height");
 const across = (axis: Axis): Axis => (axis === "width" ? "height" : "width");
+const extentOf = (axis: Axis, size: number, cross: number): Extent =>
+  axis === "width" ? { width: size, height: cross } : { width: cross, height: size };
+const at = (list: readonly number[], index: number) => list[index] ?? 0;
 
 /** The declared floor of a split's child along the split's axis, as kit's PaneSplit reads it. */
 function declaredFloor(split: Split, index: number) {
@@ -63,7 +66,7 @@ function declaredFloor(split: Split, index: number) {
 
 /** A leaf child folds to a rail when its split names that side's rail, or names none at all. */
 function railable(split: Split, index: number) {
-  if (split.children[index]!.kind !== "pane") return false;
+  if (split.children[index]?.kind !== "pane") return false;
   if (!split.rails) return true;
   return (
     (index === 0 && !!split.rails.start) ||
@@ -135,11 +138,11 @@ function openLeaves(input: FrameInput) {
       mandatory.add(
         (
           leaves.find(({ id }) => id === expanded) ??
-          leaves.find(({ id }) => id === focused) ??
+          leaves.find(({ id }) => id === focused && !chosen.has(id)) ??
           leaves.find(({ id, index }) => index !== sized && !chosen.has(id)) ??
           leaves.find(({ id }) => !chosen.has(id)) ??
-          leaves[0]!
-        ).id,
+          leaves[0]
+        )?.id ?? "",
       );
   }
   if (input.tree?.kind === "pane") mandatory.add(input.tree.id);
@@ -169,11 +172,13 @@ function share(
   indices: readonly number[],
   rest: number,
 ) {
-  const extra = Math.max(0, rest - indices.reduce((sum, index) => sum + floors[index]!, 0));
-  indices.forEach((index, at) => {
+  const extra = Math.max(0, rest - indices.reduce((sum, index) => sum + at(floors, index), 0));
+  indices.forEach((index, position) => {
     const part = Math.floor(extra / indices.length);
     sizes[index] =
-      floors[index]! + part + (at === indices.length - 1 ? extra - part * indices.length : 0);
+      at(floors, index) +
+      part +
+      (position === indices.length - 1 ? extra - part * indices.length : 0);
   });
 }
 
@@ -203,10 +208,10 @@ function layout(
   if (mode === "stack") {
     // Stacked children take the whole axis each and scroll across it when they overflow.
     node.children.forEach((child, index) => {
-      sizes[index] = Math.max(total, minimums[index]!);
+      sizes[index] = Math.max(total, at(minimums, index));
       layout(
         child,
-        { [axis]: sizes[index]!, [cross]: Math.max(0, extent[cross] / n) } as Extent,
+        extentOf(axis, at(sizes, index), Math.max(0, extent[cross] / n)),
         open,
         input,
         out,
@@ -219,16 +224,16 @@ function layout(
     const sized = node.sized === "start" ? 0 : n - 1;
     const rest = visible.filter((index) => index !== sized);
     if (!folded[sized] && rest.length) {
-      const ceiling = available - rest.reduce((sum, index) => sum + minimums[index]!, 0);
+      const ceiling = available - rest.reduce((sum, index) => sum + at(minimums, index), 0);
       const wanted = Math.min(
         node.maxSize ?? Infinity,
         Math.round(pose.sizes[node.id] ?? node.size),
       );
-      sizes[sized] = Math.max(minimums[sized]!, Math.min(ceiling, wanted));
-      share(sizes, minimums, rest, available - sizes[sized]!);
+      sizes[sized] = Math.max(at(minimums, sized), Math.min(ceiling, wanted));
+      share(sizes, minimums, rest, available - at(sizes, sized));
     } else share(sizes, minimums, visible, available);
     node.children.forEach((child, index) =>
-      layout(child, { [axis]: sizes[index]!, [cross]: extent[cross] } as Extent, open, input, out),
+      layout(child, extentOf(axis, at(sizes, index), extent[cross]), open, input, out),
     );
   }
   out[node.id] = Object.freeze({

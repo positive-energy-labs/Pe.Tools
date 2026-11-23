@@ -10,6 +10,8 @@ export {
   graphTeaching,
   type GraphLayoutViewProps,
   type GraphLayoutState,
+  type GraphFrameAct,
+  type GraphSolution,
   type GraphPaneState,
   type PaneApi,
 } from "./components/lang/graph-layout";

@@ -16,7 +16,7 @@ import {
   type WorkJournalDoor,
 } from "@pe/agent-contracts";
 import { module as families } from "../families/route";
-import { TypedChrome } from "./typed-shell";
+import { TypedChrome } from "#/frame/chrome";
 import * as mounts from "./typed-mount";
 import { createFixtureWorkDoor } from "./fixture-work-door";
 import type { UseSource } from "@pe/agent-contracts/route";

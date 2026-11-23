@@ -1,5 +1,4 @@
 import {
-  pane,
   documentKeySchema,
   documentLineageEventSchema,
   machineInventory,
@@ -7,7 +6,6 @@ import {
   resolveCallTarget,
   resolveInventoryDocument,
   shellDomains,
-  split,
   type ShellActResult,
   type ShellBasis,
   type ShellCut,
@@ -24,7 +22,6 @@ import { applyShellTransfer } from "@pe/runtime/resource-stream";
 import { compareBasis } from "@pe/runtime/basis";
 import { z } from "zod";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
-import type { GraphLayoutState } from "@pe/kit";
 import type { AdmissionPort } from "./admission-port";
 import { createAdmissionPlaceStore } from "./admission-store";
 import { freezePage } from "./freeze-page";
@@ -49,9 +46,7 @@ export type PlacePublication = Parameters<typeof useRouteViewBridge>[0];
 type FrameDispatch = Readonly<{ kind: "applied"; undo?: ShellUndo } | { kind: "stale" }>;
 
 type ChromeInput = Readonly<{ drawer: boolean; pinned: boolean; palette: boolean }>;
-type FrameAct =
-  | { kind: "layout"; value: GraphLayoutState }
-  | { kind: "drawer" | "pinned" | "palette"; value: boolean };
+type FrameAct = { kind: "drawer" | "pinned" | "palette"; value: boolean };
 type NativeBasis = Readonly<{ cut: ShellCut | null; fresh: boolean }>;
 const inventoryKeys = z.object({
   documents: z.array(z.object({ key: documentKeySchema })),
@@ -130,41 +125,14 @@ export function readDraftTarget(pin: string | undefined, machine: Machine | null
   return result.kind === "resolved" ? { kind: "document" as const, key } : null;
 }
 
-function dockLayout(widthKey?: string, titles = ["Start", "End"]) {
-  return split(
-    "route-dock",
-    {
-      axis: "h",
-      sized: "start",
-      size: 400,
-      minSize: 140,
-      minOtherSize: 420,
-      ...(widthKey ? { persist: widthKey } : {}),
-      rails: {
-        start: { title: titles[0] ?? "Start", collapseBelow: 140 },
-        end: { title: titles[1] ?? "End", collapseBelow: 420 },
-      },
-    },
-    pane("start"),
-    pane("end"),
+/** The kernel only hands out slots: the primary body always, the secondary while a route docks.
+ * Their shape, sizes, folds and names are the frame's (`src/frame`). */
+const slotsOf = (hasSecondary: boolean) =>
+  Object.freeze(
+    hasSecondary
+      ? [shellSlot("pane-body", "start" as const), shellSlot("pane-body", "end" as const)]
+      : [shellSlot("pane-body", "start" as const)],
   );
-}
-
-function solve(
-  dock: ReturnType<typeof dockLayout>,
-  layout: GraphLayoutState,
-  hasSecondary: boolean,
-) {
-  return {
-    dock,
-    panes: {
-      ...layout,
-      start: { ...layout.start, folded: hasSecondary && layout.start?.folded === true },
-      end: { ...layout.end, folded: layout.end?.folded ?? !hasSecondary },
-    },
-    slots: [shellSlot("pane-body", "start"), shellSlot("pane-body", "end")],
-  };
-}
 
 function computeChrome(input: ChromeInput, options: NativeBasis) {
   const outcome = options.cut?.Inventory.outcome;
@@ -177,7 +145,7 @@ function computeChrome(input: ChromeInput, options: NativeBasis) {
 }
 
 export type ShellFrame = Readonly<{
-  layout: ReturnType<typeof solve>;
+  slots: ReturnType<typeof slotsOf>;
   chrome: ReturnType<typeof computeChrome>;
   places: readonly ThreadTab[];
   ready: boolean;
@@ -227,9 +195,6 @@ export interface RootHandle {
 export function createShellKernel(options: {
   savePlaces(places: ThreadTab[], basis: ShellBasis): Promise<ShellActResult>;
   saveFields?(act: Extract<ShellAct, { kind: "write-fields" }>): Promise<ShellActResult>;
-  initialLayout?: GraphLayoutState;
-  dockWidthKey?: string;
-  dockTitles?: string[];
 }) {
   const identity = {};
   const listeners = new Set<() => void>();
@@ -251,8 +216,6 @@ export function createShellKernel(options: {
   let error: string | null = null;
   let saving = false;
   let hasSecondary = false;
-  const dock = dockLayout(options.dockWidthKey, options.dockTitles);
-  let layout = freezePage(options.initialLayout ?? {});
   let chrome: ChromeInput = { drawer: false, pinned: false, palette: false };
   let current: VersionedFrameView;
   let version = 0;
@@ -275,7 +238,7 @@ export function createShellKernel(options: {
     views.set(
       next,
       Object.freeze({
-        layout: freezePage(solve(dock, layout, hasSecondary)),
+        slots: slotsOf(hasSecondary),
         chrome: Object.freeze(computeChrome(chrome, host)),
         places,
         ready,
@@ -320,17 +283,15 @@ export function createShellKernel(options: {
         accepted,
       }));
       if (!accepted) return { kind: "stale" };
-      const prior = { layout, chrome };
-      if (act.kind === "layout") layout = freezePage(act.value);
-      else if (chrome[act.kind] === act.value) return { kind: "applied" };
-      else chrome = { ...chrome, [act.kind]: act.value };
+      const prior = chrome;
+      if (chrome[act.kind] === act.value) return { kind: "applied" };
+      chrome = { ...chrome, [act.kind]: act.value };
       const at = publish();
-      if (act.kind === "layout") return { kind: "applied" };
       const receipt: ShellUndo = Object.freeze({ [reversal]: true });
       undo.set(receipt, {
         at,
         apply: () => {
-          ({ layout, chrome } = prior);
+          chrome = prior;
           publish();
         },
       });
@@ -429,7 +390,6 @@ export function createShellKernel(options: {
     docked(next) {
       if (hasSecondary === next) return;
       hasSecondary = next;
-      layout = { ...layout, end: { ...layout.end, folded: !next } };
       publish();
     },
     async replacePlaces(next) {
@@ -467,6 +427,7 @@ export function createShellKernel(options: {
             ? Object.freeze({ place: id, document })
             : null;
         },
+        place,
         projectPin: (history, raw) => parkStore.pin(key, history, raw),
         arrive: (input) => (active() ? parkStore.arrive(key, input) : undefined),
         fit: (read, fitted) => (active() ? parkStore.fit(key, read, fitted) : undefined),

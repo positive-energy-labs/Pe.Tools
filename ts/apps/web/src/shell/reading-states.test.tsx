@@ -17,7 +17,7 @@ import { route, type ContextOf } from "@pe/web-kernel/route";
 import { hostRead } from "@pe/agent-contracts/route";
 import { scrollBody } from "@pe/web-kernel/route/body";
 import { refusalOf } from "@pe/web-kernel/route/typed-route";
-import { TypedChrome } from "./typed-shell";
+import { TypedChrome } from "#/frame/chrome";
 import { mountTypedRoute } from "./typed-mount";
 import type { UseSource } from "@pe/agent-contracts/route";
 

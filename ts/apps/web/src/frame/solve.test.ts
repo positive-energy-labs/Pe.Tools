@@ -21,9 +21,11 @@ type Random = ReturnType<typeof random>;
 function tree(r: Random, depth: number, ids: { n: number }): LayoutNode {
   if (depth === 0 || r.chance(0.3)) return pane(`p${ids.n++}`);
   const children = Array.from({ length: r.int(2, 3) }, () => tree(r, depth - 1, ids));
-  return split(
-    `s${ids.n++}`,
-    {
+  return {
+    kind: "split",
+    id: `s${ids.n++}`,
+    children,
+    ...{
       axis: r.pick(["h", "v"] as const),
       sized: r.pick(["start", "end"] as const),
       size: r.int(40, 900),
@@ -37,8 +39,7 @@ function tree(r: Random, depth: number, ids: { n: number }): LayoutNode {
         },
       }),
     },
-    ...(children as [LayoutNode, LayoutNode]),
-  );
+  };
 }
 
 const leavesOf = (node: LayoutNode): string[] =>
@@ -231,7 +232,7 @@ const dock = split(
 );
 const docked = (
   width: number,
-  history = { focused: null, expanded: null } as FrameInput["history"],
+  history: FrameInput["history"] = { focused: null, expanded: null },
 ) =>
   solveFrame({
     tree: dock,
@@ -254,4 +255,20 @@ test("the dock fits at its declared size and yields its sized side first", () =>
   });
   // The side the person reached for last survives instead.
   expect(docked(500, { focused: "start", expanded: null }).folded).toEqual(["end"]);
+});
+
+test("a chosen fold beats the last focus when a split of rails picks its survivor", () => {
+  const solved = solveFrame({
+    tree: dock,
+    measured: {
+      viewport: { width: 1200, height: 800 },
+      caption: null,
+      minimums: {},
+      rail: 32,
+      gutter: 1,
+    },
+    pose: { sizes: {}, folded: ["end"] },
+    history: { focused: "end", expanded: null },
+  });
+  expect(solved.folded).toEqual(["end"]);
 });

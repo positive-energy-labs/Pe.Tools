@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 /**
  * Under Pea's floor the threads and chat panes trade one rail. Picking a thread reveals the chat
- * pane, and the palette shortcut reveals the threads pane, through the layout's own fold state
- * (the kernel's `GraphLayoutState`), never a store atom.
+ * pane, and the palette shortcut reveals the threads pane, through the frame's solve and pose,
+ * never a store atom.
  */
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen, act } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { GraphLayoutView } from "../../../../packages/kit/src/components/lang/graph-layout";
-import type { GraphLayoutState } from "../../../../packages/kit/src/components/lang/graph-layout";
+import { useFrameSolve } from "#/frame/pose";
 import { RouterContextProvider, createRouter, createMemoryHistory } from "@tanstack/react-router";
 import { Route as rootRoute } from "../routes/__root";
 import { chatLayout } from "./route";
@@ -85,21 +85,24 @@ afterEach(() => {
 });
 
 function Pea() {
-  const [panes, onChange] = useState<GraphLayoutState>({});
+  const [key] = useState(() => crypto.randomUUID());
+  const frame = useFrameSolve(chatLayout, key);
   return (
-    <GraphLayoutView
-      layout={chatLayout}
-      panes={{
-        threads: { label: "threads", purpose: "Choose a conversation", verbs: [], draws: [] },
-        chat: { label: "chat", purpose: "Read and compose", verbs: [], draws: [] },
-      }}
-      active={() => true}
-      state={{ panes, onChange }}
-      bodies={{
-        threads: (pane) => pane(<ThreadsDrawing ctx={handle} />),
-        chat: (pane) => pane(<input aria-label="draft" defaultValue="kept" />),
-      }}
-    />
+    <div ref={frame.host}>
+      <GraphLayoutView
+        layout={chatLayout}
+        panes={{
+          threads: { label: "threads", purpose: "Choose a conversation", verbs: [], draws: [] },
+          chat: { label: "chat", purpose: "Read and compose", verbs: [], draws: [] },
+        }}
+        active={() => true}
+        frame={frame}
+        bodies={{
+          threads: (pane) => pane(<ThreadsDrawing ctx={handle} />),
+          chat: (pane) => pane(<input aria-label="draft" defaultValue="kept" />),
+        }}
+      />
+    </div>
   );
 }
 

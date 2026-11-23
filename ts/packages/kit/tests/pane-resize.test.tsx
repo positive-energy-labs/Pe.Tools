@@ -180,8 +180,7 @@ test("20 drag steps preview geometry without React commits, then commit once wit
   measure(900);
   vi.useFakeTimers();
   vi.stubGlobal("PointerEvent", MouseEvent);
-  const storage = { getItem: () => null, setItem: vi.fn() };
-  vi.stubGlobal("localStorage", storage);
+  const changed = vi.fn();
   HTMLElement.prototype.setPointerCapture = vi.fn();
   HTMLElement.prototype.hasPointerCapture = () => false;
   const commits = vi.fn();
@@ -203,7 +202,7 @@ test("20 drag steps preview geometry without React commits, then commit once wit
           defaultSize: 500,
           minSize: 260,
           minOtherSize: 560,
-          persist: "stillness",
+          onSizeChange: changed,
         }}
       />
     </Profiler>,
@@ -257,7 +256,7 @@ test("20 drag steps preview geometry without React commits, then commit once wit
   expect(pictureCommits).not.toHaveBeenCalled();
   expect(container.querySelector("canvas")).toBe(canvas);
   expect(getComputedStyle(split).getPropertyValue("--pane-size")).toBe("312px");
-  expect(storage.setItem).toHaveBeenCalledExactlyOnceWith("stillness", "312");
+  expect(changed).toHaveBeenCalledExactlyOnceWith(312);
 });
 
 test.each([true, false])(
@@ -402,7 +401,7 @@ test.each([628, 627, 538])(
   },
 );
 
-test("container fitting restores the preferred size when room returns without persisting the fit", () => {
+test("container fitting restores the preferred size when room returns", () => {
   measure(1200);
   let resized: (entries: { contentRect: DOMRect }[]) => void;
   vi.stubGlobal(
@@ -415,14 +414,12 @@ test("container fitting restores the preferred size when room returns without pe
       disconnect() {}
     },
   );
-  const storage = { getItem: () => "600", setItem: vi.fn() };
-  vi.stubGlobal("localStorage", storage);
   const view = render(
     <PaneSplit
       axis="horizontal"
       start="subject"
       end="support"
-      resize={{ target: "end", defaultSize: 500, minSize: 280, minOtherSize: 280, persist: "fit" }}
+      resize={{ target: "end", defaultSize: 600, minSize: 280, minOtherSize: 280 }}
     />,
   );
   const split = view.container.firstElementChild as HTMLElement;
@@ -432,7 +429,6 @@ test("container fitting restores the preferred size when room returns without pe
   expect(split.style.getPropertyValue("--pane-size")).toBe("412px");
   width(1200);
   expect(split.style.getPropertyValue("--pane-size")).toBe("600px");
-  expect(storage.setItem).not.toHaveBeenCalled();
 });
 
 test("either side folds only to its rail under its floor, and the seam keeps the other open", () => {

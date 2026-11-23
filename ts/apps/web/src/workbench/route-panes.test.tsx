@@ -24,7 +24,7 @@ import {
 import { address, routeAddress, type ThreadTab, type WorkKey } from "@pe/agent-contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { appAtomRegistry, routeSearch } from "#/shell/owner";
-import { RouteDock } from "./route-panes";
+import { Dock } from "#/frame";
 import { registerBuiltinContributions } from "../shell/builtin-contributions";
 
 // The dock leases its chat route through the contribution registry, as in __root.
@@ -211,7 +211,7 @@ async function mount(entry = "/pea?thread=T", strict = false, restore = false, v
         {restore && <RestoreShellPage />}
         <ShellNavigation>
           <CommandsProbe />
-          <RouteDock renderRoute={(body) => body}>{null}</RouteDock>
+          <Dock renderRoute={(body) => body}>{null}</Dock>
         </ShellNavigation>
       </ShellKernelRoot>
     ),

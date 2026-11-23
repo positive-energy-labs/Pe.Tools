@@ -19,7 +19,7 @@ import { hostEventSource } from "../host/event-source.test-support";
 import { route } from "@pe/web-kernel/route/typed-route";
 import { module as fans } from "@pe/fans-web/route";
 import { RosterBody } from "@pe/fans-web/mount";
-import { kernelPane } from "../shell/typed-shell";
+import { kernelPane } from "#/frame/chrome";
 import { SubjectDoor } from "@pe/web-kernel/shell/subject";
 import { typedSubjectDoor } from "../shell/typed-mount.ts";
 import { workFingerprintSchema } from "@pe/agent-contracts";
@@ -590,7 +590,7 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
     portIndex: 2,
   });
   let search = new URLSearchParams({ fan: JSON.stringify({ kind: "ids", ids: [selected] }) });
-  const { TypedWrite } = await import("../shell/typed-shell");
+  const { TypedWrite } = await import("#/frame/chrome");
   const { KeyScopeHost } = await import("@pe/kit/keys");
   const mount = mountTypedRoute(
     fans,
