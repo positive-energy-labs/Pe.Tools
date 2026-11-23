@@ -1117,6 +1117,23 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           ),
         "showing the retained view renews the same instance",
       );
+      await p.until(
+        async () =>
+          network.some(
+            (event) =>
+              event.at >= shownAt &&
+              event.method === "GET" &&
+              event.url?.endsWith(`/pe/threads/${thread}`) &&
+              network.some(
+                (response) =>
+                  response.id === event.id &&
+                  response.event === "Network.responseReceived" &&
+                  response.status === 200,
+              ),
+          ) &&
+          !(await p.text()).includes("This thread is not current; re-reading it from the host."),
+        "showing the window refreshes the thread and clears the stale alert",
+      );
       receipt.coverage.visibilityFence = {
         instance,
         withdrawsWhenHidden: true,
@@ -1223,8 +1240,10 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
   };
   try {
     await page.open(new URL("/pea", process.env.WEB_BASE_URL).href);
-    await page.click(/^Expand chat$/i, undefined, async () =>
-      Boolean(await page.count('textarea[aria-label="Message"],input[aria-label="Message"]')),
+    await page.send("Page.bringToFront");
+    await page.until(
+      () => page.count("[data-app-content]"),
+      "real source shell for the HTTP witness",
     );
     const initial = await request(target);
     expect(initial.status).toBe(200);
