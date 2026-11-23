@@ -556,12 +556,10 @@ test("invalidation fences old evidence while the active connection still deliver
   readings.close();
 });
 
-/** Thread body reads (`thread.get`) and thread tails, as the host answers them. */
+/** Thread body reads (`thread.get`), as the host answers them. */
 const bodyReads: string[] = [];
-const tails: { url: string; closed: boolean }[] = [];
 beforeEach(() => {
   bodyReads.length = 0;
-  tails.length = 0;
   vi.stubGlobal("fetch", async (url: string) => {
     const path = new URL(url, "http://127.0.0.1").pathname;
     if (path === "/pe/threads/t1") {
@@ -575,21 +573,6 @@ beforeEach(() => {
     }
     return Response.json({});
   });
-  vi.stubGlobal(
-    "EventSource",
-    class {
-      onmessage = null;
-      onerror = null;
-      readonly tail: { url: string; closed: boolean };
-      constructor(url: string) {
-        this.tail = { url, closed: false };
-        tails.push(this.tail);
-      }
-      close() {
-        this.tail.closed = true;
-      }
-    },
-  );
 });
 
 test("one frame publishes each resource's final snapshot only to its own changed subscribers", async () => {
@@ -778,8 +761,12 @@ test("a faulted stream goes stale, reconnects with backoff, and only fresh data 
   readings.close();
 });
 
-test("a tab shown after sleeping retains its thread body and tail", async () => {
-  const { readings, sources } = owner();
+test("a tab releases its stream while hidden and catches up the thread when shown", async () => {
+  const { readings, sources, subscriptions } = owner();
+  const follow = vi
+    .spyOn(peReadings, "subscribe")
+    .mockImplementation(readings.subscribe.bind(readings));
+  const threadAt = (after: number) => readingKey({ kind: "thread", thread: "t1", after });
   const registry = AtomRegistry.make();
   const release = registry.subscribe(readingAtom(head, readings), () => {}, { immediate: true });
   const seen: { stale: boolean; error: string | null }[] = [];
@@ -789,34 +776,39 @@ test("a tab shown after sleeping retains its thread body and tail", async () => 
     return null;
   }
   render(<Thread />);
-  await vi.waitFor(() => expect(tails).toHaveLength(1));
+  await vi.waitFor(() => expect(follow).toHaveBeenCalled());
   expect(bodyReads).toHaveLength(1);
-  sources[0]!.onopen!();
-  sources[0]!.onmessage!(snapshot({ revision: 1 }));
+  await act(async () => {
+    sources[0]!.onopen!();
+    sources[0]!.onmessage!(snapshot({ revision: 1 }));
+  });
+  expect(subscriptions.has(threadAt(1))).toBe(true);
 
   // The tab hides, sleeps, and is shown; two wake signals in one tick are one reconnect.
   const now = Date.now();
   const at = (ms: number) => vi.setSystemTime(now + ms);
   vi.useFakeTimers({ toFake: ["Date"] });
-  Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   document.dispatchEvent(new Event("visibilitychange"));
+  expect(sources[0]!.closed).toBe(true);
+  expect(bodyReads).toHaveLength(1);
   at(60_000);
-  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
-  act(() => {
+  visibility.mockReturnValue("visible");
+  await act(async () => {
     document.dispatchEvent(new Event("visibilitychange"));
     window.dispatchEvent(new Event("online"));
   });
   vi.useRealTimers();
-  await act(async () => {});
-  expect(sources).toHaveLength(1);
-  expect(sources[0]!.closed).toBe(false);
-  expect(bodyReads).toHaveLength(1);
-  expect(tails).toHaveLength(1);
-  expect(tails[0]!.closed).toBe(false);
+  expect(sources).toHaveLength(2);
+  await act(async () => sources[1]!.onopen!());
+  expect(bodyReads).toHaveLength(2);
+  expect(subscriptions.has(threadAt(2))).toBe(true);
   expect(seen.at(-1)).toEqual({ stale: false, error: null });
 
   release();
   readings.close();
+  follow.mockRestore();
+  visibility.mockRestore();
 });
 
 test("reopened thread with 100 action records shares each reading and releases all on unmount", async () => {
