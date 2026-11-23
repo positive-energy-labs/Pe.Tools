@@ -38,10 +38,10 @@ MoveMatches(event, previous, cut) ==
         /\ event.fromKey \notin Documents(cut)
         /\ LET prior == FieldMemory(previous)
                after == FieldMemory(cut)
-           IN IF event.toKey \in DOMAIN prior
-              THEN after = prior
-              ELSE /\ event.fromKey \notin DOMAIN after
-                   /\ (event.fromKey \in DOMAIN prior => after[event.toKey] = prior[event.fromKey])
+           IN IF event.fromKey \in DOMAIN prior /\ event.toKey \notin DOMAIN prior
+              THEN after = [key \in (DOMAIN prior \ {event.fromKey}) \cup {event.toKey} |->
+                                IF key = event.toKey THEN prior[event.fromKey] ELSE prior[key]]
+              ELSE after = prior
 
 TraceInit ==
     /\ Len(Trace) > 0
