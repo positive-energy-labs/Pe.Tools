@@ -16,6 +16,7 @@ import { OpenControls } from "../machine/kernel";
 import { SessionsBody } from "../sessions/mount";
 import { lifecycleRequest } from "../machine/lifecycle";
 import { EMPTY_DRAFT, launchPlan, modelRows, type DocRow } from "../machine/open-model";
+import { registerBuiltinContributions } from "../shell/builtin-contributions";
 import {
   BACKGROUND_BOOTING,
   BAY_RECENTS,
@@ -25,6 +26,8 @@ import {
   OBSERVED_ICON,
   RECENTS,
 } from "../machine/open-examples";
+
+registerBuiltinContributions();
 
 vi.mock("../../../../packages/mcps/src/shared/action-client", async (importOriginal) => {
   const run = vi.fn(async (key, input, _target?: unknown, _basis?: unknown) =>
