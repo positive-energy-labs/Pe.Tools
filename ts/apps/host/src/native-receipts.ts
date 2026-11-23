@@ -1,4 +1,5 @@
 import { decodePeRevitPayload } from "@pe/host-contracts/pe-revit-cli";
+import { z } from "zod";
 import {
   nativeProcessSchema,
   nativeReceiptSchema as receiptSchema,
@@ -23,25 +24,37 @@ export type SdkReceiptReader = (args: readonly string[], signal?: AbortSignal) =
 async function sdkResult<A>(args: readonly string[], read: SdkReceiptReader) {
   return parsePeRevitEnvelope<A>(await read(args), args, peRevitLauncher());
 }
+
+// Process identity is independent of the SDK's document and fence projections.
+const originalProcessResult = z.object({
+  sessions: z.tuple([
+    z.object({
+      case: z.enum(["controlled-active", "observed-active"]),
+      process: nativeProcessSchema,
+    }),
+  ]),
+});
+
 /** Exact bridge process pair only; a mutable SDK session name is never a recovery selector. */
 export async function readOriginalProcess(
   pid: number,
-  startMs: number,
+  start: number | string,
   read: SdkReceiptReader = readSdk,
 ): Promise<NativeProcess> {
-  const envelope = await sdkResult<unknown>(sessionListArgv({ all: true }), read);
+  const envelope = await sdkResult<unknown>(sessionListArgv({ pid }), read);
   if (envelope.diagnostics.length) throw Error("SDK process identity read reported diagnostics");
-  const result = decodePeRevitPayload("SessionListResult", envelope.result);
-  const candidates = result.sessions.flatMap((row) => ("process" in row ? [row.process] : []));
-  const matches = candidates.filter(
-    (process) => process.pid === pid && Date.parse(process.processStartUtc) === startMs,
-  );
-  const identities = [
-    ...new Map(matches.map((process) => [JSON.stringify(process), process])).values(),
-  ];
-  if (identities.length !== 1)
+  const result = originalProcessResult.safeParse(envelope.result);
+  const process = result.data?.sessions[0].process;
+  if (
+    envelope.exitCode !== 0 ||
+    !process ||
+    process.pid !== pid ||
+    (typeof start === "string"
+      ? process.processStartUtc !== start
+      : Date.parse(process.processStartUtc) !== start)
+  )
     throw Error("Cannot prove the original bridge process incarnation before dispatch");
-  return nativeProcessSchema.parse(identities[0]);
+  return process;
 }
 /** The SDK owns exact receipt selection and path resolution. No latest-lookup fallback. */
 export const nativeReceiptArgs = (

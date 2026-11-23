@@ -222,8 +222,7 @@ export function commandResources(
           return true;
         case "incarnation": {
           // One gate runs at every async boundary of an action (about nine for a script), and the SDK
-          // reading is a `pe-revit session list --all` spawn each: ~0.5 s on a clean machine, seconds on
-          // one with many session rows. The SDK proves the incarnation at the first gate and at the last
+          // reading spawns `pe-revit session list --pid`. The SDK proves it at the first gate and at the last
           // one before dispatch; between them the bridge attachment below, which carries the same pid and
           // start and must still be connected, is the proof. A missing moment is the strongest reading.
           const sdkProof = moment === undefined || moment === "admit" || moment === "dispatch";
@@ -231,7 +230,7 @@ export function commandResources(
           const readProcess = (signal?: AbortSignal) =>
             readOriginalProcess(
               dependency.probe.process.pid,
-              Date.parse(dependency.probe.process.processStartUtc),
+              dependency.probe.process.processStartUtc,
               signal ? (args) => (deps.sdk ?? readSdk)(args, signal) : deps.sdk,
             );
           const actual = sdkProof

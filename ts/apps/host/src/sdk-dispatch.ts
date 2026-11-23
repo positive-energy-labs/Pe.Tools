@@ -1,13 +1,12 @@
-import { decodePeRevitPayload } from "@pe/host-contracts/pe-revit-cli";
 import { Effect } from "effect";
+import { z } from "zod";
 import { NodeServices } from "@effect/platform-node";
-import type { ActionStep } from "@pe/agent-contracts";
+import { nativeProcessSchema, type ActionStep } from "@pe/agent-contracts";
 import {
   opCancelArgv,
   opResultArgv,
   sessionListArgv,
   type Diagnostic,
-  type SessionObservation,
   type OpReceiptResponseResult,
   type OpReceiptResult,
   type OpStateResult,
@@ -52,17 +51,43 @@ const NOT_DISPATCHED = new Set([
   "session.no-sessions-for-year",
 ]);
 
+const namedSession = z.object({
+  id: z.string(),
+  receipt: z.object({ receiptPath: z.string().min(1) }),
+});
+const namedSessionResult = z.object({
+  sessions: z
+    .array(
+      z.discriminatedUnion("case", [
+        namedSession.extend({ case: z.literal("controlled-active"), process: nativeProcessSchema }),
+        namedSession.extend({
+          case: z.enum([
+            "controlled-pending",
+            "gone-receipt",
+            "unverifiable-receipt",
+            "failed-receipt",
+          ]),
+        }),
+      ]),
+    )
+    .max(1),
+});
+
+/** Start recovery has a sealed session name even when the launch has yet to identify a PID. */
 export async function namedSdkSession(id: string, read: SdkReceiptReader) {
-  const args = sessionListArgv({ all: true });
+  const args = sessionListArgv({ id });
   const envelope = await sdkEnvelope(args, read);
-  if (envelope.diagnostics.length) throw refused(`The SDK does not name one session '${id}'`);
-  const result = decodePeRevitPayload("SessionListResult", envelope.result);
-  const rows = result.sessions.filter(
-    (row): row is Exclude<SessionObservation, { case: "observed-active" }> =>
-      "id" in row && row.id === id,
-  );
-  if (rows.length > 1) throw refused(`The SDK does not name one session '${id}'`);
-  return rows[0] ?? null;
+  if (
+    envelope.exitCode === 3 &&
+    envelope.diagnostics.length === 1 &&
+    envelope.diagnostics[0]?.code === "session.no-match"
+  )
+    return null;
+  const result = namedSessionResult.safeParse(envelope.result);
+  const row = result.data?.sessions[0];
+  if (envelope.exitCode !== 0 || envelope.diagnostics.length || !result.success || row?.id !== id)
+    throw refused(`The SDK does not name one session '${id}'`);
+  return row;
 }
 
 /** Only parsed SDK outcomes attest dispatch. CLI entry alone proves no native effect. */
