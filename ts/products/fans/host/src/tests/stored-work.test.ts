@@ -3,10 +3,20 @@ import { z } from "zod";
 import { bindWork, documentKeySchema, resolveValue } from "@pe/agent-contracts";
 import { fansRouteState } from "@pe/fans-contract/fans";
 import { RouteWorkspace, type RouteDocumentStore } from "@pe/runtime";
-import stored from "./fixtures/fans-29e4d97e.json" with { type: "json" };
-import qualified from "./fixtures/fans-cellkey.json" with { type: "json" };
+import storedCapture from "./fixtures/fans-29e4d97e.json" with { type: "json" };
+import qualifiedCapture from "./fixtures/fans-cellkey.json" with { type: "json" };
 
 const key = bindWork("fans", documentKeySchema.parse("project:file:c:/test.rvt"));
+// Replay the captured document defects under the current Work identity.
+const bindHistory = <T extends { history: { write: object }[] }>(capture: T) => ({
+  ...capture,
+  history: capture.history.map((record) => ({
+    ...record,
+    write: { ...record.write, key },
+  })),
+});
+const stored = bindHistory(storedCapture);
+const qualified = bindHistory(qualifiedCapture);
 const moveState = async () => {
   throw Error("Reading stored Work must never rekey it");
 };
