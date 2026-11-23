@@ -22,20 +22,26 @@ import { shellReadings } from "#/host/resource-stream";
 import { hostedRouteAddress } from "../workbench/hosted-route";
 import { createPageAdmission } from "./admission-store";
 import { AdmissionScope } from "./admission-port";
-import { placeInput } from "./route-address.test-support";
+import { placeInput, testAddress } from "./route-address.test-support";
 afterEach(cleanup);
 
-test("a hosted Place admits its local entry through its own lease", async () => {
+test("a hosted Place owns its lease and a fixture router address inherits its lease", async () => {
   const ref = { session: "primary", openId: "document" };
   const key = fixtureDocumentKey(ref);
   const hosted = hostedRouteAddress(rooms, { thread: "caller", target: key, visible: true });
   const history = createMemoryEntryHistory({ initialEntries: ["/?outside=1"] });
   const outside = admittedRouterAddress(history);
+  const fixtureRouterAddress = testAddress({});
   const readings = shellReadings(hostList().stream);
   let parent: ReturnType<typeof useRouteAddress> | undefined;
   let child: ReturnType<typeof useRouteAddress> | undefined;
+  let inherited: ReturnType<typeof useRouteAddress> | undefined;
   function Hosted() {
     child = useRouteAddress(rooms.spec.key, hosted);
+    return null;
+  }
+  function Native() {
+    inherited = useRouteAddress(rooms.spec.key, fixtureRouterAddress);
     return null;
   }
   function Parent() {
@@ -43,6 +49,7 @@ test("a hosted Place admits its local entry through its own lease", async () => 
     return (
       <AdmissionScope value={parent.admission ?? null}>
         <Hosted />
+        <Native />
       </AdmissionScope>
     );
   }
@@ -62,6 +69,7 @@ test("a hosted Place admits its local entry through its own lease", async () => 
   await waitFor(() => expect(child?.admission?.current()).toBe(true));
   const { address, admission } = child!;
   expect(parent?.admission?.current()).toBe(true);
+  expect(inherited?.admission).toBe(parent?.admission);
   expect(admission).not.toBe(parent?.admission);
   const project = ({ address, admission }: ReturnType<typeof useRouteAddress>) =>
     createPageAdmission(

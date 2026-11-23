@@ -10,7 +10,6 @@ export function withTestHistory(
   let token = crypto.randomUUID();
   let position = 0;
   return {
-    ownLease: true,
     ...port,
     historyEntry: () => ({ token, position }),
     write(...args) {
