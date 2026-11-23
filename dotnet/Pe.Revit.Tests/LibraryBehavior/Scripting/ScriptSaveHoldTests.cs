@@ -1,4 +1,5 @@
 using Pe.Revit.Scripting.Execution;
+using Pe.Revit.Loader.Documents;
 using Pe.Shared.HostContracts.Scripting;
 using System.Security.Cryptography;
 
@@ -51,6 +52,10 @@ public sealed class ScriptSaveHoldTests {
                 Assert.That(document.IsModified, Is.False);
             } else {
                 Assert.That(result.Held, Does.StartWith("Held, not done: ").And.Contain(document.Title).And.Contain("presses Save in Revit"));
+                Assert.That(PeDocumentIdentity.TryGetOpenId(document, out var openId), Is.True);
+                Assert.That(PeDocumentIdentity.TryGetKey(openId, out var key), Is.True);
+                Assert.That(result.HeldDetails!.Documents, Is.EqualTo(new[] { new ScriptHeldDocument("overwrite-or-discard", key) }));
+                Assert.That(result.HeldDetails.Origin, Is.Null);
                 Assert.That(Stamp(path), Is.EqualTo(before), "a held save leaves the file's bytes and modified time alone");
                 Assert.That(document.IsModified, Is.True, "the unsaved change is still the person's to save");
             }

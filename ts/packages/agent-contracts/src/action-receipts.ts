@@ -5,6 +5,8 @@ import { footprintSchema } from "./run-registry.ts";
 import { executionTargetSchema, type ExecutionTarget } from "./target.ts";
 import { consumedSchema, claimSchema, commandRefusalSchema } from "./command.ts";
 import { nativeProcessSchema } from "./native-process.ts";
+import { documentKeySchema } from "./document-key.ts";
+import { guardedActSchema, holdOriginSchema } from "./guards.ts";
 export { nativeProcessSchema, type NativeProcess } from "./native-process.ts";
 import {
   retainedDocumentRefSchema,
@@ -17,6 +19,24 @@ import {
   type RetainedOriginalTarget,
   type RetainedWorkKey,
 } from "./receipt-evidence.ts";
+
+/** A narrow projection of script result evidence, including retained string-only results. */
+export const scriptHoldResultSchema = z.object({
+  held: z.string(),
+  heldDetails: z
+    .strictObject({
+      origin: holdOriginSchema.nullable(),
+      documents: z
+        .array(
+          z.strictObject({
+            act: guardedActSchema,
+            documentKey: documentKeySchema.nullable(),
+          }),
+        )
+        .min(1),
+    })
+    .nullish(),
+});
 export {
   retainedDocumentRefSchema,
   type RetainedDocumentRef,

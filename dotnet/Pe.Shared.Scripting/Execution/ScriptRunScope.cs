@@ -16,20 +16,22 @@ public enum ScriptSaveKind {
 ///     the run's result can say so. Revit's API is single-threaded, so the current scope is one static.
 /// </summary>
 public sealed class ScriptRunScope : IDisposable {
-    private readonly List<(ScriptSaveKind Kind, string Title)> _held = [];
+    private readonly List<(ScriptSaveKind Kind, string Title, string? DocumentKey)> _held = [];
     private readonly ScriptRunScope? _outer;
     private readonly ScriptCaller _caller;
+    private readonly ScriptHoldOrigin? _origin;
     private bool _disposed;
 
-    private ScriptRunScope(ScriptCaller caller) {
+    private ScriptRunScope(ScriptCaller caller, ScriptHoldOrigin? origin) {
         this._caller = caller;
+        this._origin = origin;
         this._outer = Current;
         Current = this;
     }
 
     public static ScriptRunScope? Current { get; private set; }
 
-    public static ScriptRunScope Enter(ScriptCaller caller) => new(caller);
+    public static ScriptRunScope Enter(ScriptCaller caller, ScriptHoldOrigin? origin = null) => new(caller, origin);
 
     /// <summary>
     ///     Guards 1 and 2 cover project documents only (ADR 0038 rule 3), and a save-as to a new path
@@ -41,7 +43,14 @@ public sealed class ScriptRunScope : IDisposable {
     /// <summary>True inside a run no person started: nobody is at the keyboard for it, so its dialogs are answered for it.</summary>
     public static bool IsAgentRun => Current is { _caller: not ScriptCaller.Person };
 
-    public void RecordHeld(ScriptSaveKind kind, string title) => this._held.Add((kind, title));
+    public void RecordHeld(ScriptSaveKind kind, string title, string? documentKey = null) =>
+        this._held.Add((kind, title, documentKey));
+
+    public ScriptHoldDetails? HeldDetails => this._held.Count == 0
+        ? null
+        : new(this._origin, this._held.Select(held => new ScriptHeldDocument(
+            held.Kind == ScriptSaveKind.Synchronize ? "synchronize" : "overwrite-or-discard",
+            held.DocumentKey)).ToList());
 
     /// <summary>
     ///     The one reason for everything this run held, in the host's held wording

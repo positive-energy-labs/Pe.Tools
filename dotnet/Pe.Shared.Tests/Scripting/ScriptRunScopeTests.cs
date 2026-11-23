@@ -1,3 +1,5 @@
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using Pe.Shared.Scripting.Execution;
 using Pe.Shared.HostContracts.Scripting;
 
@@ -11,6 +13,24 @@ namespace Pe.Revit.Tests;
 public sealed class ScriptRunScopeTests {
     private static readonly ScriptSaveKind[] HeldKinds =
         [ScriptSaveKind.Save, ScriptSaveKind.SaveAsOverExisting, ScriptSaveKind.Synchronize];
+
+    [Test]
+    public void Same_title_documents_keep_separate_hold_identities_without_a_thread() {
+        using var run = ScriptRunScope.Enter(ScriptCaller.Agent);
+        run.RecordHeld(ScriptSaveKind.Save, "Office", "project:file:c:/first.rvt");
+        run.RecordHeld(ScriptSaveKind.Save, "Office", "project:file:c:/second.rvt");
+        run.RecordHeld(ScriptSaveKind.Save, "Office", null);
+        Assert.That(run.HeldDetails!.Documents.Select(document => document.DocumentKey),
+            Is.EqualTo(new[] { "project:file:c:/first.rvt", "project:file:c:/second.rvt", null }));
+        Assert.That(run.HeldDetails.Origin, Is.Null);
+
+        var wire = JObject.FromObject(run.HeldDetails, JsonSerializer.Create(new JsonSerializerSettings {
+            NullValueHandling = NullValueHandling.Ignore,
+            ContractResolver = new Newtonsoft.Json.Serialization.CamelCasePropertyNamesContractResolver()
+        }));
+        Assert.That(wire["origin"]?.Type, Is.EqualTo(JTokenType.Null));
+        Assert.That(wire.SelectToken("documents[2].documentKey")?.Type, Is.EqualTo(JTokenType.Null));
+    }
 
     // Mutants: ignoring the caller holds Person; flipping the request default lets an omitted caller save.
     [Test]

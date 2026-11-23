@@ -270,7 +270,13 @@ async function listDocuments(
   read: SdkReceiptReader,
 ) {
   const argv = docListArgv(selection);
-  const envelope = await sdkEnvelope<DocListResult, Resolved | null>(argv, read);
+  // SDKs before the keyed census omit `key`. Pass the observed row through to the guard.
+  const envelope = await sdkEnvelope<
+    DocListResult & {
+      documents: readonly (DocListResult["documents"][number] & Pick<GuardedDocument, "key">)[];
+    },
+    Resolved | null
+  >(argv, read);
   if (
     envelope.exitCode !== 0 ||
     envelope.result.state !== "ok" ||

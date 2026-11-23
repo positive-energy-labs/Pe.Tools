@@ -18,6 +18,7 @@ import {
   NOTICE_GROUPS,
   readingKey,
   routeAddress,
+  scriptHoldResultSchema,
   type ActionReceipt,
   type HarnessEvent,
   type HarnessThreadSummary,
@@ -291,16 +292,18 @@ function receiptRow(
   const who = pin ? `Page ${pin.page}, as the person who pinned it` : callerWord(receipt.caller);
   // A held act (ADR 0038) is one row that waits on the person, in its own words, never a failure.
   // A held send's one row is its `held` source, which carries Confirm; its receipt adds no second.
+  const scriptResult =
+    "result" in receipt
+      ? receipt.result
+      : "evidence" in receipt
+        ? receipt.evidence?.result
+        : undefined;
   const resultHeld =
-    receipt.state === "succeeded" &&
-    "result" in receipt &&
-    receipt.result &&
-    typeof receipt.result === "object" &&
-    "held" in receipt.result &&
-    typeof receipt.result.held === "string"
-      ? receipt.result.held
-      : null;
+    receipt.key === "scripting.execute"
+      ? scriptHoldResultSchema.safeParse(scriptResult).data
+      : undefined;
   const heldRefusal = receipt.refusal?.kind === "held" ? receipt.refusal : null;
+  const origin = heldRefusal?.identity?.origin ?? resultHeld?.heldDetails?.origin;
   if (heldRefusal || resultHeld)
     return now - Date.parse(receipt.startedAt) > HELD_FOR_MS
       ? null
@@ -311,10 +314,12 @@ function receiptRow(
           verb: "held",
           what: receipt.key,
           where: who,
-          says: resultHeld ?? heldRefusal!.message,
+          says: resultHeld?.held ?? heldRefusal!.message,
           at: receipt.startedAt,
-          url: null,
-          refusal: "Nothing to open: do this in Revit or the web app yourself",
+          url: origin ? routeAddress("chat").link({}, { thread: origin.threadId }) : null,
+          ...(origin
+            ? {}
+            : { refusal: "Nothing to open: do this in Revit or the web app yourself" }),
         };
   // A known refusal is not a human hold and reads as stale or refused, with its reason. An incomplete act
   // whose last step was refused still waits on the person, because its earlier steps changed

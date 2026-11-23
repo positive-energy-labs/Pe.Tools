@@ -16,6 +16,7 @@ import { put as putBlob } from "./action-blobs.ts";
 import { captureReceiptSchema } from "@pe/agent-contracts";
 import { canonicalRouteInput, nativePrincipals } from "@pe/agent-contracts";
 import { runPodScript, scriptNeedsDocument } from "./operation-script.ts";
+import { scriptCallerEvidence } from "./guards.ts";
 import { NATIVE_BODY_VERSION_HEADER } from "@pe/agent-contracts";
 import { readingBasisHeaders } from "@pe/mcps/product-contracts";
 import { receiptsForWork } from "@pe/agent-contracts";
@@ -543,7 +544,10 @@ function callRoutes(
                       openId: openDocumentId,
                     },
                     yield* Effect.try({
-                      try: () => z.record(z.string(), z.unknown()).parse(request ?? {}),
+                      try: () => ({
+                        ...z.record(z.string(), z.unknown()).parse(request ?? {}),
+                        ...scriptCallerEvidence(caller),
+                      }),
                       catch: () =>
                         new CommandRejected(
                           {
