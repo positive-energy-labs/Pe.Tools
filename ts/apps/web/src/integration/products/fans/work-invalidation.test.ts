@@ -4,7 +4,8 @@ import { expect, test, vi } from "vite-plus/test";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { createElement, useSyncExternalStore } from "react";
 import { fansRouteState } from "@pe/fans-contract/fans";
-import { workFingerprintSchema, workHandle, workKey } from "@pe/agent-contracts";
+import { workFingerprintSchema, workHandle, workKey, workKeySchema } from "@pe/agent-contracts";
+import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { module as fans } from "../../../../../../products/fans/web/route.ts";
 import { mountTypedRoute } from "../../../shell/typed-mount.ts";
 import { publicationSource } from "../../../host/publication-source.ts";
@@ -21,19 +22,17 @@ import {
 import { canonicalJson } from "@pe/host-internal/native-read";
 
 /*
- * D36 (J6 on a real host): Pea writes the Fans Work through the canonical handle, which drops
- * `from`. The core Value traced the Work with `from`, so the host never invalidated it, and the
- * page stayed locked on "Refreshing Value after Work changed". Every spelling of one Work must
- * re-read the Value. Mutant: compare serialized scopes in `reads/invalidations.ts` turns three red.
+ * D36 (J6 on a real host): an outside write to Fans Work must invalidate the Value and unlock
+ * the page. S2 (f181c4f1) replaced the path and Save As provenance spellings with one SDK key.
  */
-test.each(["with-from", "without-from", "path-only", "canonical-handle"] as const)(
+test.each(["host-key", "mounted-handle", "canonical-handle", "wire-key"] as const)(
   "an outside edit to the Fans Work re-reads the Value and unlocks the page (%s)",
   async (spelling) => {
     const host = await fixture();
     let mount: ReturnType<typeof mountTypedRoute> | undefined;
     const requests: unknown[] = [];
-    // The host's resource stream: a subscription with no slot yet first reads `absent`
-    // (apps/host/src/builtin-inputs.ts), which is the page's cue to acquire it (D37).
+    // The host stream only answers the requested generation. An absent generation tells
+    // the page to acquire it, including when admission changes the read's arguments (D37).
     const spy = vi
       .spyOn(peReadings, "subscribe")
       .mockImplementation((request: any, deliver: any) => {
@@ -42,6 +41,7 @@ test.each(["with-from", "without-from", "path-only", "canonical-handle"] as cons
         const stop = host.reads.publications.observe(
           canonicalJson([who, request.subscription]),
           (value) => {
+            if (value.generation !== request.generation) return;
             sent = true;
             deliver({ kind: "snapshot", stale: false, value });
           },
@@ -99,7 +99,7 @@ test.each(["with-from", "without-from", "path-only", "canonical-handle"] as cons
         fans,
         {
           fixture: null,
-          target: { kind: "document", ref },
+          target: { kind: "document", ref, key: fixtureDocumentKey(path) },
           work: { address: path, open: ref },
           custody: { current: () => true },
           address: withTestHistory({
@@ -132,16 +132,16 @@ test.each(["with-from", "without-from", "path-only", "canonical-handle"] as cons
       const surface = render(createElement(Surface));
       await waitFor(() => expect(mounted.problem()).toBeNull());
       const before = requests.length;
-      const { from: _from, ...withoutFrom } = key("fans") as any;
+      const fansKey = key("fans");
       const scope =
-        spelling === "with-from"
-          ? key("fans")
-          : spelling === "without-from"
-            ? withoutFrom
-            : spelling === "path-only"
-              ? { ...key("fans"), target: workHandle(key("fans"), 1).key.target }
-              : workHandle(key("fans"), 1).key;
-      expect(workKey(scope)).toBe(workKey(key("fans")));
+        spelling === "host-key"
+          ? fansKey
+          : spelling === "mounted-handle"
+            ? mounted.work()!.handle.key
+            : spelling === "canonical-handle"
+              ? workHandle(fansKey, 1).key
+              : workKeySchema.parse(JSON.parse(JSON.stringify(fansKey)));
+      expect(workKey(scope)).toBe(workKey(fansKey));
       await act(async () => {
         const result = await host.workspace.apply(
           scope,

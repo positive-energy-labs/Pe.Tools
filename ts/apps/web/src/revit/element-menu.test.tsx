@@ -3,6 +3,10 @@ import { RevitTarget, revitTarget } from "@pe/kit/lang/revit-target";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture";
+import {
   ElementActionSubmission,
   ElementMenu,
   SelectionBoxButton,
@@ -17,7 +21,8 @@ import {
 
 const submit = vi.fn();
 const documentRef = { session: "original-session", openId: "original-lifetime" };
-const scope = { document: documentRef, source: "native" } as const;
+const act = { key: fixtureDocumentKey(documentRef), fence: fixtureFence(documentRef) };
+const scope = { document: documentRef, source: "native", documentKey: act.key, act } as const;
 afterEach(() => {
   cleanup();
   submit.mockReset();
@@ -75,7 +80,7 @@ test.each([2, 0])(
     );
     expect(submit.mock.calls[0]?.[0]).toMatchObject({
       key: "revit.context.show-elements",
-      target: { kind: "document", ref: documentRef },
+      target: { kind: "document", ref: documentRef, ...act },
       input: {
         elementIds: [43, 42, 44],
         expectedUniqueIds: { 42: "captured-42", 44: "old-44" },
@@ -196,7 +201,7 @@ test("right-click Select uses the same exact observation and never invokes a box
   fireEvent.click(select);
   await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
   expect(submit.mock.calls[0]?.[0]).toMatchObject({
-    target: { kind: "document", ref: documentRef },
+    target: { kind: "document", ref: documentRef, ...act },
     input: { elementIds: [42], selectOnly: true },
   });
 });
@@ -215,7 +220,7 @@ test("the visible Selection Box door is only the kit BX key and still boxes the 
   fireEvent.click(box);
   await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
   expect(submit.mock.calls[0]?.[0]).toMatchObject({
-    target: { kind: "document", ref: documentRef },
+    target: { kind: "document", ref: documentRef, ...act },
     input: { elementIds: [42], selectOnly: false },
   });
 });

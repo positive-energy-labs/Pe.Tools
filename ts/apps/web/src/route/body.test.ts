@@ -33,7 +33,7 @@ test("the dock hosts two route surfaces, so neither dock pane adds a track", () 
     savePlaces: async () => ({ kind: "refused", reason: "closed" }),
   });
   expect(frame.read(frame.view())?.layout.slots).toEqual([
-    { kind: "pane-body", body: "pea" },
-    { kind: "pane-body", body: "tools" },
+    { kind: "pane-body", body: "start" },
+    { kind: "pane-body", body: "end" },
   ]);
 });

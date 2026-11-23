@@ -1,6 +1,7 @@
 import { withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { WorkKey } from "@pe/agent-contracts";
+import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostTimeline } from "../../../../../host/src/reads/work-timeline.ts";
 import type { TimelineClient } from "../../../shell/work-feed-client.ts";
 import { createWitness } from "../../../../tests/integration/products/fans/cutover.test-support.ts";
@@ -144,13 +145,15 @@ test("D25: /fans Timeline names Fans, Ducts, Ducts for undo, undo, redo", async 
 
 test("D25: document-bound Pea opens document Timeline without editable owners", () => {
   const open = vi.fn(() => () => {});
+  const ref = { session: "proof", openId: "document" };
+  const key = fixtureDocumentKey(ref);
   const mount = mountTypedRoute(
     chat,
     {
       address: withTestHistory(),
       fixture: null,
-      target: { kind: "document", ref: { session: "proof", openId: "document" } },
-      work: { address: null, open: { session: "proof", openId: "document" } },
+      target: { kind: "document", ref, key },
+      work: { address: null, open: ref },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
@@ -164,9 +167,8 @@ test("D25: document-bound Pea opens document Timeline without editable owners", 
     expect(mount.spec.edits).toBeUndefined();
     expect(open).toHaveBeenCalledWith([], expect.any(Function), {
       route: "chat",
-      binding: "open",
-      target: null,
-      open: { session: "proof", openId: "document" },
+      binding: "document",
+      target: key,
     });
     expect(mount.timeline()).toBeNull();
   } finally {
