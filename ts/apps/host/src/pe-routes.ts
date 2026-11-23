@@ -910,9 +910,10 @@ export function createPeRoutes(options: PeRoutesOptions) {
 function workKey(url: URL, route: string, shape: "read" | "write"): WorkKey | Response {
   const invalid = (error: string) =>
     json(shape === "read" ? { error } : { ok: false, kind: "error", error, hint: error }, 400);
-  if (url.searchParams.has("open")) return invalid("Expected a document key");
-  const work = url.searchParams.get("work")?.trim();
-  const target = url.searchParams.get("target");
+  const query = (key: string) => url.searchParams.get(key);
+  if (query("open") !== null) return invalid("Expected a document key");
+  const work = query("work")?.trim();
+  const target = query("target");
   if (work) {
     if (target || work.length > 200) return invalid("Provide exactly one Work key");
     return bindWork(route, null, work);
