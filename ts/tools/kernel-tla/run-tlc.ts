@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { locateToolchain } from "./toolchain.ts";
@@ -97,12 +97,7 @@ function selectChecks(names: string[], withMutants: boolean): Check[] {
   });
 }
 
-function invokeTlc(
-  check: Check,
-  toolchain: Awaited<ReturnType<typeof locateToolchain>>,
-  workers: number,
-  sha: string,
-) {
+function invokeTlc(check: Check, javaBin: string, classPath: string, workers: number, sha: string) {
   const metaDir = mkdtempSync(join(tmpdir(), "pe-tlc-"));
   const args = [
     "-XX:+UseParallelGC",
@@ -110,8 +105,8 @@ function invokeTlc(
     `-Djava.io.tmpdir=${metaDir}`,
     "-Dtlc2.tool.fp.FPSet.impl=tlc2.tool.fp.OffHeapDiskFPSet",
     "-cp",
-    toolchain.tlcJar,
-    "tlc2.TLC",
+    classPath,
+    "LocalTlc",
     "-workers",
     String(workers),
     "-fp",
@@ -128,7 +123,7 @@ function invokeTlc(
   const started = performance.now();
   let result;
   try {
-    result = spawnSync(toolchain.javaBin, args, {
+    result = spawnSync(javaBin, args, {
       cwd: modelsDir,
       encoding: "utf8",
       maxBuffer: 32 * 1024 * 1024,
@@ -198,28 +193,37 @@ async function main() {
   const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoDir, encoding: "utf8" }).trim();
   const logPath = process.env.PE_TLA_LOG || join(artifactsDir, "tla-runs.jsonl");
   mkdirSync(dirname(logPath), { recursive: true });
-  const toolchain = await locateToolchain(join(artifactsDir, "tla-toolchain"));
+  const { javaBin, javacBin, tlcJar } = await locateToolchain();
   const outputDir = join(artifactsDir, "tla-output");
   mkdirSync(outputDir, { recursive: true });
   const outputRun = mkdtempSync(join(outputDir, "run-"));
+  const classes = mkdtempSync(join(tmpdir(), "pe-tlc-classes-"));
 
-  for (const check of checks) {
-    const { run, output } = invokeTlc(check, toolchain, requestedWorkers, sha);
-    const line = JSON.stringify(run);
-    appendFileSync(logPath, `${line}\n`, "utf8");
-    const raw = join(outputRun, `${run.cfg}.log`);
-    writeFileSync(raw, output, "utf8");
-    console.log(
-      values.json
-        ? line
-        : `${run.cfg}  ${run.distinctStates ?? "?"} states  depth ${run.depth ?? "?"}  ${run.seconds.toFixed(2)} s  ${run.verdict}${run.killer ? ` (${run.killer})` : ""}`,
-    );
-    if (run.verdict !== "PASS" && run.verdict !== "KILLED") {
-      process.exitCode = 1;
-      const target = check.target ? ` (target ${check.target})` : "";
-      const budget = run.verdict === "TIMEOUT" ? ` exceeded the ${budgetSeconds} s budget` : "";
-      console.error(`${run.cfg}${budget}${target}. TLC output: ${raw}`);
+  try {
+    execFileSync(javacBin, ["-cp", tlcJar, "-d", classes, join(suiteDir, "LocalTlc.java")], {
+      windowsHide: true,
+    });
+    const classPath = [classes, tlcJar].join(delimiter);
+    for (const check of checks) {
+      const { run, output } = invokeTlc(check, javaBin, classPath, requestedWorkers, sha);
+      const line = JSON.stringify(run);
+      appendFileSync(logPath, `${line}\n`, "utf8");
+      const raw = join(outputRun, `${run.cfg}.log`);
+      writeFileSync(raw, output, "utf8");
+      console.log(
+        values.json
+          ? line
+          : `${run.cfg}  ${run.distinctStates ?? "?"} states  depth ${run.depth ?? "?"}  ${run.seconds.toFixed(2)} s  ${run.verdict}${run.killer ? ` (${run.killer})` : ""}`,
+      );
+      if (run.verdict !== "PASS" && run.verdict !== "KILLED") {
+        process.exitCode = 1;
+        const target = check.target ? ` (target ${check.target})` : "";
+        const budget = run.verdict === "TIMEOUT" ? ` exceeded the ${budgetSeconds} s budget` : "";
+        console.error(`${run.cfg}${budget}${target}. TLC output: ${raw}`);
+      }
     }
+  } finally {
+    rmSync(classes, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
