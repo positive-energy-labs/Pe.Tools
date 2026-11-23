@@ -2298,7 +2298,9 @@ export function typedSubjectDoor(mount: TypedMount) {
       canonicalRouteInput,
       value ? subjectSpec.options(value).map((o) => o.id) : [],
     );
-    mount.page.subject(op(set, mount.page.read()[subjectSpec.field]));
+    const current = mount.page.read()[subjectSpec.field];
+    const choice = op(set, current);
+    if (choice !== current) mount.page.subject(choice);
   };
   return {
     toggle: (id: unknown) =>
