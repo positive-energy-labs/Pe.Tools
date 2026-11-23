@@ -15,12 +15,11 @@ export function composerTurn(): {
   if (!actions) return { state: "absent", detail: "" };
   const refusal = actions.querySelector('[data-kind="refused"], [data-kind="error"]');
   if (refusal) return { state: "failed", detail: refusal.textContent?.trim() ?? "" };
-  // The running composer replaces Send with Stop; a question offers Answer beside Stop.
-  const asking = actions.querySelector('button[aria-label="Answer Pea\'s question"]');
-  if (!asking && actions.querySelector('button[aria-label="stop"], button[aria-busy="true"]'))
+  // The running composer replaces Send with Stop.
+  if (actions.querySelector('button[aria-label="stop"], button[aria-busy="true"]'))
     return { state: "working", detail: "" };
   return {
-    state: asking || actions.querySelector('button[aria-label="Send"]') ? "settled" : "absent",
+    state: actions.querySelector('button[aria-label="Send"]') ? "settled" : "absent",
     detail: "",
   };
 }

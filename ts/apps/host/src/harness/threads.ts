@@ -33,7 +33,6 @@ import {
   type ClientSideConnection,
   type ContentBlock,
   PROTOCOL_VERSION,
-  type CreateElicitationRequest,
   type CreateElicitationResponse,
   type NewSessionResponse,
   type PromptResponse,
@@ -55,7 +54,6 @@ import {
   queueRequestSchema,
   TURN_WAIT_MAX_MS,
   HARNESS_EVENT_MAX_BYTES,
-  questionResponseSchema,
   threadHeadSchema,
   traitRequestSchema,
   type Pointer,
@@ -126,7 +124,6 @@ import {
 /** The thread wire of ADR 0015; contract and route list in `@pe/agent-contracts` `harness-thread.ts`. */
 
 type Live = { conn: ClientSideConnection; sessionId: string; configOptions: SessionConfigOption[] };
-type Pending<R> = { turnId: string | null; resolve: (response: R) => void };
 /** A prompt waiting its turn; `turnId` is the client's prompt id. */
 type Prompt = {
   turnId: string;
@@ -155,7 +152,6 @@ type Thread = {
   steers: number;
   /** Prompt ids admitted but not yet logged: a concurrent retry of one is refused, never doubled. */
   admitting: Set<string>;
-  questions: Map<string, Pending<CreateElicitationResponse>>;
   listeners: Set<(event: HarnessEvent) => void>;
   /** The turn marker's clock: re-armed by every session update, cleared at turn end. */
   waiting: ReturnType<typeof setTimeout> | null;
@@ -164,7 +160,6 @@ type Thread = {
   busy: number;
   retiring: Promise<void> | null;
   attention: HarnessThreadSummary["activity"];
-  asks: Set<string>;
 };
 type Append = HarnessEvent extends infer E
   ? E extends HarnessEvent
@@ -218,13 +213,13 @@ class NotJson extends Error {}
  * Codex reads `developer_instructions` from its config, and that is the only instruction door this
  * wire reaches: Codex ignores an MCP server's `instructions` (canary 2026-10-04: a child called the
  * canary's tool and still did not know its secret word), so the Pea kernel rides here for Codex and
- * in the MCP instructions for Claude, which does read them. The question rule is Codex-only: asked
+ * in the MCP instructions for Claude, which does read them. The stop rule is Codex-only: asked
  * for an answer in `agent` mode, Codex otherwise delivers the question as an async message and sleeps
  * 60 s in a loop until cancelled, and codex-acp forwards none of it (repro `.artifacts/tmp/codex-ask-repro*`).
- * In plan mode Codex has `request_user_input`, which codex-acp turns into the question card.
+ * Pea has no question tool on any harness (S-noask): a genuine block ends the run with a reason.
  */
 const CODEX_QUESTION_RULE =
-  "You are running inside Pea, a chat surface. When you need an answer from the user: if the request_user_input tool is available, call it and wait for its result; otherwise write the question as your final message and end your turn, and the answer arrives as the next user message. Never use async message delivery, never call the sleep tool, and never wait inside a turn.";
+  "You are running inside Pea, a chat surface. There is no question tool. When you genuinely need an answer from the user to continue, write what blocks you as your final message and end your turn; the answer arrives as the next user message. Never use async message delivery, never call the sleep tool, and never wait inside a turn.";
 
 /**
  * The provider's complete child environment (the user's shell PATH and its auth source),
@@ -249,7 +244,7 @@ async function childEnv(
   return env;
 }
 
-/** The log as the model saw it: the user's prompts and answers, Pea's words and questions, no tool
+/** The log as the model saw it: the user's prompts and Pea's words, no tool
  * traffic. Newest kept. */
 const REFEED_CHARS = 24_000;
 function transcript(events: HarnessEvent[]): string {
@@ -259,7 +254,6 @@ function transcript(events: HarnessEvent[]): string {
     if (said.trim()) lines.push(`Pea: ${said.trim()}`);
     said = "";
   };
-  const asked = new Map<string, string>();
   for (const e of events) {
     if (e.kind === "prompt") {
       flush();
@@ -271,17 +265,6 @@ function transcript(events: HarnessEvent[]): string {
     } else if (e.kind === "update" && e.update.sessionUpdate === "agent_message_chunk") {
       const content = (e.update as { content?: { type?: string; text?: string } }).content;
       if (content?.type === "text" && content.text) said += content.text;
-    } else if (e.kind === "question_request") {
-      flush();
-      asked.set(e.requestId, e.message);
-      lines.push(`Pea asked: ${e.message}`);
-    } else if (e.kind === "question_resolved") {
-      flush();
-      lines.push(
-        e.by === "user" && e.action === "accept"
-          ? `User answered: ${JSON.stringify(e.content ?? {})}`
-          : `User did not answer (${e.by === "user" ? "skipped" : e.by}).`,
-      );
     }
   }
   flush();
@@ -506,7 +489,6 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       queue: [],
       steers: 0,
       admitting: new Set(),
-      questions: new Map(),
       listeners: new Set(),
       waiting: null,
       lastUpdateAt: 0,
@@ -514,7 +496,6 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       busy: 0,
       retiring: null,
       attention: { state: "idle", pending: 0, lastSeq: 0, message: null },
-      asks: new Set(),
     };
     for (const event of events) projectActivity(t, event);
     return t;
@@ -604,7 +585,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     options.log.append({ kind: "thread", thread: t.meta.id, event: full });
     options.receiptFact?.(t.meta.id, t.meta.title, full);
     if (
-      ["turn_end", "error", "question_request"].includes(full.kind) &&
+      ["turn_end", "error"].includes(full.kind) &&
       t.meta.lifecycle.snoozedUntil &&
       full.seq > t.meta.lifecycle.snoozedSeq
     ) {
@@ -846,9 +827,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
 
   function isActivity(event: HarnessEvent) {
     return (
-      ["prompt", "turn_end", "error", "question_request", "question_resolved"].includes(
-        event.kind,
-      ) ||
+      ["prompt", "turn_end", "error"].includes(event.kind) ||
       (event.kind === "update" &&
         ["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update"].includes(
           String(event.update.sessionUpdate),
@@ -870,11 +849,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       value.state = event.kind === "error" ? "failed" : "idle";
       value.message = event.kind === "error" ? event.message : null;
     }
-    if (event.kind === "question_request") t.asks.add(event.requestId);
-    if (event.kind === "question_resolved") t.asks.delete(event.requestId);
-    value.pending = t.asks.size;
-    if (value.pending) value.state = "waiting";
-    else if (event.kind === "question_resolved") value.state = t.running ? "running" : "idle";
+    value.pending = 0;
   }
 
   const summary = (t: Thread): HarnessThreadSummary => ({
@@ -1035,59 +1010,6 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     },
   };
 
-  function resolveQuestion(
-    t: Thread,
-    requestId: string,
-    answer: { action: "accept" | "decline"; content?: Record<string, unknown> } | null,
-    by: "user" | "cancel" | "expired",
-  ) {
-    const pending = t.questions.get(requestId);
-    if (!pending) return Promise.resolve(false);
-    t.questions.delete(requestId);
-    const turnId = pending.turnId;
-    return startup.run(
-      Effect.gen(function* () {
-        const persisted = yield* Effect.exit(
-          Effect.try({
-            try: () =>
-              append(
-                t,
-                by === "user" && answer
-                  ? { kind: "question_resolved", turnId, requestId, by, ...answer }
-                  : {
-                      kind: "question_resolved",
-                      turnId,
-                      requestId,
-                      by: by === "user" ? "cancel" : by,
-                    },
-              ),
-            catch: (error) => new ThreadPersistFailed({ message: String(error) }),
-          }),
-        ).pipe(
-          Effect.onExit(() =>
-            Effect.sync(() => {
-              pending.resolve(
-                answer?.action === "accept"
-                  ? { action: "accept", content: answer.content ?? {} }
-                  : { action: answer ? "decline" : "cancel" },
-              );
-              scheduleIdle(t);
-            }),
-          ),
-        );
-        yield* persisted;
-        return true;
-      }),
-    );
-  }
-
-  /** Every ask the turn left open ends with the turn. */
-  async function settleAsks(t: Thread, by: "cancel" | "expired") {
-    await Promise.all(
-      [...t.questions.keys()].map((requestId) => resolveQuestion(t, requestId, null, by)),
-    );
-  }
-
   async function connect(t: Thread): Promise<Live> {
     await options.prepare?.();
     const harness = t.meta.harness;
@@ -1148,23 +1070,11 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
         append(t, { kind: "error", turnId: t.running, message: refusal });
         void retire(t);
       },
-      // A form is the question card; every other elicitation mode is declined.
-      createElicitation: (request: CreateElicitationRequest) =>
-        new Promise<CreateElicitationResponse>((resolve) => {
-          if (t.child !== child || t.stopped) return resolve({ action: "decline" });
-          clearIdle(t);
-          if (request.mode !== "form") return resolve({ action: "decline" });
-          const requestId = randomUUID();
-          const turnId = t.running;
-          append(t, {
-            kind: "question_request",
-            turnId,
-            requestId,
-            message: request.message,
-            requestedSchema: request.requestedSchema as Record<string, unknown>,
-          });
-          t.questions.set(requestId, { turnId, resolve });
-        }),
+      // No question tool on any harness (S-noask): every elicitation is refused at this boundary.
+      // The model is told by its instructions to stop and write what blocks it as its final
+      // message, so the turn ends cleanly and the person answers with their next message.
+      // Tool-permission requests above are a separate path and stay answered (ADR 0036).
+      createElicitation: async (): Promise<CreateElicitationResponse> => ({ action: "decline" }),
     }));
     t.child = child;
     // Closed run identities remain inspectable for command-id recovery until host restart.
@@ -1176,7 +1086,6 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       t.child = null;
       t.session = "closed";
       t.live = null;
-      void settleAsks(t, "expired").catch((error) => warn(String(error)));
       // One terminal per turn: host shutdown already wrote it, or the turn's own catch did.
       if (t.stopped || (t.running && ended(t, t.running))) return;
       // The transcript says one sentence; stderr is the raw detail, cut to its first whole line
@@ -1195,7 +1104,6 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       protocolVersion: PROTOCOL_VERSION,
       clientCapabilities: {
         fs: { readTextFile: false, writeTextFile: false },
-        elicitation: { form: {} },
       },
     });
     // The child sees what the harness manifest declares and nothing from the user's account
@@ -1350,7 +1258,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
   }
 
   const canIdle = (t: Thread) =>
-    t.child && t.live && !t.stopped && !t.busy && !t.running && !t.retiring && !t.questions.size;
+    t.child && t.live && !t.stopped && !t.busy && !t.running && !t.retiring;
 
   /** Detach the child, then stop it: a new use waits for retirement, old callbacks own no thread. */
   function retire(t: Thread) {
@@ -1466,8 +1374,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
 
   /**
    * The turn marker: a running turn that hears nothing from the harness for {@link WAITING_MS} logs
-   * `waiting`, then again each period, from the host's own clock. An open ask is the user's wait,
-   * not the model's: it skips the marker.
+   * `waiting`, then again each period, from the host's own clock.
    */
   function arm(t: Thread) {
     t.lastUpdateAt = nowMs();
@@ -1475,8 +1382,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     const fire = () => {
       const turnId = t.running;
       if (!turnId || t.stopped) return void (t.waiting = null);
-      if (t.asks.size === 0)
-        append(t, { kind: "waiting", turnId, sinceMs: nowMs() - t.lastUpdateAt });
+      append(t, { kind: "waiting", turnId, sinceMs: nowMs() - t.lastUpdateAt });
       t.waiting = setTimeout(fire, WAITING_MS);
     };
     t.waiting = setTimeout(fire, WAITING_MS);
@@ -1722,7 +1628,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
   }
 
   /**
-   * ACP `session/cancel` on the running turn; its open asks settle as cancelled. The log names who
+   * ACP `session/cancel` on the running turn. The log names who
    * asked and at which door first: a bare `cancelled` turn_end is otherwise unattributable.
    */
   async function cancel(t: Thread, by: Caller, door: string) {
@@ -1731,17 +1637,12 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     const connecting = t.live;
     const child = t.child;
     append(t, { kind: "cancel_requested", turnId, by, door });
-    // A failed close or ask settlement never prevents the cancel or the escalation below.
+    // A failed close never prevents the cancel or the escalation below.
     let persist: unknown;
     try {
       runs.close({ thread: t.meta.id, turn: turnId }, "stopped");
     } catch (error) {
       persist = error;
-    }
-    try {
-      await settleAsks(t, "cancel");
-    } catch (error) {
-      persist ??= error;
     }
     escalate(t, turnId, child);
     const live = await connecting?.catch((error) => {
@@ -1928,12 +1829,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
           (change.status === "archived" || change.status === "settled") &&
           (state.state === "running" || state.pending)
         )
-          return json(
-            { error: "Finish or stop the running turn and answer its asks before archiving" },
-            409,
-          );
-        if (change.snoozedUntil && state.pending)
-          return json({ error: "Answer pending asks before snoozing" }, 409);
+          return json({ error: "Finish or stop the running turn before archiving" }, 409);
         if (change.readSeq !== undefined && change.readSeq > t.events.length)
           return json({ error: "Cannot mark unseen events as read" }, 400);
         if (change.snoozedUntil && Date.parse(change.snoozedUntil) <= nowMs())
@@ -2114,16 +2010,11 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       case "thread.cancel":
         runs.revoke(t.meta.id);
         return json({ cancelled: await cancel(t, caller, url.pathname) });
-      case "thread.question": {
-        requireHuman(caller, url.pathname, "answering a human question");
-        const { requestId, ...answer } = await input(questionResponseSchema);
-        return (await resolveQuestion(t, requestId, answer, "user"))
-          ? json({ ok: true })
-          : json({ error: `No pending question ${requestId}` }, 409);
-      }
       // The log is copied whole. Same provider: ACP `session/fork` carries the model context.
       // Another: a new session, and the first prompt carries the transcript (`detached`).
       case "thread.fork": {
+        // Fork is a human act (ADR 0017 rule 4): targets carry over, human admission never does.
+        requireHuman(caller, url.pathname, "forking a thread");
         if (t.running) return json({ error: "Fork after the running turn ends" }, 409);
         const { providerId = t.meta.providerId, title } = await input(forkThreadRequestSchema);
         const record = options.providers.get(providerId);
@@ -2255,20 +2146,8 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     });
   }
 
-  // Restart recovery: a turn open in the log ended with the host that ran it. Its open asks expire
-  // and the turn ends in an error.
+  // Restart recovery: a turn open in the log ended with the host that ran it; it ends in an error.
   for (const t of threads.values()) {
-    const resolved = new Set(
-      t.events.flatMap((e) => (e.kind === "question_resolved" ? [e.requestId] : [])),
-    );
-    for (const e of t.events)
-      if (e.kind === "question_request" && !resolved.has(e.requestId))
-        append(t, {
-          kind: "question_resolved",
-          turnId: e.turnId,
-          requestId: e.requestId,
-          by: "expired",
-        });
     const ended = new Set(
       t.events.flatMap((e) => (e.kind === "turn_end" || e.kind === "error" ? [e.turnId] : [])),
     );

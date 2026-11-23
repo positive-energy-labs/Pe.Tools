@@ -7,6 +7,5 @@ export const chatSeedChoices = {
   mention: "the user mentioned a document and a skill with @; pea used their ids",
   closed: "a thread whose bound session has closed; send refuses until a live document is chosen",
   granted: "a human added a second document to the thread; it targets two",
-  ask: "pea waiting on a question; composer text answers it through Other",
   stop: "pea mid-turn, with an approval owed",
 } as const;

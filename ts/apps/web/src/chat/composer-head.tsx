@@ -31,19 +31,13 @@ import { PrimaryRouteControls } from "#/navigation/route-controls";
 import { RouteHelpButton } from "#/route/help";
 import { useThreadScope } from "#/chat/scope";
 import { pinnedDocument } from "#/workbench/sole-user-document";
-import {
-  selectQuestions,
-  selectPlan,
-  selectRunStatus,
-  selectTitle,
-} from "@pe/agent-contracts/chat-state";
+import { selectPlan, selectRunStatus, selectTitle } from "@pe/agent-contracts/chat-state";
 import { useTranscript, useWorkbench } from "#/workbench/provider";
 
 import { useHeadWorks } from "./head-works";
 import { targetClosure, targetLabel } from "#/workbench/thread-navigation";
 import { ProposalHead } from "./proposal-head";
 import { ComposerOpenMode } from "./composer-open";
-import { ComposerPending } from "./composer-pending";
 import { HeadLadder } from "./head-chips";
 import { emptyPrompt, type ChatDraft } from "#/workbench/prompt";
 
@@ -314,12 +308,10 @@ export function ComposerState(_: { situation: ChatSituation }) {
   return <PlanChip tasks={tasks} />;
 }
 
-/** Pea's live questions, then the Work the bound document holds: the top of the composer box. */
+/** The Work the bound document holds: the top of the composer box. */
 export function ComposerWork({ situation }: { situation: ChatSituation }) {
-  const { answerQuestion, store, cancel, currentThreadId } = useWorkbench();
-  const questions = useTranscript(selectQuestions);
+  const { store, cancel, currentThreadId } = useWorkbench();
   const { inventory, bound, ladder } = situation;
-  // Live asks only: an expired ask is a transcript record, never a head row.
   const works = useHeadWorks(
     documentAddress(inventory, bound),
     ladder.docWord ?? "document",
@@ -333,7 +325,6 @@ export function ComposerWork({ situation }: { situation: ChatSituation }) {
   );
   return (
     <>
-      <ComposerPending questions={questions} answerQuestion={answerQuestion} />
       <ProposalHead asks={[]} works={works} />
       {currentThreadId && (
         <Button kind="quiet" label="Revoke writes" onClick={() => void cancel()}>

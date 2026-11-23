@@ -689,13 +689,6 @@ const turnEnds = (body: HarnessThreadBody) => body.events.filter((e) => e.kind =
 /** Permission cards in the log. The kinds are deleted (ADR 0038), so any such row is a defect. */
 const openAsks = (body: HarnessThreadBody) =>
   body.events.filter((e) => String(e.kind).startsWith("permission_"));
-const openQuestions = (body: HarnessThreadBody) =>
-  body.events.flatMap((e) =>
-    e.kind === "question_request" &&
-    !body.events.some((r) => r.kind === "question_resolved" && r.requestId === e.requestId)
-      ? [e]
-      : [],
-  );
 /** What the fake echoed for the last prompt: the text the harness actually received. */
 const lastEcho = (body: HarnessThreadBody) => {
   const prompt = body.events.findLastIndex((e) => e.kind === "prompt");
@@ -749,7 +742,7 @@ test("turn children retire while conversation history and model choices survive"
   await h.close();
 });
 
-test("connect, model/trait RPCs, active turns and asks prevent idle reaping", async () => {
+test("connect, model/trait RPCs and active turns prevent idle reaping", async () => {
   process.env.FAKE_ACP_SHAPE = "config";
   const gates = await mkdtemp(join(root, "gates-"));
   process.env.FAKE_ACP_GATE = gates;
@@ -781,11 +774,11 @@ test("connect, model/trait RPCs, active turns and asks prevent idle reaping", as
       await rm(join(gates, "config"));
       expect((await changed).status).toBe(200);
     }
-    for (const prompt of ["hang", "question"]) {
+    for (const prompt of ["hang"]) {
       await call("POST", `/pe/threads/${id}/prompt`, { text: prompt });
       await untilIo(
         () => read(id),
-        (b) => (prompt === "question" ? openQuestions(b).length > 0 : lastEcho(b) === "echo: hang"),
+        (b) => lastEcho(b) === "echo: hang",
       );
       await vi.advanceTimersByTimeAsync(2 * IDLE_CHILD_MS);
       const active = await read(id);
@@ -803,57 +796,26 @@ test("connect, model/trait RPCs, active turns and asks prevent idle reaping", as
   }
 });
 
-test("a question parks the turn, a fork copies the log, and a lost session re-feeds the transcript", async () => {
+test("a fork copies the log, and a lost session re-feeds the transcript", async () => {
   const threads = await host();
   const call = caller(threads);
   const read = reader(threads);
   const id = (await call("POST", "/pe/threads", { providerId: "claude" })).json.id as string;
   await until(read, id, (b) => b.session === "started" && b.lastSeq === 1);
 
-  // A form question parks the turn; the answer reaches the agent as the form's content.
-  await call("POST", `/pe/threads/${id}/prompt`, { text: "question" });
-  let body = await until(read, id, (b) => openQuestions(b).length === 1);
-  expect(body.running).toBe(true);
-  const question = openQuestions(body)[0]!;
-  expect(question).toMatchObject({
-    message: "Which one?",
-    requestedSchema: { required: ["pick"] },
-  });
-  expect(
-    (await call("POST", `/pe/threads/${id}/question`, { requestId: "nope", action: "decline" }))
-      .status,
-  ).toBe(409);
-  await call("POST", `/pe/threads/${id}/question`, {
-    requestId: question.requestId,
-    action: "accept",
-    content: { pick: "b" },
-  });
-  body = await until(read, id, (b) => turnEnds(b).length === 1);
-  expect(kinds(body.events).slice(1)).toEqual([
-    "prompt",
-    "turn_element_targets",
-    "update:agent_message_chunk",
-    "question_request",
-    "question_resolved",
-    "update:agent_message_chunk",
-    "turn_end",
-  ]);
-  expect(body.events.find((e) => e.kind === "question_resolved")).toMatchObject({
-    by: "user",
-    action: "accept",
-    content: { pick: "b" },
-  });
-  expect(JSON.stringify(body.events)).toContain("answered b");
+  await call("POST", `/pe/threads/${id}/prompt`, { text: "first" });
+  let body = await until(read, id, (b) => turnEnds(b).length === 1);
+  expect(kinds(body.events).slice(1, 3)).toEqual(["prompt", "turn_element_targets"]);
+  expect(kinds(body.events).at(-1)).toBe("turn_end");
+  expect(kinds(body.events).some((kind) => kind.startsWith("question_"))).toBe(false);
+  expect(lastEcho(body)).toBe("echo: first");
 
-  // Cancel settles an open question; the agent reads it as cancelled.
-  await call("POST", `/pe/threads/${id}/prompt`, { text: "question" });
-  await until(read, id, (b) => openQuestions(b).length === 1);
+  // Cancel ends a hanging turn.
+  await call("POST", `/pe/threads/${id}/prompt`, { text: "hang" });
+  await until(read, id, (b) => lastEcho(b) === "echo: hang");
   await call("POST", `/pe/threads/${id}/cancel`);
   body = await until(read, id, (b) => turnEnds(b).length === 2);
-  expect(body.events.findLast((e) => e.kind === "question_resolved")).toMatchObject({
-    by: "cancel",
-  });
-  expect(lastEcho(body)).toBe("echo: question");
+  expect(lastEcho(body)).toBe("echo: hang");
 
   // Same harness: the log is copied and the ACP session forked, so the model keeps its context.
   const fork = await call("POST", `/pe/threads/${id}/fork`, {});
@@ -883,9 +845,7 @@ test("a question parks the turn, a fork copies the log, and a lost session re-fe
   expect({ echo, kinds: kinds(fed.events).slice(-8) }).toMatchObject({
     echo: expect.stringMatching(/^echo: \[Pea resumed this thread/),
   });
-  expect(echo).toContain(
-    'User: question\n\nPea: echo: question\n\nPea asked: Which one?\n\nUser answered: {"pick":"b"}\n\nPea: answered b\n\nUser: question\n\nPea: echo: question\n\nPea asked: Which one?\n\nUser did not answer (cancel).',
-  );
+  expect(echo).toContain("User: first\n\nPea: echo: first\n\nUser: hang\n\nPea: echo: hang");
   expect(echo).toMatch(/\[End of transcript\.\]\n\ngo on$/);
   expect(fed.events.findLast((e) => e.kind === "prompt")).toMatchObject({ text: "go on" });
   await call("POST", `/pe/threads/${cross.json.id}/prompt`, { text: "again" });
@@ -1234,6 +1194,39 @@ const peaOf = (thread: string): Caller => ({ kind: "pea", context: `ctx-${thread
 const onDoc = (ref: { session: string; openId: string }) => ({ kind: "document", ref }) as const;
 const put = (...requests: unknown[]) => requests.map((request) => ({ request }));
 
+test("S-noask: an elicitation is refused at the adapter, no question event, permission still answered", async () => {
+  const threads = await host();
+  const call = caller(threads);
+  const read = reader(threads);
+  const id = (await call("POST", "/pe/threads", { providerId: "claude" })).json.id as string;
+  await until(read, id, (b) => b.session === "started");
+  // The Claude manifest must not offer the question tool at all.
+  expect(claudeSessionMeta().claudeCode.options.tools).not.toContain("AskUserQuestion");
+  // A harness that still elicits gets a clean decline and the turn ends; nothing is logged.
+  await call("POST", `/pe/threads/${id}/prompt`, { text: "question" });
+  const body = await until(read, id, (b) => turnEnds(b).length === 1);
+  expect(body.events.some((e) => String(e.kind).startsWith("question_"))).toBe(false);
+  expect(JSON.stringify(body.events)).toContain("question decline");
+  // Tool-permission requests are a separate path (ADR 0036): still auto-allowed, no card.
+  await call("POST", `/pe/threads/${id}/prompt`, { text: "permission every-kind" });
+  const after = await until(read, id, (b) => turnEnds(b).length === 2);
+  expect(openAsks(after)).toEqual([]);
+  expect(JSON.stringify(after.events)).toContain("permission-record");
+});
+
+test("fork authority: a non-human caller cannot fork a thread", async () => {
+  const threads = await host();
+  const call = caller(threads);
+  const id = (await call("POST", "/pe/threads", { providerId: "claude" })).json.id as string;
+  threads.as = peaOf(id);
+  const refused = await caller(threads)("POST", `/pe/threads/${id}/fork`, {});
+  expect(refused.status).toBe(403);
+  expect(refused.json.refusal?.code).toBe("human.only");
+  threads.as = human;
+  const forked = await call("POST", `/pe/threads/${id}/fork`, {});
+  expect(forked.status).toBe(200);
+});
+
 test("access-050: fork retains the targets but never inherits a human admission", async () => {
   const threads = await host();
   const call = caller(threads);
@@ -1461,8 +1454,8 @@ test("declared client and actual harness handler share input, output and refusal
   );
   expect((await client.call("scope.get", { params })).revision).toBe(0);
   await expect(
-    client.call("thread.question", { params, body: { requestId: "gone", action: "decline" } }),
-  ).rejects.toMatchObject({ status: 409, message: "No pending question gone" });
+    client.call("thread.queue", { params, body: { turnId: "gone", action: "cancel" } }),
+  ).rejects.toMatchObject({ status: 404, message: "No queued prompt gone" });
   await client.call("thread.remove", { params });
   await expect(client.call("thread.get", { params })).rejects.toMatchObject({ status: 404 });
 });
@@ -1846,29 +1839,6 @@ test("Stop with a failing run close still cancels, then kills a child that ignor
   ]);
   await h.close();
 }, 30_000);
-
-test("question settlement survives a throwing persist listener and reports failure", async () => {
-  const h = await host(undefined, undefined, undefined, {
-    receiptFact: (_id, _title, event) => {
-      if (event.kind === "question_resolved") throw Error("question persist failed");
-    },
-  });
-  const call = caller(h);
-  const read = reader(h);
-  const created = await call("POST", "/pe/threads", { providerId: "claude" });
-  const id: string = created.json.id;
-  await call("POST", `/pe/threads/${id}/prompt`, { text: "question" });
-  const body = await until(read, id, (b) => openQuestions(b).length === 1);
-  const result = await call("POST", `/pe/threads/${id}/question`, {
-    requestId: openQuestions(body)[0]!.requestId,
-    action: "accept",
-    content: { pick: "b" },
-  });
-  expect(result.status).toBe(502);
-  expect(result.json.error).toContain("question persist failed");
-  await expect.poll(async () => JSON.stringify((await read(id)).events)).toContain("answered b");
-  await until(read, id, (b) => !b.running);
-});
 
 test("Stop escalation kills the child even when the transcript disk append fails", async () => {
   const h = await host(undefined, undefined, undefined, { stopGraceMs: 500 });

@@ -31,8 +31,7 @@ const CLAUDE_TOOLS = [
   "TodoWrite",
   "Monitor",
   "SendMessage",
-  // The question card (ACP form elicitation) and plan mode are Pea surfaces.
-  "AskUserQuestion",
+  // Plan mode is a Pea surface. There is no question tool (S-noask): a genuine block ends the run.
   "EnterPlanMode",
   "ExitPlanMode",
   // Pea's own MCP is the only declared server; its resources are read through these.

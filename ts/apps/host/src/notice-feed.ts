@@ -23,7 +23,6 @@ import {
   type HarnessThreadSummary,
   type Machine,
   type NavigationWork,
-  type NoticeAct,
   type NoticeFeed,
   type NoticeRow,
   type ReadingFrame,
@@ -114,29 +113,6 @@ const INTERRUPTED_FOR_MS = 24 * 3_600_000;
 /** A held act leaves the feed after this long; its receipt still holds it. */
 const HELD_FOR_MS = 24 * 3_600_000;
 
-/** A waiting thread's open ask, in its own words, and the door that answers it. */
-function openAsk(
-  threadId: string,
-  events: readonly HarnessEvent[],
-): { verb: string; says: string; act: NoticeAct } | null {
-  const resolved = new Set(
-    events.flatMap((e) => (e.kind === "question_resolved" ? [e.requestId] : [])),
-  );
-  const open = events.findLast((e) => e.kind === "question_request" && !resolved.has(e.requestId));
-  if (open?.kind === "question_request")
-    return {
-      verb: "asks",
-      says: open.message,
-      act: {
-        kind: "question",
-        threadId,
-        requestId: open.requestId,
-        requestedSchema: open.requestedSchema as Record<string, unknown>,
-      },
-    };
-  return null;
-}
-
 /** Pea's words in the thread's last turn: what an unread row says. */
 function lastSaid(events: readonly HarnessEvent[]): string | null {
   const turn = events.findLast((e) => e.kind === "prompt")?.turnId;
@@ -153,7 +129,7 @@ function lastSaid(events: readonly HarnessEvent[]): string | null {
 }
 
 function threadRow(thread: NoticeSources["threads"][number], now: number): NoticeDraft | null {
-  const { state, pending, message } = thread.activity;
+  const { state, message } = thread.activity;
   const row = (group: NoticeDraft["group"], verb: string, says: string | null): NoticeDraft => ({
     key: `thread:${thread.id}`,
     group,
@@ -165,12 +141,6 @@ function threadRow(thread: NoticeSources["threads"][number], now: number): Notic
     at: thread.updatedAt,
     url: routeAddress("chat").link({}, { thread: thread.id }),
   });
-  if (state === "waiting" || pending > 0) {
-    const ask = openAsk(thread.id, thread.events);
-    return ask
-      ? { ...row("waits", ask.verb, ask.says), act: ask.act }
-      : row("waits", "asks", message);
-  }
   if (state === "running") return row("working", "running", null);
   if (state === "failed" && message === HOST_RESTARTED)
     return now - Date.parse(thread.updatedAt) > INTERRUPTED_FOR_MS

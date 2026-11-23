@@ -439,8 +439,6 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
           await refreshThreads();
         })),
       deleteThread,
-      answerQuestion: async (requestId, action, content) =>
-        onThread((id) => client.question(id, requestId, action, content))(),
       forkThread: async (providerId, threadId) =>
         void (await forkThread(threadId || currentThreadId, providerId)),
       setModel: async (modelId) => onThread((id) => client.model(id, modelId))(),

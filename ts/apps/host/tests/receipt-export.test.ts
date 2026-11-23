@@ -302,24 +302,6 @@ test("thread and update adapters keep opaque joins and honest endings", async ()
         text: "private prompt",
       },
       {
-        seq: 2,
-        at: "2026-10-13T16:00:01.000Z",
-        kind: "question_request" as const,
-        turnId: "private-turn",
-        requestId: "private-request",
-        message: "local question text",
-        requestedSchema: { type: "object" },
-      },
-      {
-        seq: 3,
-        at: "2026-10-13T16:00:02.000Z",
-        kind: "question_resolved" as const,
-        turnId: "private-turn",
-        requestId: "private-request",
-        by: "user" as const,
-        action: "accept" as const,
-      },
-      {
         seq: 4,
         at: "2026-10-13T16:00:03.000Z",
         kind: "turn_end" as const,
@@ -331,11 +313,9 @@ test("thread and update adapters keep opaque joins and honest endings", async ()
       { id, title: "local title", events },
     ]);
     for (const event of events) adapter.accept(id, "local title", event);
-    await expect
-      .poll(async () => (await f.journal.read({ kinds: ["turn", "question"] })).length)
-      .toBe(4);
-    const rows = await f.journal.read({ kinds: ["turn", "question"] });
-    expect(rows[1]!.join.requestId).toBe(rows[2]!.join.requestId);
+    await expect.poll(async () => (await f.journal.read({ kinds: ["turn"] })).length).toBe(2);
+    const rows = await f.journal.read({ kinds: ["turn"] });
+    expect(rows[0]!.join.requestId).toBe(rows[1]!.join.requestId);
     expect(JSON.stringify(f.sent)).not.toContain("private");
     expect((f.sent.at(-1) as { properties: object }).properties).toMatchObject({
       phase: "finished",
@@ -375,7 +355,7 @@ test("thread and update adapters keep opaque joins and honest endings", async ()
   }
 });
 
-test("an open question and Pea's final words never reach the export", async () => {
+test("Pea's final words never reach the export", async () => {
   const f = fixture();
   try {
     const id = "private-thread";
@@ -392,33 +372,13 @@ test("an open question and Pea's final words never reach the export", async () =
       { seq: 1, at, kind: "prompt" as const, turnId: turn, text: "private prompt" },
       chunk(2, "private "),
       chunk(3, "answer"),
-      {
-        seq: 4,
-        at,
-        kind: "question_request" as const,
-        turnId: turn,
-        requestId: "private-question",
-        message: "private which level?",
-        requestedSchema: { type: "object" },
-      },
-      {
-        seq: 5,
-        at,
-        kind: "question_resolved" as const,
-        turnId: turn,
-        requestId: "private-question",
-        by: "user" as const,
-        action: "decline" as const,
-      },
       { seq: 6, at, kind: "turn_end" as const, turnId: turn, stopReason: "end_turn" },
     ] as HarnessEvent[];
     const adapter = createThreadReceiptAdapter(f.exporter, () => [
       { id, title: "local title", events },
     ]);
     for (const event of events) adapter.accept(id, "local title", event);
-    await expect
-      .poll(async () => (await f.journal.read({ kinds: ["turn", "question"] })).length)
-      .toBe(4);
+    await expect.poll(async () => (await f.journal.read({ kinds: ["turn"] })).length).toBe(2);
     await f.exporter.close();
     expect(JSON.stringify(f.sent)).not.toContain("private");
   } finally {
