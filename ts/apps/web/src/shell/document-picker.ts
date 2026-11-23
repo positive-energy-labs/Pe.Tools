@@ -11,13 +11,11 @@ export function DocumentPicker({
   target,
   needs,
   enabled,
-  fields = [],
 }: {
   place: { address: AdmittedAddressPort };
   target: PlaceInput["target"];
   needs: string;
   enabled: boolean;
-  fields?: readonly string[];
 }) {
   const inventory = useInventory(enabled);
   if (!enabled) return null;
@@ -73,9 +71,8 @@ export function DocumentPicker({
       row: (option) => ({ label: option.label, sub: option.session }),
       onPick: (option) => {
         const search = place.address.read();
-        if (option.key !== selected) for (const field of fields) search.delete(field);
         search.set("target", option.key);
-        place.address.write(search, "push");
+        place.address.write(search, "push", true);
       },
     }),
   );

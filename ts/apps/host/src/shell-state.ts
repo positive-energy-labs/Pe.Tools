@@ -314,7 +314,7 @@ export function createShellState({ incarnation, initial, persist, now }: Options
         return { kind: "committed", bases: commit({ Places: ok(places) }, { ...shared, places }) };
       }
       case "write-fields": {
-        const invalid = target(act.key);
+        const invalid = act.park ? undefined : target(act.key);
         if (invalid) return invalid;
         const fields = shared.places.fields;
         const current = Object.hasOwn(fields, act.key) ? fields[act.key] : undefined;

@@ -7,18 +7,19 @@ export function dockChatAddress(address: AdmittedAddressPort): AdmittedAddressPo
   // Fixture pages prohibit host transport; Pea uses the same attach seed as its workbench provider.
   return {
     entry: address.entry,
-    recordEntryFields: address.recordEntryFields,
+    historyEntry: address.historyEntry,
+    checkpoint: address.checkpoint,
     read() {
       const search = new URLSearchParams(address.read());
       if (search.has("fixture")) search.set("fixture", "attach");
       return search;
     },
-    write(next, history) {
+    write(next, history, picker) {
       const search = new URLSearchParams(next);
       const fixture = address.read().get("fixture");
       if (fixture === null) search.delete("fixture");
       else search.set("fixture", fixture);
-      address.write(search, history);
+      address.write(search, history, picker);
     },
     subscribe: (listener) => address.subscribe(listener),
   };

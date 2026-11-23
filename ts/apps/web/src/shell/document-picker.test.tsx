@@ -15,8 +15,8 @@ vi.mock("../host/resource-state", async (original) => ({
           connected: true,
           processId: 1,
           openDocuments: [
-            { openId: "a", title: "Chadds-r9", isFamilyDocument: false },
-            { openId: "b", title: "Snowdon", isFamilyDocument: false },
+            { openId: "a", key: "a", title: "Chadds-r9", isFamilyDocument: false },
+            { openId: "b", key: "b", title: "Snowdon", isFamilyDocument: false },
           ],
         },
       ],
@@ -34,7 +34,7 @@ test("the chooser names the chosen document, and asks for one only while none is
   view.rerender(
     <DocumentPicker
       {...props}
-      target={{ kind: "document", ref: { session: "s1", openId: "a" } } as never}
+      target={{ kind: "document", key: "a", ref: { session: "s1", openId: "a" } } as never}
     />,
   );
   expect(screen.getByRole("button", { name: "Document: Chadds-r9; change" })).toBeTruthy();
@@ -43,7 +43,9 @@ test("the chooser names the chosen document, and asks for one only while none is
   view.rerender(
     <DocumentPicker
       {...props}
-      target={{ kind: "document", ref: { session: "s1", openId: "closed" } } as never}
+      target={
+        { kind: "document", key: "closed", ref: { session: "s1", openId: "closed" } } as never
+      }
     />,
   );
   expect(view.container.querySelector("[data-bound-document]")).toBeNull();

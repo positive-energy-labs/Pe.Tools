@@ -101,6 +101,8 @@ export function ShellKernelRoot({
   const [kernel] = useState(() =>
     createShellKernel({
       savePlaces,
+      saveFields:
+        savePlaces === saveHostPlaces ? (body) => peClient.call("places.put", { body }) : undefined,
       initialLayout: { pea: { folded: readLayoutState(DOCK_LAYOUT).pea?.folded === true } },
     }),
   );

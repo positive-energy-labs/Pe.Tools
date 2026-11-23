@@ -26,7 +26,7 @@ import { Button } from "@pe/kit/lang/button";
 import { PreviewAction } from "@pe/kit/lang/write-action";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
 import { routeOf, routeAddress, canonicalRouteInput, type LayoutNode } from "@pe/agent-contracts";
-import { targetOwner, useRouteTarget } from "../route/route-target";
+import { useRouteTarget } from "../route/route-target";
 import { appAtomRegistry } from "./owner";
 import { admittedRouterAddress, PlaceBoundary } from "./typed-place-boundary";
 import type { AdmittedPlace, PlaceInput } from "./typed-place";
@@ -83,6 +83,7 @@ export function TypedRouteView({
     <PlaceBoundary<{ mount: TypedMount; dispose(): void }>
       identity={module}
       path={module.data.address}
+      route={module.spec.key}
       address={address}
     >
       {(place) => (
@@ -115,7 +116,6 @@ function TypedPlace({
   const search = useSyncExternalStore(place.address.subscribe, () =>
     place.address.read().toString(),
   );
-  const addressRevision = useSyncExternalStore(place.address.subscribe, place.address.revision);
   const fixture = place.fixture,
     visible = useContext(RouteVisibility);
   const params = new URLSearchParams(search),
@@ -131,7 +131,7 @@ function TypedPlace({
   const pose = poses.length === 1 ? poses[0] : undefined,
     instance = pose?.instance ?? liveInstance;
   const rawPin = params.get("target");
-  const pin = rawPin;
+  const pin = place.admission?.projectPin(place.address.historyEntry?.(), rawPin) ?? rawPin;
   const needs = module.spec.needs;
   const required =
     needs === "host"
@@ -204,16 +204,10 @@ function TypedPlace({
   const mount = mounted?.input === input ? mounted.mount : null;
   const [problem, setProblem] = useState<string | null>(null);
   // Saved Work may be available before the inventory establishes the Page's owner.
-  const owner = fixture === null && ownerKnown ? targetOwner(input, target.documentKey) : null;
   const liveDocument = input.target?.kind === "document";
-  const fields = useMemo(() => [...Object.keys(module.spec.fields), "selected"], [module]);
   useEffect(() => {
     place.setVisible(visible);
-    if (
-      (snapshot && !pose) ||
-      (needs !== "browser" && !input.target && !target.documentKey) ||
-      !place.enter(owner, fields, liveDocument)
-    ) {
+    if ((snapshot && !pose) || (needs !== "browser" && !input.target && !target.documentKey)) {
       setMount(null);
       setProblem(null);
       return;
@@ -240,11 +234,7 @@ function TypedPlace({
       return;
     }
     return () => state.mount.release();
-  }, [module, place, input, visible, owner, fields, liveDocument]);
-  useEffect(() => {
-    if (visible && liveDocument && owner && mount && input.custody.current())
-      place.claim(owner, addressRevision);
-  }, [addressRevision, input, liveDocument, mount, owner, place, visible]);
+  }, [module, place, input, visible]);
   const lastPose = useRef("");
   useEffect(() => {
     if (!mount) return;
@@ -284,7 +274,6 @@ function TypedPlace({
   const document = (
     <DocumentPicker
       place={place}
-      fields={fields}
       target={resolved}
       needs={module.spec.optionalTarget ?? needs}
       enabled={fixture === null && !snapshot && ownsDocument(module.spec)}

@@ -9,7 +9,11 @@ import { emitRuntimeTrace, type AdmissionTraceMark } from "@pe/runtime/trace-por
 export type AdmissionFields = Readonly<Record<string, string>>;
 export type AdmissionAddress = Readonly<{ pin: DocumentKey | null; fields: AdmissionFields }>;
 type AddressOwner = Readonly<{ key: DocumentKey; fence: OpenFence | null }>;
-type PushRequest = Readonly<{ pin: AddressOwner | null; fields: AdmissionFields }>;
+type PushRequest = Readonly<{
+  pin: AddressOwner | null;
+  fields: AdmissionFields;
+  picker?: boolean;
+}>;
 type Owned = Readonly<{ owner: AddressOwner; value: string }>;
 type Parked = Readonly<{ value: string; order: number }>;
 export type AdmissionPlace = ReadonlyMap<DocumentKey, ReadonlyMap<string, Parked>>;
@@ -63,19 +67,28 @@ export type AdmissionState = Readonly<{
 
 export type AdmissionAction =
   | { kind: "cut"; cut: AdmissionCut }
+  | { kind: "replace-fields"; fields: AdmissionFields }
   | { kind: "pick"; key: DocumentKey }
-  | { kind: "request-push"; address: AdmissionAddress }
-  | { kind: "settle-push"; result: { kind: "pushed"; token: string } | { kind: "blocked" } }
+  | { kind: "request-push"; address: AdmissionAddress; picker?: boolean }
+  | {
+      kind: "settle-push";
+      result: { kind: "pushed"; token: string; position?: number } | { kind: "blocked" };
+    }
   | { kind: "traverse"; token: string; reached?: ReachedEntry }
   | { kind: "reload" | "restart" | "claim" | "discard" }
   | {
       kind: "roster-ready";
       read: AdmissionRead;
       allowed: ReadonlyMap<string, ReadonlySet<string>>;
+      fitted?: AdmissionFields;
     };
 
 const idle = { phase: "idle" } as const;
-const active = (state: AdmissionState) => state.entries[state.cursor]!;
+function active(state: AdmissionState) {
+  const entry = state.entries[state.cursor];
+  if (!entry) throw Error("Admission cursor has no entry");
+  return entry;
+}
 
 function sameFence(a: OpenFence, b: OpenFence): boolean {
   return a.incarnationId === b.incarnationId && a.openId === b.openId && a.keyEpoch === b.keyEpoch;
@@ -349,7 +362,7 @@ function rosterReady(
   state: AdmissionState,
   action: Extract<AdmissionAction, { kind: "roster-ready" }>,
 ) {
-  if (state.binding.phase !== "loading") return state;
+  if (state.binding.phase === "idle") return state;
   const { read } = state.binding;
   if (
     action.read.incarnation !== read.incarnation ||
@@ -370,6 +383,11 @@ function rosterReady(
     } else {
       const owner = fieldOwner(entry, field, value);
       if (owner) parked.push([field, value, owner]);
+      const fitted = action.fitted?.[field];
+      if (fitted !== undefined) {
+        fields.set(field, fitted);
+        own.set(field, { value: fitted, owner: read.target });
+      }
     }
   }
   return replaceActive(
@@ -389,6 +407,15 @@ function transition(state: AdmissionState, action: AdmissionAction): AdmissionSt
   switch (action.kind) {
     case "cut":
       return applyCut(state, action.cut);
+    case "replace-fields":
+      return arrive(
+        replaceActive(state, {
+          ...active(state),
+          supplied: active(state).last ?? active(state).supplied,
+          fields: { ...action.fields },
+        }),
+        "retarget",
+      );
     case "claim":
       return claim(state);
     case "roster-ready":
@@ -428,6 +455,7 @@ function transition(state: AdmissionState, action: AdmissionAction): AdmissionSt
         ...state,
         request: {
           pin: pinOwner(state.cut.documents, action.address.pin),
+          picker: action.picker,
           fields: { ...action.address.fields },
         },
       };
@@ -437,13 +465,24 @@ function transition(state: AdmissionState, action: AdmissionAction): AdmissionSt
       const { token } = action.result;
       if (!token || state.issued.has(token))
         throw Error("History push must supply a fresh entry token");
-      const truncated = truncate(state);
-      const { pin, fields } = state.request;
+      let truncated = truncate(state);
+      const { pin, fields, picker } = state.request;
+      const requested = new Map(Object.entries(fields));
+      if (picker && pin) {
+        const origin = active(state);
+        const parked = Object.entries(origin.fields).flatMap(([name, value]) => {
+          const owner = fieldOwner(origin, name, value);
+          if (!owner || owner.key === pin.key) return [];
+          requested.delete(name);
+          return [[name, value, owner] as const];
+        });
+        truncated = park(truncated, parked);
+      }
       const entry = entryAt(
         token,
-        active(state).position + 1,
+        action.result.position ?? active(state).position + 1,
         pin,
-        fields,
+        Object.fromEntries(requested),
         state.cut.saveAs.length,
       );
       return arrive(

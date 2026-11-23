@@ -264,7 +264,7 @@ export function restorableTabSearch(
   )
     return memory;
   const pin = url.get("target");
-  if (pin === null || memory.target !== pin) return undefined;
+  if (memory.target !== undefined && memory.target !== pin) return undefined;
   const page = Object.fromEntries(
     Object.entries(memory).filter(([key]) => key !== "target" && key !== "fixture"),
   );

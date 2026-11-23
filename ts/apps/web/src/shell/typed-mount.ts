@@ -331,21 +331,87 @@ export function mountTypedRoute(
     const fitAddress = (
       candidate: Record<string, unknown>,
       roster?: () => readonly unknown[] | undefined,
+      traversed = false,
     ) => {
-      const next = fitTarget(candidate);
+      const search = input.address.read();
+      const destination = input.target?.kind === "document" ? input.target : null;
+      const history = input.address.historyEntry?.();
+      const documentFields = [
+        ...targetFields.map(([name]) => name),
+        ...(focus ? ["selected"] : []),
+      ];
+      const fieldText = Object.fromEntries(
+        documentFields.flatMap((name) => {
+          const raw = search.get(name);
+          return raw === null ? [] : [[name, raw]];
+        }),
+      );
+      const native =
+        destination?.key && history && input.admission
+          ? input.admission.arrive({
+              ...history,
+              address: { pin: parseTarget(search.get("target")), fields: fieldText },
+              target: {
+                key: destination.key,
+                fence: destination.fence ?? {
+                  incarnationId: destination.ref.session,
+                  openId: destination.ref.openId,
+                  keyEpoch: 0,
+                },
+              },
+              traversed,
+            })
+          : undefined;
+      const entry = native?.entries[native.cursor];
+      let requested = candidate;
+      if (entry) {
+        const documentPage = Object.fromEntries(
+          targetFields.map(([name, field]) => [
+            name,
+            decodeField(field, entry.fields[name] ?? field.initial),
+          ]),
+        );
+        requested = { ...candidate, ...documentPage };
+        if (focus) requested.selected = decodeField(focusField, entry.fields.selected);
+      }
+      const next = fitTarget(requested);
       const fitted = next.pending ? next.requested : fitPage(next.requested, roster);
       const { corrections } = next;
-      const search = input.address.read();
       for (const [name, field] of malformedFields(search)) corrections.set(name, field.initial);
       if (fitted !== next.requested && subjectSpec?.limit) {
         subjectNotice = subjectSpec.limit.message;
         corrections.set(subjectSpec.field, fitted[subjectSpec.field]);
       }
-      if (corrections.size) {
-        const previous = search.toString();
+      const previous = search.toString();
+      if (entry && native && native.binding.phase !== "idle") {
+        const admitted = new Map(Object.entries(entry.fields));
+        if (!next.pending) {
+          for (const [name, value] of corrections) {
+            if (!documentFields.includes(name)) continue;
+            const valueText = new URLSearchParams();
+            writeField(valueText, name, value);
+            const raw = valueText.get(name);
+            if (raw === null) admitted.delete(name);
+            else admitted.set(name, raw);
+          }
+        }
+        const state = next.pending
+          ? native
+          : (input.admission?.fit(native.binding.read, Object.fromEntries(admitted)) ?? native);
+        const settled = state.entries[state.cursor] ?? entry;
+        if (input.custody.current()) input.address.checkpoint?.(settled);
+        for (const name of documentFields) {
+          const value = settled.fields[name];
+          if (value === undefined) search.delete(name);
+          else search.set(name, value);
+          corrections.delete(name);
+        }
+        if (settled.pin) search.set("target", settled.pin.key);
+      }
+      for (const [field, value] of corrections) writeField(search, field, value);
+      if (search.toString() !== previous) {
         const entry = input.address.entry?.();
         const revision = input.address.revision?.();
-        for (const [field, value] of corrections) writeField(search, field, value);
         queueMicrotask(() => {
           if (
             !disposed &&
@@ -969,7 +1035,11 @@ export function mountTypedRoute(
       const next = fitTarget(requested);
       const { corrections } = next;
       if (fitted !== patch && subjectSpec?.limit) subjectNotice = subjectSpec.limit.message;
-      if (canonicalRouteInput(requested) === canonicalRouteInput(page) && !corrections.size) {
+      if (
+        history !== "push" &&
+        canonicalRouteInput(requested) === canonicalRouteInput(page) &&
+        !corrections.size
+      ) {
         if (fitted !== patch) notify();
         return { kind: "accepted", changed: false } as const;
       }
@@ -982,7 +1052,7 @@ export function mountTypedRoute(
       notify();
       for (const [key, value] of Object.entries(fitted))
         search.set(key, encodeField(spec.fields[key], value));
-      for (const [key, value] of corrections) writeField(search, key, value);
+      if (!input.admission) for (const [key, value] of corrections) writeField(search, key, value);
       input.address.write(search, history);
       syncReads();
       return { kind: "accepted", changed: true } as const;
@@ -1031,7 +1101,7 @@ export function mountTypedRoute(
     const followAddress = (traversed = false) => {
       if (disposed || !input.custody.current()) return;
       const addressed = traversed ? decodePage(false) : addressPage();
-      const next = fitAddress(addressed, limitRoster);
+      const next = fitAddress(addressed, limitRoster, traversed);
       // An unchanged address can be the custody-return notification for released read resources.
       if (canonicalRouteInput(next.requested) === canonicalRouteInput(page)) {
         installPage(next);

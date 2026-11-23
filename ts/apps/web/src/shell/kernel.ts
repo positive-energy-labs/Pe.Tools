@@ -1,6 +1,7 @@
 import {
   pane,
   documentKeySchema,
+  documentLineageEventSchema,
   machineInventory,
   placesFileSchema,
   resolveCallTarget,
@@ -13,6 +14,7 @@ import {
   type ThreadTab,
   type DocumentKey,
   type DocumentRequest,
+  type ShellAct,
   type ExecutionTarget,
   type Machine,
   type TargetInventory,
@@ -23,7 +25,14 @@ import { compareBasis } from "@pe/runtime/basis";
 import { z } from "zod";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 import type { GraphLayoutState } from "@pe/kit";
-import type { AdmissionPort } from "./admission-port";
+import type { AdmissionArrival, AdmissionPort } from "./admission-port";
+import {
+  advanceAdmission,
+  createAdmission,
+  projectAdmissionEntry,
+  type AdmissionState,
+} from "./admission";
+import { createAdmissionPlaceStore } from "./admission-store";
 import { freezePage } from "./freeze-page";
 import { parseTarget } from "#/route/target-codec";
 import { soleUserDocument } from "#/workbench/sole-user-document";
@@ -51,7 +60,10 @@ type FrameAct =
   | { kind: "layout"; value: GraphLayoutState }
   | { kind: "drawer" | "pinned" | "palette"; value: boolean };
 type NativeBasis = Readonly<{ cut: ShellCut | null; fresh: boolean }>;
-const inventoryKeys = z.object({ documents: z.array(z.object({ key: documentKeySchema })) });
+const inventoryKeys = z.object({
+  documents: z.array(z.object({ key: documentKeySchema })),
+  saveAs: z.array(documentLineageEventSchema).optional(),
+});
 type TargetInput = Readonly<{
   needs?: "session" | "project" | "family" | "document";
   seed?: { target?: ExecutionTarget };
@@ -168,6 +180,7 @@ export interface RootHandle {
 
 export function createShellKernel(options: {
   savePlaces(places: ThreadTab[], basis: ShellBasis): Promise<ShellActResult>;
+  saveFields?(act: Extract<ShellAct, { kind: "write-fields" }>): Promise<ShellActResult>;
   initialLayout?: GraphLayoutState;
 }) {
   const identity = {};
@@ -195,6 +208,86 @@ export function createShellKernel(options: {
   let current: VersionedFrameView;
   let version = 0;
   let entry: Readonly<{ id: string }> = Object.freeze({ id: "" });
+
+  const admissions = new Map<
+    string,
+    {
+      state: AdmissionState;
+      last: AdmissionArrival;
+    }
+  >();
+  const lineage = () => {
+    const frame = host.cut?.Inventory.outcome;
+    return frame?.kind === "success"
+      ? (inventoryKeys.safeParse(frame.value).data?.saveAs ?? [])
+      : [];
+  };
+  const parkStore = createAdmissionPlaceStore(
+    () => (host.fresh ? host.cut : null),
+    options.saveFields,
+  );
+  function arrive(route: string, input: AdmissionArrival) {
+    const saveAs = lineage();
+    const record = admissions.get(route);
+    const cut = { documents: [input.target], saveAs };
+    if (record && record.state.cut.saveAs.length > saveAs.length) return undefined;
+    const checkpoint =
+      input.checkpoint && input.checkpoint.through <= saveAs.length ? input.checkpoint : undefined;
+    if (!record) {
+      const opened = createAdmission(
+        { ...cut, parked: parkStore.memory(route) },
+        { ...input, checkpoint },
+      );
+      const state = advanceAdmission(opened, { kind: "claim" });
+      admissions.set(route, { state, last: input });
+      parkStore.recordParks(route, opened, state);
+      return state;
+    }
+    const before = record.state;
+    const rekeyed = before.cut.saveAs.length !== saveAs.length;
+    let state = advanceAdmission(before, {
+      kind: "cut",
+      cut: rekeyed ? { ...cut, parked: parkStore.memory(route) } : cut,
+    });
+    const postCut = state;
+    const reached = state.entries[state.cursor];
+    if (!reached) return undefined;
+    if (reached.token !== input.token) {
+      if (input.traversed || checkpoint || input.position <= reached.position) {
+        state = advanceAdmission(state, {
+          kind: "traverse",
+          token: input.token,
+          reached: { ...input, checkpoint },
+        });
+      } else {
+        state = advanceAdmission(state, {
+          kind: "request-push",
+          address: input.address,
+          picker: input.picker,
+        });
+        state = advanceAdmission(state, {
+          kind: "settle-push",
+          result: { kind: "pushed", token: input.token, position: input.position },
+        });
+      }
+    } else if (
+      record.last.address.pin !== input.address.pin &&
+      input.address.pin === input.target.key &&
+      reached.pin?.key !== input.address.pin
+    ) {
+      state = advanceAdmission(state, { kind: "pick", key: input.target.key });
+    } else if (
+      JSON.stringify(record.last.address.fields) !== JSON.stringify(input.address.fields) &&
+      JSON.stringify(reached.fields) !== JSON.stringify(input.address.fields)
+    ) {
+      state = advanceAdmission(state, { kind: "replace-fields", fields: input.address.fields });
+    }
+    if (state.entries[state.cursor]?.token !== input.token) return undefined;
+    state = advanceAdmission(state, { kind: "claim" });
+    admissions.set(route, { state, last: input });
+    parkStore.recordParks(route, postCut, state);
+    return state;
+  }
 
   function publish() {
     const next = Object.freeze<VersionedFrameView>({ version: ++version, [frameVersion]: true });
@@ -301,6 +394,7 @@ export function createShellKernel(options: {
       publish();
     },
     offer(cut, fresh) {
+      const priorLineage = lineage().length;
       if (fresh && cut) {
         const newer =
           !host.cut ||
@@ -341,6 +435,7 @@ export function createShellKernel(options: {
         host.fresh && inventory?.kind === "success"
           ? inventoryKeys.safeParse(inventory.value).data
           : undefined;
+      if (host.fresh) parkStore.rekeyPending(lineage().slice(priorLineage));
       documents = new Set(observed?.documents.map(({ key }) => key));
       const outcome = host.cut?.Places.outcome;
       const parsed = outcome?.kind === "success" ? placesFileSchema.safeParse(outcome.value) : null;
@@ -353,6 +448,7 @@ export function createShellKernel(options: {
             ? "Host Places do not decode."
             : null;
       publish();
+      void parkStore.flushFields();
     },
     focus(id) {
       if (focus === id) return;
@@ -394,9 +490,40 @@ export function createShellKernel(options: {
         },
         work(document) {
           const id = place();
-          return active() && id && documents.has(document)
+          return active() &&
+            id &&
+            (documents.has(document) ||
+              (!options.saveFields && admissions.get(key)?.last.target.key === document))
             ? Object.freeze({ place: id, document })
             : null;
+        },
+        projectPin(history, raw) {
+          const known =
+            history?.checkpoint ??
+            admissions.get(key)?.state.entries.find((entry) => entry.token === history?.token);
+          const saveAs = lineage();
+          if (!known || known.pin?.key !== raw || known.through > saveAs.length) return raw;
+          return projectAdmissionEntry(known, saveAs).pin?.key ?? raw;
+        },
+        arrive(input) {
+          return active() ? arrive(key, input) : undefined;
+        },
+        fit(read, fitted) {
+          const record = admissions.get(key);
+          if (!active() || !record) return undefined;
+          const state = record.state;
+          const accepted = new Map(
+            Object.entries(fitted).map(([name, value]) => [name, new Set([value])]),
+          );
+          const next = advanceAdmission(state, {
+            kind: "roster-ready",
+            read,
+            allowed: accepted,
+            fitted,
+          });
+          record.state = next;
+          parkStore.recordParks(key, state, next);
+          return next;
         },
         invocation() {
           if (!active()) return null;

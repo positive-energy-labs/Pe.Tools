@@ -1,3 +1,4 @@
+import type { AdmissionEntry } from "./admission";
 import {
   createBrowserHistory,
   createHistory,
@@ -9,10 +10,12 @@ import {
 type EntryToken = Readonly<{
   id: string;
   claimed: true;
+  admission?: AdmissionEntry;
   lineage: Readonly<Record<string, { family: string | null; value: string }>>;
 }>;
 type EntryState = HistoryLocation["state"] & { peRouterEntry?: EntryToken };
 export type EntryHistory = RouterHistory & {
+  recordAdmission?(entry: AdmissionEntry): void;
   recordEntryFields?(family: string, fields: readonly string[]): void;
 };
 type EntryEvent = Readonly<{
@@ -178,6 +181,18 @@ export function createRouterEntryHistory(
   win.addEventListener("beforeunload", beforeUnload);
   emit("reach");
   return Object.assign(history, {
+    recordAdmission(entry: AdmissionEntry) {
+      const token = routerEntryToken(current.state);
+      if (
+        entry === token.admission ||
+        entry.token !== token.id ||
+        readNativeState()?.peRouterEntry?.id !== entry.token
+      )
+        return;
+      const updated = { ...token, admission: entry };
+      native.replaceState(nativeState(current, updated), "");
+      publish(current, updated);
+    },
     recordEntryFields(family: string, fields: readonly string[]) {
       const state: EntryState = current.state;
       const token = routerEntryToken(state);

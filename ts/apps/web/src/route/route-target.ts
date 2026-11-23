@@ -1,46 +1,27 @@
 /** Where a route acts: its `?target` pin, else the machine's sole user document as a fallback. */
 import type { BridgeSessionListEntry } from "@pe/host-contracts/operation-types";
 import { useMemo, useRef } from "react";
-import {
-  machineInventory,
-  resolveCallTarget,
-  resolveInventoryDocument,
-  type Machine,
-  type DocumentKey,
-  type DocumentRequest,
-  type ExecutionTarget,
-  type Reading,
-} from "@pe/agent-contracts";
+import { type Machine, type ExecutionTarget, type Reading } from "@pe/agent-contracts";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { peReadings } from "#/host/resource-stream";
 import {
+  type DocumentRequest,
   readingAtom,
   inventoryOf,
   previousOf,
   targetInventory,
   retainTargetInventory,
 } from "#/host/resource-state";
-import { observedDocumentAccess, soleUserDocument } from "#/workbench/sole-user-document";
 import { useOwned } from "#/shell/owner";
 import { createShellKernel } from "#/shell/kernel";
+import { retainSoleDocument } from "#/workbench/sole-user-document";
+export { retainSoleDocument } from "#/workbench/sole-user-document";
 import { useKernelFrame } from "#/shell/kernel-root";
 
 export interface BindingLost {
   readonly title: string | null;
   readonly sentence: string;
 }
-
-export const targetOwner = (
-  input: {
-    readonly target: ExecutionTarget | null;
-    readonly history?: unknown;
-  },
-  key: DocumentKey | null,
-): string | null => {
-  if (input.history) return null;
-  if (input.target?.kind === "document") return key ?? input.target.key ?? null;
-  return key ?? (input.target ? JSON.stringify(input.target) : null);
-};
 
 export { parseTarget } from "./target-codec";
 import { parseTarget } from "./target-codec";
@@ -49,61 +30,6 @@ export type TargetProvenance =
   | { source: "url-pin"; raw: string }
   | { source: "sole-document" }
   | { source: "seed" | "none" };
-
-/**
- * The route's Target: a `?target` pin resolved against the live inventory; with no pin, a fallback to
- * the machine's sole user document; else the route refuses until a document is chosen. Resolving
- * the fallback never writes target, head, or authority; explicit human actions remain subject to
- * existing freshness/admission. The selected conversation never defaults it.
- */
-export function retainSoleDocument(
-  machine: Machine | null,
-  last: DocumentRequest | null,
-  live: ReturnType<typeof targetInventory> | null = null,
-) {
-  const inventory = machineInventory(machine ?? undefined);
-  const busy =
-    inventory.kind !== "ready" ||
-    Object.values(inventory.sessions).some((s) => s.kind !== "ready") ||
-    (machine?.revit.sessions?.some(
-      (s) => "process" in s.row && s.row.process != null && s.attachment === null,
-    ) ??
-      false);
-  // Keep the tab's default through uncertainty and while its exact lifetime stays open. Once
-  // live inventory answers, it decides which lifetimes are open even if the Machine census lags.
-  const liveAnswered = live?.kind === "ready";
-  const observed = liveAnswered ? live : inventory;
-  const held = last && resolveCallTarget({ needs: "document" }, [last], observed);
-  const keep = liveAnswered ? held?.kind !== "choose" : busy || held?.kind === "resolved";
-  const request =
-    last && keep
-      ? last
-      : liveAnswered
-        ? liveSoleDocument(live)
-        : busy
-          ? null
-          : soleUserDocument(machine);
-  const bound = request && resolveInventoryDocument(request.key, observed);
-  const access =
-    bound?.kind === "resolved" && bound.target.kind === "document"
-      ? observedDocumentAccess(machine, bound.target.ref)
-      : null;
-  return { request: access?.kind === "pea" ? null : request, busy };
-}
-
-/**
- * The live inventory can establish a sole open lifetime before the Machine census classifies its
- * access. `retainSoleDocument` excludes Pea's document once it has evidence for that exact ref.
- */
-function liveSoleDocument(
-  live: Extract<ReturnType<typeof targetInventory>, { kind: "ready" }>,
-): DocumentRequest | null {
-  const sessions = Object.entries(live.sessions);
-  if (sessions.length !== 1) return null;
-  const found = sessions[0]?.[1];
-  const key = found?.kind === "ready" && found.values.length === 1 ? found.values[0]?.key : null;
-  return key ? { kind: "document", key } : null;
-}
 
 /** A standalone route may be mounted without the browser composition. */
 export function useTargetReader() {
