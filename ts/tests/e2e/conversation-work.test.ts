@@ -227,14 +227,14 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
     });
     const url = (path: string) => new URL(path, base).href;
     const pickThread = async (thread: string) => {
-      if (await p.has("Expand pea")) await p.click("Expand pea");
-      if (await p.has("Expand threads")) await p.click("Expand threads");
+      if (await p.has(/^Expand pea$/i)) await p.click(/^Expand pea$/i);
+      if (await p.has(/^Expand threads$/i)) await p.click(/^Expand threads$/i);
       // The row's label may change after an explicit Work reference. Identity does not.
       await p.clickAt(`[data-thread-sidebar] [data-key="${thread}"] .dl-row-title`);
     };
     const openWork = async (thread: string) => {
-      if (await p.has("Expand pea")) await p.click("Expand pea");
-      if (await p.has("Expand threads")) await p.click("Expand threads");
+      if (await p.has(/^Expand pea$/i)) await p.click(/^Expand pea$/i);
+      if (await p.has(/^Expand threads$/i)) await p.click(/^Expand threads$/i);
       await p.click("Open Fans", `[data-thread-sidebar] [data-key="${thread}"]`);
     };
     const toolsCollapsed = async () =>
@@ -763,8 +763,8 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           );
         });
       }, "reconnected stream acquires the real Office Work summary");
-      if (await p.has("Expand pea")) await p.click("Expand pea");
-      if (await p.has("Expand threads")) await p.click("Expand threads");
+      if (await p.has(/^Expand pea$/i)) await p.click(/^Expand pea$/i);
+      if (await p.has(/^Expand threads$/i)) await p.click(/^Expand threads$/i);
       await p.waitText("Office model");
       await p.waitText("3 unfinished");
       expect(await p.count('[role="dialog"]')).toBe(0);
