@@ -352,3 +352,53 @@ test("a split that declares no floor holds the kit floor on both sides", () => {
   expect(floors("row")).toEqual([SPLIT_FLOOR.horizontal, SPLIT_FLOOR.horizontal]);
   expect(floors("column")).toEqual([SPLIT_FLOOR.vertical, SPLIT_FLOOR.vertical]);
 });
+
+// S7b: a frame supplies its own rail and grounds; nothing about them is the kit's to fix.
+test("a frame's rail and ground replace the kit's on the frame's own splits", () => {
+  const frame = {
+    solution: {
+      splits: { working: { mode: "rail", sizes: [320] }, review: { mode: "fit", sizes: [8] } },
+      folded: ["plan"],
+    },
+    dispatch: () => {},
+  } as const;
+  const sheets = Object.fromEntries(
+    Object.keys(panes).map((id) => [
+      id,
+      (pane: PaneApi) => pane(`${id} body`, { ground: "sheet" }),
+    ]),
+  );
+  const kit = render(
+    <GraphLayoutView
+      layout={layout}
+      panes={panes}
+      active={() => true}
+      bodies={bodies}
+      frame={frame}
+    />,
+  );
+  // The kit rail names the pane it reopens, so focus finds the pane by identity.
+  expect(screen.getByRole("button", { name: "Expand Plan" }).dataset.expands).toBe("plan");
+  kit.unmount();
+  const view = render(
+    <GraphLayoutView
+      layout={layout}
+      panes={panes}
+      active={() => true}
+      bodies={sheets}
+      frame={{ ...frame, rail: () => null, ground: "recess" }}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "Expand Plan" })).toBeNull();
+  expect(view.container.querySelector('[data-slot="pane-rail"]')).toBeNull();
+  const working = view.container.querySelector<HTMLElement>('[data-slot="pane-split"]')!;
+  expect(working.dataset.surface).toBe("recess");
+  // A rail that draws nothing takes no track and no gutter.
+  expect(working.style.gridTemplateColumns).toMatch(/^0px 0px /);
+  expect(view.container.querySelectorAll('[data-pane-side][data-surface="support"]')).toHaveLength(
+    0,
+  );
+  expect(
+    view.container.querySelector<HTMLElement>('[data-pane-id="regions"]')!.dataset.surface,
+  ).toBe("sheet");
+});

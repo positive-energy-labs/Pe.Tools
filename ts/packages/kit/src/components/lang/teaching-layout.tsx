@@ -1,6 +1,12 @@
 import { useContext, useEffect, useId, useRef, type ComponentProps, type ReactNode } from "react";
 import { Pane } from "./pane";
-import { PaneSplit, type PaneSide, type PaneSolved } from "./pane-resize";
+import {
+  PaneSplit,
+  type Ground,
+  type PaneRailRender,
+  type PaneSide,
+  type PaneSolved,
+} from "./pane-resize";
 import { declaredTeaching, registerTeaching, type Teaching, type TeachingLayout } from "./teach";
 import { registerTeachingMeasure, teachingBox, teachingTitle } from "./teach-measure";
 import { TeachInstance, TeachLive, TeachPage, TeachPane } from "./use-teach";
@@ -35,6 +41,9 @@ type Furniture = Pick<
 export type TeachingPaneRender = (body: ReactNode, furniture?: Furniture) => ReactNode;
 type TeachingContent = (pane: TeachingPaneRender) => ReactNode;
 type TeachingLayoutState = {
+  /** A frame's rail and ground for every split of this tree; nested trees keep the kit's. */
+  rail?: PaneRailRender;
+  ground?: Ground;
   solved?: Readonly<Record<string, PaneSolved>>;
   sizes?: Readonly<Record<string, { size?: number; onChange: (size: number) => void }>>;
   conditions?: Readonly<Record<string, { available: boolean; reason?: string }>>;
@@ -216,6 +225,7 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
         {
           ...rail,
           title: (side === "start" ? fold?.startTitle : fold?.endTitle) ?? rail.title,
+          expands: (side === "start" ? node.start : node.end).id,
           refusal: choice && side === closed ? refusal : undefined,
         },
       ]),
@@ -252,6 +262,8 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
             : undefined,
         }}
         solved={state.solved?.[node.id]}
+        rail={state.rail}
+        ground={state.ground}
         start={render(node.start)}
         end={render(node.end)}
       />

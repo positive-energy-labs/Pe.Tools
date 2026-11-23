@@ -22,6 +22,8 @@ import { tv } from "../../lib/tv";
 import { TooltipHint } from "./tooltip";
 
 export type PaneSide = "start" | "end";
+/** The planes lang.css draws. A frame picks its panes' ground and its splits' own ground from these. */
+export type Ground = "page" | "artifact" | "recess" | "document" | "support" | "sheet";
 /** The same title treatment labels a physical rail and its measured page-map projection. */
 export function PaneRailTitle({
   title,
@@ -51,7 +53,40 @@ export interface PaneRail {
   collapseBelow?: number;
   /** The rail stays drawn but its expand press is inert, and says why (nothing to open yet). */
   refusal?: string;
+  /** The folded child's id (a pane id or a split id): focus finds the reopened side by it. */
+  expands?: string;
 }
+
+/** A folded side as a frame draws it. `null` takes no track: the frame reopens the side elsewhere
+ * (frame/desk turns a corner in a sibling's head). */
+export type PaneRailRender = (
+  rail: PaneRail & { side: PaneSide; axis: "horizontal" | "vertical"; expand: () => void },
+) => ReactNode;
+
+const kitRail: PaneRailRender = ({ side, axis, title, refusal, expands, expand }) => (
+  <>
+    <Button
+      label={`Expand ${title}`}
+      data-expands={expands}
+      icon={
+        axis === "horizontal"
+          ? side === "start"
+            ? ChevronRight
+            : ChevronLeft
+          : side === "start"
+            ? ChevronDown
+            : ChevronUp
+      }
+      refusal={refusal}
+      onClick={expand}
+    />
+    <PaneRailTitle
+      title={title}
+      orientation={axis === "horizontal" ? "vertical" : "horizontal"}
+      refused={refusal != null}
+    />
+  </>
+);
 
 /** Folding is the split's, not the consumer's: one state names the folded side, so the shared
  * seam always keeps the other open, and either side folds only to its rail. A side folds when a
@@ -338,6 +373,10 @@ interface PaneSplitProps {
   resize?: PaneSizeSpec & { target: PaneSide };
   grow?: boolean;
   solved?: PaneSolved;
+  /** The frame's own rail; omitted, the kit's. */
+  rail?: PaneRailRender;
+  /** The frame's ground for this split; given, no side recedes to the support plane. */
+  ground?: Ground;
 }
 
 const NO_RESIZE: PaneSizeSpec & { target: PaneSide } = {
@@ -382,7 +421,17 @@ export const paneSplitRecipe = tv({
 });
 
 /** Binary compositional escape hatch. Null sides retain their wrappers but consume no track. */
-export function PaneSplit({ id, axis, start, end, resize, grow, solved }: PaneSplitProps) {
+export function PaneSplit({
+  id,
+  axis,
+  start,
+  end,
+  resize,
+  grow,
+  solved,
+  rail: railRender = kitRail,
+  ground,
+}: PaneSplitProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const parentMinimum = useContext(PaneMinimum);
   const minimumId = useRef(Symbol());
@@ -458,8 +507,29 @@ export function PaneSplit({ id, axis, start, end, resize, grow, solved }: PaneSp
   const target = resize?.target ?? "start";
   const folded =
     bothSides && !stacked ? (solved ? solved.folded : (state.collapsed ?? autoFold)) : null;
-  const sized = folded == null ? "var(--pane-size)" : folded === target ? RAIL : "minmax(0, 1fr)";
-  const rest = folded != null && folded !== target ? RAIL : "minmax(0, 1fr)";
+  const expand = (side: PaneSide) => {
+    state.expand(side);
+    if (autoFold != null && !(resize?.collapse?.start && resize.collapse.end)) {
+      setAutoFold(null);
+      setStacked(true);
+    }
+  };
+  const railSpec = folded && resize?.collapse?.[folded];
+  const railNode =
+    folded && railSpec && (folded === "start" ? start : end) != null
+      ? railRender({
+          ...railSpec,
+          side: folded,
+          axis: horizontal ? "horizontal" : "vertical",
+          expand: () => expand(folded),
+        })
+      : undefined;
+  // A frame rail that draws nothing takes no track and no gutter.
+  const railTrack = railNode === null ? "0px" : RAIL;
+  const seam = railNode === null ? "0px" : "var(--gutter)";
+  const sized =
+    folded == null ? "var(--pane-size)" : folded === target ? railTrack : "minmax(0, 1fr)";
+  const rest = folded != null && folded !== target ? railTrack : "minmax(0, 1fr)";
   const tracks = !bothSides
     ? "minmax(0, 1fr)"
     : stacked
@@ -467,8 +537,8 @@ export function PaneSplit({ id, axis, start, end, resize, grow, solved }: PaneSp
       : resize == null
         ? `minmax(${horizontal ? startMinimum.compact : 0}px, 1fr) var(--gutter) minmax(${horizontal ? endMinimum.compact : 0}px, 1fr)`
         : target === "start"
-          ? `${sized} var(--gutter) ${rest}`
-          : `${rest} var(--gutter) ${sized}`;
+          ? `${sized} ${seam} ${rest}`
+          : `${rest} ${seam} ${sized}`;
   const gridStyle = {
     "--pane-size": `${solved?.size ?? state.renderedSize}px`,
     [horizontal ? "gridTemplateColumns" : "gridTemplateRows"]: tracks,
@@ -518,14 +588,13 @@ export function PaneSplit({ id, axis, start, end, resize, grow, solved }: PaneSp
   );
 
   const renderSide = (side: PaneSide, child: ReactNode) => {
-    const spec = resize?.collapse?.[side];
-    const rail = spec != null && folded === side && child != null;
+    const rail = railNode !== undefined && folded === side;
     const style = horizontal
       ? { gridColumn: bothSides ? (side === "start" ? 1 : 3) : 1, gridRow: 1 }
       : { gridColumn: 1, gridRow: bothSides ? (side === "start" ? 1 : 3) : 1 };
     return (
       <>
-        {rail && spec && (
+        {rail && railNode != null && (
           <div
             data-slot="pane-rail"
             data-pane-rail-side={side}
@@ -536,37 +605,14 @@ export function PaneSplit({ id, axis, start, end, resize, grow, solved }: PaneSp
             }
             style={style}
           >
-            <Button
-              label={`Expand ${spec.title}`}
-              icon={
-                horizontal
-                  ? side === "start"
-                    ? ChevronRight
-                    : ChevronLeft
-                  : side === "start"
-                    ? ChevronDown
-                    : ChevronUp
-              }
-              refusal={spec.refusal}
-              onClick={() => {
-                state.expand(side);
-                if (autoFold != null && !(resize?.collapse?.start && resize.collapse.end)) {
-                  setAutoFold(null);
-                  setStacked(true);
-                }
-              }}
-            />
-            <PaneRailTitle
-              title={spec.title}
-              orientation={horizontal ? "vertical" : "horizontal"}
-              refused={spec.refusal != null}
-            />
+            {railNode}
           </div>
         )}
         <div
           data-pane-side={side}
           data-surface={
             bothSides &&
+            !ground &&
             (resize
               ? side === resize.target
               : !(isValidElement<{ grow?: boolean }>(child) && child.props.grow))
@@ -603,7 +649,7 @@ export function PaneSplit({ id, axis, start, end, resize, grow, solved }: PaneSp
       data-pane-min-other-size={effectiveResize.minOtherSize ?? effectiveResize.minSize}
       data-pane-target={target}
       data-axis={horizontal ? "horizontal" : "vertical"}
-      data-surface="page"
+      data-surface={ground ?? "page"}
       className={paneSplitRecipe({ grow })}
       style={gridStyle}
     >

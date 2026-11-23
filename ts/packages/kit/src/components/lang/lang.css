@@ -264,6 +264,18 @@
   --pe-surface: var(--pe-recess);
 }
 
+/* A sheet is page lying on a lower ground (a desk frame lays its panes on recess): an edge and a
+   lift, no radius. It beats the support recession a pane would inherit from its side. */
+:where([data-surface="sheet"]),
+[data-surface="support"] [data-slot="pane"][data-surface="sheet"] {
+  --pe-surface: var(--pe-page);
+  --pe-on: var(--pe-surface);
+  box-shadow:
+    0 0 0 1px var(--pe-line-2),
+    var(--shadow-float);
+  background: var(--pe-surface);
+}
+
 /* The document ground is paper: white in both themes. Its ink is the light pair in both themes
    too, or dark-theme ink (near-white) draws on white. `color` is restated because an inherited
    colour is already resolved against the parent's scheme. */

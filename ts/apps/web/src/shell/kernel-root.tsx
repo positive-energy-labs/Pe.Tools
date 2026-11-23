@@ -13,7 +13,7 @@ import {
   targetInventory,
   retainTargetInventory,
 } from "#/host/resource-state";
-import { useOwned } from "./owner";
+import { appAtomRegistry, useOwned } from "./owner";
 
 import {
   Activity,
@@ -84,7 +84,7 @@ import {
 } from "./kernel";
 import { useRouteViewBridge } from "#/route/view-bridge";
 import { reachedRouterEntry, routerEntryToken } from "./router-entry-history";
-import type { AdmittedAddressPort } from "./typed-address";
+import { admittedRouterAddress, type AdmittedAddressPort } from "./typed-address";
 
 type Kernel = ReturnType<typeof createShellKernel>;
 type KernelScope = Kernel & { snapshot: ShellFrame; view: ReturnType<Kernel["frame"]["view"]> };
@@ -191,7 +191,8 @@ export function useKernelRouteTarget(
       ? resolution.target
       : null;
   const documentKey = chosen ?? resolved?.key ?? null;
-  return { busy, several, resolution, bindingLost, documentKey };
+  const documentTitle = documentKey ? (titleByKey.current.get(documentKey) ?? null) : null;
+  return { busy, several, resolution, bindingLost, documentKey, documentTitle };
 }
 
 function useKernel() {
@@ -492,6 +493,13 @@ function useNavigationInput() {
   const route = tabRouteAt(location.pathname);
   useLayoutEffect(() => root.docked(route !== null), [root, route]);
   const carry = placeCarry(route ?? "chat", `${location.pathname}?${rawQuery(router)}`);
+  // The frame reads the document this window works on as a route does: the pin, else the sole one.
+  const targeted = useKernelRouteTarget(
+    { needs: "document" },
+    appAtomRegistry,
+    undefined,
+    carry.target ?? null,
+  );
   useSubjects();
   const explicit = new Set(new URLSearchParams(location.searchStr).keys());
   const search =
@@ -776,7 +784,30 @@ function useNavigationInput() {
     ready,
     target: carry.target,
     failure: failure ?? error,
+    document: {
+      key: targeted.documentKey,
+      title: targeted.documentTitle,
+      closed: targeted.bindingLost !== null,
+      busy: targeted.busy,
+    },
     select: (tab: ThreadTab) => select(tab).catch(fail),
+    // The band picker's act for any Place: show the Place, then push its new pin with the picker
+    // mark, so admission pins it and parks the fields the old document owns (TransitionAdmission
+    // `Picker`). `null` unpins. The frame never writes the address itself.
+    retarget: async (tab: ThreadTab, key: string | null) => {
+      try {
+        if (key !== null && parseTarget(key) === null) throw Error(`Not a document key: ${key}`);
+        if (placeCarry(tab.route, tab.link).target === (key ?? undefined)) return;
+        if (active?.id !== tab.id) await select(tab);
+        const address = admittedRouterAddress(router.history);
+        const search = address.read();
+        if (key) search.set("target", key);
+        else search.delete("target");
+        address.write(search, "push", true);
+      } catch (error) {
+        fail(error);
+      }
+    },
     chat: () =>
       navigate(
         routeAddress("chat").link({}, { target: carry.target, work: carry.work }),
