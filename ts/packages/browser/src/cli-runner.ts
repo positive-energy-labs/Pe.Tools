@@ -54,7 +54,7 @@ export async function runBrowserCli(
       output({
         commands: [
           "guide (plain Markdown; other commands emit JSON)",
-          "launch|open [--visible] [--viewport WxH (default 1600x900)] [--profile DIR] [--executable PATH]",
+          "launch|open [--visible | --app URL] [--viewport WxH (default 1600x900)] [--profile DIR] [--executable PATH]",
           "attach --endpoint URL|PORT | --auto-connect --profile CHROME_USER_DATA_ROOT",
           "list|status [SESSION]",
           "targets SESSION",
@@ -74,6 +74,7 @@ export async function runBrowserCli(
       const visible = flag("--visible");
       const headless = flag("--headless");
       if (visible && headless) throw new Error("Choose --visible or --headless");
+      const app = option("--app");
       const profile = option("--profile");
       const executablePath = option("--executable");
       const viewportText = option("--viewport");
@@ -84,7 +85,8 @@ export async function runBrowserCli(
       const extra = args[0] === "--" ? args.slice(1) : args;
       const session = await openBrowser({
         home,
-        mode: visible ? "visible" : "headless",
+        mode: visible ? "visible" : headless ? "headless" : undefined,
+        app,
         ...(size ? { viewport: { width: Number(size[1]), height: Number(size[2]) } } : {}),
         profile,
         executablePath,

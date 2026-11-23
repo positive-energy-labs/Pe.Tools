@@ -12,6 +12,8 @@ public static class PeBrowserJob {
  [DllImport("kernel32", SetLastError=true)] static extern IntPtr CreateJobObject(IntPtr a,string n);
  [DllImport("kernel32", SetLastError=true)] static extern bool SetInformationJobObject(IntPtr j,int c,ref EXTENDED i,uint n);
  [DllImport("kernel32", SetLastError=true,CharSet=CharSet.Unicode)] static extern bool CreateProcess(string app,StringBuilder cmd,IntPtr pa,IntPtr ta,bool inherit,uint flags,IntPtr env,string cwd,ref STARTUPINFO si,out PROCESS_INFORMATION pi);
+ [DllImport("kernel32", CharSet=CharSet.Unicode)] static extern void GetStartupInfo(out STARTUPINFO info);
+ [DllImport("kernel32", SetLastError=true)] static extern bool SetHandleInformation(IntPtr handle,uint mask,uint flags);
  [DllImport("kernel32", SetLastError=true)] static extern bool AssignProcessToJobObject(IntPtr j,IntPtr p);
  [DllImport("kernel32")] static extern uint ResumeThread(IntPtr t);
  [DllImport("kernel32")] static extern bool TerminateProcess(IntPtr p,uint e);
@@ -34,12 +36,45 @@ public static class PeBrowserJob {
   System.IO.File.AppendAllText(Timeline,"{\"phase\":\""+phase+"\",\"when\":\""+DateTime.UtcNow.ToString("o")+"\",\"jobActive\":"+(job==IntPtr.Zero ? 0 : ActiveProcesses())+",\"outstanding\":["+string.Join(",",active)+"],\"jobMembers\":["+string.Join(",",observedIds)+"]}\n");
  }
  static IntPtr job, browser;
- public static uint Start(string exe,string command) {
+ static string PipeArguments(out IntPtr read,out IntPtr write) {
+  STARTUPINFO info;
+  GetStartupInfo(out info);
+  // libuv supplies the child CRT descriptor table as count, descriptor flags, then HANDLEs.
+  const int readFd = 3, writeFd = 4;
+  if(info.reserved3 == IntPtr.Zero || info.reserved2 < sizeof(int))
+   throw new InvalidOperationException("Missing inherited Chrome debugging pipes");
+  int count = Marshal.ReadInt32(info.reserved3);
+  if(count <= writeFd || info.reserved2 < sizeof(int) + count + (writeFd + 1) * IntPtr.Size)
+   throw new InvalidOperationException("Incomplete inherited Chrome debugging pipes");
+  int handles = sizeof(int) + count;
+  read = Marshal.ReadIntPtr(info.reserved3, handles + readFd * IntPtr.Size);
+  write = Marshal.ReadIntPtr(info.reserved3, handles + writeFd * IntPtr.Size);
+  if(read == IntPtr.Zero || read == new IntPtr(-1) || write == IntPtr.Zero || write == new IntPtr(-1))
+   throw new InvalidOperationException("Invalid inherited Chrome debugging pipe handle");
+  // Chrome must not inherit the guardian's control/stdout/stderr pipes.
+  foreach(int stream in new[] { -10, -11, -12 }) {
+   IntPtr handle = GetStdHandle(stream);
+   if(handle != IntPtr.Zero && handle != new IntPtr(-1) && !SetHandleInformation(handle, 1, 0))
+    throw new Win32Exception();
+  }
+  return " --remote-debugging-io-pipes=" + (ulong)read.ToInt64() + "," + (ulong)write.ToInt64();
+ }
+ public static uint Start(string exe,string command,bool debuggingPipe) {
   job=CreateJobObject(IntPtr.Zero,null); if(job==IntPtr.Zero) throw new Win32Exception();
   var limits=new EXTENDED(); limits.basic.flags=0x2000;
   if(!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(limits))) throw new Win32Exception();
   var si=new STARTUPINFO(); si.cb=Marshal.SizeOf(si); PROCESS_INFORMATION pi;
-  if(!CreateProcess(exe,new StringBuilder(command),IntPtr.Zero,IntPtr.Zero,false,4,IntPtr.Zero,null,ref si,out pi)) throw new Win32Exception();
+  IntPtr read = IntPtr.Zero, write = IntPtr.Zero;
+  if(debuggingPipe) command += PipeArguments(out read,out write);
+  try {
+   if(!CreateProcess(exe,new StringBuilder(command),IntPtr.Zero,IntPtr.Zero,debuggingPipe,4,IntPtr.Zero,null,ref si,out pi))
+    throw new Win32Exception();
+  } finally {
+   if(debuggingPipe) {
+    CloseHandle(read);
+    CloseHandle(write);
+   }
+  }
   if(!AssignProcessToJobObject(job,pi.process)) { TerminateProcess(pi.process,1); CloseHandle(pi.process); CloseHandle(pi.thread); throw new Win32Exception(); }
   ResumeThread(pi.thread); CloseHandle(pi.thread); browser=pi.process; return pi.pid;
  }
@@ -105,7 +140,7 @@ public static class PeBrowserJob {
   if(a.Length==3 && a[0]=="--create-outside-job") { CreateOutsideJob(a[1],a[2]); return; }
   Timeline=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(a[6]),"guardian-timeline.jsonl");
   bool graceful=false; int budget=int.Parse(a[7]);
-  try { uint pid=Start(a[0],a[1]); Console.WriteLine(pid); Console.Out.Flush(); uint read; byte[] next=new byte[1]; var command=new StringBuilder(); while(ReadFile(GetStdHandle(-10),next,1,out read,IntPtr.Zero) && read>0 && next[0]!=10 && command.Length<32) command.Append((char)next[0]); if(command.Length>1 && command[0]=='C') { graceful=true; int parsed; if(int.TryParse(command.ToString().Substring(1),out parsed)) budget=Math.Max(1,Math.Min(budget,parsed)); } }
+  try { uint pid=Start(a[0],a[1],a.Length>8 && a[8]=="--debugging-pipe"); Console.WriteLine(pid); Console.Out.Flush(); uint read; byte[] next=new byte[1]; var command=new StringBuilder(); while(ReadFile(GetStdHandle(-10),next,1,out read,IntPtr.Zero) && read>0 && next[0]!=10 && command.Length<32) command.Append((char)next[0]); if(command.Length>1 && command[0]=='C') { graceful=true; int parsed; if(int.TryParse(command.ToString().Substring(1),out parsed)) budget=Math.Max(1,Math.Min(budget,parsed)); } }
   finally {
    bool gracefulExit=Stop(graceful,budget);
    bool owned=a[4]=="true" && System.IO.Directory.Exists(a[3]) && System.IO.File.Exists(System.IO.Path.Combine(a[3],".pe-browser-owner")) && System.IO.File.ReadAllText(System.IO.Path.Combine(a[3],".pe-browser-owner"))==a[2];

@@ -88,6 +88,8 @@ async function sourceHashes() {
     "../tsconfig.build.json",
     "../tsconfig.typing.json",
     "../package.json",
+    "../native/Guardian.cs",
+    "../native/Pe.Browser.Guardian.exe.config",
     "../vite.config.ts",
     "../../../tests/isolated-home/global-setup.ts",
     "../../../tests/isolated-home/setup.ts",
@@ -1425,4 +1427,95 @@ test("A9 public callback evaluation preserves JSON, failures and transport owner
     await direct.close();
     await browser.close();
   }
+});
+
+test("A10 installed app exposes the overlay, resizes and uninstalls on stop", async () => {
+  const profile = join(home, "app-profile");
+  const url = server.url + "/app";
+  const manifestId = server.url + "/pe-fixture-app";
+  const viewport = { width: 960, height: 680 };
+  const [info] = await cli(
+    "launch",
+    "--app",
+    url,
+    "--profile",
+    profile,
+    "--viewport",
+    `${viewport.width}x${viewport.height}`,
+  );
+  const browser = await connectBrowser(info.id, { home });
+  sessions.add(browser);
+  await remember(browser.info);
+  expect(info.targetId).toBeTruthy();
+  expect((await browser.targets()).find((target) => target.id === info.targetId)).toMatchObject({
+    type: "page",
+    url,
+  });
+  expect(await cli(info.id, "click", "--target", info.targetId, "--name", "Press")).toMatchObject([
+    { outcome: "done" },
+  ]);
+  const page = await browser.page({ targetId: info.targetId });
+  expect(await page.evaluate(() => document.querySelector("button")?.textContent ?? null)).toBe(
+    "Pressed",
+  );
+  const readOverlay = () =>
+    evaluate<{ visible: boolean; titlebarWidth: number; width: number; height: number }>(
+      page,
+      `({
+        visible: navigator.windowControlsOverlay.visible,
+        titlebarWidth: navigator.windowControlsOverlay.getTitlebarAreaRect().width,
+        width: innerWidth,
+        height: innerHeight,
+      })`,
+    );
+  const initial = await readOverlay();
+  expect(initial).toMatchObject({ visible: true, ...viewport });
+  expect(initial.titlebarWidth).toBeGreaterThan(0);
+  const { windowId, bounds } = (await browser.sendRaw("Browser.getWindowForTarget", {
+    targetId: page.targetId,
+  })) as { windowId: number; bounds: { width: number } };
+  const width = 740;
+  await browser.sendRaw("Browser.setWindowBounds", {
+    windowId,
+    bounds: { width: bounds.width + width - initial.width },
+  });
+  const resized = await until(async () => {
+    const current = await readOverlay();
+    return current.width === width ? current : null;
+  }, "app innerWidth after raw resize");
+  expect(resized.visible).toBe(true);
+  expect(resized.titlebarWidth).toBeGreaterThan(0);
+  await expect(browser.sendRaw("PWA.getOsAppState", { manifestId })).resolves.toMatchObject({
+    badgeCount: expect.any(Number),
+  });
+  await page.release();
+  await browser.disconnect();
+  expect(await cli("stop", info.id)).toEqual([{ id: info.id, closed: true }]);
+  expect(await readSessionReceipt(info.receipt)).toMatchObject({
+    status: "closed",
+    appCleanup: { manifestId },
+  });
+  expect((await readSessionReceipt(info.receipt))?.appCleanup?.error).toBeUndefined();
+
+  const reopened = await launch({ mode: "visible", profile });
+  try {
+    const registry = await reopened.page({ url: "chrome://web-app-internals/" });
+    const installedApps = await until(
+      () =>
+        evaluate<string | null>(
+          registry,
+          `(() => {
+            const json = document.querySelector('web-app-internals-app')?.shadowRoot
+              ?.querySelector('#json')?.textContent;
+            const installed = json && JSON.parse(json).InstalledWebApps;
+            return installed ? JSON.stringify(installed) : null;
+          })()`,
+        ),
+      "Chrome web app registry loaded after profile reopen",
+    );
+    expect(installedApps).not.toContain(manifestId);
+  } finally {
+    await reopened.close();
+  }
+  receipts.A10 = { info, manifestId, initial, resized, absentOnReopen: true };
 });
