@@ -60,7 +60,7 @@ function selectChecks(names: string[], withMutants: boolean): Check[] {
     }
   }
 
-  const modelOf = (cfg: string) => cfg.split("__", 1)[0]!.replace(/\.cfg$/, "");
+  const modelOf = (cfg: string) => cfg.replace(/__.*/s, "").replace(/\.cfg$/, "");
   const models = new Set(selected.map(modelOf));
   const mutants =
     names.length && !withMutants
@@ -78,21 +78,21 @@ function selectChecks(names: string[], withMutants: boolean): Check[] {
 
     const spec = readFileSync(join(modelsDir, cfg), "utf8");
     const declarations = [...spec.matchAll(/^[ \t]*\\\*[ \t]*target:[ \t]*(\w+)[ \t]*$/gm)];
-    if (declarations.length !== 1) {
+    const target = declarations[0]?.[1];
+    if (declarations.length !== 1 || target === undefined) {
       throw new Error(`${cfg} needs exactly one '\\* target: InvariantName' comment`);
     }
     if (/^\s*CHECK_DEADLOCK\s+FALSE\b/m.test(spec)) {
       throw new Error(`${cfg} must check for deadlock`);
     }
-    const target = declarations[0]![1]!;
     const uncommented = spec.replace(/\\\*[^\r\n]*/g, "");
-    const properties = [...uncommented.matchAll(/^[ \t]*PROPERT(?:Y|IES)\b/gm)];
+    const [property, extraProperty] = uncommented.matchAll(/^[ \t]*PROPERT(?:Y|IES)\b/gm);
     // TLC's anonymous liveness error is attributable only when the final
     // config section declares exactly one property and it is the target.
     const soleTemporalProperty =
-      properties.length === 1 &&
-      /^PROPERTY[ \t]+(\w+)\s*$/.exec(uncommented.slice(properties[0]!.index).trim())?.[1] ===
-        target;
+      property !== undefined &&
+      extraProperty === undefined &&
+      /^PROPERTY[ \t]+(\w+)\s*$/.exec(uncommented.slice(property.index).trim())?.[1] === target;
     return { model, cfg, target, soleTemporalProperty };
   });
 }
@@ -140,7 +140,7 @@ function invokeTlc(
   }
   const seconds = Number(((performance.now() - started) / 1000).toFixed(3));
   const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-  const states = [...output.matchAll(/([\d,]+)\s+distinct states found/g)].at(-1);
+  const states = [...output.matchAll(/([\d,]+)\s+distinct states found/g)].at(-1)?.[1];
   const completeDepth = /The depth of the complete state graph search is (\d+)\./.exec(output);
   const traceDepth = [...output.matchAll(/^State (\d+):/gm)].at(-1);
   const progressDepth = [...output.matchAll(/^Progress\((\d+)\)/gm)].at(-1);
@@ -170,7 +170,7 @@ function invokeTlc(
     model: check.model,
     cfg: check.cfg,
     sha,
-    distinctStates: states ? Number(states[1]!.replaceAll(",", "")) : null,
+    distinctStates: states === undefined ? null : Number(states.replaceAll(",", "")),
     depth: depth ? Number(depth) : null,
     seconds,
     verdict,

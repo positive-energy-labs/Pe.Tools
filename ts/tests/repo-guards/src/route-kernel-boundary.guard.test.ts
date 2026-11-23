@@ -79,6 +79,11 @@ it("type-only route context imports do not import a colocated runtime owner", ()
 import { kernelRouteInventory, kernelRouteFloors } from "./kernel-route-names-census.ts";
 import kernelRoutes from "./kernel-route-names.baseline.json" with { type: "json" };
 
+// Shell slice S1 added four browser-safe @pe/runtime subpaths to the path inventory:
+// basis.ts orders Reading revisions and retains the newest accepted Reading.
+// derived-notices.ts projects notices from owning state and retains one set-aside record.
+// obligation.ts settles async observations once across completion, retirement and timeout.
+// trace-port.ts owns the shared structural trace sink and is the extension point for S3.
 it("ADR 0033 rule 7 inventories every kernel path and ratchets route sites", () => {
   const actual = kernelRouteInventory(kernelRoutes.paths);
   expect(

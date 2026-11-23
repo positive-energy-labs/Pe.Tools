@@ -98,7 +98,7 @@ export function workOutcome(
     };
   return { kind: "refused", refusal: { ...refusal, code: undefined } };
 }
-export const failedWrite = (error: unknown): WorkWriteOutcome => ({
+const failedWrite = (error: unknown): WorkWriteOutcome => ({
   kind: "refused",
   refusal: {
     kind: "error",

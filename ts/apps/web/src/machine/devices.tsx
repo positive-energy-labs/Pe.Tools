@@ -316,16 +316,19 @@ function DevicePairing({
   environmentId: string;
   connected: () => void;
 }) {
-  const { history } = useRouter();
+  const history = useRouter({ warn: false })?.history;
   const [code, setCode] = useState(() => pairingCode(window.location.href));
   const [label, setLabel] = useState("");
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   useEffect(() => {
-    const { pathname, search, hash, state } = history.location;
-    if (new URLSearchParams(hash.slice(1)).has("pair"))
-      history.replace(pathname + search, state, { ignoreBlocker: true });
+    const { pathname, search, hash } = history?.location ?? window.location;
+    if (!new URLSearchParams(hash.slice(1)).has("pair")) return;
+
+    const cleanUrl = pathname + search;
+    if (history) history.replace(cleanUrl, history.location.state, { ignoreBlocker: true });
+    else window.history.replaceState(window.history.state, "", cleanUrl);
   }, [history]);
   const pair = () =>
     startTransition(async () => {
