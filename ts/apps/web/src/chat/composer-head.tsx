@@ -30,7 +30,8 @@ export type { ChatHandle } from "./owner-ports";
 import { PrimaryRouteControls } from "#/navigation/route-controls";
 import { RouteHelpButton } from "#/route/help";
 import { useThreadScope } from "#/chat/scope";
-import { parseTarget, useTargetReader } from "#/route/route-target";
+import { parseTarget } from "#/route/target-codec";
+import { useTargetReader } from "#/shell/kernel-root";
 import { selectPlan, selectRunStatus, selectTitle } from "@pe/agent-contracts/chat-state";
 import { useTranscript, useWorkbench } from "#/workbench/provider";
 
