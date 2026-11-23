@@ -340,8 +340,13 @@ export function mountTypedRoute(
         ...targetFields.map(([name]) => name),
         ...(focus ? ["selected"] : []),
       ];
+      const selection = focus ? focusSelectionSchema.parse(candidate.selected) : [];
+      const local = focus ? selection.filter(({ id }) => !focus.owns(id)) : [];
+      const modelSelection = focus ? selection.filter(({ id }) => focus.owns(id)) : [];
       const fieldText = Object.fromEntries(
         documentFields.flatMap((name) => {
+          if (name === "selected")
+            return modelSelection.length ? [[name, encodeField(focusField, modelSelection)]] : [];
           const raw = search.get(name);
           return raw === null ? [] : [[name, raw]];
         }),
@@ -372,7 +377,11 @@ export function mountTypedRoute(
           ]),
         );
         requested = { ...candidate, ...documentPage };
-        if (focus) requested.selected = decodeField(focusField, entry.fields.selected);
+        if (focus)
+          requested.selected = [
+            ...local,
+            ...focusSelectionSchema.parse(decodeField(focusField, entry.fields.selected)),
+          ];
       }
       const next = fitTarget(requested);
       const fitted = next.pending ? next.requested : fitPage(next.requested, roster);
@@ -389,7 +398,13 @@ export function mountTypedRoute(
           for (const [name, value] of corrections) {
             if (!documentFields.includes(name)) continue;
             const valueText = new URLSearchParams();
-            writeField(valueText, name, value);
+            writeField(
+              valueText,
+              name,
+              name === "selected" && focus
+                ? focusSelectionSchema.parse(value).filter(({ id }) => focus.owns(id))
+                : value,
+            );
             const raw = valueText.get(name);
             if (raw === null) admitted.delete(name);
             else admitted.set(name, raw);
@@ -402,7 +417,12 @@ export function mountTypedRoute(
         if (input.custody.current()) input.address.checkpoint?.(settled);
         for (const name of documentFields) {
           const value = settled.fields[name];
-          if (value === undefined) search.delete(name);
+          if (name === "selected" && focus) {
+            writeField(search, name, [
+              ...local,
+              ...focusSelectionSchema.parse(decodeField(focusField, value)),
+            ]);
+          } else if (value === undefined) search.delete(name);
           else search.set(name, value);
           corrections.delete(name);
         }

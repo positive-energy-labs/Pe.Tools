@@ -315,11 +315,7 @@ function useNavigationInput() {
   // Admitted codecs consume raw history text; router JSON parsing is not their decoder.
   const subject = subjectState(route ?? "", Object.fromEntries(rawQuery(router)));
   const link =
-    subject.link !== undefined
-      ? subject.link
-      : route
-        ? unowned(route, String(rawQuery(router)), search, !remote)
-        : null;
+    subject.link ?? (route ? unowned(route, String(rawQuery(router)), search, !remote) : null);
   const restoring = Object.keys(search).some((key) => !(key in location.search));
   const { places: tabs, ready, error } = snapshot;
   const [failure, setFailure] = useState<string | null>(null);
@@ -373,7 +369,7 @@ function useNavigationInput() {
   useEffect(() => {
     if (!active || restoring || !ready) return;
     // An address can name a saved Work even while there is no live subject roster.
-    if (subject.refusal || !canonical(active.route, active.link).ok) return;
+    if (!canonical(active.route, active.link).ok) return;
     void (async () => {
       // Enrollment is idempotent: a repeat run (StrictMode, or a re-render before the history tag
       // lands) reuses the record the first run stored for this exact link instead of minting another.

@@ -13,8 +13,6 @@ import {
   NAMES_TURN,
 } from "../journey-fixtures/conversation-work.fixture.ts";
 import {
-  address,
-  sameAddress,
   documentRequestSchema,
   readingKey,
   bindWork,
@@ -496,12 +494,9 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         browserPlaceId,
       );
       expect(
-        sameAddress(
-          address(new URL(await p.url()).searchParams.get("target")!),
-          address(seed.address),
-        ),
-        "a legacy open-ref Place rebases to the Work's stable Address",
-      ).toBe(true);
+        new URL(await p.url()).searchParams.get("target"),
+        "saved Work resumes the canonical document key",
+      ).toBe(fixtureDocumentKey(seed.address));
       await p.until(
         async () => /closed|reconnect|not open|choose.*document/i.test(await p.text()),
         "closed-document reconnect state",
