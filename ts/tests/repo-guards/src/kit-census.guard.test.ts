@@ -275,6 +275,7 @@ const RULES: Rule[] = [
       [WK + "revit/element-menu.tsx"]: "Native action portal has no pane ancestor from which to infer its plane.",
       "machine/notice.tsx": "Detached notification portal has no pane ancestor.",
       "machine/notice-preview.tsx": "Notification specimen renders the same detached plane.",
+      "frame/desk.tsx": "The desk frame's own ground: the gutter round its sheets lies outside every split.",
     }), cannotSee: "Runtime-set surfaces and computed contrast." },
   { id: "kit-hover-layout", doctrine: "L3",
     pattern: /(?:^|;)\s*(?:(?:min-|max-)?(?:width|height)|margin(?:-[\w-]+)?|padding(?:-[\w-]+)?|border(?:-[\w-]+)?-width)\s*:/g,

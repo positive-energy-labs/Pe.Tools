@@ -25,7 +25,7 @@ import "./frame.css";
 
 // The docked route declares Pea's floor (chat's composer), and the frame reads it through the
 // registry, because a shared folder never imports a route folder (route closure, rule 2).
-const PEA_FLOOR =
+export const PEA_FLOOR =
   Object.values(routeRegistry).find((row) => row.dock)?.dock?.floor ??
   ((): never => {
     throw Error("no route declares the dock: its route.ts exports router.dock");

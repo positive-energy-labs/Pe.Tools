@@ -5,11 +5,10 @@ import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { paneFrame } from "@pe/web-kernel/route/body";
 import { FileText, UnfoldHorizontal } from "lucide-react";
-import { COMPOSER_PANE_FLOOR } from "#/chat/composer-floor";
 import { inventoryOf, previousOf, useInventory } from "#/host/resource-state";
 import { useShellNavigation } from "#/shell/kernel-root";
 import { tabTitle } from "#/workbench/route-tabs";
-import { FrameRoot, useDockParts, type FrameProps } from "./index";
+import { FrameRoot, PEA_FLOOR, useDockParts, type FrameProps } from "./index";
 import { useFrameSolve } from "./pose";
 import "./desk.css";
 
@@ -25,11 +24,11 @@ const WORK = split(
     axis: "h",
     sized: "end",
     size: 380,
-    minSize: COMPOSER_PANE_FLOOR,
+    minSize: PEA_FLOOR,
     minOtherSize: 420,
     rails: {
       start: { title: "tool", collapseBelow: 420 },
-      end: { title: "pea", collapseBelow: COMPOSER_PANE_FLOOR },
+      end: { title: "pea", collapseBelow: PEA_FLOOR },
     },
   },
   pane("end"),
@@ -66,22 +65,21 @@ export function DeskFrame(props: FrameProps) {
   const host = folded.includes("end") ? "start" : "end";
   const corners = (leaf: string) =>
     leaf === host
-      ? folded.map((id) => {
-          const sheet = id as keyof typeof SHEETS;
-          return (
+      ? Object.entries(SHEETS)
+          .filter(([id]) => folded.includes(id))
+          .map(([id, name]) => (
             <Button
               key={id}
               kind="quiet"
               icon={UnfoldHorizontal}
-              label={`Unfold ${SHEETS[sheet]}`}
+              label={`Unfold ${name}`}
               data-desk-corner={id}
               data-expands={id}
               onClick={() => frame.dispatch({ kind: "expand", leaf: id })}
             >
-              {SHEETS[sheet]}
+              {name}
             </Button>
-          );
-        })
+          ))
       : null;
   return (
     <FrameRoot>
