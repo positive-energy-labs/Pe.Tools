@@ -765,7 +765,6 @@ test("a retained roster can reacquire after the earlier native read retires", as
   ).resolves.toMatchObject({ nativeRequestId: "after-terminal", reused: false });
 });
 
-// DRIVER-W3-FANS-ROSTER-REFUSAL: intentionally red until a transient refusal permits reacquisition.
 test("a fresh roster reader can reacquire after the Revit queue recovers and Save As keeps the open id", async () => {
   const owner = new RetainedReadings();
   const subject = retainedCallSubject(input);
