@@ -2,12 +2,26 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { readingFrameSchema, type NoticeRow } from "@pe/agent-contracts";
+import {
+  shellActSchema,
+  type ShellAttention,
+} from "../../../../packages/agent-contracts/src/shell-state.ts";
 
 import { OsNotices, setOsNotices, useThreadPresence } from "./os-notices";
 // The feed is a key on the tab's one Readings stream. Each follower is stood in as the key it
 // asked for (`url` carries it) and the door its frames arrive through.
 vi.mock("#/host/resource-stream", async (actual) => ({
   ...(await actual<typeof import("#/host/resource-stream")>()),
+  shellReadings: () => ({
+    read: () => ({
+      Attention: {
+        basis: attentionBasis(),
+        outcome: { kind: "success", value: { rows, disposition } },
+      },
+      Threads: { basis: attentionBasis() },
+    }),
+    subscribe: () => () => {},
+  }),
   peReadings: {
     subscribe: (request: unknown, listener: (frame: unknown) => void) => {
       streams.push({
@@ -102,7 +116,7 @@ test("a down host gets at most 7 presence beats in 85 seconds, then the 5 second
 /** The host's `notices` Reading as each follower sees it: real Reading frames on the stood-in stream. */
 const streams: { url: string; onmessage: ((m: MessageEvent<string>) => void) | null }[] = [];
 const send = (frame: unknown) =>
-  act(() =>
+  act(async () =>
     streams.at(-1)!.onmessage?.({
       data: JSON.stringify(readingFrameSchema.parse(frame)),
     } as MessageEvent<string>),
@@ -122,14 +136,17 @@ const row = (key: string): NoticeRow => ({
 /** The feed so far: each frame carries all of it, as the host sends it. */
 let rows: NoticeRow[] = [];
 let present = false;
+let disposition: ShellAttention["disposition"];
+let revision = 1;
+const attentionBasis = () => ({ incarnation: 1, epoch: 0, rev: revision });
 const snapshot = () => ({ kind: "snapshot", key: "k", value: { id: 1, tray: present, rows } });
 const item = (key: string) => {
   rows = [...rows, row(key)];
-  send(snapshot());
+  return send(snapshot());
 };
 const tray = (on: boolean) => {
   present = on;
-  send(snapshot());
+  return send(snapshot());
 };
 
 const raised: { title: string; options: NotificationOptions }[] = [];
@@ -139,8 +156,29 @@ beforeEach(() => {
   streams.length = 0;
   raised.length = 0;
   rows = [];
+  disposition = {};
+  revision = 1;
   present = false;
   permission = "granted";
+  Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
+  vi.stubGlobal("fetch", async (_url: string | URL | Request, init?: RequestInit) => {
+    const act = shellActSchema.parse(JSON.parse(String(init?.body)));
+    if (act.kind !== "dispose-notice" || act.reads.Attention?.rev !== revision)
+      return Response.json({ kind: "refused", reason: "stale-basis" });
+    for (const { id, revision } of act.items) disposition[id] = { kind: "ack", revision };
+    revision++;
+    const stamp = attentionBasis();
+    return Response.json({
+      kind: "committed",
+      bases: {
+        Machine: stamp,
+        Inventory: stamp,
+        Places: stamp,
+        Attention: stamp,
+        Threads: stamp,
+      },
+    });
+  });
   // A surface that followed before: its first feed raises what moved, not a baseline.
   const store = new Map<string, string>([["pe.notices.os-seen", "{}"]]);
   Object.defineProperty(window, "localStorage", {
@@ -189,18 +227,18 @@ test("nothing follows until the person opts in, and denial leaves it off", async
 test("a moved feed row becomes an OS notification only while no tray follows, once", async () => {
   render(<OsNotices />);
   await act(async () => void (await setOsNotices(true)));
-  tray(true);
-  item("n1");
+  await tray(true);
+  await item("n1");
   expect(raised).toEqual([]);
-  tray(false);
-  item("n2");
+  await tray(false);
+  await item("n2");
   expect(raised).toHaveLength(1);
   expect(raised[0]).toMatchObject({
     title: "pipes",
     options: { body: "Resized 41 of 43.", tag: "n2" },
   });
   // The same feed again (a reconnect, a rebuild) raises nothing: no row moved.
-  send(snapshot());
+  await send(snapshot());
   expect(raised).toHaveLength(1);
 });
 
@@ -209,57 +247,26 @@ test("the thread the window is showing and focused on raises nothing", async () 
   history.replaceState(null, "", "/pea?thread=t1");
   render(<OsNotices />);
   await act(async () => void (await setOsNotices(true)));
-  item("n1");
+  await item("n1");
   expect(raised).toEqual([]);
 });
 
-test("two windows serialize delivery and reread the shared acknowledgement", async () => {
-  const queues = new Map<string, Promise<unknown>>();
-  const request = vi.fn((name: string, callback: () => unknown) => {
-    const next = (queues.get(name) ?? Promise.resolve()).then(callback);
-    queues.set(name, next);
-    return next;
+test("two windows announce only the notice that wins host acknowledgement", async () => {
+  render(
+    <>
+      <OsNotices />
+      <OsNotices />
+    </>,
+  );
+  await act(async () => {
+    await setOsNotices(true);
   });
-  Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
-  try {
-    render(
-      <>
-        <OsNotices />
-        <OsNotices />
-      </>,
-    );
-    await act(async () => {
-      await setOsNotices(true);
-    });
-    expect(streams).toHaveLength(2);
-    await act(async () => {
-      for (const stream of streams)
-        stream.onmessage?.(
-          new MessageEvent("message", {
-            data: JSON.stringify({
-              ...snapshot(),
-              value: { id: 1, tray: false, rows: [row("same-turn")] },
-            }),
-          }),
-        );
-      await Promise.all(queues.values());
-    });
-    expect(raised).toHaveLength(1);
-    // A later feed and another local subscriber cannot announce that revision again.
-    await act(async () => {
-      for (const stream of streams)
-        stream.onmessage?.(
-          new MessageEvent("message", {
-            data: JSON.stringify({
-              ...snapshot(),
-              value: { id: 2, tray: false, rows: [row("same-turn")] },
-            }),
-          }),
-        );
-      await Promise.all(queues.values());
-    });
-    expect(raised).toHaveLength(1);
-  } finally {
-    Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
-  }
+  expect(streams).toHaveLength(2);
+  rows = [row("same-turn")];
+  await act(async () => {
+    for (const stream of streams)
+      stream.onmessage?.(new MessageEvent("message", { data: JSON.stringify(snapshot()) }));
+  });
+  expect(raised).toHaveLength(1);
+  expect(disposition["same-turn"]).toEqual({ kind: "ack", revision: 1 });
 });

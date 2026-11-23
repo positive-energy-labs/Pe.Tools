@@ -4,13 +4,17 @@
  * it is the SDK session service and the bridge list under the caller's own policy. Recorded, it is
  * historical identity only: nothing here mints a current session, a bridge or an attachment.
  */
-import { documentKeySchema, type DocumentKey } from "@pe/agent-contracts";
 import { z } from "zod";
 import { Context, Effect, Layer, Schema } from "effect";
 import {
   addressSchema,
+  documentKeySchema,
+  documentLineageEventSchema,
+  openFenceSchema,
   documentRefSchema,
   type Address,
+  type DocumentKey,
+  type DocumentLineageEvent,
   type DocumentRef,
 } from "@pe/agent-contracts";
 import { BridgeError } from "@pe/host-internal/dispatch";
@@ -22,7 +26,9 @@ import {
 } from "@pe/host-contracts/operation-types";
 import { listBridgeSessions } from "./local-ops.ts";
 import type { DoorFailure, RequestIdentity } from "@pe/host-internal/request-contracts";
-import { RevitBridge } from "@pe/host-internal/bridge";
+import { RevitBridge, type BridgeSessionView } from "@pe/host-internal/bridge";
+import type { ShellRoster } from "./shell-state.ts";
+import type { RouteWorkspace } from "@pe/runtime";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
   captureInput,
@@ -34,6 +40,44 @@ import {
   type TakingObserver,
 } from "@pe/host-internal/input-recording";
 import { SdkSession } from "./sdk-session.ts";
+
+const shellDocument = z.object({ key: documentKeySchema, fence: openFenceSchema.nullish() });
+const lineageWire = documentLineageEventSchema.array();
+
+/** Translate the SDK roster and lineage from the same bridge snapshot read. */
+export const shellRoster = Effect.fnUntraced(function* (snapshot: readonly BridgeSessionView[]) {
+  const active = snapshot.filter((session) => session.connected);
+  const sessions = yield* listBridgeSessions(Effect.succeed(active));
+  const documents = active.flatMap(({ state }) =>
+    (state?.openDocuments ?? []).flatMap((document) => {
+      const decoded = shellDocument.safeParse(document);
+      return decoded.success ? [decoded.data] : [];
+    }),
+  );
+  const lineage = yield* Effect.try({
+    try: () => active.flatMap(({ state }) => lineageWire.parse(state?.documentLineage ?? [])),
+    catch: () =>
+      new BridgeError("Document lineage snapshot does not decode", 502, { notDispatched: true }),
+  });
+  return { documents, sessions, lineage } satisfies ShellRoster;
+});
+
+export function lineageWorkMoves(
+  applications: readonly DocumentLineageEvent[],
+): Parameters<RouteWorkspace["applyDocumentLineage"]>[0] {
+  return applications.map((event) => {
+    if (
+      !event.fromFence ||
+      !event.toFence ||
+      event.fromFence.incarnationId !== event.incarnationId ||
+      event.toFence.incarnationId !== event.incarnationId ||
+      event.fromFence.openId !== event.toFence.openId ||
+      event.fromFence.keyEpoch >= event.toFence.keyEpoch
+    )
+      throw Error("Save As lineage lacks an attested destination lifetime");
+    return { from: event.fromKey, to: event.toKey };
+  });
+}
 
 export interface DocumentRow {
   readonly session: string;

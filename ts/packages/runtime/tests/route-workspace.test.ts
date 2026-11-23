@@ -17,7 +17,11 @@ import {
 } from "@pe/agent-contracts";
 import type { WorkAuthor, RouteStatePatch, RouteStateSpec, WorkKey } from "@pe/agent-contracts";
 import { RouteWorkspace } from "../src/route-workspace.ts";
-import type { RouteDocumentStore, RouteWorkspaceRegistration } from "../src/route-workspace.ts";
+import type {
+  RouteDocumentStore,
+  RouteWorkspaceEvent,
+  RouteWorkspaceRegistration,
+} from "../src/route-workspace.ts";
 
 const documentSchema = z
   .object({
@@ -388,6 +392,57 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+/* ── Addressless Work retains its exact document lifetime ─────────────────────── */
+
+const draftKey = fixtureDocumentKey("project:unsaved:draft-1");
+const savedKey = fixtureDocumentKey("project:file:c:/models/saved.rvt");
+const unsaved = bindWork("test-route", draftKey);
+const savedAs = bindWork("test-route", savedKey);
+const lineageMove = { from: draftKey, to: savedKey };
+
+test("an unsaved document's Work keys by its SDK identity and never by the empty target", async () => {
+  const { store, state } = memoryStore();
+  const module = workspace(store);
+  expect(
+    await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "A" }], 0),
+  ).toMatchObject({ ok: true });
+  expect(state.has(`${workKey(unsaved)}\0test-route`)).toBe(true);
+  expect(state.has(`${workKey(bindWork("test-route", null))}\0test-route`)).toBe(false);
+  // A second unsaved document in the same session shares nothing with the first.
+  const other = bindWork("test-route", fixtureDocumentKey("project:unsaved:draft-2"));
+  expect(await bind(module, other).read()).toBeNull();
+});
+
+test("Save As moves Work to the new SDK key once and silently", async () => {
+  const { store, state } = memoryStore();
+  const module = workspace(store);
+  await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "A" }], 0);
+
+  const events: RouteWorkspaceEvent[] = [];
+  module.subscribeUncaptured((event) => events.push(event));
+  expect(await bind(module, savedAs).read()).toBeNull();
+  await module.applyDocumentLineage([lineageMove], () => {});
+  expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "A" } });
+  // The migration is a move, not a copy, and says nothing on the event stream.
+  expect(events).toEqual([]);
+  expect(state.has(`${workKey(unsaved)}\0test-route`)).toBe(false);
+
+  // Once. Work written at the destination afterwards is never overwritten by a re-read.
+  await bind(module, savedAs).apply("human", [{ path: ["values", "b"], value: "B" }], 1);
+  await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "later" }], 0);
+  expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "A", b: "B" } });
+});
+
+test("an SDK document keeps its Work when Save As reaches an occupied destination", async () => {
+  const { store } = memoryStore();
+  const module = workspace(store);
+  await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "unsaved" }], 0);
+  await bind(module, savedAs).apply("human", [{ path: ["values", "a"], value: "addressed" }], 0);
+  await module.applyDocumentLineage([lineageMove], () => {});
+  expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "addressed" } });
+  expect((await bind(module, unsaved).read())?.doc).toMatchObject({ values: { a: "unsaved" } });
+});
 
 test("reads leave Work under its SDK key until the roster commits a Save As move", async () => {
   const { store } = memoryStore();

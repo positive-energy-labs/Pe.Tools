@@ -7,7 +7,6 @@ import {
   bindWork,
   catalogWorkSpecs,
   workHandle,
-  workKey,
   type RouteStateSpec,
 } from "@pe/agent-contracts";
 import type { z } from "zod";
@@ -50,9 +49,10 @@ test("a Page-less catalog owner returns its one canonical handle after the store
 
   const saved = bindWork("parameter-links", fixtureDocumentKey(address("C:/Jobs/A.rvt")));
   expect(await module.read(saved, "parameter-links")).toBeNull();
-  const oldStorageKey = `${workKey(unsaved)}\0parameter-links`;
-  state.set(`${workKey(saved)}\0parameter-links`, state.get(oldStorageKey));
-  state.delete(oldStorageKey);
+  await module.applyDocumentLineage(
+    [{ from: fixtureDocumentKey(open), to: fixtureDocumentKey(address("C:/Jobs/A.rvt")) }],
+    () => {},
+  );
   const reloaded = makeWorkspace();
   const read = await reloaded.read(saved, "parameter-links");
   expect(read).toMatchObject({

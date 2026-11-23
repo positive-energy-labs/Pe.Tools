@@ -297,10 +297,19 @@ export const RevitBridgeLive = Layer.effect(
     ) {
       const socket = yield* Effect.orDie(req.upgrade);
       const write = yield* socket.writer;
-      const send = (frame: BridgeFrame) =>
-        Effect.flatMap(Effect.orDie(encodeFrame(frame)), (encoded) =>
-          Effect.orDie(write.write(encoded)),
+      function send(frame: BridgeFrame): Effect.Effect<void>;
+      function send(
+        frame: BridgeFrame,
+        beforeWrite?: () => DispatchBridgeError | undefined,
+      ): Effect.Effect<void, DispatchBridgeError>;
+      function send(frame: BridgeFrame, beforeWrite?: () => DispatchBridgeError | undefined) {
+        return Effect.flatMap(Effect.orDie(encodeFrame(frame)), (encoded) =>
+          Effect.suspend(() => {
+            const refusal = beforeWrite?.();
+            return refusal ? Effect.fail(refusal) : Effect.orDie(write.write(encoded));
+          }),
         );
+      }
       // This socket's attachment: the session it serves and the connection it is.
       let session: Session | null = null;
       let connection: Connection | null = null;
@@ -580,6 +589,7 @@ export const RevitBridgeLive = Layer.effect(
     return {
       invoke,
       invokeHandle: dispatcher.invokeHandle,
+      bindShellDispatch: dispatcher.bindShellDispatch,
       observeHolder: dispatcher.observeHolder,
       documentAddress: dispatcher.documentAddress,
       cancelQueued,

@@ -7,11 +7,18 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HarnessEvent, HarnessThreadBody, ReadingFrame } from "@pe/agent-contracts";
-import { resourceResponse, type ResourceObserver } from "@pe/runtime";
+import { bindWork, documentKeySchema, documentLineageEventSchema } from "@pe/agent-contracts";
+import { resourceResponse, RouteWorkspace, type ResourceObserver } from "@pe/runtime";
+import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-port";
+import { writeFileSync } from "node:fs";
+import { z } from "zod";
 import { human, actAs } from "./callers.ts";
 import { HostLog } from "../src/host-log.ts";
 import { createProviders } from "../src/harness/providers.ts";
 import type { HarnessThreads } from "../src/harness/threads.ts";
+import { fileRouteDocumentStore } from "../src/route-document-store.ts";
+import { lineageWorkMoves } from "../src/session-inventory.ts";
+import { createShellState } from "../src/shell-state.ts";
 
 let root = "";
 let previousLocalAppData: string | undefined;
@@ -90,6 +97,180 @@ async function host(limits?: { segmentBytes: number; segments: number; entryByte
   };
   return { threads, log, call, connect };
 }
+
+test("Save As rekeys a persisted thread target and defers notification until commit", async () => {
+  const { threads, call } = await host();
+  const id = "standalone-lineage";
+  const from = documentKeySchema.parse("project:file:C:/Models/Before.rvt"),
+    to = documentKeySchema.parse("project:file:C:/Models/After.rvt");
+  const request = { kind: "document", key: from };
+  expect(
+    await call("PUT", "/pe/scope/" + id, { expectedRevision: 0, targets: [{ request }] }),
+  ).toMatchObject({ ok: true });
+  const revisions: number[] = [];
+  const stop = threads.heads.observe(id, ({ value }) => revisions.push(value.revision));
+  await Promise.resolve();
+  const move = { from, to };
+  threads.heads.rekey([move]); // The shell publish fails after the head file is durable.
+  expect(threads.heads.read(id)).toMatchObject({
+    revision: 2,
+    targets: [{ request: { ...request, key: to } }],
+  });
+  expect(revisions).toEqual([1]);
+  threads.heads.rekey([move])(); // Replay publishes the already durable revision.
+  threads.heads.rekey([move])();
+  expect(revisions).toEqual([1, 2]);
+  stop();
+});
+
+test.each(["live", "cold", "reordered", "gap"] as const)(
+  "Save As preserves the same two-hop postimage (%s)",
+  async (mode) => {
+    const { threads, call } = await host();
+    const id = `lineage-${mode}`;
+    const first = documentKeySchema.parse("project:file:a");
+    const middle = documentKeySchema.parse("project:file:b");
+    const last = documentKeySchema.parse("project:file:c");
+    const fence = (keyEpoch: number) => ({ incarnationId: "sdk", openId: "open", keyEpoch });
+    const event = (seq: number, fromKey: typeof first, toKey: typeof first) =>
+      documentLineageEventSchema.parse({
+        kind: "save-as",
+        lineageId: `hop-${seq}`,
+        incarnationId: "sdk",
+        seq,
+        fromKey,
+        toKey,
+        fromFence: fence(seq - 1),
+        toFence: fence(seq),
+      });
+    const a = event(1, first, middle);
+    const b = event(2, middle, last);
+    expect(
+      await call("PUT", "/pe/scope/" + id, {
+        expectedRevision: 0,
+        targets: [{ request: { kind: "document", key: first } }],
+      }),
+    ).toMatchObject({ ok: true });
+    const workspace = new RouteWorkspace({
+      registrations: [
+        {
+          spec: {
+            route: "witness",
+            title: "Work witness",
+            description: "Save As witness",
+            schema: z.object({ count: z.number().default(0) }).prefault({}),
+          },
+        },
+      ],
+      store: fileRouteDocumentStore(stateFixture(join(root, id))),
+    });
+    const scope = (key: typeof first) => bindWork("witness", key);
+    expect(
+      await workspace.apply(scope(first), "witness", "human", [{ path: ["count"], value: 7 }], 0),
+    ).toMatchObject({ ok: true, revision: 1 });
+    const field = { revision: 3, value: { note: "parked" } };
+    const tab = {
+      id: randomUUID(),
+      link: "/pea?target=" + encodeURIComponent(first),
+      route: "chat",
+      at: new Date(0).toISOString(),
+    };
+    let persisted: Parameters<typeof createShellState>[0]["initial"] = {
+      places: { places: [tab], fields: { [first]: field } },
+      selected: null,
+      disposition: {},
+      lineage: {},
+    };
+    const open = () =>
+      createShellState({
+        incarnation: 1,
+        now: () => 0,
+        initial: persisted,
+        persist: (state) => {
+          persisted = state;
+        },
+      });
+    const shell = open();
+    let relocations = 0;
+    const relocate: NonNullable<Parameters<typeof shell.ingest>[1]> = (events, finish) => {
+      relocations++;
+      const moves = lineageWorkMoves(events);
+      return workspace.applyDocumentLineage(moves, () => {
+        const publish = threads.heads.rekey(moves);
+        finish([{ id, head: threads.heads.read(id) }]);
+        publish();
+      });
+    };
+    const snapshot = (key: typeof first, keyEpoch: number, lineage: readonly (typeof a)[]) => ({
+      documents: [{ key, fence: fence(keyEpoch) }],
+      sessions: [],
+      lineage,
+    });
+    const events: RuntimeTraceEvent[] = [];
+    const trace = process.env.PE_SHELL_COLD_TRACE;
+    const stopTrace =
+      mode === "reordered" && trace
+        ? setRuntimeTraceSink((event) => {
+            if (event.kind.startsWith("shell-")) events.push(event);
+          })
+        : () => {};
+    const transfers: string[][] = [];
+    const unsubscribe = shell.subscribe((transfer) =>
+      transfers.push(transfer.frames.map(({ domain }) => domain)),
+    );
+    try {
+      if (mode === "live") {
+        await shell.ingest(snapshot(first, 0, []));
+        await shell.ingest(snapshot(middle, 1, [a]), relocate);
+      }
+      if (mode === "gap") {
+        await expect(shell.ingest(snapshot(last, 2, [b]), relocate)).rejects.toThrow(
+          "expected 1, received 2",
+        );
+        const later = event(3, middle, last);
+        await expect(shell.ingest(snapshot(last, 3, [a, later]), relocate)).rejects.toThrow(
+          "expected 2, received 3",
+        );
+        expect(relocations).toBe(0);
+        expect(transfers).toHaveLength(1);
+        expect(persisted.places.fields).toEqual({ [first]: field });
+        expect(threads.heads.read(id).revision).toBe(1);
+        expect(await workspace.read(scope(first), "witness")).toMatchObject({ doc: { count: 7 } });
+        expect(await workspace.read(scope(last), "witness")).toBeNull();
+      }
+      const arrivals = mode === "reordered" ? [b, a, b] : [a, b];
+      await shell.ingest(snapshot(last, 2, arrivals), relocate);
+      expect(transfers.at(-1)).toEqual(["Inventory", "Places", "Threads"]);
+      expect(relocations).toBe(mode === "live" ? 2 : 1);
+      expect(persisted.lineage).toEqual({ "hop-1": 1, "hop-2": 2 });
+      expect(persisted.lineageThrough).toEqual({ sdk: 2 });
+      expect(persisted.places).toEqual({
+        fields: { [last]: field },
+        places: [{ ...tab, link: "/pea?target=" + encodeURIComponent(last) }],
+      });
+      expect(threads.heads.read(id)).toMatchObject({
+        revision: 3,
+        targets: [{ request: { kind: "document", key: last } }],
+      });
+      expect(await workspace.read(scope(last), "witness")).toMatchObject({
+        revision: 1,
+        doc: { count: 7 },
+      });
+      expect(await workspace.read(scope(first), "witness")).toBeNull();
+      expect(await workspace.read(scope(middle), "witness")).toBeNull();
+      const count = transfers.length;
+      await shell.ingest(snapshot(last, 2, [b, a]), relocate);
+      expect(transfers).toHaveLength(count);
+      if (mode === "reordered" && trace) writeFileSync(trace, JSON.stringify(events));
+      await open().ingest(snapshot(last, 2, [b]), () => {
+        throw Error("Restart must replay no store moves");
+      });
+    } finally {
+      unsubscribe();
+      stopTrace();
+    }
+  },
+);
 
 /** The fold every client runs: apply a thread event once, in seq order; a hole is a gap. */
 function follow(events: HarnessEvent[]) {

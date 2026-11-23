@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -69,6 +70,7 @@ import {
   type HeadTarget,
   type DocumentRequest,
   type DocumentRef,
+  type DocumentKey,
   targetKey,
   type TurnState,
   readingKey,
@@ -883,9 +885,14 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       return emptyThreadHead;
     }
   }
-  function writeHead(threadId: string, head: ThreadHead) {
+  const publishHead = (threadId: string, head: ThreadHead) => {
+    for (const listener of headListeners) listener(threadId, head);
+  };
+  function writeHead(threadId: string, head: ThreadHead, publish = true) {
     const t = threads.get(threadId);
     if (t) {
+      const previous = t.meta.head;
+      const previousContext = t.meta.workContext;
       t.meta.head = head;
       let context = readWorkContext(t.meta.workContext);
       if (context) {
@@ -893,10 +900,80 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
           context = rememberTarget(context, request, label, options.observeDocument).context;
         t.meta.workContext = context;
       }
-      writeMeta(t);
+      try {
+        writeMeta(t);
+      } catch (error) {
+        t.meta.head = previous;
+        t.meta.workContext = previousContext;
+        throw error;
+      }
     } else writeJson(headFile(threadId), head);
-    for (const listener of headListeners) listener(threadId, head);
-    notifySummaries();
+    if (publish) {
+      publishHead(threadId, head);
+      notifySummaries();
+    }
+  }
+
+  const observedHeads = new Map<string, number>();
+  const pendingHeadRekeys = new Set<string>();
+  function rekeyHeads(moves: readonly { from: DocumentKey; to: DocumentKey }[]) {
+    const rewrite = (head: ThreadHead) => {
+      let targets = head.targets;
+      let revision = head.revision;
+      for (const { from, to } of moves) {
+        if (from === to) continue;
+        const matches = (request: DocumentRequest, key: DocumentKey) => request.key === key;
+        if (!targets.some(({ request }) => matches(request, from))) continue;
+        revision++;
+        const exists = targets.some(({ request }) => matches(request, to));
+        targets = targets.flatMap((target) =>
+          matches(target.request, from)
+            ? exists
+              ? []
+              : [{ ...target, request: { kind: "document" as const, key: to } }]
+            : [target],
+        );
+      }
+      return revision === head.revision ? head : { targets, revision };
+    };
+    for (const threadId of threads.keys()) {
+      const previous = readHead(threadId);
+      const next = rewrite(previous);
+      if (next !== previous) {
+        writeHead(threadId, next, false);
+        pendingHeadRekeys.add(threadId);
+      }
+    }
+    if (moves.length && existsSync(headsDir)) {
+      const observed = new Map([...observedHeads.keys()].map((id) => [headFile(id), id]));
+      for (const name of readdirSync(headsDir).filter((file) =>
+        /^[a-f0-9]{64}\.json$/.test(file),
+      )) {
+        const path = join(headsDir, name);
+        let head: ThreadHead | undefined;
+        try {
+          head = threadHeadSchema.safeParse(JSON.parse(readFileSync(path, "utf8"))).data;
+        } catch {
+          continue; // The existing read path keeps unreadable head bytes.
+        }
+        if (!head) continue;
+        const next = rewrite(head);
+        if (next === head) continue;
+        writeJson(path, next);
+        const id = observed.get(path);
+        if (id && !threads.has(id)) pendingHeadRekeys.add(id);
+      }
+    }
+    return () => {
+      const changed = [...pendingHeadRekeys];
+      pendingHeadRekeys.clear();
+      try {
+        for (const id of changed) publishHead(id, readHead(id));
+        if (changed.length) notifySummaries();
+      } catch (error) {
+        warn("Could not notify a Save As thread-head observer: " + String(error));
+      }
+    };
   }
 
   /**
@@ -958,6 +1035,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
 
   const heads = {
     read: readHead,
+    rekey: rekeyHeads,
     /** Every human-added target, for Machine's per-document access. */
     targets: () =>
       [...threads.values()].flatMap((t) =>
@@ -978,6 +1056,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       threadId: string,
       listener: (value: { value: ThreadHead & { pointers: readonly Pointer[] } }) => void,
     ) {
+      observedHeads.set(threadId, (observedHeads.get(threadId) ?? 0) + 1);
       const notify = (id: string, head: ThreadHead) => {
         if (id !== threadId) return;
         // Standalone heads have no harness metadata; pointer mutations still require a stored thread.
@@ -988,7 +1067,12 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       queueMicrotask(() => {
         if (headListeners.has(notify)) notify(threadId, readHead(threadId));
       });
-      return () => void headListeners.delete(notify);
+      return () => {
+        if (!headListeners.delete(notify)) return;
+        const count = observedHeads.get(threadId) ?? 1;
+        if (count === 1) observedHeads.delete(threadId);
+        else observedHeads.set(threadId, count - 1);
+      };
     },
   };
 
@@ -2206,6 +2290,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
   const service = {
     runs,
     readTurnElementNames,
+    shellSnapshot: () => [...threads.values()].map(summary),
     /** Current metadata enriches remembered context without changing targets or admissions. */
     refreshWorkContexts: () => {
       let changed = false;

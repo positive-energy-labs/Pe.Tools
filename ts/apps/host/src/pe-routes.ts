@@ -14,12 +14,20 @@ import {
 } from "./content-roots.ts";
 import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { documentHomes } from "./bridge.ts";
-import { readPlaces, writePlaces } from "./places.ts";
+import { openShellState } from "./places.ts";
+import type { ShellState } from "./shell-state.ts";
+import { lineageWorkMoves, shellRoster } from "./session-inventory.ts";
+import type {
+  ShellDomain,
+  ShellVector,
+} from "../../../packages/agent-contracts/src/shell-state.ts";
+import { settleOnce } from "@pe/runtime/obligation";
 import { workKeySchema as mountedWorkKeySchema } from "@pe/agent-contracts";
 import type { DocumentRef, Receipt } from "@pe/agent-contracts";
 import { sdkSessionSelectionSchema } from "@pe/agent-contracts";
 import {
   addressSchema,
+  discoveryMachine,
   documentKeySchema,
   bindWork,
   documentRefSchema,
@@ -73,7 +81,7 @@ import {
   type RouteWorkspaceRegistration,
   type ThreadHeadSource,
 } from "@pe/runtime";
-import { Context, Effect, Layer, Option, Stream } from "effect";
+import { Context, Effect, Layer, Option, PubSub, Stream } from "effect";
 import {
   HttpEffect,
   HttpRouter,
@@ -199,6 +207,7 @@ export interface HostWork {
 }
 
 export interface PeRoutesOptions {
+  shell?: ShellState;
   inputs?: HostInputContext["Service"];
   /** The receipt owner for a confirmed document-reader send. */
   journal?: ActionJournal;
@@ -279,6 +288,7 @@ const historicalPeRefusal = (
 
 /** The route-document, Reading, capability and Families-view surface, host-owned. */
 export function createPeRoutes(options: PeRoutesOptions) {
+  const shell = options.shell;
   if (!options.workspace && !options.store)
     throw Error("Pe routes require their canonical workspace or live store");
   const work =
@@ -329,6 +339,27 @@ export function createPeRoutes(options: PeRoutesOptions) {
   const views = new RouteViewStore(() => work.admittedRoutes());
   const workReads = new OwnerReads();
   const resources = observeResources(work, options.heads, (request, publish, after) => {
+    if (request.kind === "shell" && shell)
+      return shell.subscribe((value) =>
+        publish({ kind: "snapshot", key: readingKey(request), value }),
+      );
+    const domain: ShellDomain | undefined =
+      request.kind === "machine" ? "Machine" : request.kind === "threads" ? "Threads" : undefined;
+    if (shell && domain)
+      return shell.subscribe(({ frames }) => {
+        const frame = frames.find((entry) => entry.domain === domain);
+        if (!frame) return;
+        const result = frame.outcome;
+        const key = readingKey(request);
+        if (result.kind === "failure")
+          return publish({ kind: "failure", key, error: result.error });
+        const value = result.value;
+        const payload =
+          domain === "Threads" && typeof value === "object" && value !== null && "heads" in value
+            ? value.heads
+            : value;
+        publish({ kind: "snapshot", key, value: payload });
+      });
     if (request.kind !== "thread-work")
       return options.observeHostResource?.(request, publish, after) ?? (() => {});
     const key = readingKey(request);
@@ -456,8 +487,15 @@ export function createPeRoutes(options: PeRoutesOptions) {
       if (!read) return json({ error: "Host read graph is unavailable" }, 503);
       return json(await read(await request.json()));
     }
-    if (declared.id === "places.get") return json(readPlaces());
-    if (declared.id === "places.put") return json(writePlaces(await request.json()));
+    if (declared.id === "places.get") {
+      if (!shell) return json({ error: "Shell state unavailable" }, 503);
+      const reading = shell.read().Places.outcome;
+      return reading.kind === "success" ? json(reading.value) : json({ error: reading.error }, 503);
+    }
+    if (declared.id === "places.put") {
+      if (!shell) return json({ error: "Shell state unavailable" }, 503);
+      return json(shell.act(peRoutes["places.put"].body.parse(await request.json())));
+    }
     if (declared.id === "homes.get") return json(homesStatus());
     if (declared.id === "homes.put") {
       const body = await request.json();
@@ -1412,54 +1450,99 @@ function* hostPeRoutes(
       );
     },
   };
-  // The notice feed watches its sources only while someone follows it (the tray always does on
-  // the installed lane); it rebuilds once per change, from caches its subscription keeps.
+  // Attention follows the host's inputs even when no presentation is mounted.
+  const shell = openShellState();
+  const inventoryInput: { current?: object; committed?: object } = {};
+  let headInput = {};
+  let committedMachine:
+    | { inputs: Partial<ShellVector>; value: NonNullable<NoticeSources["machine"]> }
+    | undefined;
+  const workInputs = () => {
+    const current = shell.read();
+    return { Inventory: current.Inventory.basis, Threads: current.Threads.basis };
+  };
   const noticeCache: {
     receipts: Map<string, NoticeSources["receipts"][number]>;
-    works: NoticeSources["works"];
-  } = { receipts: new Map(), works: [] };
+    works?: { inputs: Partial<ShellVector>; value: NoticeSources["works"] };
+  } = { receipts: new Map() };
+  const projectNotices = (machine?: NonNullable<NoticeSources["machine"]>) => {
+    const works = noticeCache.works;
+    const rows = noticeRows(
+      {
+        threads: threads.historySnapshot(),
+        receipts: [...noticeCache.receipts.values()],
+        works: works && shell.matches(works.inputs) ? works.value : [],
+        machine:
+          machine ??
+          (committedMachine &&
+          shell.read().Machine.outcome.kind === "success" &&
+          shell.matches(committedMachine.inputs)
+            ? committedMachine.value
+            : null),
+        stored: storedNotices(hostState()),
+        firmHomeUnavailable: contentRootsUnavailable(),
+      },
+      Date.now(),
+    );
+    const committedRows = shell.project(
+      threads.shellSnapshot(),
+      rows,
+      machine ? { kind: "success", value: discoveryMachine(machine) } : undefined,
+    );
+    return { id: hostLog.last, rows: committedRows };
+  };
   const notices = createNoticeFeed({
-    build: () => {
-      let machine: NoticeSources["machine"] = null;
-      try {
-        machine = hostMachineFace.current();
-      } catch {
-        // No Machine owner yet (boot) or any more (shutdown): no machine rows, never a guess.
-      }
-      return {
-        id: hostLog.last,
-        rows: noticeRows(
-          {
-            threads: threads.historySnapshot(),
-            receipts: [...noticeCache.receipts.values()],
-            works: noticeCache.works,
-            machine,
-            stored: storedNotices(hostState()),
-            firmHomeUnavailable: contentRootsUnavailable(),
-          },
-          Date.now(),
-        ),
-      };
-    },
+    build: () => projectNotices(),
     subscribe: (changed) => {
       const receipt = (r: Receipt) => {
         if (r.body.kind !== "action") return;
         noticeCache.receipts.set(r.body.value.id, { revision: r.revision, action: r.body.value });
         changed();
       };
-      const readWorks = () =>
-        void readNavigation(routes.workspace, navigationSources)
-          .then((snapshot) => {
-            noticeCache.works = snapshot.works;
-            changed();
-          })
-          .catch((error) => console.warn("Notice feed: Works unread", error));
+      let work:
+        | ReturnType<typeof settleOnce<Awaited<ReturnType<typeof readNavigation>>>>
+        | undefined;
+      let workDirty = false;
+      const readWorks = () => {
+        if (work) {
+          workDirty = true;
+          return;
+        }
+        const inputs = workInputs();
+        const roster = inventoryInput.committed;
+        const request = settleOnce(
+          () => readNavigation(routes.workspace, navigationSources),
+          30_000,
+        );
+        work = request;
+        void request.result.then((result) => {
+          if (work !== request) return;
+          work = undefined;
+          if (roster !== inventoryInput.current) {
+            workDirty = false;
+            return;
+          }
+          if (workDirty || !shell.matches(inputs)) {
+            workDirty = false;
+            return readWorks();
+          }
+          noticeCache.works =
+            result.kind === "resolve" ? { inputs, value: result.value.works } : undefined;
+          changed();
+        });
+      };
       const releases = [
         observeContentRoots(changed),
         journal.subscribe({ kinds: ["action"] }, receipt),
         threads.observe({ kind: "threads" }, changed) ?? (() => {}),
+        threads.heads.subscribe(() => {
+          headInput = {};
+          changed();
+        }),
         routes.workspace.subscribeUncaptured(readWorks),
-        bridge?.subscribe(readWorks) ?? (() => {}),
+        shell.subscribe(({ frames }) => {
+          if (frames.some(({ domain }) => domain === "Inventory")) readWorks();
+        }),
         // A refusal is posted by whichever store met the bad file, so the file is the event.
         () => unwatchFile(hostState().notices, changed),
       ];
@@ -1473,8 +1556,9 @@ function* hostPeRoutes(
         .read({ kinds: ["action"] })
         .then((rows) => rows.forEach(receipt))
         .catch((error) => console.warn("Notice feed: receipts unread", error));
-      readWorks();
       return () => {
+        work?.retire();
+        work = undefined;
         releases.forEach((release) => release());
         noticeCache.receipts.clear();
       };
@@ -1485,6 +1569,17 @@ function* hostPeRoutes(
     sources: machineSources(journal, bridge, providers, update, share, threads.heads),
     options: {
       yearsState: hostState().directory("host", hostOwnership.serviceName),
+      shellPublication: () => {
+        const inputs = workInputs();
+        const roster = inventoryInput.committed;
+        const heads = headInput;
+        return (value) => {
+          if (!shell.matches(inputs) || roster !== inventoryInput.current || heads !== headInput)
+            return;
+          projectNotices(value);
+          committedMachine = { inputs: { Inventory: inputs.Inventory }, value };
+        };
+      },
       fault: (fault) =>
         telemetry.track(
           telemetry.record({
@@ -1523,6 +1618,7 @@ function* hostPeRoutes(
     hostMachineFace,
   );
   const routes = createPeRoutes({
+    shell,
     inputs: inputContext._tag === "Some" ? inputContext.value : undefined,
     workspace: hostWork?.workspace,
     registrations,
@@ -1576,7 +1672,18 @@ function* hostPeRoutes(
     },
     fetch: createPluginsHandler(content),
   };
-  return { providers, threads, routes, catalog, machineSpec, notices, plugins, tasks };
+  return {
+    providers,
+    threads,
+    routes,
+    catalog,
+    machineSpec,
+    notices,
+    plugins,
+    tasks,
+    shell,
+    inventoryInput,
+  };
 }
 
 /**
@@ -1680,23 +1787,109 @@ export const peRoutesLayer = (
       const runs = yield* RunRegistry;
       const captures = Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore));
       const telemetry = yield* ReceiptExport;
-      const { providers, threads, routes, catalog, machineSpec, notices, plugins, tasks } =
-        yield* makeHostPeRoutes(
-          hostBaseUrl,
-          bridge,
-          runs,
-          registrationsFactory,
-          update,
-          share,
-          hostWork,
-          captures,
-          telemetry,
-        );
+      const {
+        providers,
+        threads,
+        routes,
+        catalog,
+        machineSpec,
+        notices,
+        plugins,
+        tasks,
+        shell,
+        inventoryInput,
+      } = yield* makeHostPeRoutes(
+        hostBaseUrl,
+        bridge,
+        runs,
+        registrationsFactory,
+        update,
+        share,
+        hostWork,
+        captures,
+        telemetry,
+      );
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
       const machineContext = yield* Layer.build(
         MachineOwner.layer(machineSpec.sources, machineSpec.options),
       );
       const machine = Context.get(machineContext, MachineOwner);
+      yield* Effect.addFinalizer(() => Effect.sync(() => notices.close()));
+      notices.start();
+      if (bridge) {
+        const unbindDispatch = bridge.bindShellDispatch?.({
+          capture: shell.captureDispatch,
+          refusal: (fence) =>
+            inventoryInput.current !== inventoryInput.committed
+              ? { kind: "refused", reason: "stale-basis" }
+              : shell.dispatch(fence, () => undefined),
+        });
+        if (unbindDispatch) yield* Effect.addFinalizer(() => Effect.sync(unbindDispatch));
+        const release = bridge.subscribe((event) => {
+          if (event.kind !== "event") inventoryInput.current = event;
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(release));
+        let rollover = false;
+        const refresh = (roll: boolean) =>
+          Effect.suspend(() => {
+            rollover ||= roll;
+            const sampled = inventoryInput.current;
+            return bridge.list.pipe(
+              Effect.flatMap(shellRoster),
+              Effect.flatMap((snapshot) =>
+                Effect.tryPromise({
+                  try: async () => {
+                    if (sampled !== inventoryInput.current) return;
+                    const previous = inventoryInput.committed;
+                    inventoryInput.committed = sampled;
+                    try {
+                      await shell.ingest(
+                        snapshot,
+                        (applications, finish) => {
+                          inventoryInput.committed = previous;
+                          const moves = lineageWorkMoves(applications);
+                          return routes.workspace.applyDocumentLineage(moves, () => {
+                            const notify = threads.heads.rekey(moves);
+                            inventoryInput.committed = sampled;
+                            finish(threads.shellSnapshot());
+                            notify();
+                          });
+                        },
+                        rollover,
+                      );
+                      rollover = false;
+                    } catch (error) {
+                      inventoryInput.committed = previous;
+                      throw error;
+                    }
+                  },
+                  catch: () => Error("Could not commit document inventory"),
+                }),
+              ),
+              Effect.match({
+                onSuccess: () => {},
+                onFailure: (error) =>
+                  shell.update({ Inventory: { kind: "failure", error: String(error) } }),
+              }),
+            );
+          });
+        const events = yield* PubSub.subscribe(bridge.events);
+        yield* refresh(false);
+        yield* Effect.forkScoped(
+          PubSub.take(events).pipe(
+            Effect.flatMap((event) =>
+              event.kind === "event"
+                ? Effect.void
+                : refresh(event.kind === "connected" || event.kind === "disconnected"),
+            ),
+            Effect.forever,
+          ),
+        );
+      } else
+        yield* Effect.promise(() =>
+          shell.ingest({ documents: [], sessions: { sessions: [] }, lineage: [] }),
+        );
+      const stopShellMachine = machine.observe(() => {});
       bindControl({
         heads: threads.heads.read,
         subscribeHeads: threads.heads.subscribe,
@@ -1707,19 +1900,17 @@ export const peRoutesLayer = (
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           unbindRevoke?.();
+          stopShellMachine();
           bindControl({
             heads: null,
             subscribeHeads: undefined,
             acquired: () => null,
             acquiredSession: () => null,
           });
-          notices.close();
         }),
       );
       yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
       yield* Effect.addFinalizer(() => Effect.promise(() => providers.close()));
-      // Installed policy keeps observing even when every browser and tray drawer is closed.
-      if (hostOwnership.lane === "installed") machine.observe(() => {});
       // With Revit present the op and pod rows describe the connected session, so a session
       // arriving or leaving drops the 30 s cache; without Revit there is no bridge to watch.
       if (bridge)

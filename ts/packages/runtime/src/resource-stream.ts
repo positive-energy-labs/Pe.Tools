@@ -5,8 +5,11 @@ import {
   readingRequestSchema,
   READING_MAX_REQUEST_BYTES,
   readingKey,
+  shellDomains,
   type ReadingFrame,
   type ReadingRequest,
+  type ShellCut,
+  type ShellTransfer,
   type ThreadHead,
 } from "@pe/agent-contracts";
 import {
@@ -15,6 +18,52 @@ import {
 } from "../../agent-contracts/src/work-journal-door.ts";
 import type { RouteWorkspace, WorkReadContext, WorkCarriage } from "./route-workspace.ts";
 import type { OwnerValue } from "./owner-read.ts";
+import { compareBasis } from "./basis.ts";
+
+/** Each delta carries one commit's changed domains. A dropped delta requires a new full cut. */
+export function applyShellTransfer(
+  previous: { sequence: number; cut: ShellCut } | null,
+  transfer: ShellTransfer,
+): { sequence: number; cut: ShellCut } | null {
+  const { kind, sequence, frames } = transfer;
+  const delta = kind === "delta";
+  if (delta && (!previous || previous.sequence + 1 !== sequence)) return null;
+  const supplied = new Map(frames.map((frame) => [frame.domain, frame]));
+  if (supplied.size !== frames.length || (!delta && supplied.size !== shellDomains.length))
+    return null;
+  const frameOf = (domain: keyof ShellCut) => supplied.get(domain) ?? previous?.cut[domain];
+  const Machine = frameOf("Machine");
+  const Inventory = frameOf("Inventory");
+  const Places = frameOf("Places");
+  const Attention = frameOf("Attention");
+  const Threads = frameOf("Threads");
+  if (!Machine || !Inventory || !Places || !Attention || !Threads) return null;
+  const cut: ShellCut = { Machine, Inventory, Places, Attention, Threads };
+  if (
+    !shellDomains.every((domain) => {
+      const frame = cut[domain];
+      if (compareBasis(frame.basis, frame.vector[domain]) !== 0) return false;
+      const prior = previous?.cut[domain].basis;
+      if (prior && compareBasis(frame.basis, prior) < 0) return false;
+      if (
+        delta &&
+        supplied.has(domain) &&
+        (!prior ||
+          frame.basis.rev !== prior.rev + 1 ||
+          frame.basis.epoch !== prior.epoch ||
+          frame.basis.incarnation !== prior.incarnation)
+      )
+        return false;
+      return shellDomains.every((other) =>
+        delta && supplied.has(domain)
+          ? compareBasis(frame.vector[other], cut[other].basis) === 0
+          : compareBasis(frame.vector[other], cut[other].basis) <= 0,
+      );
+    })
+  )
+    return null;
+  return { sequence, cut };
+}
 
 /** Who answers the `thread-head` Reading: the host's harness thread store. */
 export interface ThreadHeadSource {
@@ -223,7 +272,13 @@ export function resourceResponse(
   const tails = new Map<string, { frames: Uint8Array[]; gap: boolean; dropped: number | null }>();
   const tailLimit = (key: string) => {
     const kind = requested.get(key)?.kind;
-    return kind === "world" ? limits.worldEvents : kind === "work-acks" ? limits.workAckEvents : 0;
+    return kind === "shell"
+      ? 32
+      : kind === "world"
+        ? limits.worldEvents
+        : kind === "work-acks"
+          ? limits.workAckEvents
+          : 0;
   };
   const lane: Uint8Array[] = [];
   let closed = false;
@@ -331,6 +386,7 @@ export function resourceResponse(
           tail.dropped = frame.dropped;
         } else {
           if (tail.frames.length === tailLimit(frame.key)) {
+            if (requested.get(frame.key)?.kind === "shell") return abort();
             tail.frames.shift();
             tail.gap = true;
             tail.dropped = (tail.dropped ?? 0) + 1;

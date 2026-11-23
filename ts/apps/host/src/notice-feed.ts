@@ -487,6 +487,7 @@ export interface NoticeFeedDeps {
 }
 
 export interface NoticeFeedReading {
+  start(): void;
   /** Serves `{ kind: "notices" }`; any other request is not this Reading's (undefined). */
   observe(
     request: ReadingRequest,
@@ -517,6 +518,7 @@ export function createNoticeFeed(deps: NoticeFeedDeps): NoticeFeedReading {
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** The sources are watched only while someone follows; the last to leave lets them go. */
   let unsubscribe: (() => void) | undefined;
+  let started = false;
   const trays = () => [...followers].filter((follower) => follower.tray).length;
   /** Threads someone is looking at; a beat older than BEAT_MS is gone (expired on read). */
   const looking = () => {
@@ -559,6 +561,11 @@ export function createNoticeFeed(deps: NoticeFeedDeps): NoticeFeedReading {
   };
 
   return {
+    start() {
+      started = true;
+      unsubscribe ??= deps.subscribe(changed);
+      feed ??= deps.build();
+    },
     observe(request, publish_, _after) {
       // A snapshot is the whole feed: there is nothing to replay from a cursor.
       if (request.kind !== "notices") return undefined;
@@ -584,7 +591,7 @@ export function createNoticeFeed(deps: NoticeFeedDeps): NoticeFeedReading {
       }
       return () => {
         followers.delete(follower);
-        if (!followers.size) release();
+        if (!followers.size && !started) release();
         else if (follower.tray) publish();
       };
     },
@@ -594,6 +601,7 @@ export function createNoticeFeed(deps: NoticeFeedDeps): NoticeFeedReading {
       publish("tray");
     },
     close() {
+      started = false;
       release();
       followers.clear();
     },

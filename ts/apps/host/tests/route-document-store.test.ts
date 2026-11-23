@@ -58,6 +58,10 @@ async function saveAsFixture(dir: string) {
   const open = { session: "revit", openId: "before-save" };
   const source = bindWork(route, fixtureDocumentKey(open));
   const destination = bindWork(route, fixtureDocumentKey(address("C:\\Models\\Saved.rvt")));
+  const move = {
+    from: fixtureDocumentKey(open),
+    to: fixtureDocumentKey(address("C:\\Models\\Saved.rvt")),
+  };
   const from = { targetKey: workKey(source), route };
   const to = { targetKey: workKey(destination), route };
   const registrations = [
@@ -74,24 +78,19 @@ async function saveAsFixture(dir: string) {
   const workspace = new RouteWorkspace({ registrations, store });
   const write = await workspace.apply(source, route, "human", [{ path: ["count"], value: 7 }], 0);
   expect(write).toMatchObject({ ok: true, revision: 1 });
-  const move = (expectedSource: unknown) =>
-    store.moveState({
-      route,
-      fromTargetKey: from.targetKey,
-      toTargetKey: to.targetKey,
-      expectedSource,
-    });
-  return { store, from, to, move };
+  return { store, workspace, from, to, destination, registrations, move };
 }
 
 test("Save As recovers its only Work journal after interrupted source removal", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-work-move-recovery-"));
   try {
-    const { store, move, from, to } = await saveAsFixture(dir);
+    const { store, workspace, from, to, move } = await saveAsFixture(dir);
     const prior = await store.getState(from);
     const [sourceFile] = readdirSync(dir);
     interleave.failRemove = join(dir, sourceFile!);
-    await expect(move(prior)).rejects.toThrow("interrupted source removal");
+    await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow(
+      "interrupted source removal",
+    );
     expect(interleave.failRemove).toBeNull();
 
     const recovered = fileRouteDocumentStore(stateFixture(dir));
@@ -109,14 +108,16 @@ test.each(["before", "after"] as const)(
   async (point) => {
     const dir = mkdtempSync(join(tmpdir(), "pe-work-move-commit-"));
     try {
-      const { store, move, from, to } = await saveAsFixture(dir);
+      const { store, workspace, from, to, move } = await saveAsFixture(dir);
       const prior = await store.getState(from);
       const destinationFile = createHash("sha256")
         .update(`${to.route}:${to.targetKey}`)
         .digest("hex");
       interleave.failPublish =
         point === "before" ? "pending-work-move.json" : `${destinationFile}.json`;
-      await expect(move(prior)).rejects.toThrow("interrupted publication");
+      await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow(
+        "interrupted publication",
+      );
 
       const recovered = fileRouteDocumentStore(stateFixture(dir));
       const owner = point === "before" ? from : to;
@@ -135,12 +136,30 @@ test.each(["before", "after"] as const)(
 test("Save As preserves the competing destination writer after observing an empty destination", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-work-move-race-"));
   try {
-    const { store, move, from, to } = await saveAsFixture(dir);
+    const { store, from, to, destination, registrations, move } = await saveAsFixture(dir);
     const prior = await store.getState(from);
     expect(await store.getState(to)).toBeNull();
     const competing = { version: 1, schemaVersion: 1, revision: 0, doc: { count: 23 } };
-    await fileRouteDocumentStore(stateFixture(dir)).setState({ ...to, value: competing });
-    expect(await move(prior)).toBe(false);
+    const writer = fileRouteDocumentStore(stateFixture(dir));
+    const workspace = new RouteWorkspace({
+      registrations,
+      store: {
+        ...store,
+        moveState: async (request) => {
+          const moved = await store.moveState(request);
+          expect(moved).toBe(false);
+          return moved;
+        },
+        getState: async (key) => {
+          const seen = await store.getState(key);
+          if (key.targetKey === to.targetKey && seen == null)
+            await writer.setState({ ...to, value: competing });
+          return seen;
+        },
+      },
+    });
+    await workspace.applyDocumentLineage([move], () => {});
+    expect(await workspace.read(destination, to.route)).toMatchObject({ doc: { count: 23 } });
     expect(await store.getState(from)).toEqual(prior);
     expect(await store.getState(to)).toEqual(competing);
   } finally {
@@ -165,6 +184,31 @@ test("a Work move compares the source again before committing", async () => {
     ).toBe(false);
     expect(await store.getState(from)).toEqual(competing);
     expect(await store.getState(to)).toBeNull();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an interrupted shell publish fences Work until replay completes the ingest", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-lineage-work-fence-"));
+  try {
+    const { workspace, destination, from, to, store, move } = await saveAsFixture(dir);
+    await expect(
+      workspace.applyDocumentLineage([move], () => {
+        throw Error("interrupted roster commit");
+      }),
+    ).rejects.toThrow("interrupted roster commit");
+    const edit = () =>
+      workspace.apply(destination, to.route, "human", [{ path: ["count"], value: 8 }], 1);
+    await expect(edit()).rejects.toThrow("waiting for Save As lineage");
+    expect(await store.getState(from)).toBeNull();
+    expect(await store.getState(to)).toMatchObject({ revision: 1, doc: { count: 7 } });
+    const publish = vi.fn();
+    const replay = workspace.applyDocumentLineage([move], publish);
+    const queuedEdit = edit();
+    await replay;
+    expect(publish).toHaveBeenCalledTimes(1);
+    await expect(queuedEdit).resolves.toMatchObject({ ok: true, revision: 2 });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

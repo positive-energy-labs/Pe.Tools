@@ -1,40 +1,50 @@
-import { watchFile, unwatchFile } from "node:fs";
-import { placesFileSchema, type PlacesFile } from "../../../packages/agent-contracts/src/places.ts";
-import { read, stateKind, writeState, type Kind, type StateRoot } from "@pe/host-contracts/kinds";
-import { hostState } from "./host-ownership.ts";
-import { leaf, read as graphRead } from "@pe/host-internal/read-graph";
+import { placesFileSchema } from "@pe/agent-contracts";
+import { read, stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
 import { z } from "zod";
+import { noticeDispositionSchema } from "../../../packages/agent-contracts/src/shell-state.ts";
+import { hostState } from "./host-ownership.ts";
+import { createShellState } from "./shell-state.ts";
 
-export const placesKind: Kind<PlacesFile, "state", []> = stateKind({
+const storedSchema = placesFileSchema.extend({
+  disposition: z.record(z.string(), noticeDispositionSchema).default({}),
+  selected: z.string().nullable().default(null),
+  lineage: z.record(z.string(), z.int().nonnegative()).default({}),
+  lineageThrough: z.record(z.string(), z.int().nonnegative()).default({}),
+});
+export const placesKind = stateKind({
   place: () => "Places",
-  schema: placesFileSchema,
+  schema: storedSchema,
   segments: () => ["places.json"],
 });
-export function readPlaces(root: StateRoot = hostState()): PlacesFile {
-  const saved = read(placesKind.in(root));
-  return saved.kind === "ok" ? saved.value : { places: [] };
-}
-export function writePlaces(value: PlacesFile, root: StateRoot = hostState()): PlacesFile {
-  const next = placesFileSchema.parse(value);
-  // Read first so the kernel preserves undecodable or unreadable prior bytes before replacement.
-  readPlaces(root);
-  writeState(placesKind.in(root), JSON.stringify(next));
-  for (const changed of listeners) changed();
-  return next;
-}
-const listeners = new Set<() => void>();
-export function subscribePlaces(changed: () => void, root: StateRoot = hostState()): () => void {
-  listeners.add(changed);
-  const file = placesKind.in(root).path;
-  watchFile(file, { interval: 500, persistent: false }, changed);
-  return () => {
-    listeners.delete(changed);
-    unwatchFile(file, changed);
-  };
-}
-const placesInput = leaf("places", z.object({}), placesFileSchema);
-export const placesRead = graphRead("places", {
-  input: z.object({}),
-  output: placesFileSchema,
-  run: (ctx, args) => ctx.read(placesInput, args),
+const incarnationKind = stateKind({
+  place: () => "Shell incarnation",
+  schema: z.int().nonnegative(),
+  segments: () => ["shell-incarnation.json"],
 });
+
+export function openShellState(root: StateRoot = hostState()) {
+  const file = placesKind.in(root);
+  const saved = read(file);
+  const stamp = incarnationKind.in(root);
+  const previous = read(stamp);
+  const incarnation = Math.max(Date.now(), previous.kind === "ok" ? previous.value + 1 : 1);
+  writeState(stamp, JSON.stringify(incarnation));
+  const { disposition, selected, lineage, lineageThrough, ...places } =
+    saved.kind === "ok" ? saved.value : storedSchema.parse({ places: [] });
+  return createShellState({
+    incarnation,
+    initial: { places, disposition, selected, lineage, lineageThrough },
+    persist: (state) =>
+      writeState(
+        file,
+        JSON.stringify({
+          ...state.places,
+          disposition: state.disposition,
+          selected: state.selected,
+          lineage: state.lineage,
+          lineageThrough: state.lineageThrough,
+        }),
+      ),
+    now: Date.now,
+  });
+}

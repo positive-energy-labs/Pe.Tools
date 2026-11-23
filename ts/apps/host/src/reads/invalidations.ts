@@ -8,7 +8,6 @@ import {
   workKey,
   workKeySchema,
 } from "@pe/agent-contracts";
-import { subscribePlaces } from "../places.ts";
 import type { ResourceObserver, RouteWorkspace } from "@pe/runtime";
 import { z } from "zod";
 import type { HostMarks } from "../document-marks.ts";
@@ -166,9 +165,6 @@ export function readInvalidations(
             (`file:${name}` === settingsFile.name && input === "work-timeline"),
         ),
       );
-  const stopPlaces = recorded
-    ? undefined
-    : subscribePlaces(() => changed((name) => name === "places"));
   const observePublication = (
     subscription: string,
     generation: number,
@@ -229,7 +225,6 @@ export function readInvalidations(
     observePublication,
     close: () => {
       stopFiles?.();
-      stopPlaces?.();
       stopWork();
       stopMarks();
     },

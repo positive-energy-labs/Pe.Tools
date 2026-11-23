@@ -1,11 +1,10 @@
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 import { afterEach, expect, test } from "vite-plus/test";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { notices, rested } from "@pe/host-contracts/kinds";
-import { placesKind, readPlaces, writePlaces, subscribePlaces } from "../src/places.ts";
+import { openShellState, placesKind } from "../src/places.ts";
 
 const roots: string[] = [];
 const machine = () => {
@@ -16,68 +15,87 @@ const machine = () => {
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-const list = {
-  places: [
-    {
-      id: "00000000-0000-4000-8000-000000000001",
-      route: "pumps",
-      link: "/pumps",
-      at: "2026-11-13T00:00:00Z",
-    },
-  ],
-};
+const places = [
+  {
+    id: "00000000-0000-4000-8000-000000000001",
+    route: "pumps",
+    link: "/pumps",
+    at: "2026-11-13T00:00:00Z",
+  },
+];
 
-test("write then read returns the list", () => {
+test("an existing tab-only file opens and the new state survives restart", () => {
   const root = machine();
-  writePlaces(list, root);
-  expect(readPlaces(root)).toEqual(list);
-});
-test("second client receives invalidation and reads the same list", () => {
-  const root = machine();
-  let observed;
-  const stop = subscribePlaces(() => {
-    observed = readPlaces(root);
-  }, root);
-  try {
-    writePlaces(list, root);
-    expect(observed).toEqual(list);
-  } finally {
-    stop();
-  }
-});
-test("a restarted owner reads the persisted list", () => {
-  const root = machine();
-  writePlaces(list, root);
-  expect(JSON.parse(readFileSync(placesKind.in(root).path, "utf8"))).toEqual(list);
-  expect(readPlaces(stateTree(join(root.state, "..")))).toEqual(list);
-  const child = spawnSync(
-    process.execPath,
-    [
-      "--import",
-      "jiti/register",
-      "--input-type=module",
-      "-e",
-      `import { createJiti } from 'jiti'; const jiti = createJiti(import.meta.url); const { readPlaces } = await jiti.import('./src/places.ts'); const { stateTree } = await jiti.import('@pe/host-contracts/service-identity'); console.log(JSON.stringify(readPlaces(stateTree(process.env.PLACES_TEST_ROOT))));`,
-    ],
-    {
-      cwd: import.meta.dirname + "/..",
-      env: { ...process.env, PLACES_TEST_ROOT: join(root.state, "..") },
-      encoding: "utf8",
-    },
+  const shell = openShellState(root);
+  expect(
+    shell.act({
+      kind: "replace-tabs",
+      reads: { Places: shell.read().Places.basis },
+      places,
+    }).kind,
+  ).toBe("committed");
+  const file = placesKind.in(root).path;
+  writeFileSync(file, JSON.stringify({ places }));
+  const restarted = openShellState(root);
+  expect(restarted.read().Places.outcome).toEqual({
+    kind: "success",
+    value: { places, fields: {} },
+  });
+  const current = restarted.read().Places.basis;
+  expect(current.incarnation).toBeGreaterThan(shell.read().Places.basis.incarnation);
+  expect(restarted.act({ kind: "replace-tabs", reads: { Places: current }, places: [] }).kind).toBe(
+    "committed",
   );
-  expect(child.status, child.stderr).toBe(0);
-  expect(JSON.parse(child.stdout)).toEqual(list);
+  expect(openShellState(root).read().Places.outcome).toEqual({
+    kind: "success",
+    value: { places: [], fields: {} },
+  });
 });
-test("undecodable file is set aside with its bytes kept and one notice and reads empty", () => {
+
+test("attention reads the same notice disposition after host restart", () => {
   const root = machine();
-  writePlaces(list, root);
-  const file = placesKind.in(root).path,
-    bytes = Buffer.from('{"places":"broken"}');
+  const shell = openShellState(root);
+  shell.project(
+    [],
+    [
+      {
+        key: "notice",
+        revision: 1,
+        group: "waits",
+        verb: "held",
+        what: "Work",
+        where: "",
+        says: null,
+        at: null,
+        url: null,
+      },
+    ],
+  );
+  expect(
+    shell.act({
+      kind: "dispose-notice",
+      reads: { Attention: shell.read().Attention.basis },
+      items: [{ id: "notice", revision: 1 }],
+      disposition: "snooze",
+    }).kind,
+  ).toBe("committed");
+  expect(openShellState(root).read().Attention.outcome).toMatchObject({
+    value: { disposition: { notice: { kind: "snooze", revision: 1 } } },
+  });
+});
+
+test("undecodable Places bytes are kept once", () => {
+  const root = machine();
+  const shell = openShellState(root);
+  shell.act({ kind: "replace-tabs", reads: { Places: shell.read().Places.basis }, places });
+  const file = placesKind.in(root).path;
+  const bytes = Buffer.from('{"places":"broken"}');
   writeFileSync(file, bytes);
-  expect(readPlaces(root)).toEqual({ places: [] });
+  expect(openShellState(root).read().Places.outcome).toEqual({
+    kind: "success",
+    value: { places: [], fields: {} },
+  });
   expect(existsSync(file)).toBe(false);
-  expect(readPlaces(root)).toEqual({ places: [] });
-  const rows = notices(root);
-  expect(rows).toHaveLength(1);
-  expect(rested(root, rows[0]!.sha256!)).toEqual({ kind: "ok", bytes });
+  expect(notices(root)).toHaveLength(1);
+  expect(rested(root, notices(root)[0]!.sha256!)).toEqual({ kind: "ok", bytes });
 });

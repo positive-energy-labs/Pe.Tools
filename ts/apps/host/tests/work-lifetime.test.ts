@@ -10,6 +10,8 @@ import {
   threadHeadSchema,
   bindWork,
   workKey,
+  documentKeySchema,
+  documentLineageEventSchema,
   type ThreadHead,
 } from "@pe/agent-contracts";
 import { tools } from "@pe/mcps/product-actions";
@@ -36,8 +38,10 @@ import { Spawner } from "../src/harness/spawner.ts";
 import { MachineOwner } from "../src/machine.ts";
 import { createPeRoutes, fileRouteDocumentStore, makeHostPeRoutes } from "../src/pe-routes.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
+import { createShellState } from "../src/shell-state.ts";
+import { lineageWorkMoves, shellRoster } from "../src/session-inventory.ts";
 import { human, pea, actAs } from "./callers.ts";
-import { detachedBridge, registryService } from "./effect-test.ts";
+import { detachedBridge, registryService, sessionView } from "./effect-test.ts";
 
 afterEach(() =>
   bindControl({
@@ -294,9 +298,16 @@ test("HTTP unsaved Work survives workspace recreation under its SDK key", async 
   const directory = await mkdtemp(join(tmpdir(), "pe-work-"));
   try {
     const store = fileRouteDocumentStore(stateFixture(join(directory, "work")));
+    const shell = createShellState({
+      incarnation: 1,
+      initial: { places: { places: [], fields: {} }, lineage: {}, selected: null, disposition: {} },
+      persist: () => {},
+      now: () => 0,
+    });
     const app = createPeRoutes({
       registrations,
       store,
+      shell,
       heads: { observe: () => () => {} },
       navigation: { documents: async () => [], threads: async () => [] },
     });
@@ -322,6 +333,74 @@ test("HTTP unsaved Work survives workspace recreation under its SDK key", async 
         "test",
       ),
     ).toBeNull();
+
+    // Save As moves these exact lifetime bytes to the new SDK key.
+    const apply = () =>
+      new Request(path.replace("?", "/apply?"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expectedRevision: 1,
+          press: crypto.randomUUID(),
+          patches: [{ path: ["count"], value: 9 }],
+        }),
+      });
+    expect(await (await asHuman(app)(apply())).json()).toMatchObject({ ok: true });
+    const fromKey = open.target;
+    const toKey = documentKeySchema.parse("project:file:saved");
+    const addressed = `http://host/pe/route-state/test?target=${encodeURIComponent(toKey)}`;
+    expect(await (await asHuman(app)(new Request(addressed))).json()).toMatchObject({
+      revision: 0,
+    });
+    const fromFence = { incarnationId: "incarnation", openId: "closed", keyEpoch: 0 };
+    const toFence = { ...fromFence, keyEpoch: 1 };
+    const event = documentLineageEventSchema.parse({
+      lineageId: "work-save",
+      seq: 1,
+      incarnationId: fromFence.incarnationId,
+      kind: "save-as",
+      fromKey,
+      toKey,
+      fromFence,
+      toFence,
+    });
+    const roster = (key: typeof fromKey, fence: typeof fromFence, lineage?: (typeof event)[]) =>
+      Effect.runPromise(
+        shellRoster([
+          sessionView({
+            connected: true,
+            sessionId: "session",
+            state: {
+              openDocuments: [{ key, fence, openId: fence.openId }],
+              documentLineage: lineage,
+            },
+          }),
+        ]),
+      );
+    await shell.ingest(await roster(fromKey, fromFence));
+    const save = await roster(toKey, toFence, [event]);
+    const deliveries: string[][] = [];
+    const stop = shell.subscribe((cut) => deliveries.push(cut.frames.map((frame) => frame.domain)));
+    deliveries.length = 0;
+    await shell.ingest(save, (applications, finish) =>
+      app.workspace.applyDocumentLineage(lineageWorkMoves(applications), () => {
+        expect(deliveries).toEqual([]);
+        finish();
+      }),
+    );
+    expect(deliveries).toEqual([["Inventory"]]);
+    stop();
+    expect(await (await asHuman(app)(new Request(addressed))).json()).toMatchObject({
+      revision: 2,
+      doc: { count: 9 },
+    });
+    await shell.ingest(save, () => {
+      throw Error("Save As moved the store twice");
+    });
+    expect(await (await asHuman(app)(new Request(addressed))).json()).toMatchObject({
+      revision: 2,
+      doc: { count: 9 },
+    });
   } finally {
     await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(
       () => {},

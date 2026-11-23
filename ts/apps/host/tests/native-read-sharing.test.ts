@@ -7,7 +7,7 @@ import { opsCatalogRoute } from "../src/ops-catalog.ts";
 import { SdkDriver } from "../src/sdk-session.ts";
 import { nativeReadRoot, settingsSchemaRoute } from "../src/app.ts";
 import { testHostInputs, journalAt, callRouteOver, captureStore } from "./effect-test.ts";
-import { Context, Deferred, Effect, Fiber, Layer, Queue, Schema } from "effect";
+import { Context, Deferred, Effect, Fiber, Layer, Queue, Ref, Schema } from "effect";
 import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import { expect, test, vi } from "vite-plus/test";
 import { detachedBridge, sessionView, effectTest, settle, captureLogs } from "./effect-test.ts";
@@ -28,6 +28,106 @@ import type { ActionJournal } from "../src/action-journal.ts";
 import { completeBridgeRequest, makeDispatcher } from "@pe/host-internal/dispatch";
 import type { BridgeFrame } from "@pe/host-contracts/contracts";
 import { Publications } from "../src/reads/publications.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { createShellState } from "../src/shell-state.ts";
+
+for (const stale of ["basis", "open-fence"] as const)
+  effectTest(`S3 refuses a stale ${stale} at the native write after queue admission`, () =>
+    Effect.gen(function* () {
+      const atWrite = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const sent = yield* Queue.unbounded<BridgeFrame>();
+      const dispatcher = yield* makeDispatcher({
+        command: () => undefined,
+        commandLeafRefusal: () => null,
+        bridgeValidateDispatch: async () => null,
+        bridgeDispatchRefusal: async () => null,
+        markBridgeDispatched: async () => {},
+        recordBridgeQueue: async () => {},
+      });
+      const key = fixtureDocumentKey("project:file:s3-native");
+      const fence = fixtureFence({ openId: "s3-open" });
+      const state = (keyEpoch: number) =>
+        sessionView({
+          connected: true,
+          sessionId: "s3",
+          state: { openDocuments: [{ key, fence: { ...fence, keyEpoch }, openId: fence.openId }] },
+        }).state!;
+      const shell = createShellState({
+        incarnation: 1,
+        initial: {
+          places: { places: [], fields: {} },
+          lineage: {},
+          selected: null,
+          disposition: {},
+        },
+        persist: () => {},
+        now: () => 0,
+      });
+      const roster = { documents: [{ key, fence }], sessions: [], lineage: [] };
+      yield* Effect.promise(() => shell.ingest(roster));
+      dispatcher.bindShellDispatch({
+        capture: shell.captureDispatch,
+        refusal: (captured) => shell.dispatch(captured, () => undefined),
+      });
+      const session = yield* dispatcher.register({
+        sessionId: "s3",
+        processId: 43,
+        processStartUtcUnixMs: 1000,
+        state: state(fence.keyEpoch),
+        connection: {
+          epoch: 1,
+          send: (frame, beforeWrite) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(atWrite, undefined);
+              yield* Deferred.await(resume);
+              const refusal = beforeWrite?.();
+              if (refusal) return yield* Effect.fail(refusal);
+              yield* Queue.offer(sent, frame);
+            }),
+          lane: null,
+          sourceRoot: null,
+          installedRoot: null,
+          serviceName: "test",
+          sdkSessionId: null,
+          buildStamp: null,
+        },
+      });
+      const pending = yield* Effect.forkScoped(
+        dispatcher.invoke("test.native", {}, "s3", fence.openId, "s3-write", { key, fence }),
+      );
+      yield* Deferred.await(atWrite);
+      if (stale === "basis")
+        yield* Effect.promise(() => shell.ingest({ ...roster, sessions: ["new"] }));
+      else yield* Ref.set(session.state, state(fence.keyEpoch + 1));
+      yield* Deferred.succeed(resume, undefined);
+      const result = yield* Effect.raceFirst(
+        Fiber.await(pending).pipe(Effect.map((exit) => ({ kind: "answer" as const, exit }))),
+        Queue.take(sent).pipe(Effect.as({ kind: "sent" as const })),
+      );
+      expect(result.kind).toBe("answer");
+      if (result.kind === "answer")
+        expect(result.exit).toMatchObject({
+          _tag: "Failure",
+          cause: {
+            reasons: [
+              {
+                error: {
+                  message:
+                    stale === "basis"
+                      ? "Shell dispatch refused: stale-basis"
+                      : "The document key or open fence moved before dispatch",
+                  evidence: { notDispatched: true },
+                },
+              },
+            ],
+          },
+        });
+    }),
+  );
 
 for (const supersedes of ["queued", "at-claim"] as const)
   effectTest(`S6 only the current reading claims the native send (${supersedes})`, () =>

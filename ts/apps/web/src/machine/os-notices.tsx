@@ -12,7 +12,7 @@ import type { MachineNotice } from "@pe/agent-contracts";
 import { SwitchRow } from "@pe/kit/lang/switch-row";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { peClient } from "#/host/pe-client";
-import { followBeat } from "#/host/resource-stream";
+import { followBeat, shellReadings } from "#/host/resource-stream";
 
 /** Each mount has its own caller id, so tabs and the flyout cannot erase one another. */
 export function useThreadPresence(thread: string | null) {
@@ -29,7 +29,28 @@ export function useThreadPresence(thread: string | null) {
           console.error("os-notices: asynchronous operation failed", error);
           throw error;
         }); // A lost beat expires on the host.
-    const beat = () => send(document.visibilityState === "visible", document.hasFocus());
+    let associated = false;
+    const requestAssociation = () => {
+      const cut = shellReadings().read();
+      if (associated || !cut || !document.hasFocus() || document.visibilityState !== "visible")
+        return;
+      associated = true;
+      void peClient
+        .call("places.put", {
+          body: { kind: "select-thread", thread, reads: { Threads: cut.Threads.basis } },
+        })
+        .then((result) => {
+          associated = result.kind === "committed";
+        })
+        .catch(() => {
+          associated = false;
+        });
+    };
+    const stopAssociation = shellReadings().subscribe(requestAssociation);
+    const beat = () => {
+      requestAssociation();
+      return send(document.visibilityState === "visible", document.hasFocus());
+    };
     const now = () => void beat().catch(() => {}); // Already said above.
     // The 5 s beat backs off while the host does not answer; a person's own move still beats at once.
     const stop = followBeat(beat, 5_000);
@@ -38,6 +59,7 @@ export function useThreadPresence(thread: string | null) {
     window.addEventListener("blur", now);
     return () => {
       stop();
+      stopAssociation();
       document.removeEventListener("visibilitychange", now);
       window.removeEventListener("focus", now);
       window.removeEventListener("blur", now);
@@ -48,15 +70,13 @@ export function useThreadPresence(thread: string | null) {
 
 import { cardOf, followNotices } from "./notice-follow";
 import {
-  acknowledge,
   admit,
   currentView,
-  loadLedger,
+  dispose,
   loadSeen,
-  saveLedger,
   saveSeen,
-  wake,
-  type NoticeLedger,
+  watchDisposition,
+  watchWake,
 } from "./notice-policy";
 
 const ENABLED = "pe.notices.os";
@@ -94,17 +114,18 @@ export function OsNotices() {
   useEffect(() => {
     if (!follows) return;
     let tray = false;
-    let ledger: NoticeLedger = loadLedger(window.localStorage);
-    const keep = (change: (l: NoticeLedger) => NoticeLedger) => {
-      ledger = change(loadLedger(window.localStorage));
-      saveLedger(window.localStorage, ledger);
-    };
-    const deliver = (notice: MachineNotice) => {
+    const waiting = new Map<string, MachineNotice>();
+    const deliver = async (notice: MachineNotice) => {
       if (tray) return;
-      ledger = loadLedger(window.localStorage);
-      const verdict = admit(ledger, notice, currentView(), Date.now());
-      if (verdict === "looking") return keep((l) => acknowledge(l, notice));
-      if (verdict !== "show") return;
+      const verdict = admit(notice, currentView(), Date.now());
+      if (verdict === "unavailable") {
+        waiting.set(notice.id, notice);
+        const oldest = waiting.keys().next().value;
+        if (waiting.size > 200 && oldest !== undefined) waiting.delete(oldest);
+        return;
+      }
+      if (verdict !== "looking" && verdict !== "show") return;
+      if (!(await dispose([notice], "ack")) || verdict === "looking") return;
       const os = new Notification(notice.title, {
         body: notice.body.slice(0, BODY),
         tag: notice.id,
@@ -114,30 +135,24 @@ export function OsNotices() {
         if (notice.href) window.location.assign(notice.href);
         os.close();
       };
-      keep((l) => acknowledge(l, notice));
     };
-    const raise = (notice: MachineNotice) => {
-      // A shared cursor cannot arbitrate two windows that already received the same event.
-      // Web Locks serializes delivery, and each winner rereads the durable acknowledgement.
-      if (navigator.locks)
-        void navigator.locks.request(`pe.notice.${notice.id}`, () => deliver(notice));
-      else deliver(notice);
-    };
+    const raise = (notice: MachineNotice) => void deliver(notice).catch(console.error);
+    const stopDisposition = watchDisposition(() => {
+      const retry = [...waiting.values()];
+      waiting.clear();
+      retry.forEach(raise);
+    });
     const stop = followNotices({
       seen: loadSeen(window.localStorage, SEEN),
       onRow: (row) => raise(cardOf(row)),
       onSeen: (seen) => saveSeen(window.localStorage, SEEN, seen),
       onTray: (present) => (tray = present),
     });
-    const timer = setInterval(() => {
-      const woken = wake(ledger, Date.now());
-      if (!woken.due.length) return;
-      keep(() => woken.ledger);
-      woken.due.forEach(raise);
-    }, WAKE_MS);
+    const stopWake = watchWake((row) => raise(cardOf(row)), WAKE_MS);
     return () => {
       stop();
-      clearInterval(timer);
+      stopDisposition();
+      stopWake();
     };
   }, [follows]);
   return null;
