@@ -21,23 +21,16 @@ await journey("shell-pea-blocked", async (page, step) => {
     return id && /^[\da-f-]{36}$/i.test(id) ? id : null;
   }, "the address of the new thread");
   const log = join(stateTree(stateRoot("dev", home, home)).harnessThreads, thread, "events.jsonl");
-  const events = await page.until(
-    async () => {
-      const journal: { kind: string }[] = (await readFile(log, "utf8"))
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-      return journal.some((event) => event.kind === "turn_end") ? journal : null;
-    },
+  const readJournal = async (): Promise<{ kind: string }[]> =>
+    (await readFile(log, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  await page.until(
+    async () => (await readJournal()).some((event) => event.kind === "turn_end"),
     "the Host journal's terminal event",
     60_000,
   );
-  assert.equal(events.filter((event) => event.kind === "turn_end").length, 1);
-  assert.deepEqual(
-    events.filter((event) => /request|elicit|ask/i.test(event.kind)),
-    [],
-  );
-  step("The host journal has one terminal and no request event.");
 
   const reason = await page.until(
     () =>
@@ -55,6 +48,14 @@ await journey("shell-pea-blocked", async (page, step) => {
     "an assistant reply naming the missing project number",
   );
   step(`The turn settled with a visible reason: ${reason}`);
+
+  const events = await readJournal();
+  assert.equal(events.filter((event) => event.kind === "turn_end").length, 1);
+  assert.deepEqual(
+    events.filter((event) => /request|elicit|ask/i.test(event.kind)),
+    [],
+  );
+  step("The host journal has one terminal and no request event.");
 
   await page.open(new URL("/", WEB).href);
   const notices = await page.until(
