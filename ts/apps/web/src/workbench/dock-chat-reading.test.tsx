@@ -14,7 +14,7 @@ import { module as chat } from "../chat/route";
 // Load the lazy drawing before timing fixture readiness; this witness measures labels, not compilation.
 import "../chat/chat-drawing";
 import { mountTypedRoute } from "../shell/typed-mount";
-import { TypedChrome } from "../shell/typed-shell";
+import { TypedChrome } from "#/frame/chrome";
 import { StandaloneBand } from "../shell/band.test-support";
 import { dockChatAddress } from "./hosted-route";
 import { WorkbenchProvider } from "./provider";

@@ -30,6 +30,8 @@ export interface AdmissionPort {
   current(): boolean;
   /** Capture an invocation at this entry and attachment basis. */
   capture(): () => boolean;
+  /** The admitted Place this body is attached to: its device pose key, never a URL. */
+  place(): string | null;
   /** Shell occupancy only. The route journal retains authority over persisted Work. */
   work(document: DocumentKey): ShellWork | null;
   projectPin(entry: HistoryEntry | undefined, raw: string | null): string | null;

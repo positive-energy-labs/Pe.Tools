@@ -1,0 +1,10 @@
+/* The frame's one reading of the window caption. measure.ts writes the solved clearance; the
+   env() fallbacks hold until it lands. No titlebar-area read lives outside src/frame. */
+.pe-frame-caption[data-overlay="true"] {
+  margin-left: var(--frame-caption-x, env(titlebar-area-x, 0px));
+  width: var(--frame-caption-width, env(titlebar-area-width, 100%));
+  height: var(--frame-caption-height, env(titlebar-area-height, calc(var(--control-h) + 0.5rem)));
+}
+.pe-frame-caption[data-overlay="true"] > * {
+  height: var(--frame-caption-height, env(titlebar-area-height, calc(var(--control-h) + 0.5rem)));
+}

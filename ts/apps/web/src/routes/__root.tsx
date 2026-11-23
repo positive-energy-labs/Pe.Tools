@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { WorkOwner } from "@pe/kit/lang/work";
 import { TeachPage, TeachReference, TeachTarget } from "@pe/kit/lang/use-teach";
 import { TutorialWorld } from "#/route/help";
-import { referenceTeaching, STARTUP_TEACHING, SHELL_REGIONS } from "#/route/teaching";
+import { referenceTeaching, STARTUP_TEACHING } from "#/route/teaching";
 import { PaneFaultProvider } from "@pe/kit/lang/pane";
 import { reportFault } from "#/host/diagnostics";
 import {
@@ -26,9 +26,8 @@ import { inspectAtomRegistry } from "../state/atom-inspect";
 import { appAtomRegistry, routeSearch } from "#/shell/owner";
 import { AppUtilities } from "../route/app-chrome";
 import { NoticeShell } from "#/machine/notice-shell";
-import { AppBar } from "#/navigation/app-bar";
 import { NavigationProvider } from "#/navigation/state";
-import { RouteControlsProvider, SituationPinnedControl } from "#/navigation/route-controls";
+import { RouteControlsProvider } from "#/navigation/route-controls";
 import { SurfaceHostProvider } from "#/navigation/surface-host";
 import { SettingsProvider } from "../navigation/options";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -40,7 +39,7 @@ import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/element-menu";
 import { submitAction } from "@pe/mcps/actions";
 import { WorkbenchProvider } from "#/workbench/provider";
-import { RouteDock } from "#/workbench/route-panes";
+import { ChosenFrame } from "#/frame/variant";
 import { useRouteActivity } from "@pe/web-kernel/route/activity";
 import { bindActionReadings } from "#/host/resource-stream";
 
@@ -105,25 +104,9 @@ export function RootComponent() {
         <RouteControlsProvider>
           <SettingsProvider>
             <WorkbenchProvider>
-              <div className="flex h-dvh min-h-0 min-w-0 flex-col">
-                <AppBar />
-                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                  <div
-                    className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none"
-                    data-app-content
-                  >
-                    <SituationPinnedControl />
-                    <div
-                      aria-label={SHELL_REGIONS.workspace.label}
-                      className="min-h-0 min-w-0 flex-1"
-                    >
-                      <RouteDock renderRoute={renderSurfaceRoute}>
-                        <SurfaceOutlet />
-                      </RouteDock>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <ChosenFrame renderRoute={renderSurfaceRoute}>
+                <SurfaceOutlet />
+              </ChosenFrame>
               <ElementMenu />
             </WorkbenchProvider>
           </SettingsProvider>

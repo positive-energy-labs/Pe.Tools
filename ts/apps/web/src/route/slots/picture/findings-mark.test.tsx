@@ -20,7 +20,7 @@ import { Notes } from "../findings/notes.tsx";
 import type { ModelPicture } from "#/scene/picture/model";
 import { SceneMeshes } from "@pe/web-kernel/scene/types";
 import { makeAtomRegistry } from "../../../shell/owner";
-import { TypedPane } from "../../../shell/typed-shell";
+import { TypedPane } from "#/frame/chrome";
 import { elementOf } from "@pe/web-kernel/route/slots/picture";
 
 /*

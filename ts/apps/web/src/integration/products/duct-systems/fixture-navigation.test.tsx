@@ -14,7 +14,7 @@ import { networkFixtures } from "@pe/ducts-web/network-fixtures";
 import { workFingerprintSchema } from "@pe/agent-contracts";
 import { uniqueIdSchema } from "@pe/agent-contracts/subject-ref";
 import { mountTypedRoute, typedSubjectDoor } from "../../../shell/typed-mount.ts";
-import { TypedChrome } from "../../../shell/typed-shell.tsx";
+import { TypedChrome } from "#/frame/chrome";
 import { StandaloneBand } from "../../../shell/band.test-support.tsx";
 
 const closes: (() => void)[] = [];

@@ -1,0 +1,274 @@
+import { expect, test } from "vite-plus/test";
+import { pane, split, type LayoutNode } from "@pe/agent-contracts";
+import { COMPACT_WIDTH, minimumExtent, solveFrame, type FrameInput } from "./solve";
+
+// ponytail: a seeded loop over a small generator, not fast-check (not installed, and not added).
+function random(seed: number) {
+  let state = seed >>> 0;
+  const next = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const int = (lo: number, hi: number) => lo + Math.floor(next() * (hi - lo + 1));
+  const pick = <T>(items: readonly T[]) => items[int(0, items.length - 1)]!;
+  return { next, int, pick, chance: (p: number) => next() < p };
+}
+type Random = ReturnType<typeof random>;
+
+function tree(r: Random, depth: number, ids: { n: number }): LayoutNode {
+  if (depth === 0 || r.chance(0.3)) return pane(`p${ids.n++}`);
+  const children = Array.from({ length: r.int(2, 3) }, () => tree(r, depth - 1, ids));
+  return {
+    kind: "split",
+    id: `s${ids.n++}`,
+    children,
+    ...{
+      axis: r.pick(["h", "v"] as const),
+      sized: r.pick(["start", "end"] as const),
+      size: r.int(40, 900),
+      ...(r.chance(0.5) && { minSize: r.int(20, 400) }),
+      ...(r.chance(0.4) && { minOtherSize: r.int(20, 500) }),
+      ...(r.chance(0.2) && { maxSize: r.int(200, 900) }),
+      ...(r.chance(0.3) && {
+        rails: {
+          ...(r.chance(0.6) && { start: { title: "start" } }),
+          ...(r.chance(0.6) && { end: { title: "end" } }),
+        },
+      }),
+    },
+  };
+}
+
+const leavesOf = (node: LayoutNode): string[] =>
+  node.kind === "pane"
+    ? [node.id]
+    : node.kind === "gate"
+      ? leavesOf(node.child)
+      : node.children.flatMap(leavesOf);
+const splitsOf = (node: LayoutNode): Extract<LayoutNode, { kind: "split" }>[] =>
+  node.kind === "split" ? [node, ...node.children.flatMap(splitsOf)] : [];
+
+function input(seed: number): FrameInput {
+  const r = random(seed);
+  const root = tree(r, 3, { n: 0 });
+  const leaves = leavesOf(root);
+  const width = r.int(120, 2600);
+  const height = r.int(120, 1500);
+  const captionWidth = r.int(0, width);
+  return {
+    tree: root,
+    measured: {
+      viewport: { width, height },
+      caption: r.chance(0.5)
+        ? { x: r.int(0, width - captionWidth), y: 0, width: captionWidth, height: r.int(24, 48) }
+        : null,
+      minimums: Object.fromEntries(
+        leaves
+          .filter(() => r.chance(0.4))
+          .map((id) => [id, { width: r.int(0, 500), height: r.int(0, 300) }]),
+      ),
+      rail: r.pick([24, 32, 40]),
+      gutter: r.pick([0, 1, 8]),
+    },
+    pose: {
+      sizes: Object.fromEntries(
+        splitsOf(root)
+          .filter(() => r.chance(0.5))
+          .map((s) => [s.id, r.int(0, 1400)]),
+      ),
+      folded: leaves.filter(() => r.chance(0.25)),
+    },
+    history: {
+      focused: r.chance(0.5) ? r.pick(leaves) : null,
+      expanded: r.chance(0.5) ? r.pick(leaves) : null,
+    },
+  };
+}
+
+const RUNS = 600;
+const seeds = Array.from({ length: RUNS }, (_, index) => 0x5eed + index * 7919);
+const axisOf = (axis: "h" | "v") => (axis === "h" ? "width" : "height");
+
+test("sizes hold every floor and fill the extent less the rails", () => {
+  for (const seed of seeds) {
+    const given = input(seed);
+    const solved = solveFrame(given);
+    for (const node of splitsOf(given.tree!)) {
+      const at = solved.splits[node.id]!;
+      const gutters = given.measured.gutter * (node.children.length - 1);
+      node.children.forEach((child, index) => {
+        expect(at.sizes[index], `seed ${seed} ${node.id}[${index}]`).toBeGreaterThanOrEqual(
+          at.minimums[index]!,
+        );
+        if (at.folded[index]) expect(at.sizes[index]).toBe(given.measured.rail);
+        else if (child.kind === "pane")
+          expect(at.sizes[index]).toBeGreaterThanOrEqual(
+            given.measured.minimums[child.id]?.[axisOf(node.axis)] ?? 0,
+          );
+      });
+      const sum = at.sizes.reduce((total, size) => total + size, 0) + gutters;
+      const floor = at.minimums.reduce((total, size) => total + size, 0) + gutters;
+      // A stack takes the whole axis per child; fit and rail fill it, overflowing only past their floors.
+      if (at.mode === "stack")
+        expect(at.sizes).toEqual(at.minimums.map((m) => Math.max(at.extent, m)));
+      else expect(sum, `seed ${seed} ${node.id}`).toBe(Math.max(at.extent, floor));
+    }
+  }
+});
+
+test("each split is in exactly one of fit, stack or rail", () => {
+  for (const seed of seeds) {
+    const given = input(seed);
+    const solved = solveFrame(given);
+    for (const node of splitsOf(given.tree!)) {
+      const at = solved.splits[node.id]!;
+      const gutters = given.measured.gutter * (node.children.length - 1);
+      const need = at.minimums.reduce((total, size) => total + size, 0) + gutters;
+      const modes = [
+        at.mode === "rail" && at.folded.some(Boolean),
+        at.mode === "stack" && !at.folded.some(Boolean) && need > at.extent,
+        at.mode === "fit" && !at.folded.some(Boolean) && need <= at.extent,
+      ];
+      expect(modes.filter(Boolean), `seed ${seed} ${node.id}`).toHaveLength(1);
+    }
+  }
+});
+
+test("the solve is deterministic and idempotent", () => {
+  for (const seed of seeds) {
+    const given = input(seed);
+    const solved = solveFrame(given);
+    expect(solveFrame(structuredClone(given))).toEqual(solved);
+    expect(solveFrame({ ...given, pose: solved.pose }), `seed ${seed}`).toEqual(solved);
+  }
+});
+
+test("widening the viewport never folds a pane that was open", () => {
+  for (const seed of seeds) {
+    const given = input(seed);
+    const r = random(seed ^ 0xabc);
+    const wider = {
+      ...given,
+      measured: {
+        ...given.measured,
+        viewport: {
+          width: given.measured.viewport.width + r.int(0, 900),
+          height: given.measured.viewport.height + r.int(0, 300),
+        },
+      },
+    };
+    const before = new Set(solveFrame(given).folded);
+    for (const id of solveFrame(wider).folded)
+      expect(before.has(id), `seed ${seed} ${id}`).toBe(true);
+  }
+});
+
+test("the last-expanded leaf reopens whenever its floor fits", () => {
+  let reopened = 0;
+  for (const seed of seeds) {
+    const given = input(seed);
+    const { expanded } = given.history;
+    if (!expanded) continue;
+    const solved = solveFrame(given);
+    const open = new Set(leavesOf(given.tree!).filter((id) => !solved.folded.includes(id)));
+    if (!solved.folded.includes(expanded)) {
+      if (given.pose.folded.includes(expanded)) reopened++;
+      continue;
+    }
+    open.add(expanded);
+    const { viewport } = given.measured;
+    expect(
+      minimumExtent(given.tree!, "width", open, given.measured) > viewport.width ||
+        minimumExtent(given.tree!, "height", open, given.measured) > viewport.height,
+      `seed ${seed}`,
+    ).toBe(true);
+  }
+  expect(reopened).toBeGreaterThan(0);
+});
+
+test("the band clears the window controls, and a plain tab has no clearance", () => {
+  for (const seed of seeds) {
+    const given = input(seed);
+    const { caption } = solveFrame(given);
+    const area = given.measured.caption;
+    const width = given.measured.viewport.width;
+    if (!area) {
+      expect(caption).toEqual({ left: 0, right: 0, top: 0, height: 0 });
+      continue;
+    }
+    // The controls are the titlebar strip outside the area; the band is [left, width - right].
+    expect(caption.left).toBeGreaterThanOrEqual(area.x);
+    expect(width - caption.right).toBeLessThanOrEqual(area.x + area.width);
+    expect(caption.top + caption.height).toBeLessThanOrEqual(area.y + area.height);
+  }
+});
+
+test("compact holds exactly below the one named threshold", () => {
+  for (const width of [1, COMPACT_WIDTH - 1, COMPACT_WIDTH, COMPACT_WIDTH + 1, 4000]) {
+    const given = input(1);
+    const solved = solveFrame({
+      ...given,
+      measured: { ...given.measured, viewport: { width, height: 800 } },
+    });
+    expect(solved.compact).toBe(width < COMPACT_WIDTH);
+  }
+});
+
+const dock = split(
+  "dock",
+  {
+    axis: "h",
+    sized: "start",
+    size: 400,
+    minSize: 140,
+    minOtherSize: 420,
+    rails: { start: { title: "start" }, end: { title: "end" } },
+  },
+  pane("start"),
+  pane("end"),
+);
+const docked = (
+  width: number,
+  history: FrameInput["history"] = { focused: null, expanded: null },
+) =>
+  solveFrame({
+    tree: dock,
+    measured: {
+      viewport: { width, height: 800 },
+      caption: null,
+      minimums: {},
+      rail: 32,
+      gutter: 1,
+    },
+    pose: { sizes: {}, folded: [] },
+    history,
+  });
+
+test("the dock fits at its declared size and yields its sized side first", () => {
+  expect(docked(1200).splits.dock).toMatchObject({ mode: "fit", sizes: [400, 799] });
+  expect(docked(500)).toMatchObject({
+    folded: ["start"],
+    splits: { dock: { mode: "rail", sizes: [32, 467] } },
+  });
+  // The side the person reached for last survives instead.
+  expect(docked(500, { focused: "start", expanded: null }).folded).toEqual(["end"]);
+});
+
+test("a chosen fold beats the last focus when a split of rails picks its survivor", () => {
+  const solved = solveFrame({
+    tree: dock,
+    measured: {
+      viewport: { width: 1200, height: 800 },
+      caption: null,
+      minimums: {},
+      rail: 32,
+      gutter: 1,
+    },
+    pose: { sizes: {}, folded: ["end"] },
+    history: { focused: "end", expanded: null },
+  });
+  expect(solved.folded).toEqual(["end"]);
+});

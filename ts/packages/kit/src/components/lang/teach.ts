@@ -74,7 +74,6 @@ export type TeachingLayout =
       minSize?: number;
       minOtherSize?: number | { when: string; yes: number; no: number };
       maxSize?: number;
-      persist?: string;
       available?: string;
       choice?: string;
       rails?: Partial<Record<"start" | "end", { title: string; collapseBelow?: number }>>;

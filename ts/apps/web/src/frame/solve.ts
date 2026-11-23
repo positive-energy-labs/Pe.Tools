@@ -1,0 +1,281 @@
+import type { LayoutNode } from "@pe/agent-contracts";
+import { SPLIT_FLOOR } from "@pe/kit/lang/layout-graph";
+
+/** The frame is compact below this viewport width: the Situation band leaves the bar for the drawer. */
+export const COMPACT_WIDTH = 700;
+
+export type Extent = Readonly<{ width: number; height: number }>;
+export type Rect = Readonly<{ x: number; y: number; width: number; height: number }>;
+/** Everything the frame measured. The measurement adapter (`measure.ts`) is its only producer. */
+export type Measured = Readonly<{
+  viewport: Extent;
+  /** The Window Controls Overlay titlebar area, the strip free for content; null in a plain tab. */
+  caption: Rect | null;
+  /** Measured content floors per leaf; the tree's declared floors still hold under them. */
+  minimums: Readonly<Record<string, Partial<Extent>>>;
+  rail: number;
+  gutter: number;
+}>;
+/** Device state the person chose: seam sizes by split id and folded leaves. */
+export type Pose = Readonly<{ sizes: Readonly<Record<string, number>>; folded: readonly string[] }>;
+export type Interaction = Readonly<{ focused: string | null; expanded: string | null }>;
+export type FrameInput = Readonly<{
+  /** Already reduced (`reduceLayout`): closed gates are gone. */
+  tree: LayoutNode | null;
+  measured: Measured;
+  pose: Pose;
+  history: Interaction;
+}>;
+type SplitMode = "fit" | "stack" | "rail";
+type SplitSolution = Readonly<{
+  mode: SplitMode;
+  axis: "h" | "v";
+  /** The split's extent along its own axis. */
+  extent: number;
+  /** One size per child along the axis; a folded child is the rail width. */
+  sizes: readonly number[];
+  /** One floor per child along the axis; a folded child's is the rail. */
+  minimums: readonly number[];
+  folded: readonly boolean[];
+}>;
+export type FrameSolution = Readonly<{
+  splits: Readonly<Record<string, SplitSolution>>;
+  /** Every folded leaf, chosen or made by the fit, sorted. */
+  folded: readonly string[];
+  /** The pose as solved: what a writer stores. Solving with it changes nothing. */
+  pose: Pose;
+  /** The band's clearance from the window controls. All zero without a caption. */
+  caption: Readonly<{ left: number; right: number; top: number; height: number }>;
+  compact: boolean;
+}>;
+
+type Split = Extract<LayoutNode, { kind: "split" }>;
+type Axis = "width" | "height";
+const along = (split: Split): Axis => (split.axis === "h" ? "width" : "height");
+const across = (axis: Axis): Axis => (axis === "width" ? "height" : "width");
+const extentOf = (axis: Axis, size: number, cross: number): Extent =>
+  axis === "width" ? { width: size, height: cross } : { width: cross, height: size };
+const at = (list: readonly number[], index: number) => list[index] ?? 0;
+
+/** The declared floor of a split's child along the split's axis, as kit's PaneSplit reads it. */
+function declaredFloor(split: Split, index: number) {
+  const own = split.minSize ?? SPLIT_FLOOR[split.axis === "h" ? "horizontal" : "vertical"];
+  const sized = split.sized === "start" ? 0 : split.children.length - 1;
+  return index === sized ? own : (split.minOtherSize ?? own);
+}
+
+/** A leaf child folds to a rail when its split names that side's rail, or names none at all. */
+function railable(split: Split, index: number) {
+  if (split.children[index]?.kind !== "pane") return false;
+  if (!split.rails) return true;
+  return (
+    (index === 0 && !!split.rails.start) ||
+    (index === split.children.length - 1 && !!split.rails.end)
+  );
+}
+
+function splits(node: LayoutNode | null): Split[] {
+  if (!node || node.kind === "pane") return [];
+  if (node.kind === "gate") return splits(node.child);
+  return [node, ...node.children.flatMap(splits)];
+}
+
+/** The smallest extent `node` holds along `axis` with only `open` leaves drawn. */
+export function minimumExtent(
+  node: LayoutNode,
+  axis: Axis,
+  open: ReadonlySet<string>,
+  measured: Measured,
+): number {
+  if (node.kind === "gate") return minimumExtent(node.child, axis, open, measured);
+  if (node.kind === "pane")
+    return open.has(node.id) ? (measured.minimums[node.id]?.[axis] ?? 0) : 0;
+  const children = node.children.map((child, index) =>
+    child.kind === "pane" && !open.has(child.id)
+      ? axis === along(node)
+        ? measured.rail
+        : 0
+      : Math.max(
+          axis === along(node) ? declaredFloor(node, index) : 0,
+          minimumExtent(child, axis, open, measured),
+        ),
+  );
+  return axis === along(node)
+    ? children.reduce((sum, size) => sum + size, 0) + measured.gutter * (children.length - 1)
+    : Math.max(0, ...children);
+}
+
+function fits(input: FrameInput, open: ReadonlySet<string>) {
+  const { tree, measured } = input;
+  return (
+    !tree ||
+    (minimumExtent(tree, "width", open, measured) <= measured.viewport.width &&
+      minimumExtent(tree, "height", open, measured) <= measured.viewport.height)
+  );
+}
+
+/** Which leaves stay open. Folding depends only on whether a fixed set fits, so a wider viewport
+ * opens a longer prefix of the same order and never folds what a narrower one left open. */
+function openLeaves(input: FrameInput) {
+  const { focused, expanded } = input.history;
+  const chosen = new Set(input.pose.folded);
+  const mandatory = new Set<string>();
+  const candidates: string[] = [];
+  const flexible: string[] = [];
+  for (const split of splits(input.tree)) {
+    const leaves = split.children.flatMap((child, index) =>
+      child.kind === "pane" ? [{ id: child.id, index }] : [],
+    );
+    const sized = split.sized === "start" ? 0 : split.children.length - 1;
+    for (const { id, index } of leaves)
+      if (!railable(split, index)) mandatory.add(id);
+      else (index === sized ? candidates : flexible).push(id);
+    // A split of rails alone keeps one side open: the one reached for last, else an unsized side.
+    if (
+      leaves.length === split.children.length &&
+      leaves.every(({ index }) => railable(split, index))
+    )
+      mandatory.add(
+        (
+          leaves.find(({ id }) => id === expanded) ??
+          leaves.find(({ id }) => id === focused && !chosen.has(id)) ??
+          leaves.find(({ id, index }) => index !== sized && !chosen.has(id)) ??
+          leaves.find(({ id }) => !chosen.has(id)) ??
+          leaves[0]
+        )?.id ?? "",
+      );
+  }
+  if (input.tree?.kind === "pane") mandatory.add(input.tree.id);
+  const order = [...new Set([expanded, focused, ...flexible, ...candidates])].filter(
+    (id): id is string =>
+      id !== null &&
+      !mandatory.has(id) &&
+      (flexible.includes(id) || candidates.includes(id)) &&
+      (id === expanded || !chosen.has(id)),
+  );
+  const open = new Set(mandatory);
+  if (!fits(input, open)) return open;
+  for (const id of order) {
+    open.add(id);
+    if (!fits(input, open)) {
+      open.delete(id);
+      break;
+    }
+  }
+  return open;
+}
+
+/** Share `rest` over `indices` above their floors: equal parts, the remainder to the last. */
+function share(
+  sizes: number[],
+  floors: readonly number[],
+  indices: readonly number[],
+  rest: number,
+) {
+  const extra = Math.max(0, rest - indices.reduce((sum, index) => sum + at(floors, index), 0));
+  indices.forEach((index, position) => {
+    const part = Math.floor(extra / indices.length);
+    sizes[index] =
+      at(floors, index) +
+      part +
+      (position === indices.length - 1 ? extra - part * indices.length : 0);
+  });
+}
+
+function layout(
+  node: LayoutNode,
+  extent: Extent,
+  open: ReadonlySet<string>,
+  input: FrameInput,
+  out: Record<string, SplitSolution>,
+) {
+  if (node.kind === "gate") return layout(node.child, extent, open, input, out);
+  if (node.kind === "pane") return;
+  const { measured, pose } = input;
+  const axis = along(node);
+  const cross = across(axis);
+  const total = Math.max(0, Math.floor(extent[axis]));
+  const n = node.children.length;
+  const folded = node.children.map((child) => child.kind === "pane" && !open.has(child.id));
+  const minimums = node.children.map((child, index) =>
+    folded[index]
+      ? measured.rail
+      : Math.max(declaredFloor(node, index), minimumExtent(child, axis, open, measured)),
+  );
+  const need = minimums.reduce((sum, size) => sum + size, 0) + measured.gutter * (n - 1);
+  const mode: SplitMode = folded.some(Boolean) ? "rail" : need > total ? "stack" : "fit";
+  const sizes = [...minimums];
+  if (mode === "stack") {
+    // Stacked children take the whole axis each and scroll across it when they overflow.
+    node.children.forEach((child, index) => {
+      sizes[index] = Math.max(total, at(minimums, index));
+      layout(
+        child,
+        extentOf(axis, at(sizes, index), Math.max(0, extent[cross] / n)),
+        open,
+        input,
+        out,
+      );
+    });
+  } else {
+    const rails = folded.filter(Boolean).length * measured.rail;
+    const available = total - measured.gutter * (n - 1) - rails;
+    const visible = node.children.flatMap((_, index) => (folded[index] ? [] : [index]));
+    const sized = node.sized === "start" ? 0 : n - 1;
+    const rest = visible.filter((index) => index !== sized);
+    if (!folded[sized] && rest.length) {
+      const ceiling = available - rest.reduce((sum, index) => sum + at(minimums, index), 0);
+      const wanted = Math.min(
+        node.maxSize ?? Infinity,
+        Math.round(pose.sizes[node.id] ?? node.size),
+      );
+      sizes[sized] = Math.max(at(minimums, sized), Math.min(ceiling, wanted));
+      share(sizes, minimums, rest, available - at(sizes, sized));
+    } else share(sizes, minimums, visible, available);
+    node.children.forEach((child, index) =>
+      layout(child, extentOf(axis, at(sizes, index), extent[cross]), open, input, out),
+    );
+  }
+  out[node.id] = Object.freeze({
+    mode,
+    axis: node.axis,
+    extent: total,
+    sizes: Object.freeze(sizes),
+    minimums: Object.freeze(minimums),
+    folded: Object.freeze(folded),
+  });
+}
+
+/** The frame's whole arrangement as data: no DOM, no storage, no React. */
+export function solveFrame(input: FrameInput): FrameSolution {
+  const { measured, tree } = input;
+  const open = openLeaves(input);
+  const out: Record<string, SplitSolution> = {};
+  if (tree) layout(tree, measured.viewport, open, input, out);
+  const leaves = Object.values(out).length
+    ? splits(tree).flatMap((split) =>
+        split.children.flatMap((c) => (c.kind === "pane" ? [c.id] : [])),
+      )
+    : [];
+  const { viewport, caption } = measured;
+  const left = caption ? Math.min(viewport.width, Math.max(0, caption.x)) : 0;
+  return Object.freeze({
+    splits: Object.freeze(out),
+    folded: Object.freeze([...new Set(leaves.filter((id) => !open.has(id)))].sort()),
+    pose: Object.freeze({
+      sizes: input.pose.sizes,
+      folded: Object.freeze([...new Set(input.pose.folded)].sort()),
+    }),
+    caption: Object.freeze(
+      caption
+        ? {
+            left,
+            right: Math.max(0, viewport.width - Math.max(left, caption.x + caption.width)),
+            top: Math.max(0, caption.y),
+            height: Math.max(0, caption.height),
+          }
+        : { left: 0, right: 0, top: 0, height: 0 },
+    ),
+    compact: viewport.width < COMPACT_WIDTH,
+  });
+}

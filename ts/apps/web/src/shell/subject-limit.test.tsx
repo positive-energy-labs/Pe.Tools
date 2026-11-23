@@ -20,7 +20,7 @@ import { StandaloneBand } from "./band.test-support.tsx";
 import { mountTypedRoute, typedSubjectDoor } from "./typed-mount.ts";
 import { admittedRouterAddress } from "./typed-address.ts";
 import { placeInput } from "./route-address.test-support.ts";
-import { TypedChrome } from "./typed-shell.tsx";
+import { TypedChrome } from "#/frame/chrome";
 
 const products = [
   {

@@ -1,11 +1,11 @@
 import type { LayoutNode, PaneDecl, RouteGraphWire } from "@pe/agent-contracts";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { reduceLayout } from "./layout-graph";
+import { reduceLayout, SPLIT_FLOOR } from "./layout-graph";
 import { PaneReveal } from "./pane-reveal";
 import { declaredTeaching, type TeachingLayout } from "./teach";
 import { TeachingLayoutView, type TeachingPaneRender } from "./teaching-layout";
 import { TeachReference } from "./use-teach";
-import { SPLIT_FLOOR, type PaneSide } from "./pane-resize";
+import type { PaneSide } from "./pane-resize";
 
 export type PaneApi = TeachingPaneRender;
 export type GraphPaneState = {
@@ -23,9 +23,28 @@ export interface GraphLayoutViewProps {
   bodies: Readonly<Record<string, (pane: PaneApi) => ReactNode>>;
   /** Device state. Omit to retain it locally for this mounted graph. */
   state?: { panes: GraphLayoutState; onChange: (next: GraphLayoutState) => void };
+  /** A frame's solve of this reduced tree. When given, the frame owns pose and fit; the graph
+   * draws the solution and reports input only. */
+  frame?: { solution: GraphSolution; dispatch: (act: GraphFrameAct) => void };
 }
+/** The part of a frame solution the graph draws, by declared split id. */
+export type GraphSolution = Readonly<{
+  splits: Readonly<Record<string, { mode: "fit" | "stack" | "rail"; sizes: readonly number[] }>>;
+  folded: readonly string[];
+}>;
+export type GraphFrameAct =
+  | { kind: "size"; split: string; size: number }
+  | { kind: "fold" | "expand" | "focus"; leaf: string };
 
-type Binding = { id: string; owner: string; start?: string; end?: string };
+/** A binary seam: `node` is its declared split, `index` the declared child the seam sizes. */
+type Binding = {
+  id: string;
+  node: string;
+  index: number;
+  owner: string;
+  start?: string;
+  end?: string;
+};
 const anchor = (node: TeachingLayout, side: PaneSide): string =>
   "axis" in node ? anchor(node[side], side) : node.id;
 
@@ -57,15 +76,16 @@ function project(
     const children = node.children.map(visit);
     const sized = node.sized ?? "start";
     // PaneSplit is binary. Ordered n-ary splits lower to seams sizing each outer child.
-    const pair = (children: readonly TeachingLayout[]): TeachingLayout => {
-      if (children.length === 1) return children[0]!;
-      const start = sized === "start" ? children[0]! : pair(children.slice(0, -1));
-      const end = sized === "end" ? children.at(-1)! : pair(children.slice(1));
+    const pair = (lo: number, hi: number): TeachingLayout => {
+      if (lo === hi) return children[lo]!;
+      const start = sized === "start" ? children[lo]! : pair(lo, hi - 1);
+      const end = sized === "end" ? children[hi]! : pair(lo + 1, hi);
       const owner = anchor(sized === "start" ? start : end, sized);
       const id = JSON.stringify([node.id, owner]);
       const startId = "axis" in start ? (node.rails?.start ? start.id : undefined) : start.id;
       const endId = "axis" in end ? (node.rails?.end ? end.id : undefined) : end.id;
-      bindings.push({ id, owner, start: startId, end: endId });
+      const index = sized === "start" ? lo : hi;
+      bindings.push({ id, node: node.id, index, owner, start: startId, end: endId });
       const axis = node.axis === "h" ? "horizontal" : "vertical";
       return {
         id,
@@ -76,7 +96,6 @@ function project(
         minSize: node.minSize ?? SPLIT_FLOOR[axis],
         maxSize: node.maxSize,
         minOtherSize: node.minOtherSize,
-        persist: node.persist,
         start,
         end,
         rails: node.rails ?? {
@@ -85,7 +104,7 @@ function project(
         },
       };
     };
-    return pair(children);
+    return pair(0, children.length - 1);
   };
   return { layout: visit(layout), bindings };
 }
@@ -141,12 +160,12 @@ export function GraphLayoutView({
   active,
   bodies,
   state,
+  frame,
 }: GraphLayoutViewProps) {
   const [local, setLocal] = useState<GraphLayoutState>({});
   const values = state?.panes ?? local;
   const current = useRef(values);
   current.current = values;
-  const host = useRef<HTMLDivElement>(null);
   const projection = useMemo(() => {
     const reduced = reduceLayout(layout, active);
     return reduced ? project(reduced, panes, verbs) : null;
@@ -162,70 +181,82 @@ export function GraphLayoutView({
     else setLocal(next);
   };
   if (!projection) return null;
-  // The layout's one reveal verb. A side shows folded on its split (`data-pane-folded`, the same
-  // mark Teaching reads as `visibility: "folded"`). A chosen fold clears, and the split reopens the
-  // side it held folded; a fold the split made under its floor is the sibling's turn to fold.
+  const solution = frame?.solution;
+  const folded = (leaf?: string) =>
+    !!leaf && (solution ? solution.folded.includes(leaf) : values[leaf]?.folded === true);
+  // The layout's one reveal verb. A solved frame knows every fold it made; unsolved, only the
+  // folds chosen here are known, so reveal clears those.
   const reveal = (pane: string) => {
-    const splits = [...(host.current?.querySelectorAll<HTMLElement>("[data-layout-split]") ?? [])];
-    for (const { id, start, end } of projection.bindings) {
-      const side = start === pane ? "start" : end === pane ? "end" : null;
-      if (
-        !side ||
-        splits.find((node) => node.dataset.layoutSplit === id)?.dataset.paneFolded !== side
-      )
-        continue;
-      const sibling = side === "start" ? end : start;
-      change((prior) =>
-        prior[pane]?.folded
-          ? { ...prior, [pane]: { ...prior[pane], folded: false } }
-          : sibling
-            ? { ...prior, [sibling]: { ...prior[sibling], folded: true } }
-            : prior,
-      );
-    }
+    if (!folded(pane)) return;
+    if (frame) frame.dispatch({ kind: "expand", leaf: pane });
+    else change((prior) => ({ ...prior, [pane]: { ...prior[pane], folded: false } }));
   };
   const folds = Object.fromEntries(
-    projection.bindings.map(({ id, start, end }) => [
-      id,
-      {
-        collapsed:
-          start && values[start]?.folded
-            ? ("start" as const)
-            : end && values[end]?.folded
-              ? ("end" as const)
-              : null,
-        onChange: (side: PaneSide | null) =>
-          change((prior) => ({
+    projection.bindings.map(({ id, start, end }) => {
+      const collapsed = folded(start) ? ("start" as const) : folded(end) ? ("end" as const) : null;
+      const onChange = (side: PaneSide | null) => {
+        if (!frame)
+          return change((prior) => ({
             ...prior,
             ...(start ? { [start]: { ...prior[start], folded: side === "start" } } : {}),
             ...(end ? { [end]: { ...prior[end], folded: side === "end" } } : {}),
-          })),
-      },
-    ]),
+          }));
+        const leaf = (side ?? collapsed) === "start" ? start : end;
+        if (leaf) frame.dispatch({ kind: side ? "fold" : "expand", leaf });
+      };
+      return [id, { collapsed, onChange }];
+    }),
   );
   const sizes = Object.fromEntries(
-    projection.bindings.map(({ id, owner }) => [
+    projection.bindings.map(({ id, node, index, owner }) => [
       id,
       {
-        size: values[owner]?.sizes?.[id],
+        size: solution ? solution.splits[node]?.sizes[index] : values[owner]?.sizes?.[id],
         onChange: (size: number) =>
-          change((prior) => ({
-            ...prior,
-            [owner]: { ...prior[owner], sizes: { ...prior[owner]?.sizes, [id]: size } },
-          })),
+          frame
+            ? frame.dispatch({ kind: "size", split: node, size })
+            : change((prior) => ({
+                ...prior,
+                [owner]: { ...prior[owner], sizes: { ...prior[owner]?.sizes, [id]: size } },
+              })),
       },
     ]),
   );
+  const solved =
+    solution &&
+    Object.fromEntries(
+      projection.bindings.map(({ id, node, index }) => {
+        const split = solution.splits[node];
+        const side = folds[id]?.collapsed ?? null;
+        const mode = side ? "rail" : split?.mode === "stack" ? "stack" : "fit";
+        return [id, { mode, size: split?.sizes[index], folded: side } as const];
+      }),
+    );
+  // Focus is interaction history: the frame keeps the side reached for last open under pressure.
+  const content = frame
+    ? Object.fromEntries(
+        Object.entries(bodies).map(([leaf, body]) => [
+          leaf,
+          (api: PaneApi) => (
+            <div
+              className="contents"
+              onFocusCapture={() => frame.dispatch({ kind: "focus", leaf })}
+              onPointerDownCapture={() => frame.dispatch({ kind: "focus", leaf })}
+            >
+              {body(api)}
+            </div>
+          ),
+        ]),
+      )
+    : bodies;
   return (
     <TeachReference value={reference}>
       <PaneReveal value={reveal}>
-        <div ref={host} className="contents">
-          <TeachingLayoutView
-            layout={projection.layout}
-            content={bodies}
-            state={{ folds, sizes }}
-          />
-        </div>
+        <TeachingLayoutView
+          layout={projection.layout}
+          content={content}
+          state={{ folds, sizes, solved }}
+        />
       </PaneReveal>
     </TeachReference>
   );

@@ -27,7 +27,6 @@ export const chatLayout = {
   size: 300,
   minSize: 240,
   minOtherSize: 643,
-  persist: "pe.sideWidth",
   children: [
     { kind: "pane", id: "threads" },
     { kind: "pane", id: "chat" },

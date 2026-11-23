@@ -75,13 +75,15 @@ interface PaneSizeSpec {
   maxSize?: number;
   /** The other side's floor; unset, it is `minSize`, so no side is ever crushed to a sliver. */
   minOtherSize?: number;
-  persist?: string;
   collapse?: PaneCollapseSpec;
 }
 
-/** The floor a split side holds when its declaration names none. A horizontal side keeps a reading
- * width, so a row too narrow for both folds to a rail or stacks; a vertical side keeps a few rows. */
-export const SPLIT_FLOOR = { horizontal: 220, vertical: 80 } as const;
+/** A frame's solve for this seam. When given, the split draws it and only reports input. */
+export interface PaneSolved {
+  mode: "fit" | "stack" | "rail";
+  size?: number;
+  folded: PaneSide | null;
+}
 
 function clampSize(size: number, spec: PaneSizeSpec, containerSize?: number) {
   const minimum = Math.max(1, spec.minSize);
@@ -93,18 +95,8 @@ function clampSize(size: number, spec: PaneSizeSpec, containerSize?: number) {
   return Math.round(Math.max(minimum, Math.min(max, size)));
 }
 
-function storedSize(spec: PaneSizeSpec) {
-  if (!spec.persist || typeof window === "undefined") return spec.defaultSize;
-  try {
-    const saved = Number(window.localStorage.getItem(spec.persist) ?? spec.defaultSize);
-    return Number.isFinite(saved) ? clampSize(saved, spec) : spec.defaultSize;
-  } catch {
-    return spec.defaultSize;
-  }
-}
-
 function usePaneSize(spec: PaneSizeSpec & { target: PaneSide }) {
-  const [internalSize, setInternalSize] = useState(() => storedSize(spec));
+  const [internalSize, setInternalSize] = useState(spec.defaultSize);
   const [available, setAvailable] = useState(0);
   const chosen = spec.collapse?.collapsed ?? null;
   const other: PaneSide = spec.target === "start" ? "end" : "start";
@@ -147,17 +139,6 @@ function usePaneSize(spec: PaneSizeSpec & { target: PaneSide }) {
     const next = clampSize(requested, spec, containerSize);
     setInternalSize(next);
     spec.onSizeChange?.(next);
-    if (spec.persist && typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(spec.persist, String(next));
-      } catch (error) {
-        console.warn(
-          "ts/packages/kit/src/components/lang/pane-resize.tsx: fallback after failure",
-          error,
-        );
-        // Persistence is best-effort; layout must remain usable when storage is unavailable.
-      }
-    }
   };
 
   return {
@@ -356,6 +337,7 @@ interface PaneSplitProps {
   /** `target` is the side the seam sizes; it is layout, never a fold: folding is `collapse`. */
   resize?: PaneSizeSpec & { target: PaneSide };
   grow?: boolean;
+  solved?: PaneSolved;
 }
 
 const NO_RESIZE: PaneSizeSpec & { target: PaneSide } = {
@@ -400,7 +382,7 @@ export const paneSplitRecipe = tv({
 });
 
 /** Binary compositional escape hatch. Null sides retain their wrappers but consume no track. */
-export function PaneSplit({ id, axis, start, end, resize, grow }: PaneSplitProps) {
+export function PaneSplit({ id, axis, start, end, resize, grow, solved }: PaneSplitProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const parentMinimum = useContext(PaneMinimum);
   const minimumId = useRef(Symbol());
@@ -423,8 +405,11 @@ export function PaneSplit({ id, axis, start, end, resize, grow }: PaneSplitProps
   const effectiveResize =
     axis === "horizontal" ? { ...spec, minSize: ownMinimum, minOtherSize: otherMinimum } : spec;
   const state = usePaneSize(effectiveResize);
-  const [stacked, setStacked] = useState(false);
-  const [autoFold, setAutoFold] = useState<PaneSide | null>(null);
+  const [ownStacked, setStacked] = useState(false);
+  const [ownAutoFold, setAutoFold] = useState<PaneSide | null>(null);
+  // A solved split draws the frame's decision; its own fit below stays for unsolved specimens.
+  const stacked = solved ? solved.mode === "stack" : ownStacked;
+  const autoFold = solved ? null : ownAutoFold;
   const horizontal = axis === "horizontal" && !stacked;
   const bothSides = start != null && end != null;
   const minimumWidth = !bothSides
@@ -471,7 +456,8 @@ export function PaneSplit({ id, axis, start, end, resize, grow }: PaneSplitProps
     [],
   );
   const target = resize?.target ?? "start";
-  const folded = bothSides && !stacked ? (state.collapsed ?? autoFold) : null;
+  const folded =
+    bothSides && !stacked ? (solved ? solved.folded : (state.collapsed ?? autoFold)) : null;
   const sized = folded == null ? "var(--pane-size)" : folded === target ? RAIL : "minmax(0, 1fr)";
   const rest = folded != null && folded !== target ? RAIL : "minmax(0, 1fr)";
   const tracks = !bothSides
@@ -484,7 +470,7 @@ export function PaneSplit({ id, axis, start, end, resize, grow }: PaneSplitProps
           ? `${sized} var(--gutter) ${rest}`
           : `${rest} var(--gutter) ${sized}`;
   const gridStyle = {
-    "--pane-size": `${state.renderedSize}px`,
+    "--pane-size": `${solved?.size ?? state.renderedSize}px`,
     [horizontal ? "gridTemplateColumns" : "gridTemplateRows"]: tracks,
   } as CSSProperties;
 
@@ -501,7 +487,7 @@ export function PaneSplit({ id, axis, start, end, resize, grow }: PaneSplitProps
     rootRef,
     (rect) => {
       // Retained/occluded panes have no layout; keep their last committed geometry.
-      if (rect.width <= 0 || rect.height <= 0) return;
+      if (solved || rect.width <= 0 || rect.height <= 0) return;
       const gutter = seamSize();
       setGutter(gutter);
       setAvailableWidth(rect.width);
