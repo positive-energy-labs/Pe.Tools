@@ -129,6 +129,7 @@ Wave: 0 W0-tla (the one model home and the `pnpm tla` loop), W0-key (the identit
 Wave-Status: 0 CLOSED
 Wave-Status: 1 CLOSED
 Wave-Status: 2 CLOSED
+Wave-Status: 3 CLOSED (2026-11-23 12:45 at a7d2acdc; J1, J2 and J3 PROVEN live; S4+S5 took 3.25h against 6h, a wall ratio of 0.54; production was +1,015 net against a planned net deletion, so the size estimate is FALSIFIED; the 16 regressions found at 0fec62ac were all stale fixtures or oracles left by slices that merged on focused checks only; report in the run directory under wave/3.md)
 Wave: 1 S0, S1, S2-sdk, S2, S3-drifts (D1/D3, D4, D7, D8, I13, fork authority), S-noask   blocked by: W0-tla merged (S-noask and S2-sdk by nothing)
 Wave: 2 S3            blocked by: S1, and S2's first commit (the key type and codec, no consumers)
 Wave: 3 S4 + S5 on one tip, then S6   blocked by: S3, S0
