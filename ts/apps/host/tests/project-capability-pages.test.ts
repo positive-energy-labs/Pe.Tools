@@ -6,10 +6,8 @@ import { join } from "node:path";
 import { bootHost } from "./real-server.ts";
 import { detachedBridge, sessionView } from "./effect-test.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import {
-  HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
-} from "@pe/host-contracts/contracts";
+import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/contracts";
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
   ...(await original<typeof import("../src/pe-revit-launch.ts")>()),
@@ -35,14 +33,16 @@ test.each([false, true])(
       "<title>Project page</title>",
     );
     vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
+    const key = fixtureDocumentKey({ session: "fixture", openId: "project" });
+    const sessions = [
+      sessionView({
+        sessionId: "fixture",
+        connected: true,
+        state: { openDocuments: [{ openId: "project", key, projectHome: "Projects/Example" }] },
+      }),
+    ];
     const bridge = detachedBridge({
-      list: Effect.succeed([
-        sessionView({
-          sessionId: "fixture",
-          connected: true,
-          state: { openDocuments: [{ openId: "project", projectHome: "Projects/Example" }] },
-        }),
-      ]),
+      list: Effect.sync(() => sessions.slice()),
     });
     const host = await bootHost({
       revitCompositionFactory: () => ({
@@ -53,8 +53,7 @@ test.each([false, true])(
     try {
       const headers = {
         "x-pe-context": host.terminal,
-        [HOST_RPC_BRIDGE_SESSION_HEADER]: "fixture",
-        [HOST_RPC_DOCUMENT_HEADER]: "project",
+        [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key),
       };
       if (unscopedFirst) {
         const free = await (
@@ -66,7 +65,8 @@ test.each([false, true])(
           free.capabilities.some((row: { key: string }) => row.key === "page:@pages/project-page"),
         ).toBe(false);
       }
-      const scoped = await fetch(`${host.base}/pe/capabilities?open=fixture/project`, { headers });
+      const query = new URLSearchParams({ target: key });
+      const scoped = await fetch(`${host.base}/pe/capabilities?${query}`, { headers });
       expect(scoped.status, await scoped.clone().text()).toBe(200);
       const value = await scoped.json();
       expect(value.capabilities, JSON.stringify(value)).toContainEqual(
@@ -78,6 +78,18 @@ test.each([false, true])(
       expect(
         free.capabilities.some((row: { key: string }) => row.key === "page:@pages/project-page"),
       ).toBe(false);
+      sessions.push(
+        sessionView({
+          sessionId: "duplicate",
+          connected: true,
+          state: { openDocuments: [{ openId: "other", key }] },
+        }),
+      );
+      const ambiguous = await fetch(`${host.base}/pe/capabilities?${query}`, { headers });
+      expect(ambiguous.status).toBe(200);
+      expect((await ambiguous.json()).capabilities).not.toContainEqual(
+        expect.objectContaining({ key: "page:@pages/project-page" }),
+      );
     } finally {
       await host.close();
       vi.unstubAllEnvs();
