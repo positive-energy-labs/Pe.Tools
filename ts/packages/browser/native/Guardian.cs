@@ -1,8 +1,12 @@
 
 using System;
 using System.ComponentModel;
+using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Win32;
 public static class PeBrowserJob {
  [StructLayout(LayoutKind.Sequential)] struct STARTUPINFO { public int cb; public IntPtr reserved, desktop, title; public int x,y,xs,ys,xc,yc,fill,flags; public short show,reserved2; public IntPtr reserved3,stdin,stdout,stderr; }
  [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr process, thread; public uint pid,tid; }
@@ -12,6 +16,8 @@ public static class PeBrowserJob {
  [DllImport("kernel32", SetLastError=true)] static extern IntPtr CreateJobObject(IntPtr a,string n);
  [DllImport("kernel32", SetLastError=true)] static extern bool SetInformationJobObject(IntPtr j,int c,ref EXTENDED i,uint n);
  [DllImport("kernel32", SetLastError=true,CharSet=CharSet.Unicode)] static extern bool CreateProcess(string app,StringBuilder cmd,IntPtr pa,IntPtr ta,bool inherit,uint flags,IntPtr env,string cwd,ref STARTUPINFO si,out PROCESS_INFORMATION pi);
+ [DllImport("kernel32", CharSet=CharSet.Unicode)] static extern void GetStartupInfo(out STARTUPINFO info);
+ [DllImport("kernel32", SetLastError=true)] static extern bool SetHandleInformation(IntPtr handle,uint mask,uint flags);
  [DllImport("kernel32", SetLastError=true)] static extern bool AssignProcessToJobObject(IntPtr j,IntPtr p);
  [DllImport("kernel32")] static extern uint ResumeThread(IntPtr t);
  [DllImport("kernel32")] static extern bool TerminateProcess(IntPtr p,uint e);
@@ -34,12 +40,45 @@ public static class PeBrowserJob {
   System.IO.File.AppendAllText(Timeline,"{\"phase\":\""+phase+"\",\"when\":\""+DateTime.UtcNow.ToString("o")+"\",\"jobActive\":"+(job==IntPtr.Zero ? 0 : ActiveProcesses())+",\"outstanding\":["+string.Join(",",active)+"],\"jobMembers\":["+string.Join(",",observedIds)+"]}\n");
  }
  static IntPtr job, browser;
- public static uint Start(string exe,string command) {
+ static string PipeArguments(out IntPtr read,out IntPtr write) {
+  STARTUPINFO info;
+  GetStartupInfo(out info);
+  // libuv supplies the child CRT descriptor table as count, descriptor flags, then HANDLEs.
+  const int readFd = 3, writeFd = 4;
+  if(info.reserved3 == IntPtr.Zero || info.reserved2 < sizeof(int))
+   throw new InvalidOperationException("Missing inherited Chrome debugging pipes");
+  int count = Marshal.ReadInt32(info.reserved3);
+  if(count <= writeFd || info.reserved2 < sizeof(int) + count + (writeFd + 1) * IntPtr.Size)
+   throw new InvalidOperationException("Incomplete inherited Chrome debugging pipes");
+  int handles = sizeof(int) + count;
+  read = Marshal.ReadIntPtr(info.reserved3, handles + readFd * IntPtr.Size);
+  write = Marshal.ReadIntPtr(info.reserved3, handles + writeFd * IntPtr.Size);
+  if(read == IntPtr.Zero || read == new IntPtr(-1) || write == IntPtr.Zero || write == new IntPtr(-1))
+   throw new InvalidOperationException("Invalid inherited Chrome debugging pipe handle");
+  // Chrome must not inherit the guardian's control/stdout/stderr pipes.
+  foreach(int stream in new[] { -10, -11, -12 }) {
+   IntPtr handle = GetStdHandle(stream);
+   if(handle != IntPtr.Zero && handle != new IntPtr(-1) && !SetHandleInformation(handle, 1, 0))
+    throw new Win32Exception();
+  }
+  return " --remote-debugging-io-pipes=" + (ulong)read.ToInt64() + "," + (ulong)write.ToInt64();
+ }
+ public static uint Start(string exe,string command,bool debuggingPipe) {
   job=CreateJobObject(IntPtr.Zero,null); if(job==IntPtr.Zero) throw new Win32Exception();
   var limits=new EXTENDED(); limits.basic.flags=0x2000;
   if(!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(limits))) throw new Win32Exception();
   var si=new STARTUPINFO(); si.cb=Marshal.SizeOf(si); PROCESS_INFORMATION pi;
-  if(!CreateProcess(exe,new StringBuilder(command),IntPtr.Zero,IntPtr.Zero,false,4,IntPtr.Zero,null,ref si,out pi)) throw new Win32Exception();
+  IntPtr read = IntPtr.Zero, write = IntPtr.Zero;
+  if(debuggingPipe) command += PipeArguments(out read,out write);
+  try {
+   if(!CreateProcess(exe,new StringBuilder(command),IntPtr.Zero,IntPtr.Zero,debuggingPipe,4,IntPtr.Zero,null,ref si,out pi))
+    throw new Win32Exception();
+  } finally {
+   if(debuggingPipe) {
+    CloseHandle(read);
+    CloseHandle(write);
+   }
+  }
   if(!AssignProcessToJobObject(job,pi.process)) { TerminateProcess(pi.process,1); CloseHandle(pi.process); CloseHandle(pi.thread); throw new Win32Exception(); }
   ResumeThread(pi.thread); CloseHandle(pi.thread); browser=pi.process; return pi.pid;
  }
@@ -100,19 +139,82 @@ public static class PeBrowserJob {
  }
  [DllImport("kernel32")] static extern IntPtr GetStdHandle(int n);
  [DllImport("kernel32")] static extern bool ReadFile(IntPtr h,byte[] b,uint n,out uint read,IntPtr ov);
+ [DllImport("shell32", CharSet=CharSet.Unicode, SetLastError=true)]
+ static extern IntPtr CommandLineToArgvW(string command,out int count);
+ [DllImport("kernel32")] static extern IntPtr LocalFree(IntPtr memory);
+
+ static bool MatchesApp(string command,string profile,string appSwitch,string appId) {
+  if(string.IsNullOrEmpty(command)) return false;
+  int count;
+  IntPtr argv=CommandLineToArgvW("chrome.exe "+command,out count);
+  if(argv==IntPtr.Zero) throw new Win32Exception();
+  try {
+   bool sameProfile=false, sameApp=false;
+   for(int i=1;i<count;i++) {
+    string arg=Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv,i*IntPtr.Size));
+    sameProfile |= string.Equals(arg,"--user-data-dir="+profile,StringComparison.OrdinalIgnoreCase);
+    sameApp |= string.Equals(arg,appSwitch+appId,StringComparison.Ordinal);
+   }
+   return sameProfile && sameApp;
+  } finally { LocalFree(argv); }
+ }
+
+ static void SweepApp(string profile,string manifestId) {
+  // Chromium's GenerateAppIdFromManifestId hashes the URL twice before encoding it.
+  var id=new StringBuilder(32);
+  using(var sha=SHA256.Create()) {
+   byte[] hash=sha.ComputeHash(sha.ComputeHash(Encoding.UTF8.GetBytes(manifestId)));
+   for(int i=0;i<16;i++) id.Append((char)('a'+(hash[i]>>4))).Append((char)('a'+(hash[i]&15)));
+  }
+  string appId=id.ToString();
+  using(var uninstall=Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall",true)) {
+   if(uninstall!=null) foreach(string name in uninstall.GetSubKeyNames()) {
+    bool owned;
+    using(var key=uninstall.OpenSubKey(name))
+     owned=key!=null && MatchesApp(key.GetValue("UninstallString") as string,profile,"--uninstall-app-id=",appId);
+    if(owned) uninstall.DeleteSubKeyTree(name,false);
+   }
+  }
+  string desktop=Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+  string programs=Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+  string[] locations={Path.Combine(programs,"Chrome Apps"),desktop};
+  var shellType=Type.GetTypeFromProgID("WScript.Shell",true);
+  object shell=Activator.CreateInstance(shellType);
+  try {
+   foreach(string location in locations) {
+    if(!Directory.Exists(location)) continue;
+    foreach(string file in Directory.EnumerateFiles(location,"*.lnk")) {
+     object link=shellType.InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{file});
+     string args;
+     try { args=link.GetType().InvokeMember("Arguments",BindingFlags.GetProperty,null,link,null) as string; }
+     finally { Marshal.FinalReleaseComObject(link); }
+     if(MatchesApp(args,profile,"--app-id=",appId)) File.Delete(file);
+    }
+   }
+  } finally { Marshal.FinalReleaseComObject(shell); }
+ }
+
  public static void Main(string[] a) {
   if(a.Length==2 && a[0]=="--profile-available") { ProfileAvailable(a[1]); return; }
   if(a.Length==3 && a[0]=="--create-outside-job") { CreateOutsideJob(a[1],a[2]); return; }
   Timeline=System.IO.Path.Combine(System.IO.Path.GetDirectoryName(a[6]),"guardian-timeline.jsonl");
   bool graceful=false; int budget=int.Parse(a[7]);
-  try { uint pid=Start(a[0],a[1]); Console.WriteLine(pid); Console.Out.Flush(); uint read; byte[] next=new byte[1]; var command=new StringBuilder(); while(ReadFile(GetStdHandle(-10),next,1,out read,IntPtr.Zero) && read>0 && next[0]!=10 && command.Length<32) command.Append((char)next[0]); if(command.Length>1 && command[0]=='C') { graceful=true; int parsed; if(int.TryParse(command.ToString().Substring(1),out parsed)) budget=Math.Max(1,Math.Min(budget,parsed)); } }
+  try { uint pid=Start(a[0],a[1],a.Length>8 && a[8]=="--debugging-pipe"); Console.WriteLine(pid); Console.Out.Flush(); uint read; byte[] next=new byte[1]; var command=new StringBuilder(); while(ReadFile(GetStdHandle(-10),next,1,out read,IntPtr.Zero) && read>0 && next[0]!=10 && command.Length<32) command.Append((char)next[0]); if(command.Length>1 && command[0]=='C') { graceful=true; int parsed; if(int.TryParse(command.ToString().Substring(1),out parsed)) budget=Math.Max(1,Math.Min(budget,parsed)); } }
   finally {
    bool gracefulExit=Stop(graceful,budget);
-   bool owned=a[4]=="true" && System.IO.Directory.Exists(a[3]) && System.IO.File.Exists(System.IO.Path.Combine(a[3],".pe-browser-owner")) && System.IO.File.ReadAllText(System.IO.Path.Combine(a[3],".pe-browser-owner"))==a[2];
+   string ownerFile=Path.Combine(a[3],".pe-browser-owner");
+   bool owned=File.Exists(ownerFile) && File.ReadAllText(ownerFile)==a[2];
+   string claim=Path.Combine(a[3],".pe-browser-app");
+   string uninstalled=Path.Combine(Path.GetDirectoryName(a[6]),"app-uninstalled");
    string profile=a[3].StartsWith(@"\\?\") ? a[3] : @"\\?\"+a[3];
    bool cleaned=false;
    for(int i=0;i<100 && Remaining()>0;i++) { try {
-    if(owned && System.IO.Directory.Exists(profile)) System.IO.Directory.Delete(profile,true);
+    if(owned && File.Exists(claim)) {
+     string manifestId=File.ReadAllText(claim);
+     SweepApp(a[3],manifestId);
+     if(File.Exists(uninstalled) && File.ReadAllText(uninstalled)==manifestId) File.Delete(claim);
+    }
+    if(owned && a[4]=="true" && System.IO.Directory.Exists(profile)) System.IO.Directory.Delete(profile,true);
     if(System.IO.File.Exists(a[5]) && System.IO.File.ReadAllText(a[5])==a[2]) System.IO.File.Delete(a[5]);
     Observe("profile.lock.released");
     System.IO.File.WriteAllText(a[6],gracefulExit ? "clean" : "Owned browser required forced termination; graceful profile flush is unproven"); cleaned=true; break;

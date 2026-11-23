@@ -5,6 +5,11 @@ import { randomUUID } from "node:crypto";
 export async function fixtureServer() {
   const html = await readFile(new URL("./page.html", import.meta.url));
   const gesturesHtml = await readFile(new URL("./gestures.html", import.meta.url));
+  // A solid 192x192 PNG satisfies Chrome's manifest icon check.
+  const appIcon = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAMAAAADAAQMAAABoEv5EAAAABlBMVEUiiMwAAABSDrcfAAAAHElEQVR4nO3BMQEAAADCoPVPbQ0PoAAAAADg1wASwAAB0sGsvgAAAABJRU5ErkJggg==",
+    "base64",
+  );
   const requests: string[] = [];
   const sessionCookie = `pe_fixture_auth=${randomUUID()}`;
   const authRequests: {
@@ -48,6 +53,28 @@ export async function fixtureServer() {
       response.setHeader("content-type", "text/html");
       response.end(
         "<button id=\"frame-button\" onclick=\"this.textContent=event.isTrusted?'Frame trusted':'Frame untrusted'\">Frame action</button>",
+      );
+    } else if (request.url === "/app.webmanifest") {
+      response.setHeader("content-type", "application/manifest+json");
+      response.end(
+        JSON.stringify({
+          id: "/pe-fixture-app",
+          name: "Pe browser app fixture",
+          start_url: "/app",
+          scope: "/",
+          display: "standalone",
+          display_override: ["window-controls-overlay"],
+          icons: [{ src: "/app-icon.png", sizes: "192x192", type: "image/png" }],
+        }),
+      );
+    } else if (request.url === "/app-icon.png") {
+      response.setHeader("content-type", "image/png");
+      response.end(appIcon);
+    } else if (request.url === "/app") {
+      response.setHeader("content-type", "text/html");
+      response.end(
+        '<link rel="manifest" href="/app.webmanifest"><h1>App fixture</h1>' +
+          "<button onclick=\"if (event.isTrusted) this.textContent='Pressed'\">Press</button>",
       );
     } else if (request.url === "/gestures") {
       response.setHeader("content-type", "text/html");

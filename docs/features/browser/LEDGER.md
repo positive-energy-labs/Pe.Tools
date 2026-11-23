@@ -25,6 +25,9 @@
 
 - 2026-10-24, the owner said, “concurrency is a starting-line feature, one step beyond poc, but none-negotiable for adoption.” The browser library must support concurrent sessions before adoption.
 
+- 2026-11-23: Installed app windows use the manifest id resolved by Chrome and the driveable page target of the native app window. The guarded local CDP pipe exposes PWA commands in Chrome 157 on Windows. The keeper owns install and uninstall for CLI and library sessions. [Launch and cleanup](../../../ts/packages/browser/src/app-window.ts), [A10 acceptance](../../../ts/packages/browser/tests/acceptance.test.ts).
+- 2026-11-23: App page leases only detach because closing the last app window can exit Chrome before uninstall. The Windows guardian matches the claimed Chrome app id and exact profile when it sweeps shortcuts and uninstall entries. An explicit profile keeps the claim after a crash so the next app launch can uninstall the profile registration. [Windows guardian](../../../ts/packages/browser/native/Guardian.cs), [A10 acceptance](../../../ts/packages/browser/tests/acceptance.test.ts).
+
 ## Tried & rejected
 
 - 2026-10-25: Escape does not dismiss the focus-expanded table query fold. A demo-lane actor leaves it through the pane title (`[data-slot="pane-title"]`) before the next grid edit (`t3/browser-cutover-surface`, `c19f5a64`).

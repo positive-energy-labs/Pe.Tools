@@ -30,7 +30,15 @@ Wait for a bounded observable condition: a target control, application state, ma
 
 navigate.json contains {"url":"https://example.com"}. Use the returned session and target ids, and keep them explicit on subsequent commands. Re-enumerate targets after tabs change. --params-file FILE or --params-stdin carries structured JSON safely, especially in PowerShell; avoid embedding JSON in shell arguments. --home DIR isolates receipts; repeat the same --home DIR on every command for that session. --browser is privileged browser-level raw CDP, with effects outside a single page lease.
 
-Launch defaults to headless with a private temporary profile. Drive and measure headless: it has no OS window, so nothing on the owner's screen can cover it, and it keeps drawing frames and running timers at full rate. Use --visible only when a person needs to watch; a visible window keeps drawing when covered or off-screen, but stops when minimized, and the owner can resize or close it. Record the mode with any timing measurement, and do not compare measurements across modes. The page viewport is fixed at launch: --viewport WxH (default 1600x900) sizes the window so innerWidth and innerHeight match for the whole session. Do not set an Emulation device-metrics override on a session page; it lifts when your client disconnects, so the page relayouts on every connect.
+Launch defaults to headless with a private temporary profile. Drive and measure headless: it has no OS window, so nothing on the owner's screen can cover it, and it keeps drawing frames and running timers at full rate. Use --visible when a person needs to watch. A visible window keeps drawing when covered or off-screen, but stops when minimized, and the owner can resize or close it. Record the mode with any timing measurement. --viewport WxH (default 1600x900) sizes the real window so innerWidth and innerHeight match at launch. An Emulation device-metrics override lifts when its client disconnects and causes the page to relayout.
+
+Use ${command} launch --app URL --viewport 960x680 to open a visible installed Chrome app window. The page needs a web manifest with "display_override": ["window-controls-overlay"]. Use the returned targetId for gestures and page calls. To read the titlebar, evaluate navigator.windowControlsOverlay.visible and navigator.windowControlsOverlay.getTitlebarAreaRect(). Chrome without the experimental PWA commands reports PwaDomainUnavailable.
+
+To resize the app for a breakpoint, use the following raw calls with JSON parameters in a file or on stdin.
+
+1. Call Runtime.evaluate --target TARGET with {"expression":"[innerWidth, innerHeight]","returnByValue":true}.
+2. Call Browser.getWindowForTarget --browser with {"targetId":"TARGET"}. Add desired inner size minus measured inner size to the reported outer bounds for each axis.
+3. Call Browser.setWindowBounds --browser with {"windowId":ID,"bounds":{"width":OUTER_WIDTH,"height":OUTER_HEIGHT}} using the calculated numbers. Read the inner size again and correct any remaining difference.
 
 An explicit --profile DIR retains a dedicated automation profile and its sign-in state. Retain it only when the task calls for persistence. Attaching to daily Chrome requires the person's consent through Chrome's remote-debugging UI; the agent cannot approve that prompt. Google sign-in remains a manual human step. Do not clone a daily profile or extract credentials to work around consent or sign-in.
 
@@ -72,6 +80,8 @@ Watch Runtime.exceptionThrown and Network.loadingFailed alongside the success ev
 A page lease is exclusive across clients of the same session. Use another target for independent work. Release pages before session.disconnect() to leave their tabs available for the next client. Disconnect ends this client's connection; it does not mean the browser was stopped.
 
 Use browser.close() to end an owned session. Attached cleanup closes only tabs this library created and disconnects; release borrowed tabs instead of closing them. Raw CDP is privileged, so custody is not a security sandbox. After CLI stop, list excludes the closed session and status SESSION reports SessionClosed. Preserve user tabs and any explicitly retained session; report its id and why it remains.
+
+Owned app sessions uninstall their app on stop. If uninstall fails, the keeper still closes Chrome and records the error under appCleanup in terminal.json. Use a temporary profile unless you need to retain sign-in state.
 
 Put observer disposal, page release, and session/browser cleanup in finally. A Node readline driver must also close its interface and pause input in finally when it owns stdin. An open input handle can keep the driver alive after browser cleanup; inspect handles before calling that a browser leak.
 

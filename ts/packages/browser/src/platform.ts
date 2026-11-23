@@ -5,7 +5,9 @@ import { join, resolve } from "node:path";
 import { BrowserError } from "./errors.ts";
 import { windowsGuardianExecutable, assertPackagedProfileAvailable } from "./native-guardian.ts";
 import { isSea } from "node:sea";
+import { Readable, Writable } from "node:stream";
 import { CLOSE_BUDGET_MS } from "./receipts.ts";
+import type { PipeEndpoint } from "./cdp.ts";
 import { runtimeRoot } from "@pe/runtime/runtime-owner";
 
 import { stateTree } from "@pe/host-contracts/service-identity";
@@ -175,6 +177,7 @@ export async function createOutsideJob(
 export interface Guardian {
   process: ChildProcess;
   pid: number;
+  debugging?: PipeEndpoint;
   stop(timeoutMs?: number): Promise<void>;
 }
 export async function launchGuarded(config: {
@@ -185,8 +188,12 @@ export async function launchGuarded(config: {
   profile: string;
   temporary: boolean;
   lock: string;
+  debuggingPipe?: boolean;
 }): Promise<Guardian> {
   await mkdir(config.directory, { recursive: true });
+  const stdio: "pipe"[] = config.debuggingPipe
+    ? ["pipe", "pipe", "pipe", "pipe", "pipe"]
+    : ["pipe", "pipe", "pipe"];
   let child: ChildProcess;
   if (process.platform === "win32") {
     const executable = await windowsGuardianExecutable(config.directory);
@@ -202,18 +209,19 @@ export async function launchGuarded(config: {
         config.lock,
         join(config.directory, "guardian-cleanup.txt"),
         String(CLOSE_BUDGET_MS),
+        ...(config.debuggingPipe ? ["--debugging-pipe"] : []),
       ],
-      { detached: true, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] },
+      { detached: true, windowsHide: true, stdio },
     );
   } else {
     const script = join(config.directory, "guardian.mjs");
     await writeFile(
       script,
-      `import {spawn} from 'node:child_process';import fs from 'node:fs';const c=JSON.parse(process.argv[2]);const p=spawn(c.executable,c.args,{detached:true,stdio:'ignore'});console.log(p.pid);let stopped=false;function stop(){if(stopped)return;stopped=true;try{process.kill(-p.pid,'SIGKILL')}catch (error) { console.error("platform: asynchronous operation failed", error); };if(c.temporary&&fs.readFileSync(c.profile+'/.pe-browser-owner','utf8')===c.id)fs.rmSync(c.profile,{recursive:true,force:true});try{if(fs.readFileSync(c.lock,'utf8')===c.id)fs.unlinkSync(c.lock)}catch (error) { console.error("platform: asynchronous operation failed", error); };process.exit()}process.stdin.resume();process.stdin.on('end',stop);process.on('SIGTERM',stop);`,
+      `import {spawn} from 'node:child_process';import fs from 'node:fs';const c=JSON.parse(process.argv[2]);const p=spawn(c.executable,c.args,{detached:true,stdio:c.debuggingPipe?['ignore','ignore','ignore',3,4]:'ignore'});console.log(p.pid);let stopped=false;function stop(){if(stopped)return;stopped=true;try{process.kill(-p.pid,'SIGKILL')}catch (error) { console.error("platform: asynchronous operation failed", error); };if(c.temporary&&fs.readFileSync(c.profile+'/.pe-browser-owner','utf8')===c.id)fs.rmSync(c.profile,{recursive:true,force:true});try{if(fs.readFileSync(c.lock,'utf8')===c.id)fs.unlinkSync(c.lock)}catch (error) { console.error("platform: asynchronous operation failed", error); };process.exit()}process.stdin.resume();process.stdin.on('end',stop);process.on('SIGTERM',stop);`,
     );
     child = spawn(process.execPath, [script, JSON.stringify(config)], {
       detached: true,
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio,
     });
   }
   let stderr = "";
@@ -243,9 +251,15 @@ export async function launchGuarded(config: {
       }
     });
   });
+  const [, , , writable, readable] = child.stdio;
+  const debugging =
+    readable instanceof Readable && writable instanceof Writable
+      ? { readable, writable }
+      : undefined;
   return {
     process: child,
     pid,
+    debugging,
     stop: async (timeoutMs = CLOSE_BUDGET_MS) => {
       child.stdin?.end(`C${Math.max(1, Math.ceil(timeoutMs))}\n`);
       if (child.exitCode === null)

@@ -35,6 +35,22 @@ function powershell<T>(script: string, input?: unknown): Promise<T> {
   });
 }
 
+export function windowsAppRegistrations(profile: string) {
+  return powershell<{ uninstall: string[]; shortcuts: string[] }>(
+    `$profile=[Console]::In.ReadToEnd() | ConvertFrom-Json
+    $escaped=[regex]::Escape($profile)
+    $pattern='(?i)(?:^|\\s)--user-data-dir=(?:"'+$escaped+'"|'+$escaped+')(?=\\s|$)'
+    $uninstall=@(Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' -ErrorAction SilentlyContinue |
+      Where-Object UninstallString -Match $pattern | Select-Object -ExpandProperty PSChildName)
+    $shell=New-Object -ComObject WScript.Shell
+    $locations=@((Join-Path ([Environment]::GetFolderPath('Programs')) 'Chrome Apps'),[Environment]::GetFolderPath('DesktopDirectory'))
+    $shortcuts=@(Get-ChildItem -LiteralPath $locations -Filter '*.lnk' -File -ErrorAction SilentlyContinue |
+      Where-Object { $shell.CreateShortcut($_.FullName).Arguments -match $pattern } | Select-Object -ExpandProperty FullName)
+    ConvertTo-Json -Compress -InputObject @{uninstall=$uninstall;shortcuts=$shortcuts}`,
+    profile,
+  );
+}
+
 export async function processIdentities(pids: number[]): Promise<ProcessIdentity[]> {
   if (!pids.length) return [];
   if (pids.some((pid) => !Number.isSafeInteger(pid) || pid <= 0))

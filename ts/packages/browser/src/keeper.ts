@@ -14,6 +14,7 @@ import { acquireAttachment, releaseAttachment, type AttachmentLock } from "./att
 import { guardianClient } from "./attached-guardian.ts";
 import { browserWorkerCommand } from "./worker.ts";
 import { BrowserError } from "./errors.ts";
+import { launchApp, overlayFeature, uninstallApp } from "./app-window.ts";
 import {
   activeEndpoint,
   assertProfileAvailable,
@@ -50,40 +51,55 @@ export const defaultViewport = { width: 1600, height: 900 };
  * Size the real window until the page viewport is exactly `want`. An Emulation override would lift
  * whenever its CDP client detached, so every connect and disconnect would relayout the page.
  */
-async function holdViewport(cdp: CdpClient, targetId: string, want: Viewport): Promise<void> {
-  const { sessionId } = (await cdp.sendRaw("Target.attachToTarget", {
+async function holdViewport(
+  cdp: CdpClient,
+  targetId: string,
+  want: Viewport,
+  app = false,
+): Promise<void> {
+  const { sessionId } = await cdp.send("Target.attachToTarget", {
     targetId,
     flatten: true,
-  })) as {
-    sessionId: string;
-  };
+  });
   try {
-    const { windowId } = (await cdp.sendRaw("Browser.getWindowForTarget", { targetId })) as {
-      windowId: number;
-    };
-    let got: [number, number] = [0, 0];
-    for (let attempt = 0; attempt < 5; attempt++) {
+    const { windowId } = await cdp.send("Browser.getWindowForTarget", { targetId });
+    let got: [number, number, boolean?] = [0, 0];
+    for (let attempt = 0; attempt <= 5; attempt++) {
       got = (
         (await cdp.sendRaw(
           "Runtime.evaluate",
-          { expression: "[innerWidth, innerHeight]", returnByValue: true },
+          {
+            expression: app
+              ? "[innerWidth, innerHeight, !!(navigator.windowControlsOverlay?.visible && navigator.windowControlsOverlay.getTitlebarAreaRect().width > 0)]"
+              : "[innerWidth, innerHeight]",
+            returnByValue: true,
+          },
           { sessionId },
-        )) as { result: { value: [number, number] } }
+        )) as { result: { value: [number, number, boolean?] } }
       ).result.value;
-      if (got[0] === want.width && got[1] === want.height) return;
-      const { bounds } = (await cdp.sendRaw("Browser.getWindowBounds", { windowId })) as {
-        bounds: { width: number; height: number };
-      };
-      await cdp.sendRaw("Browser.setWindowBounds", {
-        windowId,
-        bounds: {
-          windowState: "normal",
-          width: bounds.width + want.width - got[0],
-          height: bounds.height + want.height - got[1],
-        },
-      });
+      const matches = got[0] === want.width && got[1] === want.height;
+      if (matches && (!app || got[2])) return;
+      if (attempt === 5) break;
+      if (!matches) {
+        const { bounds } = await cdp.send("Browser.getWindowBounds", { windowId });
+        if (bounds.width === undefined || bounds.height === undefined)
+          throw new BrowserError("ViewportUnavailable", "Chrome did not report window dimensions");
+        await cdp.send("Browser.setWindowBounds", {
+          windowId,
+          bounds: {
+            windowState: "normal",
+            width: bounds.width + want.width - got[0],
+            height: bounds.height + want.height - got[1],
+          },
+        });
+      }
       await new Promise((done) => setTimeout(done, 100));
     }
+    if (app && !got[2])
+      throw new BrowserError(
+        "AppOverlayUnavailable",
+        "Chrome did not activate Window Controls Overlay for this app",
+      );
     throw new BrowserError(
       "ViewportUnavailable",
       `Viewport ${want.width}x${want.height} not reached; the window gives ${got[0]}x${got[1]}`,
@@ -116,6 +132,9 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
   let server: Server | undefined;
   let lock: string | undefined;
   let allocatedProfile: string | undefined;
+  let appManifestId: string | undefined;
+  let appClaimFile: string | undefined;
+  let appCleanup: SessionReceipt["appCleanup"];
   let info: SessionInfo = {
     id: config.id,
     custody: config.open ? "owned" : "attached",
@@ -138,6 +157,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
       ...(receipt ?? { controlPort: 0, token: config.token }),
       info,
       status,
+      ...(appCleanup ? { appCleanup } : {}),
       ...(errorText ? { error: errorText, errorCode, errorData } : {}),
     });
   };
@@ -150,6 +170,10 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
         outcome: "not-sent",
       });
     // Borrowed tabs can be released, never closed by lifecycle cleanup.
+    if (close && targetId === info.targetId)
+      throw new BrowserError("AppTargetReleaseOnly", "Release the app page or stop its session", {
+        outcome: "not-sent",
+      });
     if (close && !lease.created)
       throw new BrowserError("BorrowedPage", "Borrowed page cannot be closed; use release", {
         outcome: "not-sent",
@@ -181,6 +205,21 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           if (server) yield* ignore(() => new Promise<void>((done) => server!.close(() => done())));
           yield* ignore(() => trace("server.closed"));
           if (cdp) {
+            if (appManifestId) {
+              const manifestId = appManifestId;
+              const client = cdp;
+              yield* ignore(async () => {
+                try {
+                  await uninstallApp(client, manifestId);
+                  if (process.platform === "win32")
+                    await writeFile(join(directory, "app-uninstalled"), manifestId);
+                  else if (appClaimFile) await rm(appClaimFile, { force: true });
+                  appCleanup = { manifestId };
+                } catch (error) {
+                  appCleanup = { manifestId, error: String(error) };
+                }
+              });
+            }
             // Owned browser shutdown closes all tabs once; only attachments need per-target retirement.
             for (const targetId of config.open ? [] : created)
               yield* ignore(() =>
@@ -278,21 +317,32 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           await writeFile(join(profile, ".pe-browser-owner"), config.id);
           // Endpoint freshness is tied to this owned launch, never a stale prior file.
           await rm(join(profile, "DevToolsActivePort"), { force: true });
-          const args = options.args ?? [];
+          let args = options.args ?? [];
           if (
             args.some((arg) => /^--(user-data-dir|remote-debugging|headless)(?:[=-]|$)/.test(arg))
           )
             throw new Error("Launch args cannot override lifecycle profile/debugging/mode flags");
+          if (options.app) {
+            const enable = "--enable-features=";
+            const features = args.filter((arg) => arg.startsWith(enable));
+            args = [
+              ...args.filter((arg) => !arg.startsWith(enable)),
+              enable +
+                [...features.map((arg) => arg.slice(enable.length)), overlayFeature].join(","),
+            ];
+          }
           guardian = await launchGuarded({
             id: config.id,
             directory,
             executable,
             profile,
             temporary: !options.profile,
+            debuggingPipe: options.app !== undefined,
             lock,
             args: [
               "--remote-debugging-address=127.0.0.1",
               "--remote-debugging-port=0",
+              ...(options.app ? ["--remote-debugging-pipe"] : []),
               `--user-data-dir=${profile}`,
               "--no-first-run",
               "--no-default-browser-check",
@@ -342,7 +392,15 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
           });
         }
         if (config.open) {
-          cdp = await connectCdp(info.endpoint, { timeoutMs: config.open.timeoutMs ?? 20000 });
+          const debugging = guardian?.debugging;
+          if (config.open.app && !debugging)
+            throw new BrowserError(
+              "PwaDomainUnavailable",
+              "Chrome PWA commands require a local CDP pipe",
+            );
+          cdp = await connectCdp(debugging ?? info.endpoint, {
+            timeoutMs: config.open.timeoutMs ?? 20000,
+          });
         } else {
           await persistCreated();
           const guardianFile = join(directory, "attached-guardian.json");
@@ -380,11 +438,45 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
         )) as { product: string };
         info.browserVersion = version.product;
         if (config.open) {
-          const { targetInfos } = (await cdp.sendRaw("Target.getTargets")) as {
-            targetInfos: { targetId: string; type: string }[];
-          };
-          for (const target of targetInfos.filter((target) => target.type === "page"))
-            await holdViewport(cdp, target.targetId, viewport);
+          const { targetInfos } = await cdp.send("Target.getTargets");
+          const pages = targetInfos.filter((target) => target.type === "page");
+          if (config.open.app) {
+            const source = pages.find((target) => target.url === "about:blank");
+            if (!source) throw new BrowserError("AppTargetUnavailable", "No Chrome startup page");
+            const signal = AbortSignal.timeout(config.open.timeoutMs ?? 20000);
+            const claimFile = join(allocatedProfile ?? directory, ".pe-browser-app");
+            appClaimFile = claimFile;
+            const previous = await readFile(claimFile, "utf8").catch(
+              (error: NodeJS.ErrnoException) => {
+                if (error.code === "ENOENT") return undefined;
+                throw error;
+              },
+            );
+            if (previous !== undefined) {
+              const url = URL.parse(previous);
+              if (!url || !["http:", "https:"].includes(url.protocol) || url.href !== previous)
+                throw new BrowserError(
+                  "InvalidAppClaim",
+                  "The profile has an invalid app cleanup claim",
+                );
+              await uninstallApp(cdp, previous);
+              await rm(claimFile);
+            }
+            info.targetId = await launchApp(
+              cdp,
+              source.targetId,
+              config.open.app,
+              signal,
+              async (id) => {
+                await writeFile(claimFile, id, { flag: "wx", flush: true });
+                appManifestId = id;
+              },
+            );
+            await holdViewport(cdp, info.targetId, viewport, true);
+            await cdp.send("Target.closeTarget", { targetId: source.targetId });
+          } else {
+            for (const target of pages) await holdViewport(cdp, target.targetId, viewport);
+          }
         }
       });
       cdp!.subscribe((event) => {
@@ -450,7 +542,9 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
                 leases.set(targetId, {
                   socket,
                   sessionId: attached.sessionId,
-                  created: info.custody === "owned" || own || created.has(targetId),
+                  created:
+                    targetId !== info.targetId &&
+                    (info.custody === "owned" || own || created.has(targetId)),
                 });
                 if (args.url && !own)
                   await cdp!.sendRaw(
