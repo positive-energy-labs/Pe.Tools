@@ -16,7 +16,7 @@ import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { documentHomes } from "./bridge.ts";
 import { openShellState } from "./places.ts";
 import type { ShellState } from "./shell-state.ts";
-import { shellRoster } from "./session-inventory.ts";
+import { lineageWorkMoves, shellRoster } from "./session-inventory.ts";
 import type {
   ShellDomain,
   ShellVector,
@@ -1889,21 +1889,7 @@ export const peRoutesLayer = (
                         snapshot,
                         (applications, finish) => {
                           inventoryInput.committed = previous;
-                          const moves = applications.map(({ event, from, to }) => {
-                            if (
-                              !to ||
-                              !event.fromFence ||
-                              !event.toFence ||
-                              event.fromFence.incarnationId !== event.toFence.incarnationId ||
-                              event.fromFence.openId !== event.toFence.openId
-                            )
-                              throw Error("Save As lineage lacks an attested destination lifetime");
-                            const lifetime = {
-                              address: null,
-                              ref: { session: to.ref.session, openId: event.fromFence.openId },
-                            };
-                            return { from: from ? [from, lifetime] : [lifetime], to };
-                          });
+                          const moves = lineageWorkMoves(applications);
                           const heads = applications.flatMap(({ from, to }) =>
                             from?.address && to?.address && from.ref.session === to.ref.session
                               ? [{ session: from.ref.session, from: from.address, to: to.address }]

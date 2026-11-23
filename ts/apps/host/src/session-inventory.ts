@@ -25,7 +25,8 @@ import {
 import { listBridgeSessions } from "./local-ops.ts";
 import type { DoorFailure, RequestIdentity } from "@pe/host-internal/request-contracts";
 import { RevitBridge, type BridgeSessionView } from "@pe/host-internal/bridge";
-import type { ShellRoster } from "./shell-state.ts";
+import type { LineageApplication, ShellRoster } from "./shell-state.ts";
+import type { RouteWorkspace } from "@pe/runtime";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
   captureInput,
@@ -79,6 +80,26 @@ export const shellRoster = Effect.fnUntraced(function* (snapshot: readonly Bridg
   });
   return { documents, sessions, lineage } satisfies ShellRoster;
 });
+
+export function lineageWorkMoves(
+  applications: readonly LineageApplication[],
+): Parameters<RouteWorkspace["applyDocumentLineage"]>[0] {
+  return applications.map(({ event, from, to }) => {
+    if (
+      !to ||
+      !event.fromFence ||
+      !event.toFence ||
+      event.fromFence.incarnationId !== event.toFence.incarnationId ||
+      event.fromFence.openId !== event.toFence.openId
+    )
+      throw Error("Save As lineage lacks an attested destination lifetime");
+    const lifetime = {
+      address: null,
+      ref: { session: to.ref.session, openId: event.fromFence.openId },
+    };
+    return { from: from ? [from, lifetime] : [lifetime], to };
+  });
+}
 
 export interface DocumentRow {
   readonly session: string;

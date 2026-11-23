@@ -9,6 +9,8 @@ import {
   threadHeadSchema,
   bindWork,
   workKey,
+  documentKeySchema,
+  documentLineageEventSchema,
   type ThreadHead,
 } from "@pe/agent-contracts";
 import { tools } from "@pe/mcps/product-actions";
@@ -35,6 +37,8 @@ import { Spawner } from "../src/harness/spawner.ts";
 import { MachineOwner } from "../src/machine.ts";
 import { createPeRoutes, fileRouteDocumentStore, makeHostPeRoutes } from "../src/pe-routes.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
+import { createShellState } from "../src/shell-state.ts";
+import { lineageWorkMoves } from "../src/session-inventory.ts";
 import { human, pea, actAs } from "./callers.ts";
 import { detachedBridge, registryService } from "./effect-test.ts";
 
@@ -285,13 +289,20 @@ const open = {
 } as const;
 const path = "http://host/pe/route-state/test?open=session/closed";
 
-test("HTTP addressless Work survives workspace recreation and Save As carries it once", async () => {
+test("HTTP addressless Work survives workspace recreation and Save As ingest moves it once", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pe-work-"));
   try {
     const store = fileRouteDocumentStore(stateFixture(join(directory, "work")));
+    const shell = createShellState({
+      incarnation: 1,
+      initial: { places: { places: [], fields: {} }, lineage: {}, selected: null, disposition: {} },
+      persist: () => {},
+      now: () => 0,
+    });
     const app = createPeRoutes({
       registrations,
       store,
+      shell,
       heads: { observe: () => () => {} },
       navigation: { documents: async () => [], threads: async () => [] },
     });
@@ -329,8 +340,43 @@ test("HTTP addressless Work survives workspace recreation and Save As carries it
     expect(await (await asHuman(app)(apply())).json()).toMatchObject({ ok: true });
     const addressed = `${path}&target=${encodeURIComponent("C:\\Models\\Saved.rvt")}`;
     expect(await (await asHuman(app)(new Request(addressed))).json()).toMatchObject({
+      revision: 0,
+    });
+    const fromKey = documentKeySchema.parse("project:unsaved:previous");
+    const toKey = documentKeySchema.parse("project:file:saved");
+    const fromFence = { incarnationId: "incarnation", openId: open.open.openId, keyEpoch: 0 };
+    const toFence = { ...fromFence, keyEpoch: 1 };
+    const saved = address("C:/Models/Saved.rvt");
+    const event = documentLineageEventSchema.parse({
+      lineageId: "work-save",
+      seq: 1,
+      incarnationId: fromFence.incarnationId,
+      kind: "save-as",
+      fromKey,
+      toKey,
+      fromFence,
+      toFence,
+      sourceClosed: false,
+    });
+    await shell.ingest({
+      documents: [{ key: fromKey, fence: fromFence, binding: { address: null, ref: open.open } }],
+      sessions: [],
+      lineage: [],
+    });
+    const save = {
+      documents: [{ key: toKey, fence: toFence, binding: { address: saved, ref: open.open } }],
+      sessions: [],
+      lineage: [event],
+    };
+    await shell.ingest(save, (applications, finish) =>
+      app.workspace.applyDocumentLineage(lineageWorkMoves(applications), finish),
+    );
+    expect(await (await asHuman(app)(new Request(addressed))).json()).toMatchObject({
       revision: 2,
       doc: { count: 9 },
+    });
+    await shell.ingest(save, () => {
+      throw Error("Save As moved the store twice");
     });
     expect(await (await asHuman(app)(new Request(addressed))).json()).toMatchObject({
       revision: 2,
