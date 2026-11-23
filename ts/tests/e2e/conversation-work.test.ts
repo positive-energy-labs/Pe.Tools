@@ -1045,7 +1045,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       const commandAt = Date.now();
       await p.click(/^send$/i);
       await p.until(
-        async () => new URL(await p.url()).pathname === "/families",
+        async () => new URL(await p.url()).pathname === "/",
         "explicit Pea context opens its tool",
       );
       expect(new URL(await p.url()).searchParams.get("thread")).toBe(thread);
@@ -1061,18 +1061,19 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           );
         throw cause;
       }
+      expect(new URL(await p.url()).searchParams.get("query")).toBe(JSON.stringify("Ducts"));
       await headTargets(thread);
       expect(await workEvidence(seed.productHome)).toEqual(initial);
       receipt.coverage.explicitPeaOpen = {
         thread,
-        route: "families",
+        route: "home",
         acquisition: "command-id-fenced lease and rendered ack",
         inference: "substituted-acp-adapter",
         nativeTargets: [],
       };
       const beforeHide = Date.now();
       const leased = network
-        .filter((event) => event.method === "PUT" && event.url?.endsWith("/pe/route-view/families"))
+        .filter((event) => event.method === "PUT" && event.url?.endsWith("/pe/route-view/home"))
         .at(-1);
       const instance = (JSON.parse(leased?.data ?? "null") as { instance: string }).instance;
       const window = await p.send("Browser.getWindowForTarget", {
@@ -1093,7 +1094,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
               (event) =>
                 event.at >= beforeHide &&
                 event.method === "DELETE" &&
-                event.url?.endsWith(`/pe/route-view/families/${instance}`),
+                event.url?.endsWith(`/pe/route-view/home/${instance}`),
             ),
           "a hidden window revokes its exact lease",
         );
@@ -1111,7 +1112,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
             (event) =>
               event.at >= shownAt &&
               event.method === "PUT" &&
-              event.url?.endsWith("/pe/route-view/families") &&
+              event.url?.endsWith("/pe/route-view/home") &&
               JSON.parse(event.data ?? "null")?.instance === instance,
           ),
         "showing the retained view renews the same instance",
@@ -1138,7 +1139,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           new URL(event.url).pathname === "/call",
       )
       .map((event) => JSON.parse(event.data ?? "null") as unknown);
-    // Families reads its local Pod chooser. Every other /call remains forbidden, including Revit reads.
+    // Only the host-local Pod inventory may be read through /call in this no-Revit journey.
     for (const call of hostReads)
       expect(call, "only the host-local Pod inventory may be read").toEqual({ key: "pod.list" });
     receipt.coverage.hostReads = hostReads;
