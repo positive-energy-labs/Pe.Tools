@@ -46,7 +46,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
   process.env.PE_LANE = "dev";
   // Initialize the contract barrel before its consumers; parallel jiti import initialization
   // can expose a half-initialized route catalog through its consumer cycle.
-  const { address, bindWork, emptyThreadLifecycle, workKey, harnessEventSchema } =
+  const { bindWork, emptyThreadLifecycle, workKey, harnessEventSchema } =
     await import("../../packages/agent-contracts/src/index.ts");
   const { RouteWorkspace } = await import("../../packages/runtime/src/route-workspace.ts");
   const { createRouteRegistrations } = await import("../../packages/mcps/src/pea/routes.ts");
@@ -69,8 +69,8 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
     );
   }
   await mkdir(artifactDir, { recursive: true });
-  const scope = bindWork("fans", address(OFFICE_ADDRESS));
-  const unsavedScope = bindWork("fans", null, undefined, UNSAVED_REF);
+  const scope = bindWork("fans", fixtureDocumentKey(OFFICE_ADDRESS));
+  const unsavedScope = bindWork("fans", fixtureDocumentKey(UNSAVED_REF));
   const workspace = new RouteWorkspace({
     registrations: constructorWorkRegistrations(createRouteRegistrations()),
     store: fileRouteDocumentStore(stateScope(machine, machine.work)),

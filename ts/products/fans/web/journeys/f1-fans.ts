@@ -2,7 +2,7 @@
 //   node products/fans/web/journeys/f1-fans.ts [--seed N] [--walk 30] [--steps open,selectFan,...]
 // Env: CDP_PORT, CDP_TARGET (own browser), E2E_WEB, E2E_SESSION (the run's controlled session id;
 // the document picker offers only options in it).
-import { DOCUMENT_CHOOSER, WEB, type Page } from "../../../../tests/e2e/cdp.ts";
+import { BOUND, DOCUMENT_CHOOSER, WEB, type Page } from "../../../../tests/e2e/cdp.ts";
 import { fanPortsAgree, part } from "./fan-ports.ts";
 import { fanRosterLabel } from "./fan-roster.ts";
 import { LAYER, marks, settled, type Marks } from "../../../../tests/e2e/marks.ts";
@@ -428,16 +428,19 @@ const rules: Rule[] = [
       const sel = picked(v).map((r) => r.label);
       const fans = fanPortsAgree(v.fanIds, sel);
       if (fans !== true) return fans;
-      const target = new URL(v.url).searchParams.get("target");
-      let doc: unknown = null;
-      try {
-        doc = target === null ? null : JSON.parse(target);
-      } catch {
-        doc = "unparsable";
-      }
-      // The target names one document as an object; a string here is a target encoded twice.
-      if (target !== null && (typeof doc !== "object" || doc === null))
-        return `URL target is ${JSON.stringify(target).slice(0, 80)}`;
+      const targets = new URL(v.url).searchParams.getAll("target");
+      const bindings = await page.evaluate(
+        (selector: string) =>
+          [...document.querySelectorAll(selector)]
+            .filter((chip) => chip.getClientRects().length > 0 && chip.checkVisibility())
+            .map(
+              (chip) =>
+                chip.closest("[data-bound-document]")?.getAttribute("data-bound-document") ?? null,
+            ),
+        BOUND,
+      );
+      if (targets.length > 1 || (targets.length === 1 && !bindings.includes(targets[0]!)))
+        return `URL targets ${JSON.stringify(targets)} vs rendered bindings ${JSON.stringify(bindings)}`;
       const tab = sel.length ? `Fans · ${sel.join(", ")}` : "Fans";
       return v.tab === tab || `tab "${v.tab}" vs selected [${sel}]`;
     },
