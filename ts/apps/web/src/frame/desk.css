@@ -1,6 +1,53 @@
-/* The Desk frame (desk.tsx). Geometry only: kit tokens and kit-drawn marks, no new ones. */
+/* The Desk frame (desk.tsx). Kit tokens and kit planes only: the desk is the kit `desk` plane, a sheet is the
+   kit's `sheet` plane. Marks drawn here are the turned corner and the title block's rule. */
 
-/* Places stand in a column: the strip's tabs stack and each label takes the column's width. */
+/* -- the top bar: the name plate leads the AppBar's caption row ------------------------------- */
+/* The plate: the document's name in the display face, its facts after it, quieter. */
+[data-desk-plate] {
+  flex: 0 1 auto;
+  min-width: 4ch;
+  max-width: 40%;
+  margin-inline-start: var(--gutter);
+  white-space: nowrap;
+  gap: 0.5rem;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+[data-desk-plate] > b {
+  min-width: 2ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-display);
+  font-size: var(--type-title-size);
+  font-weight: var(--weight-strong);
+}
+[data-desk-plate]:is([data-desk-plate="none"], [data-desk-plate="lost"]) > b {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--pe-ink-2);
+}
+[data-desk-plate="lost"] > b {
+  color: var(--pe-caution);
+}
+[data-desk-plate-facts] {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--type-small-size);
+  color: var(--pe-ink-2);
+}
+
+/* -- Places: a narrow column of names, one per line ------------------------------------------- */
+[data-desk-places] {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  padding: calc(var(--gutter) / 2);
+  overflow: auto;
+}
 [data-desk-places] [data-slot="route-tabs"] {
   flex-direction: column;
   align-items: stretch;
@@ -10,12 +57,116 @@
   min-width: 0;
 }
 
-/* The targeting screen: document boxes in as many columns as fit. */
-[data-desk-boxes] {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+/* -- a sheet's title block, at its foot: one heavy rule over it, as on a drawing ---------------- */
+[data-desk-block] {
+  flex: none;
+  min-width: 0;
+  padding-inline: calc(var(--gutter) / 2);
+  border-top: 1.5px solid var(--pe-ink);
+}
+[data-desk-block]:not(:has([data-slot])) {
+  display: none;
+}
+[data-desk-block] [data-slot="situation-band"] {
+  min-height: calc(var(--control-h) + var(--gutter));
+}
+[data-desk-block] [data-slot="situation-name"] {
+  font-family: var(--font-display);
+  font-size: var(--type-title-size);
 }
 
-/* A corner names its sheet in full; the head's title gives way first. */
+/* -- the turned corner: a folded sheet's top corner, with its name beside it ------------------- */
 [data-desk-corner] {
   flex-shrink: 0;
+  gap: 0.375rem;
+  padding-inline: 0 var(--control-pad-x);
+  color: var(--pe-ink-2);
+}
+[data-desk-corner]::before {
+  content: "";
+  flex: none;
+  width: 18px;
+  height: 18px;
+  /* Past the fold the desk shows through; the flap is the paper's underside. */
+  background: linear-gradient(
+    to bottom right,
+    var(--pe-desk) 0 calc(50% - 0.5px),
+    var(--pe-line-2) calc(50% - 0.5px) calc(50% + 0.5px),
+    color-mix(in oklab, var(--pe-ink) 18%, var(--pe-page)) calc(50% + 0.5px)
+  );
+  transition:
+    width var(--motion-control, 120ms),
+    height var(--motion-control, 120ms);
+}
+[data-desk-corner]:is(:hover, :focus-visible) {
+  color: var(--pe-ink);
+}
+[data-desk-corner]:is(:hover, :focus-visible)::before {
+  width: 24px;
+  height: 24px;
+}
+
+/* -- stepping back: every open document is its own desk, its Places small sheets on it --------- */
+[data-desk-boxes] {
+  display: grid;
+  gap: var(--gutter);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+}
+[data-desk-box] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gutter);
+  min-width: 0;
+  min-height: 10rem;
+  padding: var(--gutter);
+  background: color-mix(in oklab, var(--pe-ink) 6%, var(--pe-desk));
+  box-shadow: 0 0 0 1px var(--pe-line-2);
+}
+[data-desk-box][data-here] {
+  box-shadow: 0 0 0 1.5px var(--pe-ink);
+}
+[data-desk-box="unpinned"],
+[data-desk-box="closed"] {
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--pe-line-2);
+  outline: 1px dashed var(--pe-line-2);
+  outline-offset: -1px;
+}
+[data-desk-box-plate] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0;
+}
+[data-desk-box-plate] > b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-display);
+  font-size: var(--type-title-size);
+}
+[data-desk-box-plate] > span {
+  font-size: var(--type-small-size);
+  color: var(--pe-ink-2);
+}
+[data-desk-box-places] {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--gutter);
+  min-width: 0;
+}
+/* A Place on another desk is a small sheet: the kit's sheet plane, a card's shape. */
+[data-desk-place] {
+  align-items: flex-start;
+  width: 9rem;
+  height: 5.5rem;
+  padding: 0.5rem;
+  background: var(--pe-page);
+  box-shadow:
+    0 0 0 1px var(--pe-line-2),
+    var(--shadow-float);
+  cursor: grab;
 }

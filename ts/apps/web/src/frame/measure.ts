@@ -59,6 +59,9 @@ export function useTitlebarArea(): Rect | null {
 
 /** The solved `compact`, for the bar: its band moves to the drawer below `COMPACT_WIDTH`. */
 export const FrameCompact = createContext(false);
+/** Who says which document this window works on: the band's picker, or the frame (the desk's
+ * name plate). A frame that says it provides "frame", and the band draws no picker. */
+export const FrameDocument = createContext<"band" | "frame">("band");
 
 /** Content's hard floor, reported to the frame leaf it renders in. The frame folds that leaf
  * rather than draw it narrower. A nested frame reports its own `hardFloor` the same way. */

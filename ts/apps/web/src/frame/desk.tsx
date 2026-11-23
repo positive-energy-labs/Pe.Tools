@@ -1,23 +1,26 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { pane, placeCarry, split, type ThreadTab } from "@pe/agent-contracts";
-import { GraphLayoutView } from "@pe/kit";
+import { GraphLayoutView, type PaneRailFrame } from "@pe/kit";
 import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { paneFrame } from "@pe/web-kernel/route/body";
-import { FileText, UnfoldHorizontal } from "lucide-react";
 import { inventoryOf, previousOf, useInventory } from "#/host/resource-state";
+import { AppBar } from "#/navigation/app-bar";
 import { useShellNavigation } from "#/shell/kernel-root";
 import { tabTitle } from "#/workbench/route-tabs";
 import { FrameRoot, PEA_FLOOR, useDockParts, type FrameProps } from "./index";
+import { FrameCompact, FrameDocument } from "./measure";
 import { useFrameSolve } from "./pose";
 import "./desk.css";
 
-/** The Desk (protoui H, round 3 on the kernel). Three sheets with a clear division: Places stand
- * in a narrow column at the start, the tool in the middle, Pea at the end. A folded sheet is
- * reopened from a turned corner in the head of the first sheet still open, never a rail: the
- * frame's rail draws nothing. Sheets lie on the recess ground. The document control
- * at the top of Places steps back to a whole screen of the open documents, where a Place is
- * dragged from one document's box to another to retarget it. No timeline: its home is undecided. */
+/** The Desk (protoui H on the kernel). The window's ground is a desk, and the desk is the Revit
+ * document: its name plate, at the start of the top bar, is the one place the document is said.
+ * Places, the tool and Pea are three sheets lying on it with gutters between: Places a narrow
+ * column at the start, the tool in front, Pea beside it. Each sheet's title block (the route's
+ * band: name, Work, verbs) sits at its foot, as on a drawing. A folded sheet leaves a turned
+ * corner in the head of the first sheet still open, never a rail. Pressing the plate steps back
+ * to a screen of the open documents, where a Place is dragged from one document to another.
+ * No timeline and no machine instrument: both homes are undecided (round 3). */
 const WORK = split(
   "work",
   {
@@ -36,18 +39,34 @@ const WORK = split(
 );
 const DESK = split(
   "desk",
-  { axis: "h", sized: "start", size: 152, minSize: 120, rails: { start: { title: "places" } } },
+  { axis: "h", sized: "start", size: 132, minSize: 112, rails: { start: { title: "places" } } },
   pane("places"),
   WORK,
 );
 const DESK_PANES = {
-  places: { label: "places", purpose: "Open Places and their document", draws: [], verbs: [] },
+  places: { label: "places", purpose: "Open Places", draws: [], verbs: [] },
   end: { label: "tool", purpose: "Retained tool routes", draws: [], verbs: [] },
   start: { label: "pea", purpose: "Conversation", draws: [], verbs: [] },
 };
-/** Corner names, sentence case. A corner names the leaf it unfolds (`data-expands`), so focus
- * finds the reopened sheet by identity whatever the corner says. */
-const SHEETS = { places: "Places", end: "Tool", start: "Pea" } as const;
+/** Every fold on the desk, a route's own included, leaves a turned corner in the head of the pane
+ * still open, never a rail. The corner names the leaf it unfolds (`data-expands`), so focus finds
+ * the reopened pane by identity whatever the corner says. */
+const sentence = (title: string) => title.charAt(0).toUpperCase() + title.slice(1);
+const CORNER: PaneRailFrame = {
+  place: "corner",
+  render: ({ title, expands, refusal, expand }) => (
+    <Button
+      kind="quiet"
+      label={`Unfold ${sentence(title)}`}
+      data-desk-corner={expands}
+      data-expands={expands}
+      refusal={refusal}
+      onClick={expand}
+    >
+      {sentence(title)}
+    </Button>
+  ),
+};
 
 export function DeskFrame(props: FrameProps) {
   const frame = useFrameSolve(DESK, "frame:desk");
@@ -55,108 +74,117 @@ export function DeskFrame(props: FrameProps) {
   const tabs = useShellNavigation();
   const [targeting, setTargeting] = useState(false);
   const docs = useDocuments();
-  // The kernel's resolved target: the pin, else the sole open document.
-  const doc = tabs?.document;
-  const here = doc?.closed
-    ? "Pinned document is closed"
-    : (doc?.title ?? (doc?.busy ? "Reading documents…" : "Not pinned"));
-  const folded = frame.solution.folded;
-  // The first sheet still open wears the corners of every folded one.
-  const host = folded.includes("end") ? "start" : "end";
-  const corners = (leaf: string) =>
-    leaf === host
-      ? Object.entries(SHEETS)
-          .filter(([id]) => folded.includes(id))
-          .map(([id, name]) => (
-            <Button
-              key={id}
-              kind="quiet"
-              icon={UnfoldHorizontal}
-              label={`Unfold ${name}`}
-              data-desk-corner={id}
-              data-expands={id}
-              onClick={() => frame.dispatch({ kind: "expand", leaf: id })}
-            >
-              {name}
-            </Button>
-          ))
-      : null;
+  // A sheet: its content, then its title block at the foot. The block is the band's destination.
+  // It has no head: the title block names it; a turned corner still draws the head.
+  const sheet = (content: ReactNode, block: ReactNode) =>
+    [
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{content}</div>
+        <div data-desk-block="">{block}</div>
+      </div>,
+      { ...paneFrame("fill"), ground: "sheet" as const, head: false },
+    ] as const;
   return (
-    <FrameRoot>
-      <div data-frame="desk" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {/* The desk: sheets lie on recess with a gutter all round, so no sheet is the whole page. */}
-        <div
-          inert={targeting}
-          data-surface="recess"
-          className="flex min-h-0 min-w-0 flex-1 flex-col p-(--gutter)"
-        >
-          {/* The solve measures inside the gutter. */}
-          <div ref={frame.host} className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <GraphLayoutView
-              layout={DESK}
-              panes={DESK_PANES}
-              active={() => true}
-              frame={{ ...frame, rail: () => null, ground: "recess" }}
-              bodies={{
-                places: (body) =>
-                  body(
-                    <nav
-                      aria-label="Places"
-                      data-desk-places=""
-                      className="flex flex-col gap-1 p-(--gutter)"
-                    >
-                      <Button
-                        icon={FileText}
-                        label={`Document: ${here}; step back to every open document`}
-                        pressed={targeting}
-                        data-desk-document=""
-                        onClick={() => setTargeting(true)}
-                      >
-                        <span className="block min-w-0 truncate">{here}</span>
-                      </Button>
-                      {parts.tabs}
-                      {parts.actions}
-                    </nav>,
-                    { ...paneFrame("fill"), ground: "sheet", leadingActions: corners("places") },
-                  ),
-                end: (body) =>
-                  body(parts.tools, {
-                    ...paneFrame("fill"),
-                    ground: "sheet",
-                    leadingActions: corners("end"),
-                    tabs: parts.toolHead,
-                  }),
-                start: (body) =>
-                  body(parts.pea, {
-                    ...paneFrame("fill"),
-                    ground: "sheet",
-                    leadingActions: corners("start"),
-                    tabs: parts.peaHead,
-                  }),
+    // The plate says the document, so the band draws no picker.
+    <FrameDocument value="frame">
+      <FrameRoot
+        bar={
+          <AppBar
+            lead={<Plate docs={docs} pressed={targeting} onStepBack={() => setTargeting(true)} />}
+          />
+        }
+      >
+        <div data-frame="desk" className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* The desk: sheets lie on the desk ground with a gutter all round, so no sheet is the whole page. */}
+          <div
+            inert={targeting}
+            data-surface="desk"
+            className="flex min-h-0 min-w-0 flex-1 flex-col p-(--gutter)"
+          >
+            {/* The solve measures inside the gutter. */}
+            <div ref={frame.host} className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <GraphLayoutView
+                layout={DESK}
+                panes={DESK_PANES}
+                active={() => true}
+                frame={{ ...frame, rail: CORNER, ground: "desk" }}
+                bodies={{
+                  places: (body) =>
+                    body(
+                      <nav aria-label="Places" data-desk-places="">
+                        {parts.tabs}
+                        {parts.actions}
+                      </nav>,
+                      { ...paneFrame("fill"), ground: "sheet", head: false },
+                    ),
+                  end: (body) => body(...sheet(parts.tools, parts.toolHead)),
+                  start: (body) => body(...sheet(parts.pea, parts.peaHead)),
+                }}
+              />
+            </div>
+          </div>
+          {targeting && tabs && (
+            <Targeting
+              docs={docs}
+              here={tabs.document?.key ?? null}
+              tabs={tabs.tabs}
+              retarget={tabs.retarget}
+              onClose={() => {
+                setTargeting(false);
+                // Back on the desk, focus returns to the plate that stepped back.
+                requestAnimationFrame(() =>
+                  document.querySelector<HTMLElement>("[data-desk-plate]")?.focus(),
+                );
               }}
             />
-          </div>
+          )}
         </div>
-        {targeting && tabs && (
-          <Targeting
-            docs={docs}
-            tabs={tabs.tabs}
-            retarget={tabs.retarget}
-            onClose={() => {
-              setTargeting(false);
-              // Back on the desk, focus returns to the control that stepped back.
-              requestAnimationFrame(() =>
-                document.querySelector<HTMLElement>("[data-desk-document]")?.focus(),
-              );
-            }}
-          />
-        )}
-      </div>
-    </FrameRoot>
+      </FrameRoot>
+    </FrameDocument>
+  );
+}
+
+/** The name plate: the target document, its facts, and why it is the target. */
+function Plate({
+  docs,
+  pressed,
+  onStepBack,
+}: {
+  docs: ReturnType<typeof useDocuments>;
+  pressed: boolean;
+  onStepBack: () => void;
+}) {
+  const tabs = useShellNavigation();
+  // The kernel's resolved target: the pin, else the sole open document.
+  const doc = tabs?.document;
+  const active = tabs?.tabs.find((tab) => tab.id === tabs.active?.id);
+  const pinned = active ? targetOf(active) !== null : false;
+  const facts = docs.list.find((d) => d.key === doc?.key)?.facts;
+  const [name, state] = doc?.closed
+    ? ["Pinned document is closed", "lost"]
+    : doc?.title
+      ? [doc.title, "doc"]
+      : [doc?.busy ? "Reading documents…" : "No document", "none"];
+  const by = state === "doc" ? (pinned ? "pinned" : "only document") : null;
+  // Compact: the name alone. The plate sits in the AppBar's own caption row, so the bar's fit
+  // counts it.
+  const said = useContext(FrameCompact) ? [] : [facts, by].filter(Boolean);
+  return (
+    <Button
+      kind="quiet"
+      label={`Document: ${name}; step back to every open document`}
+      pressed={pressed}
+      data-desk-plate={state}
+      onClick={onStepBack}
+    >
+      <b>{name}</b>
+      {said.length > 0 && <span data-desk-plate-facts="">{said.join(" · ")}</span>}
+    </Button>
   );
 }
 
 type Doc = { key: string; title: string; facts: string };
+const targetOf = (tab: ThreadTab) => placeCarry(tab.route, tab.link).target ?? null;
 
 /** The open documents, read from the inventory the band's document picker reads. */
 function useDocuments() {
@@ -167,9 +195,9 @@ function useDocuments() {
         key: doc.key ?? "",
         title: doc.title,
         facts: [
-          doc.isActive ? "active in Revit" : null,
           doc.isFamilyDocument ? "family" : null,
           session.year ? `Revit ${session.year}` : null,
+          doc.isActive ? "active" : null,
         ]
           .filter(Boolean)
           .join(" · "),
@@ -179,15 +207,17 @@ function useDocuments() {
   return { list: list.filter((doc) => doc.key), loading: inventory.state === "loading" };
 }
 
-/** Step back: one box per open document, each holding the Places that work on it. A Place is
- * dragged to another box, or picked up with a press and put down with the box's own press. */
+/** Step back: one desk per open document, each holding the Places that work on it as sheets. A
+ * Place is dragged to another desk, or picked up with a press and put down with the desk's own. */
 function Targeting({
   docs,
+  here,
   tabs,
   retarget: move,
   onClose,
 }: {
   docs: ReturnType<typeof useDocuments>;
+  here: string | null;
   tabs: readonly ThreadTab[];
   retarget: (tab: ThreadTab, key: string | null) => Promise<unknown>;
   onClose: () => void;
@@ -199,14 +229,13 @@ function Targeting({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
-  const targetOf = (tab: ThreadTab) => placeCarry(tab.route, tab.link).target ?? null;
   // The kernel's retarget act: it shows the Place and makes the band picker's own push.
   const retarget = (tab: ThreadTab, key: string | null) => {
     setHeld(null);
     void move(tab, key);
   };
   const open = new Set(docs.list.map((doc) => doc.key));
-  const boxes: { key: string | null; title: string; facts: string; places: ThreadTab[] }[] = [
+  const desks: { key: string | null; title: string; facts: string; places: ThreadTab[] }[] = [
     ...docs.list.map((doc) => ({
       ...doc,
       places: tabs.filter((tab) => targetOf(tab) === doc.key),
@@ -214,7 +243,7 @@ function Targeting({
     {
       key: null,
       title: "Not pinned",
-      facts: "follows the only or active document",
+      facts: "follows the only document",
       places: tabs.filter((tab) => targetOf(tab) === null),
     },
   ];
@@ -222,76 +251,67 @@ function Targeting({
     const key = targetOf(tab);
     return key !== null && !open.has(key);
   });
+  const chips = (places: ThreadTab[]) =>
+    places.map((tab) => (
+      <PlaceSheet key={tab.id} tab={tab} held={held?.id === tab.id} onHold={setHeld} />
+    ));
   return (
     <div
       role="dialog"
-      aria-label="Documents: drag a Place to the document it works on"
+      aria-label="Open documents: drag a Place to the document it works on"
       data-desk-targeting=""
-      data-surface="page"
+      data-surface="desk"
       className="absolute inset-0 z-(--z-modal) flex flex-col gap-(--gutter) overflow-auto p-(--gutter)"
     >
-      <p className="m-0 flex items-center gap-2">
-        <span className="min-w-0 flex-1">
-          This window works on one document. Drag a Place to the document it should work on.
-        </span>
+      <div className="flex items-center gap-2">
+        <b className="min-w-0 flex-1">Open documents</b>
         <Button label="Back to the desk (Esc)" onClick={onClose}>
           Back
         </Button>
-      </p>
+      </div>
       {docs.list.length === 0 && (
         <EmptyState story="scope" exit="open a document in Revit">
           {docs.loading ? "Reading the open documents…" : "No document is open in Revit"}
         </EmptyState>
       )}
-      <div data-desk-boxes="" className="grid gap-(--gutter)">
-        {boxes.map((box) => (
+      <div data-desk-boxes="">
+        {desks.map((desk) => (
           <section
-            key={box.key ?? "unpinned"}
-            aria-label={box.title}
-            data-desk-box={box.key ?? "unpinned"}
-            className="flex min-w-0 flex-col gap-1 border border-line p-(--gutter)"
+            key={desk.key ?? "unpinned"}
+            aria-label={desk.title}
+            data-desk-box={desk.key ?? "unpinned"}
+            data-here={(desk.key !== null && desk.key === here) || undefined}
             onDragOver={(event) => event.preventDefault()}
             onDrop={(event) => {
               event.preventDefault();
               const tab = tabs.find((t) => t.id === event.dataTransfer.getData("text/x-pe-place"));
-              if (tab) retarget(tab, box.key);
+              if (tab) retarget(tab, desk.key);
             }}
           >
-            <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-2">
-              <b className="min-w-0 truncate">{box.title}</b>
-              <span className="t-small text-ink-mute">{box.facts}</span>
+            <p data-desk-box-plate="">
+              <b>{desk.title}</b>
+              <span>{desk.facts}</span>
             </p>
-            <span className="flex min-w-0 flex-wrap gap-1">
-              {box.places.map((tab) => (
-                <PlaceChip key={tab.id} tab={tab} held={held?.id === tab.id} onHold={setHeld} />
-              ))}
-              {box.places.length === 0 && (
-                <EmptyState story="scope" exit="drag a Place here">
-                  No Place works on it
-                </EmptyState>
+            <span data-desk-box-places="">
+              {chips(desk.places)}
+              {held && targetOf(held) !== desk.key && (
+                <Button
+                  kind="quiet"
+                  label={`Move ${tabTitle(held)} to ${desk.title}`}
+                  onClick={() => retarget(held, desk.key)}
+                >
+                  Put {tabTitle(held)} here
+                </Button>
               )}
             </span>
-            {held && targetOf(held) !== box.key && (
-              <Button
-                label={`Move ${tabTitle(held)} to ${box.title}`}
-                onClick={() => retarget(held, box.key)}
-              >
-                Move {tabTitle(held)} here
-              </Button>
-            )}
           </section>
         ))}
         {closed.length > 0 && (
-          <section
-            aria-label="Pinned to a closed document"
-            className="flex min-w-0 flex-col gap-1 border border-line p-(--gutter)"
-          >
-            <p className="m-0 t-small text-ink-mute">Pinned to a document that is not open</p>
-            <span className="flex min-w-0 flex-wrap gap-1">
-              {closed.map((tab) => (
-                <PlaceChip key={tab.id} tab={tab} held={held?.id === tab.id} onHold={setHeld} />
-              ))}
-            </span>
+          <section aria-label="Pinned to a closed document" data-desk-box="closed">
+            <p data-desk-box-plate="">
+              <b>Closed document</b>
+            </p>
+            <span data-desk-box-places="">{chips(closed)}</span>
           </section>
         )}
       </div>
@@ -299,7 +319,7 @@ function Targeting({
   );
 }
 
-function PlaceChip({
+function PlaceSheet({
   tab,
   held,
   onHold,
@@ -311,9 +331,11 @@ function PlaceChip({
   const name = tabTitle(tab);
   return (
     <Button
+      kind="quiet"
       label={`${name}: drag to another document, or press to pick up`}
       pressed={held}
       draggable
+      data-desk-place=""
       onDragStart={(event) => {
         event.dataTransfer.setData("text/x-pe-place", tab.id);
         event.dataTransfer.effectAllowed = "move";

@@ -1,7 +1,7 @@
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { routeAt } from "@pe/agent-contracts";
 import { SHELL_REGIONS } from "#/route/teaching";
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { FrameCompact, useCaptionOverflow } from "#/frame/measure";
 import { useCanGoBack, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -39,7 +39,9 @@ type LaunchWindow = Window & {
   launchQueue?: { setConsumer: (consumer: (params: { targetURL?: string }) => void) => void };
 };
 const ICONS = { Inbox, MessageSquare, Settings2 };
-export function AppBar() {
+/** `lead` is a frame's own furniture at the start of the caption row (the desk's name plate). It
+ * shares the bar's one caption offset and is inside the row the overflow fit measures. */
+export function AppBar({ lead }: { lead?: ReactNode } = {}) {
   const host = useSurfaceHost();
   const { shell } = host;
   useScopeKeys(
@@ -207,6 +209,7 @@ export function AppBar() {
   }, [label, currentWork?.label]);
   const row = (
     <div ref={rowRef} className="pe-appbar-row">
+      {lead}
       {shell.history === "window" && (
         <>
           <Button

@@ -27,7 +27,7 @@ import { Button } from "./button";
 import { tv, type VariantProps } from "../../lib/tv";
 
 import { Rail } from "./rail";
-import type { Ground } from "./pane-resize";
+import { NO_CORNERS, PaneCorners, type Ground } from "./pane-resize";
 import { Scroll } from "./scroll";
 import { cn } from "../../lib/utils";
 import { PaneCrumb } from "./pane-crumb";
@@ -129,6 +129,9 @@ interface PaneProps extends VariantProps<typeof paneRecipe>, PaneStripProps {
   /** The pane's ground, a frame's choice (a desk lays sheets); the artifact plane draws its own
    * hairline. Default: the page. */
   ground?: Ground;
+  /** `false` draws no head row (a frame that names the pane elsewhere); the title stays the
+   * accessible name, and a fold corner owed to this head still draws it. */
+  head?: boolean;
   /** Change it when the child changes target, so an old error cannot mask the new one. */
   boundaryKey?: Key;
   onRetry?: () => void;
@@ -205,6 +208,7 @@ export function Pane({
   scroll,
   flush,
   ground,
+  head = true,
   boundaryKey,
   onRetry,
   busy = false,
@@ -295,10 +299,15 @@ export function Pane({
       )}
     </>
   );
+  const corners = useContext(PaneCorners);
+  const cornered = corners.start.length + corners.end.length > 0;
+  // The body's panes owe no corner: this head holds them.
   const guarded = (
-    <PaneErrorBoundary key={boundaryKey} what={title} onRetry={onRetry}>
-      <Suspense fallback={<PaneLoading what={title} />}>{children}</Suspense>
-    </PaneErrorBoundary>
+    <PaneCorners value={NO_CORNERS}>
+      <PaneErrorBoundary key={boundaryKey} what={title} onRetry={onRetry}>
+        <Suspense fallback={<PaneLoading what={title} />}>{children}</Suspense>
+      </PaneErrorBoundary>
+    </PaneCorners>
   );
   const paneBody =
     (scroll ?? "auto") === "auto" ? (
@@ -337,7 +346,9 @@ export function Pane({
                   }}
                   className={root()}
                 >
-                  {[title, meta, actions, leadingActions, tabs, strip].some(hasContent) && (
+                  {(cornered ||
+                    (head &&
+                      [title, meta, actions, leadingActions, tabs, strip].some(hasContent))) && (
                     <div
                       data-slot="pane-header"
                       data-title-align={titleAlign}
@@ -348,16 +359,18 @@ export function Pane({
                         fit={fit}
                         lead={
                           <>
+                            {corners.start}
                             {leadingActions}
-                            {titleAlign === "start" ? heading : null}
+                            {head && titleAlign === "start" ? heading : null}
                           </>
                         }
-                        center={titleAlign === "center" ? heading : undefined}
+                        center={head && titleAlign === "center" ? heading : undefined}
                         trail={
-                          hasContent(actions) || strip != null ? (
+                          hasContent(actions) || strip != null || corners.end.length ? (
                             <div data-slot="pane-actions" className="flex min-w-0 items-center">
                               {hasContent(actions) && <ButtonGroup>{actions}</ButtonGroup>}
                               {strip}
+                              {corners.end}
                             </div>
                           ) : undefined
                         }

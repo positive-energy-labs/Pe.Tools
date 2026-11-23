@@ -16,7 +16,7 @@ export {
   type PaneApi,
 } from "./components/lang/graph-layout";
 export { reduceLayout } from "./components/lang/layout-graph";
-export type { Ground, PaneRailRender } from "./components/lang/pane-resize";
+export type { Ground, PaneRailFrame, PaneRailRender } from "./components/lang/pane-resize";
 export { Switcher } from "./components/lang/switcher";
 export { Code } from "./components/lang/code";
 export { Button } from "./components/lang/button";

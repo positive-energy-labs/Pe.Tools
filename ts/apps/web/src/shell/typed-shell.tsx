@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useInsertionEffect,
   useMemo,
@@ -25,6 +26,7 @@ import type { RouteFingerprint } from "@pe/agent-contracts";
 import type { AdmittedAddressPort } from "./typed-address";
 import { hostedRouteAddress, type HostedRouteProps } from "../workbench/hosted-route";
 import { TypedChrome } from "#/frame/chrome";
+import { FrameDocument } from "#/frame/measure";
 
 const still = () => () => {};
 
@@ -66,6 +68,7 @@ function TypedPlace({
 }) {
   const search = useSyncExternalStore(address.subscribe, () => address.read().toString());
   const fixture = fixtureName(Object.fromEntries(new URLSearchParams(search)));
+  const frameDocument = useContext(FrameDocument) === "frame";
   const params = new URLSearchParams(search),
     compare = !!snapshot && params.get("compare") === "now";
   const history = compare ? undefined : snapshot;
@@ -221,7 +224,7 @@ function TypedPlace({
     if (liveDocument && mount.targetFieldsPending()) return "validating";
     return mount.urlCurrent() ? "settled" : null;
   });
-  const document = (
+  const document = frameDocument ? null : (
     <DocumentPicker
       place={{ address }}
       target={resolved}
