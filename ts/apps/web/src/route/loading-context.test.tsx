@@ -1,5 +1,14 @@
 // @vitest-environment jsdom
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  shellDomains,
+  type ShellDomain,
+  type ShellTransfer,
+} from "../../../../packages/agent-contracts/src/shell-state.ts";
+import type { BridgeSessionsListData } from "@pe/host-contracts/operation-types";
 import { module as ducts } from "@pe/duct-systems-web/route";
 import { module as families } from "../families/route";
 import { publicRoutes } from "./route-discovery";
@@ -266,7 +275,7 @@ test("the real inventory hook feeds picker labels without fabricated pid and ret
   const send: Parameters<typeof peReadings.subscribe>[1] = (frame) => {
     for (const listener of listeners) listener(frame);
   };
-  vi.spyOn(peReadings, "subscribe").mockImplementation((_request, listener) => {
+  const subscribe = vi.spyOn(peReadings, "subscribe").mockImplementation((_request, listener) => {
     listeners.add(listener);
     return () => {
       listeners.delete(listener);
@@ -281,18 +290,22 @@ test("the real inventory hook feeds picker labels without fabricated pid and ret
       <DocumentPicker place={place} target={null} needs="project" enabled />
     </RegistryContext.Provider>,
   );
-  const value = {
+  expect(subscribe).toHaveBeenCalledWith({ kind: "shell" }, expect.any(Function));
+  const ref = { session: "recorded-session", openId: "recorded-document" };
+  const key = fixtureDocumentKey(ref);
+  const inventory: BridgeSessionsListData = {
     sessions: [
       {
-        sessionId: "recorded-session",
+        sessionId: ref.session,
         connected: true,
         openDocumentCount: 1,
         processId: null,
         custody: null,
         openDocuments: [
           {
-            openId: "recorded-document",
-            key: fixtureDocumentKey({ session: "recorded-session", openId: "recorded-document" }),
+            openId: ref.openId,
+            key,
+            fence: fixtureFence(ref),
             title: "Recorded project",
             address: null,
             isActive: true,
@@ -303,16 +316,37 @@ test("the real inventory hook feeds picker labels without fabricated pid and ret
       },
     ],
   };
-  act(() => send({ kind: "snapshot", key: "inventory", value }));
+  const basis = { incarnation: 1, epoch: 0, rev: 0 };
+  const vector = {
+    Machine: basis,
+    Inventory: basis,
+    Places: basis,
+    Attention: basis,
+    Threads: basis,
+  };
+  const publishInventory = (sessions: unknown, sequence: number) => {
+    const next = { ...vector, Inventory: { ...basis, rev: sequence } };
+    const domains: readonly ShellDomain[] = sequence === 0 ? shellDomains : ["Inventory"];
+    const value: ShellTransfer = {
+      kind: sequence === 0 ? "full" : "delta",
+      sequence,
+      frames: domains.map((domain) => ({
+        domain,
+        basis: next[domain],
+        vector: next,
+        outcome: { kind: "success", value: domain === "Inventory" ? { sessions } : null },
+      })),
+    };
+    act(() => send({ kind: "snapshot", key: "shell", value }));
+  };
+  publishInventory(inventory, 0);
   fireEvent.click(screen.getByRole("button", { name: "Choose a document" }));
   expect(await screen.findByText("Recorded project")).toBeTruthy();
   expect(screen.getByText("Revit")).toBeTruthy();
   expect(document.body.textContent).not.toMatch(/pid (null|0)|observed/);
-  act(() => send({ kind: "snapshot", key: "inventory", value: { sessions: "bad" } }));
+  publishInventory({ sessions: "bad" }, 1);
   fireEvent.click(screen.getByText("Recorded project"));
-  expect(write.mock.calls[0][0].get("target")).toBe(
-    fixtureDocumentKey({ session: "recorded-session", openId: "recorded-document" }),
-  );
+  expect(write.mock.calls[0][0].get("target")).toBe(key);
   view.unmount();
   registry.dispose();
 });
