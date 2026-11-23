@@ -1050,6 +1050,57 @@ const sdk = Effect.fn("machine.sdk")(function* <A>(args: string[], acceptedExitC
 
 const unreadable = (message: string) => new MachineReadFailed({ message });
 
+// beta.226's CLI envelope keeps CLR property names on the nested identity records.
+// Decode those wire records before publishing the camelCase identity shared with the bridge.
+const cliFence = z
+  .strictObject({ IncarnationId: z.string(), OpenId: z.string(), KeyEpoch: z.number() })
+  .transform(({ IncarnationId, OpenId, KeyEpoch }) => ({
+    incarnationId: IncarnationId,
+    openId: OpenId,
+    keyEpoch: KeyEpoch,
+  }))
+  .pipe(openFenceSchema)
+  .nullable();
+const cliLineageEvent = z
+  .strictObject({
+    LineageId: z.string(),
+    Seq: z.number(),
+    IncarnationId: z.string(),
+    Kind: z.string(),
+    FromKey: z.string(),
+    ToKey: z.string(),
+    FromFence: cliFence,
+    ToFence: cliFence,
+  })
+  .transform((event) => ({
+    lineageId: event.LineageId,
+    seq: event.Seq,
+    incarnationId: event.IncarnationId,
+    kind: event.Kind,
+    fromKey: event.FromKey,
+    toKey: event.ToKey,
+    fromFence: event.FromFence,
+    toFence: event.ToFence,
+  }))
+  .pipe(documentLineageEventSchema);
+
+function machineSessionRow(row: SessionObservation): SessionObservation {
+  if (row.case !== "controlled-active" || row.bridge.bridge !== "ready") return row;
+  const { bridge } = row;
+  return {
+    ...row,
+    bridge: {
+      ...bridge,
+      documents:
+        bridge.documents?.map((document) => ({
+          ...document,
+          fence: cliFence.parse(document.fence),
+        })) ?? null,
+      lineage: bridge.lineage?.map((event) => cliLineageEvent.parse(event)) ?? null,
+    },
+  };
+}
+
 export function machineSources(
   journal: ActionJournal,
   bridge: RevitBridge["Service"] | undefined,
@@ -1108,7 +1159,7 @@ export function machineSources(
             .map((error) => `PID ${error.candidatePid}: ${error.detail}`)
             .join("; ")}`,
         );
-      return result.sessions;
+      return yield* parsed(() => result.sessions.map(machineSessionRow));
     }),
     documents: Effect.fn("machine.documents")(function* (process: ProcessIdentity) {
       const envelope = yield* sdk<DocListResult>(docListArgv({ pid: process.pid }));
@@ -1128,7 +1179,7 @@ export function machineSources(
                 sessionId: z.string(),
                 openId: z.string().nullable(),
                 key: documentKeySchema.nullable(),
-                fence: openFenceSchema.nullable(),
+                fence: cliFence,
                 kind: z.string().nullable(),
                 persistence: z.string().nullable(),
                 changeRevision: z.number().nullable(),
