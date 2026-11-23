@@ -58,15 +58,23 @@ const DOCK_PANES = {
 
 export type FrameProps = { children: ReactNode; renderRoute: (body: ReactNode) => ReactNode };
 
-/** Root furniture: the bar over the workspace. Caption clearance and compact are solved here. */
-export function FrameRoot({ children }: { children: ReactNode }) {
+/** Root furniture: the top chrome over the workspace. Caption clearance and compact are solved
+ * here for every frame. `bar` is the frame's own top chrome (default the AppBar; `null` omits it);
+ * whatever it draws in the caption row wears `pe-frame-caption` and reads `useCaptionOverflow`. */
+export function FrameRoot({
+  bar = <AppBar />,
+  children,
+}: {
+  bar?: ReactNode;
+  children: ReactNode;
+}) {
   const host = useSurfaceHost();
   const root = useFrameSolve(null, "frame:root", host.titlebarArea);
   useCaptionVariables(root.solution.caption, root.viewport, host.overlay);
   return (
     <FrameCompact value={root.solution.compact}>
       <div ref={root.host} className="flex h-dvh min-h-0 min-w-0 flex-col">
-        <AppBar />
+        {bar}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           <div
             className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none"

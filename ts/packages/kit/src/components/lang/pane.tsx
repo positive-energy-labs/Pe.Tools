@@ -27,6 +27,7 @@ import { Button } from "./button";
 import { tv, type VariantProps } from "../../lib/tv";
 
 import { Rail } from "./rail";
+import type { Ground } from "./pane-resize";
 import { Scroll } from "./scroll";
 import { cn } from "../../lib/utils";
 import { PaneCrumb } from "./pane-crumb";
@@ -125,8 +126,9 @@ interface PaneProps extends VariantProps<typeof paneRecipe>, PaneStripProps {
   titleAlign?: "start" | "center";
   /** Pane-view tabs replace the title line; the title stays the accessible name. */
   tabs?: ReactNode;
-  /** The pane's ground; the artifact plane draws its own hairline. Default: the page. */
-  ground?: "artifact";
+  /** The pane's ground, a frame's choice (a desk lays sheets); the artifact plane draws its own
+   * hairline. Default: the page. */
+  ground?: Ground;
   /** Change it when the child changes target, so an old error cannot mask the new one. */
   boundaryKey?: Key;
   onRetry?: () => void;

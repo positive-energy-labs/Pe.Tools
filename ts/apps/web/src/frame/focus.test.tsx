@@ -38,11 +38,12 @@ test("crossing compact hands focus from the band's control to its counterpart in
 });
 
 // DRIVER-J4-FOCUS: focused Expand Systems at 620, widened to 1280, and focus fell to BODY.
+// S7b: the expander is found by the pane it names, never by its words (a frame's own corner).
 function Pane({ folded }: { folded: boolean }) {
   useKeepFocus(String(folded));
   return (
     <>
-      {folded && <button aria-label="Expand Systems" />}
+      {folded && <button aria-label="Turn the systems corner" data-expands="e-systems" />}
       <section data-pane-id="e-systems" aria-label="Systems" tabIndex={-1} hidden={folded}>
         <input aria-label="Search systems" />
       </section>
@@ -52,12 +53,12 @@ function Pane({ folded }: { folded: boolean }) {
 
 test("a rail hands focus to its pane when the pane opens, and the pane to its rail when it folds", async () => {
   const view = render(<Pane folded />);
-  view.getByLabelText("Expand Systems").focus();
+  view.getByLabelText("Turn the systems corner").focus();
   view.rerender(<Pane folded={false} />);
   await frame();
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Systems");
   view.getByLabelText("Search systems").focus();
   view.rerender(<Pane folded />);
   await frame();
-  expect(document.activeElement?.getAttribute("aria-label")).toBe("Expand Systems");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Turn the systems corner");
 });
