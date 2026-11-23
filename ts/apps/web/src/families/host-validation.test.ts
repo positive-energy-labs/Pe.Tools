@@ -35,6 +35,9 @@ test.each(
       registrations: [registration],
       store: {
         getState: async () => saved,
+        moveState: async () => {
+          throw new Error("Unexpected Work move in this fixture");
+        },
         setState: async ({ value }) => {
           saved = structuredClone(value);
         },

@@ -22,6 +22,7 @@ export function fixtureTimeline(
     registrations: [],
     store: {
       getState: async () => undefined,
+      moveState: async () => false,
       setState: async () => {},
     },
   }),
@@ -113,6 +114,9 @@ export function createFixtureWorkDoor(
     ],
     store: {
       getState: async ({ targetKey }) => structuredClone(stored.get(targetKey)),
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       setState: async ({ targetKey, value }) => {
         stored.set(targetKey, structuredClone(value));
       },

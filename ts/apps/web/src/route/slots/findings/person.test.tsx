@@ -46,6 +46,9 @@ test("a person writes a finding from the /fans roster row; the host's findings.s
     registrations: [{ spec: findingsWork }],
     store: {
       getState: async () => structuredClone(saved),
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       setState: async ({ value }) => void (saved = structuredClone(value)),
     },
   });
@@ -129,6 +132,9 @@ test("the person undoes their own finding through the host Timeline; Pea's newer
     registrations: [{ spec: findingsWork }],
     store: {
       getState: async () => structuredClone(saved),
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       setState: async ({ value }) => void (saved = structuredClone(value)),
     },
   });

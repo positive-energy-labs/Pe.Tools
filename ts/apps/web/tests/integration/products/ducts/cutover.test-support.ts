@@ -71,6 +71,9 @@ export function witnessFactory(dependencies: FixtureDependencies) {
       registrations: [],
       store: {
         getState: async ({ route }) => saved.get(route),
+        moveState: async () => {
+          throw new Error("Unexpected Work move in this fixture");
+        },
         setState: async ({ route, value }) => {
           saved.set(route, structuredClone(value));
         },

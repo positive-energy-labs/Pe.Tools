@@ -16,6 +16,9 @@ test("demo caller seed fields publish with the host's caller stamp", async () =>
     registrations: [{ spec: settingsRouteState }],
     store: {
       getState: async () => saved,
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       setState: async ({ value }) => {
         saved = value;
       },
