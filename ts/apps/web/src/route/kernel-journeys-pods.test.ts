@@ -1,3 +1,4 @@
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { closedFan, recordedTables } from "@pe/fans-host/tests/closed-fan.fixture";
@@ -645,7 +646,7 @@ test("JZ Open machine census: sampling drift lists documents; content conflict n
         target: { kind: "host" },
         fixture: null,
         work: { address: null, open: null },
-        address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
+        address: withTestHistory(),
         custody: { current: () => true },
       },
       workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

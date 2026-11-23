@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { useSyncExternalStore } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -101,7 +102,7 @@ function journey() {
   const mount = mounts.mountTypedRoute(
     ops,
     {
-      address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
+      address: withTestHistory(),
       fixture: null,
       target: {
         kind: "document",

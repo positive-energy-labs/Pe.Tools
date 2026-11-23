@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -43,7 +44,7 @@ function mountPods(readings: NonNullable<Ports["readings"]>) {
   return mountTypedRoute(
     pods,
     {
-      address: {
+      address: withTestHistory({
         read: () =>
           new URLSearchParams({
             target: fixtureDocumentKey(address),
@@ -51,7 +52,7 @@ function mountPods(readings: NonNullable<Ports["readings"]>) {
           }),
         write() {},
         subscribe: () => () => {},
-      },
+      }),
       fixture: null,
       target: { kind: "host" },
       work: { address, open: null },

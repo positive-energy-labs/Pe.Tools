@@ -214,7 +214,7 @@ export interface RootHandle {
   replacePlaces(places: ThreadTab[]): Promise<void>;
   attach(
     key: string,
-    port: Pick<AdmissionPort, "entry" | "current">,
+    port: Pick<AdmissionPort, "entry" | "current"> & { localHistory?: object },
     place: () => string | null,
   ): RouteHandle;
   retire(route: RouteHandle): void;
@@ -445,6 +445,7 @@ export function createShellKernel(options: {
       }
     },
     attach(key, port, place) {
+      const { localHistory } = port;
       const tickets = new WeakMap<
         RouteInvocation,
         { reached: typeof entry; entry: string; basis: NativeBasis }
@@ -463,13 +464,15 @@ export function createShellKernel(options: {
           const id = place();
           return active() &&
             id &&
-            (documents.has(document) || (!options.saveFields && parkStore.target(key) === document))
+            (documents.has(document) ||
+              (!options.saveFields && parkStore.target(key, localHistory) === document))
             ? Object.freeze({ place: id, document })
             : null;
         },
-        projectPin: (history, raw) => parkStore.pin(key, history, raw),
-        arrive: (input) => (active() ? parkStore.arrive(key, input) : undefined),
-        fit: (read, fitted) => (active() ? parkStore.fit(key, read, fitted) : undefined),
+        projectPin: (history, raw) => parkStore.pin(key, history, raw, localHistory),
+        arrive: (input) => (active() ? parkStore.arrive(key, input, localHistory) : undefined),
+        fit: (read, fitted) =>
+          active() ? parkStore.fit(key, read, fitted, localHistory) : undefined,
         invocation() {
           if (!active()) return null;
           const token: RouteInvocation = Object.freeze({ [invocation]: true });

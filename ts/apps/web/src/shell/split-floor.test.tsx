@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { useSyncExternalStore } from "react";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -25,7 +26,7 @@ test("a route split with no declared floor mounts at the kit floor, not a shell 
   const mount = mountTypedRoute(
     ductLoss,
     {
-      address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
+      address: withTestHistory(),
       fixture: null,
       target: { kind: "host" },
       work: { address: null, open: null },

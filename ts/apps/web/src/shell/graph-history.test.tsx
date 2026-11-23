@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { z } from "zod";
@@ -316,11 +317,7 @@ test("the shell Timeline popover keeps activity in its own Scroll", () => {
               document={null}
               route="fans"
               compare={false}
-              address={{
-                read: () => new URLSearchParams(),
-                write: () => {},
-                subscribe: () => () => {},
-              }}
+              address={withTestHistory()}
             />
             <GraphHistory owner={owner} />
           </>
@@ -477,7 +474,7 @@ async function chrome(refreshing = false, roundTrip = false) {
   const mount = mountTypedRoute(
     module,
     {
-      address: { read: () => new URLSearchParams(), write: () => {}, subscribe: () => () => {} },
+      address: withTestHistory(),
       fixture: null,
       target: { kind: "host" },
       work: { address: null, open: null },

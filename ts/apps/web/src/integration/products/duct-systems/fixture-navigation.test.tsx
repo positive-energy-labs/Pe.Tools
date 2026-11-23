@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import {
@@ -50,13 +51,13 @@ async function arrive(href: string) {
       fixture: url.searchParams.get("fixture"),
       target: { kind: "document", ref: { session: "fixture", openId: "clinic" } },
       work: { address: null, open: { session: "fixture", openId: "clinic" } },
-      address: {
+      address: withTestHistory({
         read: () => url.searchParams,
         write: (search) => {
           url.search = search.toString();
         },
         subscribe: () => () => {},
-      },
+      }),
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

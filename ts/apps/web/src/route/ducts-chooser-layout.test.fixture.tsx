@@ -1,3 +1,4 @@
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { VOCABULARY } from "@pe/ducts-domain/calc/scoped-snapshot";
 import "../styles.css";
 import { createRoot } from "react-dom/client";
@@ -55,7 +56,7 @@ const mount = mountTypedRoute(
     fixture: null,
     work: { address: null, open: null },
     custody: { current: () => true },
-    address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
+    address: withTestHistory(),
   },
   workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
   {

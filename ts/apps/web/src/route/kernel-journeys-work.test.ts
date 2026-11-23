@@ -2,7 +2,7 @@
 import { hostState } from "../../../host/src/host-ownership.ts";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { fixtureTimeline } from "../shell/fixture-work-door";
-import { testAddress } from "../shell/route-address.test-support";
+import { testAddress, withTestHistory } from "../shell/route-address.test-support";
 import { refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { snapshot as workSnapshot } from "../../../host/tests/host-read-graph.test-support";
@@ -1029,7 +1029,7 @@ test("JZ released reads resume once after custody returns through an unchanged a
       false,
       {
         custody: { current: () => current },
-        address: {
+        address: withTestHistory({
           read: () => new URLSearchParams(),
           write() {},
           subscribe(notify) {
@@ -1038,7 +1038,7 @@ test("JZ released reads resume once after custody returns through an unchanged a
               listeners.delete(notify);
             };
           },
-        },
+        }),
       },
       { sources: { "fans.calc": source } },
     );

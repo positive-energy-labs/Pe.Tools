@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { test, expect, vi } from "vite-plus/test";
 import { render, cleanup } from "@testing-library/react";
 import {
@@ -53,7 +54,7 @@ test.each(["fixture", "unknown", "refused"])("FC-23 coverage reason: %s", async 
       fixture: kind === "fixture" ? "scene" : null,
       target: { kind: "document", ref: { session: "fixture", openId: "clinic" } },
       work: { address: null, open: { session: "fixture", openId: "clinic" } },
-      address: { read: () => params, write() {}, subscribe: () => () => {} },
+      address: withTestHistory({ read: () => params, write() {}, subscribe: () => () => {} }),
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

@@ -15,7 +15,7 @@ import { fanRoster } from "@pe/fans-contract/fans-host-reads";
 import { RouteWorkspace, observeResources } from "@pe/runtime";
 import sheet from "../../../../../../products/ducts/web/src/fixtures/fan-sheet.json";
 import { snapshot } from "@pe/ducts-domain/test-fixture";
-import { placeInput } from "../../../../src/shell/route-address.test-support.ts";
+import { placeInput, withTestHistory } from "../../../../src/shell/route-address.test-support.ts";
 import type { UseSource } from "@pe/agent-contracts/route";
 import { browserWorkPorts, createWorkFeedClient } from "../../../../src/shell/work-feed-client.ts";
 
@@ -331,7 +331,7 @@ export function witnessFactory(dependencies: FixtureDependencies) {
       if (!input) {
         let search = new URLSearchParams(initial);
         const listeners = new Set<() => void>();
-        const address = {
+        const address = withTestHistory({
           read: () => new URLSearchParams(search),
           write: (next: URLSearchParams) => {
             if (next.toString() === search.toString()) return;
@@ -344,7 +344,7 @@ export function witnessFactory(dependencies: FixtureDependencies) {
               listeners.delete(notify);
             };
           },
-        };
+        });
         const ref = work?.open ?? { session: "fixture", openId: "fans" };
         input = placeInput(address, {
           target: {

@@ -125,16 +125,14 @@ export function createAdmissionPlaceStore(
       parkedWrites.set(toKey, destination);
     }
   }
-  const admissions = new Map<
-    string,
-    {
-      state: AdmissionState;
-      last: AdmissionArrival;
-    }
-  >();
-  function arrive(route: string, input: AdmissionArrival) {
+  type AdmissionRecord = { state: AdmissionState; last: AdmissionArrival };
+  const admissions = new Map<string, AdmissionRecord>();
+  const localAdmissions = new WeakMap<object, AdmissionRecord>();
+  const admissionAt = (route: string, local?: object) =>
+    local ? localAdmissions.get(local) : admissions.get(route);
+  function arrive(route: string, input: AdmissionArrival, local?: object) {
     const saveAs = moves();
-    const record = admissions.get(route);
+    const record = admissionAt(route, local);
     const cut = { documents: [input.target], saveAs };
     if (record && record.state.cut.saveAs.length > saveAs.length) return undefined;
     const checkpoint =
@@ -142,7 +140,8 @@ export function createAdmissionPlaceStore(
     if (!record) {
       const opened = createAdmission({ ...cut, parked: memory(route) }, { ...input, checkpoint });
       const state = advanceAdmission(opened, { kind: "claim" });
-      admissions.set(route, { state, last: input });
+      if (local) localAdmissions.set(local, { state, last: input });
+      else admissions.set(route, { state, last: input });
       recordParks(route, opened, state);
       return state;
     }
@@ -192,7 +191,8 @@ export function createAdmissionPlaceStore(
     }
     if (state.entries[state.cursor]?.token !== input.token) return undefined;
     state = advanceAdmission(state, { kind: "claim" });
-    admissions.set(route, { state, last: input });
+    record.state = state;
+    record.last = input;
     recordParks(route, postCut, state);
     return state;
   }
@@ -201,10 +201,11 @@ export function createAdmissionPlaceStore(
     key: string,
     history: Parameters<AdmissionPort["projectPin"]>[0],
     raw: string | null,
+    local?: object,
   ) => {
     const known =
       history?.checkpoint ??
-      admissions.get(key)?.state.entries.find((entry) => entry.token === history?.token);
+      admissionAt(key, local)?.state.entries.find((entry) => entry.token === history?.token);
     const saveAs = moves();
     if (!known || known.pin?.key !== raw || known.through > saveAs.length) return raw;
     return projectAdmissionEntry(known, saveAs).pin?.key ?? raw;
@@ -213,8 +214,9 @@ export function createAdmissionPlaceStore(
     key: string,
     read: Parameters<AdmissionPort["fit"]>[0],
     fitted: Parameters<AdmissionPort["fit"]>[1],
+    local?: object,
   ) => {
-    const record = admissions.get(key);
+    const record = admissionAt(key, local);
     if (!record) return undefined;
     const state = record.state;
     const allowed = new Map(
@@ -229,7 +231,7 @@ export function createAdmissionPlaceStore(
     arrive,
     pin,
     fit,
-    target: (key: string) => admissions.get(key)?.last.target.key,
+    target: (key: string, local?: object) => admissionAt(key, local)?.last.target.key,
     flushFields,
     recordParks,
     rekeyPending,
@@ -398,7 +400,6 @@ export function createPageAdmission<P extends Page>(
   function project(roster?: Roster, traversed = false, candidate = read()): Fit<P> {
     const search = address.read();
     const before = search.toString();
-    const history = address.historyEntry?.();
     const local = choose(candidate.selected, false);
     const model = choose(candidate.selected, true);
     const fields = Object.fromEntries(
@@ -416,9 +417,8 @@ export function createPageAdmission<P extends Page>(
       options.live &&
       target?.kind === "document" &&
       target.key &&
-      history &&
       admission?.arrive({
-        ...history,
+        ...address.historyEntry(),
         address: { pin: parseTarget(search.get("target")), fields },
         target: {
           key: target.key,
@@ -475,12 +475,12 @@ export function createPageAdmission<P extends Page>(
     }
     for (const [name, value] of corrections) writeField(search, name, value);
     if (search.toString() !== before) {
-      const token = address.entry?.(),
+      const token = address.historyEntry().token,
         revision = address.revision?.();
       queueMicrotask(() => {
         if (
           current() &&
-          address.entry?.() === token &&
+          address.historyEntry().token === token &&
           address.revision?.() === revision &&
           address.read().toString() === before
         )
