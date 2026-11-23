@@ -53,7 +53,7 @@ function poses() {
   return saved;
 }
 
-export function readPose(key: string): Entry {
+function readPose(key: string): Entry {
   storage();
   let entry = entries.get(key);
   if (!entry) entries.set(key, (entry = { pose: poses()[key] ?? NO_POSE, history: NO_HISTORY }));
@@ -61,7 +61,7 @@ export function readPose(key: string): Entry {
 }
 
 /** Pointer drags, rail presses and focus land here; the solve renders what results. */
-export function dispatchPose(key: string, act: GraphFrameAct) {
+function dispatchPose(key: string, act: GraphFrameAct) {
   const { pose, history } = readPose(key);
   const folded = new Set(pose.folded);
   if (act.kind === "focus" && history.focused === act.leaf) return;
@@ -101,7 +101,7 @@ const subscribe = (listener: () => void) => {
   return () => listeners.delete(listener);
 };
 
-export function usePose(key: string) {
+function usePose(key: string) {
   const entry = useSyncExternalStore(
     subscribe,
     () => readPose(key),

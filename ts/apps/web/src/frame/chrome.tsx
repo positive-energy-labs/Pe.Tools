@@ -279,7 +279,7 @@ export function TypedWrite({ mount, id }: { mount: TypedMount; id: string }) {
   return <PreviewAction handle={handle} label={handle.label} />;
 }
 /** Subject discovery precedes Work selection and acquisition. */
-export function TypedSubject({ mount }: { mount: TypedMount }) {
+function TypedSubject({ mount }: { mount: TypedMount }) {
   useSyncExternalStore(mount.subscribe, mount.revision, mount.revision);
   const subject = mount.spec.subject;
   if (!subject) return null;

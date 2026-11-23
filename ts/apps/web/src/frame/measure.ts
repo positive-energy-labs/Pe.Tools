@@ -12,7 +12,7 @@ type Overlay = {
 };
 
 /** Caption drawing alone is insufficient: the page must receive usable geometry. */
-export function usableOverlay(visible: boolean, rect: Rect) {
+function usableOverlay(visible: boolean, rect: Rect) {
   return (
     visible &&
     [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) &&

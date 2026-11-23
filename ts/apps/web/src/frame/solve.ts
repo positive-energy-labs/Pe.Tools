@@ -26,8 +26,8 @@ export type FrameInput = Readonly<{
   pose: Pose;
   history: Interaction;
 }>;
-export type SplitMode = "fit" | "stack" | "rail";
-export type SplitSolution = Readonly<{
+type SplitMode = "fit" | "stack" | "rail";
+type SplitSolution = Readonly<{
   mode: SplitMode;
   axis: "h" | "v";
   /** The split's extent along its own axis. */
