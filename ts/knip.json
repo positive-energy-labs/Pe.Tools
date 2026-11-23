@@ -78,7 +78,11 @@
       "entry": ["journeys/*.ts", "journeys/*.journey.test.tsx", "vite.test.config.ts"]
     },
     "products/rooms/web": {
-      "entry": ["journeys/*.journey.test.tsx", "vite.test.config.ts"]
+      "entry": [
+        "journeys/j-shell-rooms-stage.ts",
+        "journeys/*.journey.test.tsx",
+        "vite.test.config.ts"
+      ]
     },
     "products/duct-systems/web": {
       "entry": ["journeys/*.{ts,tsx}"]
