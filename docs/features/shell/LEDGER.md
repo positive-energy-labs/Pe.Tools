@@ -1,0 +1,95 @@
+# shell ledger
+
+The app shell: everything under `RootComponent` in `ts/apps/web/src/routes/__root.tsx` that is not a route body (app bar, Situation band slot, dock, Places, drawers, gates, notice surfaces). Design language stays in the [design-system ledger](../design-system/LEDGER.md); route kernel stays in the [routes ledger](../routes/LEDGER.md).
+
+## Decided
+
+- 2026-11-21, kaitpw: the shell is rebuilt from scratch through protoui ("burn the app shell to the ground, it is atrocious is basically every way"). Each variant must be "at least vaguely mergable", so variants read real hooks on a live Chadds Revit 2025 lane and mock only what has no reader. "visual feedback is the most important piece of this."
+- 2026-11-21, kaitpw, round 1 scope: five variants ("I like 5 variants ... the more the merrier"); desktop first. The tray is not designed this round ("tray is not even close to settled yet ... i only have it there to save the idea").
+- 2026-11-21, kaitpw, direction: the shell becomes one deep module like the route kernel ("i forgot that wanted to centralize the shell too. deep modules!"). Scoping is open; see Open.
+
+- 2026-11-21, kaitpw, scope correction after skimming round 1 traces: the target is "everything around the product that the product doesnt control. from a visual standpoint one huge thing that bugged me was our panes, the rails associated with them, the tool tabs, **tool targeting**, and the pane behavior." Variant E is the lead signal because "it reimagines what is the page and what are utilities around it". Plainly: round 2 is about the frame (panes, rails, Places tabs, how a tool picks its target document, pane open/fold/resize), not about status readouts. E is unproven with Pea in the mix and undriven by kaitpw.
+
+- 2026-11-21, kaitpw after driving variant E: "e is super sick, but it made me realize something: we deliver our app as a pwa AND webapp. which means pwa needs to reserve space for the min/max/close of the pwa window somehow". Plainly: every round 2 frame must work under Window Controls Overlay (manifest `display_override: ["window-controls-overlay", ...]`, `ts/apps/web/public/manifest.json`) and in a plain browser tab. Today only `navigation/app-bar.css:281` reads `env(titlebar-area-*)`.
+
+- 2026-11-21, kaitpw on variant D: "timeline is also beautiful. i dont think it should end up in the topbar where it is now, but some version of it somewhere im pretty psyched abt." Plainly: the timeline survives as a product piece; its home is not the topbar.
+- 2026-11-21, kaitpw on a crop of the top 230px of `/duct-systems` under D: "how busy and horrid the top area of our app is ... like wtf. its complretley unparsable." The crop stacks five chrome rows before content (timeline band; dock head with Pea title, Places tabs and the Ducts band; pane titles Chat, Systems, Picture, Rulings; pane toolbars; pane sub-controls) and says "Ducts" three times, the Work "A" twice, Work state three ways (Start this Work to edit, Start, No activity yet), and names the Pea pane three ways (Pea, Chat, the Threads rail). Round 2 enforces a vertical budget and says each fact once.
+
+- 2026-11-22, kaitpw accepted three rulings from the shell-architecture counsel ("yeah all 3 sound good to me"). Evidence: `.artifacts/runs/shell-muse/SYNTHESIS.md` and `.artifacts/runs/shell-f6/cold/REVIEW.md`, both in this worktree.
+  - **Ruling 1, the F6 cross-reading rule.**
+    - Every host reading carries its own Basis plus the full per-domain Basis vector, minted from one host snapshot. A new incarnation or epoch opens with a full cut.
+    - The browser displays only closed cuts. It displays the newest closed cut among the buffered readings, because closure over only the latest reading per domain starves under churn (`cold/churn/Churn.tla`).
+    - When newer readings are not closed, the browser keeps the last closed cut and marks it stale.
+    - An act carries the Basis of each domain it read. The host refuses the act if any of those Bases moved.
+  - **Ruling 2, TLA+ gates every slice that has ordering or concurrency.** Each such slice carries:
+    - a small model;
+    - red mutants, each killed by its target invariant;
+    - a cold false-green read;
+    - trace hooks into the real code.
+
+    Pure data, for example the layout solve, gets types and property tests instead.
+  - **Ruling 3, the crusade order.**
+    1. Laws as `@pe/runtime` primitives.
+    2. Host-owned shared state, with one stream per domain.
+    3. The shell, K7. It includes the admission slice from the address-targeting muse.
+    4. Typed contributions, after `.artifacts/runs/shell-f6/vscode-map.md`.
+    5. Frames that only arrange slots.
+- 2026-11-22, kaitpw on document identity: "stable document keys, rather than the temporary openIds that I absolutely hate."
+  - It is queued as the parked item "one document name, and the SDK `DocumentKey` fix for two locals of one central" in `docs/features/host/CONVERGE-MAP.md`.
+  - Main agent's reading, which the owner can reopen: the shell binds to `DocumentKey`, and the open lifetime is a Basis fence, never an address.
+- 2026-11-22, kaitpw, for the admission slice (address-targeting muse):
+  - Fields dropped when the owner changes must be recoverable. They live in the Place, keyed by `DocumentKey`, and come back after the roster admits them again.
+  - On Save As, the fields re-key in the same atomic act as Work (see `SaveAsWorkConserved`). A field that the new roster rejects is held pending, not deleted.
+  - Why this matters: "I more and more want to P to be doing work on disposable models. Either in the background or in the foreground along with the user. Just so that we made it even harder to sync bad changes to the central model." So re-keying (Save As, detach, clone) is a routine Pea act.
+- 2026-11-22, kaitpw, the lawful-loss boundary for the admission slice: a field that arrives with no document of its own (a deep link that names, for example, Level 9, opened against a model with no Level 9) and that the roster rejects is dropped. "i would say drop it, and honestly im not even sure we need a message saying so."
+  - This is the only lawful loss. Every field that has a document is parked in the Place under that `DocumentKey`.
+  - No notice is required: "pwa has no search and lay users cant/wont read urls for the most part. we need urls to be maximally portable but corruptions like this, or whatever u wanna call them, shouldn't block action or even become a user concern i think".
+- 2026-11-22, kaitpw, the general rule for set-aside state (dropped fields, invalid Work set aside): "everything should be built to make that possible. but often times these sorts of things are really just implementation details and should not be a part of core UX ... basically no user will be capable enough to understand what that means or how to recover the old bytes."
+  - Plainly: the kernel keeps the bytes and records the set-aside once, so recovery is possible in principle. Showing it to a person is a per-surface choice, and the default is to show nothing.
+  - Main agent's reading, which the owner can reopen: the realistic reader of that record is Pea (for "where did my edits go?") and diagnostics, not a person.
+  - The owner agreed: "lots of stuff like this is much better handled on a lower machine-ey level".
+- 2026-11-22, kaitpw accepted a state budget to go with Ruling 2 ("yes pls"). The context: the round-2 two-entry admission check passed 103M distinct states at about 40 minutes and was stopped unfinished.
+  - Each slice model finishes its default scope in a few minutes.
+  - Going over that budget is read as a design smell first: redundant stored state, or too many independent writers. Only after that is it a reason to tune the model.
+  - Every slice's cold read includes a state audit:
+    - each variable is classed as real, derivable, or check-only;
+    - symmetric constants are named;
+    - the model is rerun under symmetry and a view that leaves out the check-only variables, and the drop in states is reported.
+
+- 2026-11-22, kaitpw, on records keyed by openId or session (saved Work, tabs, thread heads, mentions): "yes, no legacy no migrations ever!!!! that applies to everything unless you think its absolutely life and death critical". Plainly: every cutover in the crusade drops old-shape records and writes no migration. The one exception is a case the main agent argues is life and death critical, and it is put to the owner.
+- 2026-11-22, kaitpw: "I want full shape all in same crusade". The SDK document-identity work is a slice of this crusade with its own implementor, not a separate run.
+
+- 2026-11-22, kaitpw, the customization boundary (from a research read of DeepSeek Harness and its Cordis kernel, relayed by the research agent): the kernel and host are the product's identity, not a customization surface. In the owner's words, he doesn't know "what would be 'us' if the kernel/host were replaceable — it'd be a strange existential Theseus's ship problem. I only want users to customize the high level stuff. My product thesis is that the kernel is what unlocks custom, user-made tools in any substantial way."
+  - Plainly: customization lives above a stable kernel.
+  - No runtime plugin container (Cordis or similar), service accessor, or second DI runtime goes into the kernel, the host or K7.
+  - Runtime reconciliation, if it is ever wanted, belongs only at the browser contribution layer or in an isolated Pod realm.
+
+- 2026-11-22, kaitpw: the agent question tool is deleted on every harness. "I personally hate the question tool on every harness. openai models can continue with a question up, but then if its long running work u have no idea when it popped up nor if the model already took their own default. claude questions hang the agent stream ... its much better for an agent to just stop when something is genuinely blocking, sep bc we have notifs. and question tool is just extra context".
+  - Plainly: Pea's handle is `{send, cancel, fork}`. A genuine block ends the run with a reason, which yields one derived notice, and the person answers with their next message.
+  - The question form, the pending-ask UI and the request events are deleted. It lands in wave 1 of the crusade.
+  - UNPROVEN: that each harness can disable its question tool. Where one can't, the adapter refuses the question and tells the model to stop and say what blocks it. Tool-permission requests are a separate kind of request, and the slice checks them before touching them.
+- 2026-11-22, kaitpw ("yes"):
+  - The Pea pane is one opaque slot body in K7, so S4 builds nothing on `useWorkbench()`. The Pea seam (session-event log plus `AgentHandle`, from the C5 census) is the next crusade, not this one.
+  - The default scope of the admission model is one history entry, checked exhaustively in seconds. The two-entry run is a bounded, optional check, not a gate.
+  - The fork authority defect (`apps/host/src/harness/threads.ts:2126`) is fixed in wave 1.
+
+## Open
+- Whether ADR 0035 (two chrome layers) and the 2026-11-02 ruling (Situation band in the app bar) survive the rebuild. Round 1 variants may break both.
+
+## Owed
+
+- Round 1 verdict table (variants A to E on `protoui/app-shell`, evidence `.artifacts/runs/shell-protoui-r1/`).
+- Shell crusade charter, drafted from Rulings 1–3. It waits on the shapes from the address-targeting muse (main-checkout thread "Address Field Targeting Model", output `.artifacts/runs/address-targeting/`).
+- The next crusade, the Pea seam. It starts from `Pe.Tools/.artifacts/runs/shell-crusade-20261122/plan-check/F-pea-seam.md`:
+  - the host folds harness output into one append-only session-event log;
+  - `AgentHandle {send, cancel, fork}` becomes host acts with declared read sets;
+  - `useWorkbench()` leaves the Pea code.
+
+  The parked T3-core port's gaps (replay, attachments and context, receipt attribution, thread lifecycle) belong to that adapter.
+- After the crusade, the Pod contribution path (owner, 2026-11-22: "agree with after ... strategize for posterities sake"):
+  - reopen ADR 0045 (pages-only Pod UI);
+  - freeze a Pod-facing contract, versioned separately from the kernel;
+  - spike one Pod that registers one pane and one host read through S6's lease, and measure its friction against a Page doing the same job.
+
+  S6's contract is already required to be decodable from a boundary (MAP.md, S6).
+- A TLA+ model of the pe-revit SDK itself. kaitpw: "eventually I want the sdk itself to be modeled". It starts from the SDK document identity work: `DocumentKey`, open instances, and `OpAttempt`.
