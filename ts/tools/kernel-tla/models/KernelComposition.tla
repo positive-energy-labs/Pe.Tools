@@ -13,11 +13,11 @@ FirstKey == <<"p1", "d1">>
 Domains == {"inv", "plc", "thr", "att"}
 SlotKinds == {"pane", "picture", "sheet", "overlay"}
 
-\* Both workloads run the same cut, view, act and undo protocol. The frame
-\* workload also changes layout and contributions on one attachment. The
-\* host workload varies admission and Work addresses with the built-in slots.
-\* This bounds independent churn sources without constraining their order
-\* relative to a command or an outstanding view in either workload.
+\* The frame workload exercises two routes and two acts on one attachment.
+\* The host workload races one contribution and one act against lease
+\* replacement, cut delivery and readmission on the same document. The
+\* Work workload also changes DocumentKey and races staging against those
+\* host inputs. Staging is independent of acts.
 VARIABLE s
 
 FirstAttachment == MkBasis(1, 1, 0)
@@ -27,19 +27,22 @@ Reading(b, vv, result) == [basis |-> b, vector |-> vv, result |-> result]
 Success(v) == [kind |-> "success", value |-> v]
 Failure == [kind |-> "failure", value |-> "inventory unavailable"]
 
-\* S3 supplies candidate cuts. Inventory and Places change together once;
-\* Threads and Attention keep their bases. The hybrid represents a torn cut.
+\* S3 supplies candidate cuts. Inventory recovers at a newer basis while
+\* the other domains keep their bases. The hybrid represents a torn cut.
 Cuts(a, doc) ==
     LET b == MkBasis(a.inc, a.epoch, 1)
-        zero == [d \in Domains |-> a]
-        pair == [zero EXCEPT !.inv = b, !.plc = b]
+        recovered == MkBasis(a.inc, a.epoch, 2)
+        zero == [inv |-> a, plc |-> a, thr |-> a, att |-> a]
+        pair == [inv |-> b, plc |-> b, thr |-> a, att |-> a]
+        recoveredVector == [inv |-> recovered, plc |-> b, thr |-> a, att |-> a]
         initial == [inv |-> Reading(a, zero, Success(doc)),
                      plc |-> Reading(a, zero, Success("follow")),
                      thr |-> Reading(a, zero, Success("thread")),
                      att |-> Reading(a, zero, Success("visible"))]
         failed == [initial EXCEPT !.inv = Reading(b, pair, Failure),
                                    !.plc = Reading(b, pair, Success("pinned"))]
-    IN <<initial, failed, [failed EXCEPT !.plc = initial.plc]>>
+        newer == [failed EXCEPT !.inv = Reading(recovered, recoveredVector, Success(doc))]
+    IN <<initial, failed, [failed EXCEPT !.plc = initial.plc], newer>>
 
 CutBases(c) == [d \in Domains |-> c[d].basis]
 Settled == {"applied", "held", "failed", "unknown", "discarded"}
@@ -78,7 +81,7 @@ RouteSlots ==
 Slots ==
     [id \in {"pea", "goal", "picture"} \cup {r \in Routes : s.routes[r] # None} |->
         CASE id = "pea" -> Slot("pane", "opaque Pea")
-          [] id = "goal" -> Slot(IF Drift = "goal_kind" THEN "goal" ELSE "pane", "goal")
+          [] id = "goal" -> Slot("pane", "goal")
           [] id = "picture" -> Slot("picture", "viewport")
           [] OTHER -> s.routes[id].slot]
 
@@ -86,7 +89,8 @@ Slots ==
 \* Notice projection shares the command result and the retained failure.
 Notices ==
     (IF s.act.status \in Settled THEN {s.act.status} ELSE {})
-    \cup (IF s.cut.inv.result.kind = "failure" THEN {"inventory failure"} ELSE {})
+    \cup (IF s.cut.inv.result.kind = "failure" /\ Drift # "drop_failure_notice"
+          THEN {"inventory failure"} ELSE {})
     \cup (IF FreshCut THEN {} ELSE {"stale"})
 
 ResolveTarget ==
@@ -100,7 +104,8 @@ ComputeChrome ==
      canAct |-> s.admission.custody = "controlled" /\ ResolveTarget # NoTarget]
 FrameSlots ==
     [id \in DOMAIN Slots |->
-        IF Drift = "frame_interprets" THEN Slots[id] ELSE [kind |-> Slots[id].kind]]
+        IF Drift = "frame_interprets" /\ s.wide /\ id = "pea"
+        THEN Slots[id] ELSE [kind |-> Slots[id].kind]]
 Projection ==
     [target |-> ResolveTarget, layout |-> Solve,
      chrome |-> IF Drift = "second_producer" /\ s.wide
@@ -110,7 +115,8 @@ Projection ==
 Version ==
     <<s.admission.fence, s.admission.live, s.admission.custody, CutBases(s.cut), s.lease,
       DOMAIN Slots, IF Drift = "unversioned_layout" THEN FALSE ELSE s.wide,
-      s.drawer.rev, s.act.seq, s.act.status>>
+      IF Drift = "unversioned_drawer" THEN 0 ELSE s.drawer.rev,
+      s.act.seq, IF Drift = "unversioned_status" THEN "idle" ELSE s.act.status>>
 
 \* Identity models possession of the privately minted object, distinct
 \* from a caller copying every public field. Values crossing the port
@@ -137,7 +143,7 @@ Receipt(a) ==
     [fence |-> a.fence, basis |-> a.basis, status |-> "ready", before |-> s.drawer.open]
 
 Init ==
-    \E workload \in {"frame", "host"} :
+    \E workload \in {"frame", "host", "work"} :
         s = [workload |-> workload, admission |-> AdmissionPort(1, FirstAttachment, FirstKey),
              cut |-> Cuts(FirstAttachment, FirstKey[2])[1],
              lease |-> 0, routes |-> EmptyRoutes, wide |-> FALSE, view |-> None,
@@ -157,7 +163,8 @@ TakeCut(h, c) ==
 
 Retire(h) ==
     /\ h = RootHandle /\ s.admission.live
-    /\ s' = [s EXCEPT !.admission.live = FALSE, !.routes = EmptyRoutes]
+    /\ s' = [s EXCEPT !.admission.live = FALSE,
+                      !.routes = IF Drift = "retire_keeps_routes" THEN @ ELSE EmptyRoutes]
 
 ObserveCustody(h) ==
     /\ h = RootHandle /\ s.admission.live /\ s.admission.custody = "controlled"
@@ -195,12 +202,17 @@ Arrange(h) ==
     /\ s' = [s EXCEPT !.wide = TRUE]
 
 AcquireView ==
-    /\ s.admission.live /\ s.act.status = "idle"
+    /\ s.admission.live
     /\ IF s.view = None THEN TRUE ELSE s.view.version # Version
     /\ s' = [s EXCEPT !.view = MintView]
 
 StageWork(h) ==
-    /\ ResolveTarget = s.admission.key[2] /\ h = CurrentHandle("routeA")
+    /\ ResolveTarget = s.admission.key[2]
+    /\ \/ /\ h = CurrentHandle("routeA")
+          /\ \/ /\ s.routes.routeA # None /\ s.routes.routeA.owner = h
+             \/ Drift = "stage_unpublished"
+       \/ /\ Drift = "stage_stale_lease" /\ h # CurrentHandle("routeA")
+          /\ h.role = "routeA"
     /\ s.admission.key \notin s.work
     /\ s' = [s EXCEPT !.work = @ \cup
         {CASE Drift = "work_by_place" -> <<s.admission.key[1], FirstKey[2]>>
@@ -234,8 +246,8 @@ CancelIntent ==
 Dispatch(v, callerFence) ==
     /\ OwnsView(v)
     /\ v.version = Version \/ Drift = "stale_dispatch"
-    /\ s.act.status = "idle" /\ s.act.seq < 2
-    /\ s.admission.custody = "controlled"
+    /\ s.act.status = "idle" /\ s.act.seq < (IF s.workload = "frame" THEN 2 ELSE 1)
+    /\ s.admission.custody = "controlled" \/ Drift = "dispatch_uncontrolled"
     /\ UsableEvidence /\ s.intent.seal = CurrentBasis
     /\ LET n == s.act.seq + 1
            fence == IF Drift = "caller_invocation" THEN callerFence
@@ -243,9 +255,15 @@ Dispatch(v, callerFence) ==
        IN s' = [s EXCEPT !.act = Attempt(n, "dispatched", fence,
                                          CurrentBasis, s.cut.inv.basis)]
 
+ApplyComparison(b) ==
+    CASE Drift = "basis_drops_lease" -> [b EXCEPT !.lease = 0]
+      [] Drift = "basis_drops_cut" -> [b EXCEPT !.cut = None]
+      [] OTHER -> b
+
 ApplyBasis ==
     /\ FreshCut /\ s.cut.inv.result.kind = "success"
-    /\ s.act.basis = CurrentBasis /\ s.intent.seal = CurrentBasis
+    /\ ApplyComparison(s.act.basis) = ApplyComparison(CurrentBasis)
+    /\ ApplyComparison(s.intent.seal) = ApplyComparison(CurrentBasis)
 
 ApplyGuard == ApplyBasis /\ s.admission.custody = "controlled"
 
@@ -288,13 +306,22 @@ Drain ==
     /\ s' = [s EXCEPT !.act = Attempt(s.act.seq, "idle", None, None, None),
                       !.intent.seal = None]
 
+WorkHandles ==
+    {RootHandle, FrameHandle, CurrentHandle("routeA"),
+     Handle("routeA", LeaseFence(s.admission.fence, 0)),
+     Handle("routeA", LeaseFence(EntryFence(1), 0))}
+
 HostInputs ==
     \/ Retire(RootHandle)
     \/ ObserveCustody(RootHandle)
     \/ \E a \in NextAttachments :
-           \E key \in {FirstKey, IF a.inc = 1 THEN <<"p1", "d2">> ELSE <<"p2", "d1">>} :
-               Admit(RootHandle, a, key, <<"caller", 2>>)
-    \/ StageWork(CurrentHandle("routeA"))
+           LET other == IF a.inc = 1 THEN <<"p1", "d2">> ELSE <<"p2", "d1">>
+               keys == CASE s.workload = "work" -> {FirstKey, other}
+                         [] a.inc = 1 -> {FirstKey}
+                         [] OTHER -> {other}
+           IN \E key \in keys : Admit(RootHandle, a, key, <<"caller", 2>>)
+    \/ ReplaceLease(RootHandle, 0)
+    \/ RoutePublish(CurrentHandle("routeA"), "routeA")
     \/ /\ s.admission.attachment # FirstAttachment
        /\ RoutePublish(Handle("routeA", LeaseFence(EntryFence(1), 0)), "routeA")
 
@@ -308,12 +335,7 @@ FrameInputs ==
                RoutePublish(h, route)
     \/ \E h \in {FrameHandle, RootHandle} \cup {CurrentHandle(r) : r \in Routes} : Arrange(h)
 
-Next ==
-    \/ \E h \in {RootHandle, FrameHandle} :
-           LET cuts == Cuts(s.admission.attachment, s.admission.key[2])
-           IN \E c \in {cuts[i] : i \in 1..Len(cuts)} : TakeCut(h, c)
-    \/ IF s.workload = "host" THEN HostInputs ELSE FrameInputs
-    \/ AcquireView
+ActInputs ==
     \/ EditIntent
     \/ SealIntent
     \/ CancelIntent
@@ -326,6 +348,19 @@ Next ==
        /\ \E r \in {s.act.undo, [s.act.undo EXCEPT !.fence = InvocationFence(s.admission.fence, 0)]} :
               SettleUndo(r)
     \/ Drain
+
+CutInputs ==
+    LET cuts == Cuts(s.admission.attachment, s.admission.key[2])
+        indices == IF s.admission.attachment = FirstAttachment THEN 1..Len(cuts) ELSE {1}
+    IN \E h \in {RootHandle, FrameHandle}, i \in indices : TakeCut(h, cuts[i])
+
+Next ==
+    \/ IF s.workload = "frame" THEN FrameInputs ELSE (HostInputs \/ CutInputs)
+    \/ /\ s.workload = "work"
+       /\ \E h \in WorkHandles : StageWork(h)
+    \/ /\ s.workload # "work"
+       /\ ActInputs
+    \/ AcquireView
     \* With no outstanding commands the clients may wait for more input.
     \/ /\ s.act.status = "idle"
        /\ UNCHANGED s
@@ -337,6 +372,8 @@ Spec == Init /\ [][Next]_s
 ClosedCut == IsClosed(s.cut)
 FailureSurvives ==
     s.cut.inv.basis.rev = 1 => s.cut.inv.result.kind = "failure"
+FailureNotice ==
+    s.cut.inv.result.kind = "failure" => "inventory failure" \in Notices
 DeadEvidence ==
     s.act.status = "dispatched" => AtAttachment(s.act.evidence, s.act.basis.attachment)
 
@@ -381,8 +418,28 @@ FrameCannotIngest == [][s.cut # s'.cut => ~TakeCut(FrameHandle, s'.cut)]_s
 RouteCannotArrange == [][\A r \in Routes : ~Arrange(CurrentHandle(r))]_s
 CurrentViewDispatch ==
     [][s.act.status = "idle" /\ s'.act.status = "dispatched" => s.view.version = Version]_s
+DispatchControlled ==
+    [][s.act.status = "idle" /\ s'.act.status = "dispatched"
+       => s.admission.live /\ s.admission.custody = "controlled"]_s
+
+\* The law reads the live sources independently of CurrentBasis and the
+\* Apply guard so a field deleted from the captured basis also fails.
+MatchesLiveActBasis(b) ==
+    /\ DOMAIN b = {"attachment", "cut", "entry", "claim", "lease", "rev"}
+    /\ b.attachment = s.admission.attachment
+    /\ b.entry = s.admission.fence /\ b.claim = s.admission.key
+    /\ b.lease = s.lease /\ b.rev = s.intent.rev
+    /\ DOMAIN b.cut = Domains
+    /\ \A d \in Domains : b.cut[d] = s.cut[d].basis
+
 ApplyRechecks ==
-    [][s.act.status = "dispatched" /\ s'.act.status = "applied" => ApplyGuard]_s
+    [][s.act.status = "dispatched" /\ s'.act.status = "applied" =>
+        /\ s.admission.live /\ s.admission.custody = "controlled"
+        /\ s.cut.inv.result.kind = "success"
+        /\ \A d \in Domains :
+            /\ s.cut[d].basis.inc = s.admission.attachment.inc
+            /\ s.cut[d].basis.epoch = s.admission.attachment.epoch
+        /\ MatchesLiveActBasis(s.act.basis) /\ MatchesLiveActBasis(s.intent.seal)]_s
 HeldNeedsAck ==
     [][s.act.status = "held" /\ s'.act.status = "idle" => s.act.ack]_s
 AppliedSettlesOnce ==
@@ -394,5 +451,13 @@ UndoSettlesOnce ==
        => s'.act.undo = s.act.undo /\ s'.drawer = s.drawer]_s
 WorkOwnedByPair ==
     [][s'.work # s.work => s.admission.live /\ s'.work = s.work \cup {s.admission.key}]_s
+WorkLeaseBound ==
+    [][s'.work # s.work =>
+        /\ s.admission.live /\ s.routes.routeA # None
+        /\ LET owner == s.routes.routeA.owner
+           IN /\ owner.role = "routeA" /\ owner.issuer = "kernel"
+              /\ owner.lease = LeaseFence(s.admission.fence, s.lease)
+              /\ StageWork(owner)
+              /\ \A h \in WorkHandles : StageWork(h) => h = owner]_s
 
 =============================================================================
