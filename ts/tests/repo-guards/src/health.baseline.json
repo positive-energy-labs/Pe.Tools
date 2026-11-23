@@ -135,7 +135,7 @@
     "ts/apps/web/src/machine/pea.tsx": 1,
     "ts/apps/web/src/machine/startup.tsx": 1,
     "ts/apps/web/src/machine/typed-owner.ts": 5,
-    "ts/apps/web/src/navigation/app-bar.tsx": 3,
+    "ts/apps/web/src/navigation/app-bar.tsx": 2,
     "ts/apps/web/src/navigation/catalogue.ts": 1,
     "ts/apps/web/src/navigation/surface-host.tsx": 5,
     "ts/apps/web/src/open/mount.tsx": 3,

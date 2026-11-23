@@ -2,7 +2,7 @@ import { mentionWord, MENTION_KINDS } from "#/workbench/mention-kind";
 import { listOf } from "@pe/kit/lang/collection";
 // The thread's composer: fills the one `Composer` box with attachments, slash and `@` menus and
 // the pickers. Logic lives in the hooks and `useSend`.
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowUp, GitFork, Paperclip, Square } from "lucide-react";
 import {
   capabilityCatalogSchema,
@@ -104,6 +104,12 @@ export function ThreadComposer({
   const refusedSend = operationError;
   const slash = useSlashMenu(draft.text, commands);
   const [area, setArea] = useState<HTMLTextAreaElement | null>(null);
+  // N1: focus moves on page arrival, but never off a control the person already holds. A composer
+  // that mounts late (a cold load) took focus from the bar with `autoFocus` (DRIVER-J4-COLD-HANDOFF).
+  useEffect(() => {
+    const held = document.activeElement;
+    if (autoFocus && area && (!held || held === document.body)) area.focus();
+  }, [autoFocus, area]);
   const form = area?.form ?? null;
   // Documents come from the live inventory, never the catalog read at mount.
   const machine = previousOf(chatReading<Machine>(handle, "machine"));
@@ -335,7 +341,6 @@ export function ThreadComposer({
             placeholder={
               noneReady ? "no provider is ready" : "Ask Pea; / for a skill, @ to point at a thing"
             }
-            autoFocus={autoFocus}
             value={draft.text}
             onChange={(event) => {
               setText(event.currentTarget.value);

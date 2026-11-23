@@ -155,3 +155,37 @@ export function useCaptionVariables(
       else style.removeProperty(name);
   }, [caption.left, width, caption.height, overlay]);
 }
+
+/** Whether the bar's row overflows the caption strip; the bar then draws it below the caption.
+ * PURGE-20: the caption's one geometry owner is this adapter, so the bar never measures it. */
+export function useCaptionOverflow(
+  row: RefObject<HTMLElement | null>,
+  area: Rect | null,
+  compact: boolean,
+) {
+  const [overflow, setOverflow] = useState(false);
+  useEffect(() => {
+    const node = row.current;
+    if (!node || !area) {
+      setOverflow(false);
+      return;
+    }
+    const measure = () => {
+      const style = getComputedStyle(node);
+      const children = [...node.children];
+      const width =
+        children.reduce((sum, child) => sum + child.getBoundingClientRect().width, 0) +
+        Math.max(0, children.length - 1) * parseFloat(style.columnGap) +
+        parseFloat(style.paddingLeft) +
+        parseFloat(style.paddingRight);
+      const height = Math.max(...children.map((child) => child.getBoundingClientRect().height));
+      setOverflow(width > area.width || height > area.height);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const child of node.children) observer.observe(child);
+    return () => observer.disconnect();
+    // The row moves between the caption and the bar's foot on `overflow`: measure it again there.
+  }, [row, area, compact, overflow]);
+  return overflow;
+}
