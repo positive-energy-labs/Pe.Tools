@@ -25,16 +25,21 @@ import "./frame.css";
 /** The baseline frame. It arranges the kernel's slots and nothing else: Pea starts, connected
  * tools end, and retained route bodies stay mounted behind the tools rail. A variant is one more
  * file beside this one that composes `FrameRoot` and `useDockParts`, picked in `variant.ts`. */
+const PEA_FLOOR = 356;
 const DOCK = split(
   "route-dock",
   {
     axis: "h",
     sized: "start",
     size: 400,
-    minSize: 140,
+    // Pea's floor before its content reports one. A cold load draws the dock before Chat mounts,
+    // so a lower floor drew Pea at a width it then folded (DRIVER-J4-COLD-HANDOFF). 356 is the warm
+    // measured floor at comfort density: threads rail 32 + gutter 8 + composer 236 + two lanes of
+    // 40. The measured floor still raises it when the content needs more.
+    minSize: PEA_FLOOR,
     minOtherSize: 420,
     rails: {
-      start: { title: "pea", collapseBelow: 140 },
+      start: { title: "pea", collapseBelow: PEA_FLOOR },
       end: { title: "tools", collapseBelow: 420 },
     },
   },

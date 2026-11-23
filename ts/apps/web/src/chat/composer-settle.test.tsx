@@ -99,3 +99,44 @@ test("D26 the real composer goes from working to settled, or failed at its refus
     mount.dispose();
   }
 });
+
+// DRIVER-J4-COLD-HANDOFF: on a cold load the dock's composer mounted seconds late and its
+// arrival `autoFocus` took focus from the bar control the person held.
+test("N1 arrival focus lands in an idle page, never over a control the person holds", async () => {
+  chat = { ...emptyChatState(), providerId: "provider" };
+  refusal = undefined;
+  const mount = mountTypedRoute(
+    {
+      ...module,
+      spec: {
+        ...module.spec,
+        core: undefined,
+        panes: { ...module.spec.panes, chat: { ...module.spec.panes.chat, read: undefined } },
+      },
+    },
+    {
+      address: withTestHistory(),
+      target: null,
+      fixture: "send",
+      work: { address: null, open: null },
+      custody: { current: () => true },
+    },
+    workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
+  );
+  const composer = () => {
+    let content: ReactNode = null;
+    mount.draw<ChatHandle>("chat", (handle) => {
+      content = <ThreadComposer handle={handle} pickers={null} autoFocus />;
+    });
+    return content;
+  };
+  const idle = render(composer());
+  await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Message"));
+  idle.unmount();
+  const held = document.body.appendChild(document.createElement("button"));
+  held.focus();
+  render(composer());
+  await new Promise((done) => setTimeout(done, 50));
+  expect(document.activeElement).toBe(held);
+  held.remove();
+});
