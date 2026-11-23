@@ -150,7 +150,7 @@ Estimate: shell/s1-laws            1h    250-450L   +
 Estimate: sdk/s2-document-key      1h    200-450L   +
 Estimate: shell/s2-document-key    1.5h  350-650L   -
 Estimate: shell/s3-host-state      3h    800-1300L  +
-Estimate: shell/s4-kernel          4h    1200-1800L -
+Estimate: shell/s4-kernel          4h    1200-1800L -   (replan 2026-11-23, purge-census-1.md: shell/s4-kernel@985f4016 holds 0 unmerged deltas — already landed in 196871d5 and retired; S4+S5 is +1324L now, and a W3 purge pass deleting PURGE-1..7 removes ~1030-1300L to leave S4+S5 net ~+25 to +295L, keeping ~1750L route runtime in typed-mount.ts and ~550L frame/chrome in typed-shell.tsx for S7)
 Estimate: shell/s5-admission       2h    350-550L   +
 Estimate: shell/s6-contributions   1.5h  400-650L   -
 Estimate: shell/s7-frames          2.5h  750-1150L  +
