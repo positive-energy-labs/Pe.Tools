@@ -1,10 +1,15 @@
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
-import { address, bindWork, resolveValue } from "@pe/agent-contracts";
+import { bindWork, documentKeySchema, resolveValue } from "@pe/agent-contracts";
 import { fansRouteState } from "@pe/fans-contract/fans";
 import { RouteWorkspace, type RouteDocumentStore } from "@pe/runtime";
 import stored from "./fixtures/fans-29e4d97e.json" with { type: "json" };
 import qualified from "./fixtures/fans-cellkey.json" with { type: "json" };
+
+const key = bindWork("fans", documentKeySchema.parse("project:file:c:/test.rvt"));
+const moveState = async () => {
+  throw Error("Reading stored Work must never rekey it");
+};
 
 test.each(
   [{}, [], null, { edit: { value: 12, by: "human" } }, { future: 1 }, 0, false, ""].map(
@@ -17,6 +22,7 @@ test.each(
     const reasons: string[] = [],
       kept: unknown[] = [];
     const store: RouteDocumentStore = {
+      moveState,
       getState: async () => saved,
       setState: async ({ value, reason }) => {
         if (value === null) {
@@ -27,7 +33,6 @@ test.each(
       },
     };
     const options = { registrations: [{ spec: fansRouteState }], store };
-    const key = bindWork("fans", address("C:/test.rvt"));
     const read = await new RouteWorkspace(options).read(key, "fans");
     expect(read?.doc).toEqual(fansRouteState.schema.parse({ flows: stored.doc.flows }));
     expect(read?.doc).not.toHaveProperty("calculation");
@@ -55,6 +60,7 @@ test("unknown nested key beside an invalid cell preserves the other cells with o
   const routes = new RouteWorkspace({
     registrations: [{ spec: fansRouteState }],
     store: {
+      moveState,
       getState: async () => saved,
       setState: async ({ value, reason }) => {
         if (value === null) reasons.push(reason!);
@@ -62,7 +68,7 @@ test("unknown nested key beside an invalid cell preserves the other cells with o
       },
     },
   });
-  expect(await routes.read(bindWork("fans", address("C:/test.rvt")), "fans")).toMatchObject({
+  expect(await routes.read(key, "fans")).toMatchObject({
     doc: {
       flows: { ...stored.doc.flows, "UniqueId:bad": { invalid: expect.any(String) } },
       writeIntent: {},
@@ -79,13 +85,14 @@ test("whole-record root failures have no empty-path notice prefix", async () => 
   const routes = new RouteWorkspace({
     registrations: [{ spec: { ...fansRouteState, schema: z.strictObject({}) } }],
     store: {
+      moveState,
       getState: async () => ({ ...stored, doc: 12 }),
       setState: async ({ reason }) => {
         reasons.push(reason!);
       },
     },
   });
-  expect(await routes.read(bindWork("fans", address("C:/test.rvt")), "fans")).toBeNull();
+  expect(await routes.read(key, "fans")).toBeNull();
   expect(reasons).toEqual([expect.stringMatching(/^Invalid input:/)]);
 });
 test.each(["per-room-share", {}, [], null].map((basis) => ({ basis })))(
@@ -99,11 +106,11 @@ test.each(["per-room-share", {}, [], null].map((basis) => ({ basis })))(
       },
       kept: unknown;
     const original = structuredClone(saved),
-      reasons: string[] = [],
-      key = bindWork("fans", address("C:/test.rvt"));
+      reasons: string[] = [];
     const options = {
       registrations: [{ spec: fansRouteState }],
       store: {
+        moveState,
         getState: async () => saved,
         setState: async ({ value, reason }: Parameters<RouteDocumentStore["setState"]>[0]) => {
           if (value === null) {

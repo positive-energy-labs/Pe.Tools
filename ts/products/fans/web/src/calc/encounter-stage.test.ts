@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { address, bindWork } from "@pe/agent-contracts";
+import { bindWork, documentKeySchema } from "@pe/agent-contracts";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
 import { product as ductSystems } from "@pe/duct-systems-contract/product";
 import { stagedDucts, encounterPatches } from "@pe/duct-systems-contract/ducts";
@@ -62,12 +62,15 @@ it.each(["connect", "ignore"] as const)(
       registrations: [{ spec: ductSystems.work }],
       store: {
         getState: async ({ route }) => saved.get(route),
+        moveState: async () => {
+          throw Error("Staging this encounter must not rekey Work");
+        },
         setState: async ({ route, value }) => {
           saved.set(route, value);
         },
       },
     });
-    const key = bindWork("duct-systems", address("C:/test.rvt"));
+    const key = bindWork("duct-systems", documentKeySchema.parse("project:file:c:/test.rvt"));
     const row = {
       ...issue,
       effectInWg: null,
