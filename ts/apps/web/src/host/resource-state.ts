@@ -9,6 +9,7 @@ import { canonicalRouteInput } from "../../../../packages/agent-contracts/src/ro
 import {
   addressSchema,
   documentKeySchema,
+  type DocumentKey,
   type Reading,
   type ReadingRequest,
   type TargetInventory,
@@ -314,7 +315,7 @@ export type FieldOptionsData = HostOpResponse<"revit.catalog.field-options">;
  * Reading carries Revit's change mark (`changedInRevit`).
  */
 export const useFieldOptionsReading = (
-  target: { session: string; openId: string } | null | undefined,
+  target: DocumentKey | null | undefined,
   key: string | undefined,
   context: Record<string, string> = {},
 ): Reading<FieldOptionsData> =>
@@ -322,7 +323,7 @@ export const useFieldOptionsReading = (
     target && key
       ? {
           kind: "field-options",
-          target: { session: target.session, openId: target.openId },
+          target,
           key,
           context,
         }

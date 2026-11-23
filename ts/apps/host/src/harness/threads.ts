@@ -20,6 +20,7 @@ import {
   turnElementNamesObservationSchema,
   type TurnElementNamesRequest,
   type TurnElementNamesObservation,
+  type TurnElementNamesSnapshot,
 } from "../../../../packages/agent-contracts/src/turn-element-names.ts";
 import {
   turnElementTargetsEventSchema,
@@ -629,7 +630,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     turnId: string,
     requests: readonly { request: DocumentRequest }[],
   ) {
-    const refs = new Map<string, DocumentRef>();
+    const refs = new Map<string, TurnElementNamesSnapshot["targets"][number]>();
     let complete = true;
     for (const { request } of requests) {
       try {
@@ -639,17 +640,18 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
           continue;
         }
         if (refs.has(refKey(ref))) continue;
+        const target = { ...ref, key: request.key };
         const trial = turnElementNamesSnapshotSchema.safeParse({
           thread: t.meta.id,
           turnId,
-          targets: [...refs.values(), ref],
+          targets: [...refs.values(), target],
           complete,
         });
         if (!trial.success) {
           complete = false;
           continue;
         }
-        refs.set(refKey(ref), { ...ref });
+        refs.set(refKey(ref), target);
       } catch {
         // Metadata is optional display evidence. Its failure cannot fail delivery or grant scope.
         complete = false;
@@ -738,7 +740,9 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
         observation.entries.some(
           (entry) =>
             entry.state === "resolved" &&
-            !snapshot.targets.some((ref) => refKey(ref) === refKey(entry.target)),
+            !snapshot.targets.some(
+              (ref) => refKey(ref) === refKey(entry.target) && ref.key === entry.target.key,
+            ),
         ) ||
         previous?.entries.some(
           (entry) => JSON.stringify(byId.get(entry.elementId)) !== JSON.stringify(entry),

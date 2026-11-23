@@ -211,7 +211,7 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
    */
   z.strictObject({
     kind: z.literal("field-options"),
-    target: documentRefSchema,
+    target: documentKeySchema,
     key: z.string().min(1),
     context: z.record(z.string(), z.string()).optional(),
   }),

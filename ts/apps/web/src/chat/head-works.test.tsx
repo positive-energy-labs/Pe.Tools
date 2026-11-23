@@ -38,7 +38,7 @@ test("the chat head reads executable graph Work and cell families for addressed 
   });
   const doc = { session: "session-one", openId: "unsaved-one" };
   const exits = { open: vi.fn(), planIn: vi.fn() };
-  const rendered = renderHook(({ target }) => useHeadWorks(target, "Building", exits, doc), {
+  const rendered = renderHook(({ target }) => useHeadWorks(target, "Building", exits), {
     initialProps: {
       target: fixtureDocumentKey("C:/Models/Building.rvt"),
     },
@@ -74,7 +74,7 @@ test("admitted Families contributes a head row with its typed focus and exact re
   const document = { session: "original-session", openId: "original-open" };
   const exits = { open: vi.fn(), planIn: vi.fn() };
   const { result } = renderHook(() =>
-    useHeadWorks(fixtureDocumentKey(document), "Building", exits, document),
+    useHeadWorks(fixtureDocumentKey(document), "Building", exits),
   );
   expect(reads.entries.filter(({ work }) => work.route === "families")).toHaveLength(1);
   const head = result.current.find((row) => row.route === "Families")!;

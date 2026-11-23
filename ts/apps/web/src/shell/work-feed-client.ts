@@ -9,6 +9,8 @@ import { isReadEffect } from "@pe/host-contracts/contracts";
 import {
   actionStatusSchema,
   actionReceiptSchema,
+  documentKeySchema,
+  documentRefSchema,
   workHandleSchema,
   workKey,
   workWriteAckSchema,
@@ -210,19 +212,26 @@ export async function sendCommand(
     if (!row) throw Error("Original action not found");
     return { state: "answered", result: row };
   }
+  if (nativeKey === undefined) return { state: "answered", result };
+  const resolvedOpenId = response.headers.get("x-pe-resolved-open-id");
+  const resolvedKey = response.headers.get("x-pe-resolved-document-key");
+  const observed = documentRefSchema.safeParse({
+    session: response.headers.get("x-pe-resolved-session"),
+    openId: resolvedOpenId ? decodeURIComponent(resolvedOpenId) : undefined,
+  });
   return {
     state: "answered",
-    result:
-      nativeKey !== undefined
-        ? {
-            kind: "value",
-            value: await ports.decode(nativeKey, result),
-            elapsedMs: Math.round(performance.now() - started),
-            op: nativeKey,
-            request: admission.input.request,
-            document: admission.target.kind === "document" ? admission.target.ref : null,
-          }
-        : result,
+    result: {
+      kind: "value",
+      value: await ports.decode(nativeKey, result),
+      elapsedMs: Math.round(performance.now() - started),
+      op: nativeKey,
+      request: admission.input.request,
+      document: observed.data ?? null,
+      documentKey: resolvedKey
+        ? documentKeySchema.parse(decodeURIComponent(resolvedKey))
+        : undefined,
+    },
   };
 }
 

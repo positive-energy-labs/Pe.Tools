@@ -176,7 +176,10 @@ test("HTTP prompt pins exact refs; concurrent reads persist once and restart fre
   release();
   const [first, duplicate] = await Promise.all(reads);
   expect(duplicate).toEqual(first);
-  expect(first.snapshot.targets).toEqual([a, b]);
+  expect(first.snapshot.targets).toEqual([
+    { ...a, key: fixtureDocumentKey(a) },
+    { ...b, key: named.key },
+  ]);
   expect(first.entries.map((entry) => entry.state)).toEqual([
     "ambiguous",
     "resolved",
@@ -329,7 +332,7 @@ test("a queued prompt pins its documents at delivery after the head changes", as
       target: { documentRef: { ...ref } },
     }),
   );
-  expect(result.snapshot.targets).toEqual([b]);
+  expect(result.snapshot.targets).toEqual([{ ...b, key: fixtureDocumentKey(b) }]);
 });
 
 test.each(["open", "named"] as const)(

@@ -46,7 +46,9 @@ const snapshotKey = (snapshot: TurnElementNamesSnapshot) =>
     snapshot.thread,
     snapshot.turnId,
     snapshot.complete,
-    [...new Set(snapshot.targets.map(targetKey))].sort(),
+    [
+      ...new Set(snapshot.targets.map((target) => JSON.stringify([targetKey(target), target.key]))),
+    ].sort(),
   ]);
 
 /**
@@ -73,7 +75,10 @@ export async function readTurnElementNames(
     if (entries.has(entry.elementId)) throw new Error("Duplicate pinned element name");
     if (
       entry.state === "resolved" &&
-      !snapshot.targets.some((target) => targetKey(target) === targetKey(entry.target))
+      !snapshot.targets.some(
+        (target) =>
+          targetKey(target) === targetKey(entry.target) && target.key === entry.target.key,
+      )
     )
       throw new Error("Pinned element name is outside the turn's targets");
     entries.set(entry.elementId, entry);
@@ -96,7 +101,7 @@ export async function readTurnElementNames(
           const answer = await readNative(
             TURN_ELEMENT_NAMES_OPERATION,
             { query: { kind: "ElementReferences", elementIds: [...ids] } },
-            Object.freeze({ ...target }),
+            Object.freeze({ session: target.session, openId: target.openId }),
           );
           if (
             !answer.target?.documentRef ||

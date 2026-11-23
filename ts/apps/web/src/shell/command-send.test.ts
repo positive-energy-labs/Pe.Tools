@@ -96,7 +96,19 @@ test("Page binding uses its route and answers without inventing an action receip
 
 test("native read route sends only the opaque document key", async () => {
   const transport = ports({ rows: [] });
-  await sendCommand(
+  transport.fetch.mockResolvedValueOnce(
+    Response.json(
+      { rows: [] },
+      {
+        headers: {
+          "x-pe-resolved-document-key": encodeURIComponent(target.key),
+          "x-pe-resolved-session": "reopened-session",
+          "x-pe-resolved-open-id": "reopened-open",
+        },
+      },
+    ),
+  );
+  const result = await sendCommand(
     handle("ops.read"),
     {
       id: "request-a",
@@ -115,6 +127,13 @@ test("native read route sends only the opaque document key", async () => {
       body: JSON.stringify({ key: "revit.detail.elements", request: { ids: ["one"] } }),
     }),
   );
+  expect(result).toMatchObject({
+    state: "answered",
+    result: {
+      document: { session: "reopened-session", openId: "reopened-open" },
+      documentKey: target.key,
+    },
+  });
   expect(transport.submit).not.toHaveBeenCalled();
 });
 

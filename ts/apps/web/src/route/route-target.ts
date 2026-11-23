@@ -165,8 +165,8 @@ export function useRouteTarget(
     if (manifest.needs === "session")
       return { kind: "resolved", target: { kind: "session", session: ref.session } };
     const observed = inventoryView.kind === "ready" ? inventoryView.sessions[ref.session] : null;
-    const doc =
-      observed?.kind === "ready" ? observed.values.find((row) => row.openId === ref.openId) : null;
+    const key = result.target.key;
+    const doc = observed?.kind === "ready" ? observed.values.find((row) => row.key === key) : null;
     if (
       (manifest.needs === "family" || manifest.needs === "project") &&
       doc?.kind !== manifest.needs

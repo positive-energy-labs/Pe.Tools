@@ -8,7 +8,6 @@ import {
   bindWork,
   workKey,
   type DocumentKey,
-  type DocumentRef,
   type CellLike,
   type WorkKey,
   type CellsDecl,
@@ -44,7 +43,6 @@ export function useHeadWorks(
   documentKey: DocumentKey | null,
   subject: string,
   exits: HeadExits,
-  document: DocumentRef | null = null,
 ): HeadWork[] {
   const revision = useSyncExternalStore(
     publicRoutes.subscribe,
@@ -62,12 +60,12 @@ export function useHeadWorks(
                 work,
                 cells: work.cells,
                 key: keyOf(work, documentKey),
-                closed: document === null,
+                closed: documentKey === null,
               },
             ]
           : [],
       ),
-    [revision, documentKey, document?.session, document?.openId],
+    [revision, documentKey],
   );
   const summaries = useWorkHandles(headed);
   const [openRefusal, setOpenRefusal] = useState<{ route: string; message: string } | null>(null);

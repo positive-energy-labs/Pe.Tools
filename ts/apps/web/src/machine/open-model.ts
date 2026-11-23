@@ -414,7 +414,6 @@ export function launchPlan(
 export interface PeaJob {
   readonly thread: HarnessThreadSummary;
   readonly session: MachineSession;
-  readonly openId: string | null;
 }
 
 /** Thread activity in Pea's sessions, one row per targeted document; this conveys no write authority. */
@@ -428,7 +427,7 @@ export function jobsOf(
         session.whose === "pea"
           ? (session.documents ?? [])
               .filter((doc) => doc.key === request.key)
-              .map((doc) => ({ thread, session, openId: doc.openId }))
+              .map(() => ({ thread, session }))
           : [],
       );
       return matches.length === 1 ? matches : [];

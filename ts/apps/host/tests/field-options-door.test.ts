@@ -4,11 +4,13 @@ import { peRouteUrl } from "@pe/agent-contracts/pe-api";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/contracts";
-import type { ReadingFrame } from "@pe/agent-contracts";
+import { documentKeySchema, type ReadingFrame } from "@pe/agent-contracts";
 
 const target = { session: "explicit-session", openId: "explicit-document" };
-const request = { kind: "field-options" as const, target, key: "parameters", context: {} };
+const key = documentKeySchema.parse("project:file:c:/two floors/model+a.rvt");
+const request = { kind: "field-options" as const, target: key, key: "parameters", context: {} };
 
 test("field options uses the recorded operation door with its own target, without a bridge", async () => {
   const frame = Promise.withResolvers<ReadingFrame>();
@@ -16,13 +18,20 @@ test("field options uses the recorded operation door with its own target, withou
   const transport = vi.fn(async (url: URL, init?: RequestInit) => {
     expect(url.pathname).toBe(peRouteUrl("operation.call", {}));
     expect(init?.method).toBe("POST");
-    expect(new Headers(init?.headers).get(HOST_RPC_BRIDGE_SESSION_HEADER)).toBe(target.session);
-    expect(new Headers(init?.headers).get(HOST_RPC_DOCUMENT_HEADER)).toBe(target.openId);
+    const headers = new Headers(init?.headers);
+    expect(headers.get(HOST_RPC_DOCUMENT_KEY_HEADER)).toBe(encodeURIComponent(key));
+    expect(headers.has(HOST_RPC_BRIDGE_SESSION_HEADER)).toBe(false);
+    expect(headers.has(HOST_RPC_DOCUMENT_HEADER)).toBe(false);
     expect(JSON.parse(init?.body as string)).toEqual({
       key: "revit.catalog.field-options",
       request: { key: request.key, context: {} },
     });
-    return Response.json(value);
+    return Response.json(value, {
+      headers: {
+        "x-pe-resolved-session": target.session,
+        "x-pe-resolved-open-id": encodeURIComponent(target.openId),
+      },
+    });
   });
   const observe = hostResourceObserver(
     undefined,

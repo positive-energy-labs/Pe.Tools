@@ -9,7 +9,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { KeyScopeHost } from "@pe/kit/keys";
-import { workFingerprintSchema } from "@pe/agent-contracts";
+import { documentKeySchema, workFingerprintSchema } from "@pe/agent-contracts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { oneName } from "@pe/web-kernel/route/typed-route";
 import { TypedChrome } from "../shell/typed-shell";
@@ -103,7 +103,11 @@ function journey() {
     {
       address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
       fixture: null,
-      target: { kind: "document", ref: { session: "s", openId: "chadds-r4" } },
+      target: {
+        kind: "document",
+        key: documentKeySchema.parse("fixture:chadds-r4"),
+        ref: { session: "s", openId: "chadds-r4" },
+      },
       work: { address: null, open: null },
       custody: { current: () => true },
       memory: () => ({}),

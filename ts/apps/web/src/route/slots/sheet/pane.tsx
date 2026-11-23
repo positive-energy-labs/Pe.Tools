@@ -62,7 +62,7 @@ function Cell({ ctx, cell }: { ctx: Ctx; cell: CalcCell }) {
   if (domain.kind === "options" && ctx.target?.kind === "document")
     domain.handle.input.parse({ request: optionInput, target: ctx.target });
   const optionsReading = useFieldOptionsReading(
-    ctx.target?.kind === "document" ? ctx.target.ref : null,
+    ctx.target?.kind === "document" ? ctx.target.key : null,
     typeof optionInput?.key === "string" ? optionInput.key : undefined,
     optionInput?.context ?? {},
   );

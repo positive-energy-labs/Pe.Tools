@@ -86,17 +86,6 @@ const complaint = (resolution: TargetResolution): string | null =>
             ambiguous: "two Revits hold it — choose the document again",
           }[resolution.reason];
 
-/** Display and Work inputs from the currently bound row. */
-const boundDocument = (
-  inventory: ReturnType<typeof machineInventory>,
-  ref: { session: string; openId: string } | null,
-) => {
-  const found = ref && inventory.kind === "ready" ? inventory.sessions[ref.session] : undefined;
-  return found?.kind === "ready"
-    ? (found.values.find((doc) => doc.openId === ref!.openId) ?? null)
-    : null;
-};
-
 /**
  * The thread's head, or the draft's own target before the first send creates a thread. A draft
  * holds one document; more are added once the thread exists.
@@ -132,14 +121,10 @@ export function useChatSituation(handle: ChatHandle) {
   const inventory = machineInventory(machine);
   const requests = headRequests(head);
   const resolution = resolveCallTarget({ needs: "document" }, requests, inventory);
-  const bound =
+  const document =
     resolution.kind === "resolved" && resolution.target.kind === "document"
-      ? resolution.target.ref
+      ? resolution.target
       : null;
-  const documentKey =
-    resolution.kind === "resolved" && resolution.target.kind === "document"
-      ? resolution.target.key
-      : undefined;
   const ladder = useDocumentLadder(
     { readings: { machine: chatReading<Machine>(handle, "machine") } } as unknown as RouteHandle<
       unknown,
@@ -149,7 +134,7 @@ export function useChatSituation(handle: ChatHandle) {
     >,
     undefined,
     {
-      bound: bound && documentKey ? { session: bound.session, key: documentKey } : null,
+      bound: document?.key ? { session: document.ref.session, key: document.key } : null,
       targets: requests.map(({ key }) => key),
       bind: (key, title) => void head.toggle({ kind: "document", key }, title),
     },
@@ -175,7 +160,7 @@ export function useChatSituation(handle: ChatHandle) {
       "kind" in origin &&
       origin.kind === "fixture",
     inventory,
-    bound,
+    documentKey: document?.key ?? null,
     ladder,
     health,
     closedWord,
@@ -300,18 +285,13 @@ export function ComposerState(_: { situation: ChatSituation }) {
 /** The Work the bound document holds: the top of the composer box. */
 export function ComposerWork({ situation }: { situation: ChatSituation }) {
   const { store, cancel, currentThreadId } = useWorkbench();
-  const { inventory, bound, ladder } = situation;
-  const works = useHeadWorks(
-    boundDocument(inventory, bound)?.key ?? null,
-    ladder.docWord ?? "document",
-    {
-      // keep: a review lands on the open tab without resetting the system the person chose.
-      open: (place) => void store.actions.openTab(place.route, place.page, place.carry, true),
-      planIn: (place) => store.actions.planIn(place.route, place.page, place.carry),
-      planRefusal: useAtomValue(store.atoms.planRefusal),
-    },
-    bound,
-  );
+  const { documentKey, ladder } = situation;
+  const works = useHeadWorks(documentKey, ladder.docWord ?? "document", {
+    // keep: a review lands on the open tab without resetting the system the person chose.
+    open: (place) => void store.actions.openTab(place.route, place.page, place.carry, true),
+    planIn: (place) => store.actions.planIn(place.route, place.page, place.carry),
+    planRefusal: useAtomValue(store.atoms.planRefusal),
+  });
   return (
     <>
       <ProposalHead asks={[]} works={works} />

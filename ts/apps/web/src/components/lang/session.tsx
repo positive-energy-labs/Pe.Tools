@@ -67,7 +67,8 @@ const accessSays = (access: Exclude<MachineAccess, { kind: "read" }>) =>
     : `you added this document to thread "${access.label}"`;
 
 /** The `Connectors` anchor of one held document. */
-export const docKey = (document: SessionDocument) => `doc:${document.openId ?? document.path}`;
+export const docKey = (document: SessionDocument, anchor: string) =>
+  `doc:${JSON.stringify([anchor, document.key ?? document.path])}`;
 
 function shapeWords(session: MachineSession) {
   const shape = session.row.shape;
@@ -146,7 +147,6 @@ export function SessionRow({ session, facts, anchor, verbs, strip }: SessionView
 /** Standard parts for a held document; both the desk and standalone row use this anatomy. */
 export function heldRowParts(document: SessionDocument, access?: MachineAccess): ListRowParts {
   return {
-    "data-key": docKey(document),
     active: document.isActive,
     label: document.title ?? document.path,
     aside: document.isModified ? "unsaved" : undefined,
@@ -188,6 +188,7 @@ export function SessionCard({
   const outsideScope =
     session.row.execution?.allowed !== true && facts.phase !== "gone" && facts.phase !== "failed";
   const targets = targetsOf(session);
+  const keyOfDocument = (document: SessionDocument) => docKey(document, anchor);
   const empty = outsideScope
     ? {
         message: "This host cannot read its documents",
@@ -217,8 +218,8 @@ export function SessionCard({
     ],
     keyOf: (item) =>
       item.kind === "document"
-        ? docKey(item.document)
-        : `target:${item.target.session}/${item.target.openId}`,
+        ? keyOfDocument(item.document)
+        : `target:${item.target.key ?? item.target.title}`,
     search: (item) => ({
       text:
         item.kind === "document"
@@ -238,17 +239,20 @@ export function SessionCard({
       setState(next);
       if (onDocumentPick && next.open.join() !== (selectedDocument ?? ""))
         onDocumentPick(
-          (documents ?? []).find((document) => docKey(document) === next.open.at(-1)) ?? null,
+          (documents ?? []).find((document) => keyOfDocument(document) === next.open.at(-1)) ??
+            null,
         );
     },
     onPick: (item) => {
       if (item.kind === "document") {
         if (onDocumentPick)
-          onDocumentPick(docKey(item.document) === selectedDocument ? null : item.document);
+          onDocumentPick(keyOfDocument(item.document) === selectedDocument ? null : item.document);
         else if (documentDetail)
           setState((prior) => ({
             ...prior,
-            open: prior.open.includes(docKey(item.document)) ? [] : [docKey(item.document)],
+            open: prior.open.includes(keyOfDocument(item.document))
+              ? []
+              : [keyOfDocument(item.document)],
           }));
       }
     },
@@ -275,7 +279,10 @@ export function SessionCard({
           empty={empty}
           row={(item) =>
             item.kind === "document"
-              ? (documentParts?.(item.document) ?? heldRowParts(item.document))
+              ? {
+                  ...(documentParts?.(item.document) ?? heldRowParts(item.document)),
+                  "data-key": keyOfDocument(item.document),
+                }
               : {
                   lines: 2,
                   label: item.target.title,

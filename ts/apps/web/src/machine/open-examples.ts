@@ -511,6 +511,7 @@ export const BAY_YOURS_25: MachineSession = {
       window: null,
       persistence: null,
       ...unreadFacts,
+      key: documentKeySchema.parse("fixture:18244-hospital"),
     },
     {
       isActive: false,
@@ -523,6 +524,7 @@ export const BAY_YOURS_25: MachineSession = {
       window: null,
       persistence: null,
       ...unreadFacts,
+      key: documentKeySchema.parse("fixture:18244-sd"),
     },
   ],
   holdings: null,

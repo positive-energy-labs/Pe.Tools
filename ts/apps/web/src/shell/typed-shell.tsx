@@ -416,9 +416,7 @@ export function TypedChrome({
   );
   // A route the host leases no view for publishes none, retained (chat's PlaceViews) or direct.
   const doc =
-    currentTarget?.kind === "document"
-      ? `${currentTarget.ref.session}/${currentTarget.ref.openId}`
-      : `${spec.key}:unbound`;
+    (currentTarget?.kind === "document" ? currentTarget.key : null) ?? `${spec.key}:unbound`;
   return (
     <SubjectDoor.Provider value={subject}>
       <AttentionDocument value={doc}>
@@ -648,9 +646,7 @@ export function TypedPane({
 }) {
   const bindings = mount.spec.panes[id]!.bindings?.(ctx);
   const document = ctx.target?.kind === "document" ? ctx.target : null;
-  const doc = document
-    ? `${document.ref.session}/${document.ref.openId}`
-    : `${mount.spec.key}:unbound`;
+  const doc = document?.key ?? `${mount.spec.key}:unbound`;
   const selected = useMemo(
     () => Atom.make(() => new Set(bindings?.selected ?? [])),
     [bindings?.selected],
