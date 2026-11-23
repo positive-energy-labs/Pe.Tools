@@ -104,21 +104,70 @@ describe("mounted route view custody", () => {
       intent = value;
     });
     const result = store.set("t", "families", id1, first.revision, { readId: wire("blank") });
-    const ack = (readId: string) =>
+    const ack = (instance: string, readId: string) =>
       store.ack({
         outcome: "rendered",
-        instance: id1,
+        instance,
         commandId: intent!.commandId,
         revision: first.revision,
         page: { readId: wire(readId) },
         facts: first.facts,
       }).ok;
-    expect(ack("wrong")).toBe(false);
+    expect(ack(id2, "blank")).toBe(false);
     store.publish({ ...view(id1), page: { readId: wire("blank") } });
-    expect(ack("blank")).toBe(true);
+    expect(ack(id1, "blank")).toBe(true);
     await expect(result).resolves.toMatchObject({ ok: true, page: { readId: wire("blank") } });
     const next = store.select("t", "families", id1)!;
     expect("revision" in next && next.revision).toBeGreaterThan(first.revision);
+  });
+
+  it("settles a correlated rendered mismatch immediately and keeps the other instance pending", async () => {
+    vi.useFakeTimers();
+    try {
+      const store = new RouteViewStore();
+      const first = store.publish(view(id1));
+      const second = store.publish(view(id2));
+      const commands = new Map<string, string>();
+      store.subscribe((intent) => {
+        if (intent.type === "route-view-intent") commands.set(intent.instance, intent.commandId);
+      });
+      const page = { readId: wire("blank") };
+      const firstSettled = vi.fn();
+      const secondSettled = vi.fn();
+      void store.set("t", "families", id1, first.revision, page).then(firstSettled);
+      const secondResult = store.set("t", "families", id2, second.revision, page);
+      void secondResult.then(secondSettled);
+      const ack = (lease: typeof first) =>
+        store.ack({
+          outcome: "rendered",
+          instance: lease.instance,
+          commandId: commands.get(lease.instance)!,
+          revision: lease.revision,
+          page,
+          facts: lease.facts,
+        });
+
+      // The rendered ack correlates, but the publication carries different facts.
+      const moved = {
+        ...view(id1),
+        page,
+        facts: { counts: { ...counts, families: 3 }, ruleHelp: [] },
+      };
+      store.publish(moved);
+      expect(ack(first).ok).toBe(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(firstSettled).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ ok: false, outcome: "stale", view: moved }),
+      );
+      expect(secondSettled).not.toHaveBeenCalled();
+      expect(ack(first).ok).toBe(false);
+
+      store.publish({ ...view(id2), page });
+      expect(ack(second).ok).toBe(true);
+      await expect(secondResult).resolves.toMatchObject({ ok: true, outcome: "rendered", page });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps one lease per route and refuses keys the lease does not offer", async () => {
@@ -177,9 +226,8 @@ describe("mounted route view custody", () => {
           facts: first.facts,
         }).ok,
       ).toBe(false);
-      await vi.advanceTimersByTimeAsync(8_000);
-      await expect(result).resolves.toMatchObject({ ok: false });
-      await vi.advanceTimersByTimeAsync(7_000);
+      await expect(result).resolves.toMatchObject({ ok: false, outcome: "stale" });
+      await vi.advanceTimersByTimeAsync(15_000);
       expect(store.select("t", "families", id1)).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -211,7 +259,7 @@ describe("mounted route view custody", () => {
         }).ok,
       ).toBe(false);
       store.remove(id1);
-      await expect(result).resolves.toMatchObject({ ok: false, error: "view lease was released" });
+      await expect(result).resolves.toMatchObject({ ok: false, outcome: "stale" });
       expect(store.select("new-thread", "families", id1)).toBeNull();
     } finally {
       vi.useRealTimers();
