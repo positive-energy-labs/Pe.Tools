@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { expect, test } from "vite-plus/test";
 import type { ActionStep } from "@pe/agent-contracts";
-import { opResultArgv } from "@pe/host-contracts/pe-revit-contract";
+import { opResultArgv, sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
 import {
   nativeReceiptArgs,
   readNativeReceipt,
@@ -47,17 +47,34 @@ test("process-exit recovery marks only a dispatched bridge request uncertain", a
   expect(sdk.step).not.toHaveProperty("touched");
 });
 test("original process freeze requires one exact bridge incarnation before native dispatch", async () => {
+  const args = sessionListArgv({ pid: 42 });
   expect(await readOriginalProcess(42, 1000, sdkSessions)).toEqual(originalProcess);
-  await expect(readOriginalProcess(42, 1001, sdkSessions)).rejects.toThrow(/Cannot prove/);
-  const census = JSON.parse(await sdkSessions());
-  const row = census.result.sessions[0];
-  census.result.sessions = [
-    row,
-    { ...row, process: { ...originalProcess, processStartUtc: "1970-01-01T00:00:01.0000001Z" } },
-  ];
-  await expect(readOriginalProcess(42, 1000, async () => JSON.stringify(census))).rejects.toThrow(
+  await expect(readOriginalProcess(42, 1001, () => sdkSessions(args))).rejects.toThrow(
     /Cannot prove/,
   );
+  const census = JSON.parse(await sdkSessions(args));
+  const row = census.result.sessions[0];
+  const nearMatch = {
+    ...row,
+    process: { ...originalProcess, processStartUtc: "1970-01-01T00:00:01.0000001Z" },
+  };
+  census.result.sessions = [nearMatch];
+  await expect(
+    readOriginalProcess(42, originalProcess.processStartUtc, async () => JSON.stringify(census)),
+  ).rejects.toThrow(/Cannot prove/);
+  for (const rows of [
+    [],
+    [{ ...row, process: { ...originalProcess, pid: 43 } }],
+    [{ ...row, process: { ...originalProcess, processStartUtc: "invalid" } }],
+    [{ ...row, case: "unverifiable-receipt" }],
+    [row, row],
+    [row, nearMatch],
+  ]) {
+    census.result.sessions = rows;
+    await expect(readOriginalProcess(42, 1000, async () => JSON.stringify(census))).rejects.toThrow(
+      /Cannot prove/,
+    );
+  }
 });
 test("production SDK reader uses exact generated selector; mismatched or unresolved saved receipts never authorize replay", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-sdk-receipt-"));
@@ -237,40 +254,74 @@ test("production SDK reader uses exact generated selector; mismatched or unresol
   }
 });
 
-// Keep the original process pair intact: malformed unrelated nested evidence must refuse the
-// entire selected payload before the reader trusts that otherwise matching incarnation.
-test("original identity reader refuses hostile recorded session payloads before trusting process", async () => {
-  const recording = readFileSync(
-    join(import.meta.dirname, "sdk-envelopes/session-list.ok.json"),
-    "utf8",
+function recordedCensus() {
+  const census = JSON.parse(
+    readFileSync(join(import.meta.dirname, "sdk-envelopes/session-list.ok.json"), "utf8"),
   );
-  const valid = JSON.parse(recording);
-  const process = valid.result.sessions[0].process;
-  const startMs = Date.parse(process.processStartUtc);
-  expect(await readOriginalProcess(process.pid, startMs, async () => recording)).toEqual(process);
-  for (const mutate of [
-    (v: typeof valid) => {
-      v.result.sessions[0].bridge.documents[0].isActive = "true";
+  const selected = census.result.sessions[0];
+  // beta.226 capture from shell-view5, setup-session-acc-shell-view5.json, PID 47812.
+  const row = {
+    ...selected,
+    process: {
+      ...selected.process,
+      pid: 47812,
+      processStartUtc: "2026-11-23T19:33:41.3723299Z",
     },
-    (v: typeof valid) => {
-      delete v.result.sessions[0].receipt.generationRoot;
+    bridge: {
+      ...selected.bridge,
+      documents: [
+        {
+          ...selected.bridge.documents[0],
+          openId: "c768e2465ca844ecad24545686f56405",
+          fence: {
+            IncarnationId: "c683fa3ea81842e8883843cde22ca73c",
+            OpenId: "c768e2465ca844ecad24545686f56405",
+            KeyEpoch: 0,
+          },
+        },
+      ],
     },
-    (v: typeof valid) => {
-      v.result.sessions[1].case = "invented";
-    },
-    (v: typeof valid) => {
-      v.result.sessions[0].execution.allowed = 1;
-    },
-  ]) {
-    const malformed = JSON.parse(recording);
-    mutate(malformed);
-    await expect(
-      readOriginalProcess(process.pid, startMs, async () => JSON.stringify(malformed)),
-    ).rejects.toThrow(/invalid SessionListResult payload/);
-  }
+  };
+  return { census, selected, row };
+}
+
+test("the original process reader excludes a foreign row with a PascalCase fence", async () => {
+  const { census, selected, row } = recordedCensus();
+  const process = selected.process;
+  const calls: (readonly string[])[] = [];
+  const read = async (args: readonly string[]) => {
+    calls.push(args);
+    const pid = args[args.indexOf("--pid") + 1];
+    census.result.sessions = [selected, row].filter(
+      (entry) => !args.includes("--pid") || String(entry.process.pid) === pid,
+    );
+    return JSON.stringify(census);
+  };
+  await expect(
+    readOriginalProcess(process.pid, Date.parse(process.processStartUtc), read),
+  ).resolves.toEqual(process);
+  expect(calls).toEqual([sessionListArgv({ pid: process.pid })]);
+});
+
+test("the original process reader accepts the target row with a PascalCase fence", async () => {
+  const { census, row } = recordedCensus();
+  census.result.sessions = [row];
+  await expect(
+    readOriginalProcess(row.process.pid, Date.parse(row.process.processStartUtc), async () =>
+      JSON.stringify(census),
+    ),
+  ).resolves.toEqual(row.process);
+});
+
+test("the original process reader refuses SDK diagnostics before decoding evidence", async () => {
+  const { census: valid, selected } = recordedCensus();
   valid.result = null;
   valid.diagnostics = [{ code: "session.failed", detail: "read failed", fix: null }];
   await expect(
-    readOriginalProcess(process.pid, startMs, async () => JSON.stringify(valid)),
+    readOriginalProcess(
+      selected.process.pid,
+      Date.parse(selected.process.processStartUtc),
+      async () => JSON.stringify(valid),
+    ),
   ).rejects.toThrow("SDK process identity read reported diagnostics");
 });

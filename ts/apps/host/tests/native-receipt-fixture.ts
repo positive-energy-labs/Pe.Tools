@@ -54,13 +54,14 @@ const sdkResolved: Resolved = {
   observedAtUtc: originalProcess.processStartUtc,
   origin: null,
 };
-export const sdkSessions = async (args: readonly string[] = []) =>
-  args[0] === "doc"
+export const sdkSessions = async (args: readonly string[] = []) => {
+  const pid = args.includes("--pid") ? Number(args[args.indexOf("--pid") + 1]) : undefined;
+  return args[0] === "doc"
     ? replay("doc-list", {
         result: { documents: [] },
         resolved: {
           ...sdkResolved,
-          pid: args.includes("--pid") ? Number(args[args.indexOf("--pid") + 1]) : 42,
+          pid: pid ?? 42,
         },
       })
     : replay("session-list", {
@@ -68,8 +69,9 @@ export const sdkSessions = async (args: readonly string[] = []) =>
           sessions: [
             observedProcess,
             { ...observedProcess, process: { ...originalProcess, pid: 43 } },
-          ],
+          ].filter((row) => pid === undefined || row.process.pid === pid),
           registryRoot: "test",
           unreadableReceipts: [],
         },
       });
+};

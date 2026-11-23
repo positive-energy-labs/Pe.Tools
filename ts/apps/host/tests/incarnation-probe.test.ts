@@ -1,13 +1,13 @@
 import { Effect } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 
-// The SDK reading is a `pe-revit session list --all` spawn; count how often a script's gates ask for it.
+// Count how often a script's gates ask the SDK for the target incarnation.
 const reads = vi.hoisted(() => ({ count: 0 }));
 vi.mock("../src/native-receipts.ts", async (original) => ({
   ...(await original<typeof import("../src/native-receipts.ts")>()),
-  readOriginalProcess: async (pid: number, startMs: number) => {
+  readOriginalProcess: async (pid: number, processStartUtc: string) => {
     reads.count++;
-    return { pid, processStartUtc: new Date(startMs).toISOString(), executable: "Revit.exe" };
+    return { pid, processStartUtc, executable: "Revit.exe" };
   },
 }));
 const { commandResources } = await import("../src/command-reads.ts");
