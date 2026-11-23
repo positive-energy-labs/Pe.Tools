@@ -74,6 +74,24 @@ export { isRecord } from "./route-state.ts";
 export { blobRefSchema, blobUploadSchema, type BlobRef, type BlobUpload } from "./blob-ref.ts";
 
 export * from "./subject-ref.ts";
+export {
+  decodeDocumentKeyFromUrl,
+  documentActTargetSchema,
+  documentKeyCodec,
+  documentKeySchema,
+  documentLineageEventSchema,
+  encodeDocumentKeyForUrl,
+  liveDocumentSchema,
+  openFenceSchema,
+  sameDocumentKey,
+  type DocumentActTarget,
+  type DocumentKey,
+  type DocumentLineageEvent,
+  type DocumentResolution,
+  type DocumentResolutionRefusal,
+  type LiveDocument,
+  type OpenFence,
+} from "./document-key.ts";
 export * from "./notice-feed.ts";
 
 export type { ParamSpec } from "./family-param-spec.ts";
