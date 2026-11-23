@@ -1,4 +1,10 @@
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import { z } from "zod";
+import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { callOp, callCompose } from "../host/catalog-client";
 const fetched = vi.hoisted(() => ({ host: vi.fn() }));
 vi.mock("@pe/web-kernel/host/runtime", () => ({ hostFetch: fetched.host }));
@@ -8,19 +14,20 @@ const answer = (value: unknown) =>
   fetched.host.mockResolvedValue(new Response(JSON.stringify(value)));
 test("native reads keep exact document scope and refuse a payload outside the catalog schema", async () => {
   answer({});
+  const ref = { session: "s", openId: "d" };
+  const key = fixtureDocumentKey(ref);
   await expect(
     callOp(
-      { signal, target: { kind: "document", ref: { session: "s", openId: "d" } } },
+      { signal, target: { kind: "document", ref, key, fence: fixtureFence(ref) } },
       "revit.detail.data-tables",
       {},
     ),
-  ).rejects.toThrow();
+  ).rejects.toThrow(z.ZodError);
   expect(fetched.host).toHaveBeenCalledWith(
     "/call",
     expect.objectContaining({
       headers: expect.objectContaining({
-        "x-pe-bridge-session-id": "s",
-        "x-pe-open-document-id": "d",
+        [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key),
       }),
       signal,
     }),
