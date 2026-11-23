@@ -8,7 +8,7 @@
 (*  - The 5 token classes (ScopeToken, PageEpoch, AcceptanceToken,      *)
 (*    InvocationToken, LeaseToken) collapse into ONE monotonic          *)
 (*    Admission(epoch, target, subject, pinAuthority): variables        *)
-(*    epoch/admTarget/admSubject, pin authority = Url.pin exact match.  *)
+(*    epoch/admTarget/admSubject/admissionPin minted at Commit.       *)
 (*    The epoch is the shared KernelBasis tuple AdmBasis; in-flight     *)
 (*    roster completions carry the epoch they were minted under         *)
 (*    (rosterInFlight) and are accepted only under BasisAdmitted, so    *)
@@ -17,11 +17,11 @@
 (*    drawnEpoch) written only by Publish from the admitted projection. *)
 (*    Navigation, Commit, Hide and Discard clear the Draw; nothing      *)
 (*    defines it to be safe, so DrawSound is genuinely falsifiable     *)
-(*    (mutant Drift = "draw_stale" publishes the raw requested URL).    *)
+(*    (mutant Drift = "draw_stale" allows Publish while hidden).    *)
 (*  - Forbids D13 SoleResolves failure: Resolve uses exact pin, else    *)
 (*    the sole open lifetime. No stale "last"/machine-busy fallback     *)
-(*    (mutant Drift = "sole_fallback" resolves a dead pin to the sole   *)
-(*    open document and dies on PinAuthorityExact).                     *)
+(*    (mutant Drift = "sole_fallback" commits the sole open document   *)
+(*    for a dead pin and dies on PinAuthorityExact).                     *)
 (*  - Forbids D13 NoLossWhileLoading / BackRestores / ForwardRestores   *)
 (*    failures: Commit NEVER rewrites the history entry (no Bare        *)
 (*    reset); valid fields are cleared ONLY by Picker, roster           *)
@@ -55,12 +55,12 @@ Entry(p, pl, f) == [pin |-> p, plan |-> pl, focus |-> f]
 TabMem == Entry("A", "A", "A")
 OneOf(S) == IF Cardinality(S) = 1 THEN CHOOSE d \in S : TRUE ELSE NONE
 
-VARIABLES docs, hist, cursor, epoch, admTarget, admSubject, admissionPinnedA,
+VARIABLES docs, hist, cursor, epoch, admTarget, admSubject, admissionPin,
           roster, rosterInFlight, rosterEpoch,
           drawnPlan, drawnFocus, drawnEpoch,
           activity, placeFocus,
           wantedKind, wantedPin, wantedPlan, wantedFocus
-vars == <<docs, hist, cursor, epoch, admTarget, admSubject, admissionPinnedA,
+vars == <<docs, hist, cursor, epoch, admTarget, admSubject, admissionPin,
           roster, rosterInFlight, rosterEpoch,
           drawnPlan, drawnFocus, drawnEpoch,
           activity, placeFocus,
@@ -91,7 +91,7 @@ TypeOK ==
   /\ \A i \in 1..Len(hist) :
        hist[i].pin \in Pins /\ hist[i].plan \in Vals /\ hist[i].focus \in Vals
   /\ epoch \in 0..MaxEpoch
-  /\ admTarget \in Pins /\ admSubject \in Vals /\ admissionPinnedA \in BOOLEAN
+  /\ admTarget \in Pins /\ admSubject \in Vals /\ admissionPin \in Pins
   /\ roster \in {"idle", "loading", "ready"}
   /\ rosterInFlight \subseteq (0..MaxEpoch) /\ rosterEpoch \in 0..MaxEpoch
   /\ drawnPlan \in Vals /\ drawnFocus \in Vals /\ drawnEpoch \in 0..MaxEpoch
@@ -106,12 +106,14 @@ Init ==
               Entry("A", "A", "A"), Entry("A", "A", NONE)} :
       \E act \in {"visible", "hidden"} :
         /\ docs = ds /\ hist = <<e>> /\ cursor = 1
-        /\ epoch = 0 /\ admTarget = NONE /\ admSubject = NONE /\ admissionPinnedA = FALSE
+        /\ epoch = 0 /\ admTarget = NONE /\ admSubject = NONE /\ admissionPin = NONE
         /\ roster = "idle" /\ rosterInFlight = {} /\ rosterEpoch = 0
         /\ drawnPlan = NONE /\ drawnFocus = NONE /\ drawnEpoch = 0
         /\ activity = act /\ placeFocus = NONE
         /\ wantedKind = "initial"
         /\ wantedPin = e.pin /\ wantedPlan = e.plan /\ wantedFocus = e.focus
+
+VisibleInit == Init /\ activity = "visible"
 
 \* Rebind is gated on visibility (A2-3): a hidden Activity keeps its stale
 \* admission untouched until Reveal revalidates; a visible scope unbinds
@@ -194,6 +196,7 @@ Commit ==
         /\ admTarget' = target /\ admSubject' = File(target)
         /\ placeFocus' = IF Valid(Url.focus, target) THEN Url.focus ELSE NONE
   /\ epoch < MaxEpoch
+  /\ admissionPin' = Url.pin
   \* PERFECTION: history entry is NEVER rewritten here.
   /\ epoch' = epoch + 1 /\ roster' = "loading"
   \* The roster request minted here carries the NEW epoch in flight;
@@ -223,23 +226,13 @@ RosterReady == \E e \in rosterInFlight : RosterReadyEpoch(e)
 \* The React render step: publishes the admitted projection into the
 \* lagging Draw. This is the ONLY writer of a non-NONE Draw.
 Publish ==
-  /\ activity = "visible"
+  /\ (activity = "visible" \/ (Drift = "draw_stale" /\ activity = "hidden"))
   /\ drawnPlan' = AdmittedPlan /\ drawnFocus' = AdmittedFocus
   /\ drawnEpoch' = epoch
-  /\ UNCHANGED <<docs, hist, cursor, epoch, admTarget, admSubject, roster,
+  /\ UNCHANGED <<docs, hist, cursor, epoch, admTarget, admSubject, admissionPin, roster,
                  rosterInFlight, rosterEpoch, activity, placeFocus,
                  wantedKind, wantedPin, wantedPlan, wantedFocus>>
 
-\* D13 mutant only (Drift = "draw_stale"): publish the raw requested URL /
-\* place focus with no admission, roster, validity, or visibility check.
-PublishStale ==
-  /\ Drift = "draw_stale"
-  /\ Url.plan # NONE
-  /\ drawnPlan' = Url.plan /\ drawnFocus' = placeFocus
-  /\ drawnEpoch' = epoch
-  /\ UNCHANGED <<docs, hist, cursor, epoch, admTarget, admSubject, roster,
-                 rosterInFlight, rosterEpoch, activity, placeFocus,
-                 wantedKind, wantedPin, wantedPlan, wantedFocus>>
 
 RestoreTab ==
   /\ wantedKind \in {"link", "reload"}
@@ -255,7 +248,7 @@ Hide ==
   /\ activity = "visible" /\ activity' = "hidden"
   \* Hidden publishes nothing: the Draw is cleared, admission is kept.
   /\ drawnPlan' = NONE /\ drawnFocus' = NONE /\ drawnEpoch' = epoch
-  /\ UNCHANGED <<docs, hist, cursor, epoch, admTarget, admSubject, roster,
+  /\ UNCHANGED <<docs, hist, cursor, epoch, admTarget, admSubject, admissionPin, roster,
                  rosterInFlight, rosterEpoch, placeFocus,
                  wantedKind, wantedPin, wantedPlan, wantedFocus>>
 
@@ -290,11 +283,11 @@ Discard ==
 Wait == UNCHANGED vars
 
 Next ==
-  \/ Commit /\ admissionPinnedA' = (Url.pin = "A")
+  \/ Commit \/ Hide \/ Publish
   \/ /\ Picker \/ DirectURL \/ Reload \/ Back \/ Forward \/ Close \/ Reopen
-        \/ SoleAppears \/ RosterReady \/ Publish \/ PublishStale
-        \/ RestoreTab \/ Hide \/ Reveal \/ Dispose \/ Discard \/ Wait
-     /\ admissionPinnedA' = (admTarget' # NONE /\ admissionPinnedA)
+        \/ SoleAppears \/ RosterReady
+        \/ RestoreTab \/ Reveal \/ Dispose \/ Discard \/ Wait
+     /\ admissionPin' = IF admTarget' = NONE THEN NONE ELSE admissionPin
 
 Spec == Init /\ [][Next]_vars
 
@@ -352,12 +345,11 @@ LossOnlyByLaw ==
 ScopeNonInterference ==
   /\ (drawnPlan # NONE => drawnPlan = File(admTarget))
   /\ (drawnFocus # NONE => drawnFocus = File(admTarget))
-  /\ (Bound /\ Url.pin = "A" => admTarget # "A2")
-  \* A hidden activity can retain an older admission across navigation.
-  /\ (admissionPinnedA => admTarget # "A2")
 
+\* Hidden navigation can retain the previous admission. Check the pin minted
+\* with that admission against the actual target, including a wrong commit.
 PinAuthorityExact ==
-  Bound /\ Url.pin # NONE => admTarget = Url.pin
+  admTarget # NONE /\ admissionPin # NONE => admTarget = admissionPin
 
 HiddenNeverPublishesForeign ==
   activity # "visible" => drawnPlan = NONE /\ drawnFocus = NONE

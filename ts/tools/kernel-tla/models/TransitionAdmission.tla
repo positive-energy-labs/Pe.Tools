@@ -349,7 +349,7 @@ WorkNotOrphaned ==
 \* An already claimed history entry cannot gain another entry's parked bytes.
 TraversalNoGain ==
   [][ (pend.active /\ ~pend'.active /\ pend.cause = "traversal"
-        /\ Url.claimed /\ ResolveTarget(FALSE) = Url.key)
+        /\ Url.claimed /\ admKey' = Url.key)
        => Url'.plan \in {Url.plan, NONE} /\ Url'.focus \in {Url.focus, NONE} ]_vars
 
 NoStaleStep ==
