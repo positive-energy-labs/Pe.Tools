@@ -1,6 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { bindActionDispatch } from "../src/action-dispatch.ts";
 import { StepFailure } from "@pe/host-internal/command-executor";
+import { sessionListArgv } from "@pe/host-contracts/pe-revit-contract";
 import { dispatchSdk, namedSdkSession, SDK_REQUEST_ID } from "../src/sdk-dispatch.ts";
 import { replay } from "./sdk-replay.ts";
 
@@ -133,21 +134,35 @@ test.each([
   },
 );
 
-test("named SDK selection decodes payload after diagnostic refusal", async () => {
+test("start recovery reads one exact SDK session name and ignores document fences", async () => {
   const valid = JSON.parse(replay("session-list"));
-  expect(await namedSdkSession("acc-r1", async () => JSON.stringify(valid))).toMatchObject({
+  const [row] = valid.result.sessions;
+  valid.result.sessions = [row];
+  row.bridge.documents[0].fence = { IncarnationId: "instance", OpenId: "open", KeyEpoch: 0 };
+  const read = async (args: readonly string[]) => {
+    expect(args).toEqual(sessionListArgv({ id: "acc-r1" }));
+    return JSON.stringify(valid);
+  };
+  expect(await namedSdkSession("acc-r1", read)).toMatchObject({
     case: "controlled-active",
     id: "acc-r1",
+    process: row.process,
+    receipt: { receiptPath: row.receipt.receiptPath },
   });
-  valid.result.sessions[0].process.pid = "71464";
-  await expect(namedSdkSession("acc-r1", async () => JSON.stringify(valid))).rejects.toThrow(
-    /invalid SessionListResult payload/,
-  );
+  for (const sessions of [[row, row], [{ ...row, id: "another" }], [{ ...row, process: {} }]]) {
+    valid.result.sessions = sessions;
+    await expect(namedSdkSession("acc-r1", read)).rejects.toThrow(
+      "The SDK does not name one session 'acc-r1'",
+    );
+  }
   valid.result = null;
   valid.diagnostics = [{ code: "session.failed", detail: "read failed", fix: null }];
-  await expect(namedSdkSession("acc-r1", async () => JSON.stringify(valid))).rejects.toThrow(
+  await expect(namedSdkSession("acc-r1", read)).rejects.toThrow(
     "The SDK does not name one session 'acc-r1'",
   );
+  valid.exitCode = 3;
+  valid.diagnostics[0].code = "session.no-match";
+  await expect(namedSdkSession("acc-r1", read)).resolves.toBeNull();
 });
 
 // K1c: the readable "already has a session" message answers only a start that expected no session row.
