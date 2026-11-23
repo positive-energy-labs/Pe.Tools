@@ -110,7 +110,6 @@ function journey() {
       },
       work: { address: null, open: null },
       custody: { current: () => true },
-      memory: () => ({}),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     { timeline: fixtureTimeline(), sources: { "ops.workspace": source } },

@@ -151,7 +151,6 @@ test("D25: document-bound Pea opens document Timeline without editable owners", 
       target: { kind: "document", ref: { session: "proof", openId: "document" } },
       work: { address: null, open: { session: "proof", openId: "document" } },
       custody: { current: () => true },
-      memory: () => ({}),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     {

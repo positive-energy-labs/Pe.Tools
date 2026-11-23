@@ -18,8 +18,8 @@ import { module as fans } from "../../../../products/fans/web/route.ts";
 import { module as ducts } from "../../../../products/duct-systems/web/route.ts";
 import { StandaloneBand } from "./band.test-support.tsx";
 import { mountTypedRoute, typedSubjectDoor } from "./typed-mount.ts";
-import { admittedRouterAddress } from "./typed-place-boundary.tsx";
-import { placeInput } from "./typed-place.test-support.ts";
+import { admittedRouterAddress } from "./typed-address.ts";
+import { placeInput } from "./route-address.test-support.ts";
 import { TypedChrome } from "./typed-shell.tsx";
 
 const products = [

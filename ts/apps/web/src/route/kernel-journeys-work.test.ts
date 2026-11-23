@@ -2,7 +2,7 @@
 import { hostState } from "../../../host/src/host-ownership.ts";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { fixtureTimeline } from "../shell/fixture-work-door";
-import { testAddress } from "../shell/typed-place.test-support";
+import { testAddress } from "../shell/route-address.test-support";
 import { refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { snapshot as workSnapshot } from "../../../host/tests/host-read-graph.test-support";
@@ -44,7 +44,7 @@ import { testRegistry } from "../../../host/tests/effect-test";
 import { module as fans } from "@pe/fans-web/route";
 import { direct, mountTypedRoute, planned } from "../shell/typed-mount";
 import { handle } from "@pe/agent-contracts/handle";
-import type { PlaceInput } from "../shell/typed-place";
+import type { PlaceInput } from "../shell/typed-address";
 import { createWorkFeedClient } from "../shell/work-feed-client";
 import { routeInput } from "./host";
 import type { Readings } from "../host/resource-stream";
@@ -260,7 +260,6 @@ async function journey(module: TypedRoute = fans) {
     fixture: null,
     work: { address: path, open: ref },
     custody: { current: () => current },
-    memory: () => ({}),
   };
   const mounts: ReturnType<typeof mountTypedRoute>[] = [];
   const mount = (
@@ -1305,105 +1304,46 @@ test("JZ cut /fans has no foreign /ducts cell: staging one refuses and /ducts Wo
 }, 60_000);
 
 test("JZ cut two Places retain independent Page pose selection Value and inactive URL custody", async () => {
-  const { createAdmittedPlace } = await import("../shell/typed-place");
-  const j = await journey(),
-    places: ReturnType<typeof createAdmittedPlace>[] = [];
-  let active = "a",
-    search = new URLSearchParams("target=one"),
-    writes = 0;
-  const listeners = new Set<() => void>();
-  const address = {
-    read: () => new URLSearchParams(search),
-    write(next: URLSearchParams) {
-      search = new URLSearchParams(next);
-      writes++;
-      listeners.forEach((f) => f());
-    },
-    subscribe(f: () => void) {
-      listeners.add(f);
-      return () => {
-        listeners.delete(f);
-      };
-    },
-  };
-  function place(id: string) {
-    const scope = {
-      pathname: "/fans",
-      search: {},
-      current: () => active === id,
-      retain() {},
-      retire(owner: { dispose(): void }) {
-        owner.dispose();
-      },
-    };
-    const p = createAdmittedPlace<ReturnType<typeof j.mount>>({
-      scope,
-      address,
-      search: address.read(),
-      visible: true,
-    });
-    places.push(p);
+  const j = await journey();
+  let active = "a";
+  function place(id: string, target: string) {
+    const address = testAddress({ target });
     return {
-      p,
-      m: p.state(() =>
-        j.mount(false, {
-          address: p.address,
-          custody: { current: p.current },
-          memory: p.memory,
-          fixture: p.fixture,
-        }),
-      ),
+      address,
+      m: j.mount(false, { address, custody: { current: () => active === id } }),
     };
   }
   try {
-    const a = place("a");
+    const a = place("a", "one");
     await j.settle();
     a.m.page.pose({ contextRadiusFt: 11 });
     a.m.page.select([{ kind: "focus", id: "audit:a" }]);
     await j.settle();
     const beforeA = a.m.page.read(),
-      valueA = valueOf(a.m.value()),
-      urlA = address.read();
+      valueA = valueOf(a.m.value());
     expect(valueA).toBeDefined();
-    a.p.remember(beforeA);
-    a.p.setVisible(false);
     a.m.release();
     active = "b";
-    address.write(new URLSearchParams("target=two"));
-    const b = place("b");
+    const b = place("b", "two");
     await j.settle();
     b.m.page.pose({ contextRadiusFt: 22 });
     b.m.page.select([{ kind: "focus", id: "audit:b" }]);
     await j.settle();
-    const beforeB = b.m.page.read(),
-      count = writes;
-    a.p.address.write(new URLSearchParams("target=wrong&fixture=changed"), "replace");
-    expect(writes, "Inactive callback cannot overwrite the active Place address").toBe(count);
-    expect(a.p.address.read().get("target")).toBe("one");
-    expect(b.p.address.read().get("target")).toBe("two");
-    expect(a.p.fixture).toBeNull();
+    const beforeB = b.m.page.read();
+    expect(a.address.read().get("target")).toBe("one");
+    expect(b.address.read().get("target")).toBe("two");
     expect(() => a.m.page.pose({ contextRadiusFt: 99 })).toThrow();
     expect(a.m.page.read()).toEqual(beforeA);
     expect(b.m.page.read()).toEqual(beforeB);
     expect(valueOf(a.m.value())).toEqual(valueA);
-    expect(a.p.memory()).toEqual(beforeA);
-    active = "none";
-    address.write(urlA);
     active = "a";
-    a.p.setVisible(true);
     const resumed = a.m.subscribe(() => {});
     await j.settle();
-    expect(
-      a.p.state(() => {
-        throw Error("Reveal must retain its typed mount");
-      }),
-    ).toBe(a.m);
     expect(a.m.page.read()).toEqual(beforeA);
     expect(b.m.page.read()).toEqual(beforeB);
     expect(a.m.value().state === "ready").toBe(true);
     resumed();
   } finally {
-    places.forEach((p) => p.dispose());
     await j.close();
   }
 }, 60_000);

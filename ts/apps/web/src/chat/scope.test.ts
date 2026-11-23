@@ -3,8 +3,7 @@ import { machineFixture } from "../../../../packages/agent-contracts/tests/machi
 import { expect, test } from "vite-plus/test";
 import { documentRequestSchema, machineInventory } from "@pe/agent-contracts";
 
-import { soleUserDocument } from "#/workbench/sole-user-document";
-import { createShellKernel } from "#/shell/kernel";
+import { createShellKernel, readDraftTarget } from "#/shell/kernel";
 import { parseTarget } from "#/route/target-codec";
 
 const { frame } = createShellKernel({
@@ -28,7 +27,7 @@ const doc = (openId: string) => ({
 test("one connected Revit with one user document defaults the draft to it", () => {
   const machine = machineFixture([{ session: "pe.app-26", documents: [doc("one")] }]);
   // The default is a wire-shaped request: the same schema the composer sends to PUT /pe/scope.
-  expect(documentRequestSchema.parse(soleUserDocument(machine))).toEqual({
+  expect(documentRequestSchema.parse(readDraftTarget(undefined, machine))).toEqual({
     kind: "document",
     key: fixtureDocumentKey({ session: "pe.app-26", openId: "one" }),
   });
@@ -58,7 +57,7 @@ test("two documents, two Revits, Pea's own document or no reading leave the draf
     },
   };
   for (const machine of [twoDocs, twoRevits, peas, null])
-    expect(soleUserDocument(machine)).toBeNull();
+    expect(readDraftTarget(undefined, machine)).toBeNull();
 });
 
 // Row 12 (owner ruling 2026-11-13): a thread binds to the document the URL's `?target` names.
@@ -67,7 +66,7 @@ test("a document key names one open document among several and refuses a duplica
   const row = { ...doc("A"), key };
   const machine = machineFixture([{ session: "a", documents: [row, doc("B")] }]);
   const inventory = machineInventory(machine);
-  expect(soleUserDocument(machine)).toBeNull();
+  expect(readDraftTarget(undefined, machine)).toBeNull();
   expect(pinnedDocument(inventory, key)).toEqual({
     kind: "document",
     key,

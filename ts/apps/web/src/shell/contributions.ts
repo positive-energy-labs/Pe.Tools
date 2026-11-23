@@ -14,7 +14,7 @@ import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 import type { RouteFingerprint } from "@pe/agent-contracts";
 import { publicRoutes, typedWorkCells } from "../route/route-discovery";
-import { routeRegistry, type WebRoute } from "../route/registry";
+import type { WebRoute } from "../route/registry";
 
 /**
  * Owned contribution leases (S6), the production counterpart of
@@ -415,8 +415,8 @@ export function attachLeaseChild(
 }
 
 /** Register every builtin declaration; one refused builtin is logged and the rest still boot. */
-export function registerBuiltinContributions(): void {
-  for (const row of Object.values(routeRegistry)) {
+export function registerBuiltinContributions(rows: readonly WebRoute[]): void {
+  for (const row of rows) {
     if (liveRoutes.get(row.key)?.lease.state() === "active") continue;
     try {
       acquireRouteContribution(row);

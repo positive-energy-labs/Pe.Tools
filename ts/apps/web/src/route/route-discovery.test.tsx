@@ -5,7 +5,7 @@ import { routeRegistry } from "./registry";
 import { publicRoutes } from "./route-discovery";
 import { registerBuiltinContributions } from "../shell/contributions";
 
-registerBuiltinContributions();
+registerBuiltinContributions(Object.values(routeRegistry));
 import { hostedRouteAddress } from "../workbench/hosted-route";
 import { actionRoute, capturedPlace } from "../workbench/chat-plugins";
 vi.mock("../routes/__root", async () => {

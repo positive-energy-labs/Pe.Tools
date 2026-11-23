@@ -264,7 +264,7 @@ test("resume round trip keeps /fans decodable and drawn through tabs, history an
       ["ducts tab", "^Ducts\\b", DUCTS_PANES, "threadSort"],
       ["fans tab again", "^Fans\\b", FANS_PANES, "inputSort"],
     ] as const) {
-      await press(page, '[data-pane-id="tools"]', tab);
+      await press(page, '[data-pane-id="end"]', tab);
       checkpoints.push(await settle(page, label, [...panes], field));
       if (field === "inputSort") await retainedSelection();
     }

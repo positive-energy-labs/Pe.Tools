@@ -23,8 +23,6 @@
     "ts/apps/web/src/shell/kernel.ts",
     "ts/apps/web/src/shell/typed-address.ts",
     "ts/apps/web/src/shell/typed-mount.ts",
-    "ts/apps/web/src/shell/typed-place-boundary.tsx",
-    "ts/apps/web/src/shell/typed-place.ts",
     "ts/apps/web/src/shell/typed-shell.tsx",
     "ts/apps/web/src/shell/work-document.ts",
     "ts/apps/web/src/shell/work-door-observation.ts",

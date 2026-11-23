@@ -1,6 +1,7 @@
+import { routeRegistry } from "#/route/registry";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
-import { host, seedPlaces, shellTestPorts } from "./places.test-support";
+import { host, seedPlaces, shellTestPorts } from "#/shell/kernel-places.test-support";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { route as declareRoute, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as familiesDeclaration } from "../families/route";
@@ -28,9 +29,9 @@ import { RouteDock } from "./route-panes";
 import { registerBuiltinContributions } from "../shell/contributions";
 
 // The dock leases its chat route through the contribution registry, as in __root.
-registerBuiltinContributions();
+registerBuiltinContributions(Object.values(routeRegistry));
 import { RouteVisibility, useRouteCurrent } from "@pe/web-kernel/route/activity";
-import { admittedRouterAddress } from "#/shell/typed-place-boundary";
+import { admittedRouterAddress } from "#/shell/typed-address";
 import { searchCodec } from "#/route/address-transport";
 import { SHOWN, urlSettled } from "#/test-journey";
 import {
@@ -234,14 +235,14 @@ async function mount(entry = "/pea?thread=T", strict = false, restore = false, v
     </RegistryContext.Provider>
   );
   render(strict ? <StrictMode>{tree}</StrictMode> : tree);
-  await waitFor(() => expect(document.querySelector('[data-pane-id="tools"]')).toBeTruthy());
+  await waitFor(() => expect(document.querySelector('[data-pane-id="end"]')).toBeTruthy());
   return router;
 }
-const tools = () => document.querySelector<HTMLElement>('[data-pane-id="tools"]')!;
+const tools = () => document.querySelector<HTMLElement>('[data-pane-id="end"]')!;
 
 test("the dock puts each route band in its pane head and draws no Pea context row", async () => {
   await mount("/fans?fixture=layout");
-  const pea = document.querySelector('[data-pane-id="pea"]')!;
+  const pea = document.querySelector('[data-pane-id="start"]')!;
   const band = pea.querySelector('[data-slot="situation-band"]')!;
   expect(band).not.toBeNull();
   expect(band.closest('[data-slot="pane-body"]')).toBeNull();
@@ -383,9 +384,11 @@ test("an actual admitted standalone Fans Place enrolls without a chat or native 
   expect(places()).toEqual([expect.objectContaining({ route: "fans" })]);
   expect(places()[0]!.link).toContain("fixture=layout");
   // New enrollment must preserve the actual admitted object codec, never the old comma list.
-  expect(
-    JSON.parse(new URL(places()[0]!.link, "http://place.invalid").searchParams.get("fan")!),
-  ).toEqual({ kind: "ids", ids: [] });
+  await waitFor(() =>
+    expect(
+      JSON.parse(new URL(places()[0]!.link, "http://place.invalid").searchParams.get("fan")!),
+    ).toEqual({ kind: "ids", ids: [] }),
+  );
   const kept = (href: string) =>
     Object.fromEntries(
       Object.keys(strings).map((key) => [
@@ -857,7 +860,7 @@ test("fan selection with picture pose preserves Pea open state and width", async
   await settle();
   const dock = () =>
     [...document.querySelectorAll<HTMLElement>("[data-layout-split]")].find(
-      (el) => el.dataset.layoutSplit === JSON.stringify(["route-dock", "pea"]),
+      (el) => el.dataset.layoutSplit === JSON.stringify(["route-dock", "start"]),
     )!;
   const size = dock().style.getPropertyValue("--pane-size");
   await act(() =>
@@ -1072,7 +1075,7 @@ test("D10 a folded Pea pane is still folded after a remount, and an expanded one
   const folded = () => screen.queryByRole("button", { name: "Expand pea" });
   const separator = () =>
     [...document.querySelectorAll<HTMLElement>("[data-layout-split]")]
-      .find((el) => el.dataset.layoutSplit === JSON.stringify(["route-dock", "pea"]))!
+      .find((el) => el.dataset.layoutSplit === JSON.stringify(["route-dock", "start"]))!
       .querySelector<HTMLElement>(':scope > [role="separator"], [role="separator"]')!;
   await mount("/fans?fixture=layout");
   await settle();

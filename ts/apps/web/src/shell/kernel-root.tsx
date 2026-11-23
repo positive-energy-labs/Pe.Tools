@@ -1,3 +1,20 @@
+import type { BridgeSessionListEntry } from "@pe/host-contracts/operation-types";
+import {
+  type DocumentRequest,
+  type Machine,
+  type ExecutionTarget,
+  type Reading,
+} from "@pe/agent-contracts";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import {
+  readingAtom,
+  inventoryOf,
+  previousOf,
+  targetInventory,
+  retainTargetInventory,
+} from "#/host/resource-state";
+import { useOwned } from "./owner";
+
 import {
   Activity,
   Suspense,
@@ -36,13 +53,14 @@ import { PaneErrorBoundary, PaneLoading } from "@pe/kit/lang/pane";
 import {
   RouteActivity,
   RouteVisibility,
+  useRouteActivity,
   type RouteActivityScope,
 } from "@pe/web-kernel/route/activity";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { peClient } from "#/host/pe-client";
-import { shellReadings, useHostEvents } from "#/host/resource-stream";
+import { peReadings, shellReadings, useHostEvents } from "#/host/resource-stream";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { publicRoutes } from "#/route/route-discovery";
 import { parseTarget } from "#/route/target-codec";
@@ -57,6 +75,9 @@ import { type ClosedWork, type Resumed } from "#/workbench/thread-work";
 import { AdmissionScope } from "./admission-port";
 import {
   createShellKernel,
+  readShellTarget,
+  readDraftTarget,
+  readSoleTarget,
   type PlacePublication,
   type RouteHandle,
   type ShellFrame,
@@ -64,6 +85,7 @@ import {
 import { useRouteViewBridge } from "#/route/view-bridge";
 import { readLayoutState } from "./layout-state";
 import { reachedRouterEntry, routerEntryToken } from "./router-entry-history";
+import type { AdmittedAddressPort } from "./typed-address";
 
 type Kernel = ReturnType<typeof createShellKernel>;
 type KernelScope = Kernel & { snapshot: ShellFrame; view: ReturnType<Kernel["frame"]["view"]> };
@@ -84,19 +106,94 @@ export function useKernelFrame() {
   return scope ? { frame: scope.frame, snapshot: scope.snapshot, view: scope.view } : null;
 }
 
-/** A standalone route may be mounted without the browser composition. */
+/** The frame reads the same target projection as a detached drawing, with its version fence. */
 export function useTargetReader() {
   const shell = useKernelFrame();
-  const installed = shell?.frame;
-  const frame = useMemo(
+  return {
+    target: (input: Parameters<typeof readShellTarget>[0]) =>
+      shell ? shell.frame.target(shell.view, input) : readShellTarget(input),
+    draftTarget: (pin: string | undefined, machine: Parameters<typeof readDraftTarget>[1]) =>
+      shell ? shell.frame.draftTarget(shell.view, pin, machine) : readDraftTarget(pin, machine),
+  };
+}
+
+export function useKernelRouteTarget(
+  manifest: { readonly needs?: "session" | "document" | "project" | "family" },
+  registry: AtomRegistry.AtomRegistry,
+  seed: { target?: ExecutionTarget } | undefined,
+  target: string | null,
+) {
+  const inventory = useMemo(
     () =>
-      installed ??
-      createShellKernel({
-        savePlaces: async () => ({ kind: "refused", reason: "closed" }),
-      }).frame,
-    [installed],
+      seed
+        ? null
+        : readingAtom<{ sessions: BridgeSessionListEntry[] }>({ kind: "inventory" }, peReadings),
+    [seed],
   );
-  return { frame, view: shell?.view ?? frame.view() };
+  const inventoryResult: Reading<{ sessions: BridgeSessionListEntry[] }> = useOwned(
+    registry,
+    inventory,
+  ) ?? { state: "absent" };
+  const machineAtom = useMemo(
+    () => (seed || target ? null : readingAtom<Machine>({ kind: "machine" }, peReadings)),
+    [seed, target],
+  );
+  const machineResult = useOwned(registry, machineAtom);
+  const lastInventory = useRef<ReturnType<typeof targetInventory>>({ kind: "checking" });
+  const inventoryView = retainTargetInventory(
+    targetInventory(inventoryResult),
+    lastInventory.current,
+  );
+  lastInventory.current = inventoryView;
+  const lastSole = useRef<DocumentRequest | null>(null);
+  const held = readSoleTarget(
+    machineResult ? (previousOf(machineResult) ?? null) : null,
+    lastSole.current,
+    inventoryView,
+  );
+  const sole = target || seed ? null : held.request;
+  lastSole.current = sole;
+  // With no pin and more than one document open, no census can make one of them the sole
+  // document: the person must choose, so nothing is pending.
+  const several =
+    !target &&
+    !sole &&
+    inventoryView.kind === "ready" &&
+    Object.values(inventoryView.sessions).reduce(
+      (count, session) => count + (session.kind === "ready" ? session.values.length : 0),
+      0,
+    ) > 1;
+  const busy =
+    !seed &&
+    !several &&
+    (inventoryResult.state !== "ready" ||
+      (!target && (held.busy || machineResult?.state !== "ready")));
+  const chosen = parseTarget(target);
+  const { target: readTarget } = useTargetReader();
+  const resolution = readTarget({
+    needs: manifest.needs,
+    seed,
+    key: chosen,
+    sole,
+    inventory: inventoryView,
+  });
+
+  const docs = inventoryOf(previousOf(inventoryResult)?.sessions ?? []).flatMap(
+    (session) => session.openDocuments ?? [],
+  );
+  const titleByKey = useRef(new Map<string, string>());
+  for (const doc of docs) if (doc.key) titleByKey.current.set(doc.key, doc.title);
+  const title = chosen ? (titleByKey.current.get(chosen) ?? null) : null;
+  const bindingLost =
+    chosen && resolution.kind === "choose" && resolution.reason === "document-closed"
+      ? { title, sentence: `The document this page names is closed${title ? ` (${title})` : ""}.` }
+      : null;
+  const resolved =
+    resolution.kind === "resolved" && resolution.target.kind === "document"
+      ? resolution.target
+      : null;
+  const documentKey = chosen ?? resolved?.key ?? null;
+  return { busy, several, resolution, bindingLost, documentKey };
 }
 
 function useKernel() {
@@ -120,7 +217,9 @@ export function ShellKernelRoot({
       savePlaces,
       saveFields:
         savePlaces === saveHostPlaces ? (body) => peClient.call("places.put", { body }) : undefined,
-      initialLayout: { pea: { folded: readLayoutState(DOCK_LAYOUT).pea?.folded === true } },
+      initialLayout: { start: { folded: readLayoutState(DOCK_LAYOUT).pea?.folded === true } },
+      dockWidthKey: "pe.peaWidth",
+      dockTitles: ["pea", "tools"],
     }),
   );
   useLayoutEffect(() => {
@@ -143,6 +242,85 @@ export function ShellKernelRoot({
   const snapshot = kernel.frame.read(view);
   if (!snapshot) throw Error("The shell did not mint its initial frame");
   return <KernelContext value={{ ...kernel, view, snapshot }}>{children}</KernelContext>;
+}
+
+/** Bind an unretained route to the same root as the dock. Retained routes already carry a lease. */
+export function useRouteAddress(key: string, source: AdmittedAddressPort) {
+  const root = useContext(KernelContext)?.root;
+  const suppliedLease = useContext(AdmissionScope);
+  const inherited = source.historyEntry ? suppliedLease : null;
+  const router = useRouter();
+  const scope = useRouteActivity();
+  const visible = useContext(RouteVisibility);
+  const shown = useRef(visible);
+  shown.current = visible;
+  const lifetime = useMemo(() => ({ active: true }), [inherited, root, key, source]);
+  const lease = useMemo(
+    () =>
+      inherited || !root
+        ? null
+        : root.attach(
+            key,
+            {
+              entry: source.entry ?? (() => routerEntryToken(router.history.location.state).id),
+              current: () => lifetime.active && shown.current,
+            },
+            () => key,
+          ),
+    [inherited, root, key, source, router, lifetime],
+  );
+  const admission = inherited ?? lease ?? undefined;
+  useInsertionEffect(
+    () => () => {
+      lifetime.active = false;
+      if (lease) setTimeout(() => root?.retire(lease), 0);
+    },
+    [root, lease, lifetime],
+  );
+  const address = useMemo(() => {
+    const current = () => lifetime.active && shown.current && (admission?.current() ?? true);
+    let captured = scope
+      ? new URLSearchParams(
+          Object.entries(scope.search).filter(
+            (row): row is [string, string] => typeof row[1] === "string",
+          ),
+        )
+      : source.read();
+    let revision = 0;
+    const listeners = new Set<Parameters<AdmittedAddressPort["subscribe"]>[0]>();
+    let stop: (() => void) | undefined;
+    return {
+      ...source,
+      current,
+      read() {
+        if (current()) captured = source.read();
+        return new URLSearchParams(captured);
+      },
+      write(search, history, picker?: boolean) {
+        if (!current()) return;
+        revision++;
+        source.write(search, history, picker);
+      },
+      subscribe(listener) {
+        listeners.add(listener);
+        stop ??= source.subscribe((traversed) => {
+          if (current()) {
+            revision++;
+            captured = source.read();
+            for (const notify of listeners) notify(traversed);
+          }
+        });
+        return () => {
+          listeners.delete(listener);
+          if (listeners.size) return;
+          stop?.();
+          stop = undefined;
+        };
+      },
+      revision: () => revision,
+    } satisfies AdmittedAddressPort & { current(): boolean };
+  }, [source, scope, admission, lifetime]);
+  return { address, admission, visible };
 }
 
 const saveHostPlaces: Parameters<typeof createShellKernel>[0]["savePlaces"] = (places, basis) =>
@@ -568,7 +746,7 @@ function useNavigationInput() {
         // The row may belong to another thread: the selected chat stays selected and is the one
         // that learns this Place.
         recordPlace(router.state.location.search.thread ?? "", workRoute, destination);
-        focusQuiet(document.querySelector<HTMLElement>('[data-pane-id="tools"]'));
+        focusQuiet(document.querySelector<HTMLElement>('[data-pane-id="end"]'));
       } catch (error) {
         fail(error);
       }

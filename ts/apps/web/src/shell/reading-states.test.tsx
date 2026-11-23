@@ -138,7 +138,6 @@ test("a refused core read shows every pane the same refusal line, and a body tha
       target: { kind: "host" },
       work: { address: null, open: null },
       custody: { current: () => true },
-      memory: () => ({}),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     { sources: { "probe.value": source, "probe.choices": chooser } },

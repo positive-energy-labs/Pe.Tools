@@ -203,9 +203,9 @@ export function ComposerPickers({
   // A new thread under a `?target` address pin binds to the one open document at that address,
   // once per thread: "new" keeps the URL's document. A later clear in the picker stands.
   const pinned = useRef<string | null>(null);
-  const { frame, view } = useTargetReader();
+  const { target: readTarget } = useTargetReader();
   const key = parseTarget(urlTarget);
-  const pin = frame.target(view, { needs: "document", key, inventory, sole: null });
+  const pin = readTarget({ needs: "document", key, inventory, sole: null });
   const pinKey = pin.kind === "resolved" ? key : null;
   useEffect(() => {
     if (!pinKey || head.stale || !head.hydrated || head.targets.length) return;

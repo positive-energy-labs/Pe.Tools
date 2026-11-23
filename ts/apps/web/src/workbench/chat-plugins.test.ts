@@ -1,8 +1,9 @@
+import { routeRegistry } from "#/route/registry";
 import { describe, expect, it } from "vite-plus/test";
 // Builtins lease in explicitly, as in `routes/__root.tsx`.
 import { registerBuiltinContributions } from "../shell/contributions";
 
-registerBuiltinContributions();
+registerBuiltinContributions(Object.values(routeRegistry));
 
 import {
   actionReceiptSchema,

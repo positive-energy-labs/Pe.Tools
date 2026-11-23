@@ -72,7 +72,6 @@ async function journey() {
     work: { address: path, open: ref },
     address,
     custody: { current: () => true },
-    memory: () => ({}),
   };
   const fingerprint = workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`);
   const mount = mountTypedRoute(fans, input, fingerprint, {
@@ -142,16 +141,14 @@ test("J1 open Fans, choose a subject, carry pose through Back/Forward and share 
     expect(j.mount.page.read().fan, "B01: Forward restores the second subject").toEqual(
       j.fan("FC-23"),
     );
-    const shared = mountTypedRoute(
-      fans,
-      { ...j.input, memory: () => ({ contextRadiusFt: 99 }) },
-      j.fingerprint,
-      { work: j.work, sources: { "fans.calc": j.source } },
-    );
+    const shared = mountTypedRoute(fans, j.input, j.fingerprint, {
+      work: j.work,
+      sources: { "fans.calc": j.source },
+    });
     try {
       await vi.waitFor(
         () =>
-          expect(shared.page.read(), "B01: a shared URL overrides remembered pose").toEqual(
+          expect(shared.page.read(), "B01: a shared URL restores pose").toEqual(
             j.mount.page.read(),
           ),
         { timeout: 20000 },

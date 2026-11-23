@@ -119,7 +119,7 @@ test("D9: a viewed unbound Page shows its chip, the chip reaches the picker, and
  * This mounts the real route over the real /bind search with the Place remembering view=true.
  * Mutant: drop `onBind` from the chip in mount.tsx (the click then only follows the href).
  */
-test("D9: from a real /bind?view=true Place that remembers view=true, one chip click draws the picker with the query intact", () => {
+test("D9: from a real /bind?view=true Place, one chip click draws the picker with the query intact", () => {
   stream.subscribe.mockReset().mockImplementation(() => () => {});
   const link = routeAddress("bind").link({
     page: oneName("pdrop--tour"),
@@ -132,7 +132,6 @@ test("D9: from a real /bind?view=true Place that remembers view=true, one chip c
     search = new URLSearchParams(next);
     listeners.forEach((l) => l());
   };
-  let remembered: unknown = {};
   const mount = mountTypedRoute(
     bindRoute,
     {
@@ -145,7 +144,6 @@ test("D9: from a real /bind?view=true Place that remembers view=true, one chip c
       target: { kind: "host" },
       work: { address: null, open: null },
       custody: { current: () => true },
-      memory: () => remembered,
     } as never,
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     { sources: {} },
@@ -157,11 +155,8 @@ test("D9: from a real /bind?view=true Place that remembers view=true, one chip c
     verb: () => ({ run: vi.fn() }),
   });
   try {
-    remembered = ctxOf().page.read(); // the Place's memory of the viewed Page
     const view = render(<BindBody ctx={ctxOf() as never} />);
     const chip = view.getByRole("link", { name: "Bind…" });
-    // The cause, held: the href alone, followed in this Place, reads view=true back from memory.
-    go(new URL(chip.getAttribute("href")!, "http://host").searchParams);
     expect(ctxOf().page.read().view).toBe(true);
     fireEvent.click(chip);
     expect(search.get("view")).toBe("false");
@@ -205,7 +200,6 @@ test("D40: a pin pressed while the binding Reading is pending is sent once, says
       target: { kind: "host" },
       work: { address: null, open: null },
       custody: { current: () => true },
-      memory: () => ({}),
     } as never,
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     { sources: {} },

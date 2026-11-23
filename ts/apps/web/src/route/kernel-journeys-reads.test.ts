@@ -10,7 +10,7 @@ import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { systemCode } from "@pe/ducts-web/identity";
 import { expect, test, vi } from "vite-plus/test";
 import { fileURLToPath } from "node:url";
-import { testAddress } from "../shell/typed-place.test-support";
+import { testAddress } from "../shell/route-address.test-support";
 import retiredReads from "../../../../tests/repo-guards/src/retired-read-aliases.forbidden.json";
 
 test("JZ Ducts chooser search box does not move across recorded Reading settlement", async () => {
@@ -522,7 +522,6 @@ async function journey(recorded: Parameters<typeof fixture>[1] = {}) {
       subscribe: () => () => {},
     },
     custody: { current: () => true },
-    memory: () => ({}),
   };
   const fingerprint = workFingerprintSchema.parse(
     `builtin-closure:${builtinEnrollments.find((entry) => entry.routeKey === "fans")!.closure.fingerprint}`,
@@ -807,7 +806,6 @@ async function compareSystemAnswers() {
       target: { kind: "document", ref, key: fixtureDocumentKey(path) },
       fixture: null,
       work: { address: path, open: ref },
-      memory: () => ({}),
       custody: { current: () => true },
       address: testAddress({}),
     },
@@ -1297,7 +1295,6 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
         fixture: null,
         work: { address: path, open: target },
         address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
-        memory: () => ({}),
         custody: { current: () => true },
       },
       workFingerprintSchema.parse(

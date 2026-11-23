@@ -4,7 +4,7 @@ import { routeAddress } from "@pe/agent-contracts";
 import { TypedShell } from "../shell/typed-shell";
 import { leasedRoute } from "../shell/contributions";
 import { dockChatAddress } from "./hosted-route";
-import { admittedRouterAddress } from "../shell/typed-place-boundary";
+import { admittedRouterAddress } from "../shell/typed-address";
 import { BandDestination } from "#/navigation/route-controls";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Button } from "@pe/kit/lang/button";
@@ -81,8 +81,8 @@ export function RouteDock({
           layout.slots.map(({ body }) => [
             body,
             {
-              label: body,
-              purpose: body === "pea" ? "Conversation" : "Retained tool routes",
+              label: body === "start" ? "pea" : "tools",
+              purpose: body === "start" ? "Conversation" : "Retained tool routes",
               draws: [],
               verbs: [],
             },
@@ -93,11 +93,11 @@ export function RouteDock({
           panes: layout.panes,
           onChange: (next) => {
             if (frame.dispatch(view, { kind: "layout", value: next }).kind === "applied")
-              writeLayoutState(DOCK_LAYOUT, { pea: { folded: next.pea?.folded === true } });
+              writeLayoutState(DOCK_LAYOUT, { pea: { folded: next.start?.folded === true } });
           },
         }}
         bodies={{
-          pea: (frame) =>
+          start: (frame) =>
             frame(
               tabs.route || pea ? (
                 <PaneFloorBoundary>
@@ -117,7 +117,7 @@ export function RouteDock({
                 tabs: <div ref={setPeaHead} className="contents" />,
               },
             ),
-          tools: (frame) =>
+          end: (frame) =>
             frame(
               <>
                 {reconnect && (

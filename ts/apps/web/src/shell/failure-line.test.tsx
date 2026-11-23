@@ -53,7 +53,6 @@ test("a failed Work read draws one caution failure line in the core pane, not a 
       target: { kind: "document", ref: { session: "s", openId: "project" } },
       work: { address: address("C:/Models/Frame-Limit.rvt"), open: null },
       custody: { current: () => true },
-      memory: () => ({}),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     { work, sources: { "families.view": source } },

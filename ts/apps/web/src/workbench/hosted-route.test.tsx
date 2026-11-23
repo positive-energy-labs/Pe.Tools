@@ -1,3 +1,4 @@
+import { routeRegistry } from "#/route/registry";
 // @vitest-environment jsdom
 import { Suspense } from "react";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -5,7 +6,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { publicRoutes } from "../route/route-discovery";
 import { registerBuiltinContributions } from "../shell/contributions";
 
-registerBuiltinContributions();
+registerBuiltinContributions(Object.values(routeRegistry));
 import { hostedRouteAddress, HostedRoute } from "./hosted-route";
 const seen = vi.hoisted(() => ({ props: null as any }));
 vi.mock("../shell/typed-shell", () => ({

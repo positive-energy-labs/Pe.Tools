@@ -11,8 +11,8 @@ import { admit } from "../../../../tests/journey-fixtures/fans-witness.test-supp
 import { mountTypedRoute } from "../shell/typed-mount";
 import { nativeTestAdapter } from "../../tests/integration/products/ducts/native.test-support.ts";
 import { createWorkFeedClient } from "./work-feed-client";
-import { admittedRouterAddress } from "./typed-place-boundary";
-import { placeInput } from "./typed-place.test-support";
+import { admittedRouterAddress } from "./typed-address";
+import { placeInput } from "./route-address.test-support";
 const mounts: { dispose(): void }[] = [];
 afterEach(() => mounts.splice(0).forEach((mount) => mount.dispose()));
 

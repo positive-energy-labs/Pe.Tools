@@ -16,7 +16,7 @@ test("old Fans Page fields and stage are refused with a visible reason, without 
       expect(() =>
         mountTypedRoute(
           route.typed,
-          { ...input, memory: () => ({}), address: { ...input.address, read: () => search } },
+          { ...input, address: { ...input.address, read: () => search } },
           route.workFingerprint,
         ),
       ).toThrow("retired. Open a new Place.");
@@ -26,7 +26,7 @@ test("old Fans Page fields and stage are refused with a visible reason, without 
         route.typed,
         {
           ...input,
-          memory: () => ({ sheetPath: "old-path" }),
+          recordedPage: { sheetPath: "old-path" },
           address: { ...input.address, read: () => new URLSearchParams() },
         },
         route.workFingerprint,

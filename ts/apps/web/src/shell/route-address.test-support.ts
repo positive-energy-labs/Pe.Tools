@@ -1,5 +1,5 @@
 import type { AdmittedAddressPort } from "./typed-address";
-import type { PlaceInput } from "./typed-place";
+import type { PlaceInput } from "./typed-address";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 export function testAddress(initial: Record<string, string>): AdmittedAddressPort {
   let search = new URLSearchParams(initial);
@@ -26,7 +26,6 @@ export function placeInput(
     target,
     work: { address: null, open: target?.kind === "document" ? target.ref : null },
     custody: { current: () => true },
-    memory: () => ({}),
     ...overrides,
   };
 }

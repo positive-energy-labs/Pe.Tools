@@ -18,7 +18,6 @@ function mounted(search = new URLSearchParams()) {
       target: null,
       fixture: "send",
       work: { address: null, open: null },
-      memory: () => ({}),
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

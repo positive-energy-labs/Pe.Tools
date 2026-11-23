@@ -15,7 +15,7 @@ import { fanRoster } from "@pe/fans-contract/fans-host-reads";
 import { RouteWorkspace, observeResources } from "@pe/runtime";
 import sheet from "../../../../../../products/ducts/web/src/fixtures/fan-sheet.json";
 import { snapshot } from "@pe/ducts-domain/test-fixture";
-import { placeInput } from "../../../../src/shell/typed-place.test-support.ts";
+import { placeInput } from "../../../../src/shell/route-address.test-support.ts";
 import type { UseSource } from "@pe/agent-contracts/route";
 import { browserWorkPorts, createWorkFeedClient } from "../../../../src/shell/work-feed-client.ts";
 
@@ -58,7 +58,7 @@ export function witnessFactory(dependencies: FixtureDependencies) {
     closes: (() => void)[],
     saved = new Map<string, unknown>(),
     overrides: Readonly<Record<string, UseSource>> = {},
-    work?: import("../../../../src/shell/typed-place.ts").PlaceInput["work"],
+    work?: import("../../../../src/shell/typed-address.ts").PlaceInput["work"],
     receipts?: import("@pe/agent-contracts").WorkJournalDoor["receipts"],
     /** The action door; absent, the browser's own. A witness hands in a real host journal here. */
     submit: typeof browserWorkPorts.submit = browserWorkPorts.submit,

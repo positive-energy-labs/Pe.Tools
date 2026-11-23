@@ -14,6 +14,7 @@ import { gateActive } from "@pe/web-kernel/route/typed-route";
 import {
   useContext,
   useEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
   useState,
@@ -28,8 +29,8 @@ import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
 import { routeOf, routeAddress, canonicalRouteInput, type LayoutNode } from "@pe/agent-contracts";
 import { useRouteTarget } from "../route/route-target";
 import { appAtomRegistry } from "./owner";
-import { admittedRouterAddress, PlaceBoundary } from "./typed-place-boundary";
-import type { AdmittedPlace, PlaceInput } from "./typed-place";
+import { admittedRouterAddress, type PlaceInput } from "./typed-address";
+import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { HistoryBoundary, RecordedPoints } from "./history-rail";
 import { paneFrame } from "@pe/web-kernel/route/body";
 import { historyRequest, publicationPose, type HistorySnapshot } from "./history";
@@ -51,7 +52,7 @@ import { absentLine, failureLine, retainedLine } from "./reading-line";
 import { typedSubjectDoor } from "./typed-mount.ts";
 import { RouteBand } from "../navigation/route-controls";
 import { leasesView } from "../route/view-bridge";
-import { PlaceView } from "./kernel-root";
+import { PlaceView, useRouteAddress } from "./kernel-root";
 import { shellSlot, type ShellSlot } from "./kernel";
 import { mountTypedRoute, type TypedMount } from "./typed-mount";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
@@ -64,7 +65,6 @@ const PicturePane = lazy(() =>
   import("../route/slots/picture/pane.tsx").then((module) => ({ default: module.PicturePane })),
 );
 
-/** A typed route bypasses web admission. Only its host Work registration needs the closure stamp. */
 export function TypedRouteView({
   module,
   fingerprint,
@@ -79,45 +79,30 @@ export function TypedRouteView({
     () => supplied ?? admittedRouterAddress(router.history),
     [router, supplied],
   );
+  const binding = useRouteAddress(module.spec.key, address);
   return (
-    <PlaceBoundary<{ mount: TypedMount; dispose(): void }>
-      identity={module}
-      path={module.data.address}
-      route={module.spec.key}
-      address={address}
-    >
-      {(place) => (
-        <HistoryBoundary address={place.address}>
-          {(snapshot) => (
-            <TypedPlace
-              module={module}
-              place={place}
-              fingerprint={fingerprint}
-              snapshot={snapshot}
-            />
-          )}
-        </HistoryBoundary>
+    <HistoryBoundary address={binding.address}>
+      {(snapshot) => (
+        <TypedPlace module={module} fingerprint={fingerprint} snapshot={snapshot} {...binding} />
       )}
-    </PlaceBoundary>
+    </HistoryBoundary>
   );
 }
 
 function TypedPlace({
   module,
-  place,
+  address,
+  admission,
+  visible,
   fingerprint,
   snapshot,
-}: {
+}: ReturnType<typeof useRouteAddress> & {
   snapshot?: HistorySnapshot;
   module: TypedRoute;
-  place: AdmittedPlace<{ mount: TypedMount; dispose(): void }>;
   fingerprint: RouteFingerprint;
 }) {
-  const search = useSyncExternalStore(place.address.subscribe, () =>
-    place.address.read().toString(),
-  );
-  const fixture = place.fixture,
-    visible = useContext(RouteVisibility);
+  const search = useSyncExternalStore(address.subscribe, () => address.read().toString());
+  const fixture = fixtureName(Object.fromEntries(new URLSearchParams(search)));
   const params = new URLSearchParams(search),
     compare = !!snapshot && params.get("compare") === "now";
   const history = compare ? undefined : snapshot;
@@ -132,7 +117,7 @@ function TypedPlace({
     instance = pose?.instance ?? liveInstance;
   const documentOwner = ownsDocument(module.spec);
   const rawPin = documentOwner ? params.get("target") : null;
-  const pin = place.admission?.projectPin(place.address.historyEntry?.(), rawPin) ?? rawPin;
+  const pin = admission?.projectPin(address.historyEntry?.(), rawPin) ?? rawPin;
   const needs = module.spec.needs;
   const required =
     needs === "host"
@@ -183,65 +168,66 @@ function TypedPlace({
   current.current = signature;
   const input = useMemo<PlaceInput>(
     () => ({
-      address: place.address,
+      address,
       fixture,
       target: resolved,
       history,
       readOnly: !!snapshot,
       publicationInstance: instance,
-      admission: place.admission,
+      admission,
       work: { address: null, open: null },
       custody: {
         current: () =>
-          place.current() &&
+          address.current() &&
           current.current === signature &&
-          (!documentOwner || place.address.read().get("target") === rawPin),
+          (!documentOwner || address.read().get("target") === rawPin),
       },
-      memory: history ? () => pose?.page ?? {} : place.memory,
+      recordedPage: history ? pose?.page : undefined,
     }),
-    [place, signature],
+    [address, admission, signature],
   );
   const [mounted, setMount] = useState<{ mount: TypedMount; input: PlaceInput } | null>(null);
   const mount = mounted?.input === input ? mounted.mount : null;
   const [problem, setProblem] = useState<string | null>(null);
   // Saved Work may be available before the inventory establishes the Page's owner.
   const liveDocument = input.target?.kind === "document";
+  const held = useRef<typeof mounted>(null);
+  useInsertionEffect(
+    () => () => {
+      const retired = held.current?.mount;
+      held.current = null;
+      if (retired) setTimeout(() => retired.dispose(), 0);
+    },
+    [],
+  );
   useEffect(() => {
-    place.setVisible(visible);
     if ((snapshot && !pose) || (needs !== "browser" && !input.target && !target.documentKey)) {
+      held.current?.mount.dispose();
+      held.current = null;
       setMount(null);
       setProblem(null);
       return;
     }
-    let state: { mount: TypedMount; input?: PlaceInput; dispose(): void };
     try {
-      state = place.state(() => ({
-        mount: mountTypedRoute(module, input, fingerprint),
-        input,
-        dispose() {
-          this.mount.dispose();
-        },
-      }));
-      if (state.input !== input) {
-        state.mount.dispose();
-        state.mount = mountTypedRoute(module, input, fingerprint);
-        state.input = input;
+      if (held.current?.input !== input) {
+        held.current?.mount.dispose();
+        held.current = { input, mount: mountTypedRoute(module, input, fingerprint) };
       }
-      setMount({ mount: state.mount, input });
+      const state = held.current;
+      setMount(state);
       setProblem(null);
+      return () => state.mount.release();
     } catch (error) {
+      held.current = null;
       setMount(null);
       setProblem(String(error));
-      return;
     }
-    return () => state.mount.release();
-  }, [module, place, input, visible]);
+  }, [module, input, visible]);
   const lastPose = useRef("");
   useEffect(() => {
     if (!mount) return;
     const remember = () => {
       const page = mount.page.read();
-      if (!history) place.remember(page);
       if (snapshot || !target.documentKey || fixture !== null || !mount.urlCurrent()) return;
       const pose = publicationPose(instance, module.spec.key, page);
       const signature = canonicalRouteInput([target.documentKey, pose]);
@@ -263,7 +249,7 @@ function TypedPlace({
     };
     remember();
     return mount.subscribe(remember);
-  }, [mount, place, history, snapshot, target.documentKey, instance, fixture, module]);
+  }, [mount, snapshot, target.documentKey, instance, fixture, module]);
   // Slice 6.1: a script awaits `[data-url-settled]` before it reads or reloads the URL. A Place
   // whose `?target` does not parse never claims it, so a re-encoded target shows here first.
   const addressStatus = useSyncExternalStore(mount?.subscribe ?? still, () => {
@@ -274,7 +260,7 @@ function TypedPlace({
   });
   const document = (
     <DocumentPicker
-      place={place}
+      place={{ address }}
       target={resolved}
       needs={module.spec.optionalTarget ?? needs}
       enabled={fixture === null && !snapshot && documentOwner}
@@ -289,7 +275,7 @@ function TypedPlace({
     <RecordedPoints
       document={snapshot?.point.document ?? target.documentKey}
       route={module.spec.key}
-      address={place.address}
+      address={address}
       snapshot={snapshot}
       compare={compare}
     />

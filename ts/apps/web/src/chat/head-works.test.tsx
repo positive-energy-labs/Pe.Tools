@@ -1,3 +1,4 @@
+import { routeRegistry } from "#/route/registry";
 // @vitest-environment jsdom
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { cleanup, renderHook } from "@testing-library/react";
@@ -6,7 +7,7 @@ import { regionCode, roomsWork } from "@pe/rooms-contract/product";
 import { publicRoutes } from "../route/route-discovery";
 import { registerBuiltinContributions } from "../shell/contributions";
 
-registerBuiltinContributions();
+registerBuiltinContributions(Object.values(routeRegistry));
 import { useHeadWorks } from "./head-works";
 
 const reads = vi.hoisted(() => ({

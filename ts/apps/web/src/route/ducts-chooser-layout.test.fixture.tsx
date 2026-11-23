@@ -55,7 +55,6 @@ const mount = mountTypedRoute(
     fixture: null,
     work: { address: null, open: null },
     custody: { current: () => true },
-    memory: () => ({}),
     address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
   },
   workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

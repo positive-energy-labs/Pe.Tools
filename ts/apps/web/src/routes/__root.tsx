@@ -1,6 +1,7 @@
+import { routeRegistry } from "#/route/registry";
 import { registerBuiltinContributions } from "../shell/contributions";
 
-registerBuiltinContributions();
+registerBuiltinContributions(Object.values(routeRegistry));
 import { OpenControlsFactory } from "../machine/context";
 import { OpenControls } from "../machine/kernel";
 import { RestoreShellPage, ShellKernelRoot, ShellNavigation } from "../shell/kernel-root";

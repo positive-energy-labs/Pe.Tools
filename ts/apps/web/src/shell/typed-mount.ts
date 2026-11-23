@@ -18,8 +18,7 @@ function valueRefusal(error: unknown, read: string): string {
     `Value unavailable (${read}): the model reading does not match its contract. Refresh to try again.`,
   );
 }
-import { decodeField, encodeField } from "@pe/web-kernel/route/field-codec";
-import { focusField, localPage, visibleReads } from "@pe/web-kernel/route/typed-route";
+import { visibleReads } from "@pe/web-kernel/route/typed-route";
 import {
   applyPatches,
   bindWork,
@@ -56,7 +55,8 @@ import { createFixtureWorkDoor } from "./fixture-work-door";
 import { publicationPose, recordedWorkDoor } from "./history";
 import { settleWork } from "./work-door-observation";
 import { freezePage } from "./freeze-page";
-import type { PlaceInput } from "./typed-place";
+import type { PlaceInput } from "./typed-address";
+import { createPageAdmission } from "./admission-store";
 import type { HostRead, ReadingContext, UseSource } from "@pe/agent-contracts/route";
 import type {
   AdmittedPage,
@@ -125,45 +125,6 @@ export function mountTypedRoute(
       input.target === null && !parseTarget(input.address.read().get("target"))
         ? ports.sources
         : undefined;
-    const fields = Object.entries(spec.fields);
-    const targetFields =
-      input.fixture !== null || input.history ? [] : fields.filter(([, field]) => field.target);
-    const focus = input.fixture === null && !input.history ? spec.focus : undefined;
-    const targetQueries = targetFields.flatMap(([name, field]) => {
-      const target = field.target;
-      if (!target || target === "subject") return [];
-      const read =
-        Object.values(spec.reads ?? {}).find(
-          (read) =>
-            read.key === target.read.key && "args" in read && read.args === target.read.args,
-        ) ?? target.read;
-      return [{ name, field, read, retain: target.retain }];
-    });
-    const subjectField =
-      subjectSpec && targetFields.find(([name]) => name === subjectSpec.field)?.[1];
-    const targetSubject =
-      subjectSpec && subjectRead && subjectField?.target === "subject"
-        ? {
-            name: subjectSpec.field,
-            field: subjectField,
-            read: subjectRead,
-            retain(this: void, value: unknown, roster: unknown) {
-              if (!isOpenSet(value) || value.kind === "all") return value;
-              const available = new Set<unknown>(subjectSpec.options(roster).map(({ id }) => id));
-              const ids = value.ids.filter((id) => available.has(id));
-              if (
-                ids.length === value.ids.length &&
-                (value.active === undefined || ids.includes(value.active))
-              )
-                return value;
-              return openSet<unknown>(canonicalRouteInput, []).select(value, ids);
-            },
-          }
-        : null;
-    // A subject roster may depend on an admitted query (the regions on a plan).
-    const targetMembership = [...targetQueries, ...(targetSubject ? [targetSubject] : [])];
-    const membershipReads = new Set(targetMembership.map(({ read }) => read));
-    if (focus) membershipReads.add(focus.read);
     const reads = new Map<HostRead, { snapshot: Snapshot; args: string; stop(): void }>();
     const projectRead = <P extends Readonly<Record<string, unknown>>>(read: HostRead, page: P) => {
       const project =
@@ -215,32 +176,6 @@ export function mountTypedRoute(
       )
         throw Error("This document has no active Place");
     };
-    const decodePage = (remembered = true): Record<string, unknown> => {
-      const search = input.address.read();
-      const memory = remembered
-        ? z.record(z.string(), z.unknown()).parse(input.memory() ?? {})
-        : {};
-      for (const key of spec.retiredPage?.fields ?? [])
-        if (search.has(key) || key in memory)
-          throw Error(`Saved Page field ${key} is retired. Open a new Place.`);
-      for (const [key, values] of Object.entries(spec.retiredPage?.values ?? {})) {
-        const raw = search.get(key) ?? memory[key];
-        if (values.some((value) => raw === value || raw === JSON.stringify(value)))
-          throw Error(`Saved Page value ${key} is retired. Open a new Place.`);
-      }
-      const local = input.fixture === null && !input.history ? localPage(spec, memory) : memory;
-      return freezePage({
-        ...Object.fromEntries(
-          fields.map(([key, field]) => [
-            key,
-            decodeField(field, search.get(key) ?? local[key] ?? field.initial),
-          ]),
-        ),
-        selected: search.has("selected")
-          ? decodeField(focusField, search.get("selected"))
-          : decodeField(focusField, local.selected),
-      });
-    };
     let subjectNotice: string | null = null;
     const fitSubject = (value: unknown, roster?: () => readonly unknown[] | undefined) =>
       subjectSpec?.limit &&
@@ -263,190 +198,24 @@ export function mountTypedRoute(
     };
     const freezeAdmitted = (candidate: Record<string, unknown>) =>
       freezePage(candidate) as MountedPage;
-    const fitTarget = (candidate: Record<string, unknown>) => {
-      // The Page keeps the request. Reads and actions consume only the elements its roster admits.
-      let admitted = candidate;
-      const corrections = new Map<string, unknown>();
-      let pending = false;
-      const rosterOf = (read: HostRead) => {
+    const addressPage = createPageAdmission(spec, input, {
+      live: registry === applicationWorkRegistry,
+      freeze: freezeAdmitted,
+      current: () => !disposed && input.custody.current(),
+      roster(read, admitted) {
         const record = reads.get(read);
-        return !pending &&
-          (input.target?.kind === "document" || detachedSources?.[read.key]) &&
+        return (input.target?.kind === "document" || detachedSources?.[read.key]) &&
           record?.snapshot.state === "ready" &&
           record.args === canonicalRouteInput(projectRead(read, admitted).args)
           ? record.snapshot
           : null;
-      };
-      for (const {
-        name,
-        read,
-        field: { initial, target },
-        retain,
-      } of targetMembership) {
-        const value = admitted[name];
-        if (target === "subject" && isOpenSet(value) && value.kind === "all") continue;
-        if (canonicalRouteInput(value) === canonicalRouteInput(initial)) continue;
-        const roster = rosterOf(read);
-        const next = roster ? retain(value, roster.value) : initial;
-        if (canonicalRouteInput(value) === canonicalRouteInput(next)) continue;
-        admitted = { ...admitted, [name]: next };
-        if (roster) corrections.set(name, next);
-        else pending = true;
-      }
-      if (focus) {
-        const selected = focusSelectionSchema.parse(candidate.selected);
-        if (selected.some(({ id }) => focus.owns(id))) {
-          const roster = rosterOf(focus.read);
-          const contains = roster ? focus.membership(roster.value) : null;
-          const next = selected.filter(({ id }) => !focus.owns(id) || contains?.(id));
-          admitted = { ...admitted, selected: next };
-          if (contains === null) pending = true;
-          else if (next.length !== selected.length) corrections.set("selected", next);
-        }
-      }
-      return {
-        admitted: freezeAdmitted(admitted),
-        requested: corrections.size
-          ? { ...candidate, ...Object.fromEntries(corrections) }
-          : candidate,
-        corrections,
-        pending,
-      };
-    };
-    const writeField = (search: URLSearchParams, name: string, value: unknown) => {
-      const field = spec.fields[name];
-      if (
-        (name === "selected" && canonicalRouteInput(value) === "[]") ||
-        (field?.target && canonicalRouteInput(field.initial) === canonicalRouteInput(value))
-      )
-        search.delete(name);
-      else search.set(name, encodeField(field, value));
-    };
-    const malformed = Symbol("malformed model field");
-    const malformedFields = (search: URLSearchParams) =>
-      targetFields.filter(([name, field]) => {
-        const raw = search.get(name);
-        return raw !== null && decodeField({ ...field, initial: malformed }, raw) === malformed;
-      });
-    const fitAddress = (
-      candidate: Record<string, unknown>,
-      roster?: () => readonly unknown[] | undefined,
-      traversed = false,
-    ) => {
-      const search = input.address.read();
-      const destination = input.target?.kind === "document" ? input.target : null;
-      const history = input.address.historyEntry?.();
-      const documentFields = [
-        ...targetFields.map(([name]) => name),
-        ...(focus ? ["selected"] : []),
-      ];
-      const selection = focus ? focusSelectionSchema.parse(candidate.selected) : [];
-      const local = focus ? selection.filter(({ id }) => !focus.owns(id)) : [];
-      const modelSelection = focus ? selection.filter(({ id }) => focus.owns(id)) : [];
-      const fieldText = Object.fromEntries(
-        documentFields.flatMap((name) => {
-          if (name === "selected")
-            return modelSelection.length ? [[name, encodeField(focusField, modelSelection)]] : [];
-          const raw = search.get(name);
-          return raw === null ? [] : [[name, raw]];
-        }),
-      );
-      const native =
-        destination?.key && history && input.admission
-          ? input.admission.arrive({
-              ...history,
-              address: { pin: parseTarget(search.get("target")), fields: fieldText },
-              target: {
-                key: destination.key,
-                fence: destination.fence ?? {
-                  incarnationId: destination.ref.session,
-                  openId: destination.ref.openId,
-                  keyEpoch: 0,
-                },
-              },
-              traversed,
-            })
-          : undefined;
-      const entry = native?.entries[native.cursor];
-      let requested = candidate;
-      if (entry) {
-        const documentPage = Object.fromEntries(
-          targetFields.map(([name, field]) => [
-            name,
-            decodeField(field, entry.fields[name] ?? field.initial),
-          ]),
-        );
-        requested = { ...candidate, ...documentPage };
-        if (focus)
-          requested.selected = [
-            ...local,
-            ...focusSelectionSchema.parse(decodeField(focusField, entry.fields.selected)),
-          ];
-      }
-      const next = fitTarget(requested);
-      const fitted = next.pending ? next.requested : fitPage(next.requested, roster);
-      const { corrections } = next;
-      for (const [name, field] of malformedFields(search)) corrections.set(name, field.initial);
-      if (fitted !== next.requested && subjectSpec?.limit) {
-        subjectNotice = subjectSpec.limit.message;
-        corrections.set(subjectSpec.field, fitted[subjectSpec.field]);
-      }
-      const previous = search.toString();
-      if (entry && native && native.binding.phase !== "idle") {
-        const admitted = new Map(Object.entries(entry.fields));
-        if (!next.pending) {
-          for (const [name, value] of corrections) {
-            if (!documentFields.includes(name)) continue;
-            const valueText = new URLSearchParams();
-            writeField(
-              valueText,
-              name,
-              name === "selected" && focus
-                ? focusSelectionSchema.parse(value).filter(({ id }) => focus.owns(id))
-                : value,
-            );
-            const raw = valueText.get(name);
-            if (raw === null) admitted.delete(name);
-            else admitted.set(name, raw);
-          }
-        }
-        const state = next.pending
-          ? native
-          : (input.admission?.fit(native.binding.read, Object.fromEntries(admitted)) ?? native);
-        const settled = state.entries[state.cursor] ?? entry;
-        if (input.custody.current()) input.address.checkpoint?.(settled);
-        for (const name of documentFields) {
-          const value = settled.fields[name];
-          if (name === "selected" && focus) {
-            writeField(search, name, [
-              ...local,
-              ...focusSelectionSchema.parse(decodeField(focusField, value)),
-            ]);
-          } else if (value === undefined) search.delete(name);
-          else search.set(name, value);
-          corrections.delete(name);
-        }
-        if (settled.pin) search.set("target", settled.pin.key);
-      }
-      for (const [field, value] of corrections) writeField(search, field, value);
-      if (search.toString() !== previous) {
-        const entry = input.address.entry?.();
-        const revision = input.address.revision?.();
-        queueMicrotask(() => {
-          if (
-            !disposed &&
-            input.custody.current() &&
-            input.address.entry?.() === entry &&
-            input.address.revision?.() === revision &&
-            input.address.read().toString() === previous
-          )
-            input.address.write(search, "replace");
-        });
-      }
-      return fitted === next.requested
-        ? next
-        : { ...next, admitted: freezeAdmitted(fitted), requested: fitted };
-    };
+      },
+      bound(candidate, roster) {
+        const fitted = fitPage(candidate, roster);
+        if (candidate !== fitted && subjectSpec?.limit) subjectNotice = subjectSpec.limit.message;
+        return fitted;
+      },
+    });
     const owners = new Map<
       string,
       {
@@ -462,7 +231,7 @@ export function mountTypedRoute(
         lease: ReturnType<typeof registry.acquire>;
       }
     >();
-    let projection = fitAddress(decodePage());
+    let projection = addressPage.project();
     let page: RequestedPage = freezePage(projection.requested);
     const actionable = (): AdmittedPage | string =>
       projection.pending ? "Resolving model fields..." : projection.admitted;
@@ -860,17 +629,7 @@ export function mountTypedRoute(
         forget: (read: HostRead) => attempts.delete(read),
         [Symbol.iterator]() {
           const active = visibleReads(spec, projection.admitted);
-          const search = input.address.read();
-          for (const { name, field, read } of targetQueries) {
-            const raw = search.get(name);
-            if (
-              raw !== null &&
-              canonicalRouteInput(decodeField(field, raw)) !== canonicalRouteInput(field.initial)
-            )
-              active.add(read);
-          }
-          if (focus && focusSelectionSchema.parse(page.selected).some(({ id }) => focus.owns(id)))
-            active.add(focus.read);
+          addressPage.demand(active, page);
           for (const [read, record] of reads)
             if (!active.has(read)) {
               record.stop();
@@ -891,7 +650,7 @@ export function mountTypedRoute(
       const all = boundedAll();
       const roster = all ? limitRoster() : undefined;
       if (roster) {
-        const next = fitAddress(page, () => roster);
+        const next = addressPage.project(() => roster, false, page);
         installPage(next);
       }
       for (const read of allReads) {
@@ -994,7 +753,7 @@ export function mountTypedRoute(
                         : undefined,
                   );
           if (record.snapshot.state === "ready") {
-            if (membershipReads.has(read)) queueMicrotask(reconcilePage);
+            if (addressPage.membershipReads.has(read)) queueMicrotask(reconcilePage);
             else if (read === subjectRead && boundedAll()) queueMicrotask(() => syncReads());
           }
           connectTimeline();
@@ -1052,7 +811,7 @@ export function mountTypedRoute(
         ...fitted,
       };
       const search = input.address.read();
-      const next = fitTarget(requested);
+      const next = addressPage.fit(requested);
       const { corrections } = next;
       if (fitted !== patch && subjectSpec?.limit) subjectNotice = subjectSpec.limit.message;
       if (
@@ -1070,11 +829,9 @@ export function mountTypedRoute(
         : "replace";
       installPage(next);
       notify();
-      for (const [key, value] of Object.entries(fitted))
-        search.set(key, encodeField(spec.fields[key], value));
-      if (!input.admission) for (const [key, value] of corrections) writeField(search, key, value);
-      input.address.write(search, history);
-      syncReads();
+      addressPage.move(search, fitted, history);
+      if (input.address.read().toString() === search.toString()) reconcilePage();
+      else syncReads();
       return { kind: "accepted", changed: true } as const;
     };
     const moveRole = (
@@ -1090,18 +847,6 @@ export function mountTypedRoute(
           throw Error(`${key} is not a ${role} field`);
       return move(patch, history);
     };
-    // The Page the address holds; an address without `selected` keeps the current selection.
-    const addressPage = (remembered = true): Record<string, unknown> => {
-      const next = decodePage(remembered);
-      return input.address.read().has("selected")
-        ? next
-        : {
-            ...next,
-            selected: focusSelectionSchema.parse(
-              localPage({ fields: {}, focus }, { selected: page.selected }).selected ?? [],
-            ),
-          };
-    };
     const installPage = (next: typeof projection) => {
       const changed = canonicalRouteInput(next.requested) !== canonicalRouteInput(page);
       const scopeChanged =
@@ -1115,13 +860,13 @@ export function mountTypedRoute(
     };
     const reconcilePage = () => {
       if (disposed || released || !input.custody.current()) return;
-      installPage(fitAddress(page, limitRoster));
+      installPage(addressPage.project(limitRoster, false, page));
       syncReads();
     };
     const followAddress = (traversed = false) => {
       if (disposed || !input.custody.current()) return;
-      const addressed = traversed ? decodePage(false) : addressPage();
-      const next = fitAddress(addressed, limitRoster, traversed);
+      const addressed = addressPage.read();
+      const next = addressPage.project(limitRoster, traversed, addressed);
       // An unchanged address can be the custody-return notification for released read resources.
       if (canonicalRouteInput(next.requested) === canonicalRouteInput(page)) {
         installPage(next);
@@ -1316,14 +1061,7 @@ export function mountTypedRoute(
       if (disposed || released || !input.custody.current())
         return refused("Place is inactive or retired");
       if (typeof actionable() === "string") return null;
-      if (
-        targetFields.some(
-          ([key, field]) =>
-            search[key] !== undefined &&
-            canonicalRouteInput(decodeField(field, search[key])) !== canonicalRouteInput(page[key]),
-        )
-      )
-        return null;
+      if (!addressPage.matches(search, page)) return null;
       try {
         const subjectSpec = spec.subject;
         if (!subjectSpec) {
@@ -1347,7 +1085,7 @@ export function mountTypedRoute(
         const options = subjectSpec.options(core.value),
           ids = subject.kind === "all" ? options.map((o) => o.id) : (subject.ids ?? []);
         if (missingSubjects(options, ids).length)
-          return targetSubject
+          return addressPage.subjectOwned
             ? null
             : refused(
                 `A ${spec.subject?.noun ?? "Subject"} in this link is not in this model; choose it again from the roster`,
@@ -1920,8 +1658,8 @@ export function mountTypedRoute(
        *  (slice 6.1, `data-url-settled`); a reload reads only the address. */
       urlCurrent: () =>
         typeof actionable() !== "string" &&
-        !malformedFields(input.address.read()).length &&
-        canonicalRouteInput(addressPage(false)) === canonicalRouteInput(page),
+        !addressPage.malformed(input.address.read()).length &&
+        canonicalRouteInput(addressPage.read()) === canonicalRouteInput(page),
       target: () => input.target,
       revision: () => revision,
       work: () => gate.read()?.work ?? null,
