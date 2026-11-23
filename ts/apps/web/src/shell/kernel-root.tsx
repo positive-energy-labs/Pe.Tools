@@ -390,15 +390,7 @@ function useNavigationInput() {
           ignoreBlocker: true,
         });
     })().catch(fail);
-  }, [
-    active?.id,
-    active?.link,
-    active?.route,
-    tagged?.id,
-    tagged?.route,
-    restoring,
-    ready,
-  ]);
+  }, [active?.id, active?.link, active?.route, tagged?.id, tagged?.route, restoring, ready]);
 
   // The command id names the last explicit open this Place rendered for its conversation; it
   // survives same-Place Page moves but not a change of the thread association.

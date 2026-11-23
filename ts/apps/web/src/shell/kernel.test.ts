@@ -189,7 +189,14 @@ test("the host receives truncation parks in transition order across existing Pla
   const b = documentKeySchema.parse("project:file:b");
   const slot = (value: string, order: number) => new Map([["plan", { value, order }]]);
   const before = createAdmission(
-    { documents: [], saveAs: [], parked: new Map([[a, slot("old-a", 1)], [b, slot("old-b", 2)]]) },
+    {
+      documents: [],
+      saveAs: [],
+      parked: new Map([
+        [a, slot("old-a", 1)],
+        [b, slot("old-b", 2)],
+      ]),
+    },
     { token: "active", address: { pin: null, fields: {} } },
   );
   let current = cut(1, 1);
@@ -205,7 +212,10 @@ test("the host receives truncation parks in transition order across existing Pla
   store.recordParks("tool", before, {
     ...before,
     order: 4,
-    places: new Map([[a, slot("closest", 4)], [b, slot("farthest", 3)]]),
+    places: new Map([
+      [a, slot("closest", 4)],
+      [b, slot("farthest", 3)],
+    ]),
   });
   await vi.waitFor(() => expect(writes).toEqual([b, a]));
 });

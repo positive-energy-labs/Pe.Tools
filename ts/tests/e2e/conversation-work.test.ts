@@ -647,13 +647,12 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           if (!back || new URL(back.url).origin !== base.origin)
             throw Error("PRECONDITION: missing directory history entry");
           await p.send("Page.navigateToHistoryEntry", { entryId: back.id });
-          await p.until(
-            async () => {
-              const reached = await p.send("Page.getNavigationHistory");
-              return reached.entries[reached.currentIndex]?.id === back.id && (await p.url()) === back.url;
-            },
-            "one directory history move settled",
-          );
+          await p.until(async () => {
+            const reached = await p.send("Page.getNavigationHistory");
+            return (
+              reached.entries[reached.currentIndex]?.id === back.id && (await p.url()) === back.url
+            );
+          }, "one directory history move settled");
         }
         await p.until(
           async () => (await p.url()) === before,
@@ -713,7 +712,11 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         return null;
       }, "pasted route acquires its actual retained Work through SSE");
       await headTargets();
-      expect(new URL(await p.url()).searchParams.get("contextRadiusFt")).toBeNull();
+      expect(
+        new URL(await p.url()).searchParams.get("contextRadiusFt"),
+        "the same saved Place restores its route-local radius",
+      ).toBe(seed.retainedPage);
+      expect(await currentPlaceId()).toBe(browserPlaceId);
       expect(
         await p.read<string[]>(
           `[...document.querySelectorAll('[data-pane-id="tools"] button[data-tone="commit"], [data-pane-id="tools"] button[data-kind="commit"]')].filter(${visible}).filter(e => !e.disabled && e.getAttribute('aria-disabled') !== 'true' && !e.hasAttribute('data-disabled')).map(e => e.getAttribute('aria-label') || e.textContent)`,
