@@ -172,7 +172,7 @@ export function useCaptionOverflow(
     }
     const measure = () => {
       const style = getComputedStyle(node);
-      const children = Array.from(node.children) as HTMLElement[];
+      const children = [...node.children];
       const width =
         children.reduce((sum, child) => sum + child.getBoundingClientRect().width, 0) +
         Math.max(0, children.length - 1) * parseFloat(style.columnGap) +
