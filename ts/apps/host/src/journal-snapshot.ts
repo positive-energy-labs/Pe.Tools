@@ -19,7 +19,6 @@ export function readJournalSnapshot(bytes: Buffer) {
   const discarded = typeof header.discarded === "string" ? header.discarded : null;
   const receipts: Receipt[] = [];
   const mappings: [string, string][] = [];
-  let torn = false;
   const parseReceipt = (value: unknown) => projectReceipt(persistedReceiptSchema.parse(value));
   const entry = z.union([
     z.strictObject({ receipt: z.unknown() }),
@@ -32,15 +31,14 @@ export function readJournalSnapshot(bytes: Buffer) {
     try {
       json = JSON.parse(text);
     } catch (error) {
-      if (i === lines.length - 2) {
-        torn = true;
-        return;
-      }
+      if (i === lines.length - 2) return;
       throw error;
     }
     const row = entry.parse(json);
     if ("receipt" in row) receipts.push(parseReceipt(row.receipt));
     else mappings.push(row.mapping);
   });
-  return { receipts, mappings, torn, lines: lines.length - 1, discarded };
+  // Preserve any valid final record and restore its delimiter before the next append.
+  const needsCompaction = lines.at(-1) !== "";
+  return { receipts, mappings, needsCompaction, lines: lines.length - 1, discarded };
 }
