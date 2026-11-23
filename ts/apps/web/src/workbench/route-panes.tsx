@@ -35,7 +35,11 @@ export function RouteDock({
   const layout = snapshot.layout;
   const router = useRouter();
   const chatAddress = useMemo(
-    () => dockChatAddress(admittedRouterAddress(router.history)),
+    () =>
+      dockChatAddress(
+        admittedRouterAddress(router.history),
+        () => router.history.location.pathname !== routeAddress("chat").path,
+      ),
     [router],
   );
   const chat = routeRegistry.chat;
@@ -101,7 +105,7 @@ export function RouteDock({
                     <TypedShell
                       module={chat.module}
                       fingerprint={chat.fingerprint}
-                      address={tabs.route ? chatAddress : undefined}
+                      address={chatAddress}
                     />
                   </BandDestination>
                 </PaneFloorBoundary>

@@ -3,7 +3,10 @@ import { publicRoutes } from "../route/route-discovery";
 import type { AdmittedAddressPort } from "../shell/typed-address";
 import { subjectCode } from "@pe/agent-contracts";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
-export function dockChatAddress(address: AdmittedAddressPort): AdmittedAddressPort {
+export function dockChatAddress(
+  address: AdmittedAddressPort,
+  alongsideTool: () => boolean = () => true,
+): AdmittedAddressPort {
   // Fixture pages prohibit host transport; Pea uses the same attach seed as its workbench provider.
   return {
     entry: address.entry,
@@ -11,10 +14,14 @@ export function dockChatAddress(address: AdmittedAddressPort): AdmittedAddressPo
     checkpoint: address.checkpoint,
     read() {
       const search = new URLSearchParams(address.read());
-      if (search.has("fixture")) search.set("fixture", "attach");
+      if (alongsideTool() && search.has("fixture")) search.set("fixture", "attach");
       return search;
     },
     write(next, history, picker) {
+      if (!alongsideTool()) {
+        address.write(next, history, picker);
+        return;
+      }
       const search = new URLSearchParams(next);
       const fixture = address.read().get("fixture");
       if (fixture === null) search.delete("fixture");
