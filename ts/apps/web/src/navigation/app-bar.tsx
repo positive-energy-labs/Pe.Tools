@@ -2,7 +2,7 @@ import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { routeAt } from "@pe/agent-contracts";
 import { SHELL_REGIONS } from "#/route/teaching";
 import { useContext, useEffect, useRef, useState } from "react";
-import { FrameCompact } from "#/frame/measure";
+import { FrameCompact, useCaptionOverflow } from "#/frame/measure";
 import { useCanGoBack, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   ArrowLeft,
@@ -80,30 +80,7 @@ export function AppBar() {
   const shellRef = useRef<HTMLDivElement>(null);
   const compact = useContext(FrameCompact);
   const rowRef = useRef<HTMLDivElement>(null);
-  const [captionOverflow, setCaptionOverflow] = useState(false);
-  useEffect(() => {
-    const row = rowRef.current;
-    const area = host.titlebarArea;
-    if (!row || !area) {
-      setCaptionOverflow(false);
-      return;
-    }
-    const measure = () => {
-      const style = getComputedStyle(row);
-      const children = Array.from(row.children) as HTMLElement[];
-      const width =
-        children.reduce((sum, child) => sum + child.getBoundingClientRect().width, 0) +
-        Math.max(0, children.length - 1) * parseFloat(style.columnGap) +
-        parseFloat(style.paddingLeft) +
-        parseFloat(style.paddingRight);
-      const height = Math.max(...children.map((child) => child.getBoundingClientRect().height));
-      setCaptionOverflow(width > area.width || height > area.height);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    for (const child of row.children) observer.observe(child);
-    return () => observer.disconnect();
-  }, [host.titlebarArea, compact, captionOverflow]);
+  const captionOverflow = useCaptionOverflow(rowRef, host.titlebarArea, compact);
   // One palette state: the global ledger and the route's page palette never stack.
   const palette = usePalette();
   const open = palette.open === "global";
