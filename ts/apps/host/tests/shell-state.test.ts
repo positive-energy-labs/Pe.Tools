@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
 import { servePeRoute } from "@pe/mcps/product-catalog";
 import { createPeRoutes } from "../src/pe-routes.ts";
@@ -10,6 +10,10 @@ import {
 import { applyShellTransfer } from "@pe/runtime/resource-stream";
 import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-port";
 import { createShellState, type ShellState } from "../src/shell-state.ts";
+import { openShellState } from "../src/places.ts";
+import { stateTree } from "@pe/host-contracts/service-identity";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ShellTransfer } from "../../../packages/agent-contracts/src/shell-state.ts";
 
 const fromKey = documentKeySchema.parse("project:unsaved:from");
@@ -107,6 +111,77 @@ test("Save As publishes the destination and fields in one commit, once", async (
     if (trace) writeFileSync(trace, JSON.stringify(events));
   } finally {
     stopTrace();
+  }
+});
+
+test("Save As persists its chain and merges parked writes in the same cut across host restarts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-admission-rekey-"));
+  try {
+    const root = stateTree(dir);
+    const finalKey = documentKeySchema.parse("project:file:final");
+    const finalFence = { ...toFence, keyEpoch: 2 };
+    const second = documentLineageEventSchema.parse({
+      ...lineage,
+      lineageId: "save-2",
+      seq: 2,
+      fromKey: toKey,
+      toKey: finalKey,
+      fromFence: toFence,
+      toFence: finalFence,
+    });
+    const past = openShellState(root);
+    await past.ingest({
+      ...roster(),
+      documents: [
+        { key: fromKey, fence: fromFence },
+        { key: toKey, fence: { ...toFence, openId: "past" } },
+      ],
+    });
+    const write = (
+      key: typeof fromKey,
+      expected: number,
+      fields: Record<string, string>,
+      wrote?: string[],
+    ) =>
+      expect(
+        past.act({ kind: "write-fields", reads: reads(past), key, expected, fields, wrote }).kind,
+      ).toBe("committed");
+    write(fromKey, 0, { plan: "same", focus: "old" });
+    write(toKey, 0, { plan: "intermediate", focus: "newest", other: "kept" });
+    write(fromKey, 1, { plan: "same", focus: "old" }, ["plan"]);
+
+    const shell = openShellState(root);
+    const frames: ShellTransfer[] = [];
+    shell.subscribe((frame) => frames.push(frame));
+    const at = frames.length;
+    await shell.ingest(roster(toKey, [lineage]), (moves, finish) => {
+      expect(moves).toEqual([lineage]);
+      expect(frames).toHaveLength(at);
+      finish();
+    });
+    expect(frames.at(-1)?.frames.map(({ domain }) => domain)).toEqual(["Inventory", "Places"]);
+    expect(shell.read().Inventory.outcome).toMatchObject({ value: { saveAs: [lineage] } });
+    expect(places(shell).fields).toEqual({
+      [toKey]: { revision: 2, value: { plan: "same", focus: "newest", other: "kept" } },
+    });
+
+    const snapshot = {
+      ...roster(),
+      documents: [{ key: finalKey, fence: finalFence }],
+      lineage: [lineage, second],
+    };
+    await shell.ingest(snapshot, (moves, finish) => {
+      expect(moves).toEqual([second]);
+      finish();
+    });
+    const cold = openShellState(root);
+    await cold.ingest({ ...snapshot, lineage: [] });
+    expect(cold.read().Inventory.outcome).toMatchObject({ value: { saveAs: [lineage, second] } });
+    expect(places(cold).fields).toEqual({
+      [finalKey]: { revision: 2, value: { plan: "same", focus: "newest", other: "kept" } },
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

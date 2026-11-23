@@ -35,6 +35,7 @@ export const shellActSchema = z.discriminatedUnion("kind", [
     key: documentKeySchema,
     expected: counter,
     fields: z.record(z.string(), z.json()),
+    wrote: z.array(z.string()).optional(),
   }),
   z.strictObject({ kind: z.literal("select-thread"), reads, thread: z.string().min(1).nullable() }),
   z.strictObject({
