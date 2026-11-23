@@ -231,6 +231,8 @@ export interface MachineOptions {
   yearsState?: StateDirectory;
   /** The spine's intake for leg faults; absent where nothing observes them. */
   fault?: (fault: MachineLegFault) => void;
+  /** Capture the shell dependencies before the async census starts. */
+  shellPublication?: () => (value: Machine) => void;
 }
 
 const installedYearsKind = stateKind({
@@ -423,6 +425,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
 
   /** One census pass over every leg. It never fails: a bad leg is a leg error in the frame. */
   const collect = Effect.gen(function* () {
+    const publishShell = options.shellPublication?.();
     let actions: readonly ActionReceipt[] = [];
     const [censusRead, attachmentsRead] = yield* Effect.all(
       [
@@ -692,7 +695,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     for (const key of Object.keys(legs))
       if (key.startsWith("holdings:") && !currentKeys.has(key.slice("holdings:".length)))
         delete legs[key];
-    return publish({
+    const value = publish({
       observedAtUtc: yield* nowIso,
       host: host ? { ...host, peers } : null,
       revit: {
@@ -708,6 +711,8 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       providers,
       legs: { ...legs },
     });
+    publishShell?.(value);
+    return value;
   });
 
   /**

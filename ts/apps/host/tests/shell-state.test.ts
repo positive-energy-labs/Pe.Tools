@@ -1,0 +1,253 @@
+import { writeFileSync } from "node:fs";
+import { expect, test } from "vite-plus/test";
+import { servePeRoute } from "@pe/mcps/product-catalog";
+import { createPeRoutes } from "../src/pe-routes.ts";
+import {
+  documentKeySchema,
+  documentLineageEventSchema,
+  placesFileSchema,
+} from "@pe/agent-contracts";
+import { applyShellTransfer } from "@pe/runtime/resource-stream";
+import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-port";
+import { createShellState, type ShellState } from "../src/shell-state.ts";
+import type { ShellTransfer } from "../../../packages/agent-contracts/src/shell-state.ts";
+
+const fromKey = documentKeySchema.parse("project:unsaved:from");
+const toKey = documentKeySchema.parse("project:file:to");
+const fromFence = { incarnationId: "revit", openId: "open", keyEpoch: 0 };
+const toFence = { ...fromFence, keyEpoch: 1 };
+const lineage = documentLineageEventSchema.parse({
+  lineageId: "save-1",
+  seq: 1,
+  incarnationId: "revit",
+  kind: "save-as",
+  fromKey,
+  toKey,
+  fromFence,
+  toFence,
+  ...("sourceClosed" in documentLineageEventSchema.unwrap().shape ? { sourceClosed: false } : {}),
+});
+const owner = () =>
+  createShellState({
+    incarnation: 1,
+    initial: { places: { places: [], fields: {} }, lineage: {}, selected: null, disposition: {} },
+    persist: () => {},
+    now: () => 1000,
+  });
+const roster = (key = fromKey, events = [] as (typeof lineage)[]) => ({
+  documents: [{ key, fence: key === fromKey ? fromFence : toFence }],
+  sessions: { sessions: [] },
+  lineage: events,
+});
+const reads = (shell: ShellState) => ({
+  Inventory: shell.read().Inventory.basis,
+  Places: shell.read().Places.basis,
+});
+const places = (shell: ShellState) => {
+  const frame = shell.read().Places;
+  return placesFileSchema.parse(frame.outcome.kind === "success" && frame.outcome.value);
+};
+
+test("Save As publishes the destination and fields in one commit, once", () => {
+  const events: RuntimeTraceEvent[] = [];
+  const stopTrace = setRuntimeTraceSink((event) => events.push(event));
+  try {
+    const shell = owner();
+    const frames: ShellTransfer[] = [];
+    shell.subscribe((frame) => frames.push(frame));
+    shell.ingest(roster());
+    expect(
+      shell.act({
+        kind: "write-fields",
+        key: fromKey,
+        expected: 0,
+        reads: reads(shell),
+        fields: { note: "parked" },
+      }).kind,
+    ).toBe("committed");
+    const pre = reads(shell);
+    const before = frames.length;
+    let dispatched = false;
+    shell.ingest(roster(toKey, [lineage]), () => {
+      expect(
+        shell.act({
+          kind: "write-fields",
+          key: toKey,
+          expected: 0,
+          reads: reads(shell),
+          fields: { note: "early" },
+        }),
+      ).toEqual({ kind: "refused", reason: "closed" });
+    });
+    expect(
+      shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: pre }, () => {
+        dispatched = true;
+      }),
+    ).toEqual({ kind: "refused", reason: "stale-basis" });
+    expect(dispatched).toBe(false);
+    expect(frames).toHaveLength(before + 1);
+    expect(frames.at(-1)?.frames.map((frame) => frame.domain)).toEqual(["Inventory", "Places"]);
+    expect(places(shell).fields).toEqual({ [toKey]: { revision: 1, value: { note: "parked" } } });
+    expect(
+      shell.act({
+        kind: "write-fields",
+        key: toKey,
+        expected: 1,
+        reads: reads(shell),
+        fields: { note: "updated" },
+      }).kind,
+    ).toBe("committed");
+    shell.ingest(roster(toKey, [lineage]));
+    expect(places(shell).fields[toKey]).toEqual({ revision: 2, value: { note: "updated" } });
+    const trace = process.env.PE_SHELL_TRACE;
+    if (trace) writeFileSync(trace, JSON.stringify(events));
+  } finally {
+    stopTrace();
+  }
+});
+
+test("exact admission preserves unrelated churn, refuses moved bases and stale field revisions", () => {
+  const shell = owner();
+  shell.ingest(roster());
+  const request = {
+    kind: "write-fields" as const,
+    key: fromKey,
+    expected: 0,
+    fields: { mode: "show" },
+    reads: reads(shell),
+  };
+  shell.update({ Machine: { kind: "success", value: { year: 25 } } });
+  expect(shell.act({ ...request, reads: { Inventory: request.reads.Inventory } })).toEqual({
+    kind: "refused",
+    reason: "read-set",
+  });
+  expect(
+    shell.act({ ...request, reads: { ...request.reads, Machine: shell.read().Machine.basis } }),
+  ).toEqual({ kind: "refused", reason: "read-set" });
+  expect(shell.act(request).kind).toBe("committed");
+  expect(shell.act(request)).toEqual({ kind: "refused", reason: "stale-basis" });
+  expect(shell.act({ ...request, reads: reads(shell) })).toEqual({
+    kind: "refused",
+    reason: "stale-revision",
+  });
+});
+
+test("bootstrap and rollover are full, and a gap cannot install a cut", () => {
+  const shell = owner();
+  const transfers: ShellTransfer[] = [];
+  shell.subscribe((value) => transfers.push(value));
+  shell.update({ Machine: { kind: "success", value: "ready" } });
+  shell.ingest(roster());
+  const [full, machine, inventory] = transfers;
+  const boot = applyShellTransfer(null, full!);
+  expect(boot?.cut.Places).toEqual(shell.read().Places);
+  expect(applyShellTransfer(boot, inventory!)).toBeNull();
+  expect(applyShellTransfer(applyShellTransfer(boot, machine!), inventory!)?.cut).toEqual(
+    shell.read(),
+  );
+  shell.ingest(roster(), undefined, true);
+  expect(transfers.at(-1)?.kind).toBe("full");
+  expect(applyShellTransfer(boot, transfers.at(-1)!)?.cut).toEqual(shell.read());
+});
+
+test("a fresh commit basis cannot authorize the wrong open lifetime", () => {
+  const shell = owner();
+  shell.ingest(roster());
+  const send = () => "sent";
+  expect(
+    shell.dispatch({ reads: reads(shell), target: { key: fromKey, fence: toFence } }, send),
+  ).toEqual({ kind: "refused", reason: "stale-fence" });
+  expect(
+    shell.dispatch({ reads: reads(shell), target: { key: fromKey, fence: fromFence } }, send),
+  ).toBe("sent");
+});
+
+test("inventory moves invalidate derived readings and the prior census input stamp", () => {
+  const shell = owner();
+  shell.ingest(roster());
+  const inputs = { Inventory: shell.read().Inventory.basis };
+  const stale = {
+    key: "machine:dialog",
+    revision: 1,
+    group: "waits" as const,
+    verb: "machine",
+    what: "Revit has a dialog",
+    where: "",
+    says: null,
+    at: null,
+    url: null,
+  };
+  shell.project([], [stale], { kind: "success", value: { dialog: true } });
+  shell.ingest(roster(toKey));
+  expect(shell.matches(inputs)).toBe(false);
+  expect(shell.read().Machine.outcome).toMatchObject({ kind: "failure" });
+  expect(shell.read().Attention.outcome).toMatchObject({ value: { rows: [] } });
+});
+
+test("notice disposition and selected conversation are host-owned", () => {
+  const shell = owner();
+  shell.project(
+    [{ id: "thread" }],
+    [
+      {
+        key: "notice",
+        revision: 1,
+        group: "waits",
+        verb: "held",
+        what: "Work",
+        where: "",
+        says: null,
+        at: null,
+        url: null,
+      },
+    ],
+  );
+  const attention = shell.read().Attention.basis;
+  const ack = {
+    kind: "dispose-notice" as const,
+    items: [{ id: "notice", revision: 1 }],
+    disposition: "ack" as const,
+    reads: { Attention: attention },
+  };
+  expect(
+    shell.act({
+      kind: "select-thread",
+      thread: "thread",
+      reads: {
+        Threads: shell.read().Threads.basis,
+      },
+    }).kind,
+  ).toBe("committed");
+  expect(shell.act(ack).kind).toBe("committed");
+  expect(shell.act(ack)).toEqual({ kind: "refused", reason: "stale-basis" });
+  expect(shell.read().Attention.outcome).toMatchObject({
+    value: { disposition: { notice: { kind: "ack", revision: 1 } } },
+  });
+  expect(shell.read().Threads.outcome).toMatchObject({ value: { selected: "thread" } });
+});
+
+test("the HTTP door rejects blind tab replacement and returns a typed act result", async () => {
+  const shell = owner();
+  const app = createPeRoutes({
+    shell,
+    registrations: [],
+    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
+  });
+  const put = (body: unknown) =>
+    servePeRoute(
+      new Request("http://host/pe/places", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      app.fetch,
+    );
+  expect((await put({ places: [] })).status).toBe(400);
+  const response = await put({
+    kind: "replace-tabs",
+    reads: { Places: shell.read().Places.basis },
+    places: [],
+  });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ kind: "committed" });
+});

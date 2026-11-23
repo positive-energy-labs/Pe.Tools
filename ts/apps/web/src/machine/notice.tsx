@@ -31,16 +31,13 @@ import { FailureNote } from "#/components/failure-note";
 import { useAction } from "#/actions/use-action";
 
 import {
-  acknowledge,
   admit,
   currentView,
-  loadLedger,
+  dispose,
   loadSeen,
-  saveLedger,
   saveSeen,
-  snooze,
-  wake,
-  type NoticeLedger,
+  watchDisposition,
+  watchWake,
 } from "./notice-policy";
 import { cardOf, followNotices } from "./notice-follow";
 import { AutomaticUpdates } from "./update";
@@ -74,18 +71,12 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
   const [previewHeight, setPreviewHeight] = useState(0);
   const card = useRef<HTMLDivElement>(null);
   const shell = useRef<HTMLDivElement>(null);
-  const ledger = useRef<NoticeLedger | null>(null);
-  /** This surface's own record of what the person has seen and snoozed, kept across reloads. */
-  const record = (change: (ledger: NoticeLedger) => NoticeLedger) => {
-    ledger.current = change(ledger.current ?? loadLedger(window.localStorage));
-    saveLedger(window.localStorage, ledger.current);
-  };
   const itemsRef = useRef(items);
   itemsRef.current = items;
 
   const end = () => {
     // A card that ends has shown what it held: those revisions are acknowledged.
-    for (const item of itemsRef.current) record((l) => acknowledge(l, item));
+    if (!fixture) void dispose(itemsRef.current, "ack").catch(console.error);
     itemsRef.current = [];
     setItems([]);
     setAt(0);
@@ -96,12 +87,17 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
   };
   useEffect(() => {
     const webview = window.chrome?.webview;
+    const waiting = new Map<string, MachineNotice>();
     const take = (next: MachineNotice) => {
       const view = currentView();
-      record((l) => l);
-      const verdict = admit(ledger.current!, next, view, Date.now());
+      const verdict = admit(next, view, Date.now());
+      if (verdict === "unavailable") {
+        waiting.set(next.id, next);
+        if (waiting.size > 200) waiting.delete(waiting.keys().next().value!);
+        return;
+      }
       // Looking at that thread is seeing it: no card, and it will not come back.
-      if (verdict === "looking") record((l) => acknowledge(l, next));
+      if (verdict === "looking" && !fixture) void dispose([next], "ack").catch(console.error);
       if (verdict !== "show") {
         if (!itemsRef.current.length) tray({ type: "notice-hide" });
         return;
@@ -122,6 +118,11 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
     };
     webview?.addEventListener("message", receive);
     tray({ type: "notice-ready" });
+    const stopDisposition = watchDisposition(() => {
+      const retry = [...waiting.values()];
+      waiting.clear();
+      retry.forEach(take);
+    });
     const stop = followNotices({
       as: "tray",
       seen: loadSeen(window.localStorage, SEEN),
@@ -129,17 +130,12 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
       onSeen: (seen) => saveSeen(window.localStorage, SEEN, seen),
     });
     // A snoozed item whose hour is up comes back through the same door as a new one.
-    const timer = setInterval(() => {
-      record((l) => l);
-      const woken = wake(ledger.current!, Date.now());
-      if (!woken.due.length) return;
-      record(() => woken.ledger);
-      woken.due.forEach((notice) => take(notice));
-    }, WAKE_MS);
+    const stopWake = watchWake((row) => take(cardOf(row)), WAKE_MS);
     return () => {
       stop();
+      stopDisposition();
+      stopWake();
       webview?.removeEventListener("message", receive);
-      clearInterval(timer);
     };
   }, []);
 
@@ -183,8 +179,11 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
     setError(null);
   };
   /** Take this item off the card for an hour; it returns once, and the others stay. */
-  const snoozeItem = () => {
-    record((l) => snooze(l, item, Date.now()));
+  const snoozeItem = async () => {
+    if (fixture || !(await dispose([item], "snooze").catch(() => false))) {
+      setError("Notice changed before it could be snoozed.");
+      return;
+    }
     const rest = items.filter((n) => n.id !== item.id);
     if (rest.length === 0) {
       setItems([]);

@@ -3,28 +3,56 @@ import { Places, places } from "./places";
 import type { ThreadTab } from "@pe/agent-contracts";
 import type { peClient } from "#/host/pe-client";
 import type { Readings } from "#/host/resource-stream";
+import { basis, compareBasis } from "@pe/runtime/basis";
+import {
+  shellDomains,
+  type ShellVector,
+} from "../../../../packages/agent-contracts/src/shell-state.ts";
 
 export function hostList() {
   let tabs: ThreadTab[] = [];
+  let sequence = 0;
+  const bases = (): ShellVector => ({
+    Machine: basis(1, 0, 0),
+    Inventory: basis(1, 0, 0),
+    Places: basis(1, 0, sequence),
+    Attention: basis(1, 0, 0),
+    Threads: basis(1, 0, 0),
+  });
+  const full = () => {
+    const vector = bases();
+    return {
+      kind: "full",
+      sequence,
+      frames: shellDomains.map((domain) => ({
+        domain,
+        basis: vector[domain],
+        vector,
+        outcome: {
+          kind: "success",
+          value: domain === "Places" ? { places: tabs, fields: {} } : null,
+        },
+      })),
+    };
+  };
   const followers = new Set<Parameters<Readings["subscribe"]>[1]>();
   const emit = () =>
-    followers.forEach((accept) =>
-      accept({ kind: "snapshot", key: "places", value: { state: "refresh-needed" } }),
-    );
+    followers.forEach((accept) => accept({ kind: "snapshot", key: "shell", value: full() }));
   const client = {
     call: async (door: string, input: any) => {
-      if (door === "places.put") {
-        tabs = input.body.places;
-        emit();
-        return { places: tabs };
-      }
-      return { value: { data: { places: tabs } } };
+      if (door !== "places.put") throw Error(door);
+      if (compareBasis(input.body.reads.Places, bases().Places) !== 0)
+        return { kind: "refused", reason: "stale-basis" };
+      tabs = input.body.places;
+      sequence++;
+      emit();
+      return { kind: "committed", bases: bases() };
     },
   } as typeof peClient;
   const stream: Readings = {
     subscribe: (_request, accept) => {
       followers.add(accept);
-      accept({ kind: "snapshot", key: "places", value: { state: "absent" } });
+      accept({ kind: "snapshot", key: "shell", value: full() });
       return () => {
         followers.delete(accept);
       };
@@ -37,6 +65,7 @@ export function hostList() {
     read: () => tabs,
     seed: (next: ThreadTab[]) => {
       tabs = next;
+      sequence++;
       emit();
     },
   };

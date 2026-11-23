@@ -8,6 +8,9 @@ import { z } from "zod";
 import { Context, Effect, Layer, Schema } from "effect";
 import {
   addressSchema,
+  documentKeySchema,
+  documentLineageEventSchema,
+  openFenceSchema,
   documentRefSchema,
   type Address,
   type DocumentRef,
@@ -21,7 +24,8 @@ import {
 } from "@pe/host-contracts/operation-types";
 import { listBridgeSessions } from "./local-ops.ts";
 import type { DoorFailure, RequestIdentity } from "@pe/host-internal/request-contracts";
-import { RevitBridge } from "@pe/host-internal/bridge";
+import { RevitBridge, type BridgeSessionView } from "@pe/host-internal/bridge";
+import type { ShellRoster } from "./shell-state.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
   captureInput,
@@ -33,6 +37,37 @@ import {
   type TakingObserver,
 } from "@pe/host-internal/input-recording";
 import { SdkSession } from "./sdk-session.ts";
+
+const shellDocument = z.object({ key: documentKeySchema, fence: openFenceSchema.nullish() });
+const optionalFence = openFenceSchema.nullish().transform((value) => value ?? null);
+const lineageWire = documentLineageEventSchema
+  .unwrap()
+  .extend({
+    fromFence: optionalFence,
+    toFence: optionalFence,
+  })
+  .array();
+
+/** Translate the SDK roster and lineage from the same bridge snapshot read. */
+export const shellRoster = Effect.fnUntraced(function* (snapshot: readonly BridgeSessionView[]) {
+  const active = snapshot.filter((session) => session.connected);
+  const sessions = yield* listBridgeSessions(Effect.succeed(active));
+  const documents = active.flatMap(({ state }) =>
+    (state?.openDocuments ?? []).flatMap((document) => {
+      const decoded = shellDocument.safeParse(document);
+      return decoded.success ? [decoded.data] : [];
+    }),
+  );
+  const lineage = yield* Effect.try({
+    try: () =>
+      active.flatMap(({ state }) =>
+        state && "documentLineage" in state ? lineageWire.parse(state.documentLineage ?? []) : [],
+      ),
+    catch: () =>
+      new BridgeError("Document lineage snapshot does not decode", 502, { notDispatched: true }),
+  });
+  return { documents, sessions, lineage } satisfies ShellRoster;
+});
 
 export interface DocumentRow {
   readonly session: string;

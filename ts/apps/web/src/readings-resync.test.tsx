@@ -22,6 +22,7 @@ import { publicationSource } from "./host/publication-source";
 import { readingAtom, previousOf, useReading, useReadingSlice } from "#/host/resource-state";
 import { useProviders } from "./workbench/provider/providers";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture";
+import { shellDomains } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { useThreadStream } from "./workbench/provider/thread-stream";
 import { handle } from "@pe/agent-contracts/handle";
 import { sendCommand } from "./shell/work-feed-client";
@@ -703,12 +704,32 @@ test("the composer provider helper ignores Machine polling metadata but follows 
   );
   await vi.waitFor(() => expect(sources).toHaveLength(1));
   const machine = { ...machineFixture(), providers: [] };
-  const send = (value: typeof machine) =>
+  let sequence = 0;
+  const send = (value: typeof machine) => {
+    const full = sequence === 0;
+    const vector = Object.fromEntries(
+      shellDomains.map((domain) => [
+        domain,
+        { incarnation: 1, epoch: 0, rev: domain === "Machine" ? sequence : 0 },
+      ]),
+    );
+    const frames = (full ? shellDomains : ["Machine" as const]).map((domain) => ({
+      domain,
+      basis: vector[domain],
+      vector,
+      outcome:
+        domain === "Machine" ? { kind: "success", value } : { kind: "failure", error: "unused" },
+    }));
     act(() =>
       sources[0]!.onmessage!({
-        data: JSON.stringify({ kind: "snapshot", key: readingKey({ kind: "machine" }), value }),
+        data: JSON.stringify({
+          kind: "snapshot",
+          key: readingKey({ kind: "shell" }),
+          value: { kind: full ? "full" : "delta", sequence: sequence++, frames },
+        }),
       }),
     );
+  };
   send(machine);
   const before = renders;
   send({ ...machine, observedAtUtc: "2026-10-23T06:00:00Z" });

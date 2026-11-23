@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { readingFrameSchema, type NoticeRow } from "@pe/agent-contracts";
+import { noticeFeedSchema, readingFrameSchema, type NoticeRow } from "@pe/agent-contracts";
 import type { NativeMessageEvent } from "@pe/host-contracts/native-adapter";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -19,6 +19,15 @@ vi.mock("#/workbench/provider/harness-client", async (actual) => ({
 // asked for (`url` carries it) and the door its frames arrive through.
 vi.mock("#/host/resource-stream", async (actual) => ({
   ...(await actual<typeof import("#/host/resource-stream")>()),
+  shellReadings: () => ({
+    read: () => ({
+      Attention: {
+        basis: { incarnation: 1, epoch: 0, rev: 1 },
+        outcome: { kind: "success", value: { rows: attentionRows, disposition: {} } },
+      },
+    }),
+    subscribe: () => () => {},
+  }),
   peReadings: {
     subscribe: (request: unknown, listener: (frame: unknown) => void) => {
       streams.push({
@@ -63,12 +72,15 @@ let postMessage: ReturnType<typeof vi.fn<(message: string) => void>>;
 let listeners: Set<(event: NativeMessageEvent) => void>;
 /** The host's notice feed as the card's follower sees it: each frame is the whole feed. */
 let streams: { url: string; onmessage: ((m: MessageEvent<string>) => void) | null }[];
-const feed = (value: unknown) =>
+let attentionRows: NoticeRow[];
+const feed = (value: unknown) => {
+  attentionRows = noticeFeedSchema.safeParse(value).data?.rows ?? attentionRows;
   act(() =>
     streams.at(-1)!.onmessage?.({
       data: JSON.stringify(readingFrameSchema.parse({ kind: "snapshot", key: "k", value })),
     } as MessageEvent<string>),
   );
+};
 const show = (...rows: NoticeRow[]) => feed({ id: 1, tray: true, rows });
 const card = () => screen.queryByRole("status", { name: "notice" });
 beforeEach(() => {
@@ -80,6 +92,7 @@ beforeEach(() => {
     },
   );
   streams = [];
+  attentionRows = [];
   postMessage = vi.fn<(message: string) => void>();
   listeners = new Set();
   window.chrome = {
@@ -90,7 +103,6 @@ beforeEach(() => {
     },
   };
   for (const door of [prompt, cancel]) door.mockReset();
-  // The ledger is per-page storage; each test starts with none.
   // A card that followed before: its first feed raises what moved, not a baseline.
   const store = new Map<string, string>([["pe.notices.card-seen", "{}"]]);
   Object.defineProperty(window, "localStorage", {

@@ -26,6 +26,11 @@ import { useEffect, useRef } from "react";
 import { reportFault } from "#/host/diagnostics";
 import { resolveWorkbenchConfig } from "#/workbench/config.ts";
 import { deepEqual } from "@tanstack/react-router";
+import { applyShellTransfer } from "@pe/runtime/resource-stream";
+import {
+  shellTransferSchema,
+  type ShellCut,
+} from "../../../../packages/agent-contracts/src/shell-state.ts";
 /* -- The one wire ------------------------------------------------------------------------- */
 
 type Frame = (ReadingFrame & { stale?: boolean }) | { kind: "stale"; key: string };
@@ -519,8 +524,16 @@ export class PeReadings {
         if (!entry) return;
         if (this.renew.has(frame.key)) return;
         const frames = this.pending.get(frame.key) ?? [];
+        if (frame.key === shellKey && frames.length >= 32) {
+          this.dirty(shellRequest, "subject");
+          return;
+        }
         // Keep log/gap order; consecutive state snapshots need only publish their final value.
-        if (frame.kind === "snapshot" && frames.at(-1)?.kind === "snapshot")
+        if (
+          frame.kind === "snapshot" &&
+          frame.key !== shellKey &&
+          frames.at(-1)?.kind === "snapshot"
+        )
           frames[frames.length - 1] = frame;
         else frames.push(frame);
         this.pending.set(frame.key, frames);
@@ -564,6 +577,65 @@ export const peReadings = new PeReadings(() =>
 );
 
 export type Readings = Pick<PeReadings, "subscribe" | "dirty">;
+
+const shellRequest = { kind: "shell" } as const;
+const shellKey = readingKey(shellRequest);
+const shellSubscriptions = new WeakMap<Readings, ReturnType<typeof createShellSubscription>>();
+
+function createShellSubscription(source: Readings) {
+  let current: ReturnType<typeof applyShellTransfer> = null;
+  let fresh = false;
+  let release: (() => void) | undefined;
+  const listeners = new Set<(cut: ShellCut | null, fresh: boolean) => void>();
+  const publish = () => {
+    for (const accept of listeners) accept(current?.cut ?? null, fresh);
+  };
+  return {
+    read: () => (fresh ? (current?.cut ?? null) : null),
+    subscribe(accept: (cut: ShellCut | null, fresh: boolean) => void) {
+      listeners.add(accept);
+      if (release) accept(current?.cut ?? null, fresh);
+      else
+        release = source.subscribe(shellRequest, (frame) => {
+          if (frame.kind === "snapshot" && !frame.stale) {
+            const transfer = shellTransferSchema.safeParse(frame.value);
+            // The stream may replay its last delta to a new listener; acquisition starts with full.
+            const next =
+              transfer.success && (fresh || transfer.data.kind === "full")
+                ? applyShellTransfer(current, transfer.data)
+                : null;
+            if (next) {
+              current = next;
+              fresh = true;
+            } else {
+              fresh = false;
+              source.dirty(shellRequest, "subject");
+            }
+          } else {
+            fresh = false;
+            if (frame.kind === "gap") source.dirty(shellRequest, "subject");
+          }
+          publish();
+        });
+      return () => {
+        listeners.delete(accept);
+        if (listeners.size) return;
+        release?.();
+        release = undefined;
+        fresh = false;
+      };
+    },
+  };
+}
+
+export function shellReadings(source: Readings = peReadings) {
+  let shell = shellSubscriptions.get(source);
+  if (!shell) {
+    shell = createShellSubscription(source);
+    shellSubscriptions.set(source, shell);
+  }
+  return shell;
+}
 
 /** Accepted commands observe the same receipt owner as the rest of the page. */
 export function bindActionReadings(source: Readings = peReadings): () => void {

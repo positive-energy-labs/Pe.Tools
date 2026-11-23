@@ -2224,6 +2224,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
   const service = {
     runs,
     readTurnElementNames,
+    shellSnapshot: () => [...threads.values()].map(summary),
     /** Current metadata enriches remembered context without changing targets or admissions. */
     refreshWorkContexts: () => {
       let changed = false;

@@ -38,3 +38,25 @@ test("one connection accepts bounded subscription batches, deduplicates and rele
   expect(active.size).toBe(0);
   expect((await update([first])).status).toBe(409);
 });
+
+test("the shell transport keeps consecutive commits and reconnects on overflow", async () => {
+  const request = { kind: "shell" } as const;
+  const key = readingKey(request);
+  let send: Parameters<ResourceObserver>[1] = () => {};
+  const response = resourceResponse(
+    new Request("http://host/pe/resources?keys=" + encodeURIComponent(JSON.stringify([request]))),
+    (_request, accept) => {
+      send = accept;
+      return () => {};
+    },
+  );
+  const reader = response.body!.getReader();
+  send({ kind: "snapshot", key, value: "full" });
+  send({ kind: "snapshot", key, value: "delta" });
+  const decode = new TextDecoder();
+  expect(decode.decode((await reader.read()).value)).toContain('"value":"full"');
+  expect(decode.decode((await reader.read()).value)).toContain('"value":"delta"');
+  for (let sequence = 0; sequence < 33; sequence++)
+    send({ kind: "snapshot", key, value: sequence });
+  await expect(reader.read()).rejects.toThrow("Resource connection closed");
+});

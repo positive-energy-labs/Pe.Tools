@@ -8,7 +8,9 @@ import { canonicalRouteInput } from "../../../../packages/agent-contracts/src/ro
  */
 import {
   addressSchema,
+  readingKey,
   type Reading,
+  type ReadingFrame,
   type ReadingRequest,
   type TargetInventory,
 } from "@pe/agent-contracts";
@@ -24,7 +26,7 @@ import {
 } from "@pe/host-contracts/operation-types";
 import { Schema, Exit } from "effect";
 import { reportFault } from "#/host/diagnostics";
-import { peReadings, type Readings } from "./resource-stream";
+import { peReadings, shellReadings, type Readings } from "./resource-stream";
 
 /** How long a subject may stay silent with no evidence before it fails. */
 const SUBJECT_WAIT_S = 30;
@@ -92,7 +94,7 @@ function subject(
       message: `Source sent no answer after ${SUBJECT_WAIT_S}s; explicitly refresh to retry`,
     });
   }, SUBJECT_WAIT_S * 1000);
-  const release = source.subscribe(request, (frame) => {
+  const accept = (frame: (ReadingFrame & { stale?: boolean }) | { kind: "stale"; key: string }) => {
     if (closed) return;
     if (frame.kind === "snapshot") {
       const decoded =
@@ -127,7 +129,35 @@ function subject(
             : { state: "loading", requestId: serialized, deadline },
       );
     }
-  });
+  };
+  const shared =
+    source !== peReadings
+      ? undefined
+      : request.kind === "machine"
+        ? "Machine"
+        : request.kind === "inventory"
+          ? "Inventory"
+          : request.kind === "threads"
+            ? "Threads"
+            : undefined;
+  const key = readingKey(request);
+  const release = shared
+    ? shellReadings(source).subscribe((cut, fresh) => {
+        if (!fresh) return accept({ kind: "stale", key });
+        const outcome = cut?.[shared].outcome;
+        if (outcome?.kind === "failure")
+          return accept({ kind: "failure", key, error: outcome.error });
+        if (!outcome) return;
+        const field = shared === "Inventory" ? "sessions" : shared === "Threads" ? "heads" : null;
+        if (
+          field &&
+          (typeof outcome.value !== "object" || outcome.value === null || !(field in outcome.value))
+        )
+          return accept({ kind: "failure", key, error: "Shell reading does not decode." });
+        const value = field ? (outcome.value as Record<string, unknown>)[field] : outcome.value;
+        accept({ kind: "snapshot", key, value });
+      })
+    : source.subscribe(request, accept);
   return () => {
     closed = true;
     clearTimeout(timer);

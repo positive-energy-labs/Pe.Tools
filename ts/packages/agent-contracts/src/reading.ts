@@ -10,6 +10,7 @@ import { sdkSessionSelectionSchema } from "./sdk-session.ts";
  * captures are Reading kinds, not nouns. A Reading never writes into Work.
  */
 import { z } from "zod";
+export { shellActSchema, shellActResultSchema } from "./shell-state.ts";
 import { appliedScopeSchema } from "./families.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 import { workKey, workKeySchema } from "./route-state.ts";
@@ -219,6 +220,7 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
     context: z.record(z.string(), z.string()).optional(),
   }),
   z.strictObject({ kind: z.literal("inventory") }),
+  z.strictObject({ kind: z.literal("shell") }),
   z.strictObject({ kind: z.literal("world") }),
   /** The host's own liveness. Polled by the host on its own 5s timer, never by a client. */
   z.strictObject({ kind: z.literal("host-status") }),

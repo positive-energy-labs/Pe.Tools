@@ -131,6 +131,8 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
 export type PeApiSchemas = Record<
   | "addProviderRequestSchema"
   | "placesFileSchema"
+  | "shellActSchema"
+  | "shellActResultSchema"
   | "providerSchema"
   | "createThreadRequestSchema"
   | "updateThreadRequestSchema"
@@ -269,8 +271,8 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
     "places.put": route(
       "PUT",
       "/pe/places",
-      schemas.placesFileSchema as S["placesFileSchema"],
-      schemas.placesFileSchema as S["placesFileSchema"],
+      schemas.shellActSchema as S["shellActSchema"],
+      schemas.shellActResultSchema as S["shellActResultSchema"],
       "human",
       "pe",
       "human",

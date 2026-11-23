@@ -1,6 +1,5 @@
 import { productReads } from "../product-executors.generated.ts";
 import { routeRegistry } from "../routes.generated.ts";
-import { placesRead, readPlaces } from "../places.ts";
 import { valueReadRequest, type HostRouteModule } from "@pe/agent-contracts";
 import { usesOf } from "@pe/agent-contracts/handle";
 import {
@@ -171,7 +170,6 @@ export const registeredReads: HostReadRegistry = readRegistry([
   ...Object.values(routeRegistry).map((route) => route.host),
   { reads: { [WORK_TIMELINE_READ]: workTimelineRead } },
 ]);
-registeredReads.register({ places: placesRead }, { places: async () => readPlaces() });
 registeredReads.register(
   Object.fromEntries(
     Object.values(routeRegistry).map(({ key, host }) => [

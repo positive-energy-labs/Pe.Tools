@@ -1,9 +1,41 @@
 import type { Basis } from "./basis.ts";
 import type { ObligationEvent } from "./obligation.ts";
+import type { DocumentLineageEvent } from "@pe/agent-contracts";
+import type {
+  ShellAct,
+  ShellActRefusal,
+  ShellActResult,
+  ShellDispatchFence,
+  ShellTransfer,
+  ShellVector,
+} from "../../agent-contracts/src/shell-state.ts";
 
 type ReadingMark = { readonly basis: Basis; readonly kind: "success" | "failure" };
 
 type RuntimeTraceInput =
+  | {
+      readonly kind: "shell-commit";
+      readonly transfer: ShellTransfer;
+      readonly bases: ShellVector;
+      readonly lineage: readonly DocumentLineageEvent[];
+    }
+  | {
+      readonly kind: "shell-delivery";
+      readonly subscriber: number;
+      readonly transfer: ShellTransfer;
+    }
+  | {
+      readonly kind: "shell-act";
+      readonly act: ShellAct;
+      readonly before: ShellVector;
+      readonly result: ShellActResult;
+    }
+  | {
+      readonly kind: "shell-dispatch";
+      readonly fence: ShellDispatchFence;
+      readonly bases: ShellVector;
+      readonly outcome: ShellActRefusal | { readonly kind: "dispatched" };
+    }
   | { readonly kind: "basis"; readonly incoming: ReadingMark; readonly current: ReadingMark }
   | {
       readonly kind: "obligation";
