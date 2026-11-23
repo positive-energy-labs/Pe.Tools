@@ -49,17 +49,15 @@ export function createAdmittedPlace<State extends Disposable>(options: {
   let memory: unknown = freezePage(options.memory ?? {});
   let captured = new URLSearchParams(options.search);
   let owner: string | null = null;
+  let ownerFields: readonly string[] = [];
   const addressListeners = new Set<(traversed?: boolean) => void>();
   const current = () => !disposed && visible && scope.current();
   let revision = 0;
-  let entry = 0;
-  let ownerEntry: string | number | null = null;
-  let writing = false;
-  const currentEntry = () => options.address.entry?.() ?? entry;
+  let ownerEntry: string | undefined | null = null;
+  const currentEntry = () => options.address.entry?.();
   const unsubscribe = options.address.subscribe((traversed) => {
     if (!current()) return;
     revision++;
-    if (!writing || traversed) entry++;
     captured = new URLSearchParams(options.address.read());
     addressListeners.forEach((listener) => listener(traversed));
   });
@@ -67,19 +65,14 @@ export function createAdmittedPlace<State extends Disposable>(options: {
     fixture: fixtureName(Object.fromEntries(options.search)),
     address: {
       read: () => new URLSearchParams(current() ? options.address.read() : captured),
-      entry: currentEntry,
+      entry: options.address.entry,
       revision: () => revision,
       write(search, history) {
         if (!current()) return;
         const owned = ownerEntry === currentEntry();
         captured = new URLSearchParams(search);
         revision++;
-        writing = true;
-        try {
-          options.address.write(new URLSearchParams(search), history);
-        } finally {
-          writing = false;
-        }
+        options.address.write(new URLSearchParams(search), history);
         if (owned) ownerEntry = currentEntry();
       },
       subscribe(listener) {
@@ -123,12 +116,15 @@ export function createAdmittedPlace<State extends Disposable>(options: {
         }
       }
       owner = next;
+      ownerFields = fields;
       // Address-bound saved Work can mount before any live document owns this request.
       ownerEntry = liveDocument ? currentEntry() : null;
       return true;
     },
     claim(next, observedRevision) {
-      if (current() && next === owner && observedRevision === revision) ownerEntry = currentEntry();
+      if (!current() || next !== owner || observedRevision !== revision) return;
+      ownerEntry = currentEntry();
+      options.address.recordEntryFields?.(next, ownerFields);
     },
     dispose() {
       if (disposed) return;

@@ -28,6 +28,7 @@ import {
 import { route, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as fans } from "@pe/fans-web/route";
 import { module as ducts } from "@pe/duct-systems-web/route";
+import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { TypedChrome, TypedShell } from "../shell/typed-shell";
 import * as mounts from "../shell/typed-mount";
 import { planned } from "../shell/typed-mount";
@@ -1918,7 +1919,7 @@ test("JZ E8-12 close Home clears a capacity refusal and permits another Place", 
         ),
       }),
     ]),
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history: createMemoryEntryHistory({ initialEntries: ["/"] }),
   });
   try {
     await router.load();

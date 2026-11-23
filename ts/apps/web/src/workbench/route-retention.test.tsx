@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
+import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { useMemo } from "react";
 import { afterEach, expect, test } from "vite-plus/test";
 import {
-  createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
@@ -66,7 +66,7 @@ test.each(["families", "fans", "duct-systems"])(
         createRoute({ getParentRoute: () => root, path, component: Tool }),
         createRoute({ getParentRoute: () => root, path: "/" }),
       ]),
-      history: createMemoryHistory({ initialEntries: [`${path}?${query}`] }),
+      history: createMemoryEntryHistory({ initialEntries: [`${path}?${query}`] }),
     });
     await router.load();
     render(<RouterProvider router={router} />);
@@ -92,7 +92,7 @@ test("retaining the tools index selects its leaf rather than the root with the s
   });
   const router = createRouter({
     routeTree: root.addChildren([index]),
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history: createMemoryEntryHistory({ initialEntries: ["/"] }),
   });
   await router.load();
   const view = render(
@@ -135,7 +135,7 @@ test("an untabbed route keeps custody across its own history push, before the ba
   });
   const router = createRouter({
     routeTree: root.addChildren([ducts]),
-    history: createMemoryHistory({ initialEntries: ["/duct-systems?selected=1"] }),
+    history: createMemoryEntryHistory({ initialEntries: ["/duct-systems?selected=1"] }),
   });
   await router.load();
   render(<RouterProvider router={router} />);

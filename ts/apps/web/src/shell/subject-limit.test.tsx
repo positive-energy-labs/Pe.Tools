@@ -1,12 +1,8 @@
 // @vitest-environment jsdom
+import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import {
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-  RouterProvider,
-} from "@tanstack/react-router";
+import { createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { workFingerprintSchema } from "@pe/agent-contracts";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { z } from "zod";
@@ -124,7 +120,7 @@ async function arrive(product: (typeof products)[number], size: number, choice?:
             },
       ),
     );
-  const history = createMemoryHistory({ initialEntries: [`/${route.spec.key}?${search}`] });
+  const history = createMemoryEntryHistory({ initialEntries: [`/${route.spec.key}?${search}`] });
   const address = admittedRouterAddress(history);
   const mount = mountTypedRoute(
     route,

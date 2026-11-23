@@ -3,12 +3,8 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
-import {
-  RouterProvider,
-  createMemoryHistory,
-  createRootRoute,
-  createRouter,
-} from "@tanstack/react-router";
+import { RouterProvider, createRootRoute, createRouter } from "@tanstack/react-router";
+import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { appAtomRegistry } from "#/shell/owner";
 import { peReadings } from "#/host/resource-stream";
 import { readingAtom } from "#/host/resource-state";
@@ -59,7 +55,7 @@ test("two open documents: the route settles on the picker, with no busy mark", a
   });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryHistory({ initialEntries: ["/fans"] }),
+    history: createMemoryEntryHistory({ initialEntries: ["/fans"] }),
   });
   await router.load();
   render(

@@ -2,30 +2,14 @@ import { useContext, useRef, useState, useEffect, type ReactNode } from "react";
 import { RouteVisibility, useRouteActivity } from "@pe/web-kernel/route/activity";
 import { createAdmittedPlace, type AdmittedPlace } from "./typed-place";
 import type { AdmittedAddressPort } from "./typed-address";
+import { routerEntryToken, type EntryHistory } from "./router-entry-history";
 
 /** The router's existing history is the only URL owner; writes also notify Back/Forward listeners. */
-export function admittedRouterAddress(history: {
-  readonly location: {
-    readonly search: string;
-    readonly pathname: string;
-    readonly hash: string;
-    readonly state?: unknown;
-  };
-  push(href: string, state?: unknown): void;
-  replace(href: string, state?: unknown): void;
-  subscribe(listener: (event?: { action?: { type: string } }) => void): () => void;
-}): AdmittedAddressPort {
+export function admittedRouterAddress(history: EntryHistory): AdmittedAddressPort {
   return {
     read: () => new URLSearchParams(history.location.search),
-    entry: () => {
-      const state = history.location.state;
-      return state &&
-        typeof state === "object" &&
-        "__TSR_key" in state &&
-        typeof state.__TSR_key === "string"
-        ? state.__TSR_key
-        : undefined;
-    },
+    entry: () => routerEntryToken(history.location.state).id,
+    recordEntryFields: (family, fields) => history.recordEntryFields?.(family, fields),
     write(search, mode) {
       const query = search.toString();
       // Carry the entry's state: a dropped route-tab tag left the tab without custody until re-render.
@@ -35,7 +19,7 @@ export function admittedRouterAddress(history: {
       );
     },
     subscribe: (listener) =>
-      history.subscribe((event) => listener(/^(BACK|FORWARD|GO)$/.test(event?.action?.type ?? ""))),
+      history.subscribe(({ action }) => listener(/^(BACK|FORWARD|GO)$/.test(action.type))),
   };
 }
 

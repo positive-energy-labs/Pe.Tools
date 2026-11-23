@@ -3,13 +3,13 @@ import { Activity } from "react";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vite-plus/test";
 import {
-  createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
   RouterProvider,
   useRouterState,
 } from "@tanstack/react-router";
+import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { RouteBand, BandOutlet, RouteControlsProvider } from "./route-controls";
 import { TypedShell } from "../shell/typed-shell";
 import { route, paneLayout, scrollBody } from "@pe/web-kernel/route";
@@ -43,7 +43,7 @@ test("two mounted typed routes publish only the addressed route's band", async (
   });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryHistory({ initialEntries: ["/duct-systems"] }),
+    history: createMemoryEntryHistory({ initialEntries: ["/duct-systems"] }),
   });
   await router.load();
   const view = render(<RouterProvider router={router} />);
@@ -78,7 +78,7 @@ test("the shell attaches only its current owner's host across retained route swi
       createRoute({ getParentRoute: () => root, path: "/duct-systems" }),
       createRoute({ getParentRoute: () => root, path: "/fans" }),
     ]),
-    history: createMemoryHistory({ initialEntries: ["/duct-systems"] }),
+    history: createMemoryEntryHistory({ initialEntries: ["/duct-systems"] }),
   });
   await router.load();
   const view = render(<RouterProvider router={router} />);
@@ -131,7 +131,7 @@ test("a host route with no Work draws one band and no Timeline", async () => {
   });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryHistory({ initialEntries: ["/pea"] }),
+    history: createMemoryEntryHistory({ initialEntries: ["/pea"] }),
   });
   await router.load();
   const view = render(<RouterProvider router={router} />);

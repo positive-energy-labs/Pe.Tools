@@ -3,16 +3,10 @@
  * the document picker and the typed mount, over one fixture host per document. Recorded: the
  * census (inventory and machine), the native boundary, and the command door.
  */
+import { createMemoryEntryHistory, createRouterEntryHistory } from "#/shell/router-entry-history";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RegistryContext } from "@effect/atom-react";
-import {
-  RouterProvider,
-  createBrowserHistory,
-  createMemoryHistory,
-  createRootRoute,
-  createRoute,
-  createRouter,
-} from "@tanstack/react-router";
+import { RouterProvider, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { expect, vi } from "vite-plus/test";
 import { address } from "@pe/agent-contracts";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
@@ -184,8 +178,8 @@ export async function targetJourney(
   const previous = { state: window.history.state, href: window.location.href };
   if (start.browserHistory) window.history.replaceState(null, "", href(start.search));
   const history = start.browserHistory
-    ? createBrowserHistory()
-    : createMemoryHistory({
+    ? createRouterEntryHistory()
+    : createMemoryEntryHistory({
         initialEntries: [...(start.before ?? []), start.search, ...(start.after ?? [])].map(href),
       });
   for (const _ of start.after ?? []) history.back();

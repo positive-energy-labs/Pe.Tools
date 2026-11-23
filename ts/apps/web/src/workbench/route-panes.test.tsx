@@ -1,3 +1,4 @@
+import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { host, seedPlaces } from "./places.test-support";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { route as declareRoute, scrollBody } from "@pe/web-kernel/route/typed-route";
@@ -13,7 +14,6 @@ import { StrictMode, useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
-  createMemoryHistory,
   createRootRoute,
   createRoute,
   createRouter,
@@ -223,7 +223,7 @@ async function mount(entry = "/pea?thread=T", strict = false, restore = false, v
   ];
   const router = createRouter({
     routeTree: root.addChildren(routes),
-    history: createMemoryHistory({ initialEntries: [entry] }),
+    history: createMemoryEntryHistory({ initialEntries: [entry] }),
     ...(validate ? searchCodec : {}),
   });
   await router.load();
@@ -1004,7 +1004,7 @@ test("6.1 the URL mark appears only after the Place's URL write", async () => {
   });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history: createMemoryEntryHistory({ initialEntries: ["/"] }),
   });
   await router.load();
   render(
@@ -1076,7 +1076,7 @@ test("6.1b a hidden Place's section carries no aria-busy while the document bind
   });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryHistory({ initialEntries: ["/fans"] }),
+    history: createMemoryEntryHistory({ initialEntries: ["/fans"] }),
   });
   await router.load();
   render(
