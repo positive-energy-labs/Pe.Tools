@@ -11,7 +11,7 @@ import { TypedShell } from "#/shell/typed-shell";
 import { leasedRoute } from "#/shell/builtin-contributions";
 import { admittedRouterAddress } from "#/shell/typed-address";
 import { RetainedRoutes, useKernelFrame, useShellNavigation } from "#/shell/kernel-root";
-import { COMPOSER_PANE_FLOOR } from "#/chat/composer-floor";
+import { routeRegistry } from "#/route/registry";
 import { dockChatAddress } from "#/workbench/hosted-route";
 import { useThreadWorks } from "#/workbench/thread-work";
 import { RouteTabActions, RouteTabs } from "#/workbench/route-tabs";
@@ -23,6 +23,13 @@ import { FrameCompact, useCaptionVariables } from "./measure";
 import { DOCK_POSE, useFrameSolve } from "./pose";
 import "./frame.css";
 
+// The docked route declares Pea's floor (chat's composer), and the frame reads it through the
+// registry, because a shared folder never imports a route folder (route closure, rule 2).
+const PEA_FLOOR =
+  Object.values(routeRegistry).find((row) => row.dock)?.dock?.floor ??
+  ((): never => {
+    throw Error("no route declares the dock: its route.ts exports router.dock");
+  })();
 /** The baseline frame. It arranges the kernel's slots and nothing else: Pea starts, connected
  * tools end, and retained route bodies stay mounted behind the tools rail. A variant is one more
  * file beside this one that composes `FrameRoot` and `useDockParts`, picked in `variant.ts`. */
@@ -33,11 +40,11 @@ const DOCK = split(
     sized: "start",
     size: 400,
     // Pea's floor before its content reports one, so a cold dock folds Pea where a warm one does
-    // (DRIVER-J4-COLD-HANDOFF). The composer declares it.
-    minSize: COMPOSER_PANE_FLOOR,
+    // (DRIVER-J4-COLD-HANDOFF).
+    minSize: PEA_FLOOR,
     minOtherSize: 420,
     rails: {
-      start: { title: "pea", collapseBelow: COMPOSER_PANE_FLOOR },
+      start: { title: "pea", collapseBelow: PEA_FLOOR },
       end: { title: "tools", collapseBelow: 420 },
     },
   },

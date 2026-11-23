@@ -16,7 +16,7 @@ import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 // Literal globs mirror routeFolderCandidates in ts/apps/web/route-startup.ts.
 const declarations = import.meta.glob<{
   module: TypedRoute;
-  router?: { dock?: boolean };
+  router?: { dock?: { floor: number } };
 }>(
   [
     "../*/route.ts",
@@ -40,8 +40,8 @@ const closures = import.meta.glob<unknown>(
 export interface WebRoute {
   readonly key: string;
   readonly module: TypedRoute;
-  /** The dock draws this route; its address renders nothing. */
-  readonly dock: boolean;
+  /** The dock draws this route at this floor (px); its address renders nothing. */
+  readonly dock: { readonly floor: number } | null;
   /** The Work fingerprint this build mounts the route under: its builtin closure's. */
   readonly fingerprint: RouteFingerprint;
 }
@@ -56,7 +56,7 @@ export const routeRegistry: Readonly<Record<string, WebRoute>> = Object.fromEntr
       {
         key,
         module,
-        dock: router?.dock === true,
+        dock: router?.dock ?? null,
         fingerprint: workFingerprintSchema.parse(
           `builtin-closure:${closureSchema.parse(closure).fingerprint}`,
         ),
