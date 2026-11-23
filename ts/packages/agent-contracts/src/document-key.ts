@@ -56,7 +56,6 @@ export const documentLineageEventSchema = z
     toKey: documentKeySchema,
     fromFence: openFenceSchema.nullable(),
     toFence: openFenceSchema.nullable(),
-    sourceClosed: z.boolean(),
   })
   .readonly();
 export type DocumentLineageEvent = z.infer<typeof documentLineageEventSchema>;

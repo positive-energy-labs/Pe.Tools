@@ -21,5 +21,12 @@ ReplaySpec == ReplayInit /\ [][ReplayNext]_<<vars, traceIndex>>
 
 DispatchTraceConforms ==
   LET dispatch == Dispatches[traceIndex]
-  IN DispatchResolution(dispatch[1], dispatch[2], dispatch[3]) = dispatch[4]
+      rows == dispatch[3]
+      ids == {rows[i][2][2] : i \in DOMAIN rows}
+      cut == [id \in ids |->
+        LET row == CHOOSE row \in SeqSet(rows) : row[2][2] = id
+        IN Row(row[1], row[2][1], row[2][3])]
+      result == DispatchResolution(dispatch[1], dispatch[2], cut)
+  IN /\ Cardinality(ids) = Len(rows)
+     /\ (IF result = "applied" THEN "resolved" ELSE result) = dispatch[4]
 ====
