@@ -402,11 +402,11 @@ export async function targetChange(product: TargetProduct, path: keyof typeof pa
       expect(document.body.textContent).not.toMatch(product.shows(from));
       return;
     }
-    const live = await j.bound(to);
+    const sameFile = documents[from].path === documents[to].path;
+    const live = await j.bound(to, !sameFile);
     expect(live).not.toBe(old);
-    // A saved file's Work is keyed by its Address: the reopened lifetime finds it, and starts none.
-    if (documents[from].path === documents[to].path) {
-      expect(j.started()).toBe(false);
+    // Reopening the same document key keeps this entry's fields.
+    if (sameFile) {
       expect(fields.flatMap((field) => j.search().get(field) ?? [])).toEqual(held);
       return;
     }

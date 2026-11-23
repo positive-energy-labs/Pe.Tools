@@ -1,14 +1,9 @@
-﻿import type {
-  DocumentActTarget,
-  DocumentKey,
-  DocumentLineageEvent,
-  OpenFence,
-} from "@pe/agent-contracts";
+﻿import type { DocumentActTarget, DocumentKey, DocumentLineageEvent } from "@pe/agent-contracts";
 import { emitRuntimeTrace, type AdmissionTraceMark } from "@pe/runtime/trace-port";
 
 export type AdmissionFields = Readonly<Record<string, string>>;
 export type AdmissionAddress = Readonly<{ pin: DocumentKey | null; fields: AdmissionFields }>;
-type AddressOwner = Readonly<{ key: DocumentKey; fence: OpenFence | null }>;
+type AddressOwner = Readonly<{ key: DocumentKey; fence: DocumentActTarget["fence"] | null }>;
 type PushRequest = Readonly<{
   pin: AddressOwner | null;
   fields: AdmissionFields;
@@ -90,7 +85,7 @@ function active(state: AdmissionState) {
   return entry;
 }
 
-function sameFence(a: OpenFence, b: OpenFence): boolean {
+function sameFence(a: DocumentActTarget["fence"], b: DocumentActTarget["fence"]): boolean {
   return a.incarnationId === b.incarnationId && a.openId === b.openId && a.keyEpoch === b.keyEpoch;
 }
 

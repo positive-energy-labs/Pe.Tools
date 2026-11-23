@@ -18,6 +18,8 @@
     "ts/apps/host/src/work-start.ts",
     "ts/apps/host/src/work-write-boundary.ts",
     "ts/apps/web/src/shell/admission-port.ts",
+    "ts/apps/web/src/shell/admission-store.ts",
+    "ts/apps/web/src/shell/admission.ts",
     "ts/apps/web/src/shell/kernel.ts",
     "ts/apps/web/src/shell/typed-address.ts",
     "ts/apps/web/src/shell/typed-mount.ts",

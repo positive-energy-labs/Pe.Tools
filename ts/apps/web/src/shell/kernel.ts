@@ -253,7 +253,12 @@ export function createShellKernel(options: {
     const reached = state.entries[state.cursor];
     if (!reached) return undefined;
     if (reached.token !== input.token) {
-      if (input.traversed || checkpoint || input.position <= reached.position) {
+      if (
+        input.traversed ||
+        checkpoint ||
+        state.issued.has(input.token) ||
+        input.position <= reached.position
+      ) {
         state = advanceAdmission(state, {
           kind: "traverse",
           token: input.token,

@@ -111,6 +111,77 @@ test("entry traversal, attachment advance and retirement expire a route invocati
   expect(other.work(document)).not.toBeNull();
 });
 
+test("an inactive browser checkpoint resolves against the committed Save As cut", () => {
+  const { root } = kernel();
+  const from = documentKeySchema.parse("project:file:a");
+  const to = documentKeySchema.parse("project:file:b");
+  const fence = { incarnationId: "sdk", openId: "open", keyEpoch: 0 };
+  const next = { ...fence, keyEpoch: 1 };
+  let token = "a";
+  const route = root.attach("tool", { entry: () => token, current: () => true }, () => "place");
+  root.reach(token);
+  const start = route.arrive({
+    token,
+    position: 0,
+    address: { pin: from, fields: { plan: "plan" } },
+    target: { key: from, fence },
+    traversed: false,
+  });
+  if (start?.binding.phase !== "loading") throw Error("Expected roster claim");
+  const checkpoint = route.fit(start.binding.read, { plan: "plan" })?.entries[0];
+  if (!checkpoint) throw Error("Expected a history checkpoint");
+  root.reach((token = "b"));
+  route.arrive({
+    token,
+    position: 1,
+    address: { pin: from, fields: {} },
+    target: { key: from, fence },
+    traversed: false,
+  });
+  const host = cut(1, 1);
+  root.offer(
+    {
+      ...host,
+      Inventory: {
+        ...host.Inventory,
+        outcome: {
+          kind: "success",
+          value: {
+            documents: [{ key: to }],
+            saveAs: [
+              {
+                kind: "save-as",
+                seq: 1,
+                lineageId: "save",
+                incarnationId: "sdk",
+                fromKey: from,
+                toKey: to,
+                fromFence: fence,
+                toFence: next,
+              },
+            ],
+          },
+        },
+      },
+    },
+    true,
+  );
+  root.reach((token = "a"));
+  const reached = { token, position: 0, checkpoint };
+  expect(route.projectPin(reached, from)).toBe(to);
+  const back = route.arrive({
+    ...reached,
+    address: { pin: from, fields: { plan: "plan" } },
+    target: { key: to, fence: next },
+    traversed: true,
+  });
+  expect(back?.binding).toMatchObject({
+    phase: "loading",
+    read: { target: { key: to, fence: next } },
+  });
+  expect(back?.entries[back.cursor]?.fields).toEqual({ plan: "plan" });
+});
+
 test("contributions publish through their own route lease and withdraw on retirement", () => {
   const { root } = kernel();
   const port = { entry: () => "a", current: () => true };
