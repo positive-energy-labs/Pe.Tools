@@ -1220,13 +1220,12 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
         timeout: 20_000,
       })
       .toBe(true);
+    const patch = {
+      path: ["flows", "UniqueId:fixture-1001", "edit"],
+      value: { value: 175, ref: "HTTP journey" },
+    };
     const edit = {
-      patches: [
-        {
-          path: ["flows", "UniqueId:fixture-1001", "edit"],
-          value: { value: 175, ref: "HTTP journey", by: "pea" },
-        },
-      ],
+      patches: [patch],
       expectedRevision: 2,
       press: "http-work-edit",
     };
@@ -1234,7 +1233,10 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
     const anonymous = await fetch(new URL(route(target, "apply"), process.env.WEB_BASE_URL), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(edit),
+      body: JSON.stringify({
+        ...edit,
+        patches: [{ ...patch, value: { ...patch.value, by: "pea" } }],
+      }),
     });
     expect(anonymous.status).toBe(403);
     expect(await workEvidence(home)).toEqual(before);
