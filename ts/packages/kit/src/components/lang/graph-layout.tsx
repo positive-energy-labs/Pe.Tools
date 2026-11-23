@@ -25,7 +25,12 @@ export interface GraphLayoutViewProps {
   state?: { panes: GraphLayoutState; onChange: (next: GraphLayoutState) => void };
   /** A frame's solve of this reduced tree. When given, the frame owns pose and fit; the graph
    * draws the solution and reports input only. */
-  frame?: { solution: GraphSolution; dispatch: (act: GraphFrameAct) => void };
+  frame?: {
+    solution: GraphSolution;
+    dispatch: (act: GraphFrameAct) => void;
+    /** Wraps a leaf's body, so what it draws can report its floor to the frame. */
+    leaf?: (leaf: string, body: ReactNode) => ReactNode;
+  };
 }
 /** The part of a frame solution the graph draws, by declared split id. */
 export type GraphSolution = Readonly<{
@@ -243,7 +248,7 @@ export function GraphLayoutView({
               onFocusCapture={() => frame.dispatch({ kind: "focus", leaf })}
               onPointerDownCapture={() => frame.dispatch({ kind: "focus", leaf })}
             >
-              {body(api)}
+              {frame.leaf ? frame.leaf(leaf, body(api)) : body(api)}
             </div>
           ),
         ]),

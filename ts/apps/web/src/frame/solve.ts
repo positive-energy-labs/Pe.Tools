@@ -86,8 +86,9 @@ export function minimumExtent(
   axis: Axis,
   open: ReadonlySet<string>,
   measured: Measured,
+  declared = true,
 ): number {
-  if (node.kind === "gate") return minimumExtent(node.child, axis, open, measured);
+  if (node.kind === "gate") return minimumExtent(node.child, axis, open, measured, declared);
   if (node.kind === "pane")
     return open.has(node.id) ? (measured.minimums[node.id]?.[axis] ?? 0) : 0;
   const children = node.children.map((child, index) =>
@@ -96,8 +97,8 @@ export function minimumExtent(
         ? measured.rail
         : 0
       : Math.max(
-          axis === along(node) ? declaredFloor(node, index) : 0,
-          minimumExtent(child, axis, open, measured),
+          axis === along(node) && declared ? declaredFloor(node, index) : 0,
+          minimumExtent(child, axis, open, measured, declared),
         ),
   );
   return axis === along(node)
@@ -114,9 +115,8 @@ function fits(input: FrameInput, open: ReadonlySet<string>) {
   );
 }
 
-/** Which leaves stay open. Folding depends only on whether a fixed set fits, so a wider viewport
- * opens a longer prefix of the same order and never folds what a narrower one left open. */
-function openLeaves(input: FrameInput) {
+/** The leaves that never fold, and the order the rest open in. */
+function leafOrder(input: FrameInput) {
   const { focused, expanded } = input.history;
   const chosen = new Set(input.pose.folded);
   const mandatory = new Set<string>();
@@ -153,6 +153,13 @@ function openLeaves(input: FrameInput) {
       (flexible.includes(id) || candidates.includes(id)) &&
       (id === expanded || !chosen.has(id)),
   );
+  return { mandatory, order };
+}
+
+/** Which leaves stay open. Folding depends only on whether a fixed set fits, so a wider viewport
+ * opens a longer prefix of the same order and never folds what a narrower one left open. */
+function openLeaves(input: FrameInput) {
+  const { mandatory, order } = leafOrder(input);
   const open = new Set(mandatory);
   if (!fits(input, open)) return open;
   for (const id of order) {
@@ -244,6 +251,15 @@ function layout(
     minimums: Object.freeze(minimums),
     folded: Object.freeze(folded),
   });
+}
+
+/** The width under which this frame cannot draw without crushing content: every foldable leaf
+ * folded, and only measured content floors held. Declared floors are fold preferences, so they
+ * stay out; an enclosing frame folds this whole frame's leaf rather than go below this. */
+export function hardFloor(input: FrameInput): number {
+  return input.tree
+    ? minimumExtent(input.tree, "width", leafOrder(input).mandatory, input.measured, false)
+    : 0;
 }
 
 /** The frame's whole arrangement as data: no DOM, no storage, no React. */
