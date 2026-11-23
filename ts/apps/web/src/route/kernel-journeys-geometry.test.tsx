@@ -14,7 +14,7 @@ import { TestAttention } from "../test-attention";
 import { makeAtomRegistry } from "../shell/owner";
 import { mountTypedRoute } from "../shell/typed-mount";
 import { fixtureTimeline } from "../shell/fixture-work-door";
-import { testAddress } from "../shell/route-address.test-support";
+import { testAddress, withTestHistory } from "../shell/route-address.test-support";
 import { hostEventSource } from "../host/event-source.test-support";
 import { route } from "@pe/web-kernel/route/typed-route";
 import { module as fans } from "@pe/fans-web/route";
@@ -598,13 +598,13 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
       target: { kind: "document", ref: trace.target },
       fixture: null,
       work: { address: workAddress("C:/model.rvt"), open: trace.target },
-      address: {
+      address: withTestHistory({
         read: () => new URLSearchParams(search),
         write: (next) => {
           search = new URLSearchParams(next);
         },
         subscribe: () => () => {},
-      },
+      }),
       custody: { current: () => true },
     },
     routeRegistry.fans!.fingerprint,

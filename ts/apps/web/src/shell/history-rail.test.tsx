@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { documentKeySchema } from "@pe/agent-contracts";
@@ -24,7 +25,7 @@ test.each(["newer failure", "newer success"] as const)("History retains the %s",
       document={documentKeySchema.parse("project:file:c:/model.rvt")}
       route="note"
       compare={false}
-      address={{ read: () => new URLSearchParams(), write: () => {}, subscribe: () => () => {} }}
+      address={withTestHistory()}
     />,
   );
   act(() => window.dispatchEvent(new Event("pe:history-change")));

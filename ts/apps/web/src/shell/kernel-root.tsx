@@ -248,7 +248,7 @@ export function ShellKernelRoot({
 export function useRouteAddress(key: string, source: AdmittedAddressPort) {
   const root = useContext(KernelContext)?.root;
   const suppliedLease = useContext(AdmissionScope);
-  const inherited = source.historyEntry ? suppliedLease : null;
+  const inherited = source.ownLease ? null : suppliedLease;
   const router = useRouter();
   const scope = useRouteActivity();
   const visible = useContext(RouteVisibility);
@@ -262,8 +262,13 @@ export function useRouteAddress(key: string, source: AdmittedAddressPort) {
         : root.attach(
             key,
             {
-              entry: source.entry ?? (() => routerEntryToken(router.history.location.state).id),
+              // The hosted entry drives admission while the containing router entry grants custody.
+              entry: () =>
+                source.ownLease
+                  ? routerEntryToken(router.history.location.state).id
+                  : source.historyEntry().token,
               current: () => lifetime.active && shown.current,
+              localHistory: source.ownLease ? source : undefined,
             },
             () => key,
           ),

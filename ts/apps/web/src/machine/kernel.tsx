@@ -14,10 +14,12 @@ export function OpenControls({ children }: { children: ReactNode }) {
     let active = true;
     const listeners = new Set<() => void>();
     let search = new URLSearchParams();
+    const entry = { token: crypto.randomUUID(), position: 0 };
     const mounted = mountTypedRoute(
       open.module,
       {
         address: {
+          historyEntry: () => entry,
           read: () => new URLSearchParams(search),
           write: (value) => {
             search = new URLSearchParams(value);

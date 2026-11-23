@@ -1,18 +1,37 @@
-import type { AdmittedAddressPort } from "./typed-address";
-import type { PlaceInput } from "./typed-address";
+import type { AdmittedAddressPort, PlaceInput } from "./typed-address";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
+export function withTestHistory(
+  port: Omit<AdmittedAddressPort, "historyEntry"> = {
+    read: () => new URLSearchParams(),
+    write() {},
+    subscribe: () => () => {},
+  },
+): AdmittedAddressPort {
+  let token = crypto.randomUUID();
+  let position = 0;
+  return {
+    ownLease: true,
+    ...port,
+    historyEntry: () => ({ token, position }),
+    write(...args) {
+      if (args[1] === "push") {
+        token = crypto.randomUUID();
+        position++;
+      }
+      port.write(...args);
+    },
+  };
+}
+
 export function testAddress(initial: Record<string, string>): AdmittedAddressPort {
   let search = new URLSearchParams(initial);
-  let entry = crypto.randomUUID();
-  return {
+  return withTestHistory({
     read: () => new URLSearchParams(search),
-    entry: () => entry,
-    write(next, mode) {
-      if (mode === "push") entry = crypto.randomUUID();
+    write(next) {
       search = new URLSearchParams(next);
     },
     subscribe: () => () => {},
-  };
+  });
 }
 
 export function placeInput(

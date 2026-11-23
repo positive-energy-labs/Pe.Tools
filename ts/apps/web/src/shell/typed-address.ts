@@ -8,9 +8,9 @@ type AddressHistory = "push" | "replace";
 /** Application/router adapter. Search values are codec text, never router-decoded JSON. */
 export interface AdmittedAddressPort {
   read(): URLSearchParams;
-  /** Stable identity when this port navigates between entries. A synthetic address has one entry. */
-  entry?(): string;
-  historyEntry?(): {
+  ownLease?: boolean;
+  /** Stable identity of the current entry. A synthetic address has one entry. */
+  historyEntry(): {
     token: string;
     position: number;
     checkpoint?: AdmissionEntry;
@@ -41,7 +41,6 @@ export type PlaceInput = Readonly<{
 export function admittedRouterAddress(history: EntryHistory): AdmittedAddressPort {
   return {
     read: () => new URLSearchParams(history.location.search),
-    entry: () => routerEntryToken(history.location.state).id,
     historyEntry: () => {
       const state = history.location.state;
       const entry = routerEntryToken(state);

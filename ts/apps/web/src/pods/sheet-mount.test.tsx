@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { useSyncExternalStore } from "react";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -72,14 +73,14 @@ function mountPods(fields: Record<string, never> = {}) {
   const mount = mountTypedRoute(
     pods,
     {
-      address: {
+      address: withTestHistory({
         read: () =>
           new URLSearchParams({
             member: JSON.stringify({ kind: "ids", ids: [podMemberCode(ref)] }),
           }),
         write() {},
         subscribe: () => () => {},
-      },
+      }),
       fixture: null,
       target: { kind: "host" },
       work: { address: null, open: null },

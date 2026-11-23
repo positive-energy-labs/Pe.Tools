@@ -1,3 +1,4 @@
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 /**
  * One mounted route over the real host: the HTTP read graph, the Work store and the typed mount
@@ -238,14 +239,14 @@ export async function mounted(
       target: { kind: "document", ref, key: fixtureDocumentKey(path) },
       work: { address: path, open: ref },
       custody: { current: () => true },
-      address: {
+      address: withTestHistory({
         read: () => new URLSearchParams(search),
         write(next: URLSearchParams, history: unknown) {
           search = new URLSearchParams(next);
           writes.push({ search: search.toString(), history });
         },
         subscribe: () => () => {},
-      },
+      }),
     } as never,
     routeRegistry[route]!.fingerprint,
     ports,

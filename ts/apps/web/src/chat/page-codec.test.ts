@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { withTestHistory } from "#/shell/route-address.test-support";
 import { expect, test } from "vite-plus/test";
 import { routeAddress, workFingerprintSchema } from "@pe/agent-contracts";
 import { mountTypedRoute } from "../shell/typed-mount";
@@ -8,13 +9,13 @@ function mounted(search = new URLSearchParams()) {
   const mount = mountTypedRoute(
     module,
     {
-      address: {
+      address: withTestHistory({
         read: () => new URLSearchParams(search),
         write: (next) => {
           search = new URLSearchParams(next);
         },
         subscribe: () => () => {},
-      },
+      }),
       target: null,
       fixture: "send",
       work: { address: null, open: null },

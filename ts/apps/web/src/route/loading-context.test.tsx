@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { withTestHistory } from "#/shell/route-address.test-support";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -283,7 +284,11 @@ test("the real inventory hook feeds picker labels without fabricated pid and ret
   });
   const write = vi.fn();
   const place = {
-    address: { read: () => new URLSearchParams(), write, subscribe: () => () => {} },
+    address: withTestHistory({
+      read: () => new URLSearchParams(),
+      write,
+      subscribe: () => () => {},
+    }),
   };
   const view = render(
     <RegistryContext.Provider value={registry}>
