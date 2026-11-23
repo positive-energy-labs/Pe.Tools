@@ -11,6 +11,7 @@ import { TypedShell } from "#/shell/typed-shell";
 import { leasedRoute } from "#/shell/builtin-contributions";
 import { admittedRouterAddress } from "#/shell/typed-address";
 import { RetainedRoutes, useKernelFrame, useShellNavigation } from "#/shell/kernel-root";
+import { COMPOSER_PANE_FLOOR } from "#/chat/composer-floor";
 import { dockChatAddress } from "#/workbench/hosted-route";
 import { useThreadWorks } from "#/workbench/thread-work";
 import { RouteTabActions, RouteTabs } from "#/workbench/route-tabs";
@@ -25,21 +26,18 @@ import "./frame.css";
 /** The baseline frame. It arranges the kernel's slots and nothing else: Pea starts, connected
  * tools end, and retained route bodies stay mounted behind the tools rail. A variant is one more
  * file beside this one that composes `FrameRoot` and `useDockParts`, picked in `variant.ts`. */
-const PEA_FLOOR = 356;
 const DOCK = split(
   "route-dock",
   {
     axis: "h",
     sized: "start",
     size: 400,
-    // Pea's floor before its content reports one. A cold load draws the dock before Chat mounts,
-    // so a lower floor drew Pea at a width it then folded (DRIVER-J4-COLD-HANDOFF). 356 is the warm
-    // measured floor at comfort density: threads rail 32 + gutter 8 + composer 236 + two lanes of
-    // 40. The measured floor still raises it when the content needs more.
-    minSize: PEA_FLOOR,
+    // Pea's floor before its content reports one, so a cold dock folds Pea where a warm one does
+    // (DRIVER-J4-COLD-HANDOFF). The composer declares it.
+    minSize: COMPOSER_PANE_FLOOR,
     minOtherSize: 420,
     rails: {
-      start: { title: "pea", collapseBelow: PEA_FLOOR },
+      start: { title: "pea", collapseBelow: COMPOSER_PANE_FLOOR },
       end: { title: "tools", collapseBelow: 420 },
     },
   },
