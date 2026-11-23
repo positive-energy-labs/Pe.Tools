@@ -149,13 +149,12 @@ function subject(
           return accept({ kind: "failure", key, error: outcome.error });
         if (!outcome) return;
         const field = shared === "Inventory" ? "sessions" : shared === "Threads" ? "heads" : null;
-        if (
-          field &&
-          (typeof outcome.value !== "object" || outcome.value === null || !(field in outcome.value))
-        )
+        const value = outcome.value;
+        if (!field) return accept({ kind: "snapshot", key, value });
+        if (typeof value !== "object" || value === null || !(field in value))
           return accept({ kind: "failure", key, error: "Shell reading does not decode." });
-        const value: unknown = field ? Reflect.get(outcome.value, field) : outcome.value;
-        accept({ kind: "snapshot", key, value });
+        const projected: unknown = Reflect.get(value, field);
+        accept({ kind: "snapshot", key, value: projected });
       })
     : source.subscribe(request, accept);
   return () => {
