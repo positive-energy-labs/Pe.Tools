@@ -72,6 +72,9 @@ test("a person's finding on a fan port draws one mark on the port's geometry in 
     registrations: [{ spec: findingsWork }],
     store: {
       getState: async () => structuredClone(saved),
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       setState: async ({ value }) => void (saved = structuredClone(value)),
     },
   });

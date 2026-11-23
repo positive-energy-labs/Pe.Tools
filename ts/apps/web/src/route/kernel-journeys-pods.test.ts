@@ -279,7 +279,7 @@ async function sendFeedbackWhileDeliveryWaits() {
   });
   const routes = createPeRoutes({
     registrations: [],
-    store: { getState: async () => null, setState: async () => {} },
+    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
     heads: { observe: () => () => {} },
     telemetry,
   });

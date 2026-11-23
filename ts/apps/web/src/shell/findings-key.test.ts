@@ -72,6 +72,9 @@ const memory = () => {
     registrations: [{ spec: findingsWork }],
     store: {
       getState: async () => structuredClone(saved),
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       setState: async ({ value }) => void (saved = structuredClone(value)),
     },
   });
