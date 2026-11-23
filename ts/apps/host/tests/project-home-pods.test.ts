@@ -114,14 +114,28 @@ test("the pointer a call reads is its target document's, from the bridge's open-
   const document = (openId: string, projectHome: string | null) => ({ openId, projectHome });
   const bridge = {
     list: Effect.succeed([
-      { state: { openDocuments: [document("one", pointer)] } },
-      { state: { openDocuments: [document("two", null)] } },
+      {
+        connected: true,
+        sessionId: "first",
+        state: { openDocuments: [document("one", pointer), document("shared", pointer)] },
+      },
+      {
+        connected: true,
+        sessionId: "second",
+        state: { openDocuments: [document("two", null), document("shared", null)] },
+      },
+      { connected: false, state: { openDocuments: [document("offline", pointer)] } },
       { state: null },
     ]),
   } as never;
   const of = (openDocumentId?: string) => settle(targetHomes(bridge, { openDocumentId }));
   expect(await of("one")).toEqual({ pointer });
   expect(await of("two")).toEqual({ pointer: null });
+  expect(await of("shared")).toEqual({});
+  expect(
+    await settle(targetHomes(bridge, { bridgeSessionId: "second", openDocumentId: "shared" })),
+  ).toEqual({ pointer: null });
+  expect(await of("offline")).toEqual({});
   const decode = Schema.decodeUnknownSync(bridgeDocumentSnapshotSchema);
   const snapshot = {
     openId: "three",
