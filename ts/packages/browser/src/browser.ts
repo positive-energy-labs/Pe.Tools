@@ -6,7 +6,7 @@ import type { ProtocolMapping } from "devtools-protocol/types/protocol-mapping.j
 import type { CdpEvent, CdpTarget, CommandOptions } from "./cdp.ts";
 import { SessionClient } from "./client.ts";
 import { activeEndpoint, browserHome, createOutsideJob, defaultChromeProfile } from "./platform.ts";
-import { readSessionReceipt } from "./receipts.ts";
+import { CLOSE_BUDGET_MS, readSessionReceipt } from "./receipts.ts";
 import { BrowserError } from "./errors.ts";
 import type { Evaluation } from "./evaluate.ts";
 import { browserWorkerCommand } from "./worker.ts";
@@ -17,7 +17,9 @@ export interface Viewport {
 }
 export interface OpenBrowserOptions {
   mode?: "headless" | "visible";
-  /** CSS-pixel page viewport held for the whole session by sizing the window. Default 1600x900. */
+  /** Install and open this URL in a visible Chrome app window with Window Controls Overlay. */
+  app?: string;
+  /** Initial CSS-pixel page viewport, set by sizing the real window. Default 1600x900. */
   viewport?: Viewport;
   executablePath?: string;
   profile?: string;
@@ -42,6 +44,8 @@ export interface SessionInfo {
   pid?: number;
   executablePath?: string;
   browserVersion?: string;
+  /** Driveable page target in the installed app window, when launched with app. */
+  targetId?: string;
   viewport?: Viewport;
   profile?: string;
   temporaryProfile: boolean;
@@ -88,6 +92,7 @@ export interface SessionReceipt {
   error?: string;
   errorCode?: string;
   errorData?: unknown;
+  appCleanup?: { manifestId: string; error?: string };
 }
 export interface KeeperConfig {
   id: string;
@@ -149,7 +154,10 @@ async function start(
     }
   };
   const deadline =
-    Date.now() + (config.open?.timeoutMs ?? config.attach?.timeoutMs ?? 20000) + 5000;
+    Date.now() +
+    (config.open?.timeoutMs ?? config.attach?.timeoutMs ?? 20000) +
+    (config.open?.app ? CLOSE_BUDGET_MS : 0) +
+    5000;
   try {
     while (Date.now() < deadline) {
       if (spawnError) throw spawnError;
@@ -184,8 +192,21 @@ async function start(
     throw error;
   }
 }
-export const openBrowser = (options: OpenBrowserOptions = {}): Promise<BrowserSession> =>
-  start({ open: options, home: options.home, lifetime: options.lifetime ?? "caller" });
+export async function openBrowser(options: OpenBrowserOptions = {}): Promise<BrowserSession> {
+  if (options.app !== undefined) {
+    const url = URL.parse(options.app);
+    if (!url || !["http:", "https:"].includes(url.protocol) || options.mode === "headless")
+      throw new BrowserError(
+        "InvalidOptions",
+        "App launch requires an HTTP(S) URL and visible Chrome",
+        {
+          outcome: "not-sent",
+        },
+      );
+    options = { ...options, app: url.href, mode: "visible" };
+  }
+  return start({ open: options, home: options.home, lifetime: options.lifetime ?? "caller" });
+}
 export async function attachBrowser(options: AttachBrowserOptions): Promise<BrowserSession> {
   if (!options.endpoint && !options.autoConnect)
     throw new BrowserError("InvalidOptions", "Specify endpoint or autoConnect", {

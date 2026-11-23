@@ -129,6 +129,7 @@ Wave: 0 W0-tla (the one model home and the `pnpm tla` loop), W0-key (the identit
 Wave-Status: 0 CLOSED
 Wave-Status: 1 CLOSED
 Wave-Status: 2 CLOSED
+Wave-Status: 3 CLOSED (2026-11-23 12:45 at a7d2acdc; J1, J2 and J3 PROVEN live; S4+S5 took 3.25h against 6h, a wall ratio of 0.54; production was +1,015 net against a planned net deletion, so the size estimate is FALSIFIED; the 16 regressions found at 0fec62ac were all stale fixtures or oracles left by slices that merged on focused checks only; report in the run directory under wave/3.md)
 Wave: 1 S0, S1, S2-sdk, S2, S3-drifts (D1/D3, D4, D7, D8, I13, fork authority), S-noask   blocked by: W0-tla merged (S-noask and S2-sdk by nothing)
 Wave: 2 S3            blocked by: S1, and S2's first commit (the key type and codec, no consumers)
 Wave: 3 S4 + S5 on one tip, then S6   blocked by: S3, S0
@@ -150,7 +151,7 @@ Estimate: shell/s1-laws            1h    250-450L   +
 Estimate: sdk/s2-document-key      1h    200-450L   +
 Estimate: shell/s2-document-key    1.5h  350-650L   -
 Estimate: shell/s3-host-state      3h    800-1300L  +
-Estimate: shell/s4-kernel          4h    1200-1800L -
+Estimate: shell/s4-kernel          4h    1200-1800L -   (replan 2026-11-23, purge-census-1.md: shell/s4-kernel@985f4016 holds 0 unmerged deltas — already landed in 196871d5 and retired; S4+S5 is +1324L now, and a W3 purge pass deleting PURGE-1..7 removes ~1030-1300L to leave S4+S5 net ~+25 to +295L, keeping ~1750L route runtime in typed-mount.ts and ~550L frame/chrome in typed-shell.tsx for S7)
 Estimate: shell/s5-admission       2h    350-550L   +
 Estimate: shell/s6-contributions   1.5h  400-650L   -
 Estimate: shell/s7-frames          2.5h  750-1150L  +

@@ -32,6 +32,7 @@ import {
   processIdentities,
   sameProcess,
   rescueProcess,
+  windowsAppRegistrations,
   type ProcessIdentity,
 } from "./fixtures/process-custody.ts";
 
@@ -88,6 +89,8 @@ async function sourceHashes() {
     "../tsconfig.build.json",
     "../tsconfig.typing.json",
     "../package.json",
+    "../native/Guardian.cs",
+    "../native/Pe.Browser.Guardian.exe.config",
     "../vite.config.ts",
     "../../../tests/isolated-home/global-setup.ts",
     "../../../tests/isolated-home/setup.ts",
@@ -1426,3 +1429,146 @@ test("A9 public callback evaluation preserves JSON, failures and transport owner
     await browser.close();
   }
 });
+
+test("A10 installed app exposes the overlay, resizes and uninstalls on stop", async () => {
+  const profile = join(home, "app-profile");
+  const url = server.url + "/app";
+  const manifestId = server.url + "/pe-fixture-app";
+  const viewport = { width: 960, height: 680 };
+  const [info] = await cli(
+    "launch",
+    "--app",
+    url,
+    "--profile",
+    profile,
+    "--viewport",
+    `${viewport.width}x${viewport.height}`,
+  );
+  const browser = await connectBrowser(info.id, { home });
+  sessions.add(browser);
+  await remember(browser.info);
+  expect(info.targetId).toBeTruthy();
+  expect((await browser.targets()).find((target) => target.id === info.targetId)).toMatchObject({
+    type: "page",
+    url,
+  });
+  expect(await cli(info.id, "click", "--target", info.targetId, "--name", "Press")).toMatchObject([
+    { outcome: "done" },
+  ]);
+  const page = await browser.page({ targetId: info.targetId });
+  await expect(page.close()).rejects.toMatchObject({ code: "AppTargetReleaseOnly" });
+  expect(await page.evaluate(() => document.querySelector("button")?.textContent ?? null)).toBe(
+    "Pressed",
+  );
+  const readOverlay = () =>
+    evaluate<{ visible: boolean; titlebarWidth: number; width: number; height: number }>(
+      page,
+      `({
+        visible: navigator.windowControlsOverlay.visible,
+        titlebarWidth: navigator.windowControlsOverlay.getTitlebarAreaRect().width,
+        width: innerWidth,
+        height: innerHeight,
+      })`,
+    );
+  const initial = await readOverlay();
+  expect(initial).toMatchObject({ visible: true, ...viewport });
+  expect(initial.titlebarWidth).toBeGreaterThan(0);
+  const { windowId, bounds } = (await browser.sendRaw("Browser.getWindowForTarget", {
+    targetId: page.targetId,
+  })) as { windowId: number; bounds: { width: number } };
+  const width = 740;
+  await browser.sendRaw("Browser.setWindowBounds", {
+    windowId,
+    bounds: { width: bounds.width + width - initial.width },
+  });
+  const resized = await until(async () => {
+    const current = await readOverlay();
+    return current.width === width ? current : null;
+  }, "app innerWidth after raw resize");
+  expect(resized.visible).toBe(true);
+  expect(resized.titlebarWidth).toBeGreaterThan(0);
+  await expect(browser.sendRaw("PWA.getOsAppState", { manifestId })).resolves.toMatchObject({
+    badgeCount: expect.any(Number),
+  });
+  await browser.disconnect();
+  const afterDisconnect = await connectBrowser(info.id, { home });
+  try {
+    // Reacquire the lease after the previous socket has been retired, then check the same page.
+    const samePage = await until(
+      () =>
+        afterDisconnect.page({ targetId: page.targetId }).catch((error) => {
+          if (error.code === "PageBusy") return null;
+          throw error;
+        }),
+      "app lease released after its client disconnected",
+    );
+    expect(
+      await samePage.evaluate(() => document.querySelector("button")?.textContent ?? null),
+    ).toBe("Pressed");
+    expect(alive(browser.info.pid)).toBe(true);
+    await samePage.release();
+  } finally {
+    await afterDisconnect.disconnect();
+  }
+  expect(await cli("stop", info.id)).toEqual([{ id: info.id, closed: true }]);
+  expect(await readSessionReceipt(info.receipt)).toMatchObject({
+    status: "closed",
+    appCleanup: { manifestId },
+  });
+  expect((await readSessionReceipt(info.receipt))?.appCleanup?.error).toBeUndefined();
+  expect(await exists(join(profile, ".pe-browser-app"))).toBe(false);
+  if (process.platform === "win32")
+    expect(await windowsAppRegistrations(profile)).toEqual({ uninstall: [], shortcuts: [] });
+
+  const reopened = await launch({ mode: "visible", profile });
+  try {
+    const registry = await reopened.page({ url: "chrome://web-app-internals/" });
+    const installedApps = await until(
+      () =>
+        evaluate<string | null>(
+          registry,
+          `(() => {
+            const json = document.querySelector('web-app-internals-app')?.shadowRoot
+              ?.querySelector('#json')?.textContent;
+            const installed = json && JSON.parse(json).InstalledWebApps;
+            return installed ? JSON.stringify(installed) : null;
+          })()`,
+        ),
+      "Chrome web app registry loaded after profile reopen",
+    );
+    expect(installedApps).not.toContain(manifestId);
+  } finally {
+    await reopened.close();
+  }
+  receipts.A10 = { info, manifestId, initial, resized, absentOnReopen: true };
+});
+
+test.skipIf(process.platform !== "win32")(
+  "A10 keeper death sweeps Windows registrations and retained app recovers",
+  async () => {
+    const profile = join(home, "crashed-app-profile");
+    const options = { app: server.url + "/app", profile, viewport: { width: 960, height: 680 } };
+    const browser = await launch(options);
+    const before = await until(async () => {
+      const entries = await windowsAppRegistrations(profile);
+      return entries.uninstall.length && entries.shortcuts.length ? entries : null;
+    }, "Chrome registered the fixture app in Windows");
+    const keeper = processHistory.find(({ pid }) => pid === browser.info.keeperPid);
+    if (!keeper) throw new Error("Missing owned keeper process identity");
+    expect(await rescueProcess(keeper)).toBe(true);
+    await until(() => !alive(browser.info.guardianPid), "app guardian finished the crash sweep");
+    const after = await windowsAppRegistrations(profile);
+    expect(after).toEqual({ uninstall: [], shortcuts: [] });
+    expect(await readFile(join(profile, ".pe-browser-app"), "utf8")).toBe(
+      server.url + "/pe-fixture-app",
+    );
+    const recovered = await launch(options);
+    try {
+      expect(recovered.info.targetId).toBeTruthy();
+    } finally {
+      await recovered.close();
+    }
+    expect(await windowsAppRegistrations(profile)).toEqual({ uninstall: [], shortcuts: [] });
+    receipts.A10Crash = { info: browser.info, before, after, recovered: recovered.info };
+  },
+);

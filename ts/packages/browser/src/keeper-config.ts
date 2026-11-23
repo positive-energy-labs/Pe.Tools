@@ -48,6 +48,7 @@ const keeperConfigSchema = z.object({
   open: z
     .object({
       mode: z.enum(["headless", "visible"]).optional(),
+      app: z.url({ protocol: /^https?$/ }).optional(),
       viewport: viewportSchema.optional(),
       executablePath: z.string().optional(),
       profile: z.string().optional(),
