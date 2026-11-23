@@ -5,6 +5,10 @@ import { Context } from "effect";
 import { instancesReadingsRoute } from "../src/session-route.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { holdingsReadingSchema, discoveryMachine } from "@pe/agent-contracts";
 import { readHoldings } from "../src/holdings-reading.ts";
 
@@ -17,6 +21,10 @@ function fixture(count = 7) {
         openId: "o1",
         title: "Fixture",
         sessionId: "s1",
+        key: fixtureDocumentKey({ session: "s1", openId: "o1" }),
+        fence: fixtureFence({ session: "s1", openId: "o1" }),
+        changeRevision: null,
+        kind: "project",
         persistence: null,
         centralPath: null,
         path: null,

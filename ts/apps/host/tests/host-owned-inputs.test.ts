@@ -32,8 +32,15 @@ import {
 import { type HostInputLane } from "@pe/host-internal/input-recording";
 import * as localInputs from "../src/local-inputs.ts";
 import { settleSync, settle } from "./effect-test.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 
 test("recorded host-local inputs and immutable capture files replay without a live owner", async () => {
+  const ref = { session: "session", openId: "open" };
+  const key = fixtureDocumentKey(ref);
+  const target = { kind: "document", ref, key, fence: fixtureFence(ref) } as const;
   const dir = await mkdtemp(join(tmpdir(), "pe-owner-inputs-"));
   const identity = { build: "owner-inputs", catalog: nativeCatalogIdentity() },
     bounds = { maxBytes: 8 * 1024 * 1024, maxTakings: 100 };
@@ -84,7 +91,7 @@ test("recorded host-local inputs and immutable capture files replay without a li
                           value: {
                             view: {
                               kind: "View",
-                              documentKey: "input-test",
+                              documentKey: target.key,
                               label: "Native image",
                             },
                             filePath: nativePath,
@@ -108,7 +115,7 @@ test("recorded host-local inputs and immutable capture files replay without a li
                           nativeRequestId: "native-image",
                           actualTarget: {
                             processIncarnation: { pid: 42, startedAt: 1 },
-                            openDocumentLifetime: { openId: "open" },
+                            openDocumentLifetime: { openId: ref.openId },
                           },
                           freshness: { freshnessGeneration: "g1" },
                           cost: {},
@@ -131,7 +138,10 @@ test("recorded host-local inputs and immutable capture files replay without a li
                 ),
                 inventory: Layer.succeed(HostSessionInventory, {
                   list: () => Effect.die("No inventory"),
-                  document: () => Effect.die("No document"),
+                  document: (asked) =>
+                    asked.session === ref.session && asked.openId === ref.openId
+                      ? Effect.succeed({ ...ref, key: target.key, address: null })
+                      : Effect.die("Wrong document"),
                   session: () => Effect.die("No session"),
                   attachment: () => Effect.die("No attachment"),
                   subscribe: () => () => {},
@@ -164,10 +174,7 @@ test("recorded host-local inputs and immutable capture files replay without a li
   const read = async (web: ReturnType<typeof make>, key: string, readSet?: string) => {
     const response = await request(web, peRouteUrl("reads.value", {}), {
       read: key,
-      args:
-        key === imageRead.name
-          ? { target: { kind: "document", ref: { session: "session", openId: "open" } } }
-          : {},
+      args: key === imageRead.name ? { target } : {},
       subscription: key,
       generation: 0,
       ...(readSet ? { readSet } : {}),

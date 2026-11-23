@@ -1,7 +1,8 @@
 import { expect, test } from "vite-plus/test";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { nodeOf, snapshotOf, uniqueIdOf } from "@pe/ducts-domain/test-snapshot";
-import { subjectCode, uniqueIdSchema } from "@pe/agent-contracts";
+import { bindWork, subjectCode, uniqueIdSchema } from "@pe/agent-contracts";
+import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
 import { type ReadContext } from "@pe/host-internal/read-graph";
 import { evaluate, type InputPort, nativeRead } from "@pe/host-internal/reads/evaluator";
@@ -40,7 +41,7 @@ test("All prices 112 ports inside the evaluator budget without reading a workshe
     async take(name, args) {
       switch (name) {
         case "work-scope":
-          return { binding: "open", route: "duct-systems", target: null, open: target };
+          return bindWork("duct-systems", fixtureDocumentKey(target));
         case "work":
           return args && typeof args === "object" && "owner" in args && args.owner === "fans"
             ? { doc: { terminalDrops }, revision: 1 }
