@@ -10,7 +10,6 @@ import {
   type DocumentRequest,
   type ExecutionTarget,
   type Reading,
-  type TargetResolution,
 } from "@pe/agent-contracts";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { peReadings } from "#/host/resource-stream";
@@ -23,6 +22,8 @@ import {
 } from "#/host/resource-state";
 import { observedDocumentAccess, soleUserDocument } from "#/workbench/sole-user-document";
 import { useOwned } from "#/shell/owner";
+import { createShellKernel } from "#/shell/kernel";
+import { useKernelFrame } from "#/shell/kernel-root";
 
 export interface BindingLost {
   readonly title: string | null;
@@ -104,6 +105,21 @@ function liveSoleDocument(
   return key ? { kind: "document", key } : null;
 }
 
+/** A standalone route may be mounted without the browser composition. */
+export function useTargetReader() {
+  const shell = useKernelFrame();
+  const installed = shell?.frame;
+  const frame = useMemo(
+    () =>
+      installed ??
+      createShellKernel({
+        savePlaces: async () => ({ kind: "refused", reason: "closed" }),
+      }).frame,
+    [installed],
+  );
+  return { frame, view: shell?.view ?? frame.view() };
+}
+
 export function useRouteTarget(
   manifest: { readonly needs?: "session" | "document" | "project" | "family" },
   registry: AtomRegistry.AtomRegistry,
@@ -152,28 +168,14 @@ export function useRouteTarget(
     (inventoryResult.state !== "ready" ||
       (!target && (held.busy || machineResult?.state !== "ready")));
   const chosen = parseTarget(target);
-  const resolution: TargetResolution = useMemo(() => {
-    if (seed) return { kind: "resolved", target: seed.target ?? { kind: "host" } };
-    if (!manifest.needs) return { kind: "resolved", target: { kind: "host" } };
-
-    const result = chosen
-      ? resolveInventoryDocument(chosen, inventoryView)
-      : resolveCallTarget({ needs: "document" }, sole ? [sole] : [], inventoryView);
-    if (result.kind !== "resolved" || result.target.kind !== "document") return result;
-
-    const ref = result.target.ref;
-    if (manifest.needs === "session")
-      return { kind: "resolved", target: { kind: "session", session: ref.session } };
-    const observed = inventoryView.kind === "ready" ? inventoryView.sessions[ref.session] : null;
-    const key = result.target.key;
-    const doc = observed?.kind === "ready" ? observed.values.find((row) => row.key === key) : null;
-    if (
-      (manifest.needs === "family" || manifest.needs === "project") &&
-      doc?.kind !== manifest.needs
-    )
-      return { kind: "choose", reason: "wrong-document-kind" };
-    return result;
-  }, [seed, manifest.needs, inventoryView, sole, chosen]);
+  const { frame, view } = useTargetReader();
+  const resolution = frame.target(view, {
+    needs: manifest.needs,
+    seed,
+    key: chosen,
+    sole,
+    inventory: inventoryView,
+  });
 
   const docs = inventoryOf(
     previousOf(inventoryResult as Reading<{ sessions: BridgeSessionListEntry[] }>)?.sessions ?? [],

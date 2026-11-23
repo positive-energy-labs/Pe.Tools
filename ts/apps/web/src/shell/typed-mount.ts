@@ -206,6 +206,14 @@ export function mountTypedRoute(
       requireCurrent();
       if (input.target === null) throw Error("Place has no write target");
       if (input.readOnly || input.history) throw Error("needs live Revit");
+      if (
+        input.fixture === null &&
+        input.admission &&
+        input.target.kind === "document" &&
+        input.target.key &&
+        !input.admission.work(input.target.key)
+      )
+        throw Error("This document has no active Place");
     };
     const decodePage = (remembered = true): Record<string, unknown> => {
       const search = input.address.read();
@@ -543,6 +551,14 @@ export function mountTypedRoute(
       }
     };
     let renderedBasis: InvocationToken | null = null;
+    const shellBasis = new WeakMap<InvocationToken, () => boolean>();
+    const bindInvocation = (token: InvocationToken) => {
+      if (input.admission) shellBasis.set(token, input.admission.capture());
+      return token;
+    };
+    const shellCurrent = (token: InvocationToken) => shellBasis.get(token)?.() ?? !input.admission;
+    const invocationCurrent = (token: InvocationToken) =>
+      gate.current(token) && shellCurrent(token);
     const dependencies = () =>
       Object.fromEntries(
         [...reads]
@@ -1128,9 +1144,9 @@ export function mountTypedRoute(
       });
     const basis = () => {
       if (basisRefusal()) return null;
-      if (renderedBasis && gate.current(renderedBasis)) return renderedBasis;
+      if (renderedBasis && invocationCurrent(renderedBasis)) return renderedBasis;
       const issued = gate.invocation(gate.capture("draw"), dependencies());
-      return (renderedBasis = issued.ok ? issued.value : null);
+      return (renderedBasis = issued.ok ? bindInvocation(issued.value) : null);
     };
     const submit = async (
       record: typeof owners extends Map<string, infer R> ? R : never,
@@ -1180,6 +1196,7 @@ export function mountTypedRoute(
     // Plans seal Work, target and native reads, not the browser-owned Page pose (ADR 0033).
     const reviewCurrent = (id: string, token: InvocationToken, signature: string) =>
       !disposed &&
+      shellCurrent(token) &&
       plans.get(id) === token &&
       gate.read()?.scope === token.token.scope &&
       signature === workSignature() &&
@@ -1457,7 +1474,7 @@ export function mountTypedRoute(
           throw Error(core ? reasonOf(core) : "Read the current Value before planning");
         const issued = gate.invocation(gate.capture(`plan:${id}`), dependencies());
         if (!issued.ok) throw Error(issued.reason);
-        token = issued.value;
+        token = bindInvocation(issued.value);
         plans.set(id, token);
         reviews.delete(id);
         const binding = declared(key)?.work;
@@ -1761,7 +1778,7 @@ export function mountTypedRoute(
             }),
           ),
       },
-      current: (token: InvocationToken) => gate.current(token),
+      current: invocationCurrent,
       // ponytail: a read the route never declared has not run; no caller draws this state (a pane with no read always draws).
       value: (
         read: import("@pe/agent-contracts/route").HostRead | undefined = spec.core,
@@ -1919,6 +1936,8 @@ export function mountTypedRoute(
               message: refusal ?? "Read the current Value before editing",
             };
           try {
+            requireWritable();
+            if (!shellCurrent(token)) throw Error("Stale accepted Work basis");
             const patches = typeof request === "function" ? request() : request;
             const groups = new Map<string, RouteStatePatch[]>();
             for (const p of patches) {
@@ -1953,7 +1972,8 @@ export function mountTypedRoute(
                 notify();
                 try {
                   requireWritable();
-                  if (!basis() || !gate.current(token)) throw Error("Stale accepted Work basis");
+                  if (!basis() || !invocationCurrent(token))
+                    throw Error("Stale accepted Work basis");
                   if (
                     owners.get(id) !== record ||
                     !record.ready ||

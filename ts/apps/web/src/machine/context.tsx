@@ -2,8 +2,8 @@ import {
   createContext,
   useContext,
   useSyncExternalStore,
-  type ReactNode,
   type ComponentType,
+  type ReactNode,
 } from "react";
 import type { OpenPageState } from "./open-page";
 import type { ReadingState } from "@pe/agent-contracts/route";
@@ -26,16 +26,15 @@ export interface OpenOwner {
   ): { refusal: string | null; label: string; run(): Promise<OpenOutcome> };
 }
 export const OpenOwnerContext = createContext<OpenOwner | null>(null);
-let controls: ComponentType<{ children: ReactNode }> | null = null;
-/** App composition supplies the companion control owner; drawings only consume its context. */
-export function installOpenControls(component: ComponentType<{ children: ReactNode }>) {
-  controls = component;
-}
+/** The browser root supplies the companion owner without making route source closures import it. */
+export const OpenControlsFactory = createContext<ComponentType<{ children: ReactNode }> | null>(
+  null,
+);
 export function OpenControlScope({ children }: { children: ReactNode }) {
   const owner = useContext(OpenOwnerContext);
+  const Controls = useContext(OpenControlsFactory);
   if (owner) return children;
-  const Controls = controls;
-  if (!Controls) throw Error("Open controls are not installed");
+  if (!Controls) throw Error("Open controls need a shell owner");
   return <Controls>{children}</Controls>;
 }
 export function useOpenOwner() {

@@ -8,16 +8,14 @@
  */
 import { routeAddress, type History, type RouteKey, type RoutePage } from "@pe/agent-contracts";
 import { localPage, ownsDocument } from "@pe/web-kernel/route/typed-route";
-import { useRouter, useRouterState, type SearchMiddleware } from "@tanstack/react-router";
-import { useEffect, useRef, useSyncExternalStore } from "react";
-import { places } from "../workbench/places";
+import { useRouter, type SearchMiddleware } from "@tanstack/react-router";
+import { useEffect, useRef } from "react";
 import { z } from "zod";
 import type { ViewOwner } from "./view-owner";
 import { causeRefusal } from "./refusal";
 import { useRouteActivity } from "@pe/web-kernel/route/activity";
 import { publicRoutes } from "./route-discovery";
 
-import { commitAddress, rawQuery } from "./address-transport";
 export { commitAddress, rawQuery } from "./address-transport";
 
 type AnyRouter = ReturnType<typeof useRouter>;
@@ -242,24 +240,6 @@ export function useUrlPage<P>(url: UrlPage<P> | null, owner: ViewOwner<P>) {
   }, [router, url, owner, activity]);
 }
 
-/** Defaults are applied by UrlPage.read after merging tab memory and explicit deep-link keys. */
-function tabPageSearch(pathname: string): Record<string, unknown> | undefined {
-  try {
-    const tabs = places.read().tabs;
-    const focused = sessionStorage.getItem("pe.place.focus");
-    const matches = tabs.filter(
-      (tab) => new URL(tab.link, "http://tab.invalid").pathname === pathname,
-    );
-    const tab = matches.find((tab) => tab.id === focused) ?? matches.at(-1);
-    return tab
-      ? Object.fromEntries(new URL(tab.link, "http://tab.invalid").searchParams)
-      : undefined;
-  } catch (error) {
-    console.warn("ts/apps/web/src/route/url.ts: fallback after failure", error);
-    return undefined;
-  }
-}
-
 export function restorePageSearch(memory?: Record<string, unknown>, url?: Record<string, unknown>) {
   return memory || url
     ? {
@@ -270,8 +250,11 @@ export function restorePageSearch(memory?: Record<string, unknown>, url?: Record
 }
 
 /** A document binding and its model fields come from this entry and its resolved target. */
-export function restorableTabSearch(pathname: string, url: URLSearchParams) {
-  const memory = tabPageSearch(pathname);
+export function restorableTabSearch(
+  pathname: string,
+  url: URLSearchParams,
+  memory?: Record<string, unknown>,
+) {
   const spec = publicRoutes.byAddress(pathname)?.typed.spec;
   if (!memory || !spec || !ownsDocument(spec) || url.has("fixture")) return memory;
   if (
@@ -289,23 +272,4 @@ export function restorableTabSearch(pathname: string, url: URLSearchParams) {
   if (spec.focus && restored.selected !== undefined)
     restored.selected = JSON.stringify(restored.selected);
   return restored;
-}
-
-/** Restore before device admission, so a bare fixture Place never falls into the host lane. */
-export function useRestoreTabPage() {
-  useSyncExternalStore(places.subscribe, places.read, places.read);
-  const router = useRouter();
-  const at = useRouterState({ select: (state) => state.location });
-  const memory =
-    "__pePageMove" in at.state || "__peRouteTab" in at.state
-      ? undefined
-      : restorableTabSearch(at.pathname, rawQuery(router));
-  // Memory is codec text: it fills only the keys the URL leaves out, and an explicit value wins.
-  const missing = Object.entries(memory ?? {}).filter(([key]) => !rawQuery(router).has(key));
-  useEffect(() => {
-    if (!missing.length) return;
-    const query = rawQuery(router);
-    for (const [key, value] of missing) query.set(key, String(value));
-    void commitAddress(router, at.pathname, query, { replace: true, ignoreBlocker: true });
-  }, [missing.length > 0, at.href]);
 }

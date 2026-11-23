@@ -3,7 +3,19 @@ import { machineFixture } from "../../../../packages/agent-contracts/tests/machi
 import { expect, test } from "vite-plus/test";
 import { documentRequestSchema, machineInventory } from "@pe/agent-contracts";
 
-import { pinnedDocument, pinsDocument, soleUserDocument } from "#/workbench/sole-user-document";
+import { soleUserDocument } from "#/workbench/sole-user-document";
+import { createShellKernel } from "#/shell/kernel";
+import { parseTarget } from "#/route/target-codec";
+
+const { frame } = createShellKernel({
+  savePlaces: async () => ({ kind: "refused", reason: "closed" }),
+});
+const pinsDocument = (pin?: string | null) => parseTarget(pin) !== null;
+const pinnedDocument = (inventory: ReturnType<typeof machineInventory>, pin?: string) => {
+  const key = parseTarget(pin);
+  const result = frame.target(frame.view(), { needs: "document", inventory, key, sole: null });
+  return key && result.kind === "resolved" ? { kind: "document", key } : null;
+};
 
 const doc = (openId: string) => ({
   openId,

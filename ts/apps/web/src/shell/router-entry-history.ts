@@ -28,6 +28,10 @@ export function routerEntryToken(state: EntryState): EntryToken {
   return token;
 }
 
+export function reachedRouterEntry(state: EntryState): EntryToken | null {
+  return state.peRouterEntry ?? null;
+}
+
 const mint = (search: string): EntryToken => ({
   id: globalThis.crypto.getRandomValues(new Uint32Array(4)).join("-"),
   claimed: true,

@@ -1,35 +1,24 @@
-import { usePlaceViews, PlaceViewsProvider, PublishedPlaceViews } from "../shell/typed-shell";
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { useAtomValue } from "@effect/atom-react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { routeAddress, split, pane } from "@pe/agent-contracts";
+import { routeAddress } from "@pe/agent-contracts";
 import { TypedShell } from "../shell/typed-shell";
 import { routeRegistry } from "../route/registry";
-import { DockSurface, dockChatAddress } from "./hosted-route";
+import { dockChatAddress } from "./hosted-route";
 import { admittedRouterAddress } from "../shell/typed-place-boundary";
-import { DockBand } from "../shell/pane-actions";
+import { BandDestination } from "#/navigation/route-controls";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Button } from "@pe/kit/lang/button";
 import { chipRecipe } from "@pe/kit/lang/chip";
 import { PaneFloorBoundary } from "@pe/kit/lang/pane-resize";
 import { useThreadWorks } from "#/workbench/thread-work";
-import {
-  GraphLayoutView,
-  type GraphLayoutState,
-} from "../../../../packages/kit/src/components/lang/graph-layout";
-import { ChatPlanIntent } from "#/route/situation-ladder";
-import { useWorkbench } from "./provider";
-import { useRouteTabs } from "./tabs";
+import { GraphLayoutView } from "@pe/kit";
+import { RetainedRoutes, useKernelFrame, useShellNavigation } from "#/shell/kernel-root";
 import { RouteTabActions, RouteTabs } from "./route-tabs";
-import { RouteRetention } from "./route-retention";
-import { DOCK_PANES } from "./dock-layout";
 import { paneFrame } from "@pe/web-kernel/route/body";
-import { readLayoutState, writeLayoutState } from "#/shell/layout-state";
+import { writeLayoutState } from "#/shell/layout-state";
 
 /** Where the dock keeps its device layout (the Pea fold); the Pea width keeps its own key. */
 const DOCK_LAYOUT = "pe.dock";
-/** Under these a side folds to its rail: Pea reads thin, a tool needs room for its table. */
-const DOCK_FLOOR = { pea: 140, tools: 420 };
 
 /** Pea starts, connected tools end. Retained route bodies stay mounted behind the tools rail. */
 export function RouteDock({
@@ -39,14 +28,16 @@ export function RouteDock({
   children: ReactNode;
   renderRoute: (body: ReactNode) => ReactNode;
 }) {
-  const { store } = useWorkbench();
+  const shell = useKernelFrame();
+  const tabs = useShellNavigation();
+  if (!shell || !tabs) throw Error("RouteDock requires the shell root");
+  const { frame, view, snapshot } = shell;
+  const layout = snapshot.layout;
   const router = useRouter();
   const chatAddress = useMemo(
     () => dockChatAddress(admittedRouterAddress(router.history)),
     [router],
   );
-  const views = usePlaceViews();
-  const tabs = useRouteTabs();
   const chat = routeRegistry.chat;
   if (!chat) throw Error("The dock requires the registered chat route");
   const [peaHead, setPeaHead] = useState<HTMLDivElement | null>(null);
@@ -54,45 +45,11 @@ export function RouteDock({
   const pea = useRouterState({
     select: (state) => state.location.pathname === routeAddress("chat").path,
   });
-  const plan = useAtomValue(store.atoms.planIntent);
-  const planRefusal = useAtomValue(store.atoms.planRefusal);
-  const intent = useMemo(
-    () =>
-      plan
-        ? {
-            route: plan.route,
-            take: () => store.actions.takePlan(plan.route),
-            refused: (message: string) => store.actions.refusePlan(plan.route, message),
-          }
-        : null,
-    [plan, store],
-  );
-  useEffect(() => {
-    if (plan && plan.route !== tabs.route) store.actions.cancelPlan();
-  }, [plan, tabs.route, store]);
-  // Route view state never controls the conversation pane.
-  // D10 (implementor ruling 2026-11-13, reopenable): the Pea fold is device state, kept the way the
-  // Pea width beside it is (`pe.peaWidth`), so a collapsed Pea stays collapsed across loads.
-  // Only Pea's fold is kept, and only beside an open tool: the tools fold follows the open Place,
-  // and a load with no tool never opens on two rails.
-  const [layout, setLayout] = useState<GraphLayoutState>(() => ({
-    tools: { folded: !tabs.route },
-    pea: { folded: Boolean(tabs.route) && readLayoutState(DOCK_LAYOUT).pea?.folded === true },
-  }));
-  useLayoutEffect(
-    () =>
-      setLayout((prior) => ({
-        ...prior,
-        tools: { ...prior.tools, folded: !tabs.route },
-      })),
-    [tabs.route],
-  );
-  const failure = tabs.failure ?? planRefusal?.message ?? null;
   // A Work pressed on a closed document: its tool says what was kept and how to reconnect, while
   // the source row's remembered Work still finds that document closed. It follows the Place the
   // press opened, whatever conversation is selected.
   const navigate = useNavigate();
-  const closed = useAtomValue(store.atoms.closedWork);
+  const closed = tabs.closedWork;
   const works = useThreadWorks();
   const reconnect =
     closed &&
@@ -112,39 +69,27 @@ export function RouteDock({
     />
   );
   return (
-    <ChatPlanIntent.Provider value={intent}>
+    <>
       {/* Pea and tool pages share this owner so navigation cannot destroy unsent drafts. */}
       <GraphLayoutView
-        layout={split(
-          "route-dock",
-          {
-            axis: "h",
-            // Owner ruling 2026-11-19: "pea is just a helper on a route, the route is meant for the
-            // human". Pea holds a reading width and the tool takes the rest; before, the tool held
-            // 720 and Pea took the rest, which was half of a fresh browser.
-            sized: "start",
-            size: 400,
-            minSize: DOCK_FLOOR.pea,
-            minOtherSize: DOCK_FLOOR.tools,
-            persist: "pe.peaWidth",
-            rails: {
-              start: { title: "pea", collapseBelow: DOCK_FLOOR.pea },
-              end: { title: "tools", collapseBelow: DOCK_FLOOR.tools },
+        layout={layout.dock}
+        panes={Object.fromEntries(
+          layout.slots.map(({ body }) => [
+            body,
+            {
+              label: body,
+              purpose: body === "pea" ? "Conversation" : "Retained tool routes",
+              draws: [],
+              verbs: [],
             },
-          },
-          pane("pea"),
-          pane("tools"),
+          ]),
         )}
-        panes={{
-          pea: { label: "pea", purpose: "Conversation", draws: [], verbs: [] },
-          tools: { label: "tools", purpose: "Retained tool routes", draws: [], verbs: [] },
-        }}
         active={() => true}
         state={{
-          panes: layout,
+          panes: layout.panes,
           onChange: (next) => {
-            setLayout(next);
-            writeLayoutState(DOCK_LAYOUT, { pea: { folded: next.pea?.folded === true } });
+            if (frame.dispatch(view, { kind: "layout", value: next }).kind === "applied")
+              writeLayoutState(DOCK_LAYOUT, { pea: { folded: next.pea?.folded === true } });
           },
         }}
         bodies={{
@@ -152,21 +97,19 @@ export function RouteDock({
             frame(
               tabs.route || pea ? (
                 <PaneFloorBoundary>
-                  <DockBand value={{ node: peaHead }}>
-                    <DockSurface value={{ docked: Boolean(tabs.route), target: tabs.target }}>
-                      <TypedShell
-                        module={chat.module}
-                        fingerprint={chat.fingerprint}
-                        address={tabs.route ? chatAddress : undefined}
-                      />
-                    </DockSurface>
-                  </DockBand>
+                  <BandDestination value={{ node: peaHead }}>
+                    <TypedShell
+                      module={chat.module}
+                      fingerprint={chat.fingerprint}
+                      address={tabs.route ? chatAddress : undefined}
+                    />
+                  </BandDestination>
                 </PaneFloorBoundary>
               ) : (
                 children
               ),
               {
-                ...paneFrame(DOCK_PANES.pea.body),
+                ...paneFrame("fill"),
                 tabs: <div ref={setPeaHead} className="contents" />,
               },
             ),
@@ -179,14 +122,12 @@ export function RouteDock({
                     onOpen={() => void navigate({ to: "/$route", params: { route: "open" } })}
                   />
                 )}
-                <DockBand value={{ node: toolHead }}>
-                  <PlaceViewsProvider value={views}>
-                    <RouteRetention {...tabs} renderRoute={renderRoute} />
-                  </PlaceViewsProvider>
-                </DockBand>
+                <BandDestination value={{ node: toolHead }}>
+                  <RetainedRoutes {...tabs} renderRoute={renderRoute} />
+                </BandDestination>
               </>,
               {
-                ...paneFrame(DOCK_PANES.tools.body),
+                ...paneFrame("fill"),
                 tabs: (
                   <>
                     {strip}
@@ -197,8 +138,7 @@ export function RouteDock({
                   <RouteTabActions
                     tabs={tabs.tabs}
                     active={active}
-                    failure={failure}
-                    onRetry={tabs.retry}
+                    failure={tabs.failure}
                     onChat={() => void tabs.chat()}
                     onDuplicate={tabs.active ? () => void tabs.duplicate() : null}
                     onCloseActive={() => {
@@ -210,8 +150,7 @@ export function RouteDock({
             ),
         }}
       />
-      <PublishedPlaceViews views={views} />
-    </ChatPlanIntent.Provider>
+    </>
   );
 }
 

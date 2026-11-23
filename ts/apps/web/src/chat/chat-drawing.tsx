@@ -44,10 +44,7 @@ import { ThreadBody } from "#/workbench/lens/thread-body";
 import { ComposerBank } from "#/chat/composer-bank";
 import { useThreadPresence } from "#/machine/os-notices";
 
-import {
-  DockSurface as ChatSurfaceProps,
-  type DockSurfaceProps as ChatShellProps,
-} from "../workbench/hosted-route";
+import { useShellNavigation } from "#/shell/kernel-root";
 
 /** A new thread is a draft until its first send; in the tray it replaces Activity meanwhile. */
 function useNewThread() {
@@ -63,7 +60,8 @@ function useNewThread() {
 
 /** The route's threads pane, the one thread navigator. Its count and New go in the kernel's head. */
 export function ThreadsDrawing({ ctx: handle }: { ctx: ChatHandle }) {
-  const { docked = false } = useContext(ChatSurfaceProps);
+  const navigation = useShellNavigation();
+  const docked = Boolean(navigation?.route);
   const {
     store,
     threads,
@@ -132,9 +130,7 @@ export function ThreadsDrawing({ ctx: handle }: { ctx: ChatHandle }) {
           openThread(id);
           reveal("chat");
         }}
-        onWork={(id, route, resumed, closed) =>
-          void store.actions.openWork(id, route, resumed, closed)
-        }
+        onWork={(id, route, resumed, closed) => void navigation?.work(id, route, resumed, closed)}
         onFork={(id, providerId) => {
           // SHIM: S gap 9; replace this Workbench fork callback with the typed host command.
           void forkThread(providerId, id);
@@ -152,17 +148,17 @@ export function ThreadsDrawing({ ctx: handle }: { ctx: ChatHandle }) {
 
 /** The route's chat pane: the transcript and composer, or the tray's Activity ledger. */
 export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
-  const props = useContext(ChatSurfaceProps);
+  const target = useShellNavigation()?.target;
   const registry = useContext(RegistryContext);
   const { currentThreadId, turn } = useWorkbench();
   return (
     <CurrentThreadViewOwner threadKey={currentThreadId} registry={registry} turn={turn}>
-      <ChatSurface {...props} handle={ctx} />
+      <ChatSurface target={target} handle={ctx} />
     </CurrentThreadViewOwner>
   );
 }
 
-function ChatSurface({ target, handle }: ChatShellProps & { handle: ChatHandle }) {
+function ChatSurface({ target, handle }: { target?: string; handle: ChatHandle }) {
   const columnRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

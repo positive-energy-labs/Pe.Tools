@@ -14,6 +14,25 @@ type ReadingMark = { readonly basis: Basis; readonly kind: "success" | "failure"
 
 type RuntimeTraceInput =
   | {
+      readonly kind: "kernel-frame";
+      readonly action: "publish" | "receipt";
+      readonly id: number;
+      readonly version: number;
+    }
+  | {
+      readonly kind: "kernel-frame";
+      readonly action: "dispatch";
+      readonly id: number;
+      readonly version: number;
+      readonly accepted: boolean;
+    }
+  | {
+      readonly kind: "kernel-frame";
+      readonly action: "undo";
+      readonly id: number;
+      readonly accepted: boolean;
+    }
+  | {
       readonly kind: "shell-commit";
       readonly transfer: ShellTransfer;
       readonly bases: ShellVector;

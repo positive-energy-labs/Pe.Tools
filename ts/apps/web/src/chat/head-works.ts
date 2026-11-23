@@ -14,21 +14,13 @@ import {
 } from "@pe/agent-contracts";
 
 import { useWorkHandles } from "#/shell/use-work-handles";
-import {
-  capturedPlace,
-  chatPluginTitle,
-  type CapturedPlace,
-  type ChatPluginRoute,
-} from "#/workbench/chat-plugins";
+import { capturedPlace, chatPluginTitle, type CapturedPlace } from "#/workbench/chat-plugins";
 
 import { publicRoutes } from "#/route/route-discovery";
 import type { HeadWork } from "./proposal-head";
 
 export interface HeadExits {
   open: (place: Extract<CapturedPlace, { ok: true }>) => void;
-  planIn: (place: Extract<CapturedPlace, { ok: true }>) => void;
-  /** The head's last plan, refused in its hosted route. */
-  planRefusal?: { route: ChatPluginRoute; message: string } | null;
 }
 
 type Doc = Record<string, unknown>;
@@ -77,15 +69,13 @@ export function useHeadWorks(
     const place = capturedPlace(route, key, doc, undefined, false);
     // A review names a cell: the route's own page fields for it land on its place; a route that
     // declares none opens as before.
-    const open = (plan: boolean, at?: Record<string, string>) => {
+    const open = (at?: Record<string, string>) => {
       if (!place.ok) {
         setOpenRefusal({ route, message: place.refusal });
         return;
       }
       setOpenRefusal(null);
-      if (plan) exits.planIn(place);
-      else
-        exits.open(at ? { ...place, page: { ...place.page, ...at } as typeof place.page } : place);
+      exits.open(at ? { ...place, page: { ...place.page, ...at } as typeof place.page } : place);
     };
     return heads.flatMap((head: CellsDecl<Doc>): HeadWork[] => {
       const cells = (
@@ -126,13 +116,10 @@ export function useHeadWorks(
                 ]
               : [],
           ),
-          commit: plan
-            ? { word: "apply", run: () => open(true) }
-            : { word: "open", run: () => open(false) },
-          open: (cell) => open(false, cell && head.focus ? head.focus(cell) : undefined),
+          commit: { word: "open", run: () => open() },
+          open: (cell) => open(cell && head.focus ? head.focus(cell) : undefined),
           // A planned Work commits whole: all its cells are one head line (F-B-4).
           ...(plan ? { line: workKey(key) } : {}),
-          ...(exits.planRefusal?.route === route ? { refusal: exits.planRefusal.message } : {}),
           ...(!place.ok ? { refusal: place.refusal } : {}),
           ...(openRefusal?.route === route ? { refusal: openRefusal.message } : {}),
         },

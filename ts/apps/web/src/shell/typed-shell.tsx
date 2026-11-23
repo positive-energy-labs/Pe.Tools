@@ -50,9 +50,9 @@ import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { absentLine, failureLine, retainedLine } from "./reading-line";
 import { typedSubjectDoor } from "./typed-mount.ts";
 import { RouteBand } from "../navigation/route-controls";
-import { leasesView, useRouteViewBridge } from "../route/view-bridge";
-import { createContext, useInsertionEffect, useLayoutEffect } from "react";
-import { useRouteCurrent } from "@pe/web-kernel/route/activity";
+import { leasesView } from "../route/view-bridge";
+import { PlaceView } from "./kernel-root";
+import { shellSlot, type ShellSlot } from "./kernel";
 import { mountTypedRoute, type TypedMount } from "./typed-mount";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 import type { RouteFingerprint } from "@pe/agent-contracts";
@@ -188,6 +188,7 @@ function TypedPlace({
       history,
       readOnly: !!snapshot,
       publicationInstance: instance,
+      admission: place.admission,
       work: { address: null, open: null },
       custody: {
         current: () =>
@@ -414,7 +415,7 @@ export function TypedChrome({
       timeline={<BandTimeline mount={mount} recorded={recorded} />}
     />
   );
-  // A route the host leases no view for publishes none, retained (chat's PlaceViews) or direct.
+  // A route without a host view lease publishes nothing.
   const doc =
     (currentTarget?.kind === "document" ? currentTarget.key : null) ?? `${spec.key}:unbound`;
   return (
@@ -711,83 +712,24 @@ function TypedStart({ mount }: { mount: TypedMount }) {
   );
 }
 
-type View = Parameters<typeof useRouteViewBridge>[0];
-function createViews() {
-  const entries = new Map<string, { view: View; current(): boolean }>();
-  const listeners = new Set<() => void>();
-  let revision = 0;
-  const changed = () => {
-    revision++;
-    for (const listener of listeners) listener();
-  };
-  return {
-    entries,
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    revision: () => revision,
-    put(id: string, view: View, current: () => boolean) {
-      entries.set(id, { view, current });
-      changed();
-    },
-    remove(id: string) {
-      if (entries.delete(id)) changed();
-    },
-  };
-}
-const PlaceViews = createContext<ReturnType<typeof createViews> | null>(null);
-export function usePlaceViews() {
-  return useMemo(createViews, []);
-}
-export const PlaceViewsProvider = PlaceViews.Provider;
-
-/** The selected Place keeps its context when Activity folds its drawing and disconnects effects. */
-export function PlaceView({ view }: { view: View }) {
-  const views = useContext(PlaceViews);
-  return views ? <RetainedView views={views} view={view} /> : <DirectView view={view} />;
-}
-function DirectView({ view }: { view: View }) {
-  useRouteViewBridge(view);
-  return null;
-}
-function RetainedView({ views, view }: { views: ReturnType<typeof createViews>; view: View }) {
-  const id = useMemo(() => crypto.randomUUID(), []),
-    current = useRouteCurrent();
-  useLayoutEffect(() => {
-    views.put(id, view, current);
-  });
-  // Insertion cleanup follows removal, whereas Activity disconnects layout/passive effects on fold.
-  useInsertionEffect(
-    () => () => {
-      queueMicrotask(() => views.remove(id));
-    },
-    [views, id],
-  );
-  return null;
-}
-export function PublishedPlaceViews({ views }: { views: ReturnType<typeof createViews> }) {
-  useSyncExternalStore(views.subscribe, views.revision, views.revision);
-  return [...views.entries].map(([id, entry]) => (
-    <PublishedView key={id} view={{ ...entry.view, thread: undefined, visible: entry.current() }} />
-  ));
-}
-function PublishedView({ view }: { view: View }) {
-  useRouteViewBridge(view);
-  return null;
-}
-
 /** ADR 0035 rules 2, 3 and 8: the sheet, goal and picture slots draw here, the same way on every route, builtin or Pod. */
 export function kernelPane(
   mount: TypedMount,
   id: string,
   ctx: Parameters<TypedMount["spec"]["panes"][string]["draw"]>[0],
 ): ReactNode | null {
+  return contributionSlot(mount, id, ctx)?.body ?? null;
+}
+
+function contributionSlot(
+  mount: TypedMount,
+  id: string,
+  ctx: Parameters<TypedMount["spec"]["panes"][string]["draw"]>[0],
+): ShellSlot<ReactNode> | null {
   const kernel = (mount.spec.panes[id] as { kernel?: "sheet" | "goal" | "picture" }).kernel;
   if (kernel === "picture" && mount.spec.picture)
-    return (
+    return shellSlot(
+      "picture",
       <DrawingBoundary>
         <PicturePane
           ctx={{
@@ -798,15 +740,17 @@ export function kernelPane(
             findings: mount.findings(),
           }}
         />
-      </DrawingBoundary>
+      </DrawingBoundary>,
     );
   if (kernel === "sheet" && mount.spec.sheet)
-    return (
+    return shellSlot(
+      "sheet",
       <SheetPane
         ctx={{ draw: ctx as never, slot: mount.spec.sheet, field: mount.spec.subject?.field }}
-      />
+      />,
     );
-  if (kernel === "goal") return <GoalPane ctx={{ goal: ctx.value.value as Goal }} />;
+  if (kernel === "goal")
+    return shellSlot("pane-body", <GoalPane ctx={{ goal: ctx.value.value as Goal }} />);
   return null;
 }
 

@@ -1,6 +1,6 @@
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
-import { host, seedPlaces } from "./places.test-support";
+import { host, seedPlaces, shellTestPorts } from "./places.test-support";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { route as declareRoute, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as familiesDeclaration } from "../families/route";
@@ -24,18 +24,18 @@ import {
 import { address, routeAddress, type ThreadTab, type WorkKey } from "@pe/agent-contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { appAtomRegistry, routeSearch } from "#/shell/owner";
-import { createChatPageStore } from "./store";
 import { RouteDock } from "./route-panes";
 import { RouteVisibility, useRouteCurrent } from "@pe/web-kernel/route/activity";
 import { admittedRouterAddress } from "#/shell/typed-place-boundary";
 import { searchCodec } from "#/route/address-transport";
 import { SHOWN, urlSettled } from "#/test-journey";
-import { useRestoreTabPage } from "#/route/url";
+import {
+  ShellKernelRoot,
+  ShellNavigation,
+  RestoreShellPage,
+  useShellNavigation,
+} from "#/shell/kernel-root";
 
-const store = createChatPageStore({
-  registry: appAtomRegistry,
-  search: { patch: async () => {} },
-});
 const ducts: ThreadTab = {
   id: "aaaaaaaa-0000-4000-8000-000000000001",
   route: "duct-systems",
@@ -70,9 +70,6 @@ const tabOpen = place(
 );
 const seeded = [ducts, tabA, tabB, tabOpen];
 const places = () => host.read() as ThreadTab[];
-// Only T and U are real host chats; the host list is seeded per test.
-const threads = [{ id: "T" }, { id: "U" }];
-vi.mock("./provider", () => ({ useWorkbench: () => ({ store, threads }) }));
 const hostEvents = vi.hoisted(() => {
   const listeners = new Set<(event: unknown) => void>();
   return { listeners, emit: (event: unknown) => [...listeners].forEach((each) => each(event)) };
@@ -95,9 +92,6 @@ vi.mock("../shell/typed-shell", async (actual) => {
       ),
   };
 });
-vi.mock("#/route/situation-ladder", async () => ({
-  ChatPlanIntent: (await import("react")).createContext(null),
-}));
 vi.mock("#/host/resource-stream", async (actual) => {
   const { useEffect } = await import("react");
   const real = await actual<typeof import("#/host/resource-stream")>();
@@ -190,9 +184,14 @@ function FansProbe() {
   if (!route) throw Error("Fans must be admitted before the router mounts");
   return <TypedShell module={route.typed} fingerprint={route.workFingerprint} />;
 }
-function Restore() {
-  useRestoreTabPage();
+let commands: ReturnType<typeof useShellNavigation>;
+function CommandsProbe() {
+  commands = useShellNavigation();
   return null;
+}
+function shellCommands() {
+  if (!commands) throw Error("Shell navigation has not mounted");
+  return commands;
 }
 async function mount(entry = "/pea?thread=T", strict = false, restore = false, validate = false) {
   if (entry.startsWith("/fans")) {
@@ -204,10 +203,13 @@ async function mount(entry = "/pea?thread=T", strict = false, restore = false, v
     // The app root's search reader (routes/__root.tsx), so router-built hrefs match the app's.
     ...(validate ? { validateSearch: routeSearch } : {}),
     component: () => (
-      <>
-        {restore && <Restore />}
-        <RouteDock renderRoute={(body) => body}>{null}</RouteDock>
-      </>
+      <ShellKernelRoot {...shellTestPorts}>
+        {restore && <RestoreShellPage />}
+        <ShellNavigation>
+          <CommandsProbe />
+          <RouteDock renderRoute={(body) => body}>{null}</RouteDock>
+        </ShellNavigation>
+      </ShellKernelRoot>
     ),
   });
   const routes = [
@@ -268,7 +270,7 @@ test("a tab press expands the tools on that Place; a Work press restores its Pag
   await act(() => router.navigate({ to: "/pea", search: { thread: "T" } } as never));
   expect(tools().closest(".hidden")).toBeTruthy();
   await act(() =>
-    store.actions.openWork("T", "duct-systems", {
+    shellCommands().work("T", "duct-systems", {
       key: { binding: "workspace", route: "duct-systems", target: null, work: "w1" },
       url: "/duct-systems?work=w1",
       reason: null,
@@ -298,7 +300,7 @@ const shown = (router: Awaited<ReturnType<typeof mount>>) => ({
   tab: (router.state.location.state as { __peRouteTab?: { id: string } }).__peRouteTab?.id ?? null,
 });
 const press = (resumed: ReturnType<typeof resume>) =>
-  act(() => store.actions.openWork("T", "duct-systems", resumed));
+  act(() => shellCommands().work("T", "duct-systems", resumed));
 
 test("two documents on one tool: each Work's match restores its own tab's Page and id", async () => {
   const router = await mount();
@@ -459,7 +461,7 @@ test("an admitted Place keeps its codec bytes through open, switch, bare URL res
   await held();
   // Reusing the existing Place (the app's tool entry) keeps its bytes; no legacy re-canonicalization.
   await act(() => router.navigate({ to: "/pea", search: { thread: "T" } } as never));
-  await act(() => store.actions.openTab("fans"));
+  await act(() => shellCommands().open("fans"));
   await held();
   // Tab switch away and back, then Back and Forward through history.
   fireEvent.click(screen.getByRole("button", { name: TAB }));
@@ -497,15 +499,15 @@ test("(d) first Send from a tool promotes in place: tool stays, one thread.place
   await settle();
   const mounted = mounts;
   const placeId = shown(router).tab;
-  threads.push({ id: "NEW" });
+  act(() => host.seedThreads(["T", "U", "NEW"]));
   try {
-    await act(() => store.actions.promoteThread("NEW"));
+    await act(() => shellCommands().promote("NEW"));
     await settle();
     expect(router.state.location.pathname).toBe("/duct-systems");
     expect(search(router)).toMatchObject({ thread: "NEW", target: "C:/Models/Office.rvt" });
     expect(mounts).toBe(mounted);
     expect(shown(router).tab).toBe(placeId);
-    store.actions.sent("NEW");
+    shellCommands().sent("NEW");
     expect(hostCalls("thread.place")).toEqual([
       [
         "thread.place",
@@ -516,7 +518,7 @@ test("(d) first Send from a tool promotes in place: tool stays, one thread.place
       ],
     ]);
   } finally {
-    threads.pop();
+    act(() => host.seedThreads(["T", "U"]));
   }
 });
 
@@ -622,7 +624,7 @@ test("route-view-open with a new binding opens a default Page and borrows no vis
 test("the closed-Work band follows the Place a press opened, with no chat selected, and not another Place", async () => {
   const router = await mount("/pea");
   await act(() =>
-    store.actions.openWork(
+    shellCommands().work(
       "OTHER",
       "duct-systems",
       resume({ binding: "document", route: "duct-systems", target: fixtureDocumentKey(DOC_A) }),
@@ -689,7 +691,7 @@ test("a saved DocumentKey Place keeps its id under StrictMode, /pea and a cross-
   await act(() => router.navigate({ to: "/pea", search: { thread: "U" } } as never));
   await settle();
   await act(() =>
-    store.actions.openWork(
+    shellCommands().work(
       "OTHER",
       "duct-systems",
       resume(
@@ -788,9 +790,9 @@ test("after first-Send promotion and a chat pick, a Pea open keeps one lease and
   await seedPlaces([]);
   const router = await mount("/duct-systems?target=C%3A%2FModels%2FOffice.rvt");
   await settle();
-  threads.push({ id: "NEW" });
+  act(() => host.seedThreads(["T", "U", "NEW"]));
   try {
-    await act(() => store.actions.promoteThread("NEW"));
+    await act(() => shellCommands().promote("NEW"));
     await settle();
     await act(() => router.navigate({ to: "/pea", search: { thread: "NEW" } } as never));
     await settle();
@@ -812,7 +814,7 @@ test("after first-Send promotion and a chat pick, a Pea open keeps one lease and
     expect(document.querySelector("[data-families-probe]")).not.toBeNull();
     expect(screen.getAllByRole("button", { name: "Families" }).length).toBeGreaterThan(0);
   } finally {
-    threads.pop();
+    act(() => host.seedThreads(["T", "U"]));
   }
 });
 

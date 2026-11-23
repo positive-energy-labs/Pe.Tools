@@ -10,13 +10,43 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
-import { RouteBand, BandOutlet, RouteControlsProvider } from "./route-controls";
+import { RouteBand, BandOutlet, RouteControlsProvider, usePalette } from "./route-controls";
+import { ShellKernelRoot } from "#/shell/kernel-root";
 import { TypedShell } from "../shell/typed-shell";
 import { route, paneLayout, scrollBody } from "@pe/web-kernel/route";
 import { module as families } from "../families/route";
 import { workFingerprintSchema } from "@pe/agent-contracts";
 
 afterEach(cleanup);
+
+test("the frame refuses a palette command retained from an older chrome view", async () => {
+  let commands: ReturnType<typeof usePalette> | undefined;
+  function Probe() {
+    const palette = usePalette();
+    commands = palette;
+    return <output>{palette.open ?? "closed"}</output>;
+  }
+  const root = createRootRoute({
+    component: () => (
+      <ShellKernelRoot>
+        <RouteControlsProvider>
+          <Probe />
+        </RouteControlsProvider>
+      </ShellKernelRoot>
+    ),
+  });
+  const router = createRouter({ routeTree: root, history: createMemoryEntryHistory() });
+  await router.load();
+  const view = render(<RouterProvider router={router} />);
+  const original = commands;
+  if (!original) throw Error("The chrome view did not mount");
+  act(() => original.show("global"));
+  expect(view.getByText("global")).toBeDefined();
+  act(() => original.hide());
+  expect(view.getByText("global")).toBeDefined();
+  act(() => commands?.hide());
+  expect(view.getByText("closed")).toBeDefined();
+});
 
 test("two mounted typed routes publish only the addressed route's band", async () => {
   const modules = ["duct-systems", "fans"].map((key) =>

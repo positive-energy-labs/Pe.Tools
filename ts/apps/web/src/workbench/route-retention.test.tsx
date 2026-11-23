@@ -14,7 +14,7 @@ import {
   useRouter,
 } from "@tanstack/react-router";
 import { useRouteActivity, type RouteActivityScope } from "@pe/web-kernel/route/activity";
-import { RouteRetention } from "./route-retention";
+import { RetainedRoutes } from "#/shell/kernel-root";
 import { PlaceBoundary, admittedRouterAddress } from "#/shell/typed-place-boundary";
 import type { AdmittedPlace } from "#/shell/typed-place";
 afterEach(cleanup);
@@ -52,7 +52,7 @@ test.each(["families", "fans", "duct-systems"])(
     function Root() {
       const location = useRouterState({ select: (state) => state.location });
       return (
-        <RouteRetention
+        <RetainedRoutes
           route={location.pathname === path ? route : null}
           active={location.pathname === path ? { id: tab.id } : null}
           tabs={[tab]}
@@ -98,7 +98,7 @@ test("retaining the tools index selects its leaf rather than the root with the s
   await router.load();
   const view = render(
     <RouterContextProvider router={router}>
-      <RouteRetention
+      <RetainedRoutes
         route="home"
         active={null}
         tabs={[]}
@@ -119,7 +119,7 @@ test("an untabbed route keeps custody across its own history push, before the ba
   function Root() {
     const location = useRouterState({ select: (state) => state.location });
     return (
-      <RouteRetention
+      <RetainedRoutes
         route={location.pathname === "/duct-systems" ? "duct-systems" : null}
         active={null}
         tabs={[]}

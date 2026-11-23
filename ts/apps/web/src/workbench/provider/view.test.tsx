@@ -2,10 +2,10 @@ import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/test
 import * as Atom from "effect/reactivity/Atom";
 // @vitest-environment jsdom
 /** First Send from a standalone tool: one chat, seeded only by the composer, the tool kept. */
-import { useContext, useMemo } from "react";
+import { useContext, useMemo, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { seedPlaces } from "../places.test-support";
+import { seedPlaces, shellTestPorts } from "../places.test-support";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -24,7 +24,7 @@ import { WorkbenchProvider } from "./view";
 import { machineFixture } from "../../../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { useThreadHead } from "#/chat/composer-head";
 import { Ladder } from "#/route/ladder";
-import { useRouteTabs } from "../tabs";
+import { ShellKernelRoot, ShellNavigation } from "#/shell/kernel-root";
 
 const client = vi.hoisted(() => ({
   create: vi.fn(async (_provider: string) => ({ id: "NEW", head: { revision: 0 }, modelId: "m" })),
@@ -92,8 +92,14 @@ beforeEach(() => seedPlaces([]));
 let send: ((text: string) => Promise<void>) | null = null;
 let openThread: ((id: string) => void) | null = null;
 let draftTarget: unknown;
+function TestNavigation({ children }: { children: ReactNode }) {
+  return (
+    <ShellKernelRoot {...shellTestPorts}>
+      <ShellNavigation>{children}</ShellNavigation>
+    </ShellKernelRoot>
+  );
+}
 function Probe() {
-  useRouteTabs();
   const context = useContext(WorkbenchContext)!;
   draftTarget = context.draftTarget;
   send = (text) => context.sendPrompt({ text } as never);
@@ -105,12 +111,14 @@ test("first Send from /duct-systems?target=… creates one chat with no targets 
   sessionStorage.clear();
   const root = createRootRoute({
     component: () => (
-      <WorkbenchProvider>
-        <Probe />
-        {/* Stands in for the composer: it lives outside the routed body. */}
-        <input aria-label="draft" />
-        <Outlet />
-      </WorkbenchProvider>
+      <TestNavigation>
+        <WorkbenchProvider>
+          <Probe />
+          {/* Stands in for the composer: it lives outside the routed body. */}
+          <input aria-label="draft" />
+          <Outlet />
+        </WorkbenchProvider>
+      </TestNavigation>
     ),
   });
   const router = createRouter({
@@ -207,12 +215,14 @@ test("a streamed chat chunk updates the transcript without rendering a route pan
   }
   const root = createRootRoute({
     component: () => (
-      <WorkbenchProvider>
-        <PaneConsumer />
-        <TranscriptConsumer />
-        <ComposerConsumer />
-        <Outlet />
-      </WorkbenchProvider>
+      <TestNavigation>
+        <WorkbenchProvider>
+          <PaneConsumer />
+          <TranscriptConsumer />
+          <ComposerConsumer />
+          <Outlet />
+        </WorkbenchProvider>
+      </TestNavigation>
     ),
   });
   const router = createRouter({
@@ -264,10 +274,12 @@ test.each([false, true])(
     };
     const root = createRootRoute({
       component: () => (
-        <WorkbenchProvider>
-          <Probe />
-          <Outlet />
-        </WorkbenchProvider>
+        <TestNavigation>
+          <WorkbenchProvider>
+            <Probe />
+            <Outlet />
+          </WorkbenchProvider>
+        </TestNavigation>
       ),
     });
     const router = createRouter({
@@ -336,11 +348,13 @@ test("on /fans?target=A a new thread's draft binds to A among two open documents
   };
   const root = createRootRoute({
     component: () => (
-      <WorkbenchProvider>
-        <Probe />
-        <DraftDocumentControl />
-        <Outlet />
-      </WorkbenchProvider>
+      <TestNavigation>
+        <WorkbenchProvider>
+          <Probe />
+          <DraftDocumentControl />
+          <Outlet />
+        </WorkbenchProvider>
+      </TestNavigation>
     ),
   });
   const router = createRouter({
@@ -402,10 +416,12 @@ test("a ?target naming a document that is not open leaves the draft unbound, nev
   };
   const root = createRootRoute({
     component: () => (
-      <WorkbenchProvider>
-        <Probe />
-        <Outlet />
-      </WorkbenchProvider>
+      <TestNavigation>
+        <WorkbenchProvider>
+          <Probe />
+          <Outlet />
+        </WorkbenchProvider>
+      </TestNavigation>
     ),
   });
   const router = createRouter({

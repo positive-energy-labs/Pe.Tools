@@ -1,13 +1,13 @@
 import { useState, type ReactNode } from "react";
-import { DockBand } from "./pane-actions";
+import { BandDestination } from "../navigation/route-controls";
 
 /** Standalone route journeys supply the same band outlet as a docked route. */
 export function StandaloneBand({ children }: { children: ReactNode }) {
   const [node, setNode] = useState<HTMLDivElement | null>(null);
   return (
-    <DockBand value={{ node }}>
+    <BandDestination value={{ node }}>
       <div ref={setNode} />
       {children}
-    </DockBand>
+    </BandDestination>
   );
 }

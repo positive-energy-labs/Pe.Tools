@@ -243,9 +243,11 @@ CancelIntent ==
     /\ s.intent.seal # None /\ s.act.status = "idle"
     /\ s' = [s EXCEPT !.intent.seal = None]
 
+FrameViewAllowed(owned, version, current) == owned /\ version = current
+
 Dispatch(v, callerFence) ==
-    /\ OwnsView(v)
-    /\ v.version = Version \/ Drift = "stale_dispatch"
+    /\ FrameViewAllowed(OwnsView(v), v.version, Version)
+       \/ (OwnsView(v) /\ Drift = "stale_dispatch")
     /\ s.act.status = "idle" /\ s.act.seq < (IF s.workload = "frame" THEN 2 ELSE 1)
     /\ s.admission.custody = "controlled" \/ Drift = "dispatch_uncontrolled"
     /\ UsableEvidence /\ s.intent.seal = CurrentBasis

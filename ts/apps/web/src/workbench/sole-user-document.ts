@@ -1,8 +1,6 @@
-import { parseTarget } from "#/route/target-codec";
 import {
   machineInventory,
   resolveCallTarget,
-  resolveInventoryDocument,
   type DocumentRef,
   type DocumentRequest,
   type Machine,
@@ -36,24 +34,5 @@ export function soleUserDocument(machine: Machine | null): DocumentRequest | nul
   return resolveCallTarget({ needs: "document" }, [request], machineInventory(machine)).kind ===
     "resolved"
     ? request
-    : null;
-}
-
-export const pinsDocument = (target?: string | null) => parseTarget(target) !== null;
-
-/**
- * The one open document a `?target` pin names; none when the pin is absent, names no open
- * document, or two Revits hold it. Owner ruling 2026-11-13 (row 12): a thread, including a draft
- * with no id yet, binds to the document the URL names; it keeps no binding of its own to manage.
- */
-export function pinnedDocument(
-  inventory: ReturnType<typeof machineInventory>,
-  target?: string | null,
-): DocumentRequest | null {
-  const parsed = parseTarget(target);
-  if (!parsed) return null;
-  const resolution = resolveInventoryDocument(parsed, inventory);
-  return resolution.kind === "resolved" && resolution.target.kind === "document"
-    ? { kind: "document", key: parsed }
     : null;
 }

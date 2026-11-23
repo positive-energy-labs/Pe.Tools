@@ -14,33 +14,22 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { errorMessage } from "./use-workbench";
 import { EMPTY_HEAD, isReady, useProviders, type HeadDraft } from "./providers";
-import {
-  machineInventory,
-  routeAddress,
-  targetKey,
-  type DocumentRequest,
-} from "@pe/agent-contracts";
+import { routeAddress, targetKey, type DocumentRequest } from "@pe/agent-contracts";
 import { demoThreads } from "#/workbench/thread-navigation";
 import { useEnvironmentReading } from "#/host/environment-state";
 import type { HarnessThreadBody } from "@pe/agent-contracts";
 import { mergeThreadRoster, mergeThreadSummary } from "./thread-merge";
 import { emptyPrompt } from "../prompt";
-import { pinnedDocument, pinsDocument, soleUserDocument } from "#/workbench/sole-user-document";
 import { machineOf } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
+import { useShellNavigation } from "#/shell/kernel-root";
+import { useTargetReader } from "#/route/route-target";
 
 export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const config = useMemo(() => resolveWorkbenchConfig(), []);
   const navigate = useNavigate();
   const router = useRouter();
-  const navigationEpoch = useRef(0);
-  useEffect(() => {
-    let href = router.state.location.href;
-    return router.history.subscribe(({ location }) => {
-      if (location.href !== href) navigationEpoch.current++;
-      href = location.href;
-    });
-  }, [router]);
+  const shell = useShellNavigation();
   const search = useSearch({
     strict: false,
     select: (search) => ({
@@ -101,16 +90,15 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const [draft, setDraft] = useState<HeadDraft>(EMPTY_HEAD);
   // Undefined until the human picks or clears: the draft then shows the sole user document, if any.
   const [chosenTarget, setDraftTarget] = useState<DocumentRequest | null>();
-  const soleDocument = useMachineSlice((reading) => soleUserDocument(machineOf(reading)));
+  const { frame, view } = useTargetReader();
   // Owner ruling 2026-11-13 (row 12): a draft binds to the document the URL's `?target` names. A pin
   // that names a document which is not open binds nothing: the sole user document is the default
   // only when the URL names no document, never a guess in place of the one it named. This is the
   // draft's one owner; the picker draws it.
-  const pinned = useMachineSlice((reading) =>
-    pinnedDocument(machineInventory(machineOf(reading) ?? undefined), search.target),
+  const targetDefault = useMachineSlice((reading) =>
+    frame.draftTarget(view, search.target, machineOf(reading)),
   );
-  const draftTarget =
-    chosenTarget !== undefined ? chosenTarget : pinsDocument(search.target) ? pinned : soleDocument;
+  const draftTarget = chosenTarget !== undefined ? chosenTarget : targetDefault;
   const [error, setError] = useState<string>();
 
   // `?fixture=<seed>`: the transcript shows that seed's thread and nothing is fetched.
@@ -234,7 +222,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
 
   const creatingThread = useRef<{
     address: string;
-    epoch: number;
+    entry: typeof router.history.location;
     promise: Promise<string>;
   } | null>(null);
   /** Only an explicit create/send promotes a browser draft; one in-flight create owns its address. */
@@ -242,10 +230,10 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     const source = router.state.location;
     if (!remote)
       return Promise.reject(Error("Fixture threads are read-only; open a real draft to send."));
-    const epoch = navigationEpoch.current;
+    const entry = router.history.location;
     if (creatingThread.current)
       return creatingThread.current.address === source.href &&
-        creatingThread.current.epoch === epoch
+        creatingThread.current.entry === entry
         ? creatingThread.current.promise
         : Promise.reject(
             Error("Another draft is being created; wait for its outcome before sending here."),
@@ -261,7 +249,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       ? [{ request: draftTarget }]
       : [];
     const current = () =>
-      router.state.location.href === source.href && navigationEpoch.current === epoch;
+      router.state.location.href === source.href && router.history.location === entry;
     const promise = (async () => {
       const created = await client.create(drafted.id);
       try {
@@ -286,14 +274,15 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
         for (const [id, value] of Object.entries(draft.traits))
           await client.trait(created.id, id, value);
         if (!current()) throw Error("The Place changed during creation.");
-        await store.actions.promoteThread(created.id);
+        if (!shell) throw Error("The workspace is not ready to promote this draft.");
+        await shell.promote(created.id);
         const promoted = router.state.location.href;
-        const promotedEpoch = navigationEpoch.current;
+        const promotedEntry = router.history.location;
         await refreshThreads();
         if (
           router.state.location.search.thread !== created.id ||
           router.state.location.href !== promoted ||
-          navigationEpoch.current !== promotedEpoch
+          router.history.location !== promotedEntry
         )
           throw Error("The Place changed after promotion.");
         return created.id;
@@ -305,7 +294,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     })().finally(() => {
       creatingThread.current = null;
     });
-    creatingThread.current = { address: source.href, epoch, promise };
+    creatingThread.current = { address: source.href, entry, promise };
     return promise;
   }, [
     client,
@@ -316,7 +305,7 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
     router,
     sendRefusal,
     refreshThreads,
-    store,
+    shell,
     threads,
   ]);
 
@@ -329,11 +318,11 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
       const ok = await attempt(async () =>
         client
           .prompt(currentThreadId || (await createThread()), { ...input, text })
-          .then(() => store.actions.sent(router.state.location.search.thread ?? "")),
+          .then(() => shell?.sent(router.state.location.search.thread ?? "")),
       );
       if (!ok) throw Error("Send failed");
     },
-    [attempt, client, createThread, currentThreadId, router, store],
+    [attempt, client, createThread, currentThreadId, router, shell],
   );
 
   const onThread = useCallback(

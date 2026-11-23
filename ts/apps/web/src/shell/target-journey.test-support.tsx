@@ -17,9 +17,9 @@ import { peReadings } from "../host/resource-stream";
 import { readingAtom } from "../host/resource-state";
 import { routeRegistry } from "../route/registry";
 import "../route/builtin-routes";
-import { useRestoreTabPage } from "../route/url";
+import { RestoreShellPage, RetainedRoutes, ShellKernelRoot } from "./kernel-root";
+import { hostList } from "../workbench/places.test-support";
 import { searchCodec } from "../route/address-transport";
-import { RouteRetention } from "../workbench/route-retention";
 import { hosted, type JourneyDocument, type Native } from "./mounted-journey.test-support";
 import { StandaloneBand } from "./band.test-support";
 import { appAtomRegistry } from "./owner";
@@ -42,10 +42,6 @@ const world = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   ports: (_openId: string | undefined): object => ({}),
   mounts: [] as unknown[],
-  places: { tabs: [] as { id: string; link: string }[] },
-}));
-vi.mock("../workbench/places", () => ({
-  places: { read: () => world.places, subscribe: () => () => {} },
 }));
 const census = (notify: () => void) => {
   world.listeners.add(notify);
@@ -161,20 +157,37 @@ export async function targetJourney(
   };
   open(start.open);
   if (start.machinePending) world.machine = { state: "absent" };
-  world.places = {
-    tabs: start.remembered ? [{ id: "remembered", link: `/${route}?${start.remembered}` }] : [],
-  };
+  const placeHost = hostList();
+  if (start.remembered)
+    placeHost.seed([
+      {
+        id: "00000000-0000-4000-8000-000000000001",
+        route,
+        at: "2026-11-23T00:00:00Z",
+        link: `/${route}?${start.remembered}`,
+      },
+    ]);
   const path = `/${route}`;
   const Tool = () => <TypedShell module={module} fingerprint={routeRegistry[route]!.fingerprint} />;
   const root = createRootRoute({
-    component: () => {
-      useRestoreTabPage();
-      return start.browserHistory ? (
-        <RouteRetention route={route} active={null} tabs={[]} ready renderRoute={(body) => body} />
-      ) : (
-        <Tool />
-      );
-    },
+    component: () => (
+      <>
+        <ShellKernelRoot readings={placeHost.readings} savePlaces={placeHost.savePlaces}>
+          <RestoreShellPage />
+        </ShellKernelRoot>
+        {start.browserHistory ? (
+          <RetainedRoutes
+            route={route}
+            active={null}
+            tabs={[]}
+            ready
+            renderRoute={(body) => body}
+          />
+        ) : (
+          <Tool />
+        )}
+      </>
+    ),
   });
   const href = (search: URLSearchParams) => `${path}?${search}`;
   const previous = { state: window.history.state, href: window.location.href };
@@ -275,7 +288,6 @@ export async function targetJourney(
         history.destroy();
         window.history.replaceState(previous.state, "", previous.href);
       }
-      world.places = { tabs: [] };
       world.mounts.length = 0;
       await Promise.all(files.map((doc) => hosts[doc].close()));
     },

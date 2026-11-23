@@ -15,7 +15,7 @@ import { SettingsBody } from "./body";
 import { machineOf } from "./model";
 import { ShareSettings } from "./share";
 import { UpdateGroup } from "./update";
-import { installOpenControls, OpenOwnerContext, type OpenOwner } from "./context";
+import { OpenOwnerContext, type OpenOwner } from "./context";
 
 const surface = vi.hoisted(() => ({ surface: "web", native: false }));
 const go = vi.hoisted(() => vi.fn());
@@ -70,10 +70,11 @@ test("the addressed Revit settings group supplies its lifecycle scope", () => {
     version: () => 0,
     busy: () => null,
   } as unknown as OpenOwner;
-  installOpenControls(({ children }) => (
-    <OpenOwnerContext value={owner}>{children}</OpenOwnerContext>
-  ));
-  render(<SettingsBody reading={MACHINE_SEEDS["patch-bay"]} fixture shell="web" group="revit" />);
+  render(
+    <OpenOwnerContext value={owner}>
+      <SettingsBody reading={MACHINE_SEEDS["patch-bay"]} fixture shell="web" group="revit" />
+    </OpenOwnerContext>,
+  );
   expect(screen.getByLabelText("Revit runtime")).toBeTruthy();
 });
 

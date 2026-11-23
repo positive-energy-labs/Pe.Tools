@@ -76,7 +76,6 @@ export function RouteTabActions({
   tabs,
   active,
   failure,
-  onRetry,
   onChat,
   onDuplicate,
   onCloseActive,
@@ -84,7 +83,6 @@ export function RouteTabActions({
   tabs: readonly ThreadTab[];
   active: string | null;
   failure: string | null;
-  onRetry: () => void;
   onChat: () => void;
   onDuplicate: (() => void) | null;
   onCloseActive: () => void;
@@ -101,9 +99,6 @@ export function RouteTabActions({
               <span className="sr-only">{failure}</span>
             </span>
           </TooltipHint>
-          <Button label="Retry saving Places" onClick={onRetry}>
-            Retry
-          </Button>
           {tabs.length === 0 && (
             <Button label="Discard unavailable link and open chat" onClick={onChat}>
               Open chat

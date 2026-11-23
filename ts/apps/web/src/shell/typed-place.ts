@@ -3,6 +3,7 @@ import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import type { RouteActivityScope } from "@pe/web-kernel/route/activity";
 import type { AdmittedAddressPort } from "./typed-address";
 import { freezePage } from "./freeze-page";
+import type { AdmissionPort } from "./admission-port";
 
 export type PlaceInput = Readonly<{
   address: AdmittedAddressPort;
@@ -14,12 +15,14 @@ export type PlaceInput = Readonly<{
   history?: import("./history.ts").HistorySnapshot;
   readOnly?: boolean;
   publicationInstance?: string;
+  admission?: AdmissionPort;
 }>;
 
 type Disposable = { dispose(): void };
 export interface AdmittedPlace<State extends Disposable> extends Disposable {
   readonly address: AdmittedAddressPort & { revision(): number };
   readonly fixture: string | null;
+  readonly admission?: AdmissionPort;
   current(): boolean;
   visible(): boolean;
   setVisible(visible: boolean): void;
@@ -41,6 +44,7 @@ export function createAdmittedPlace<State extends Disposable>(options: {
   readonly search: URLSearchParams;
   readonly memory?: unknown;
   readonly visible: boolean;
+  readonly admission?: AdmissionPort;
 }): AdmittedPlace<State> {
   const { scope } = options;
   let disposed = false;
@@ -51,7 +55,7 @@ export function createAdmittedPlace<State extends Disposable>(options: {
   let owner: string | null = null;
   let ownerFields: readonly string[] = [];
   const addressListeners = new Set<(traversed?: boolean) => void>();
-  const current = () => !disposed && visible && scope.current();
+  const current = () => !disposed && visible && (options.admission?.current() ?? scope.current());
   let revision = 0;
   let ownerEntry: string | undefined | null = null;
   const currentEntry = () => options.address.entry?.();
@@ -62,6 +66,7 @@ export function createAdmittedPlace<State extends Disposable>(options: {
     addressListeners.forEach((listener) => listener(traversed));
   });
   const place: AdmittedPlace<State> = {
+    admission: options.admission,
     fixture: fixtureName(Object.fromEntries(options.search)),
     address: {
       read: () => new URLSearchParams(current() ? options.address.read() : captured),

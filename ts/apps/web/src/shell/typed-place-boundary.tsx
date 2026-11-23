@@ -3,6 +3,7 @@ import { RouteVisibility, useRouteActivity } from "@pe/web-kernel/route/activity
 import { createAdmittedPlace, type AdmittedPlace } from "./typed-place";
 import type { AdmittedAddressPort } from "./typed-address";
 import { routerEntryToken, type EntryHistory } from "./router-entry-history";
+import { AdmissionScope } from "./admission-port";
 
 /** The router's existing history is the only URL owner; writes also notify Back/Forward listeners. */
 export function admittedRouterAddress(history: EntryHistory): AdmittedAddressPort {
@@ -35,6 +36,7 @@ export function PlaceBoundary<State extends { dispose(): void }>({
   children: (place: AdmittedPlace<State>) => ReactNode;
 }) {
   const scope = useRouteActivity();
+  const admission = useContext(AdmissionScope);
   const visible = useContext(RouteVisibility);
   const held = useRef<AdmittedPlace<State> | null>(null);
   const lifetime = useRef({ identity, address, scope });
@@ -62,6 +64,7 @@ export function PlaceBoundary<State extends { dispose(): void }>({
           )
         : address.read();
       place = createAdmittedPlace<State>({
+        admission: admission ?? undefined,
         scope: scope ?? {
           pathname: path,
           search: Object.fromEntries(captured),
@@ -84,7 +87,7 @@ export function PlaceBoundary<State extends { dispose(): void }>({
         held.current = null;
       }
     };
-  }, [identity, address, scope, visible, path]);
+  }, [identity, address, scope, visible, path, admission]);
   return ready && lifetime.current.identity === identity && lifetime.current.address === address
     ? children(ready)
     : null;
