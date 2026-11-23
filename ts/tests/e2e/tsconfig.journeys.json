@@ -17,6 +17,7 @@
     "snowdon-pod.ts",
     "../journey-fixtures/conversation-work.fixture.ts",
     "../../products/fans/web/journeys/*.ts",
+    "../../products/rooms/web/journeys/j-shell-rooms-stage.ts",
     "../../products/duct-systems/web/journeys/*.ts",
     "../../products/duct-systems/web/journeys/*.tsx",
     "../journey-fixtures/*.ts"
