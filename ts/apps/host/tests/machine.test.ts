@@ -1,4 +1,4 @@
-import { testJournal } from "./effect-test.ts";
+import { testJournal, testSpawner } from "./effect-test.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { chatValue, discoveryMachine, type ActionReceipt, type Machine } from "@pe/agent-contracts";
 import type {
@@ -15,7 +15,7 @@ import {
   type HeldTarget,
 } from "../src/machine.ts";
 import { machineOwner, settle, type PromiseMachineSources } from "./effect-test.ts";
-import type { Providers } from "../src/harness/providers.ts";
+import { createProviders, type Providers } from "../src/harness/providers.ts";
 import { unreadLeg } from "../src/update-reader.ts";
 import { planAcquisition } from "../src/acquisition.ts";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
@@ -485,7 +485,7 @@ test("a keyed SDK census survives the chat machine decoder", async () => {
   const sources = machineSources(
     testJournal(),
     undefined,
-    {} as Providers,
+    createProviders({ spawner: testSpawner(), probeOnStart: false }),
     fixture().sources.update,
   );
   try {
