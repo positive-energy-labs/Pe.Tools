@@ -356,7 +356,9 @@ test("HTTP addressless Work survives workspace recreation and Save As ingest mov
       toKey,
       fromFence,
       toFence,
-      sourceClosed: false,
+      ...("sourceClosed" in documentLineageEventSchema.unwrap().shape
+        ? { sourceClosed: false }
+        : {}),
     });
     await shell.ingest({
       documents: [{ key: fromKey, fence: fromFence, binding: { address: null, ref: open.open } }],
