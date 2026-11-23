@@ -1,0 +1,65 @@
+# Shell TLA+ suite
+
+Run from `ts/` before implementing a slice with ordering or concurrency.
+
+```sh
+pnpm tla
+pnpm tla check ShellReadings Churn
+pnpm tla check TransitionAdmission --mutants
+pnpm tla check KernelComposition --json
+```
+
+With no model names, the runner checks every default config, then every
+mutant. With names, `--mutants` adds those models' mutants. Use `--json` for
+one JSON object per config on stdout. The same rows append to
+`PE_TLA_LOG`, or to the checkout's `.artifacts/tla-runs.jsonl` by default.
+Raw TLC output is in `.artifacts/tla-output/`.
+
+The first run downloads the pinned Temurin JDK and TLC 2.19 to
+`.artifacts/tla-toolchain/` and verifies their SHA-256 digests. Extraction
+uses the system's `tar`. The default caps TLC at 24 workers. On the 24-thread
+development machine, the Admission, Composition, and ViewLease checks took
+55 s with one worker, 17 s with eight, and 15 s with 24. Set
+`PE_TLA_WORKERS` to measure on another machine.
+
+## Add a slice
+
+1. Put `Model.tla` and `Model.cfg` in [models](models). Use a small
+   finite scope that reaches the orderings the slice needs to distinguish.
+2. Add `Model__Mutant_Bug.cfg` with a drift setting, the invariant it
+   should violate, and the comment `\* target: InvariantName`. A named
+   action invariant in `PROPERTIES` also works. The gate fails on a
+   survivor, deadlock, checker error, or violation of a different rule.
+3. Run the model and its mutants, then write the slice code and replay
+   the critical orderings against it. The shell ledger requires a cold
+   false-green read and real-code trace hooks. [Ruling 2](../../../docs/features/shell/LEDGER.md)
+
+## State budget and cold read
+
+Every config has a three-minute run budget. Report an overrun with its
+scope and last frontier. Look first for redundant state or independent
+writers. Keep wider experimental scopes as `Model__Scope_Name.cfg` and
+select them explicitly with `pnpm tla check Model__Scope_Name`.
+
+Class each variable as real, derivable, or check-only. Name the model
+values that can be permuted without changing behavior. Rerun at the same
+scope with `SYMMETRY` and a `VIEW` that omits check-only state. Report the
+before and after distinct counts and the drop. Check that the quotient
+preserves enabled actions and the verdicts it claims, and run liveness
+separately when a reduction would hide progress.
+
+## Imported checks
+
+- `TransitionAdmission` keeps the round-4 one-entry, epoch-3 liveness
+  scope. `TransitionMonitor` checks exactness at that scope. The optional
+  full two-entry config retains the wider scope that exceeded the round-4
+  budget. The traversal mutant uses two entries to reach Back and Forward.
+- `ShellReadings` builds on the F6 Neon model's four-domain cut and act
+  checks, with buffered selection and the cold review's stronger
+  convergence property. `Churn` checks continuous progress with two
+  independently delivered domains.
+
+The experiment at `b919f122` records nine false-green trace-driver holes
+in `ts/tools/kernel-tla/REPORT.md`. Use it when wiring each slice's traces:
+restrict silent transitions, require provenance for host history and
+identities, and confirm the invariants exercise reachable failure paths.
