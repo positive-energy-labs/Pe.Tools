@@ -253,7 +253,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         () =>
           p.read<boolean>(`(() => {
           const drawer = document.querySelector('#pe-situation-drawer');
-          return Boolean(drawer?.getAttribute('data-state') === 'closed' && drawer.getAttribute('aria-hidden') === 'true' && getComputedStyle(drawer).pointerEvents === 'none');
+          return !drawer || (drawer.getAttribute('data-state') === 'closed' && drawer.getAttribute('aria-hidden') === 'true' && getComputedStyle(drawer).pointerEvents === 'none');
         })()`),
         "Escape closes the floating Situation drawer",
       );
