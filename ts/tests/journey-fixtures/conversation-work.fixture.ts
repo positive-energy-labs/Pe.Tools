@@ -133,11 +133,10 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
     ),
   );
   const at = "2026-10-24T00:00:00.000Z";
-  const workUrl = `/fans?target=${encodeURIComponent(OFFICE_ADDRESS)}`;
+  const workUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey(OFFICE_ADDRESS))}`;
   const retainedPage = "15";
   const placeId = "cac00000-0000-4000-8000-000000000011";
-  // Real older Places carry only an exact open ref; the Work producer carries no `from`.
-  const placeUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey({ session: "closed-session", openId: "closed-open" }))}&contextRadiusFt=${encodeURIComponent(retainedPage)}`;
+  const placeUrl = `${workUrl}&contextRadiusFt=${encodeURIComponent(retainedPage)}`;
   const unsavedUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey(UNSAVED_REF))}`;
   for (const [kind, id] of Object.entries(CONVERSATION_THREADS)) {
     const office = kind === "office";
@@ -174,7 +173,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
                 {
                   id: "cac00000-0000-4000-8000-000000000012",
                   route: "takeoffs",
-                  link: `/takeoffs?target=${encodeURIComponent(OFFICE_ADDRESS)}`,
+                  link: `/takeoffs?target=${encodeURIComponent(fixtureDocumentKey(OFFICE_ADDRESS))}`,
                   at,
                 },
               ]
@@ -195,7 +194,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
                     id: "office-document",
                     name: "Office model",
                     address: OFFICE_ADDRESS,
-                    refs: [{ session: "closed-session", openId: "closed-open" }],
+                    key: fixtureDocumentKey(OFFICE_ADDRESS),
                   },
                 ]
               : unsaved
@@ -204,7 +203,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
                       id: "unsaved-document",
                       name: "Unsaved design",
                       address: null,
-                      refs: [UNSAVED_REF],
+                      key: fixtureDocumentKey(UNSAVED_REF),
                     },
                   ]
                 : [],
@@ -234,7 +233,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
               sessionUpdate: "agent_message_chunk",
               content: {
                 type: "text",
-                text: "Review 1001 and 1002. Example `1003`; [1004](https://example.invalid/element).",
+                text: "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element).",
               },
             },
           },

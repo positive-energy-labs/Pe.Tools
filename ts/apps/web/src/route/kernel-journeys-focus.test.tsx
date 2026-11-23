@@ -3,7 +3,7 @@ import { fixtureTimeline } from "../shell/fixture-work-door";
 import { timelineReceipts } from "../../../host/src/reads/work-timeline";
 import { refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
-import { host as placesHost, seedPlaces } from "../workbench/places.test-support";
+import { host as placesHost, seedPlaces, shellTestPorts } from "../workbench/places.test-support";
 // @vitest-environment jsdom
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { useState, useSyncExternalStore } from "react";
@@ -1859,12 +1859,14 @@ test("JZ E8-12 close Home clears a capacity refusal and permits another Place", 
     { appAtomRegistry },
     { RouteDock },
     { createChatPageStore },
+    { ShellKernelRoot, ShellNavigation },
   ] = await Promise.all([
     import("@tanstack/react-router"),
     import("@effect/atom-react"),
     import("../shell/owner"),
     import("../workbench/route-panes"),
     import("../workbench/store"),
+    import("../shell/kernel-root"),
   ]);
   await import("../routes/__root");
   vi.spyOn(await import("../navigation/surface-host"), "useSurfaceHost").mockReturnValue({
@@ -1918,7 +1920,11 @@ test("JZ E8-12 close Home clears a capacity refusal and permits another Place", 
   const root = createRootRoute({
     component: () => (
       <RegistryContext.Provider value={appAtomRegistry}>
-        <RouteDock renderRoute={(body) => body}>{null}</RouteDock>
+        <ShellKernelRoot {...shellTestPorts}>
+          <ShellNavigation>
+            <RouteDock renderRoute={(body) => body}>{null}</RouteDock>
+          </ShellNavigation>
+        </ShellKernelRoot>
       </RegistryContext.Provider>
     ),
   });

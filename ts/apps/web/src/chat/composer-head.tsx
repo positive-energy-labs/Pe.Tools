@@ -15,7 +15,7 @@ import {
 import { X } from "lucide-react";
 import { Popover } from "@base-ui/react/popover";
 import { PopupFrame } from "@pe/kit/lang/list-popup";
-import { useAtomValue } from "@effect/atom-react";
+import { useShellNavigation } from "#/shell/kernel-root";
 
 import { Button } from "@pe/kit/lang/button";
 import { Tag } from "@pe/kit/lang/chip";
@@ -30,7 +30,7 @@ export type { ChatHandle } from "./owner-ports";
 import { PrimaryRouteControls } from "#/navigation/route-controls";
 import { RouteHelpButton } from "#/route/help";
 import { useThreadScope } from "#/chat/scope";
-import { pinnedDocument } from "#/workbench/sole-user-document";
+import { parseTarget, useTargetReader } from "#/route/route-target";
 import { selectPlan, selectRunStatus, selectTitle } from "@pe/agent-contracts/chat-state";
 import { useTranscript, useWorkbench } from "#/workbench/provider";
 
@@ -202,7 +202,10 @@ export function ComposerPickers({
   // A new thread under a `?target` address pin binds to the one open document at that address,
   // once per thread: "new" keeps the URL's document. A later clear in the picker stands.
   const pinned = useRef<string | null>(null);
-  const pinKey = pinnedDocument(inventory, urlTarget)?.key ?? null;
+  const { frame, view } = useTargetReader();
+  const key = parseTarget(urlTarget);
+  const pin = frame.target(view, { needs: "document", key, inventory, sole: null });
+  const pinKey = pin.kind === "resolved" ? key : null;
   useEffect(() => {
     if (!pinKey || head.stale || !head.hydrated || head.targets.length) return;
     if (pinned.current === currentThreadId) return;
@@ -284,13 +287,12 @@ export function ComposerState(_: { situation: ChatSituation }) {
 
 /** The Work the bound document holds: the top of the composer box. */
 export function ComposerWork({ situation }: { situation: ChatSituation }) {
-  const { store, cancel, currentThreadId } = useWorkbench();
+  const { cancel, currentThreadId } = useWorkbench();
+  const navigation = useShellNavigation();
   const { documentKey, ladder } = situation;
   const works = useHeadWorks(documentKey, ladder.docWord ?? "document", {
     // keep: a review lands on the open tab without resetting the system the person chose.
-    open: (place) => void store.actions.openTab(place.route, place.page, place.carry, true),
-    planIn: (place) => store.actions.planIn(place.route, place.page, place.carry),
-    planRefusal: useAtomValue(store.atoms.planRefusal),
+    open: (place) => void navigation?.open(place.route, place.page, place.carry, true),
   });
   return (
     <>

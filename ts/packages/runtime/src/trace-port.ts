@@ -12,7 +12,45 @@ import type {
 
 type ReadingMark = { readonly basis: Basis; readonly kind: "success" | "failure" };
 
+export type AdmissionTraceMark = {
+  readonly documents: readonly number[];
+  readonly entries: readonly {
+    readonly token: number;
+    readonly pin: number;
+    readonly key: number;
+    readonly fields: readonly (readonly [number, number])[];
+  }[];
+  readonly cursor: number;
+  readonly request: {
+    readonly pin: number;
+    readonly fields: readonly (readonly [number, number])[];
+  } | null;
+  readonly target: number;
+  readonly phase: "idle" | "loading" | "ready";
+  readonly visible: readonly (readonly [number, number])[];
+  readonly parks: readonly (readonly [number, readonly (readonly [number, number])[]])[];
+};
+
 type RuntimeTraceInput =
+  | {
+      readonly kind: "kernel-frame";
+      readonly action: "publish" | "receipt";
+      readonly id: number;
+      readonly version: number;
+    }
+  | {
+      readonly kind: "kernel-frame";
+      readonly action: "dispatch";
+      readonly id: number;
+      readonly version: number;
+      readonly accepted: boolean;
+    }
+  | {
+      readonly kind: "kernel-frame";
+      readonly action: "undo";
+      readonly id: number;
+      readonly accepted: boolean;
+    }
   | {
       readonly kind: "shell-commit";
       readonly transfer: ShellTransfer;
@@ -37,6 +75,12 @@ type RuntimeTraceInput =
       readonly outcome: ShellActRefusal | { readonly kind: "dispatched" };
     }
   | { readonly kind: "basis"; readonly incoming: ReadingMark; readonly current: ReadingMark }
+  | {
+      readonly kind: "transition-admission";
+      readonly action: string;
+      readonly before: AdmissionTraceMark;
+      readonly after: AdmissionTraceMark;
+    }
   | {
       readonly kind: "obligation";
       readonly signal: ObligationEvent;

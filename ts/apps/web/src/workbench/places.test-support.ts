@@ -1,8 +1,7 @@
-import { afterEach, vi } from "vite-plus/test";
-import { Places, places } from "./places";
 import type { ThreadTab } from "@pe/agent-contracts";
 import type { peClient } from "#/host/pe-client";
-import type { Readings } from "#/host/resource-stream";
+import { shellReadings, type Readings } from "#/host/resource-stream";
+import { createShellKernel } from "#/shell/kernel";
 import { basis, compareBasis } from "@pe/runtime/basis";
 import {
   shellDomains,
@@ -12,12 +11,14 @@ import {
 export function hostList() {
   let tabs: ThreadTab[] = [];
   let sequence = 0;
+  let threadRevision = 0;
+  let threadIds = ["T", "U"];
   const bases = (): ShellVector => ({
     Machine: basis(1, 0, 0),
     Inventory: basis(1, 0, 0),
     Places: basis(1, 0, sequence),
     Attention: basis(1, 0, 0),
-    Threads: basis(1, 0, 0),
+    Threads: basis(1, 0, threadRevision),
   });
   const full = () => {
     const vector = bases();
@@ -30,7 +31,12 @@ export function hostList() {
         vector,
         outcome: {
           kind: "success",
-          value: domain === "Places" ? { places: tabs, fields: {} } : null,
+          value:
+            domain === "Places"
+              ? { places: tabs, fields: {} }
+              : domain === "Threads"
+                ? { heads: threadIds.map((id) => ({ id })) }
+                : null,
         },
       })),
     };
@@ -62,27 +68,41 @@ export function hostList() {
   return {
     client,
     stream,
+    readings: shellReadings(stream),
+    savePlaces: (places: ThreadTab[], basis: ShellVector["Places"]) =>
+      client.call("places.put", {
+        body: { kind: "replace-tabs", places, reads: { Places: basis } },
+      }),
     read: () => tabs,
     seed: (next: ThreadTab[]) => {
       tabs = next;
       sequence++;
       emit();
     },
+    seedThreads(ids: string[]) {
+      threadIds = ids;
+      threadRevision = ++sequence;
+      emit();
+    },
   };
 }
 export const host = hostList();
-let stop: (() => void) | undefined;
-afterEach(() => {
-  stop?.();
-  stop = undefined;
-});
+export const shellTestPorts = { readings: host.readings, savePlaces: host.savePlaces };
 export async function seedPlaces(tabs: ThreadTab[]) {
-  stop?.();
   host.seed(tabs);
-  const window = new Places(host.client, host.stream);
-  vi.spyOn(places, "read").mockImplementation(window.read);
-  vi.spyOn(places, "subscribe").mockImplementation(window.subscribe);
-  vi.spyOn(places, "save").mockImplementation(window.save.bind(window));
-  stop = window.subscribe(() => {});
   await Promise.resolve();
+}
+
+export function testShell(host: ReturnType<typeof hostList>, stream = host.stream) {
+  const { root, frame } = createShellKernel({ savePlaces: host.savePlaces });
+  return {
+    root,
+    frame,
+    start: () => shellReadings(stream).subscribe(root.offer),
+    read() {
+      const snapshot = frame.read(frame.view());
+      if (!snapshot) throw Error("Shell did not publish an initial view");
+      return snapshot;
+    },
+  };
 }

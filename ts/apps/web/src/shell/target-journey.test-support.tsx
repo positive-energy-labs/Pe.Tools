@@ -17,9 +17,9 @@ import { peReadings } from "../host/resource-stream";
 import { readingAtom } from "../host/resource-state";
 import { routeRegistry } from "../route/registry";
 import "../route/builtin-routes";
-import { useRestoreTabPage } from "../route/url";
+import { RestoreShellPage, RetainedRoutes, ShellKernelRoot } from "./kernel-root";
+import { hostList } from "../workbench/places.test-support";
 import { searchCodec } from "../route/address-transport";
-import { RouteRetention } from "../workbench/route-retention";
 import { hosted, type JourneyDocument, type Native } from "./mounted-journey.test-support";
 import { StandaloneBand } from "./band.test-support";
 import { appAtomRegistry } from "./owner";
@@ -42,10 +42,6 @@ const world = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   ports: (_openId: string | undefined): object => ({}),
   mounts: [] as unknown[],
-  places: { tabs: [] as { id: string; link: string }[] },
-}));
-vi.mock("../workbench/places", () => ({
-  places: { read: () => world.places, subscribe: () => () => {} },
 }));
 const census = (notify: () => void) => {
   world.listeners.add(notify);
@@ -161,20 +157,37 @@ export async function targetJourney(
   };
   open(start.open);
   if (start.machinePending) world.machine = { state: "absent" };
-  world.places = {
-    tabs: start.remembered ? [{ id: "remembered", link: `/${route}?${start.remembered}` }] : [],
-  };
+  const placeHost = hostList();
+  if (start.remembered)
+    placeHost.seed([
+      {
+        id: "00000000-0000-4000-8000-000000000001",
+        route,
+        at: "2026-11-23T00:00:00Z",
+        link: `/${route}?${start.remembered}`,
+      },
+    ]);
   const path = `/${route}`;
   const Tool = () => <TypedShell module={module} fingerprint={routeRegistry[route]!.fingerprint} />;
   const root = createRootRoute({
-    component: () => {
-      useRestoreTabPage();
-      return start.browserHistory ? (
-        <RouteRetention route={route} active={null} tabs={[]} ready renderRoute={(body) => body} />
-      ) : (
-        <Tool />
-      );
-    },
+    component: () => (
+      <>
+        <ShellKernelRoot readings={placeHost.readings} savePlaces={placeHost.savePlaces}>
+          <RestoreShellPage />
+        </ShellKernelRoot>
+        {start.browserHistory ? (
+          <RetainedRoutes
+            route={route}
+            active={null}
+            tabs={[]}
+            ready
+            renderRoute={(body) => body}
+          />
+        ) : (
+          <Tool />
+        )}
+      </>
+    ),
   });
   const href = (search: URLSearchParams) => `${path}?${search}`;
   const previous = { state: window.history.state, href: window.location.href };
@@ -208,7 +221,12 @@ export async function targetJourney(
     search: () => new URLSearchParams(history.location.search),
     async mounted(doc: JourneyDoc) {
       await waitFor(
-        () => expect(mount()?.target()).toEqual({ kind: "document", ref: documents[doc].ref }),
+        () =>
+          expect(mount()?.target()).toMatchObject({
+            kind: "document",
+            key: pin(doc),
+            ref: documents[doc].ref,
+          }),
         { timeout: 20000 },
       );
       return mount()!;
@@ -217,7 +235,11 @@ export async function targetJourney(
     async bound(doc: JourneyDoc, work = true) {
       await waitFor(
         () => {
-          expect(mount()?.target()).toEqual({ kind: "document", ref: documents[doc].ref });
+          expect(mount()?.target()).toMatchObject({
+            kind: "document",
+            key: pin(doc),
+            ref: documents[doc].ref,
+          });
           expect(document.querySelector("[data-url-settled]")).toBeTruthy();
         },
         { timeout: 20000 },
@@ -275,7 +297,6 @@ export async function targetJourney(
         history.destroy();
         window.history.replaceState(previous.state, "", previous.href);
       }
-      world.places = { tabs: [] };
       world.mounts.length = 0;
       await Promise.all(files.map((doc) => hosts[doc].close()));
     },
@@ -323,9 +344,7 @@ const paths: Record<
       // The closed lifetime keeps its saved Work on screen, read-only, with no target to act on.
       await waitFor(() => expect(j.mount()?.target()).toBeNull());
       await j.open(["again"]);
-      expect(j.mount()?.target()).toBeNull();
       expect(j.search().get("target")).toBe(pin("chadds"));
-      await j.pick("again");
     },
   },
   "a new sole document": {
@@ -341,7 +360,7 @@ const paths: Record<
     from: "chadds",
     to: "snowdon",
     change(j) {
-      return j.go(new URLSearchParams({ target: documents.snowdon.path }));
+      return j.go(new URLSearchParams({ target: pin("snowdon") }));
     },
   },
 };
@@ -349,7 +368,12 @@ const paths: Record<
 /** One mounted journey per path: the new target holds nothing of the old one, and can be used. */
 export async function targetChange(product: TargetProduct, path: keyof typeof paths) {
   const { open, pinned, closed, from, to, change } = paths[path]!;
-  const fields = [...Object.keys(product.module.spec.fields), "selected"];
+  const fields = [
+    ...Object.entries(product.module.spec.fields)
+      .filter(([, field]) => field.target)
+      .map(([name]) => name),
+    ...(product.module.spec.focus ? ["selected"] : []),
+  ];
   const j = await targetJourney(product.module, product.reads, product.native, {
     open,
     search: new URLSearchParams(pinned === false ? {} : { target: pin(from) }),
@@ -378,16 +402,20 @@ export async function targetChange(product: TargetProduct, path: keyof typeof pa
       expect(document.body.textContent).not.toMatch(product.shows(from));
       return;
     }
-    const live = await j.bound(to);
+    const sameFile = documents[from].path === documents[to].path;
+    const live = await j.bound(to, !sameFile);
     expect(live).not.toBe(old);
-    // A saved file's Work is keyed by its Address: the reopened lifetime finds it, and starts none.
-    if (documents[from].path === documents[to].path) expect(j.started()).toBe(false);
+    // Reopening the same document key keeps this entry's fields.
+    if (sameFile) {
+      expect(fields.flatMap((field) => j.search().get(field) ?? [])).toEqual(held);
+      return;
+    }
     // The settled address and the Page hold no selection and no field of the old target.
     expect(fields.filter((field) => j.search().has(field))).toEqual([]);
     const page: Record<string, unknown> = live.page.read();
     expect(page.selected).toEqual([]);
     for (const [name, field] of Object.entries(product.module.spec.fields))
-      expect(page[name], name).toEqual(field.initial);
+      if (field.target) expect(page[name], name).toEqual(field.initial);
     // No reading of the old target is drawn or held. A reopened file is the same model.
     const { subject: door, core } = product.module.spec;
     const seen = () => document.body.textContent + JSON.stringify(live.value(door?.read ?? core));

@@ -16,14 +16,14 @@ import {
   type ActionCall,
   type ProposedRecord,
 } from "./chat-plugins";
-import { useWorkbench } from "./provider";
+import { useShellNavigation } from "#/shell/kernel-root";
 import { NativeReadingReferences } from "#/revit/reading-references";
 
 const line = "flex min-w-0 items-baseline gap-2 t-small text-ink-2";
 
 /** `Pea changed {n} cells in {Route} · {Subject}`: counts are the call's own, never live Work. */
 export function ProposedLine({ record }: { record: ProposedRecord }) {
-  const { store } = useWorkbench();
+  const navigation = useShellNavigation();
   const place = record.place;
   return (
     <div className={line} data-proposed={record.route}>
@@ -36,7 +36,7 @@ export function ProposedLine({ record }: { record: ProposedRecord }) {
         kind="quiet"
         label="open ›"
         refusal={place.ok ? null : place.refusal}
-        onClick={() => place.ok && void store.actions.openTab(place.route, place.page, place.carry)}
+        onClick={() => place.ok && void navigation?.open(place.route, place.page, place.carry)}
       >
         open ›
       </Button>
@@ -57,7 +57,7 @@ export function ActionLine({
   /** The call itself failed and its run's row already said so: the state takes the line's ink. */
   told: boolean;
 }) {
-  const { store } = useWorkbench();
+  const navigation = useShellNavigation();
   const reading = useReading<ActionReceipt[]>({ kind: "receipts", id: call.id });
   const row = previousOf(reading)?.find((candidate) => candidate.id === call.id);
   // A control (`action.cancel`) names the original receipt; its key is the action's own.
@@ -88,7 +88,7 @@ export function ActionLine({
           <Button
             kind="quiet"
             label="open ›"
-            onClick={() => void store.actions.openTab(place.route, place.page, place.carry)}
+            onClick={() => void navigation?.open(place.route, place.page, place.carry)}
           >
             open ›
           </Button>

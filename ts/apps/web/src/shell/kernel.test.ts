@@ -1,0 +1,287 @@
+import { writeFileSync } from "node:fs";
+import {
+  documentKeySchema,
+  routeViewRoutes,
+  type ShellCut,
+  type ShellDomain,
+  type ShellFrame,
+} from "@pe/agent-contracts";
+import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-port";
+import { expect, test, vi } from "vite-plus/test";
+import { createAdmission } from "./admission";
+import { createAdmissionPlaceStore } from "./admission-store";
+import { createShellKernel, type ShellUndo } from "./kernel";
+
+const kernel = () =>
+  createShellKernel({
+    savePlaces: async () => ({ kind: "refused", reason: "closed" }),
+  });
+
+function cut(epoch: number, rev: number, failure?: string): ShellCut {
+  const basis = { incarnation: 1, epoch, rev };
+  const vector = {
+    Machine: basis,
+    Inventory: basis,
+    Places: basis,
+    Attention: basis,
+    Threads: basis,
+  };
+  const frame = (domain: ShellDomain, value: unknown): ShellFrame => ({
+    domain,
+    basis,
+    vector,
+    outcome: { kind: "success", value },
+  });
+  return {
+    Machine: frame("Machine", null),
+    Inventory: failure
+      ? { domain: "Inventory", basis, vector, outcome: { kind: "failure", error: failure } }
+      : frame("Inventory", { documents: [{ key: "project:file:c:/jobs/a.rvt" }] }),
+    Places: frame("Places", { places: [], fields: {} }),
+    Attention: frame("Attention", null),
+    Threads: frame("Threads", null),
+  };
+}
+
+function undoOf(result: ReturnType<ReturnType<typeof kernel>["frame"]["dispatch"]>): ShellUndo {
+  if (result.kind !== "applied" || !result.undo) throw Error("Expected a reversible act");
+  return result.undo;
+}
+
+test("a retained frame reads immutable bytes and only the current minted view can dispatch", () => {
+  const { frame, root } = kernel();
+  const before = frame.view();
+  const layout = { pea: { folded: true } };
+  root.docked(true);
+  const current = frame.view();
+  expect(frame.dispatch(current, { kind: "layout", value: layout })).toEqual({ kind: "applied" });
+  layout.pea.folded = false;
+  expect(frame.read(frame.view())?.layout.panes.pea?.folded).toBe(true);
+  expect(frame.read(before)?.layout.panes.pea?.folded).toBe(false);
+  expect(frame.read({ ...current })).toBeUndefined();
+  expect(frame.dispatch({ ...frame.view() }, { kind: "drawer", value: true })).toEqual({
+    kind: "stale",
+  });
+  expect(frame.dispatch(before, { kind: "drawer", value: true })).toEqual({ kind: "stale" });
+});
+
+test("a cut ratchets by domain, preserves failure, and rejects a torn attachment", () => {
+  const { root, frame } = kernel();
+  const previous = cut(1, 1);
+  root.offer(previous, true);
+  const opening = frame.view();
+  root.offer({ ...cut(2, 0), Machine: previous.Machine }, true);
+  expect(frame.view()).toBe(opening);
+  root.offer(cut(2, 0, "inventory unavailable"), true);
+  const failed = frame.view();
+  expect(frame.read(failed)?.chrome.notice).toBe("inventory unavailable");
+  root.offer(cut(1, 9), true);
+  expect(frame.view()).toBe(failed);
+  root.offer(cut(2, 0), true);
+  expect(frame.view()).toBe(failed);
+  root.offer(cut(2, 1), true);
+  expect(frame.read(frame.view())?.chrome.notice).toBeNull();
+  expect(frame.read(failed)?.chrome.inventory).toEqual({
+    kind: "failure",
+    error: "inventory unavailable",
+  });
+});
+
+test("entry traversal, attachment advance and retirement expire a route invocation", () => {
+  const { root } = kernel();
+  const document = documentKeySchema.parse("project:file:c:/jobs/a.rvt");
+  let entry = "a";
+  const port = { entry: () => entry, current: () => true };
+  const route = root.attach("tool", port, () => "place-a");
+  expect(route.invocation()).toBeNull();
+  root.reach(entry);
+  const a = route.invocation();
+  if (!a) throw Error("No invocation");
+  expect(route.accepts(a)).toBe(true);
+  expect(route.accepts({ ...a })).toBe(false);
+  root.reach((entry = "b"));
+  root.reach((entry = "a"));
+  expect(route.accepts(a)).toBe(false);
+  const shellRead = route.capture();
+  root.offer(cut(1, 1), true);
+  expect(shellRead()).toBe(false);
+  expect(route.work(document)).toEqual({ place: "place-a", document });
+  const other = root.attach("tool", port, () => "place-b");
+  expect(other.work(document)).toEqual({ place: "place-b", document });
+  root.retire(route);
+  expect(route.work(document)).toBeNull();
+  expect(other.work(document)).not.toBeNull();
+});
+
+test("an inactive browser checkpoint resolves against the committed Save As cut", () => {
+  const { root } = kernel();
+  const from = documentKeySchema.parse("project:file:a");
+  const to = documentKeySchema.parse("project:file:b");
+  const fence = { incarnationId: "sdk", openId: "open", keyEpoch: 0 };
+  const next = { ...fence, keyEpoch: 1 };
+  let token = "a";
+  const route = root.attach("tool", { entry: () => token, current: () => true }, () => "place");
+  root.reach(token);
+  const start = route.arrive({
+    token,
+    position: 0,
+    address: { pin: from, fields: { plan: "plan" } },
+    target: { key: from, fence },
+    traversed: false,
+  });
+  if (start?.binding.phase !== "loading") throw Error("Expected roster claim");
+  const checkpoint = route.fit(start.binding.read, { plan: "plan" })?.entries[0];
+  if (!checkpoint) throw Error("Expected a history checkpoint");
+  root.reach((token = "b"));
+  route.arrive({
+    token,
+    position: 1,
+    address: { pin: from, fields: {} },
+    target: { key: from, fence },
+    traversed: false,
+  });
+  const host = cut(1, 1);
+  root.offer(
+    {
+      ...host,
+      Inventory: {
+        ...host.Inventory,
+        outcome: {
+          kind: "success",
+          value: {
+            documents: [{ key: to }],
+            saveAs: [
+              {
+                kind: "save-as",
+                seq: 1,
+                lineageId: "save",
+                incarnationId: "sdk",
+                fromKey: from,
+                toKey: to,
+                fromFence: fence,
+                toFence: next,
+              },
+            ],
+          },
+        },
+      },
+    },
+    true,
+  );
+  root.reach((token = "a"));
+  const reached = { token, position: 0, checkpoint };
+  expect(route.projectPin(reached, from)).toBe(to);
+  const back = route.arrive({
+    ...reached,
+    address: { pin: from, fields: { plan: "plan" } },
+    target: { key: to, fence: next },
+    traversed: true,
+  });
+  expect(back?.binding).toMatchObject({
+    phase: "loading",
+    read: { target: { key: to, fence: next } },
+  });
+  expect(back?.entries[back.cursor]?.fields).toEqual({ plan: "plan" });
+});
+
+test("the host receives truncation parks in transition order across existing Place slots", async () => {
+  const a = documentKeySchema.parse("project:file:a");
+  const b = documentKeySchema.parse("project:file:b");
+  const slot = (value: string, order: number) => new Map([["plan", { value, order }]]);
+  const before = createAdmission(
+    {
+      documents: [],
+      saveAs: [],
+      parked: new Map([
+        [a, slot("old-a", 1)],
+        [b, slot("old-b", 2)],
+      ]),
+    },
+    { token: "active", address: { pin: null, fields: {} } },
+  );
+  let current = cut(1, 1);
+  const writes: string[] = [];
+  const store = createAdmissionPlaceStore(
+    () => current,
+    async ({ key }) => {
+      writes.push(key);
+      current = cut(1, current.Places.basis.rev + 1);
+      return { kind: "committed", bases: current.Places.vector };
+    },
+  );
+  store.recordParks("tool", before, {
+    ...before,
+    order: 4,
+    places: new Map([
+      [a, slot("closest", 4)],
+      [b, slot("farthest", 3)],
+    ]),
+  });
+  await vi.waitFor(() => expect(writes).toEqual([b, a]));
+});
+
+test("contributions publish through their own route lease and withdraw on retirement", () => {
+  const { root } = kernel();
+  const port = { entry: () => "a", current: () => true };
+  root.reach(port.entry());
+  const [own, foreign] = routeViewRoutes;
+  if (!own || !foreign) throw Error("Expected two registered view keys");
+  const tool = root.attach(own, port, () => "place");
+  const change = vi.fn();
+  const unsubscribe = root.publications.subscribe(change);
+  const view = {
+    surface: "route" as const,
+    visible: true,
+    page: {},
+    context: {},
+    facts: {},
+    apply: () => ({ ok: false as const, refusal: { code: "not-ready" as const, message: "test" } }),
+  };
+  tool.publish({ ...view, route: foreign });
+  expect(root.publications.read()).toHaveLength(0);
+  tool.publish({ ...view, route: own });
+  const publication = root.publications.read()[0];
+  expect(publication?.view.route).toBe(own);
+  root.retire(tool);
+  expect(publication?.current()).toBe(false);
+  expect(root.publications.read()).toHaveLength(0);
+  tool.publish({ ...view, route: own });
+  expect(change).toHaveBeenCalledTimes(2);
+  unsubscribe();
+});
+
+test("reentrant publication cannot bind a reversal to a different basis", () => {
+  const { frame, root } = kernel();
+  const release = frame.subscribe(() => {
+    root.reach("later entry");
+  });
+  const receipt = undoOf(frame.dispatch(frame.view(), { kind: "drawer", value: true }));
+  expect(frame.undo(receipt)).toBe(false);
+  expect(frame.read(frame.view())?.chrome.drawer).toBe(true);
+  release();
+});
+
+test("records a real frame admission and undo witness for KernelComposition", () => {
+  const events: RuntimeTraceEvent[] = [];
+  const stop = setRuntimeTraceSink((event) => events.push(event));
+  try {
+    const { frame, root } = kernel();
+    const opening = frame.view();
+    const receipt = undoOf(frame.dispatch(opening, { kind: "drawer", value: true }));
+    expect(frame.dispatch(opening, { kind: "pinned", value: true }).kind).toBe("stale");
+    expect(frame.dispatch({ ...frame.view() }, { kind: "pinned", value: true }).kind).toBe("stale");
+    expect(frame.undo({ ...receipt })).toBe(false);
+    expect(frame.undo(receipt)).toBe(true);
+    expect(frame.undo(receipt)).toBe(false);
+    const another = undoOf(frame.dispatch(frame.view(), { kind: "pinned", value: true }));
+    root.reach("different entry");
+    expect(frame.undo(another)).toBe(false);
+  } finally {
+    stop();
+  }
+  expect(events.some((event) => event.kind === "kernel-frame" && event.action === "receipt")).toBe(
+    true,
+  );
+  const capture = process.env.PE_KERNEL_CAPTURE;
+  if (capture) writeFileSync(capture, JSON.stringify(events));
+});

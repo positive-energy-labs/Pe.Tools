@@ -1,8 +1,8 @@
-import { parseTarget } from "#/route/target-codec";
 import {
   machineInventory,
   resolveCallTarget,
   resolveInventoryDocument,
+  type TargetInventory,
   type DocumentRef,
   type DocumentRequest,
   type Machine,
@@ -39,21 +39,57 @@ export function soleUserDocument(machine: Machine | null): DocumentRequest | nul
     : null;
 }
 
-export const pinsDocument = (target?: string | null) => parseTarget(target) !== null;
+/**
+ * The route's Target: a `?target` pin resolved against the live inventory; with no pin, a fallback to
+ * the machine's sole user document; else the route refuses until a document is chosen. Resolving
+ * the fallback never writes target, head, or authority; explicit human actions remain subject to
+ * existing freshness/admission. The selected conversation never defaults it.
+ */
+export function retainSoleDocument(
+  machine: Machine | null,
+  last: DocumentRequest | null,
+  live: TargetInventory | null = null,
+) {
+  const inventory = machineInventory(machine ?? undefined);
+  const busy =
+    inventory.kind !== "ready" ||
+    Object.values(inventory.sessions).some((s) => s.kind !== "ready") ||
+    (machine?.revit.sessions?.some(
+      (s) => "process" in s.row && s.row.process != null && s.attachment === null,
+    ) ??
+      false);
+  // Keep the tab's default through uncertainty and while its exact lifetime stays open. Once
+  // live inventory answers, it decides which lifetimes are open even if the Machine census lags.
+  const liveAnswered = live?.kind === "ready";
+  const observed = liveAnswered ? live : inventory;
+  const held = last && resolveCallTarget({ needs: "document" }, [last], observed);
+  const keep = liveAnswered ? held?.kind !== "choose" : busy || held?.kind === "resolved";
+  const request =
+    last && keep
+      ? last
+      : liveAnswered
+        ? liveSoleDocument(live)
+        : busy
+          ? null
+          : soleUserDocument(machine);
+  const bound = request && resolveInventoryDocument(request.key, observed);
+  const access =
+    bound?.kind === "resolved" && bound.target.kind === "document"
+      ? observedDocumentAccess(machine, bound.target.ref)
+      : null;
+  return { request: access?.kind === "pea" ? null : request, busy };
+}
 
 /**
- * The one open document a `?target` pin names; none when the pin is absent, names no open
- * document, or two Revits hold it. Owner ruling 2026-11-13 (row 12): a thread, including a draft
- * with no id yet, binds to the document the URL names; it keeps no binding of its own to manage.
+ * The live inventory can establish a sole open lifetime before the Machine census classifies its
+ * access. `retainSoleDocument` excludes Pea's document once it has evidence for that exact ref.
  */
-export function pinnedDocument(
-  inventory: ReturnType<typeof machineInventory>,
-  target?: string | null,
+function liveSoleDocument(
+  live: Extract<TargetInventory, { kind: "ready" }>,
 ): DocumentRequest | null {
-  const parsed = parseTarget(target);
-  if (!parsed) return null;
-  const resolution = resolveInventoryDocument(parsed, inventory);
-  return resolution.kind === "resolved" && resolution.target.kind === "document"
-    ? { kind: "document", key: parsed }
-    : null;
+  const sessions = Object.entries(live.sessions);
+  if (sessions.length !== 1) return null;
+  const found = sessions[0]?.[1];
+  const key = found?.kind === "ready" && found.values.length === 1 ? found.values[0]?.key : null;
+  return key ? { kind: "document", key } : null;
 }

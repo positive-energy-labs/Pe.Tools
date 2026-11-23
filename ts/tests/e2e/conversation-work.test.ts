@@ -13,8 +13,6 @@ import {
   NAMES_TURN,
 } from "../journey-fixtures/conversation-work.fixture.ts";
 import {
-  address,
-  sameAddress,
   documentRequestSchema,
   readingKey,
   bindWork,
@@ -228,20 +226,28 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         });
     });
     const url = (path: string) => new URL(path, base).href;
+    const revealThreads = async () => {
+      if (await p.has(/^Expand pea$/i)) await p.click(/^Expand pea$/i);
+      if (await p.has(/^Expand threads$/i)) await p.click(/^Expand threads$/i);
+    };
+    const revealComposer = () =>
+      p.click(/^Expand chat$/i, undefined, async () =>
+        p.read<boolean>(
+          `[...document.querySelectorAll('textarea[aria-label="Message"],input[aria-label="Message"]')].some(${visible})`,
+        ),
+      );
     const pickThread = async (thread: string) => {
-      if (await p.has("Expand pea")) await p.click("Expand pea");
-      if (await p.has("Expand threads")) await p.click("Expand threads");
+      await revealThreads();
       // The row's label may change after an explicit Work reference. Identity does not.
       await p.clickAt(`[data-thread-sidebar] [data-key="${thread}"] .dl-row-title`);
     };
     const openWork = async (thread: string) => {
-      if (await p.has("Expand pea")) await p.click("Expand pea");
-      if (await p.has("Expand threads")) await p.click("Expand threads");
+      await revealThreads();
       await p.click("Open Fans", `[data-thread-sidebar] [data-key="${thread}"]`);
     };
     const toolsCollapsed = async () =>
       new URL(await p.url()).pathname === "/pea" &&
-      (await p.has("Expand tools")) &&
+      (await p.has(/^Expand tools$/i)) &&
       (await p.read<boolean>(`(() => {
         const root = document.querySelector('section[data-slot="pane"][data-pane-id="tools"]');
         return Boolean(root && [...root.querySelectorAll('[data-route-tab]')].every(e => !e.getClientRects().length));
@@ -255,13 +261,13 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         () =>
           p.read<boolean>(`(() => {
           const drawer = document.querySelector('#pe-situation-drawer');
-          return Boolean(drawer?.getAttribute('data-state') === 'closed' && drawer.getAttribute('aria-hidden') === 'true' && getComputedStyle(drawer).pointerEvents === 'none');
+          return !drawer || (drawer.getAttribute('data-state') === 'closed' && drawer.getAttribute('aria-hidden') === 'true' && getComputedStyle(drawer).pointerEvents === 'none');
         })()`),
         "Escape closes the floating Situation drawer",
       );
     };
     const choosePlace = async (label: string | RegExp) => {
-      if (await p.has("Expand tools")) await p.click("Expand tools");
+      if (await p.has(/^Expand tools$/i)) await p.click(/^Expand tools$/i);
       await p.click(label, '[aria-label="Places"]');
     };
     const draft = () =>
@@ -304,7 +310,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       ).toEqual(Object.fromEntries(before.searchParams));
       expect(after.hash).toBe(before.hash);
       expect(await currentPlaceId(), "thread selection preserves the exact Place").toBe(place);
-      expect(await p.has("Expand tools")).toBe(false);
+      expect(await p.has(/^Expand tools$/i)).toBe(false);
       expect(await workEvidence(seed.productHome)).toEqual(initial);
     };
     const composerIdentity = async () => {
@@ -365,7 +371,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
               /\/pe\/threads$|\/scope\/|\/place$/.test(new URL(event.url).pathname),
           ),
       ).toEqual([]);
-      await p.open(url(`/takeoffs?target=${encodeURIComponent(seed.address)}`));
+      await p.open(url(`/takeoffs?target=${encodeURIComponent(fixtureDocumentKey(seed.address))}`));
       await p.until(
         async () =>
           p.read<boolean>(`(() => {
@@ -453,12 +459,12 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         kind: "turn-element-names",
         thread: CONVERSATION_THREADS.office,
         turnId: NAMES_TURN,
-        ids: [1001, 1002],
+        ids: [11001, 11002],
       });
-      await p.waitText("Review 1001 and 1002.");
-      expect(await p.count("[data-chat-transcript] [data-revit-ids]")).toBe(0);
+      await p.waitText("Review 11001 and 11002.");
+      expect(await p.count("[data-chat-transcript] [data-subject-doc]")).toBe(0);
       receipt.coverage.turnNames = {
-        ids: [1001, 1002],
+        ids: [11001, 11002],
         requests: requests.length,
         status: 200,
         unresolvedStayPlain: true,
@@ -496,23 +502,16 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         browserPlaceId,
       );
       expect(
-        sameAddress(
-          address(new URL(await p.url()).searchParams.get("target")!),
-          address(seed.address),
-        ),
-        "a legacy open-ref Place rebases to the Work's stable Address",
-      ).toBe(true);
+        new URL(await p.url()).searchParams.get("target"),
+        "saved Work resumes the canonical document key",
+      ).toBe(fixtureDocumentKey(seed.address));
       await p.until(
         async () => /closed|reconnect|not open|choose.*document/i.test(await p.text()),
         "closed-document reconnect state",
       );
       await headTargets();
       // Opening Work can fit Threads by folding the chat to its rail; reveal it before reading it.
-      await p.click("Expand chat", undefined, async () =>
-        p.read<boolean>(
-          `[...document.querySelectorAll('textarea[aria-label="Message"],input[aria-label="Message"]')].some(${visible})`,
-        ),
-      );
+      await revealComposer();
       expect(await draft()).toBe(message);
       expect(await composerIdentity()).toBe(officeComposer);
       await choosePlace("View adoption");
@@ -594,6 +593,9 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       "the tool directory changes the tool without selecting another conversation",
       async () => {
         const before = await p.url();
+        const beforePlace = await currentPlaceId();
+        const beforeHistory = await p.send("Page.getNavigationHistory");
+        const retainedEntry = beforeHistory.entries[beforeHistory.currentIndex];
         const requests = network.length;
         await p.click("Home / tool directory");
         await p.waitText("Find a tool");
@@ -620,11 +622,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           new URL(await p.url()).searchParams.get("target"),
           "the directory never inherits another tool's subject",
         ).toBeNull();
-        await p.click("Expand chat", undefined, async () =>
-          p.read<boolean>(
-            `[...document.querySelectorAll('textarea[aria-label="Message"],input[aria-label="Message"]')].some(${visible})`,
-          ),
-        );
+        await revealComposer();
         expect(await draft()).toBe(message);
         expect(await composerIdentity()).toBe(officeComposer);
         expect(
@@ -638,22 +636,29 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
             ),
           "ordinary tool navigation creates no chat, document admission or Work association",
         ).toEqual([]);
-        // These two named moves return through the directory to the original retained Place.
-        for (let move = 0; move < 2; move++) {
-          const history = await p.send("Page.getNavigationHistory");
-          const back = history.entries[history.currentIndex - 1];
+        const history = await p.send("Page.getNavigationHistory");
+        const savedIndex = history.entries.findIndex(
+          (entry: { id: number }) => entry.id === retainedEntry.id,
+        );
+        expect(savedIndex).toBeGreaterThanOrEqual(0);
+        expect(history.currentIndex).toBeGreaterThan(savedIndex);
+        for (let index = history.currentIndex - 1; index >= savedIndex; index--) {
+          const back = history.entries[index];
           if (!back || new URL(back.url).origin !== base.origin)
             throw Error("PRECONDITION: missing directory history entry");
           await p.send("Page.navigateToHistoryEntry", { entryId: back.id });
-          await p.until(
-            async () => (await p.url()) === back.url,
-            "one directory history move settled",
-          );
+          await p.until(async () => {
+            const reached = await p.send("Page.getNavigationHistory");
+            return (
+              reached.entries[reached.currentIndex]?.id === back.id && (await p.url()) === back.url
+            );
+          }, "one directory history move settled");
         }
         await p.until(
           async () => (await p.url()) === before,
           "Back restores the exact prior tool Place",
         );
+        expect(await currentPlaceId()).toBe(beforePlace);
         expect(await draft()).toBe(message);
         expect(await composerIdentity()).toBe(officeComposer);
         expect(await workEvidence(seed.productHome)).toEqual(initial);
@@ -707,7 +712,11 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         return null;
       }, "pasted route acquires its actual retained Work through SSE");
       await headTargets();
-      expect(new URL(await p.url()).searchParams.get("contextRadiusFt")).toBeNull();
+      expect(
+        new URL(await p.url()).searchParams.get("contextRadiusFt"),
+        "the same saved Place restores its route-local radius",
+      ).toBe(seed.retainedPage);
+      expect(await currentPlaceId()).toBe(browserPlaceId);
       expect(
         await p.read<string[]>(
           `[...document.querySelectorAll('[data-pane-id="tools"] button[data-tone="commit"], [data-pane-id="tools"] button[data-kind="commit"]')].filter(${visible}).filter(e => !e.disabled && e.getAttribute('aria-disabled') !== 'true' && !e.hasAttribute('data-disabled')).map(e => e.getAttribute('aria-label') || e.textContent)`,
@@ -722,6 +731,9 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       };
     });
     await step("offline online recovers shared Work Reading", async () => {
+      await revealThreads();
+      await p.waitText("Office model");
+      await revealComposer();
       const streams = network.filter((event) => event.stream).length;
       await p.send("Network.emulateNetworkConditions", {
         offline: true,
@@ -768,16 +780,11 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           );
         });
       }, "reconnected stream acquires the real Office Work summary");
-      if (await p.has("Expand pea")) await p.click("Expand pea");
-      if (await p.has("Expand threads")) await p.click("Expand threads");
+      await revealThreads();
       await p.waitText("Office model");
       await p.waitText("3 unfinished");
       expect(await p.count('[role="dialog"]')).toBe(0);
-      await p.click("Expand chat", undefined, async () =>
-        p.read<boolean>(
-          `[...document.querySelectorAll('textarea[aria-label="Message"],input[aria-label="Message"]')].some(${visible})`,
-        ),
-      );
+      await revealComposer();
       await headTargets();
     });
     await step("36 second quiet continuity and immutable Work readback", async () => {
@@ -825,29 +832,20 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         await pickThreadKeepingTool(CONVERSATION_THREADS.unsaved);
         const opened = Date.now();
         await openWork(CONVERSATION_THREADS.unsaved);
+        const unsavedKey = fixtureDocumentKey(UNSAVED_REF);
         const request = await p.until(async () => {
-          if (new URL(await p.url()).pathname !== "/fans") return null;
-          const target = new URL(await p.url()).searchParams.get("target");
-          try {
-            // TanStack JSON-quotes a carry string that itself contains a JSON DocumentRequest.
-            const queryValue = JSON.parse(target!);
-            const parsed = documentRequestSchema.safeParse(
-              typeof queryValue === "string" ? JSON.parse(queryValue) : queryValue,
-            );
-            const value = parsed.success ? parsed.data : null;
-            return value?.kind === "open" &&
-              value.ref.session === UNSAVED_REF.session &&
-              value.ref.openId === UNSAVED_REF.openId
-              ? value
-              : null;
-          } catch {
-            return null;
-          }
+          const current = new URL(await p.url());
+          if (current.pathname !== "/fans") return null;
+          const parsed = documentRequestSchema.safeParse({
+            kind: "document",
+            key: current.searchParams.get("target"),
+          });
+          return parsed.success && parsed.data.key === unsavedKey ? parsed.data : null;
         }, "retained unsaved Work opens at its exact original lifetime");
-        expect(request).toEqual({ kind: "document", key: fixtureDocumentKey(UNSAVED_REF) });
+        expect(request).toEqual({ kind: "document", key: unsavedKey });
         const expectedKey = readingKey({
           kind: "work",
-          ...bindWork("fans", null, undefined, UNSAVED_REF),
+          ...bindWork("fans", unsavedKey),
         });
         await p.until(
           async () =>
@@ -882,6 +880,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
     );
     await step("first Send creates one chat without replacing the current tool", async () => {
       await p.open(url(seed.workUrl));
+      await revealComposer();
       await p.until(async () => p.has(/^send$/i), "standalone composer send control");
       expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
       const before = network.length;
@@ -890,7 +889,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       await p.until(
         () =>
           p.evaluate(() => {
-            const send = document.querySelector<HTMLButtonElement>('button[aria-label="send"]');
+            const send = document.querySelector<HTMLButtonElement>('button[aria-label="send" i]');
             return send !== null && send.getAttribute("aria-disabled") !== "true" && !send.disabled;
           }),
         "the real Send control reports ready",
@@ -934,10 +933,29 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       const returnEntry = pageHistory.entries[pageHistory.currentIndex];
       const origin = await p.evaluate(() => performance.timeOrigin);
       const fansPlace = await currentPlaceId();
-      const pages = ["chadds-duct-readiness", "chadds-duct-detail", "chadds-duct-readiness"];
+      const pages = [
+        { slug: "chadds-duct-readiness", label: "See the readiness breakdown" },
+        { slug: "chadds-duct-detail", label: "See the detail" },
+        { slug: "chadds-duct-readiness", label: "See the readiness breakdown" },
+      ];
       const pageIds: string[] = [];
-      for (const slug of pages) {
-        await p.clickAt(`a[href*="page=${slug}"]`);
+      for (const { slug, label } of pages) {
+        // An inline link can wrap around a line break. Activate the focused link with Enter.
+        await p.until(
+          () =>
+            p.evaluate((name) => {
+              const links = document.querySelectorAll<HTMLAnchorElement>(
+                "[data-chat-transcript] a[href]",
+              );
+              const link = [...links].find(
+                (anchor) => anchor.getClientRects().length && anchor.innerText.trim() === name,
+              );
+              link?.focus();
+              return link !== undefined && document.activeElement === link;
+            }, label),
+          `focus the visible Page link "${label}"`,
+        );
+        await p.press("Enter");
         await p.until(
           () =>
             p.evaluate((pageSlug) => {
@@ -994,7 +1012,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       expect(await workEvidence(seed.productHome)).toEqual(initial);
       receipt.coverage.pageLinks = {
         hostOrigin: `http://127.0.0.1:${hostService.port}`,
-        pages,
+        pages: pages.map(({ slug }) => slug),
         pageIds,
         thread,
         sameDocument: true,
@@ -1002,6 +1020,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       };
       await pickThreadKeepingTool(thread);
       await openPea("explicit Open Pea keeps the newly issued conversation");
+      await revealComposer();
       await p.clickAt('textarea[aria-label="Message"],input[aria-label="Message"]');
       await p.send("Input.dispatchKeyEvent", {
         type: "keyDown",
@@ -1026,7 +1045,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       const commandAt = Date.now();
       await p.click(/^send$/i);
       await p.until(
-        async () => new URL(await p.url()).pathname === "/families",
+        async () => new URL(await p.url()).pathname === "/",
         "explicit Pea context opens its tool",
       );
       expect(new URL(await p.url()).searchParams.get("thread")).toBe(thread);
@@ -1042,18 +1061,19 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           );
         throw cause;
       }
+      expect(new URL(await p.url()).searchParams.get("query")).toBe(JSON.stringify("Ducts"));
       await headTargets(thread);
       expect(await workEvidence(seed.productHome)).toEqual(initial);
       receipt.coverage.explicitPeaOpen = {
         thread,
-        route: "families",
+        route: "home",
         acquisition: "command-id-fenced lease and rendered ack",
         inference: "substituted-acp-adapter",
         nativeTargets: [],
       };
       const beforeHide = Date.now();
       const leased = network
-        .filter((event) => event.method === "PUT" && event.url?.endsWith("/pe/route-view/families"))
+        .filter((event) => event.method === "PUT" && event.url?.endsWith("/pe/route-view/home"))
         .at(-1);
       const instance = (JSON.parse(leased?.data ?? "null") as { instance: string }).instance;
       const window = await p.send("Browser.getWindowForTarget", {
@@ -1074,7 +1094,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
               (event) =>
                 event.at >= beforeHide &&
                 event.method === "DELETE" &&
-                event.url?.endsWith(`/pe/route-view/families/${instance}`),
+                event.url?.endsWith(`/pe/route-view/home/${instance}`),
             ),
           "a hidden window revokes its exact lease",
         );
@@ -1092,10 +1112,27 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
             (event) =>
               event.at >= shownAt &&
               event.method === "PUT" &&
-              event.url?.endsWith("/pe/route-view/families") &&
+              event.url?.endsWith("/pe/route-view/home") &&
               JSON.parse(event.data ?? "null")?.instance === instance,
           ),
         "showing the retained view renews the same instance",
+      );
+      await p.until(
+        async () =>
+          network.some(
+            (event) =>
+              event.at >= shownAt &&
+              event.method === "GET" &&
+              event.url?.endsWith(`/pe/threads/${thread}`) &&
+              network.some(
+                (response) =>
+                  response.id === event.id &&
+                  response.event === "Network.responseReceived" &&
+                  response.status === 200,
+              ),
+          ) &&
+          !(await p.text()).includes("This thread is not current; re-reading it from the host."),
+        "showing the window refreshes the thread and clears the stale alert",
       );
       receipt.coverage.visibilityFence = {
         instance,
@@ -1119,7 +1156,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           new URL(event.url).pathname === "/call",
       )
       .map((event) => JSON.parse(event.data ?? "null") as unknown);
-    // Families reads its local Pod chooser. Every other /call remains forbidden, including Revit reads.
+    // Only the host-local Pod inventory may be read through /call in this no-Revit journey.
     for (const call of hostReads)
       expect(call, "only the host-local Pod inventory may be read").toEqual({ key: "pod.list" });
     receipt.coverage.hostReads = hostReads;
@@ -1203,9 +1240,10 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
   };
   try {
     await page.open(new URL("/pea", process.env.WEB_BASE_URL).href);
+    await page.send("Page.bringToFront");
     await page.until(
-      () => page.count('textarea[aria-label="Message"],input[aria-label="Message"]'),
-      "real composer ready for HTTP witness",
+      () => page.count("[data-app-content]"),
+      "real source shell for the HTTP witness",
     );
     const initial = await request(target);
     expect(initial.status).toBe(200);

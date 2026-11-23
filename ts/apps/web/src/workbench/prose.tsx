@@ -18,7 +18,7 @@ import { Code } from "@pe/kit/lang/code";
 import { proseIds } from "@pe/kit/lang/subject-text";
 import { cn } from "@pe/kit/lib/utils";
 import { subjectParts, TurnSubjectText, type TurnSubjects } from "./turn-names";
-import { WorkbenchContext } from "./provider/thread-summary";
+import { useShellNavigation } from "#/shell/kernel-root";
 import { pageLink } from "./page-link";
 
 const PROSE_CLASS = [
@@ -89,7 +89,7 @@ const MARKDOWN_COMPONENTS: Components = {
 };
 
 function ProseLink({ node: _node, href, ...props }: React.ComponentProps<"a"> & ExtraProps) {
-  const workbench = useContext(WorkbenchContext);
+  const shell = useShellNavigation();
   const page = href && typeof window !== "undefined" ? pageLink(href, window.location.href) : null;
   return (
     <a
@@ -99,7 +99,7 @@ function ProseLink({ node: _node, href, ...props }: React.ComponentProps<"a"> & 
         props.onClick?.(event);
         if (
           !page ||
-          !workbench ||
+          !shell ||
           event.defaultPrevented ||
           event.button !== 0 ||
           event.metaKey ||
@@ -111,7 +111,7 @@ function ProseLink({ node: _node, href, ...props }: React.ComponentProps<"a"> & 
         )
           return;
         event.preventDefault();
-        void workbench.store.actions.openTab("bind", page.page, {});
+        void shell.open("bind", page.page, {});
       }}
     />
   );

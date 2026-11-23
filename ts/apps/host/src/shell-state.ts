@@ -41,10 +41,15 @@ type Shared = {
   selected: string | null;
   lineage: Readonly<Record<string, number>>;
   lineageThrough?: Readonly<Record<string, number>>;
+  saveAs?: readonly DocumentLineageEvent[];
+  fieldOrder?: Readonly<Record<string, Readonly<Record<string, number>>>>;
 };
 type Update = Partial<{
   Machine: ReadingOutcome<unknown, string>;
-  Inventory: ReadingOutcome<Omit<ShellRoster, "lineage">, string>;
+  Inventory: ReadingOutcome<
+    Omit<ShellRoster, "lineage"> & { saveAs?: readonly DocumentLineageEvent[] },
+    string
+  >;
   Places: ReadingOutcome<PlacesFile, string>;
   Attention: ReadingOutcome<ShellAttention, string>;
   Threads: ReadingOutcome<Threads, string>;
@@ -133,6 +138,38 @@ type Subscriber = {
   ready: boolean;
   pending: ShellTransfer[];
 };
+
+function moveFields(
+  fields: PlacesFile["fields"],
+  order: NonNullable<Shared["fieldOrder"]>,
+  from: DocumentKey,
+  to: DocumentKey,
+) {
+  const slots = new Map(Object.entries(fields));
+  const source = slots.get(from);
+  if (!source) return { fields, order };
+  const stamps = new Map(Object.entries(order));
+  const sourceStamps = new Map(Object.entries(stamps.get(from) ?? {}));
+  const destinationStamps = new Map(Object.entries(stamps.get(to) ?? {}));
+  const destination = slots.get(to);
+  const merged = new Map(Object.entries(destination?.value ?? {}));
+  for (const [field, fieldValue] of Object.entries(source.value)) {
+    const written = sourceStamps.get(field) ?? 0;
+    if (merged.has(field) && written <= (destinationStamps.get(field) ?? 0)) continue;
+    merged.set(field, fieldValue);
+    destinationStamps.set(field, written);
+  }
+  slots.delete(from);
+  stamps.delete(from);
+  slots.set(
+    to,
+    destination
+      ? { revision: destination.revision + 1, value: Object.fromEntries(merged) }
+      : source,
+  );
+  stamps.set(to, Object.fromEntries(destinationStamps));
+  return { fields: Object.fromEntries(slots), order: Object.fromEntries(stamps) };
+}
 
 export function createShellState({ incarnation, initial, persist, now }: Options) {
   let shared = immutable(initial);
@@ -277,11 +314,31 @@ export function createShellState({ incarnation, initial, persist, now }: Options
         return { kind: "committed", bases: commit({ Places: ok(places) }, { ...shared, places }) };
       }
       case "write-fields": {
-        const invalid = target(act.key);
+        const invalid = act.park ? undefined : target(act.key);
         if (invalid) return invalid;
         const fields = shared.places.fields;
         const current = Object.hasOwn(fields, act.key) ? fields[act.key] : undefined;
         if ((current?.revision ?? 0) !== act.expected) return refuse("stale-revision");
+        const order = new Map(Object.entries(shared.fieldOrder ?? {}));
+        const prior = new Map(Object.entries(order.get(act.key) ?? {}));
+        let newest = 0;
+        for (const stamps of order.values())
+          for (const stamp of Object.values(stamps)) newest = Math.max(newest, stamp);
+        const wrote = new Set(act.wrote ?? []);
+        const previous = new Map(Object.entries(current?.value ?? {}));
+        order.set(
+          act.key,
+          Object.fromEntries(
+            Object.entries(act.fields).map(([field, value]) => [
+              field,
+              wrote.has(field) ||
+              !previous.has(field) ||
+              !isDeepStrictEqual(previous.get(field), value)
+                ? newest + 1
+                : (prior.get(field) ?? 0),
+            ]),
+          ),
+        );
         const places = {
           ...shared.places,
           fields: {
@@ -289,7 +346,13 @@ export function createShellState({ incarnation, initial, persist, now }: Options
             [act.key]: { revision: act.expected + 1, value: act.fields },
           },
         };
-        return { kind: "committed", bases: commit({ Places: ok(places) }, { ...shared, places }) };
+        return {
+          kind: "committed",
+          bases: commit(
+            { Places: ok(places) },
+            { ...shared, places, fieldOrder: Object.fromEntries(order) },
+          ),
+        };
       }
       case "select-thread": {
         const threads = value(cut.Threads.outcome);
@@ -384,6 +447,7 @@ export function createShellState({ incarnation, initial, persist, now }: Options
     ) {
       if (applyingLineage) throw Error("A Save As lineage move is already pending");
       let places = shared.places;
+      let fieldOrder = shared.fieldOrder ?? {};
       const watermark = new Map(Object.entries(shared.lineage));
       const through = new Map(Object.entries(shared.lineageThrough ?? {}));
       let advanced = false;
@@ -410,18 +474,16 @@ export function createShellState({ incarnation, initial, persist, now }: Options
         if (event.kind !== "save-as" || event.fromKey === event.toKey) continue;
         const { fromKey, toKey } = event;
         moves.push(event);
-        const fields = new Map(Object.entries(places.fields));
-        const source = fields.get(fromKey);
-        if (source && !fields.has(toKey)) {
-          fields.delete(fromKey);
-          fields.set(toKey, source);
-        }
+        const parked = moveFields(places.fields, fieldOrder, fromKey, toKey);
+        fieldOrder = parked.order;
         places = {
           places: places.places.map((tab) => ({ ...tab, link: moveTab(tab.link, fromKey, toKey) })),
-          fields: Object.fromEntries(fields),
+          fields: parked.fields,
         };
       }
-      const inventory = ok({ documents, sessions });
+      // Persist appends in host commit order, which also orders saves across SDK incarnations.
+      const saveAs = [...(shared.saveAs ?? []), ...moves];
+      const inventory = ok({ documents, sessions, saveAs });
       const install = (heads?: Threads["heads"]) => {
         const inventoryMoved = !isDeepStrictEqual(inventory, cut.Inventory.outcome);
         const attention = cut.Attention.outcome;
@@ -447,6 +509,8 @@ export function createShellState({ incarnation, initial, persist, now }: Options
               places,
               lineage: Object.fromEntries(watermark),
               lineageThrough: Object.fromEntries(through),
+              saveAs,
+              fieldOrder,
             }
           : shared;
         applyingLineage = false;

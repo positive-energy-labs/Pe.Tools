@@ -1,8 +1,7 @@
 import "../route/builtin-routes";
-import { installOpenControls } from "../machine/context";
+import { OpenControlsFactory } from "../machine/context";
 import { OpenControls } from "../machine/kernel";
-installOpenControls(OpenControls);
-import { useRestoreTabPage } from "../route/url";
+import { RestoreShellPage, ShellKernelRoot, ShellNavigation } from "../shell/kernel-root";
 import { useEffect, useState } from "react";
 import { WorkOwner } from "@pe/kit/lang/work";
 import { TeachPage, TeachReference, TeachTarget } from "@pe/kit/lang/use-teach";
@@ -100,32 +99,34 @@ export function RootComponent() {
   if (shell === "card") return <NoticeShell />;
   return (
     <NavigationProvider>
-      <RouteControlsProvider>
-        <SettingsProvider>
-          <WorkbenchProvider>
-            <div className="flex h-dvh min-h-0 min-w-0 flex-col">
-              <AppBar />
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                <div
-                  className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none"
-                  data-app-content
-                >
-                  <SituationPinnedControl />
+      <ShellNavigation>
+        <RouteControlsProvider>
+          <SettingsProvider>
+            <WorkbenchProvider>
+              <div className="flex h-dvh min-h-0 min-w-0 flex-col">
+                <AppBar />
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                   <div
-                    aria-label={SHELL_REGIONS.workspace.label}
-                    className="min-h-0 min-w-0 flex-1"
+                    className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto overscroll-none"
+                    data-app-content
                   >
-                    <RouteDock renderRoute={renderSurfaceRoute}>
-                      <SurfaceOutlet />
-                    </RouteDock>
+                    <SituationPinnedControl />
+                    <div
+                      aria-label={SHELL_REGIONS.workspace.label}
+                      className="min-h-0 min-w-0 flex-1"
+                    >
+                      <RouteDock renderRoute={renderSurfaceRoute}>
+                        <SurfaceOutlet />
+                      </RouteDock>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-            <ElementMenu />
-          </WorkbenchProvider>
-        </SettingsProvider>
-      </RouteControlsProvider>
+              <ElementMenu />
+            </WorkbenchProvider>
+          </SettingsProvider>
+        </RouteControlsProvider>
+      </ShellNavigation>
     </NavigationProvider>
   );
 }
@@ -161,7 +162,6 @@ function SurfaceOutlet({ children }: { children?: React.ReactNode }) {
 }
 
 function RootDocument({ children }: { children: React.ReactNode }) {
-  useRestoreTabPage();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => {
@@ -186,24 +186,29 @@ function RootDocument({ children }: { children: React.ReactNode }) {
                   <TooltipProvider>{children}</TooltipProvider>
                 ) : (
                   <SurfaceHostProvider>
-                    <TooltipProvider>
-                      <TeachTarget value={pathname}>
-                        <TeachReference value={reference}>
-                          <RemoteDeviceGate
-                            name="Positive Energy Tools"
-                            guidance={
-                              <TutorialWorld
-                                facts={reference}
-                                pathname={hydrated ? pathname : undefined}
-                              />
-                            }
-                          >
-                            {children}
-                            <AppUtilities />
-                          </RemoteDeviceGate>
-                        </TeachReference>
-                      </TeachTarget>
-                    </TooltipProvider>
+                    <OpenControlsFactory value={OpenControls}>
+                      <ShellKernelRoot>
+                        <RestoreShellPage />
+                        <TooltipProvider>
+                          <TeachTarget value={pathname}>
+                            <TeachReference value={reference}>
+                              <RemoteDeviceGate
+                                name="Positive Energy Tools"
+                                guidance={
+                                  <TutorialWorld
+                                    facts={reference}
+                                    pathname={hydrated ? pathname : undefined}
+                                  />
+                                }
+                              >
+                                {children}
+                                <AppUtilities />
+                              </RemoteDeviceGate>
+                            </TeachReference>
+                          </TeachTarget>
+                        </TooltipProvider>
+                      </ShellKernelRoot>
+                    </OpenControlsFactory>
                   </SurfaceHostProvider>
                 )}
               </WorkOwner>

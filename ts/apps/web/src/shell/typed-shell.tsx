@@ -26,7 +26,7 @@ import { Button } from "@pe/kit/lang/button";
 import { PreviewAction } from "@pe/kit/lang/write-action";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
 import { routeOf, routeAddress, canonicalRouteInput, type LayoutNode } from "@pe/agent-contracts";
-import { targetOwner, useRouteTarget } from "../route/route-target";
+import { useRouteTarget } from "../route/route-target";
 import { appAtomRegistry } from "./owner";
 import { admittedRouterAddress, PlaceBoundary } from "./typed-place-boundary";
 import type { AdmittedPlace, PlaceInput } from "./typed-place";
@@ -50,9 +50,9 @@ import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { absentLine, failureLine, retainedLine } from "./reading-line";
 import { typedSubjectDoor } from "./typed-mount.ts";
 import { RouteBand } from "../navigation/route-controls";
-import { leasesView, useRouteViewBridge } from "../route/view-bridge";
-import { createContext, useInsertionEffect, useLayoutEffect } from "react";
-import { useRouteCurrent } from "@pe/web-kernel/route/activity";
+import { leasesView } from "../route/view-bridge";
+import { PlaceView } from "./kernel-root";
+import { shellSlot, type ShellSlot } from "./kernel";
 import { mountTypedRoute, type TypedMount } from "./typed-mount";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 import type { RouteFingerprint } from "@pe/agent-contracts";
@@ -83,6 +83,7 @@ export function TypedRouteView({
     <PlaceBoundary<{ mount: TypedMount; dispose(): void }>
       identity={module}
       path={module.data.address}
+      route={module.spec.key}
       address={address}
     >
       {(place) => (
@@ -115,7 +116,6 @@ function TypedPlace({
   const search = useSyncExternalStore(place.address.subscribe, () =>
     place.address.read().toString(),
   );
-  const addressRevision = useSyncExternalStore(place.address.subscribe, place.address.revision);
   const fixture = place.fixture,
     visible = useContext(RouteVisibility);
   const params = new URLSearchParams(search),
@@ -130,8 +130,9 @@ function TypedPlace({
     ) ?? [];
   const pose = poses.length === 1 ? poses[0] : undefined,
     instance = pose?.instance ?? liveInstance;
-  const rawPin = params.get("target");
-  const pin = rawPin;
+  const documentOwner = ownsDocument(module.spec);
+  const rawPin = documentOwner ? params.get("target") : null;
+  const pin = place.admission?.projectPin(place.address.historyEntry?.(), rawPin) ?? rawPin;
   const needs = module.spec.needs;
   const required =
     needs === "host"
@@ -188,12 +189,13 @@ function TypedPlace({
       history,
       readOnly: !!snapshot,
       publicationInstance: instance,
+      admission: place.admission,
       work: { address: null, open: null },
       custody: {
         current: () =>
           place.current() &&
           current.current === signature &&
-          place.address.read().get("target") === rawPin,
+          (!documentOwner || place.address.read().get("target") === rawPin),
       },
       memory: history ? () => pose?.page ?? {} : place.memory,
     }),
@@ -203,16 +205,10 @@ function TypedPlace({
   const mount = mounted?.input === input ? mounted.mount : null;
   const [problem, setProblem] = useState<string | null>(null);
   // Saved Work may be available before the inventory establishes the Page's owner.
-  const owner = fixture === null && ownerKnown ? targetOwner(input, target.documentKey) : null;
   const liveDocument = input.target?.kind === "document";
-  const fields = useMemo(() => [...Object.keys(module.spec.fields), "selected"], [module]);
   useEffect(() => {
     place.setVisible(visible);
-    if (
-      (snapshot && !pose) ||
-      (needs !== "browser" && !input.target && !target.documentKey) ||
-      !place.enter(owner, fields, liveDocument)
-    ) {
+    if ((snapshot && !pose) || (needs !== "browser" && !input.target && !target.documentKey)) {
       setMount(null);
       setProblem(null);
       return;
@@ -239,11 +235,7 @@ function TypedPlace({
       return;
     }
     return () => state.mount.release();
-  }, [module, place, input, visible, owner, fields, liveDocument]);
-  useEffect(() => {
-    if (visible && liveDocument && owner && mount && input.custody.current())
-      place.claim(owner, addressRevision);
-  }, [addressRevision, input, liveDocument, mount, owner, place, visible]);
+  }, [module, place, input, visible]);
   const lastPose = useRef("");
   useEffect(() => {
     if (!mount) return;
@@ -283,10 +275,9 @@ function TypedPlace({
   const document = (
     <DocumentPicker
       place={place}
-      fields={fields}
       target={resolved}
       needs={module.spec.optionalTarget ?? needs}
-      enabled={fixture === null && !snapshot && ownsDocument(module.spec)}
+      enabled={fixture === null && !snapshot && documentOwner}
     />
   );
   if (snapshot && !pose)
@@ -414,7 +405,7 @@ export function TypedChrome({
       timeline={<BandTimeline mount={mount} recorded={recorded} />}
     />
   );
-  // A route the host leases no view for publishes none, retained (chat's PlaceViews) or direct.
+  // A route without a host view lease publishes nothing.
   const doc =
     (currentTarget?.kind === "document" ? currentTarget.key : null) ?? `${spec.key}:unbound`;
   return (
@@ -517,7 +508,11 @@ function BandAlerts({ mount }: { mount: TypedMount }) {
           {subjectNotice}
         </span>
       ) : null}
-      {problem ? <span role="alert">{problem}</span> : null}
+      {problem ? (
+        <span role={readiness.kind === "pending" || mount.owner()?.absent ? "status" : "alert"}>
+          {problem}
+        </span>
+      ) : null}
       {mount.absentOwners().map((owner) => {
         const route = routeOf(owner);
         return (
@@ -711,83 +706,24 @@ function TypedStart({ mount }: { mount: TypedMount }) {
   );
 }
 
-type View = Parameters<typeof useRouteViewBridge>[0];
-function createViews() {
-  const entries = new Map<string, { view: View; current(): boolean }>();
-  const listeners = new Set<() => void>();
-  let revision = 0;
-  const changed = () => {
-    revision++;
-    for (const listener of listeners) listener();
-  };
-  return {
-    entries,
-    subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    revision: () => revision,
-    put(id: string, view: View, current: () => boolean) {
-      entries.set(id, { view, current });
-      changed();
-    },
-    remove(id: string) {
-      if (entries.delete(id)) changed();
-    },
-  };
-}
-const PlaceViews = createContext<ReturnType<typeof createViews> | null>(null);
-export function usePlaceViews() {
-  return useMemo(createViews, []);
-}
-export const PlaceViewsProvider = PlaceViews.Provider;
-
-/** The selected Place keeps its context when Activity folds its drawing and disconnects effects. */
-export function PlaceView({ view }: { view: View }) {
-  const views = useContext(PlaceViews);
-  return views ? <RetainedView views={views} view={view} /> : <DirectView view={view} />;
-}
-function DirectView({ view }: { view: View }) {
-  useRouteViewBridge(view);
-  return null;
-}
-function RetainedView({ views, view }: { views: ReturnType<typeof createViews>; view: View }) {
-  const id = useMemo(() => crypto.randomUUID(), []),
-    current = useRouteCurrent();
-  useLayoutEffect(() => {
-    views.put(id, view, current);
-  });
-  // Insertion cleanup follows removal, whereas Activity disconnects layout/passive effects on fold.
-  useInsertionEffect(
-    () => () => {
-      queueMicrotask(() => views.remove(id));
-    },
-    [views, id],
-  );
-  return null;
-}
-export function PublishedPlaceViews({ views }: { views: ReturnType<typeof createViews> }) {
-  useSyncExternalStore(views.subscribe, views.revision, views.revision);
-  return [...views.entries].map(([id, entry]) => (
-    <PublishedView key={id} view={{ ...entry.view, thread: undefined, visible: entry.current() }} />
-  ));
-}
-function PublishedView({ view }: { view: View }) {
-  useRouteViewBridge(view);
-  return null;
-}
-
 /** ADR 0035 rules 2, 3 and 8: the sheet, goal and picture slots draw here, the same way on every route, builtin or Pod. */
 export function kernelPane(
   mount: TypedMount,
   id: string,
   ctx: Parameters<TypedMount["spec"]["panes"][string]["draw"]>[0],
 ): ReactNode | null {
+  return contributionSlot(mount, id, ctx)?.body ?? null;
+}
+
+function contributionSlot(
+  mount: TypedMount,
+  id: string,
+  ctx: Parameters<TypedMount["spec"]["panes"][string]["draw"]>[0],
+): ShellSlot<ReactNode> | null {
   const kernel = (mount.spec.panes[id] as { kernel?: "sheet" | "goal" | "picture" }).kernel;
   if (kernel === "picture" && mount.spec.picture)
-    return (
+    return shellSlot(
+      "picture",
       <DrawingBoundary>
         <PicturePane
           ctx={{
@@ -798,15 +734,17 @@ export function kernelPane(
             findings: mount.findings(),
           }}
         />
-      </DrawingBoundary>
+      </DrawingBoundary>,
     );
   if (kernel === "sheet" && mount.spec.sheet)
-    return (
+    return shellSlot(
+      "sheet",
       <SheetPane
         ctx={{ draw: ctx as never, slot: mount.spec.sheet, field: mount.spec.subject?.field }}
-      />
+      />,
     );
-  if (kernel === "goal") return <GoalPane ctx={{ goal: ctx.value.value as Goal }} />;
+  if (kernel === "goal")
+    return shellSlot("pane-body", <GoalPane ctx={{ goal: ctx.value.value as Goal }} />);
   return null;
 }
 

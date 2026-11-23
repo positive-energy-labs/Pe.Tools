@@ -7,7 +7,7 @@
  */
 import { expect, test } from "vite-plus/test";
 import { module as chat } from "../chat/route";
-import { DOCK_PANES } from "../workbench/dock-layout";
+import { createShellKernel } from "../shell/kernel";
 import { fillBody, isBody, scrollBody, scrollTracks } from "@pe/web-kernel/route/body";
 
 test("the brand is the only way to make a Body", () => {
@@ -29,6 +29,11 @@ test("/pea declares two fill bodies, threads and chat, each owning its track", (
 });
 
 test("the dock hosts two route surfaces, so neither dock pane adds a track", () => {
-  expect(DOCK_PANES).toEqual({ pea: { body: "fill" }, tools: { body: "fill" } });
-  expect(scrollTracks(DOCK_PANES)).toBe(0);
+  const { frame } = createShellKernel({
+    savePlaces: async () => ({ kind: "refused", reason: "closed" }),
+  });
+  expect(frame.read(frame.view())?.layout.slots).toEqual([
+    { kind: "pane-body", body: "pea" },
+    { kind: "pane-body", body: "tools" },
+  ]);
 });

@@ -55,6 +55,10 @@ const required = [
   `${host}/action-journal.ts`,
   `${host}/document-lifetime.ts`,
   `${host}/journal-snapshot.ts`,
+  `${shell}/admission-port.ts`,
+  `${shell}/admission-store.ts`,
+  `${shell}/admission.ts`,
+  `${shell}/kernel.ts`,
   "ts/packages/mcps/src/shared/action-client.ts",
   "ts/packages/agent-contracts/src/write-intent.ts",
 ];

@@ -11,9 +11,9 @@ import { beforeEach, afterEach, describe, expect, test, vi } from "vite-plus/tes
 
 import { runSemanticAction } from "../../../../packages/mcps/src/shared/action-client";
 import { PatchBay } from "../machine/bay";
-import { SessionsBody } from "../sessions/mount";
-import { installOpenControls } from "../machine/context";
+import { OpenControlsFactory } from "../machine/context";
 import { OpenControls } from "../machine/kernel";
+import { SessionsBody } from "../sessions/mount";
 import { lifecycleRequest } from "../machine/lifecycle";
 import { EMPTY_DRAFT, launchPlan, modelRows, type DocRow } from "../machine/open-model";
 import {
@@ -90,7 +90,6 @@ vi.mock("../shell/host-read-source", async () => {
 });
 HTMLElement.prototype.scrollIntoView = vi.fn();
 beforeEach(() => {
-  installOpenControls(OpenControls);
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -270,14 +269,16 @@ function Bay({
   layout?: "row" | "stack";
 }) {
   return (
-    <PatchBay
-      machine={machine}
-      loading={false}
-      rows={docs}
-      threads={BAY_THREADS}
-      fixture={false}
-      layout={layout}
-    />
+    <OpenControlsFactory value={OpenControls}>
+      <PatchBay
+        machine={machine}
+        loading={false}
+        rows={docs}
+        threads={BAY_THREADS}
+        fixture={false}
+        layout={layout}
+      />
+    </OpenControlsFactory>
   );
 }
 

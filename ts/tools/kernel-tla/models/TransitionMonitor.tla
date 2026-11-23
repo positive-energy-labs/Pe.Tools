@@ -1,33 +1,32 @@
 ---- MODULE TransitionMonitor ----
-\* Round-4 monitor: the wanted* ghost family, rejection witnesses and the
-\* carried-X obligation live here and run only in directed configs. The
-\* two-entry full configs run the base spec with no ghosts. Ghost updates
-\* are deterministic functions of each base step, transcribed from round 3.
+\* Admission witnesses stay here. Neither admissions nor parks read them.
 EXTENDS TransitionAdmission
 VARIABLES wantedKind, wantedKey, wantedPin, wantedPlan, wantedFocus,
-          wantedClaimed, carriedX, rejP, rejF
+          wantedClaimed, carriedX, rejP, rejF, rekeyedEntries
 ghosts == <<wantedKind, wantedKey, wantedPin, wantedPlan, wantedFocus,
-            wantedClaimed, carriedX, rejP, rejF>>
+            wantedClaimed, carriedX, rejP, rejF, rekeyedEntries>>
 mvars == <<vars, ghosts>>
 
-MInit == wantedKind = "none" /\ wantedKey = NONE /\ wantedPin = NONE
-  /\ wantedPlan = NONE /\ wantedFocus = NONE /\ wantedClaimed = FALSE
-  /\ carriedX = FALSE /\ rejP = FALSE /\ rejF = FALSE
-MInitOne == wantedKind = "none" /\ wantedKey = NONE /\ wantedPin = NONE
-  /\ wantedPlan = "A" /\ wantedFocus = "A" /\ wantedClaimed = FALSE
-  /\ carriedX = FALSE /\ rejP = FALSE /\ rejF = FALSE
+WatchedHome(entry) ==
+  IF entry.own.key \in Keys /\ entry.plan = entry.own.value
+  THEN entry.own.key
+  ELSE IF entry.ownF.key \in Keys /\ entry.focus = entry.ownF.value
+  THEN entry.ownF.key
+  ELSE IF Claimed(entry) THEN entry.key ELSE entry.supplied
 
-NavGhost(kind) ==
-  /\ wantedKind' = kind /\ wantedPin' = Url'.pin
-  /\ wantedPlan' = IF Url'.plan # NONE THEN Url'.plan ELSE Url'.own
-  /\ wantedFocus' = IF Url'.focus # NONE THEN Url'.focus ELSE Url'.ownF
-  /\ wantedClaimed' = Url'.claimed
+MInit == wantedKind = "none" /\ wantedPin = Url.pin
+  /\ wantedKey = WatchedHome(Url)
+  /\ wantedPlan = Url.plan /\ wantedFocus = Url.focus /\ wantedClaimed = Claimed(Url)
+  /\ carriedX = FALSE /\ rejP = FALSE /\ rejF = FALSE /\ rekeyedEntries = {}
+
+NavGhost(kind, entry) ==
+  /\ wantedKind' = kind /\ wantedPin' = entry.pin
+  /\ wantedPlan' = entry.plan
+  /\ wantedFocus' = entry.focus
+  /\ wantedClaimed' = Claimed(entry)
   /\ rejP' = FALSE /\ rejF' = FALSE
-  /\ wantedKey' = (IF Url'.supplied \in Keys THEN Url'.supplied
-                  ELSE IF kind \in {"back", "forward"} /\ Url'.key \in Keys
-                  THEN Url'.key ELSE NONE)
-Remap(x) == IF x = "A" THEN "C" ELSE x
-Other == Reload \/ CloseDoc \/ OpenDoc \/ Clone \/ Restart \/ Publish
+  /\ wantedKey' = WatchedHome(entry)
+Other == Reload \/ CloseDoc \/ OpenDoc \/ Fork \/ Restart \/ Publish
          \/ BindWork \/ Wait
 
 SameGhosts ==
@@ -36,18 +35,13 @@ SameGhosts ==
   /\ wantedFocus' = wantedFocus /\ wantedClaimed' = wantedClaimed
   /\ carriedX' = carriedX /\ rejP' = rejP /\ rejF' = rejF
 CommitGhost ==
-  LET kk == Resolved
+  LET kk == admKey'
       oo == IF Url.supplied \in Keys THEN Url.supplied ELSE Url.key IN
-  /\ wantedKey' = (IF Url.supplied \in Keys THEN Url.supplied
-                   ELSE IF ~Url.claimed /\ kk \in Keys
-                           /\ (Url.plan # NONE \/ Url.focus # NONE)
-                   THEN kk
-                   ELSE IF Url.claimed /\ Url.key \in Keys
-                           /\ (Url.plan # NONE \/ Url.focus # NONE)
-                   THEN Url.key
+  /\ wantedKey' = (IF ~Claimed(Url) /\ kk \in Keys THEN kk
+                   ELSE IF Url.plan # NONE \/ Url.focus # NONE THEN WatchedHome(Url)
                    ELSE wantedKey)
-  /\ wantedPlan' = IF ~Url.claimed THEN Url'.plan ELSE wantedPlan
-  /\ wantedFocus' = IF ~Url.claimed THEN Url'.focus ELSE wantedFocus
+  /\ wantedPlan' = IF ~Claimed(Url) THEN Url'.plan ELSE wantedPlan
+  /\ wantedFocus' = IF ~Claimed(Url) THEN Url'.focus ELSE wantedFocus
   /\ carriedX' = (IF kk \in Keys /\ oo \in Keys /\ oo # kk /\ Url.plan = "X"
                   THEN TRUE ELSE carriedX)
   /\ wantedKind' = wantedKind /\ wantedPin' = wantedPin
@@ -62,7 +56,7 @@ RosterGhost ==
   /\ wantedFocus' = wantedFocus /\ wantedClaimed' = wantedClaimed
   /\ carriedX' = carriedX
 SaveAsGhost ==
-  /\ wantedKey' = Remap(wantedKey) /\ wantedPin' = Remap(wantedPin)
+  /\ wantedKey' = Rekey(wantedKey) /\ wantedPin' = Rekey(wantedPin)
   /\ wantedKind' = IF wantedKind \in {"picker", "discard"} THEN wantedKind ELSE "saveas"
   /\ carriedX' = (IF Url.plan = "X" /\ (Url.supplied \in {"A", "C"} \/ Url.key \in {"A", "C"})
                   THEN TRUE ELSE carriedX)
@@ -74,19 +68,39 @@ DiscardGhost ==
   /\ wantedPlan' = wantedPlan /\ wantedFocus' = wantedFocus
   /\ wantedClaimed' = wantedClaimed /\ rejP' = rejP /\ rejF' = rejF
 
-MNext ==
-  \/ Picker /\ NavGhost("picker") /\ carriedX' = FALSE
-  \/ Link /\ NavGhost("link") /\ carriedX' = carriedX
-  \/ Back /\ NavGhost("back") /\ carriedX' = carriedX
-  \/ Forward /\ NavGhost("forward") /\ carriedX' = carriedX
-  \/ Commit /\ CommitGhost
-  \/ RosterReady /\ RosterGhost
-  \/ SaveAs /\ SaveAsGhost
-  \/ Discard /\ DiscardGhost
-  \/ Other /\ SameGhosts
+WithoutActive(entries) == {e \in entries : e.id # Url.id}
+RetainedRekeys ==
+  LET ids == {hist'[i].id : i \in 1..Len(hist')}
+  IN {e \in rekeyedEntries : e.id \in ids}
+RekeyExpectations ==
+  LET inactive == {i \in 1..Len(hist) :
+                     i # cursor /\ (hist[i].pin = "A" \/
+                       (hist[i].pin = NONE /\ hist[i].key = "A"))}
+  IN {[id |-> hist[i].id, pinned |-> hist[i].pin = "A",
+       plan |-> hist[i].plan, focus |-> hist[i].focus] : i \in inactive}
 
-MSpec == Init /\ MInit /\ [][MNext]_mvars
-MSpecOne == InitOneEntry /\ MInitOne /\ [][MNext]_mvars
+MLocalNext ==
+  \/ Picker /\ NavGhost("picker", Url') /\ carriedX' = FALSE
+     /\ rekeyedEntries' = WithoutActive(RetainedRekeys)
+  \/ Back /\ NavGhost("back", hist[cursor - 1]) /\ carriedX' = carriedX
+     /\ UNCHANGED rekeyedEntries
+  \/ Forward /\ NavGhost("forward", hist[cursor + 1]) /\ carriedX' = carriedX
+     /\ UNCHANGED rekeyedEntries
+  \/ SaveAs /\ SaveAsGhost
+     /\ rekeyedEntries' = rekeyedEntries \cup RekeyExpectations
+  \/ (\/ Commit /\ CommitGhost
+      \/ Discard /\ DiscardGhost)
+     /\ rekeyedEntries' = WithoutActive(rekeyedEntries)
+  \/ (\/ RosterReady /\ RosterGhost
+      \/ Other /\ SameGhosts)
+     /\ UNCHANGED rekeyedEntries
+
+MNext == \/ pushRequest = NoPush /\ UNCHANGED pushRequest /\ MLocalNext
+         \/ RequestPush /\ SameGhosts /\ UNCHANGED rekeyedEntries
+         \/ SettlePush /\ NavGhost("link", Url') /\ carriedX' = carriedX
+            /\ rekeyedEntries' = RetainedRekeys
+MSpec == InitNavigation /\ MInit /\ [][MNext]_mvars
+MSpecOne == InitOneEntry /\ MInit /\ [][MLocalNext /\ UNCHANGED pushRequest]_mvars
 
 HeldP == (Url.plan = wantedPlan) \/ (rejP /\ Url.plan = NONE)
          \/ (wantedKey \in Keys /\ place[wantedKey].plan = wantedPlan)
@@ -99,13 +113,20 @@ Recoverable ==
     /\ ValidP(wantedPlan, wantedKey) /\ wantedKey = admKey => HeldP)
   /\ (~(wantedKind \in {"picker", "discard"}) /\ Bound
     /\ ValidF(wantedFocus, wantedKey) /\ wantedKey = admKey => HeldF)
-LossOnlyByLaw == Recoverable
+LossOnlyByLaw ==
+  [][ (roster = "loading" /\ roster' = "ready") =>
+       /\ (Url.plan # NONE /\ Url'.plan = NONE /\ PlanHome(Url) = NONE
+           => \A k \in Keys : place'[k].plan = place[k].plan)
+       /\ (Url.focus # NONE /\ Url'.focus = NONE /\ FocusHome(Url) = NONE
+           => \A k \in Keys : place'[k].focus = place[k].focus) ]_mvars
 LossStep ==
-  [][ (cursor' = cursor /\ Url'.id = Url.id
-        /\ Url.plan # NONE /\ Url'.plan = NONE /\ Url.supplied \in Keys
-        /\ Url.plan \in PVValidFor(Url.supplied)
-        /\ ~(wantedKind' \in {"picker", "discard"}))
-       => place'[Url.supplied].plan = Url.plan ]_mvars
+  [][ ((pend.active /\ ~pend'.active) \/ (roster = "loading" /\ roster' = "ready"))
+       => LET pk == PlanHome(Url)
+              fk == FocusHome(Url) IN
+          /\ (pk \in Keys /\ Url.plan \in PVValidFor(pk) /\ Url'.plan # Url.plan
+              => place'[pk].plan = Url.plan)
+          /\ (ValidF(Url.focus, fk) /\ Url'.focus # Url.focus
+              => place'[fk].focus = Url.focus) ]_mvars
 NoLossWhileLoading ==
   (roster = "loading" /\ ~(wantedKind \in {"picker", "discard"}) /\ Bound
     /\ ValidP(wantedPlan, wantedKey) /\ wantedKey = admKey => HeldP)
@@ -124,11 +145,50 @@ TraversalExact ==
     /\ (Url.focus = wantedFocus \/ (rejF /\ Url.focus = NONE)
      \/ (\E kk \in Keys : place[kk].focus = wantedFocus))
 UnresolvedKeeps ==
-  (Bound /\ admKey = NONE /\ ValidP(wantedPlan, wantedKey)) => HeldP
-ParkedHeld ==
-  (wantedKey \in Keys /\ wantedKey # ResolveTarget(FALSE) /\ ValidP(wantedPlan, wantedKey)
-    /\ ~(wantedKind \in {"picker", "discard"}))
-    => (place[wantedKey].plan = wantedPlan \/ Url.plan = wantedPlan)
+  [][ (pend.active /\ ~pend'.active /\ admKey' = NONE)
+       => Url' = Url /\ place' = place ]_mvars
+\* Capture the admission edge of a traversal. Once a token has claimed,
+\* neither a missing plan nor a missing focus may gain Place memory here.
+ClaimStep == pend.active /\ ~pend'.active /\ admKey' \in Keys
+TraversedNoGainClaimed ==
+  [][ (ClaimStep /\ pend.cause = "traversal" /\ Claimed(Url))
+       => Url'.plan \in {Url.plan, NONE} /\ Url'.focus \in {Url.focus, NONE} ]_mvars
+
+\* Across every arrival, an unstamped token can add only a seed from its
+\* resolved Place. Once stamped, only a matching field and key qualify.
+FirstClaimSeed ==
+  [][ (ClaimStep /\ ~Claimed(Url))
+       => /\ Claimed(Url')
+          /\ Url'.plan \in {Url.plan, NONE, place[admKey'].plan}
+          /\ Url'.focus \in {Url.focus, NONE, place[admKey'].focus}
+          /\ (Url.plan = NONE => Url'.plan = place[admKey'].plan)
+          /\ (Url.focus = NONE => Url'.focus = place[admKey'].focus) ]_mvars
+ClaimedLineageOnly ==
+  [][ (ClaimStep /\ Claimed(Url) /\ pend.cause # "traversal")
+       => /\ (Url'.plan \notin {Url.plan, NONE} =>
+                Url.own = Provenance(admKey', Url'.plan))
+          /\ (Url'.focus \notin {Url.focus, NONE} =>
+                Url.ownF = Provenance(admKey', Url'.focus)) ]_mvars
+
+RetargetKeepsOrigin ==
+  [][ (ClaimStep /\ Claimed(Url)) =>
+       LET k == admKey' IN
+       /\ (PlanHome(Url) \in Keys /\ PlanHome(Url) # k /\
+           Url.plan \in PVValidFor(PlanHome(Url)) /\ Url'.plan # NONE
+           => Url.own = Provenance(k, Url'.plan))
+       /\ (FocusHome(Url) # k /\ ValidF(Url.focus, FocusHome(Url)) /\ Url'.focus # NONE
+           => Url.ownF = Provenance(k, Url'.focus)) ]_mvars
+
+\* Derive the expected target and fields from the entry before Save As.
+\* A first traversal claim must bind to C when C can answer that address.
+HistoricalRekeyResolves ==
+  [][ (pend.active /\ ~pend'.active /\ pend.cause = "traversal")
+       => \A e \in rekeyedEntries :
+            (e.id = Url.id /\ "C" \in docs /\ (e.pinned \/ docs = {"C"}))
+            => /\ admKey' = "C" /\ admEntry' = Url.id
+               /\ (ValidP(e.plan, "C") => Url'.plan = e.plan)
+               /\ (ValidF(e.focus, "C") => Url'.focus = e.focus) ]_mvars
+
 CarriedStep ==
   [][ carriedX' /\ ~carriedX
         => (Url'.plan = "X" \/ place'["A"].plan = "X" \/ place'["C"].plan = "X") ]_mvars

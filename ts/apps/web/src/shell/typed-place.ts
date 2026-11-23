@@ -3,6 +3,7 @@ import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import type { RouteActivityScope } from "@pe/web-kernel/route/activity";
 import type { AdmittedAddressPort } from "./typed-address";
 import { freezePage } from "./freeze-page";
+import type { AdmissionPort } from "./admission-port";
 
 export type PlaceInput = Readonly<{
   address: AdmittedAddressPort;
@@ -14,24 +15,20 @@ export type PlaceInput = Readonly<{
   history?: import("./history.ts").HistorySnapshot;
   readOnly?: boolean;
   publicationInstance?: string;
+  admission?: AdmissionPort;
 }>;
 
 type Disposable = { dispose(): void };
 export interface AdmittedPlace<State extends Disposable> extends Disposable {
   readonly address: AdmittedAddressPort & { revision(): number };
   readonly fixture: string | null;
+  readonly admission?: AdmissionPort;
   current(): boolean;
   visible(): boolean;
   setVisible(visible: boolean): void;
   state(create: () => State): State;
   memory(this: void): unknown;
   remember(page: unknown): void;
-  /**
-   * The resolved target owns the Page (route-target.ts `targetOwner`). False means the Page this
-   * Place holds was another target's and could not be dropped yet: the caller must not mount.
-   */
-  enter(owner: string | null, fields: readonly string[], liveDocument: boolean): boolean;
-  claim(owner: string, revision: number): void;
 }
 
 export function createAdmittedPlace<State extends Disposable>(options: {
@@ -41,6 +38,7 @@ export function createAdmittedPlace<State extends Disposable>(options: {
   readonly search: URLSearchParams;
   readonly memory?: unknown;
   readonly visible: boolean;
+  readonly admission?: AdmissionPort;
 }): AdmittedPlace<State> {
   const { scope } = options;
   let disposed = false;
@@ -48,13 +46,9 @@ export function createAdmittedPlace<State extends Disposable>(options: {
   let state: State | undefined;
   let memory: unknown = freezePage(options.memory ?? {});
   let captured = new URLSearchParams(options.search);
-  let owner: string | null = null;
-  let ownerFields: readonly string[] = [];
   const addressListeners = new Set<(traversed?: boolean) => void>();
-  const current = () => !disposed && visible && scope.current();
+  const current = () => !disposed && visible && (options.admission?.current() ?? scope.current());
   let revision = 0;
-  let ownerEntry: string | undefined | null = null;
-  const currentEntry = () => options.address.entry?.();
   const unsubscribe = options.address.subscribe((traversed) => {
     if (!current()) return;
     revision++;
@@ -62,18 +56,19 @@ export function createAdmittedPlace<State extends Disposable>(options: {
     addressListeners.forEach((listener) => listener(traversed));
   });
   const place: AdmittedPlace<State> = {
+    admission: options.admission,
     fixture: fixtureName(Object.fromEntries(options.search)),
     address: {
       read: () => new URLSearchParams(current() ? options.address.read() : captured),
       entry: options.address.entry,
+      historyEntry: options.address.historyEntry,
+      checkpoint: options.address.checkpoint,
       revision: () => revision,
-      write(search, history) {
+      write(search, history, picker) {
         if (!current()) return;
-        const owned = ownerEntry === currentEntry();
         captured = new URLSearchParams(search);
         revision++;
-        options.address.write(new URLSearchParams(search), history);
-        if (owned) ownerEntry = currentEntry();
+        options.address.write(new URLSearchParams(search), history, picker);
       },
       subscribe(listener) {
         addressListeners.add(listener);
@@ -96,35 +91,6 @@ export function createAdmittedPlace<State extends Disposable>(options: {
     memory: () => memory,
     remember(page) {
       if (!disposed) memory = freezePage(page);
-    },
-    enter(next, fields, liveDocument) {
-      if (next === null || next === owner) return true;
-      // The first target adopts the address as given: a link or a reload names its own Page.
-      if (owner !== null) {
-        // ponytail: a hidden Place cannot write its address, so it waits unmounted for its reveal.
-        if (!current()) return false;
-        // The old target's mount goes first, so it can neither follow nor remember the reset.
-        state?.dispose();
-        state = undefined;
-        memory = freezePage({});
-        // A topology change may replace this entry's owner. External arrivals supply their own
-        // request and keep it for the new mount to validate, even after several traversals.
-        if (ownerEntry === currentEntry()) {
-          const search = place.address.read();
-          for (const field of fields) search.delete(field);
-          place.address.write(search, "replace");
-        }
-      }
-      owner = next;
-      ownerFields = fields;
-      // Address-bound saved Work can mount before any live document owns this request.
-      ownerEntry = liveDocument ? currentEntry() : null;
-      return true;
-    },
-    claim(next, observedRevision) {
-      if (!current() || next !== owner || observedRevision !== revision) return;
-      ownerEntry = currentEntry();
-      options.address.recordEntryFields?.(next, ownerFields);
     },
     dispose() {
       if (disposed) return;

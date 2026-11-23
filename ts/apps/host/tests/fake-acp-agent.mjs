@@ -231,16 +231,14 @@ new AgentSideConnection(
         };
         const scope = await request("/pe/scope/self");
         if (scope.status !== 200 || !scope.value.thread) throw Error("missing own conversation");
-        const opened = await request("/pe/route-view/families/open", {
-          thread: scope.value.thread,
-          link: "/families",
-        });
+        const routeView = "/pe/route-view/home";
+        const opened = await request(`${routeView}/open`, { thread: scope.value.thread });
         if (opened.status !== 200) throw Error(`open refused: ${JSON.stringify(opened.value)}`);
         const end = Date.now() + 12000;
         let mounted;
         while (Date.now() < end) {
           const read = await request(
-            `/pe/route-view/families?thread=${encodeURIComponent(scope.value.thread)}`,
+            `${routeView}?thread=${encodeURIComponent(scope.value.thread)}`,
           );
           if (read.status === 200 && read.value.openCommandId === opened.value.commandId) {
             mounted = read.value;
@@ -250,11 +248,11 @@ new AgentSideConnection(
         }
         if (!mounted) throw Error("explicit open did not acquire its own rendered lease");
         await say(`route-cutover-acquired ${JSON.stringify(mounted)}`);
-        const applied = await request("/pe/route-view/families/set", {
+        const applied = await request(`${routeView}/set`, {
           thread: scope.value.thread,
           instance: mounted.instance,
           revision: mounted.revision,
-          patch: { query: "" },
+          patch: { query: JSON.stringify("Ducts") },
         });
         await say(`route-cutover-ack ${JSON.stringify(applied)}`);
         if (applied.status !== 200 || applied.value.outcome !== "rendered")

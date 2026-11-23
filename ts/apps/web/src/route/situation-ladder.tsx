@@ -20,13 +20,6 @@ import type { RouteHandle } from "./handle";
  */
 const ChatHosted = createContext(false);
 
-/** Chat's captured plan request, shared with its hosted surface. */
-export const ChatPlanIntent = createContext<{
-  route: string;
-  take: () => boolean;
-  refused: (message: string) => void;
-} | null>(null);
-
 /**
  * session › document, read from Machine: titles and pe-revit ids, not GUIDs.
  * A route pick writes only that tool's `?target`; it never moves a conversation's targets. A lost

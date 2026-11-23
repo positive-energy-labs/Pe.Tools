@@ -206,6 +206,14 @@ export function mountTypedRoute(
       requireCurrent();
       if (input.target === null) throw Error("Place has no write target");
       if (input.readOnly || input.history) throw Error("needs live Revit");
+      if (
+        input.fixture === null &&
+        input.admission &&
+        input.target.kind === "document" &&
+        input.target.key &&
+        !input.admission.work(input.target.key)
+      )
+        throw Error("This document has no active Place");
     };
     const decodePage = (remembered = true): Record<string, unknown> => {
       const search = input.address.read();
@@ -323,21 +331,107 @@ export function mountTypedRoute(
     const fitAddress = (
       candidate: Record<string, unknown>,
       roster?: () => readonly unknown[] | undefined,
+      traversed = false,
     ) => {
-      const next = fitTarget(candidate);
+      const search = input.address.read();
+      const destination = input.target?.kind === "document" ? input.target : null;
+      const history = input.address.historyEntry?.();
+      const documentFields = [
+        ...targetFields.map(([name]) => name),
+        ...(focus ? ["selected"] : []),
+      ];
+      const selection = focus ? focusSelectionSchema.parse(candidate.selected) : [];
+      const local = focus ? selection.filter(({ id }) => !focus.owns(id)) : [];
+      const modelSelection = focus ? selection.filter(({ id }) => focus.owns(id)) : [];
+      const fieldText = Object.fromEntries(
+        documentFields.flatMap((name) => {
+          if (name === "selected")
+            return modelSelection.length ? [[name, encodeField(focusField, modelSelection)]] : [];
+          const raw = search.get(name);
+          return raw === null ? [] : [[name, raw]];
+        }),
+      );
+      const native =
+        destination?.key && history && input.admission
+          ? input.admission.arrive({
+              ...history,
+              address: { pin: parseTarget(search.get("target")), fields: fieldText },
+              target: {
+                key: destination.key,
+                fence: destination.fence ?? {
+                  incarnationId: destination.ref.session,
+                  openId: destination.ref.openId,
+                  keyEpoch: 0,
+                },
+              },
+              traversed,
+            })
+          : undefined;
+      const entry = native?.entries[native.cursor];
+      let requested = candidate;
+      if (entry) {
+        const documentPage = Object.fromEntries(
+          targetFields.map(([name, field]) => [
+            name,
+            decodeField(field, entry.fields[name] ?? field.initial),
+          ]),
+        );
+        requested = { ...candidate, ...documentPage };
+        if (focus)
+          requested.selected = [
+            ...local,
+            ...focusSelectionSchema.parse(decodeField(focusField, entry.fields.selected)),
+          ];
+      }
+      const next = fitTarget(requested);
       const fitted = next.pending ? next.requested : fitPage(next.requested, roster);
       const { corrections } = next;
-      const search = input.address.read();
       for (const [name, field] of malformedFields(search)) corrections.set(name, field.initial);
       if (fitted !== next.requested && subjectSpec?.limit) {
         subjectNotice = subjectSpec.limit.message;
         corrections.set(subjectSpec.field, fitted[subjectSpec.field]);
       }
-      if (corrections.size) {
-        const previous = search.toString();
+      const previous = search.toString();
+      if (entry && native && native.binding.phase !== "idle") {
+        const admitted = new Map(Object.entries(entry.fields));
+        if (!next.pending) {
+          for (const [name, value] of corrections) {
+            if (!documentFields.includes(name)) continue;
+            const valueText = new URLSearchParams();
+            writeField(
+              valueText,
+              name,
+              name === "selected" && focus
+                ? focusSelectionSchema.parse(value).filter(({ id }) => focus.owns(id))
+                : value,
+            );
+            const raw = valueText.get(name);
+            if (raw === null) admitted.delete(name);
+            else admitted.set(name, raw);
+          }
+        }
+        const state = next.pending
+          ? native
+          : (input.admission?.fit(native.binding.read, Object.fromEntries(admitted)) ?? native);
+        const settled = state.entries[state.cursor] ?? entry;
+        if (input.custody.current()) input.address.checkpoint?.(settled);
+        for (const name of documentFields) {
+          const value = settled.fields[name];
+          if (name === "selected" && focus) {
+            writeField(search, name, [
+              ...local,
+              ...focusSelectionSchema.parse(decodeField(focusField, value)),
+            ]);
+          } else if (value === undefined) search.delete(name);
+          else search.set(name, value);
+          corrections.delete(name);
+        }
+        if (settled.pin) search.set("target", settled.pin.key);
+      }
+      for (const [field, value] of corrections) writeField(search, field, value);
+      if (search.toString() !== previous) {
         const entry = input.address.entry?.();
         const revision = input.address.revision?.();
-        for (const [field, value] of corrections) writeField(search, field, value);
         queueMicrotask(() => {
           if (
             !disposed &&
@@ -543,6 +637,14 @@ export function mountTypedRoute(
       }
     };
     let renderedBasis: InvocationToken | null = null;
+    const shellBasis = new WeakMap<InvocationToken, () => boolean>();
+    const bindInvocation = (token: InvocationToken) => {
+      if (input.admission) shellBasis.set(token, input.admission.capture());
+      return token;
+    };
+    const shellCurrent = (token: InvocationToken) => shellBasis.get(token)?.() ?? !input.admission;
+    const invocationCurrent = (token: InvocationToken) =>
+      gate.current(token) && shellCurrent(token);
     const dependencies = () =>
       Object.fromEntries(
         [...reads]
@@ -953,7 +1055,11 @@ export function mountTypedRoute(
       const next = fitTarget(requested);
       const { corrections } = next;
       if (fitted !== patch && subjectSpec?.limit) subjectNotice = subjectSpec.limit.message;
-      if (canonicalRouteInput(requested) === canonicalRouteInput(page) && !corrections.size) {
+      if (
+        history !== "push" &&
+        canonicalRouteInput(requested) === canonicalRouteInput(page) &&
+        !corrections.size
+      ) {
         if (fitted !== patch) notify();
         return { kind: "accepted", changed: false } as const;
       }
@@ -966,7 +1072,7 @@ export function mountTypedRoute(
       notify();
       for (const [key, value] of Object.entries(fitted))
         search.set(key, encodeField(spec.fields[key], value));
-      for (const [key, value] of corrections) writeField(search, key, value);
+      if (!input.admission) for (const [key, value] of corrections) writeField(search, key, value);
       input.address.write(search, history);
       syncReads();
       return { kind: "accepted", changed: true } as const;
@@ -1015,7 +1121,7 @@ export function mountTypedRoute(
     const followAddress = (traversed = false) => {
       if (disposed || !input.custody.current()) return;
       const addressed = traversed ? decodePage(false) : addressPage();
-      const next = fitAddress(addressed, limitRoster);
+      const next = fitAddress(addressed, limitRoster, traversed);
       // An unchanged address can be the custody-return notification for released read resources.
       if (canonicalRouteInput(next.requested) === canonicalRouteInput(page)) {
         installPage(next);
@@ -1128,9 +1234,9 @@ export function mountTypedRoute(
       });
     const basis = () => {
       if (basisRefusal()) return null;
-      if (renderedBasis && gate.current(renderedBasis)) return renderedBasis;
+      if (renderedBasis && invocationCurrent(renderedBasis)) return renderedBasis;
       const issued = gate.invocation(gate.capture("draw"), dependencies());
-      return (renderedBasis = issued.ok ? issued.value : null);
+      return (renderedBasis = issued.ok ? bindInvocation(issued.value) : null);
     };
     const submit = async (
       record: typeof owners extends Map<string, infer R> ? R : never,
@@ -1180,6 +1286,7 @@ export function mountTypedRoute(
     // Plans seal Work, target and native reads, not the browser-owned Page pose (ADR 0033).
     const reviewCurrent = (id: string, token: InvocationToken, signature: string) =>
       !disposed &&
+      shellCurrent(token) &&
       plans.get(id) === token &&
       gate.read()?.scope === token.token.scope &&
       signature === workSignature() &&
@@ -1457,7 +1564,7 @@ export function mountTypedRoute(
           throw Error(core ? reasonOf(core) : "Read the current Value before planning");
         const issued = gate.invocation(gate.capture(`plan:${id}`), dependencies());
         if (!issued.ok) throw Error(issued.reason);
-        token = issued.value;
+        token = bindInvocation(issued.value);
         plans.set(id, token);
         reviews.delete(id);
         const binding = declared(key)?.work;
@@ -1761,7 +1868,7 @@ export function mountTypedRoute(
             }),
           ),
       },
-      current: (token: InvocationToken) => gate.current(token),
+      current: invocationCurrent,
       // ponytail: a read the route never declared has not run; no caller draws this state (a pane with no read always draws).
       value: (
         read: import("@pe/agent-contracts/route").HostRead | undefined = spec.core,
@@ -1919,6 +2026,8 @@ export function mountTypedRoute(
               message: refusal ?? "Read the current Value before editing",
             };
           try {
+            requireWritable();
+            if (!shellCurrent(token)) throw Error("Stale accepted Work basis");
             const patches = typeof request === "function" ? request() : request;
             const groups = new Map<string, RouteStatePatch[]>();
             for (const p of patches) {
@@ -1953,7 +2062,8 @@ export function mountTypedRoute(
                 notify();
                 try {
                   requireWritable();
-                  if (!basis() || !gate.current(token)) throw Error("Stale accepted Work basis");
+                  if (!basis() || !invocationCurrent(token))
+                    throw Error("Stale accepted Work basis");
                   if (
                     owners.get(id) !== record ||
                     !record.ready ||

@@ -3,19 +3,31 @@ import { RouteVisibility, useRouteActivity } from "@pe/web-kernel/route/activity
 import { createAdmittedPlace, type AdmittedPlace } from "./typed-place";
 import type { AdmittedAddressPort } from "./typed-address";
 import { routerEntryToken, type EntryHistory } from "./router-entry-history";
+import { AdmissionScope } from "./admission-port";
+import { createShellKernel } from "./kernel";
 
 /** The router's existing history is the only URL owner; writes also notify Back/Forward listeners. */
 export function admittedRouterAddress(history: EntryHistory): AdmittedAddressPort {
   return {
     read: () => new URLSearchParams(history.location.search),
     entry: () => routerEntryToken(history.location.state).id,
-    recordEntryFields: (family, fields) => history.recordEntryFields?.(family, fields),
-    write(search, mode) {
+    historyEntry: () => {
+      const state = history.location.state;
+      const entry = routerEntryToken(state);
+      return {
+        token: entry.id,
+        position: state.__TSR_index,
+        checkpoint: entry.admission,
+        picker: "__peDocumentPick" in state && state.__peDocumentPick === true,
+      };
+    },
+    checkpoint: (entry) => history.recordAdmission?.(entry),
+    write(search, mode, picker) {
       const query = search.toString();
       // Carry the entry's state: a dropped route-tab tag left the tab without custody until re-render.
       history[mode](
         `${history.location.pathname}${query ? `?${query}` : ""}${history.location.hash}`,
-        history.location.state,
+        { ...history.location.state, __peDocumentPick: picker === true },
       );
     },
     subscribe: (listener) =>
@@ -26,15 +38,39 @@ export function admittedRouterAddress(history: EntryHistory): AdmittedAddressPor
 export function PlaceBoundary<State extends { dispose(): void }>({
   identity,
   path,
+  route,
   address,
   children,
 }: {
   identity: object;
   path: string;
+  route?: string;
   address: AdmittedAddressPort;
   children: (place: AdmittedPlace<State>) => ReactNode;
 }) {
   const scope = useRouteActivity();
+  const wired = useContext(AdmissionScope);
+  const [standalone] = useState(() =>
+    wired || !address.entry
+      ? null
+      : createShellKernel({
+          savePlaces: async () => ({ kind: "refused", reason: "closed" }),
+        }),
+  );
+  const [lease] = useState(() =>
+    standalone?.root.attach(
+      route ?? path,
+      { entry: () => address.entry?.() ?? "", current: () => true },
+      () => path,
+    ),
+  );
+  const admission = wired ?? lease;
+  useEffect(() => {
+    if (!standalone) return;
+    const reach = () => standalone.root.reach(address.entry?.() ?? "");
+    reach();
+    return address.subscribe(reach);
+  }, [standalone, address]);
   const visible = useContext(RouteVisibility);
   const held = useRef<AdmittedPlace<State> | null>(null);
   const lifetime = useRef({ identity, address, scope });
@@ -62,6 +98,7 @@ export function PlaceBoundary<State extends { dispose(): void }>({
           )
         : address.read();
       place = createAdmittedPlace<State>({
+        admission: admission ?? undefined,
         scope: scope ?? {
           pathname: path,
           search: Object.fromEntries(captured),
@@ -84,7 +121,7 @@ export function PlaceBoundary<State extends { dispose(): void }>({
         held.current = null;
       }
     };
-  }, [identity, address, scope, visible, path]);
+  }, [identity, address, scope, visible, path, admission]);
   return ready && lifetime.current.identity === identity && lifetime.current.address === address
     ? children(ready)
     : null;

@@ -4,8 +4,7 @@ import { HotkeyCommand } from "#/components/lang/hotkey-command";
 import {
   BandOutlet,
   useHasBand,
-  usePublishSituationPresentation,
-  useSituationSignal,
+  useDrawerPresentation,
   useSituationDock,
   usePagePaletteOpen,
 } from "./route-controls";
@@ -30,6 +29,8 @@ export function SituationDrawer({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const { dockHost, pinned, setPinned } = useSituationDock();
+  const setPinnedRef = useRef(setPinned);
+  setPinnedRef.current = setPinned;
   const [portalHost, setPortalHost] = useState<HTMLDivElement | null>(null);
   const [popup, setPopup] = useState(false);
   const pagePaletteOpen = usePagePaletteOpen();
@@ -39,20 +40,10 @@ export function SituationDrawer({
   const pointerOwned = useRef(false);
   const [dismissed, setDismissed] = useState(false);
   const [top, setTop] = useState(0);
-  const signal = useSituationSignal();
-  const previous = useRef(signal?.stamp);
-  const [pulse, setPulse] = useState(false);
-  useEffect(() => {
-    if (previous.current === signal?.stamp) return;
-    previous.current = signal?.stamp;
-    setPulse(true);
-    const timer = setTimeout(() => setPulse(false), 600);
-    return () => clearTimeout(timer);
-  }, [signal?.stamp]);
-  const open =
-    available && (pagePaletteOpen || (!dismissed && (hovered || focused || pinned || popup)));
+  const open = useDrawerPresentation(
+    available && (pagePaletteOpen || (!dismissed && (hovered || focused || pinned || popup))),
+  );
   openRef.current = open;
-  usePublishSituationPresentation(open);
   const enter = () => {
     if (timer.current) clearTimeout(timer.current);
     pointerOwned.current = true;
@@ -75,7 +66,7 @@ export function SituationDrawer({
   }, [portalHost, pinned, dockHost]);
   useEffect(() => {
     if (!available) {
-      setPinned(false);
+      setPinnedRef.current(false);
       setHovered(false);
       setFocused(false);
       setPopup(false);
@@ -151,7 +142,7 @@ export function SituationDrawer({
         ownsOpenPopup(drawer.current)
       )
         return;
-      setPinned(false);
+      setPinnedRef.current(false);
       setHovered(false);
       setFocused(false);
       setDismissed(true);
@@ -167,7 +158,7 @@ export function SituationDrawer({
   return (
     <>
       <span ref={trigger} className="pe-situation-trigger">
-        <span data-situation-pulse={pulse || undefined}>
+        <span>
           <HotkeyCommand
             label="Show Situation"
             word="Situation"
@@ -177,9 +168,6 @@ export function SituationDrawer({
               setDismissed(pinned);
             }}
             refusal={available ? undefined : "This page has no Situation"}
-            data-situation-kind={signal?.kind}
-            data-tone={signal?.tone}
-            reason={signal?.title}
             aria-controls="pe-situation-drawer"
             aria-expanded={open}
             pressed={pinned}

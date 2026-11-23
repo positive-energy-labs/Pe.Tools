@@ -29,6 +29,7 @@ import { subjectName } from "../subject-name.ts";
 import { elementOf, pictureSlot, type Captured } from "@pe/web-kernel/route/slots/picture";
 import { markLayer } from "./marks.ts";
 import type { PictureOverlayProps, PictureParts } from "@pe/web-kernel/route/slots/picture/overlay";
+import { shellSlot } from "#/shell/kernel";
 import { PlanPane } from "./plan-pane.tsx";
 
 /*
@@ -80,8 +81,9 @@ export function PicturePane({ ctx }: { ctx: PicturePaneContext }) {
   const picture = (parts: PictureParts) => (
     <KernelPicture ctx={ctx} slot={slot} scope={scope} subject={subject} parts={parts} />
   );
-  return slot.overlay
-    ? createElement(slot.overlay as (props: PictureOverlayProps<unknown>) => ReactNode, {
+  const overlay = slot.overlay && shellSlot("overlay", slot.overlay);
+  return overlay
+    ? createElement(overlay.body as (props: PictureOverlayProps<unknown>) => ReactNode, {
         ctx: draw,
         scope,
         picture,
