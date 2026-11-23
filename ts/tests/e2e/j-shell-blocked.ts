@@ -16,6 +16,22 @@ await journey("shell-pea-blocked", async (page, step) => {
   await page.open(new URL("/pea", WEB).href);
   await setPea(page);
   await sendChat(page, prompt);
+  const thread = await page.until(async () => {
+    const id = new URL(await page.url()).searchParams.get("thread");
+    return id && /^[\da-f-]{36}$/i.test(id) ? id : null;
+  }, "the address of the new thread");
+  const log = join(stateTree(stateRoot("dev", home, home)).harnessThreads, thread, "events.jsonl");
+  const readJournal = async (): Promise<{ kind: string }[]> =>
+    (await readFile(log, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  await page.until(
+    async () => (await readJournal()).some((event) => event.kind === "turn_end"),
+    "the Host journal's terminal event",
+    60_000,
+  );
+
   const reason = await page.until(
     () =>
       page.evaluate(
@@ -33,13 +49,7 @@ await journey("shell-pea-blocked", async (page, step) => {
   );
   step(`The turn settled with a visible reason: ${reason}`);
 
-  const thread = new URL(await page.url()).searchParams.get("thread");
-  assert(thread && /^[\da-f-]{36}$/i.test(thread), "The composer should address the new thread");
-  const log = join(stateTree(stateRoot("dev", home, home)).harnessThreads, thread, "events.jsonl");
-  const events = (await readFile(log, "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
+  const events = await readJournal();
   assert.equal(events.filter((event) => event.kind === "turn_end").length, 1);
   assert.deepEqual(
     events.filter((event) => /request|elicit|ask/i.test(event.kind)),
