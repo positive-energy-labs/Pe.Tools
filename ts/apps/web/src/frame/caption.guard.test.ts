@@ -20,8 +20,7 @@ test("caption geometry is read only in src/frame", () => {
   const reads = outside.flatMap((file) => {
     const text = readFileSync(file, "utf8");
     const raw = /titlebar-area|windowControlsOverlay|getTitlebarAreaRect/.test(text);
-    const measured =
-      /titlebarArea/.test(text) && /getBoundingClientRect|ResizeObserver/.test(text);
+    const measured = /titlebarArea/.test(text) && /getBoundingClientRect|ResizeObserver/.test(text);
     return raw || measured ? [relative(src, file).replaceAll("\\", "/")] : [];
   });
   expect(reads).toEqual([]);
