@@ -61,11 +61,11 @@ Verdicts == {"none", "failed", "retired"}
 PhaseOf(v) == IF v = "retired" THEN "cancelled" ELSE v
 
 VARIABLES st, verdict, settles, kid, refMinted, loadPending, loaded,
-          pendingUnmount, activeGen, slotOwner, childOwner, eagerGen,
-          journal, nextGen
+          pendingUnmount, retireEcho, lateEcho,
+          activeGen, slotOwner, childOwner, eagerGen, journal, nextGen
 vars == <<st, verdict, settles, kid, refMinted, loadPending, loaded,
-          pendingUnmount, activeGen, slotOwner, childOwner, eagerGen,
-          journal, nextGen>>
+          pendingUnmount, retireEcho, lateEcho,
+          activeGen, slotOwner, childOwner, eagerGen, journal, nextGen>>
 
 Init ==
     /\ st = [g \in Gens |-> "pending"]
@@ -76,6 +76,8 @@ Init ==
     /\ loadPending = [g \in Gens |-> FALSE]
     /\ loaded = [g \in Gens |-> FALSE]
     /\ pendingUnmount = [g \in Gens |-> FALSE]
+    /\ retireEcho = [g \in Gens |-> FALSE]
+    /\ lateEcho = [g \in Gens |-> FALSE]
     /\ activeGen = 0
     /\ slotOwner = 0
     /\ childOwner = 0
@@ -89,7 +91,7 @@ Acquire(g) ==
     /\ st' = [st EXCEPT ![g] = "loading"]
     /\ loadPending' = [loadPending EXCEPT ![g] = TRUE]
     /\ nextGen' = nextGen + 1
-    /\ UNCHANGED <<verdict, settles, kid, refMinted, loaded, pendingUnmount,
+    /\ UNCHANGED <<verdict, settles, kid, refMinted, loaded, pendingUnmount, retireEcho, lateEcho,
                    activeGen, slotOwner, childOwner, eagerGen, journal>>
 
 \* Async load completion. If Retire(loading) won the race, the late
@@ -97,9 +99,16 @@ Acquire(g) ==
 CompleteLoad(g) ==
     /\ loadPending[g]
     /\ loadPending' = [loadPending EXCEPT ![g] = FALSE]
-    /\ loaded' = [loaded EXCEPT ![g] = IF st[g] = "loading" THEN TRUE ELSE @]
-    /\ UNCHANGED <<st, verdict, settles, kid, refMinted, pendingUnmount,
-                   activeGen, slotOwner, childOwner, eagerGen, journal, nextGen>>
+    \* The resurrect defect lets this late completion revive a disposed
+    \* lease to active with its settled verdict intact.
+    /\ IF Drift = "resurrect" /\ st[g] = "disposed"
+       THEN /\ st' = [st EXCEPT ![g] = "active"]
+            /\ loaded' = [loaded EXCEPT ![g] = TRUE]
+            /\ activeGen' = g /\ slotOwner' = g /\ eagerGen' = g
+       ELSE /\ loaded' = [loaded EXCEPT ![g] = IF st[g] = "loading" THEN TRUE ELSE @]
+            /\ UNCHANGED <<st, activeGen, slotOwner, eagerGen>>
+    /\ UNCHANGED <<verdict, settles, kid, refMinted, pendingUnmount,
+                   retireEcho, lateEcho, childOwner, journal, nextGen>>
 
 \* Async load failure. In "loading" it settles the lease as "failed" and
 \* collapses children attached during loading. After Retire won the race
@@ -117,8 +126,10 @@ FailLoad(g) ==
             /\ verdict' = IF Drift = "overwrite_verdict"
                           THEN [verdict EXCEPT ![g] = "failed"] ELSE verdict
             /\ UNCHANGED <<settles, kid>>
-    /\ UNCHANGED <<refMinted, loaded, pendingUnmount, activeGen, slotOwner,
-                   childOwner, eagerGen, journal, nextGen>>
+    /\ lateEcho' = IF st[g] = "loading"
+                   THEN [lateEcho EXCEPT ![g] = TRUE] ELSE lateEcho
+    /\ UNCHANGED <<refMinted, loaded, pendingUnmount, retireEcho, activeGen,
+                   slotOwner, childOwner, eagerGen, journal, nextGen>>
 
 \* Attach a child lease (portal/option publisher, pane-header ref). Allowed
 \* during loading (visible only from Publish) and active (takes the shared
@@ -129,14 +140,17 @@ AttachChild(g) ==
     /\ kid' = [kid EXCEPT ![g] = TRUE]
     /\ childOwner' = IF st[g] = "active" THEN g ELSE childOwner
     /\ UNCHANGED <<st, verdict, settles, refMinted, loadPending, loaded,
-                   pendingUnmount, activeGen, slotOwner, eagerGen, journal, nextGen>>
+                   pendingUnmount, retireEcho, lateEcho, activeGen, slotOwner, eagerGen, journal, nextGen>>
 
 DetachChild(g) ==
     /\ kid[g]
     /\ kid' = [kid EXCEPT ![g] = FALSE]
-    /\ childOwner' = IF childOwner = g THEN 0 ELSE childOwner
+    \* The detach_leak defect drops the ref but keeps the outlet entry
+    \* (plan-check E Lifetime Gap 2: the null ref on detach is ignored).
+    /\ childOwner' = IF Drift = "detach_leak" THEN childOwner
+                     ELSE IF childOwner = g THEN 0 ELSE childOwner
     /\ UNCHANGED <<st, verdict, settles, refMinted, loadPending, loaded,
-                   pendingUnmount, activeGen, slotOwner, eagerGen, journal, nextGen>>
+                   pendingUnmount, retireEcho, lateEcho, activeGen, slotOwner, eagerGen, journal, nextGen>>
 
 \* Publish: declarations take the shared slot outlet, an attached child
 \* takes the child outlet, the eager cache and the executable lookup name
@@ -154,7 +168,7 @@ Publish(g) ==
     /\ activeGen' = g
     /\ eagerGen' = g
     /\ UNCHANGED <<verdict, settles, kid, loadPending, loaded,
-                   pendingUnmount, journal, nextGen>>
+                   pendingUnmount, retireEcho, lateEcho, journal, nextGen>>
 
 \* Dispatch presents a retained ref (minted at Publish). It executes and is
 \* journal-stamped only when the presented generation is the executable
@@ -166,7 +180,7 @@ Dispatch(g) ==
        \/ Drift = "stale_dispatch" /\ st[g] \in {"unloading", "disposed"}
     /\ journal' = [gen |-> g, activeAtExec |-> activeGen]
     /\ UNCHANGED <<st, verdict, settles, kid, refMinted, loadPending, loaded,
-                   pendingUnmount, activeGen, slotOwner, childOwner, eagerGen, nextGen>>
+                   pendingUnmount, retireEcho, lateEcho, activeGen, slotOwner, childOwner, eagerGen, nextGen>>
 
 \* Retire: synchronous withdrawal from every shared outlet (each clear is
 \* fenced to entries still naming g), recursive child collapse, settle-once
@@ -192,12 +206,23 @@ Retire(g) ==
                      IF Drift = "overwrite_verdict" THEN "retired"
                      ELSE IF @ = "none" THEN "retired" ELSE @]
     /\ journal' = IF journal.gen = g THEN [gen |-> 0, activeAtExec |-> 0] ELSE journal
+    \* Retire arms exactly one outstanding duplicate retire request and one
+    \* outstanding late-cleanup callback for this generation.
+    /\ retireEcho' = [retireEcho EXCEPT ![g] = TRUE]
+    /\ lateEcho' = [lateEcho EXCEPT ![g] = TRUE]
     /\ UNCHANGED <<refMinted, loadPending, loaded, nextGen>>
 
-\* Re-entrant retire of an unloading/disposed lease: idempotent no-op.
+\* Re-entrant retire: absorbs the one outstanding duplicate retire request
+\* armed by Retire. Idempotent in effect (no outlet, verdict or settle
+\* changes), but a real bounded transition, so a wedged non-terminal state
+\* cannot hide behind an unconditional self-loop.
 RetireAgain(g) ==
     /\ st[g] \in {"unloading", "disposed"}
-    /\ UNCHANGED vars
+    /\ retireEcho[g]
+    /\ retireEcho' = [retireEcho EXCEPT ![g] = FALSE]
+    /\ UNCHANGED <<st, verdict, settles, kid, refMinted, loadPending, loaded,
+                   pendingUnmount, lateEcho, activeGen, slotOwner, childOwner,
+                   eagerGen, journal, nextGen>>
 
 \* Fenced sweep shared by the async teardown and duplicate late cleanup:
 \* clear a shared outlet only if it still names this generation. The
@@ -213,34 +238,43 @@ FencedSweep(g, ownerBlind) ==
 
 \* The async disposer / React unmount outstanding during "unloading". This
 \* is the step that genuinely overlaps a successor's active lifetime. The
-\* stuck_unloading defect disables it, wedging the lease in unloading.
+\* stuck_unloading defect lets the disposer run but never complete: the
+\* pending flag never clears, so the lease livelocks in unloading and
+\* EventuallyDisposed (not deadlock) is what kills it.
 AsyncTeardown(g) ==
-    /\ Drift # "stuck_unloading"
     /\ st[g] = "unloading"
     /\ pendingUnmount[g]
-    /\ pendingUnmount' = [pendingUnmount EXCEPT ![g] = FALSE]
+    /\ pendingUnmount' = [pendingUnmount EXCEPT ![g] =
+                            IF Drift = "stuck_unloading" THEN TRUE ELSE FALSE]
     /\ FencedSweep(g, Drift = "clobber")
-    /\ UNCHANGED <<st, verdict, settles, kid, refMinted, loadPending, loaded,
+    /\ UNCHANGED <<st, verdict, settles, kid, refMinted, loadPending, loaded, retireEcho, lateEcho,
                    journal, nextGen>>
 
 FinishUnload(g) ==
     /\ st[g] = "unloading"
-    /\ ~pendingUnmount[g]
+    \* The dispose_before_teardown defect skips the pending-teardown gate.
+    /\ Drift = "dispose_before_teardown" \/ ~pendingUnmount[g]
     /\ st' = [st EXCEPT ![g] = "disposed"]
     /\ UNCHANGED <<verdict, settles, kid, refMinted, loadPending, loaded,
-                   pendingUnmount, activeGen, slotOwner, childOwner, eagerGen,
+                   pendingUnmount, retireEcho, lateEcho, activeGen, slotOwner, childOwner, eagerGen,
                    journal, nextGen>>
 
-\* Duplicate late cleanup after teardown, failure or disposal (a second
-\* unmount callback, an async dispose resolving twice). Fenced and
-\* idempotent -- unless the double_settle defect makes it settle again.
+\* The one outstanding late cleanup callback armed by Retire or FailLoad
+\* (a second unmount callback, an async dispose resolving twice). Fenced,
+\* idempotent, and bounded: firing consumes lateEcho, so this is a real
+\* transition, never an unconditional self-loop masking a deadlock. The
+\* double_settle defect makes it settle again. FencedSweep primes
+\* slotOwner, childOwner, activeGen and eagerGen; none of them appear in
+\* the UNCHANGED list below.
 LateCleanup(g) ==
+    /\ lateEcho[g]
     /\ st[g] \in {"disposed", "failed"} \/ (st[g] = "unloading" /\ ~pendingUnmount[g])
+    /\ lateEcho' = [lateEcho EXCEPT ![g] = FALSE]
     /\ settles' = IF Drift = "double_settle" /\ settles[g] < 2
                   THEN [settles EXCEPT ![g] = @ + 1] ELSE settles
     /\ FencedSweep(g, FALSE)
     /\ UNCHANGED <<st, verdict, kid, refMinted, loadPending, loaded,
-                   pendingUnmount, journal, nextGen>>
+                   pendingUnmount, retireEcho, journal, nextGen>>
 
 \* Terminal stutter only: every non-terminal state must offer a real step,
 \* so TLC's deadlock check stays meaningful.
@@ -272,6 +306,8 @@ TypeOK ==
     /\ loadPending \in [Gens -> BOOLEAN]
     /\ loaded \in [Gens -> BOOLEAN]
     /\ pendingUnmount \in [Gens -> BOOLEAN]
+    /\ retireEcho \in [Gens -> BOOLEAN]
+    /\ lateEcho \in [Gens -> BOOLEAN]
     /\ activeGen \in 0..2 /\ slotOwner \in 0..2
     /\ childOwner \in 0..2 /\ eagerGen \in 0..2
     /\ journal \in [gen : 0..2, activeAtExec : 0..2]
@@ -314,15 +350,25 @@ SettleExactlyOnce ==
     \A g \in Gens :
         /\ settles[g] <= 1
         /\ (settles[g] = 1) <=> (verdict[g] # "none")
-        /\ st[g] \in {"failed", "unloading", "disposed"} => settles[g] = 1
+        \* Biconditional: a settled lease is in a post-settle state, and a
+        \* lease in a post-settle state has settled -- so a disposed lease
+        \* resurrected to active with settles = 1 cannot slip through.
+        /\ (st[g] \in {"failed", "unloading", "disposed"}) <=> (settles[g] = 1)
 
-\* An active generation owns the slot outlet, and its attached child owns
-\* the child outlet -- a predecessor's teardown or late cleanup during
-\* overlap cannot strip either.
+\* Async teardown work exists only while unloading: disposing before it
+\* completes, or arming it on a disposed lease, is a safety violation,
+\* not merely a liveness one.
+PendingUnmountOnlyWhileUnloading ==
+    \A g \in Gens : st[g] # "unloading" => ~pendingUnmount[g]
+
+\* An active generation owns the slot outlet. The child outlet is
+\* biconditional: it names g iff g is active with its child attached --
+\* a predecessor's teardown during overlap cannot strip it, and a detach
+\* that forgets the outlet entry (Lifetime Gap 2) cannot leak it.
 ActiveRemainsPublished ==
-    \A g \in Gens : st[g] = "active" =>
-        /\ slotOwner = g
-        /\ kid[g] => childOwner = g
+    \A g \in Gens :
+        /\ st[g] = "active" => slotOwner = g
+        /\ (childOwner = g) <=> (st[g] = "active" /\ kid[g])
 
 \* Law 2 as an action property, enforced through KernelObligation's
 \* SettleOnceLaw: a settled verdict never changes phase or label.
