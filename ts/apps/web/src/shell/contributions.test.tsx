@@ -11,16 +11,21 @@ import {
 } from "../navigation/route-controls";
 import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-port";
 import {
-  acquireRouteContribution,
   attachLeaseChild,
   createContributionRegistry,
-  leasedRouteAt,
   PaneActions,
   PaneActionSlots,
-  retireRouteContribution,
   usePaneActionSlot,
+  type BandAction,
   type ContributionLease,
+  type RoutePublication,
 } from "./contributions";
+import {
+  acquireRouteContribution,
+  leasedRouteAt,
+  retireRouteContribution,
+  type RouteContribution,
+} from "./builtin-contributions";
 import { routeRegistry } from "../route/registry";
 import { publicRoutes } from "../route/route-discovery";
 
@@ -38,7 +43,8 @@ test("initial disposal: retire withdraws once, settles retired, and disposes", a
   const registry = createContributionRegistry();
   const lease = registry.acquire("tool", declaration());
   const withdraw = publish(lease);
-  expect(lease.state()).toBe("active");
+  const active: RoutePublication = lease.publication();
+  expect(active).toEqual({ key: "tool", generation: 1, state: "active", verdict: "none" });
   expect(registry.executable("tool")).toBe(lease);
   lease.retire();
   expect(withdraw).toHaveBeenCalledTimes(1);
@@ -61,7 +67,7 @@ test("stale action refs are refused after retire and never execute", async () =>
   const lease = registry.acquire("tool", declaration());
   publish(lease);
   const run = vi.fn();
-  const ref = lease.action("go", run)!;
+  const ref: BandAction = lease.action("go", run)!;
   expect(lease.dispatch(ref)).toBe(true);
   expect(run).toHaveBeenCalledTimes(1);
   lease.retire();
@@ -163,7 +169,7 @@ test("a late load completion after retire cannot publish or resurrect the lease"
 });
 
 test("a withdrawn route is not executable through the leased lookup or discovery", async () => {
-  const home = routeRegistry.home!;
+  const home: RouteContribution = routeRegistry.home!;
   const lease = acquireRouteContribution(home);
   expect(leasedRouteAt("/")).toBe(home);
   expect(publicRoutes.typed("home")).not.toBeNull();
@@ -235,6 +241,69 @@ test("retiring a route releases its mounted primary-controls claim axis-wide", a
   expect(await screen.findByText("claimed")).toBeTruthy();
   act(() => retireRouteContribution("home"));
   expect(await screen.findByText("released")).toBeTruthy();
+  await lease.whenDisposed;
+});
+
+test("nested publish inside the producer cannot leave two active generations", () => {
+  const registry = createContributionRegistry();
+  const first = registry.acquire("tool", declaration());
+  const second = registry.acquire("tool", declaration());
+  first.loaded();
+  second.loaded();
+  let nestedSame: boolean | undefined;
+  let nestedOther: boolean | undefined;
+  let stateDuringProduce: string | undefined;
+  const published = first.publish(() => {
+    stateDuringProduce = first.state();
+    nestedSame = first.publish(() => () => {});
+    nestedOther = second.publish(() => () => {});
+    return () => {};
+  });
+  expect(published).toBe(true);
+  expect(stateDuringProduce).toBe("active");
+  expect(nestedSame).toBe(false);
+  expect(nestedOther).toBe(false);
+  expect(registry.executable("tool")).toBe(first);
+  expect(second.state()).toBe("loading");
+});
+
+test("re-entrant retire from inside cleanups never runs withdrawal or child cleanup twice", async () => {
+  const registry = createContributionRegistry();
+  const lease = registry.acquire("tool", declaration());
+  const cleaned = vi.fn(() => lease.retire());
+  const withdraw = vi.fn(() => lease.retire());
+  publish(lease, withdraw);
+  lease.attachChild("kid", cleaned);
+  lease.retire();
+  expect(withdraw).toHaveBeenCalledTimes(1);
+  expect(cleaned).toHaveBeenCalledTimes(1);
+  expect(lease.state()).toBe("unloading");
+  await lease.whenDisposed;
+  expect(withdraw).toHaveBeenCalledTimes(1);
+  expect(cleaned).toHaveBeenCalledTimes(1);
+});
+
+test("retiring a route clears its pane-header portal while the provider stays mounted", async () => {
+  const lease = acquireRouteContribution(routeRegistry.ops!);
+  function Harness() {
+    const slot = usePaneActionSlot();
+    return (
+      <div>
+        <header>{slot("pane")}</header>
+        <PaneActions pane="pane">
+          <span>Header action</span>
+        </PaneActions>
+      </div>
+    );
+  }
+  render(
+    <PaneActionSlots route="ops">
+      <Harness />
+    </PaneActionSlots>,
+  );
+  expect(screen.getByText("Header action")).toBeTruthy();
+  act(() => retireRouteContribution("ops"));
+  expect(screen.queryByText("Header action")).toBeNull();
   await lease.whenDisposed;
 });
 

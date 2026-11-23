@@ -1,7 +1,6 @@
 import {
   createContext,
   createElement,
-  lazy,
   useCallback,
   useContext,
   useMemo,
@@ -11,8 +10,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
-import { publicRoutes, typedWorkCells } from "../route/route-discovery";
-import { routeRegistry, type WebRoute } from "../route/registry";
 
 /**
  * Owned contribution leases (S6), the production counterpart of
@@ -36,7 +33,7 @@ type LeaseState = "pending" | "loading" | "active" | "failed" | "unloading" | "d
 type LeaseVerdict = "none" | "failed" | "retired";
 
 /** The lease-owned snapshot consumers read; never a writable registration. */
-interface RoutePublication {
+export interface RoutePublication {
   readonly key: string;
   readonly generation: number;
   readonly state: LeaseState;
@@ -44,7 +41,7 @@ interface RoutePublication {
 }
 
 /** A retained action ref minted at publish; executed only via its lease. */
-interface BandAction {
+export interface BandAction {
   readonly key: string;
   readonly contribution: string;
   readonly generation: number;
@@ -71,6 +68,7 @@ interface LeaseCore {
   settleDisposed: () => void;
   readonly whenDisposed: Promise<void>;
   lease: ContributionLease | null;
+  readonly listeners: Set<() => void>;
 }
 
 interface Outlets {
@@ -106,6 +104,8 @@ export interface ContributionLease {
   retire(): void;
   retireAgain(): void;
   lateCleanup(): void;
+  /** Observe lifecycle transitions (publish, fail, retire, dispose). */
+  subscribe(listener: () => void): () => void;
   readonly whenDisposed: Promise<void>;
 }
 
@@ -167,12 +167,17 @@ export function createContributionRegistry(): ContributionRegistry {
     core.kids.clear();
   };
 
+  const notify = (core: LeaseCore) => {
+    for (const listener of [...core.listeners]) listener();
+  };
+
   const finishTeardown = (outlet: Outlets, core: LeaseCore) => {
     if (core.state !== "unloading" || !core.pendingUnmount) return;
     core.pendingUnmount = false;
     sweep(outlet, core);
     trace("teardown", core);
     core.state = "disposed";
+    notify(core);
     trace("finish-unload", core);
     core.settleDisposed();
   };
@@ -205,6 +210,7 @@ export function createContributionRegistry(): ContributionRegistry {
         if (core.state !== "loading") return;
         core.state = "failed";
         settle(core, "failed");
+        notify(core);
         collapseKids(outlet, core);
         core.lateEcho = true;
         trace("fail-load", core);
@@ -212,14 +218,18 @@ export function createContributionRegistry(): ContributionRegistry {
       publish(produce) {
         if (core.state !== "loading" || !core.loaded) return false;
         if (outlet.active && outlet.active !== core) return false;
-        const withdraw = produce();
-        core.withdraw = withdraw;
+        // Fence FIRST: state and shared outlets transition before the
+        // producer callback runs, so a nested publish (this lease or the
+        // next generation) sees an active owner and is refused instead of
+        // leaving two active generations.
         core.state = "active";
         core.refMinted = true;
         outlet.active = core;
         outlet.slotOwner = core;
         outlet.eager = core;
         for (const id of core.kids.keys()) outlet.childOwners.set(id, core);
+        notify(core);
+        core.withdraw = produce();
         trace("publish", core);
         return true;
       },
@@ -261,18 +271,25 @@ export function createContributionRegistry(): ContributionRegistry {
       },
       retire() {
         if (core.state !== "active" && core.state !== "loading" && core.state !== "failed") return;
-        // Synchronous withdrawal before unloading begins.
-        core.withdraw?.();
+        // Fence FIRST: capture callbacks, leave "active", clear shared
+        // outlets and settle BEFORE any callback runs. A re-entrant
+        // retire from inside a cleanup sees "unloading" and returns, so
+        // withdrawal and child cleanups can never run twice.
+        const withdraw = core.withdraw;
         core.withdraw = null;
+        const kids = [...core.kids.values()];
+        core.kids.clear();
         sweep(outlet, core);
-        collapseKids(outlet, core);
         settle(core, "retired");
         if (journalOf.get(core.key)?.gen === core.generation) journalOf.delete(core.key);
         core.state = "unloading";
         core.pendingUnmount = true;
         core.retireEcho = true;
         core.lateEcho = true;
+        notify(core);
         trace("retire", core);
+        withdraw?.();
+        for (const cleanup of kids) cleanup?.();
         queueMicrotask(() => finishTeardown(outlet, core));
       },
       retireAgain() {
@@ -292,6 +309,12 @@ export function createContributionRegistry(): ContributionRegistry {
         core.lateEcho = false;
         sweep(outlet, core);
         trace("late-cleanup", core);
+      },
+      subscribe(listener) {
+        core.listeners.add(listener);
+        return () => {
+          core.listeners.delete(listener);
+        };
       },
       whenDisposed: core.whenDisposed,
     };
@@ -324,6 +347,7 @@ export function createContributionRegistry(): ContributionRegistry {
         settleDisposed,
         whenDisposed,
         lease: null,
+        listeners: new Set(),
       };
       const lease = makeLease(outlet, core);
       trace("acquire", core);
@@ -336,98 +360,45 @@ export function createContributionRegistry(): ContributionRegistry {
 }
 
 /** The app's one contribution registry; builtin routes lease from it. */
-const contributionLeases = createContributionRegistry();
+export const contributionLeases = createContributionRegistry();
 
-const HostedTypedRoute = lazy(() =>
-  import("./typed-shell").then((m) => ({ default: m.HostedTypedRoute })),
-);
+// Route-key -> bound lease, filled ONLY by the entry bootstrap
+// (builtin-contributions.ts). This module deliberately never imports
+// route/registry.ts: route bodies import this file, and pulling the eager
+// closure glob into route closures makes closure hashes self-referential.
+const liveRouteLeases = new Map<string, ContributionLease>();
 
-const liveRoutes = new Map<string, { lease: ContributionLease; row: WebRoute }>();
-
-/**
- * Admit one typed route declaration (builtin or verified Pod) through a
- * lease: the publicRoutes registration is the lease's published effect and
- * its withdrawal is owned by the lease, never discarded by the caller.
- */
-export function acquireRouteContribution(row: WebRoute): ContributionLease {
-  const typed = row.module;
-  const key = typed.data.key;
-  const lease = contributionLeases.acquire(key, row);
-  lease.loaded();
-  const published = lease.publish(() =>
-    publicRoutes.register({
-      manifest: typed.data,
-      typed,
-      ...(typed.spec.edits
-        ? {
-            work: {
-              route: key,
-              schema: typed.spec.edits.work.schema,
-              ...(typed.spec.edits.key ? { memberKey: true as const } : {}),
-              cells: typedWorkCells(typed),
-              workFields: typed.data.workFields,
-              admission: { routeKey: key, fingerprint: row.fingerprint },
-            },
-          }
-        : {}),
-      hosted: (props) =>
-        createElement(HostedTypedRoute, { module: typed, fingerprint: row.fingerprint, ...props }),
-    }),
-  );
-  if (!published) throw Error(`Route ${key} could not publish its contribution lease`);
-  liveRoutes.set(key, { lease, row });
-  return lease;
+/** Entry-only: bind a route key's current lease generation. */
+export function bindRouteLease(route: string, lease: ContributionLease): void {
+  liveRouteLeases.set(route, lease);
 }
 
-/** Retire one route's lease; its discovery registration withdraws with it. */
-export function retireRouteContribution(key: string): void {
-  liveRoutes.get(key)?.lease.retire();
+/** Whether a lease was ever bound for this route (vs an unleased unit-test context). */
+export const routeLeaseBound = (route: string): boolean => liveRouteLeases.has(route);
+
+/** The route's lease iff it is the active generation, else null. */
+export function activeRouteLease(route: string): ContributionLease | null {
+  const lease = liveRouteLeases.get(route);
+  return lease?.state() === "active" ? lease : null;
 }
 
 /**
  * Attach a producer claim (route options, page palette, primary controls,
- * band host) as a child of the route's active lease, so retiring the
- * route collapses it on the same axis: the cleanup runs on collapse, and
- * the returned detach runs it never again. Returns null when the route's
- * lease is not active -- an unleased producer cannot publish. Callers keep
- * their own unmount cleanup; both paths are idempotent and fenced.
+ * band host, pane-header outlet) as a child of the route's active lease,
+ * so retiring the route collapses it on the same axis: the cleanup runs
+ * on collapse, and the returned detach runs it never again. Returns null
+ * when the route's lease is not active. Callers keep their own unmount
+ * cleanup; both paths are idempotent and fenced.
  */
 export function attachLeaseChild(
   route: string,
   childId: string,
   cleanup?: () => void,
 ): (() => void) | null {
-  const lease = liveRoutes.get(route)?.lease;
-  if (!lease || lease.state() !== "active") return null;
-  if (!lease.attachChild(childId, cleanup)) return null;
+  const lease = activeRouteLease(route);
+  if (!lease || !lease.attachChild(childId, cleanup)) return null;
   return () => lease.detachChild(childId);
 }
-
-/** Register every builtin declaration; one refused builtin is logged and the rest still boot. */
-export function registerBuiltinContributions(): void {
-  for (const row of Object.values(routeRegistry)) {
-    if (liveRoutes.get(row.key)?.lease.state() === "active") continue;
-    try {
-      acquireRouteContribution(row);
-    } catch (error) {
-      console.error("Builtin discovery refused", error);
-    }
-  }
-}
-
-/** The leased (executable) route row for a key, or undefined once retired. */
-export const leasedRoute = (key: string): WebRoute | undefined => {
-  const live = liveRoutes.get(key);
-  return live && contributionLeases.executable(key) === live.lease ? live.row : undefined;
-};
-
-/** The leased (executable) route row declared at `address`, or undefined. */
-export const leasedRouteAt = (address: string): WebRoute | undefined => {
-  for (const { lease, row } of liveRoutes.values()) {
-    if (row.module.data.address === address && lease.state() === "active") return row;
-  }
-  return undefined;
-};
 
 /**
  * Pane-header child outlets (formerly pane-actions): a pane body's own
@@ -447,33 +418,59 @@ export function PaneActions({ pane, children }: { pane: string; children: ReactN
   return node ? createPortal(children, node) : null;
 }
 
-/** The chrome's side: one provider per admitted route; `slot(pane)` goes in that pane's header. */
-export function PaneActionSlots({ children }: { children: ReactNode }) {
+/**
+ * The chrome's side: one provider per admitted route; `slot(pane)` goes in
+ * that pane's header. With `route` given, each pane-header outlet is also
+ * a child of the route's contribution lease: retiring the route clears
+ * the outlet (and its portal content) even while this provider stays
+ * mounted, and a real ref detach detaches from the lease too.
+ */
+export function PaneActionSlots({ route, children }: { route?: string; children: ReactNode }) {
   const [nodes, setNodes] = useState<Record<string, HTMLElement>>({});
   // Stable ref callbacks per pane: a fresh callback each render would make
   // React detach/attach on every render, and the detach's outlet removal
   // (a setState) would loop. Stable identity means null arrives only on
   // a real unmount.
   const callbacks = useRef(new Map<string, (node: HTMLElement | null) => void>());
+  const detachers = useRef(new Map<string, () => void>());
+  const removeNode = (pane: string, node: HTMLElement) =>
+    setNodes((all) => {
+      if (all[pane] !== node) return all;
+      const next = { ...all };
+      delete next[pane];
+      return next;
+    });
   const refFor = (pane: string) => {
     let callback = callbacks.current.get(pane);
     if (!callback) {
       callback = (node: HTMLElement | null) => {
-        setNodes((all) => {
-          if (node) return all[pane] === node ? all : { ...all, [pane]: node };
-          if (!(pane in all)) return all;
-          const next = { ...all };
-          delete next[pane];
-          return next;
-        });
+        if (node) {
+          setNodes((all) => (all[pane] === node ? all : { ...all, [pane]: node }));
+          if (route && !detachers.current.has(pane)) {
+            const detach = attachLeaseChild(route, `pane-header:${pane}`, () =>
+              removeNode(pane, node),
+            );
+            if (detach) detachers.current.set(pane, detach);
+          }
+        } else {
+          detachers.current.get(pane)?.();
+          detachers.current.delete(pane);
+          setNodes((all) => {
+            if (!(pane in all)) return all;
+            const next = { ...all };
+            delete next[pane];
+            return next;
+          });
+        }
       };
       callbacks.current.set(pane, callback);
     }
     return callback;
   };
+  // refFor captures the admitted route, fixed for this provider's life.
   const slot = useCallback(
     (pane: string) => createElement("span", { className: "contents", ref: refFor(pane) }),
-    [],
+    [route],
   );
   const value = useMemo(() => ({ nodes, slot }), [nodes, slot]);
   return createElement(PaneSlotContext.Provider, { value }, children);

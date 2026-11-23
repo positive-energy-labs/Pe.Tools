@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { routeAddress } from "@pe/agent-contracts";
 import { TypedShell } from "../shell/typed-shell";
-import { leasedRoute } from "../shell/contributions";
+import { leasedRoute } from "../shell/builtin-contributions";
 import { dockChatAddress } from "./hosted-route";
 import { admittedRouterAddress } from "../shell/typed-place-boundary";
 import { BandDestination } from "#/navigation/route-controls";

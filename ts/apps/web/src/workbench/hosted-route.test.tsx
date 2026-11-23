@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { publicRoutes } from "../route/route-discovery";
-import { registerBuiltinContributions } from "../shell/contributions";
+import { registerBuiltinContributions } from "../shell/builtin-contributions";
 
 registerBuiltinContributions();
 import { hostedRouteAddress, HostedRoute } from "./hosted-route";

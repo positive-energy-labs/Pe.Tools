@@ -3,7 +3,7 @@ import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/d
 import { expect, test, vi } from "vite-plus/test";
 import { routeRegistry } from "./registry";
 import { publicRoutes } from "./route-discovery";
-import { registerBuiltinContributions } from "../shell/contributions";
+import { registerBuiltinContributions } from "../shell/builtin-contributions";
 
 registerBuiltinContributions();
 import { hostedRouteAddress } from "../workbench/hosted-route";
