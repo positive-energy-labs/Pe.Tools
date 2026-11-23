@@ -19,6 +19,9 @@ test("connected workspace shares edits, stamps either writer and preserves a rev
     publicationAuthor: () => "human",
     registrations: [{ spec }],
     store: {
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       getState: async ({ targetKey }) => rows.get(targetKey),
       setState: async ({ targetKey, value }) => {
         rows.set(targetKey, value);

@@ -32,6 +32,9 @@ async function admittedWorkspace(
   const work = new RouteWorkspace({
     registrations: [],
     store: {
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       getState: async ({ targetKey, route }) => saved.get(`${targetKey}\0${route}`) ?? initial,
       setState: async ({ targetKey, route, value }) => {
         saved.set(`${targetKey}\0${route}`, value);

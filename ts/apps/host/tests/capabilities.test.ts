@@ -226,7 +226,7 @@ test("one admitted content snapshot publishes exact skill bytes and retains froz
     };
     const app = createPeRoutes({
       registrations: [],
-      store: { getState: async () => null, setState: async () => {} },
+      store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
       heads: { observe: () => () => {} },
       capabilityCatalog: { read: async () => catalog },
       contributionRead: content.member,
@@ -337,7 +337,7 @@ test("HTTP catalog limits never transport canonical per-element holdings", async
     const routes = createPeRoutes({
       registrations: [],
       heads: { observe: () => () => {} },
-      store: { getState: async () => null, setState: async () => {} },
+      store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
       capabilityCatalog: source,
     });
     for (const query of ["", "?query=fixture&limit=10"]) {

@@ -28,6 +28,9 @@ function fixture(limits?: { maxCount: number; maxBytes: number }) {
       },
     ],
     store: {
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       getState: async () => structuredClone(saved),
       setState: async ({ value }: { value: unknown }) => {
         saved = structuredClone(value);

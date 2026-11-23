@@ -62,6 +62,9 @@ test("document Timeline reaches registered Works at that document without route 
       },
     })),
     store: {
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       getState: async ({ targetKey }) => saved.get(targetKey),
       setState: async ({ targetKey, value }) => {
         saved.set(targetKey, structuredClone(value));

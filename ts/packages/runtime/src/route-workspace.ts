@@ -65,6 +65,13 @@ export interface RouteDocumentStore {
   /** Visit retired addresses without decoding their value; unreadable files stay in place. */
   retireRoutes?(routes: ReadonlySet<string>): Promise<void>;
   getState(input: { targetKey: string; route: string }): Promise<unknown>;
+  /** Compare the source and vacant destination, then publish their re-key as one change. */
+  moveState(input: {
+    route: string;
+    fromTargetKey: string;
+    toTargetKey: string;
+    expectedSource: unknown;
+  }): Promise<boolean>;
   /**
    * `value: null` sets the stored Work aside with its bytes kept and one notice. With a `reason`
    * the runtime refused it; without one a person cleared their own Work.
@@ -1457,23 +1464,33 @@ export class RouteWorkspace {
 
   /**
    * Save As gives an unsaved document an Address. Its staged Work moves to the Address key,
-   * byte-for-byte and
-   * exactly once. Nothing is copied onto Work the Address already has.
+   * preserving its revision and history. Work that wins the Address first stays there.
    */
   async #carryOver(scope: WorkKey, route: string): Promise<unknown> {
     const store = this.#store;
     const targetKey = workKey(scope);
-    const raw = await this.#store.getState({ targetKey, route });
+    const destination = { targetKey, route };
+    const raw = await store.getState(destination);
     const openWork =
       scope.binding === "address" && scope.from
         ? bindWork(scope.route, null, undefined, scope.from)
         : null;
     if (raw != null || !openWork) return raw;
-    const carried = await store.getState({ targetKey: workKey(openWork), route });
+    const fromTargetKey = workKey(openWork);
+    const carried = await store.getState({ targetKey: fromTargetKey, route });
     if (carried == null) return null;
-    await store.setState({ targetKey, route, value: carried });
-    await store.setState({ targetKey: workKey(openWork), route, value: null });
-    return carried;
+    if (
+      await store.moveState({
+        route,
+        fromTargetKey,
+        toTargetKey: targetKey,
+        expectedSource: carried,
+      })
+    )
+      return carried;
+    const current = await store.getState(destination);
+    if (current != null) return current;
+    throw new Error("Work changed during Save As. Retry the read.");
   }
 
   async #persist(

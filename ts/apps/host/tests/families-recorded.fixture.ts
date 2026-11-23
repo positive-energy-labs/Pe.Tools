@@ -24,6 +24,9 @@ export async function familiesRecorded() {
     publicationAuthor: () => "human",
     registrations: [{ spec: tools.families.work }],
     store: {
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       getState: async () => state,
       setState: async ({ value }) => {
         state = structuredClone(value);

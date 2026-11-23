@@ -26,6 +26,9 @@ test("Pea enumerates Pod members and proposes revision-checked Work without rout
         registrations,
         publicationAuthor: () => workAuthorOf(currentCaller()),
         store: {
+          moveState: async () => {
+            throw new Error("Unexpected Work move in this fixture");
+          },
           getState: async ({ targetKey, route }) => rows.get(targetKey + route),
           setState: async ({ targetKey, route, value }) => {
             rows.set(targetKey + route, structuredClone(value));

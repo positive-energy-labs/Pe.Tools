@@ -80,7 +80,7 @@ test("GET /pe/log pages the log after a cursor, by kind and thread", async () =>
   log.append(said("b", 1));
   const routes = createPeRoutes({
     registrations: [],
-    store: { getState: async () => null, setState: async () => {} },
+    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
     heads: { observe: () => () => {} },
     log,
   });

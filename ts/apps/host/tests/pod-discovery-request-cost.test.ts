@@ -481,7 +481,7 @@ test("a named contribution read sees edited script bytes before the inventory ca
     await content.read();
     const app = createPeRoutes({
       registrations: [],
-      store: { getState: async () => null, setState: async () => {} },
+      store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
       heads: { observe: () => () => {} },
       contributionRead: content.member,
     });

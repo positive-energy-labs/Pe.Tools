@@ -43,6 +43,9 @@ function fixture() {
   const workspace = new RouteWorkspace({
     registrations: [{ spec }],
     store: {
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       getState: async ({ targetKey }) => structuredClone(stored.get(targetKey) ?? null),
       setState: async ({ targetKey, value }) => {
         stored.set(targetKey, structuredClone(value));

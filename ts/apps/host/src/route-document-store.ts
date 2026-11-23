@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
   setAside,
@@ -18,6 +18,27 @@ const recordSchema = z.object({
   route: z.string(),
   value: z.unknown(),
 });
+const moveSchema = z
+  .object({
+    fromTargetKey: z.string(),
+    to: recordSchema,
+  })
+  .refine(
+    ({ fromTargetKey, to }) => fromTargetKey !== to.targetKey && to.value != null,
+    "Invalid Work move",
+  );
+type StateRecord = z.infer<typeof recordSchema>;
+
+function readJson(path: string): unknown {
+  let bytes: string;
+  try {
+    bytes = readFileSync(path, "utf8");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  }
+  return JSON.parse(bytes) as unknown;
+}
 const filename = (targetKey: string, route: string) =>
   `${createHash("sha256").update(`${route}:${targetKey}`).digest("hex")}.json`;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -39,17 +60,54 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       place: () => `Work for ${route} (${targetKey})`,
       segments: () => [filename(targetKey, route)],
     }).in(root);
+  const pendingMove = stateKind({
+    schema: moveSchema,
+    place: () => "Committed Work move",
+    segments: () => ["pending-work-move.json"],
+  }).in(root);
+  const record = (targetKey: string, route: string, value: unknown): StateRecord => ({
+    format: "route-state-record-v2",
+    targetKey,
+    route,
+    value,
+  });
+  const files = () =>
+    readdirSync(dir)
+      .filter((file) => /^[a-f0-9]{64}\.json$/.test(file))
+      .sort();
+
+  // The host exclusively owns this local state root. Compare, publish and replay without yielding
+  // so every store handle sees either side of the move. The atomically published journal owns the
+  // full postimage until replay finishes. On failure leave it for the next operation or host.
+  const recoverMove = () => {
+    const raw = readJson(pendingMove.path);
+    if (raw === undefined) return;
+    const { fromTargetKey, to } = moveSchema.parse(raw);
+    const source = work(fromTargetKey, to.route);
+    const destination = work(to.targetKey, to.route);
+    const before = readJson(source.path);
+    const after = readJson(destination.path);
+    if (
+      (before !== undefined &&
+        !isDeepStrictEqual(before, record(fromTargetKey, to.route, to.value))) ||
+      (after !== undefined && !isDeepStrictEqual(after, to))
+    )
+      throw new Error("Stored Work disagrees with a committed move.");
+    if (before !== undefined) rmSync(source.path);
+    if (after === undefined) writeState(destination, JSON.stringify(to));
+    rmSync(pendingMove.path);
+  };
   return {
     retireRoutes: async (routes) => {
+      recoverMove();
       // Startup retirement is an explicit mutation, unlike the bounded read-only listing below.
       // Read one envelope at a time, never its retired value schema, and keep unreadable bytes.
-      const files = (await readdir(dir)).filter((file) => /^[a-f0-9]{64}\.json$/.test(file)).sort();
-      for (const file of files) {
-        let record: z.infer<typeof recordSchema>;
+      for (const file of files()) {
+        let record: StateRecord;
         try {
           const path = join(dir, file);
-          if ((await stat(path)).size > 16 * 1024 * 1024) continue;
-          record = recordSchema.parse(JSON.parse(await readFile(path, "utf8")));
+          if (statSync(path).size > 16 * 1024 * 1024) continue;
+          record = recordSchema.parse(readJson(path));
           if (!routes.has(record.route) || filename(record.targetKey, record.route) !== file)
             continue;
         } catch {
@@ -63,10 +121,34 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       }
     },
     getState: async ({ targetKey, route }) => {
+      recoverMove();
       const read = readStoredFile(work(targetKey, route));
       return read.kind === "ok" ? read.value.value : null;
     },
+    moveState: async ({ route, fromTargetKey, toTargetKey, expectedSource }) => {
+      recoverMove();
+      if (expectedSource == null || fromTargetKey === toTargetKey) return false;
+      const source = work(fromTargetKey, route);
+      const destination = work(toTargetKey, route);
+      if (
+        readJson(destination.path) !== undefined ||
+        !isDeepStrictEqual(readJson(source.path), record(fromTargetKey, route, expectedSource))
+      )
+        return false;
+      // This rename is the commit point. A move is custody transfer, so source removal emits no
+      // set-aside notice. Recovery runs before any API can expose the intermediate files.
+      writeState(
+        pendingMove,
+        JSON.stringify({
+          fromTargetKey,
+          to: record(toTargetKey, route, expectedSource),
+        }),
+      );
+      recoverMove();
+      return true;
+    },
     setState: async ({ targetKey, route, value, reason }) => {
+      recoverMove();
       const file = work(targetKey, route);
       if (value == null) {
         // One door for every set-aside (owner ruling, 2026-11-13): with a reason the runtime
@@ -75,29 +157,27 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
         if (result.kind === "kept") throw Object.assign(new Error(result.reason), result);
         return;
       }
-      writeState(
-        file,
-        JSON.stringify({ format: "route-state-record-v2", targetKey, route, value }),
-      );
+      writeState(file, JSON.stringify(record(targetKey, route, value)));
     },
-    // The listing is read-only, and ADR 0039's discard does not apply here. Ruling: commit 556652bc
+    // After settling committed moves, listing only inspects Work. Ruling: commit 556652bc
     // (2026-11-07) moved deletion of a misplaced record to the addressed read and left discovery
     // reporting without mutating. Work is machine state under the state root, owned by this host
     // alone. A listing still only counts what it cannot use, because it is a read of many files
     // that names none of them. The boundary that holds: `getState` on the same file discards it
     // with its one notice.
     listState: async () => {
-      const files = (await readdir(dir)).filter((file) => /^[a-f0-9]{64}\.json$/.test(file)).sort();
+      recoverMove();
+      const names = files();
       const records: { targetKey: string; route: string; value: unknown }[] = [];
       let unindexed = 0;
       let unreadable = 0;
       let bytesRead = 0;
-      let truncated = files.length > 2000;
+      let truncated = names.length > 2000;
       // A snapshot reads at most 2,000 files, 16 MiB per file, and 32 MiB in total.
-      for (const file of files.slice(0, 2000)) {
+      for (const file of names.slice(0, 2000)) {
         try {
           const path = join(dir, file);
-          const size = (await stat(path)).size;
+          const size = statSync(path).size;
           if (size > 16 * 1024 * 1024) {
             unreadable++;
             continue;
@@ -107,7 +187,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
             continue;
           }
           bytesRead += size;
-          const raw: unknown = JSON.parse(await readFile(path, "utf8"));
+          const raw = readJson(path);
           if (!isRecord(raw) || !("format" in raw)) {
             unindexed++;
             continue;
