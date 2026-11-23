@@ -5,11 +5,14 @@ CONSTANTS Keys, OpenIds, LineageIds, Drift
 ASSUME Keys # {} /\ OpenIds # {} /\ LineageIds # {}
        /\ Keys \cap OpenIds = {} /\ Keys \cap LineageIds = {}
        /\ OpenIds \cap LineageIds = {}
-VARIABLES roster, incarnation, issued, closedKey, domains, mentions,
+VARIABLES roster, sdkRoster, incarnation, issued, domains, mentions,
           lineageLog, seenLineageIds, applications, held, address, outcome
 
-vars == <<roster, incarnation, issued, closedKey, domains, mentions,
+vars == <<roster, sdkRoster, incarnation, issued, domains, mentions,
           lineageLog, seenLineageIds, applications, held, address, outcome>>
+\* Neither observation affects the next input. Action properties check their emitted values.
+ViewObs == <<roster, sdkRoster, incarnation, issued, domains, mentions,
+             lineageLog, seenLineageIds, applications, held>>
 Symmetry ==
   {[value \in Keys \cup OpenIds \cup LineageIds |->
       IF value \in Keys THEN k[value] ELSE IF value \in OpenIds THEN o[value] ELSE l[value]] :
@@ -40,17 +43,18 @@ Before(x, y) == x.incarnationId < y.incarnationId
 
 Init ==
   /\ roster = [id \in {} |-> id]
+  /\ sdkRoster = roster
   /\ incarnation = 1 /\ issued = {}
-  /\ closedKey = {} /\ domains = EmptyDomains
+  /\ domains = EmptyDomains
   /\ mentions = [key \in Keys |-> key]
   /\ lineageLog = <<>> /\ seenLineageIds = {} /\ applications = <<>>
   /\ held = NoTarget /\ address = <<>> /\ outcome = "idle"
 
 TypeOK ==
   /\ incarnation \in Incarnations /\ issued \subseteq OpenIds
-  /\ DOMAIN roster \subseteq issued /\ \A id \in DOMAIN roster : roster[id] \in Rows
-  /\ \A id \in DOMAIN roster : roster[id].incarnationId = incarnation
-  /\ closedKey \subseteq Keys /\ Cardinality(closedKey) <= 1
+  /\ \A cut \in {roster, sdkRoster} :
+       /\ DOMAIN cut \subseteq issued
+       /\ \A id \in DOMAIN cut : cut[id] \in Rows /\ cut[id].incarnationId = incarnation
   /\ domains \in [DomainNames -> [Keys -> 0..2]]
   /\ mentions \in [Keys -> Keys]
   /\ Len(lineageLog) <= Cardinality(LineageIds)
@@ -61,35 +65,27 @@ TypeOK ==
   /\ address = <<>> \/ address \in {<<k>> : k \in Keys} \/ address \in Keys \X Fences
   /\ outcome \in Results \cup {"idle"}
 
-Admit(id, key) ==
-  /\ id \in OpenIds \ issued
-  /\ roster' = Put(roster, id, Row(key, incarnation, 0))
-  /\ issued' = issued \cup {id}
+Settled == seenLineageIds = {event.lineageId : event \in SeqSet(lineageLog)}
 
+\* Opening a closed key uses the same admission path with a fresh ID and epoch zero.
 Open(id, key) ==
-  /\ key \notin closedKey
-  /\ Admit(id, key)
-  /\ UNCHANGED <<incarnation, closedKey, domains, mentions, lineageLog,
-                seenLineageIds, applications, held, address, outcome>>
-
-Close(id) ==
-  /\ id \in DOMAIN roster
-  /\ roster' = Drop(roster, id)
-  /\ closedKey' = {roster[id].key}
-  /\ UNCHANGED <<incarnation, issued, domains, mentions, lineageLog,
-                seenLineageIds, applications, held, address, outcome>>
-
-Reopen(id, key) ==
-  /\ key \in closedKey
-  /\ Admit(id, key)
-  /\ closedKey' = {}
+  /\ Settled /\ id \in OpenIds \ issued
+  /\ roster' = Put(roster, id, Row(key, incarnation, 0))
+  /\ sdkRoster' = roster' /\ issued' = issued \cup {id}
   /\ UNCHANGED <<incarnation, domains, mentions, lineageLog,
                 seenLineageIds, applications, held, address, outcome>>
 
+Close(id) ==
+  /\ Settled /\ id \in DOMAIN roster
+  /\ roster' = Drop(roster, id)
+  /\ sdkRoster' = roster'
+  /\ UNCHANGED <<incarnation, issued, domains, mentions, lineageLog,
+                seenLineageIds, applications, held, address, outcome>>
+
 Restart ==
-  /\ incarnation < 2
+  /\ Settled /\ incarnation < 2
   /\ incarnation' = incarnation + 1
-  /\ roster' = [id \in {} |-> id] /\ issued' = {} /\ closedKey' = {}
+  /\ roster' = [id \in {} |-> id] /\ sdkRoster' = roster' /\ issued' = {}
   /\ UNCHANGED <<domains, mentions, lineageLog, seenLineageIds, applications, held, address, outcome>>
 
 \* The browser obtains a fence while the key names one open document.
@@ -100,7 +96,7 @@ Capture(key) ==
          target == <<key, Fence(id, roster[id])>>
      IN /\ held' = target
         /\ address' = IF Drift = "address-fence" THEN target ELSE <<key>>
-  /\ UNCHANGED <<roster, incarnation, issued, closedKey, domains, mentions,
+  /\ UNCHANGED <<roster, sdkRoster, incarnation, issued, domains, mentions,
                 lineageLog, seenLineageIds, applications, outcome>>
 
 DispatchStatus(count, fenceMatches) ==
@@ -111,17 +107,24 @@ DispatchStatus(count, fenceMatches) ==
 
 DispatchResolution(key, targetFence, cut) ==
   LET matches == MatchingIds(key, cut)
-      exact == \E id \in matches : Fence(id, cut[id]) = targetFence
+      exact == \E id \in matches :
+        LET openFence == Fence(id, cut[id])
+        IN /\ openFence[2] = targetFence[2]
+           /\ Drift = "ignore-incarnation" \/ openFence[1] = targetFence[1]
+           /\ Drift = "ignore-epoch" \/ openFence[3] = targetFence[3]
   IN DispatchStatus(Cardinality(matches), exact)
 
 Act(targetKey, targetFence) ==
-  /\ outcome' = DispatchResolution(targetKey, targetFence, roster)
+  /\ LET host == DispatchResolution(targetKey, targetFence, roster)
+     IN outcome' = IF host = "applied" /\ roster # sdkRoster
+                   THEN DispatchResolution(targetKey, targetFence, sdkRoster)
+                   ELSE host
   /\ domains' = IF outcome' = "applied" /\ Drift # "drop-effect"
                 THEN [d \in DomainNames |-> [domains[d] EXCEPT
                        ![targetKey] = IF d = "work" /\ @ = 1 THEN 2 ELSE 1]]
                 ELSE domains
   /\ held' = NoTarget
-  /\ UNCHANGED <<roster, incarnation, issued, closedKey, mentions, lineageLog,
+  /\ UNCHANGED <<roster, sdkRoster, incarnation, issued, mentions, lineageLog,
                  seenLineageIds, applications, address>>
 
 Dispatch == held # NoTarget /\ Act(held[1], held[2])
@@ -131,12 +134,12 @@ Read(key) ==
                   [] Cardinality(Matches(key)) > 1 -> "ambiguous"
                   [] OTHER -> "found"
   /\ address' = <<key>>
-  /\ UNCHANGED <<roster, incarnation, issued, closedKey, domains, mentions,
+  /\ UNCHANGED <<roster, sdkRoster, incarnation, issued, domains, mentions,
                 lineageLog, seenLineageIds, applications, held>>
 
 RECURSIVE MentionAddress(_, _)
 MentionAddress(key, index) ==
-  IF index > Len(lineageLog) THEN key
+  IF index > Len(lineageLog) \/ Drift = "no-follow" THEN key
   ELSE LET event == lineageLog[index]
            follows == event.lineageId \in seenLineageIds
                       /\ event.kind = "save-as" /\ event.fromKey = key
@@ -145,9 +148,9 @@ MentionAddress(key, index) ==
 ReadMention(sentKey) == Read(MentionAddress(mentions[sentKey], 1))
 
 Emit(kind, id, destId, toKey, lineageId) ==
-  /\ id \in DOMAIN roster /\ lineageId \notin {e.lineageId : e \in SeqSet(lineageLog)}
-  /\ Matches(toKey) = {} /\ IsEmpty(toKey)
-  /\ LET old == roster[id]
+  /\ id \in DOMAIN sdkRoster /\ lineageId \notin {e.lineageId : e \in SeqSet(lineageLog)}
+  /\ MatchingIds(toKey, sdkRoster) = {} /\ IsEmpty(toKey)
+  /\ LET old == sdkRoster[id]
          epoch == IF Drift = "keep-epoch" THEN old.keyEpoch ELSE old.keyEpoch + 1
          saveAs == kind = "save-as"
          new == Row(toKey, incarnation, IF saveAs THEN epoch ELSE 0)
@@ -155,17 +158,17 @@ Emit(kind, id, destId, toKey, lineageId) ==
                    seq |-> 1 + Cardinality({e \in SeqSet(lineageLog) : e.incarnationId = incarnation}),
                    incarnationId |-> incarnation, kind |-> kind, fromKey |-> old.key,
                    toKey |-> toKey, fromFence |-> Fence(id, old), toFence |-> Fence(destId, new)]
-     IN /\ IF saveAs THEN /\ destId = id
-                          /\ roster' = Put(roster, id, new)
-                          /\ issued' = issued
-                      ELSE Admit(destId, toKey)
+     IN /\ IF saveAs THEN destId = id ELSE destId \in OpenIds \ issued
+        /\ sdkRoster' = Put(sdkRoster, destId, new)
+        /\ issued' = issued \cup {destId}
+        /\ roster' = IF Drift = "split-delivery" /\ saveAs THEN sdkRoster' ELSE roster
         /\ lineageLog' = Append(lineageLog, event)
-  /\ UNCHANGED <<incarnation, closedKey, domains, mentions, seenLineageIds,
+  /\ UNCHANGED <<incarnation, domains, mentions, seenLineageIds,
                 applications, held, address, outcome>>
 
 Move(map, from, to) == [map EXCEPT ![from] = 0, ![to] = map[from]]
 
-Deliver(index) ==
+Ingest(index) ==
   LET event == lineageLog[index]
       id == event.lineageId
       first == id \notin seenLineageIds
@@ -180,26 +183,29 @@ Deliver(index) ==
                IF moveState /\ (Drift # "split-move" \/ d # "parked")
                THEN Move(domains[d], event.fromKey, event.toKey)
                ELSE domains[d]]
+          /\ roster' = IF ~first THEN roster ELSE
+               Put(roster, event.toFence[2],
+                   Row(event.toKey, event.incarnationId, event.toFence[3]))
           /\ mentions' = IF Drift = "rewrite-mention" THEN
                [mentions EXCEPT ![event.fromKey] = event.toKey] ELSE mentions
           /\ seenLineageIds' = seenLineageIds \cup {id}
           /\ applications' = Append(applications, id)
-          /\ UNCHANGED <<roster, incarnation, issued, closedKey,
+          /\ UNCHANGED <<sdkRoster, incarnation, issued,
                         lineageLog, held, address, outcome>>
 
 Next ==
-  \/ \E id \in OpenIds, key \in Keys : Open(id, key) \/ Reopen(id, key)
+  \/ \E id \in OpenIds, key \in Keys : Open(id, key)
   \/ \E id \in DOMAIN roster : Close(id)
   \/ Restart
   \/ \E key \in Keys : Capture(key) \/ Read(key) \/ ReadMention(key)
   \/ Dispatch
-  \/ \E kind \in Kinds, id \in DOMAIN roster, destId \in OpenIds,
+  \/ \E kind \in Kinds, id \in DOMAIN sdkRoster, destId \in OpenIds,
         toKey \in Keys, lineageId \in LineageIds : Emit(kind, id, destId, toKey, lineageId)
-  \/ \E index \in DOMAIN lineageLog : Deliver(index)
+  \/ \E index \in DOMAIN lineageLog : Ingest(index)
 
 Spec == Init /\ [][Next]_vars
 
-NoFenceInAddress == Len(address) <= 1
+NoFenceInAddress == [][Len(address') <= 1]_vars
 MentionsStaySent == \A key \in Keys : mentions[key] = key
 RekeyExactlyOnce == Len(applications) = Cardinality(seenLineageIds)
 LineageInOrder ==
@@ -226,7 +232,8 @@ NoStaleBind ==
 
 ActMutatesTarget ==
   [][(Dispatch /\ Cardinality(Matches(held[1])) = 1
-       /\ (\E id \in Matches(held[1]) : Fence(id, roster[id]) = held[2]))
+       /\ (\E id \in Matches(held[1]) : Fence(id, roster[id]) = held[2])
+       /\ roster = sdkRoster)
       => /\ outcome' = "applied"
          /\ domains'.work[held[1]] # domains.work[held[1]]
          /\ \A key \in Keys \ {held[1]}, d \in DomainNames :
@@ -242,7 +249,7 @@ LineageLogIsAppendOnly ==
 RekeyMovesTogether ==
   [][(\A i \in DOMAIN lineageLog :
        LET e == lineageLog[i]
-       IN (Deliver(i) /\ e.lineageId \notin seenLineageIds /\ e.kind = "save-as") =>
+       IN (Ingest(i) /\ e.lineageId \notin seenLineageIds /\ e.kind = "save-as") =>
             \A d \in DomainNames :
               /\ domains'[d][e.fromKey] = 0
               /\ domains'[d][e.toKey] = domains[d][e.fromKey]
@@ -251,6 +258,21 @@ RekeyMovesTogether ==
 
 ProvenanceKeepsState ==
   [][(\A i \in DOMAIN lineageLog :
-       (Deliver(i) /\ lineageLog[i].kind \in {"detach", "clone"}) => domains' = domains
+       (Ingest(i) /\ lineageLog[i].kind \in {"detach", "clone"}) => domains' = domains
+      )]_vars
+
+NoDeliverClobber ==
+  [][(\A i \in DOMAIN lineageLog :
+       LET event == lineageLog[i]
+       IN (Ingest(i) /\ event.lineageId \notin seenLineageIds /\ event.kind = "save-as") =>
+            IsEmpty(event.toKey)
+      )]_vars
+
+MentionFollowsSaveAs ==
+  [][(\A event \in SeqSet(lineageLog) :
+       (applications = <<event.lineageId>> /\ event.kind = "save-as"
+        /\ Cardinality(Matches(event.toKey)) = 1 /\ ReadMention(event.fromKey)) =>
+          /\ address' = <<event.toKey>>
+          /\ outcome' = "found"
       )]_vars
 ====
