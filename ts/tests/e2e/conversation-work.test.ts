@@ -880,6 +880,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
     );
     await step("first Send creates one chat without replacing the current tool", async () => {
       await p.open(url(seed.workUrl));
+      await revealComposer();
       await p.until(async () => p.has(/^send$/i), "standalone composer send control");
       expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
       const before = network.length;
@@ -888,7 +889,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       await p.until(
         () =>
           p.evaluate(() => {
-            const send = document.querySelector<HTMLButtonElement>('button[aria-label="send"]');
+            const send = document.querySelector<HTMLButtonElement>('button[aria-label="send" i]');
             return send !== null && send.getAttribute("aria-disabled") !== "true" && !send.disabled;
           }),
         "the real Send control reports ready",
@@ -1000,6 +1001,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       };
       await pickThreadKeepingTool(thread);
       await openPea("explicit Open Pea keeps the newly issued conversation");
+      await revealComposer();
       await p.clickAt('textarea[aria-label="Message"],input[aria-label="Message"]');
       await p.send("Input.dispatchKeyEvent", {
         type: "keyDown",
