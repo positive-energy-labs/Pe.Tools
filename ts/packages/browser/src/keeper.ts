@@ -133,6 +133,7 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
   let lock: string | undefined;
   let allocatedProfile: string | undefined;
   let appManifestId: string | undefined;
+  let appClaimFile: string | undefined;
   let appCleanup: SessionReceipt["appCleanup"];
   let info: SessionInfo = {
     id: config.id,
@@ -169,6 +170,10 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
         outcome: "not-sent",
       });
     // Borrowed tabs can be released, never closed by lifecycle cleanup.
+    if (close && targetId === info.targetId)
+      throw new BrowserError("AppTargetReleaseOnly", "Release the app page or stop its session", {
+        outcome: "not-sent",
+      });
     if (close && !lease.created)
       throw new BrowserError("BorrowedPage", "Borrowed page cannot be closed; use release", {
         outcome: "not-sent",
@@ -206,6 +211,9 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
               yield* ignore(async () => {
                 try {
                   await uninstallApp(client, manifestId);
+                  if (process.platform === "win32")
+                    await writeFile(join(directory, "app-uninstalled"), manifestId);
+                  else if (appClaimFile) await rm(appClaimFile, { force: true });
                   appCleanup = { manifestId };
                 } catch (error) {
                   appCleanup = { manifestId, error: String(error) };
@@ -436,13 +444,31 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
             const source = pages.find((target) => target.url === "about:blank");
             if (!source) throw new BrowserError("AppTargetUnavailable", "No Chrome startup page");
             const signal = AbortSignal.timeout(config.open.timeoutMs ?? 20000);
+            const claimFile = join(allocatedProfile ?? directory, ".pe-browser-app");
+            appClaimFile = claimFile;
+            const previous = await readFile(claimFile, "utf8").catch(
+              (error: NodeJS.ErrnoException) => {
+                if (error.code === "ENOENT") return undefined;
+                throw error;
+              },
+            );
+            if (previous !== undefined) {
+              const url = URL.parse(previous);
+              if (!url || !["http:", "https:"].includes(url.protocol) || url.href !== previous)
+                throw new BrowserError(
+                  "InvalidAppClaim",
+                  "The profile has an invalid app cleanup claim",
+                );
+              await uninstallApp(cdp, previous);
+              await rm(claimFile);
+            }
             info.targetId = await launchApp(
               cdp,
-              info.endpoint,
               source.targetId,
               config.open.app,
               signal,
-              (id) => {
+              async (id) => {
+                await writeFile(claimFile, id, { flag: "wx", flush: true });
                 appManifestId = id;
               },
             );
@@ -516,7 +542,9 @@ export async function runBrowserKeeper(configFile: string): Promise<void> {
                 leases.set(targetId, {
                   socket,
                   sessionId: attached.sessionId,
-                  created: info.custody === "owned" || own || created.has(targetId),
+                  created:
+                    targetId !== info.targetId &&
+                    (info.custody === "owned" || own || created.has(targetId)),
                 });
                 if (args.url && !own)
                   await cdp!.sendRaw(

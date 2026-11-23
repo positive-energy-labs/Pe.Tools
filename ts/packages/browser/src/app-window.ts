@@ -1,6 +1,6 @@
 import { setTimeout as pause } from "node:timers/promises";
 import { z } from "zod";
-import { connectCdp, type CdpClient, type CommandOptions } from "./cdp.ts";
+import type { CdpClient, CommandOptions } from "./cdp.ts";
 import { BrowserError } from "./errors.ts";
 
 const pwaMethods = [
@@ -37,24 +37,30 @@ async function pwa(
 }
 
 async function readManifestId(
-  endpoint: string,
+  cdp: CdpClient,
   targetId: string,
   url: string,
   signal: AbortSignal,
 ): Promise<string> {
-  const pageUrl = new URL(`/devtools/page/${targetId}`, endpoint).href;
-  const page = await connectCdp(pageUrl, { signal });
-  const parsedLoaders = new Set<unknown>();
-  const unsubscribe = page.subscribe(({ method, params }) => {
-    if (method === "Page.lifecycleEvent" && params.name === "DOMContentLoaded")
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  const options = { sessionId, signal };
+  const parsedLoaders = new Set<string>();
+  const unsubscribe = cdp.subscribe((event) => {
+    const { method, params } = event;
+    if (
+      event.sessionId === sessionId &&
+      method === "Page.lifecycleEvent" &&
+      params.name === "DOMContentLoaded" &&
+      typeof params.loaderId === "string"
+    )
       parsedLoaders.add(params.loaderId);
   });
   try {
-    await page.sendRaw("Page.enable", {}, { signal });
-    await page.sendRaw("Page.setLifecycleEventsEnabled", { enabled: true }, { signal });
+    await cdp.sendRaw("Page.enable", {}, options);
+    await cdp.sendRaw("Page.setLifecycleEventsEnabled", { enabled: true }, options);
     const navigation = z
       .object({ loaderId: z.string().optional(), errorText: z.string().optional() })
-      .parse(await page.sendRaw("Page.navigate", { url }, { signal }));
+      .parse(await cdp.sendRaw("Page.navigate", { url }, options));
     if (navigation.errorText || !navigation.loaderId)
       throw new BrowserError("AppNavigationFailed", "Chrome could not load the app URL", {
         data: navigation,
@@ -74,7 +80,7 @@ async function readManifestId(
         errors: z.array(z.object({ critical: z.boolean(), message: z.string() })),
         manifest: z.object({ id: z.string().optional() }).optional(),
       })
-      .parse(await page.sendRaw("Page.getAppManifest", {}, { signal }));
+      .parse(await cdp.sendRaw("Page.getAppManifest", {}, options));
     const id = manifest.manifest?.id;
     if (!manifest.url || !id || manifest.errors.some((error) => error.critical))
       throw new BrowserError(
@@ -87,7 +93,7 @@ async function readManifestId(
     return id;
   } finally {
     unsubscribe();
-    await page.close();
+    await cdp.send("Target.detachFromTarget", { sessionId }).catch(() => {});
   }
 }
 
@@ -119,13 +125,12 @@ export async function uninstallApp(cdp: CdpClient, manifestId: string): Promise<
 
 export async function launchApp(
   cdp: CdpClient,
-  endpoint: string,
   sourceTargetId: string,
   url: string,
   signal: AbortSignal,
-  claimInstall: (manifestId: string) => void,
+  claimInstall: (manifestId: string) => Promise<void>,
 ): Promise<string> {
-  const manifestId = await readManifestId(endpoint, sourceTargetId, url, signal);
+  const manifestId = await readManifestId(cdp, sourceTargetId, url, signal);
   const app = { manifestId };
   const exists = await pwa(cdp, "getOsAppState", app, { signal }).then(
     () => true,
@@ -140,7 +145,7 @@ export async function launchApp(
       outcome: "not-sent",
     });
   // Claim cleanup before dispatch because Chrome may install even if its reply is lost.
-  claimInstall(manifestId);
+  await claimInstall(manifestId);
   await pwa(cdp, "install", { ...app, installUrlOrBundleUrl: url }, { signal });
   await pwa(cdp, "changeAppUserSettings", { ...app, displayMode: "standalone" }, { signal });
   const { targetId } = launchedApp.parse(await pwa(cdp, "launch", { ...app, url }, { signal }));
