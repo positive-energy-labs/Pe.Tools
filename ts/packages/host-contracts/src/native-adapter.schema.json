@@ -270,33 +270,6 @@
               "properties": {
                 "kind": {
                   "type": "string",
-                  "const": "question"
-                },
-                "threadId": {
-                  "$ref": "#/$defs/__schema0"
-                },
-                "requestId": {
-                  "$ref": "#/$defs/__schema0"
-                },
-                "message": {
-                  "type": "string"
-                },
-                "requestedSchema": {
-                  "type": "object",
-                  "propertyNames": {
-                    "type": "string"
-                  },
-                  "additionalProperties": {}
-                }
-              },
-              "required": ["kind", "threadId", "requestId", "message", "requestedSchema"],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
                   "const": "reply"
                 },
                 "threadId": {
