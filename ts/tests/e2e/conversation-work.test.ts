@@ -226,15 +226,23 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         });
     });
     const url = (path: string) => new URL(path, base).href;
-    const pickThread = async (thread: string) => {
+    const revealThreads = async () => {
       if (await p.has(/^Expand pea$/i)) await p.click(/^Expand pea$/i);
       if (await p.has(/^Expand threads$/i)) await p.click(/^Expand threads$/i);
+    };
+    const revealComposer = () =>
+      p.click(/^Expand chat$/i, undefined, async () =>
+        p.read<boolean>(
+          `[...document.querySelectorAll('textarea[aria-label="Message"],input[aria-label="Message"]')].some(${visible})`,
+        ),
+      );
+    const pickThread = async (thread: string) => {
+      await revealThreads();
       // The row's label may change after an explicit Work reference. Identity does not.
       await p.clickAt(`[data-thread-sidebar] [data-key="${thread}"] .dl-row-title`);
     };
     const openWork = async (thread: string) => {
-      if (await p.has(/^Expand pea$/i)) await p.click(/^Expand pea$/i);
-      if (await p.has(/^Expand threads$/i)) await p.click(/^Expand threads$/i);
+      await revealThreads();
       await p.click("Open Fans", `[data-thread-sidebar] [data-key="${thread}"]`);
     };
     const toolsCollapsed = async () =>
@@ -503,11 +511,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       );
       await headTargets();
       // Opening Work can fit Threads by folding the chat to its rail; reveal it before reading it.
-      await p.click(/^Expand chat$/i, undefined, async () =>
-        p.read<boolean>(
-          `[...document.querySelectorAll('textarea[aria-label="Message"],input[aria-label="Message"]')].some(${visible})`,
-        ),
-      );
+      await revealComposer();
       expect(await draft()).toBe(message);
       expect(await composerIdentity()).toBe(officeComposer);
       await choosePlace("View adoption");
@@ -618,11 +622,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           new URL(await p.url()).searchParams.get("target"),
           "the directory never inherits another tool's subject",
         ).toBeNull();
-        await p.click(/^Expand chat$/i, undefined, async () =>
-          p.read<boolean>(
-            `[...document.querySelectorAll('textarea[aria-label="Message"],input[aria-label="Message"]')].some(${visible})`,
-          ),
-        );
+        await revealComposer();
         expect(await draft()).toBe(message);
         expect(await composerIdentity()).toBe(officeComposer);
         expect(
@@ -731,6 +731,9 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       };
     });
     await step("offline online recovers shared Work Reading", async () => {
+      await revealThreads();
+      await p.waitText("Office model");
+      await revealComposer();
       const streams = network.filter((event) => event.stream).length;
       await p.send("Network.emulateNetworkConditions", {
         offline: true,
@@ -777,16 +780,11 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           );
         });
       }, "reconnected stream acquires the real Office Work summary");
-      if (await p.has(/^Expand pea$/i)) await p.click(/^Expand pea$/i);
-      if (await p.has(/^Expand threads$/i)) await p.click(/^Expand threads$/i);
+      await revealThreads();
       await p.waitText("Office model");
       await p.waitText("3 unfinished");
       expect(await p.count('[role="dialog"]')).toBe(0);
-      await p.click(/^Expand chat$/i, undefined, async () =>
-        p.read<boolean>(
-          `[...document.querySelectorAll('textarea[aria-label="Message"],input[aria-label="Message"]')].some(${visible})`,
-        ),
-      );
+      await revealComposer();
       await headTargets();
     });
     await step("36 second quiet continuity and immutable Work readback", async () => {
