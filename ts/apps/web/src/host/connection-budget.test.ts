@@ -88,6 +88,7 @@ test("a page that leaves view frees its socket at once, and takes one again when
     expect(held.size).toBe(0);
     window.dispatchEvent(new Event("pageshow"));
     // A new connection: every key is reacquired, and what was held is fenced until then.
+    await Promise.resolve();
     expect(held.size).toBe(1);
     expect([...held][0]).not.toBe(first);
     expect(frames.at(-1)).toBe("stale");
@@ -95,6 +96,35 @@ test("a page that leaves view frees its socket at once, and takes one again when
     readings.close();
   }
   expect(held.size).toBe(0);
+});
+
+test("background tabs leave HTTP slots for the active tab's host admission", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const close = vi.fn();
+  const connect = vi.fn(() => ({ onopen: null, onmessage: null, onerror: null, close }));
+  const readings = new PeReadings(() => "http://127.0.0.1/pe/resources", connect);
+  const visible = (state: DocumentVisibilityState) => {
+    visibility.mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  try {
+    readings.subscribe({ kind: "machine" }, () => {});
+    await Promise.resolve();
+    expect(connect).not.toHaveBeenCalled();
+    visible("visible");
+    await Promise.resolve();
+    expect(connect).toHaveBeenCalledOnce();
+    visible("hidden");
+    expect(close).toHaveBeenCalledOnce();
+    window.dispatchEvent(new Event("pageshow"));
+    await Promise.resolve();
+    expect(connect).toHaveBeenCalledOnce();
+    visible("visible");
+    await Promise.resolve();
+    expect(connect).toHaveBeenCalledTimes(2);
+  } finally {
+    readings.close();
+  }
 });
 
 test("a live tab re-admits its Open publication within three seconds of an answering host", async () => {

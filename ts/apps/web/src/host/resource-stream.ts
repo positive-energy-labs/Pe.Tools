@@ -33,8 +33,6 @@ type Source = Pick<EventSource, "onopen" | "onmessage" | "onerror" | "close">;
 
 /** How long a fresh connection may stay silent with keys unanswered; past it the connection is dead. */
 const READING_DEADLINE_MS = 30_000;
-/** The ceiling for background calls and streams in a hidden tab. */
-const RETRY_CEILING_MS = 30_000;
 /** A visible tab should be able to re-admit its readings as soon as its host is back. */
 const VISIBLE_RECONNECT_CEILING_MS = 2_000;
 /**
@@ -44,7 +42,7 @@ const VISIBLE_RECONNECT_CEILING_MS = 2_000;
 export const retryDelayMs = (
   attempt: number,
   baseMs = 1000,
-  ceilingMs = RETRY_CEILING_MS,
+  ceilingMs = 30_000,
   random: () => number = Math.random,
 ) => {
   const full = Math.min(ceilingMs, baseMs * 2 ** (attempt - 1));
@@ -90,7 +88,7 @@ export class PeReadings {
   private faulted = false;
   private readonly resyncs = new Set<() => void>();
   private unwatchWake?: () => void;
-  /** The page left view (`pagehide`): no socket is held until it shows again. */
+  /** No socket is held while the document is hidden or parked in the back/forward cache. */
   private hidden = false;
   private readonly pending = new Map<string, Frame[]>();
   private cancelDelivery?: () => void;
@@ -192,7 +190,6 @@ export class PeReadings {
 
   private watchWake() {
     if (this.unwatchWake || typeof document === "undefined") return;
-    // Visibility is not a change of basis. The live stream keeps delivering while hidden.
     let offline = false;
     const lostNetwork = () => {
       offline = true;
@@ -203,9 +200,8 @@ export class PeReadings {
         this.resync();
       }
     };
-    // A page that left view may sit in the back/forward cache, where an open stream keeps one of
-    // the origin's 6 sockets from every live tab. Release it at once; evidence is fenced, and the
-    // stream reopens with every follower re-reading when the page shows again.
+    // A background tab and a cached page both hold one of the origin's six HTTP/1.1 sockets.
+    // Release it while hidden so visible tabs can acquire the host. Reacquire the readings on show.
     const hide = () => {
       if (this.hidden) return;
       this.hidden = true;
@@ -229,17 +225,33 @@ export class PeReadings {
       this.hidden = false;
       this.faulted = true;
       this.attempts = 0;
-      this.open();
+      this.schedule(false);
     };
+    let departed = false;
+    const updateVisibility = () => {
+      if (departed || document.visibilityState === "hidden") hide();
+      else show();
+    };
+    const pageHide = () => {
+      departed = true;
+      updateVisibility();
+    };
+    const pageShow = () => {
+      departed = false;
+      updateVisibility();
+    };
+    this.hidden = document.visibilityState === "hidden";
     window.addEventListener("offline", lostNetwork);
     window.addEventListener("online", online);
-    window.addEventListener("pagehide", hide);
-    window.addEventListener("pageshow", show);
+    window.addEventListener("pagehide", pageHide);
+    window.addEventListener("pageshow", pageShow);
+    document.addEventListener("visibilitychange", updateVisibility);
     this.unwatchWake = () => {
       window.removeEventListener("offline", lostNetwork);
       window.removeEventListener("online", online);
-      window.removeEventListener("pagehide", hide);
-      window.removeEventListener("pageshow", show);
+      window.removeEventListener("pagehide", pageHide);
+      window.removeEventListener("pageshow", pageShow);
+      document.removeEventListener("visibilitychange", updateVisibility);
     };
   }
 
@@ -332,13 +344,7 @@ export class PeReadings {
         this.retry = undefined;
         this.open();
       },
-      retryDelayMs(
-        ++this.attempts,
-        1000,
-        typeof document !== "undefined" && document.visibilityState === "hidden"
-          ? RETRY_CEILING_MS
-          : VISIBLE_RECONNECT_CEILING_MS,
-      ),
+      retryDelayMs(++this.attempts, 1000, VISIBLE_RECONNECT_CEILING_MS),
     );
   }
 
