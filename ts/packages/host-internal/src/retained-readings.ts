@@ -8,6 +8,7 @@ import {
 } from "@pe/agent-contracts";
 import type { ProductDeclaration } from "@pe/agent-contracts/product";
 import { BridgeError, staleBy, type HostBridgeEvent, type RevitBridge } from "./bridge.ts";
+import { BridgeError as DispatchBridgeError } from "./dispatch.ts";
 import type { NativeReadInput } from "./native-read.ts";
 import { InvalidRead } from "./read-errors.ts";
 import type { DoorFailure } from "./request-contracts.d.ts";
@@ -341,9 +342,14 @@ export class RetainedReadings {
     }).pipe(
       Effect.tapError((error) =>
         Effect.sync(() => {
-          // Native retirement refuses this attempt only. The last reader restores idle below.
+          // Native retirement and queue unresponsiveness refuse this attempt only.
+          // The last reader restores idle below.
           if (
             !Predicate.isTagged(error, "ReadRetiring") &&
+            !(
+              error instanceof DispatchBridgeError &&
+              error.nativeCode === "RefusedQueueUnresponsive"
+            ) &&
             entry.envelope.revision === revision &&
             !entry.body
           ) {

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Deferred, Effect, Fiber, Layer, Result, Schema } from "effect";
 import { RevitBridge } from "@pe/host-internal/bridge";
+import { BridgeError } from "@pe/host-internal/dispatch";
 import { NativeReads } from "../src/native-reads.ts";
 import { prepareRead } from "../../../packages/host-internal/src/read-admission.ts";
 import { detachedBridge, effectTest, settle as run } from "./effect-test.ts";
@@ -762,6 +763,58 @@ test("a retained roster can reacquire after the earlier native read retires", as
       ),
     ),
   ).resolves.toMatchObject({ nativeRequestId: "after-terminal", reused: false });
+});
+
+test("a fresh roster reader can reacquire after the Revit queue recovers and Save As keeps the open id", async () => {
+  const owner = new RetainedReadings();
+  const subject = retainedCallSubject(input);
+  const message = "Revit queue is unresponsive";
+  const refusal = new BridgeError(message, 423, {
+    dispatched: true,
+    issues: [
+      {
+        code: "RefusedQueueUnresponsive",
+        instancePath: "$",
+        message,
+        schemaPath: null,
+        severity: "error",
+        suggestion: null,
+      },
+    ],
+  });
+  await expect(run(owner.read(subject, Effect.fail(refusal)))).rejects.toBe(refusal);
+
+  owner.changed({
+    sessionId: ref.session,
+    kind: "state-sync",
+    prevDocTitle: "A",
+    docTitle: "C",
+    docChanged: true,
+    openDocumentIds: [ref.openId],
+  });
+  const frames: string[] = [];
+  const stop = owner.observe(subject, (frame) => frames.push(frame.state));
+  try {
+    await expect(
+      run(
+        owner.read(
+          subject,
+          Effect.succeed({
+            value,
+            nativeRequestId: "after-queue-recovery",
+            target: {
+              session: ref.session,
+              document: addressSchema.parse("C:/C.rvt"),
+              documentRef: ref,
+            },
+          }),
+        ),
+      ),
+    ).resolves.toMatchObject({ nativeRequestId: "after-queue-recovery", reused: false });
+    expect(frames.at(-1)).toBe("ready");
+  } finally {
+    stop();
+  }
 });
 
 test("invalidation during deferred basis capture fences ready publication", async () => {
