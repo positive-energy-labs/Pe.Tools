@@ -7,6 +7,7 @@ import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/d
 import { createMemoryEntryHistory, createRouterEntryHistory } from "#/shell/router-entry-history";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { RegistryContext } from "@effect/atom-react";
+import type { ReactNode } from "react";
 import { RouterProvider, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { expect, vi } from "vite-plus/test";
 import { address } from "@pe/agent-contracts";
@@ -19,7 +20,13 @@ import { routeRegistry } from "../route/registry";
 import { registerBuiltinContributions } from "./builtin-contributions";
 
 registerBuiltinContributions();
-import { RestoreShellPage, RetainedRoutes, ShellKernelRoot } from "./kernel-root";
+import {
+  RestoreShellPage,
+  RetainedRoutes,
+  ShellKernelRoot,
+  ShellNavigation,
+  useShellNavigation,
+} from "./kernel-root";
 import { hostList } from "#/shell/kernel-places.test-support";
 import { searchCodec } from "../route/address-transport";
 import { hosted, type JourneyDocument, type Native } from "./mounted-journey.test-support";
@@ -113,6 +120,8 @@ export async function targetJourney(
     after?: URLSearchParams[];
     machinePending?: boolean;
     browserHistory?: boolean;
+    /** Mount the navigation object, so a frame's acts can drive the Place. */
+    navigation?: boolean;
   },
 ) {
   const route = module.spec.key;
@@ -171,21 +180,37 @@ export async function targetJourney(
     ]);
   const path = `/${route}`;
   const Tool = () => <TypedShell module={module} fingerprint={routeRegistry[route]!.fingerprint} />;
+  let navigation: ReturnType<typeof useShellNavigation> = null;
+  const Probe = () => {
+    navigation = useShellNavigation();
+    return null;
+  };
+  const Navigation = ({ children }: { children: ReactNode }) =>
+    start.navigation ? (
+      <ShellNavigation>
+        <Probe />
+        {children}
+      </ShellNavigation>
+    ) : (
+      children
+    );
   const root = createRootRoute({
     component: () => (
       <ShellKernelRoot readings={placeHost.readings} savePlaces={placeHost.savePlaces}>
         <RestoreShellPage />
-        {start.browserHistory ? (
-          <RetainedRoutes
-            route={route}
-            active={null}
-            tabs={[]}
-            ready
-            renderRoute={(body) => body}
-          />
-        ) : (
-          <Tool />
-        )}
+        <Navigation>
+          {start.browserHistory ? (
+            <RetainedRoutes
+              route={route}
+              active={null}
+              tabs={[]}
+              ready
+              renderRoute={(body) => body}
+            />
+          ) : (
+            <Tool />
+          )}
+        </Navigation>
       </ShellKernelRoot>
     ),
   });
@@ -281,6 +306,18 @@ export async function targetJourney(
       const rows = await screen.findAllByRole("option", { name: new RegExp(documents[doc].title) });
       fireEvent.click(rows.find((row) => !(row instanceof HTMLOptionElement))!);
     },
+    /** A frame's retarget act (the desk's targeting screen) on the Place shown here. */
+    async retarget(doc: JourneyDoc) {
+      const at = history.location;
+      const tab = {
+        id: "00000000-0000-4000-8000-0000000000aa",
+        route,
+        link: `${at.pathname}${at.search}`,
+        at: "2026-11-23T00:00:00Z",
+      };
+      await act(() => navigation!.retarget(tab, pin(doc)));
+      expect(navigation!.failure).toBeNull();
+    },
     /** An address somebody else wrote: Pea, a shared link, or a history entry. */
     go: (next: URLSearchParams) => act(() => history.push(`/${route}?${next}`)),
     back: () => act(() => history.back()),
@@ -320,6 +357,7 @@ const paths: Record<
   {
     open: JourneyDoc[];
     pinned?: false;
+    navigation?: true;
     /** `to` is named by its Address while no Revit holds it open: nothing binds, and nothing is kept. */
     closed?: true;
     from: JourneyDoc;
@@ -328,6 +366,14 @@ const paths: Record<
   }
 > = {
   "the picker": { open: both, from: "chadds", to: "snowdon", change: (j) => j.pick("snowdon") },
+  // S7b: a frame moves a Place to another document through the kernel's act, not the band.
+  "the retarget act": {
+    open: both,
+    navigation: true,
+    from: "chadds",
+    to: "snowdon",
+    change: (j) => j.retarget("snowdon"),
+  },
   // A bare link supplies a pin and no model fields of its own.
   "a pinned ?target": {
     open: both,
@@ -367,7 +413,7 @@ const paths: Record<
 
 /** One mounted journey per path: the new target holds nothing of the old one, and can be used. */
 export async function targetChange(product: TargetProduct, path: keyof typeof paths) {
-  const { open, pinned, closed, from, to, change } = paths[path]!;
+  const { open, pinned, navigation, closed, from, to, change } = paths[path]!;
   const fields = [
     ...Object.entries(product.module.spec.fields)
       .filter(([, field]) => field.target)
@@ -376,6 +422,7 @@ export async function targetChange(product: TargetProduct, path: keyof typeof pa
   ];
   const j = await targetJourney(product.module, product.reads, product.native, {
     open,
+    navigation,
     search: new URLSearchParams(pinned === false ? {} : { target: pin(from) }),
   });
   try {

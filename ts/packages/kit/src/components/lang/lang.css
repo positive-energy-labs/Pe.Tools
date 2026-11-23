@@ -270,7 +270,9 @@
 [data-surface="support"] [data-slot="pane"][data-surface="sheet"] {
   --pe-surface: var(--pe-page);
   --pe-on: var(--pe-surface);
-  box-shadow: 0 0 0 1px var(--pe-line-2), var(--shadow-float);
+  box-shadow:
+    0 0 0 1px var(--pe-line-2),
+    var(--shadow-float);
   background: var(--pe-surface);
 }
 

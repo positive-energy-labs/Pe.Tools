@@ -1,0 +1,21 @@
+/* The Desk frame (desk.tsx). Geometry only: kit tokens and kit-drawn marks, no new ones. */
+
+/* Places stand in a column: the strip's tabs stack and each label takes the column's width. */
+[data-desk-places] [data-slot="route-tabs"] {
+  flex-direction: column;
+  align-items: stretch;
+}
+[data-desk-places] [data-slot="route-tabs"] > * > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The targeting screen: document boxes in as many columns as fit. */
+[data-desk-boxes] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+}
+
+/* A corner names its sheet in full; the head's title gives way first. */
+[data-desk-corner] {
+  flex-shrink: 0;
+}
