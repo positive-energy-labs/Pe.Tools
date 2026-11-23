@@ -1,5 +1,10 @@
 import { crossingOf, ownedSession } from "./callers.ts";
-import { writePreviewSchema, type Command, type ActionReceipt } from "@pe/agent-contracts";
+import {
+  bindWork,
+  writePreviewSchema,
+  type Command,
+  type ActionReceipt,
+} from "@pe/agent-contracts";
 import { commands, tools } from "@pe/mcps/product-actions";
 import { Effect } from "effect";
 import { expect, test, vi } from "vite-plus/test";
@@ -14,16 +19,19 @@ const runOwned = (run: Effect.Effect<unknown, unknown, unknown>) =>
   settle(run as Effect.Effect<unknown, unknown>);
 import { detachedBridge, sessionView } from "./effect-test.ts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 
 const writes = Object.entries(commands).filter(([, definition]) => "writeBoundary" in definition);
-test.each(writes)("%s accepts only revisioned Work, never a preview flag", (_key, definition) => {
+const ref = { session: "A", openId: "open-A" };
+const documentKey = fixtureDocumentKey(ref);
+test.each(writes)("%s accepts only revisioned Work, never a preview flag", (key, definition) => {
+  const command: Command = definition;
+  if (!command.work) throw Error(`${key} has no Work route`);
   const work = {
-    key: {
-      binding: "open",
-      route: (definition as Command).work!.route,
-      target: null,
-      open: { session: "A", openId: "open-A" },
-    },
+    key: bindWork(command.work.route, documentKey),
     revision: 1,
   };
   expect(definition.input.safeParse({ work }).success).toBe(true);
@@ -40,10 +48,9 @@ test.each(writes)("%s accepts only revisioned Work, never a preview flag", (_key
 });
 
 async function fixture() {
-  const ref = { session: "A", openId: "open-A" };
   const listeners: ((event: never) => void)[] = [];
   const work = {
-    key: { binding: "open" as const, route: "families", target: null, open: { ...ref } },
+    key: bindWork("families", documentKey),
     revision: 1,
   };
   const makeBridge = () =>
@@ -114,7 +121,7 @@ async function fixture() {
     admission: {
       id: "preview",
       key: "families.apply",
-      target: { kind: "document", ref },
+      target: { kind: "document", ref, key: documentKey, fence: fixtureFence(ref) },
       input: { work },
     },
     caller: { kind: "human", via: "local" },
@@ -235,21 +242,21 @@ test("missing preview refuses before native execution", async () => {
 test("journal admission refuses foreign Work before binding a write", async () => {
   const f = await fixture();
   f.apply();
-  const bind = vi.fn(f.executor.bind);
+  const executor = f.executor;
+  const bind = vi.fn((...args: Parameters<typeof executor.bind>) => executor.bind(...args));
   const journal = testJournal();
-  journal.bindCommands({ probe: async () => null, resolve: () => ({ ...f.executor, bind }) });
+  journal.bindCommands({
+    probe: async () => null,
+    target: async () => documentKey,
+    resolve: () => ({ ...executor, bind }),
+  });
   await journal.invoke(
     {
       ...f.ctx.admission,
       id: "foreign-write",
       input: {
         work: {
-          key: {
-            binding: "open",
-            route: "families",
-            target: null,
-            open: { session: "A", openId: "foreign" },
-          },
+          key: bindWork("families", fixtureDocumentKey({ session: "A", openId: "foreign" })),
           revision: 1,
         },
       },
