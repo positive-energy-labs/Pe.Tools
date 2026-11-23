@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -29,16 +29,20 @@ const moveSchema = z
   );
 type StateRecord = z.infer<typeof recordSchema>;
 
+const isMissing = (error: unknown) =>
+  error instanceof Error && "code" in error && error.code === "ENOENT";
+
 function readJson(path: string): unknown {
   let bytes: string;
   try {
     bytes = readFileSync(path, "utf8");
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    if (isMissing(error)) return undefined;
     throw error;
   }
-  return JSON.parse(bytes) as unknown;
+  return JSON.parse(bytes);
 }
+const removeWorkFile = (path: string) => rmSync(path);
 const filename = (targetKey: string, route: string) =>
   `${createHash("sha256").update(`${route}:${targetKey}`).digest("hex")}.json`;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -53,7 +57,6 @@ const MISPLACED = "Stored Work identity does not match its address";
  */
 export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore {
   const dir = root.path;
-  mkdirSync(dir, { recursive: true });
   const work = (targetKey: string, route: string) =>
     stateKind({
       schema: recordSchema.refine((r) => r.targetKey === targetKey && r.route === route, MISPLACED),
@@ -71,10 +74,16 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
     route,
     value,
   });
-  const files = () =>
-    readdirSync(dir)
-      .filter((file) => /^[a-f0-9]{64}\.json$/.test(file))
-      .sort();
+  const files = () => {
+    try {
+      return readdirSync(dir)
+        .filter((file) => /^[a-f0-9]{64}\.json$/.test(file))
+        .sort();
+    } catch (error) {
+      if (isMissing(error)) return [];
+      throw error;
+    }
+  };
 
   // The host exclusively owns this local state root. Compare, publish and replay without yielding
   // so every store handle sees either side of the move. The atomically published journal owns the
@@ -93,9 +102,9 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       (after !== undefined && !isDeepStrictEqual(after, to))
     )
       throw new Error("Stored Work disagrees with a committed move.");
-    if (before !== undefined) rmSync(source.path);
+    if (before !== undefined) removeWorkFile(source.path);
     if (after === undefined) writeState(destination, JSON.stringify(to));
-    rmSync(pendingMove.path);
+    removeWorkFile(pendingMove.path);
   };
   return {
     retireRoutes: async (routes) => {

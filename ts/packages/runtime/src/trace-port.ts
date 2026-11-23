@@ -8,7 +8,7 @@ type RuntimeTraceInput =
   | {
       readonly kind: "obligation";
       readonly signal: ObligationEvent;
-      readonly terminal: "pending" | Exclude<ObligationEvent, "open" | "waiting">;
+      readonly terminal: "pending" | Exclude<ObligationEvent, "opened" | "waiting">;
       readonly emitted: boolean;
     }
   | {

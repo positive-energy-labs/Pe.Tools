@@ -12,7 +12,7 @@ function project<T>(source: object, state: T | null, expose: boolean): readonly 
       retained: state === null ? null : mark(state),
       expose,
       count: notices.length,
-      shown: notices.length ? mark(notices[0]!) : null,
+      shown: expose && state !== null ? mark(state) : null,
     };
   });
   return notices;
