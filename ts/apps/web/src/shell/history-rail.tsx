@@ -1,11 +1,11 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { z } from "zod";
-import { historyListSchema, type Address } from "@pe/agent-contracts";
+import { historyListSchema, type Address, type Reading } from "@pe/agent-contracts";
 import { createBasisRatchet, revisionBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { derivedNotices } from "@pe/runtime/derived-notices";
 import { Button } from "@pe/kit/lang/button";
 import { ListView } from "@pe/kit/lang/list-view";
-import { useList } from "@pe/kit/lang/collection";
+import { listOf, useList } from "@pe/kit/lang/collection";
 import {
   historyRequest,
   historySnapshotSchema,
@@ -15,13 +15,13 @@ import {
 import type { AdmittedAddressPort } from "./typed-address.ts";
 
 type HistoryList = z.infer<typeof historyListSchema>;
-type HistoryReading = { document: Address } & (
-  | { kind: "success"; value: HistoryList }
-  | { kind: "failure"; error: string; previous?: HistoryList }
-);
+type HistoryReading = { document: Address } & Extract<
+  Reading<HistoryList>,
+  { state: "ready" | "failed" }
+>;
 
 const lastHistoryList = (reading: HistoryReading | null) =>
-  reading?.kind === "success" ? reading.value : reading?.previous;
+  reading?.state === "ready" ? reading.observation : reading?.previous;
 
 /** Both shells resolve the recorded point before acquiring any live resources. */
 export function HistoryBoundary({
@@ -86,10 +86,10 @@ export function RecordedPoints({
     null,
   );
   const reading = loaded?.document === document ? loaded : null;
-  const listValue = lastHistoryList(reading);
+  const captureProblem = captureFailure?.document === document ? captureFailure.error : undefined;
   const problem = derivedNotices(
-    (captureFailure?.document === document ? captureFailure.error : null) ??
-      (reading?.kind === "failure" ? reading.error : listValue?.problem) ??
+    captureProblem ??
+      (reading?.state === "failed" ? reading.message : reading?.observation.problem) ??
       null,
     true,
   )[0];
@@ -116,12 +116,12 @@ export function RecordedPoints({
       if (!accepted) return;
       setCaptureFailure((failure) => (failure?.document === document ? null : failure));
       if (accepted.kind === "success") {
-        setLoaded({ document, kind: "success", value: accepted.value });
+        setLoaded({ document, state: "ready", observation: accepted.value });
       } else {
         setLoaded((previous) => ({
           document,
-          kind: "failure",
-          error: accepted.error,
+          state: "failed",
+          message: accepted.error,
           previous: previous?.document === document ? lastHistoryList(previous) : undefined,
         }));
       }
@@ -150,28 +150,32 @@ export function RecordedPoints({
     if (snapshot) search.set("target", snapshot.point.history.address);
     address.write(search, "push");
   };
-  const items = (listValue?.points ?? []).flatMap((point) => {
-    const poses = point.history.poses.filter((p) => p.route === route);
-    const label =
-      point.reason.kind === "afterWrite"
-        ? "After write"
-        : point.reason.kind === "synced"
-          ? "Synced"
-          : "Captured";
-    return (poses.length ? poses : [undefined]).map((pose) => ({
-      point,
-      pose,
-      refusal: pose
-        ? listValue?.unavailable.find(
-            (item) => item.point === point.id && item.instance === pose.instance,
-          )?.reason
-        : "This route was never published at this point",
-      label,
-      id: `${point.id}:${pose?.instance ?? "unavailable"}`,
-    }));
-  });
+  const rows = listOf(reading ?? { state: "absent" }, (value) =>
+    value.points.flatMap((point) => {
+      const poses = point.history.poses.filter((p) => p.route === route);
+      const label =
+        point.reason.kind === "afterWrite"
+          ? "After write"
+          : point.reason.kind === "synced"
+            ? "Synced"
+            : "Captured";
+      return (poses.length ? poses : [undefined]).map((pose) => ({
+        point,
+        pose,
+        refusal: pose
+          ? value.unavailable.find(
+              (item) => item.point === point.id && item.instance === pose.instance,
+            )?.reason
+          : "This route was never published at this point",
+        label,
+        id: `${point.id}:${pose?.instance ?? "unavailable"}`,
+      }));
+    }),
+  );
   const list = useList({
-    items,
+    ...rows,
+    status: document ? rows.status : "ready",
+    failure: captureProblem ?? rows.failure,
     keyOf: (item) => item.id,
     search: (item) => ({ text: [item.label] }),
     select: "none",
@@ -232,7 +236,7 @@ export function RecordedPoints({
           Capture
         </Button>
       )}
-      {problem && (
+      {problem && rows.status !== "failed" && (
         <span role="status" data-tone="caution">
           {problem}
         </span>
