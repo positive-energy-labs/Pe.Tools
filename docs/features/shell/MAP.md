@@ -127,6 +127,8 @@ The plan check is done (all five groups, `Pe.Tools/.artifacts/runs/shell-crusade
 ```
 Wave: 0 W0-tla (the one model home and the `pnpm tla` loop), W0-key (the identity contract, two sealed drafts, written into this map by the root)
 Wave-Status: 0 CLOSED
+Wave-Status: 1 CLOSED
+Wave-Status: 2 CLOSED
 Wave: 1 S0, S1, S2-sdk, S2, S3-drifts (D1/D3, D4, D7, D8, I13, fork authority), S-noask   blocked by: W0-tla merged (S-noask and S2-sdk by nothing)
 Wave: 2 S3            blocked by: S1, and S2's first commit (the key type and codec, no consumers)
 Wave: 3 S4 + S5 on one tip, then S6   blocked by: S3, S0
@@ -154,6 +156,17 @@ Estimate: shell/s6-contributions   1.5h  400-650L   -
 Estimate: shell/s7-frames          2.5h  750-1150L  +
 Estimate: shell/s-noask            0.5h  UNPROVEN   -   (no plan check yet; the question form alone is 386 lines)
 ```
+
+Wave 1 measured (`wave/1.md`): hours ran at a median near 1.0 of estimate (0.4 to 1.9; S2 ran 1.9 with the restart and the SDK wait). The 400 lines per writer-hour rate held, so waves 3 and 4 keep the estimates above. Wave 2 (`wave/2.md`): S3 took about 152 writer-minutes against 3 hours, a ratio near 0.85.
+
+### Rows
+
+Journey rows, driven on a controlled Revit 2025 session by the driver, each naming its own route folders in `ROWS.md`:
+- **J1 Rooms address journey.** A URL with a `DocumentKey` round trips. A Save As re-keys the Place and Work in one act. An act with a stale fence is refused. Two locals of one central open at once address separately. From S2, it extends to S5's six address cases.
+- **J2 Fans address journey.** The same cases on Fans, plus the persisted Work apply from `MAIN-BROWSER-WORK`.
+- **J3 Pea blocked run** (S-noask). A run that would have asked a question ends with a reason and one notice, and no request event exists.
+
+Test rows: each slice's falsifier tests and `pnpm tla check --mutants`, stamped by the integrator's suite.
 
 ## Deletion criteria
 
