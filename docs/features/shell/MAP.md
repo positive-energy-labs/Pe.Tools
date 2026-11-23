@@ -61,7 +61,11 @@ The host resolves the key against the current closed cut:
 
 A reopen mints a new openId with `keyEpoch` 0, so every earlier fence is refused, but every address still works.
 
-**Lineage.** Every re-key emits one SDK-minted `DocumentLineageEvent(lineageId, seq, incarnationId, kind: save-as|detach|clone, fromKey, toKey, fromFence, toFence, sourceClosed)`, ordered by `(incarnationId, seq)` and deduplicated by `lineageId`. A clone's temporary staging saves are folded into one event. The host applies an event once, in one transaction, to everything keyed by `fromKey`: Work, parked fields, Places tabs and thread-head targets. It moves them when `sourceClosed` is true or the kind is `save-as`. Otherwise (a detach or clone whose source stays open) the new key starts empty, and the source keeps its state. That default is the root's, and it can be reopened. A field the new roster rejects is held pending under `toKey`. Sent mentions and receipts never move; a mention resolves through lineage when it is read.
+**Lineage.** Every re-key emits one SDK-minted `DocumentLineageEvent(lineageId, seq, incarnationId, kind: save-as|detach|clone, fromKey, toKey, fromFence, toFence)`, ordered by `(incarnationId, seq)` and deduplicated by `lineageId`. A clone's temporary staging saves are folded into one event.
+
+The rule is that state follows the open lifetime. A Save As keeps the lifetime and changes the key, so the host moves everything keyed by `fromKey` to `toKey` once, in one transaction: Work, parked fields, Places tabs and thread-head targets. A detach or a clone makes a new lifetime, so the new key starts empty, and the source's state stays under the source key. If the source closes, its state comes back when it reopens. The host moves state only for `save-as`; for the other two kinds, the event is provenance only. A field the new roster rejects is held pending under `toKey`. Sent mentions and receipts never move. A mention resolves through lineage when it is read.
+
+(Owner, 2026-11-23: "do the occam choice, either way i could imagine argueing for." Plainly: one rule, with no `sourceClosed` case.)
 
 **OpAttempt.** An attempt digests the caller's immutable `(opKey, targetDocumentKey, canonicalPayload)` and never re-derives the key from the live openId. A retry of the same request on the same `(incarnation, openId)` replays, including after an in-place Save As. A retry on an ended lifetime answers `Ended` with the save evidence. A changed intent answers `Conflict`.
 
@@ -70,7 +74,7 @@ A reopen mints a new openId with `keyEpoch` 0, so every earlier fence is refused
 C#  record struct DocumentKey(string Value)
 C#  record OpenFence(string IncarnationId, string OpenId, int KeyEpoch)
 C#  record DocumentActTarget(DocumentKey Key, OpenFence Fence)
-C#  record DocumentLineageEvent(string LineageId, long Seq, string IncarnationId, string Kind, DocumentKey FromKey, DocumentKey ToKey, OpenFence? FromFence, OpenFence? ToFence, bool SourceClosed)
+C#  record DocumentLineageEvent(string LineageId, long Seq, string IncarnationId, string Kind, DocumentKey FromKey, DocumentKey ToKey, OpenFence? FromFence, OpenFence? ToFence)
 TS  type DocumentKey = string & { readonly [documentKeyBrand]: true }
 TS  type OpenFence = { incarnationId: string; openId: string; keyEpoch: number }
 TS  type DocumentActTarget = { key: DocumentKey; fence: OpenFence }
