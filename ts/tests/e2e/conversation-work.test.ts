@@ -820,29 +820,20 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         await pickThreadKeepingTool(CONVERSATION_THREADS.unsaved);
         const opened = Date.now();
         await openWork(CONVERSATION_THREADS.unsaved);
+        const unsavedKey = fixtureDocumentKey(UNSAVED_REF);
         const request = await p.until(async () => {
-          if (new URL(await p.url()).pathname !== "/fans") return null;
-          const target = new URL(await p.url()).searchParams.get("target");
-          try {
-            // TanStack JSON-quotes a carry string that itself contains a JSON DocumentRequest.
-            const queryValue = JSON.parse(target!);
-            const parsed = documentRequestSchema.safeParse(
-              typeof queryValue === "string" ? JSON.parse(queryValue) : queryValue,
-            );
-            const value = parsed.success ? parsed.data : null;
-            return value?.kind === "open" &&
-              value.ref.session === UNSAVED_REF.session &&
-              value.ref.openId === UNSAVED_REF.openId
-              ? value
-              : null;
-          } catch {
-            return null;
-          }
+          const current = new URL(await p.url());
+          if (current.pathname !== "/fans") return null;
+          const parsed = documentRequestSchema.safeParse({
+            kind: "document",
+            key: current.searchParams.get("target"),
+          });
+          return parsed.success && parsed.data.key === unsavedKey ? parsed.data : null;
         }, "retained unsaved Work opens at its exact original lifetime");
-        expect(request).toEqual({ kind: "document", key: fixtureDocumentKey(UNSAVED_REF) });
+        expect(request).toEqual({ kind: "document", key: unsavedKey });
         const expectedKey = readingKey({
           kind: "work",
-          ...bindWork("fans", null, undefined, UNSAVED_REF),
+          ...bindWork("fans", unsavedKey),
         });
         await p.until(
           async () =>

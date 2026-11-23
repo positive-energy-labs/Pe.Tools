@@ -130,7 +130,8 @@ function TypedPlace({
     ) ?? [];
   const pose = poses.length === 1 ? poses[0] : undefined,
     instance = pose?.instance ?? liveInstance;
-  const rawPin = params.get("target");
+  const documentOwner = ownsDocument(module.spec);
+  const rawPin = documentOwner ? params.get("target") : null;
   const pin = place.admission?.projectPin(place.address.historyEntry?.(), rawPin) ?? rawPin;
   const needs = module.spec.needs;
   const required =
@@ -194,7 +195,7 @@ function TypedPlace({
         current: () =>
           place.current() &&
           current.current === signature &&
-          place.address.read().get("target") === rawPin,
+          (!documentOwner || place.address.read().get("target") === rawPin),
       },
       memory: history ? () => pose?.page ?? {} : place.memory,
     }),
@@ -276,7 +277,7 @@ function TypedPlace({
       place={place}
       target={resolved}
       needs={module.spec.optionalTarget ?? needs}
-      enabled={fixture === null && !snapshot && ownsDocument(module.spec)}
+      enabled={fixture === null && !snapshot && documentOwner}
     />
   );
   if (snapshot && !pose)
