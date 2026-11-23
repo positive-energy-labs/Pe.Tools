@@ -1,0 +1,218 @@
+#!/usr/bin/env node
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { locateToolchain } from "./toolchain.ts";
+
+const suiteDir = dirname(fileURLToPath(import.meta.url));
+const modelsDir = join(suiteDir, "models");
+const repoDir = resolve(suiteDir, "../../..");
+const artifactsDir = join(repoDir, ".artifacts");
+const budgetSeconds = 180;
+
+interface Check {
+  model: string;
+  cfg: string;
+  target: string | null;
+}
+
+interface Run extends Omit<Check, "target"> {
+  sha: string;
+  distinctStates: number | null;
+  depth: number | null;
+  seconds: number;
+  verdict:
+    | "PASS"
+    | "KILLED"
+    | "SURVIVED"
+    | "WRONG_KILL"
+    | "INVARIANT"
+    | "DEADLOCK"
+    | "TIMEOUT"
+    | "ERROR";
+  killer: string | null;
+}
+
+function selectChecks(names: string[], withMutants: boolean): Check[] {
+  const configs = readdirSync(modelsDir)
+    .filter((file) => file.endsWith(".cfg"))
+    .sort();
+  const defaults = configs.filter((cfg) => !cfg.includes("__"));
+  const selected = names.length ? [...new Set(names)].map((name) => `${name}.cfg`) : defaults;
+  for (const cfg of selected) {
+    if (!configs.includes(cfg) || cfg.includes("__Mutant_")) {
+      throw new Error(
+        `Unknown model or scope ${cfg.slice(0, -4)}. Models: ${defaults.map((name) => name.slice(0, -4)).join(", ")}`,
+      );
+    }
+  }
+
+  const modelOf = (cfg: string) => cfg.split("__", 1)[0]!.replace(/\.cfg$/, "");
+  const models = new Set(selected.map(modelOf));
+  const mutants =
+    names.length && !withMutants
+      ? []
+      : configs.filter(
+          (cfg) => cfg.includes("__Mutant_") && (!names.length || models.has(modelOf(cfg))),
+        );
+
+  return [...selected, ...mutants].map((cfg) => {
+    const model = modelOf(cfg);
+    if (!existsSync(join(modelsDir, `${model}.tla`)))
+      throw new Error(`Missing ${model}.tla for ${cfg}`);
+    if (!cfg.includes("__Mutant_")) return { model, cfg, target: null };
+
+    const spec = readFileSync(join(modelsDir, cfg), "utf8");
+    const declarations = [...spec.matchAll(/^[ \t]*\\\*[ \t]*target:[ \t]*(\w+)[ \t]*$/gm)];
+    if (declarations.length !== 1) {
+      throw new Error(`${cfg} needs exactly one '\\* target: InvariantName' comment`);
+    }
+    if (/^\s*CHECK_DEADLOCK\s+FALSE\b/m.test(spec)) {
+      throw new Error(`${cfg} must check for deadlock`);
+    }
+    return { model, cfg, target: declarations[0]![1]! };
+  });
+}
+
+function invokeTlc(
+  check: Check,
+  toolchain: Awaited<ReturnType<typeof locateToolchain>>,
+  workers: number,
+  sha: string,
+) {
+  const metaDir = mkdtempSync(join(tmpdir(), "pe-tlc-"));
+  const args = [
+    "-XX:+UseParallelGC",
+    "-Xmx2g",
+    `-Djava.io.tmpdir=${metaDir}`,
+    "-Dtlc2.tool.fp.FPSet.impl=tlc2.tool.fp.OffHeapDiskFPSet",
+    "-cp",
+    toolchain.tlcJar,
+    "tlc2.TLC",
+    "-workers",
+    String(workers),
+    "-fp",
+    "0",
+    "-lncheck",
+    "final",
+    "-cleanup",
+    "-metadir",
+    metaDir,
+    "-config",
+    check.cfg,
+    `${check.model}.tla`,
+  ];
+  const started = performance.now();
+  let result;
+  try {
+    result = spawnSync(toolchain.javaBin, args, {
+      cwd: modelsDir,
+      encoding: "utf8",
+      maxBuffer: 32 * 1024 * 1024,
+      windowsHide: true,
+      timeout: budgetSeconds * 1_000,
+    });
+  } finally {
+    rmSync(metaDir, { recursive: true, force: true, maxRetries: 3 });
+  }
+  const seconds = Number(((performance.now() - started) / 1000).toFixed(3));
+  const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  const states = [...output.matchAll(/([\d,]+)\s+distinct states found/g)].at(-1);
+  const completeDepth = /The depth of the complete state graph search is (\d+)\./.exec(output);
+  const traceDepth = [...output.matchAll(/^State (\d+):/gm)].at(-1);
+  const progressDepth = [...output.matchAll(/^Progress\((\d+)\)/gm)].at(-1);
+  const violation =
+    /^Error:\s+(?:Invariant|Action property)\s+(\w+)\s+is violated(\.| by the initial state:)/m.exec(
+      output,
+    );
+  const initialDepth = violation?.[2] === " by the initial state:" ? "1" : undefined;
+  const depth = completeDepth?.[1] ?? traceDepth?.[1] ?? initialDepth ?? progressDepth?.[1];
+  const killer = violation?.[1] ?? null;
+  const passed =
+    result.status === 0 && output.includes("Model checking completed. No error has been found.");
+
+  let verdict: Run["verdict"] = "ERROR";
+  if (result.error && "code" in result.error && result.error.code === "ETIMEDOUT")
+    verdict = "TIMEOUT";
+  else if (result.error || result.signal) verdict = "ERROR";
+  else if (/^Error:\s+Deadlock reached\./m.test(output)) verdict = "DEADLOCK";
+  else if (passed) verdict = check.target ? "SURVIVED" : "PASS";
+  else if (result.status && killer) {
+    verdict = check.target ? (killer === check.target ? "KILLED" : "WRONG_KILL") : "INVARIANT";
+  }
+
+  const run: Run = {
+    model: check.model,
+    cfg: check.cfg,
+    sha,
+    distinctStates: states ? Number(states[1]!.replaceAll(",", "")) : null,
+    depth: depth ? Number(depth) : null,
+    seconds,
+    verdict,
+    killer,
+  };
+  return { run, output: result.error ? `${output}\n${result.error.message}\n` : output };
+}
+
+async function main() {
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
+    options: { mutants: { type: "boolean" }, json: { type: "boolean" } },
+  });
+  const [command = "check", ...names] = positionals;
+  if (command !== "check") throw new Error("Usage: pnpm tla check [Model...] [--mutants] [--json]");
+
+  const checks = selectChecks(names, values.mutants ?? false);
+  if (!checks.length) throw new Error("No TLC configs found");
+  const requestedWorkers = Number(
+    process.env.PE_TLA_WORKERS ?? Math.min(24, availableParallelism()),
+  );
+  if (!Number.isSafeInteger(requestedWorkers) || requestedWorkers < 1) {
+    throw new Error("PE_TLA_WORKERS must be a positive integer");
+  }
+  const sha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoDir, encoding: "utf8" }).trim();
+  const logPath = process.env.PE_TLA_LOG || join(artifactsDir, "tla-runs.jsonl");
+  mkdirSync(dirname(logPath), { recursive: true });
+  const toolchain = await locateToolchain(join(artifactsDir, "tla-toolchain"));
+  const outputDir = join(artifactsDir, "tla-output");
+  mkdirSync(outputDir, { recursive: true });
+  const outputRun = mkdtempSync(join(outputDir, "run-"));
+
+  for (const check of checks) {
+    const { run, output } = invokeTlc(check, toolchain, requestedWorkers, sha);
+    const line = JSON.stringify(run);
+    appendFileSync(logPath, `${line}\n`, "utf8");
+    const raw = join(outputRun, `${run.cfg}.log`);
+    writeFileSync(raw, output, "utf8");
+    console.log(
+      values.json
+        ? line
+        : `${run.cfg}  ${run.distinctStates ?? "?"} states  depth ${run.depth ?? "?"}  ${run.seconds.toFixed(2)} s  ${run.verdict}${run.killer ? ` (${run.killer})` : ""}`,
+    );
+    if (run.verdict !== "PASS" && run.verdict !== "KILLED") {
+      process.exitCode = 1;
+      const target = check.target ? ` (target ${check.target})` : "";
+      const budget = run.verdict === "TIMEOUT" ? ` exceeded the ${budgetSeconds} s budget` : "";
+      console.error(`${run.cfg}${budget}${target}. TLC output: ${raw}`);
+    }
+  }
+}
+
+try {
+  await main();
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+}

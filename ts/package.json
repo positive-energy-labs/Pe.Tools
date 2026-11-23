@@ -17,6 +17,7 @@
   },
   "type": "module",
   "scripts": {
+    "tla": "node tools/kernel-tla/run-tlc.ts",
     "test:browser": "vp run --filter @pe/browser test",
     "test:browser:product": "tsc --project tests/e2e/tsconfig.selection.json && node --import jiti/register tests/e2e/route-chaos-launch.ts --suite selection && pnpm journey:conversation-work",
     "test:route-chaos": "vp test run --config tests/e2e/route-chaos.config.ts",
