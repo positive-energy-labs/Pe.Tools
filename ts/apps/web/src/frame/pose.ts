@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { z } from "zod";
 import type { LayoutNode } from "@pe/agent-contracts";
 import type { GraphFrameAct } from "@pe/kit";
+import { useKeepFocus } from "./focus";
 import { useMeasured, useReportFloor } from "./measure";
 import { hardFloor, solveFrame, type Interaction, type Pose, type Rect } from "./solve";
 
@@ -123,5 +124,6 @@ export function useFrameSolve(tree: LayoutNode | null, key: string, caption: Rec
   const solution = useMemo(() => solveFrame(input), [input]);
   // A frame nested in another frame's leaf holds that leaf open only at its own hard floor.
   useReportFloor(useMemo(() => hardFloor(input), [input]));
+  useKeepFocus(`${solution.compact}|${solution.folded.join()}`);
   return { host, solution, dispatch, leaf, viewport: measured.viewport };
 }
