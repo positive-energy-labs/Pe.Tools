@@ -3,6 +3,7 @@ import { hostState } from "../../../host/src/host-ownership.ts";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { fixtureTimeline } from "../shell/fixture-work-door";
 import { testAddress, withTestHistory } from "../shell/route-address.test-support";
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture";
 import { refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { snapshot as workSnapshot } from "../../../host/tests/host-read-graph.test-support";
@@ -96,6 +97,7 @@ test("JZ fixture HTTP boundary refuses uncataloged, undeclared and invalid nativ
 // the action registry, consent, journal and typed mount all run their production code.
 async function journey(module: TypedRoute = fans) {
   const host = await fixture(true);
+  const documentKey = fixtureDocumentKey(path);
   const roster = await host.send(0, []);
   const fan = roster.value!.data.fans.rows.find((row) => row.mark === "MUAS-1")!;
   const journal = journalAt(join(host.dir, "actions.jsonl"), Date.now);
@@ -115,7 +117,10 @@ async function journey(module: TypedRoute = fans) {
     workspace: host.workspace,
     journal,
     registrations: [],
-    navigation: { threads: async () => [], documents: async () => [{ ...ref, address: path }] },
+    navigation: {
+      threads: async () => [],
+      documents: async () => [{ ...ref, key: documentKey, address: path }],
+    },
   });
   const request = (url: string, body?: unknown, caller: Caller = who, headers = {}) => {
     const req = new Request(new URL(url, "http://host"), {
@@ -256,7 +261,7 @@ async function journey(module: TypedRoute = fans) {
     `builtin-closure:${builtinEnrollments.find((e) => e.routeKey === "fans")!.closure.fingerprint}`,
   );
   const input: Omit<PlaceInput, "address"> = {
-    target: { kind: "document" as const, ref },
+    target: { kind: "document", ref, key: documentKey },
     fixture: null,
     work: { address: path, open: ref },
     custody: { current: () => current },
@@ -614,8 +619,11 @@ test("JM H01/H13 hide one document, inspect another and reopen the first named W
     await j.ready();
     const firstKey = j.m.owner()!.scope.key;
     j.m.release();
+    const otherPath = path.replace("Chadds", "Other") as typeof path;
+    const otherRef = { ...ref, openId: "other-model" };
     const other = j.mount(false, {
-      work: { address: path.replace("Chadds", "Other") as typeof path, open: ref },
+      target: { kind: "document", ref: otherRef, key: fixtureDocumentKey(otherPath) },
+      work: { address: otherPath, open: otherRef },
     });
     await vi.waitFor(() => expect(other.owner()?.absent).toBe(true));
     expect(other.owner()!.scope.key, "H01: a second document acquires its own Work").not.toEqual(
@@ -976,8 +984,12 @@ test("JZ a null Place target refuses Work before dispatch but still permits clie
   const j = await journey();
   try {
     await j.start();
-    const unbound = j.mount(false, { target: null });
+    const unbound = j.mount(false, {
+      target: null,
+      address: testAddress({ target: fixtureDocumentKey(path) }),
+    });
     await vi.waitFor(() => expect(unbound.owner()?.ready).toBe(true));
+    expect(unbound.owner()!.scope.key).toEqual(j.key());
     expect(
       unbound.value().state === "ready",
       "A targetless Page cannot borrow document Value authority",

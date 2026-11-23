@@ -6,6 +6,8 @@ import { getRouter } from "../router";
 
 vi.mock("../routes/__root", async () => {
   const { createRootRoute, Outlet } = await import("@tanstack/react-router");
+  const { registerBuiltinContributions } = await import("../shell/builtin-contributions");
+  registerBuiltinContributions();
   return { Route: createRootRoute({ component: Outlet }) };
 });
 beforeEach(() => vi.stubGlobal("scrollTo", vi.fn()));

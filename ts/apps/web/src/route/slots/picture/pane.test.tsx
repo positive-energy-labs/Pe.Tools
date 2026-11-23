@@ -5,6 +5,7 @@ import { useState } from "react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { MARK_KINDS, pictureSlotDataSchema, type Finding } from "@pe/agent-contracts/slots";
 import type { PlaneViewport } from "@pe/agent-contracts";
+import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture";
 import { z } from "zod";
 import { localField, picturePose } from "@pe/agent-contracts/route";
 import { route, paneLayout, scrollBody, split } from "@pe/web-kernel/route";
@@ -196,8 +197,9 @@ function mount(
     },
   );
   io.call.mockReturnValue(new Promise(() => {}));
+  const ref = { session: crypto.randomUUID(), openId: "doc" };
   const draw = {
-    target: { kind: "document", ref: { session: crypto.randomUUID(), openId: "doc" } },
+    target: { kind: "document", ref, key: fixtureDocumentKey(ref) },
     value: { state: "ready", value: {}, publication: { evaluation: "evaluation-1" } },
     page: {
       read: () => ({ ...pose, layers, selected: [] }),
