@@ -6,7 +6,9 @@ CONSTANTS Mutant, MaxCommits, Cap
 Domains == {"Machine", "Inventory", "Places", "Attention", "Threads"}
 FromKey == "fromKey"
 ToKey == "toKey"
-DocumentKeys == {FromKey, ToKey}
+MiddleKey == "middleKey"
+DocumentKeys == IF Mutant \in {"cold_chain", "skip_first_hop"}
+                THEN {FromKey, MiddleKey, ToKey} ELSE {FromKey, ToKey}
 EmptyField == [rev |-> 0, text |-> ""]
 InitValues ==
     [Machine   |-> "success",
@@ -114,23 +116,37 @@ Rollover(reason) == Commit(Host.values, reason)
 ------------------------------------------------------------------------
 (* Document lineage and field memory *)
 
-MoveSaveAs(values) ==
-    [values EXCEPT !.Places.tabs = (@ \ {FromKey}) \cup {ToKey},
-                   !.Places.fields[ToKey] =
+MoveSaveAs(values, from, to) ==
+    [values EXCEPT !.Places.tabs = IF from \in @ THEN (@ \ {from}) \cup {to} ELSE @,
+                   !.Places.fields[to] =
                        IF @ = EmptyField \/ Mutant = "clobber_fields"
-                       THEN values.Places.fields[FromKey] ELSE @,
-                   !.Places.fields[FromKey] =
-                       IF values.Places.fields[ToKey] = EmptyField THEN EmptyField ELSE @,
-                   !.Places.work[ToKey] = values.Places.work[FromKey],
-                   !.Places.work[FromKey] = "",
-                   !.Threads.target = ToKey]
+                       THEN values.Places.fields[from] ELSE @,
+                   !.Places.fields[from] =
+                       IF values.Places.fields[to] = EmptyField THEN EmptyField ELSE @,
+                   !.Places.work[to] = values.Places.work[from],
+                   !.Places.work[from] = "",
+                   !.Threads.target = IF @ = from THEN to ELSE @]
 
 IngestLineage(kind) ==
     /\ Host.values.Inventory.lineage = "none"
     /\ LET roster == IF kind = "save-as" THEN {ToKey} ELSE OpenKeys \cup {ToKey}
            values == [Host.values EXCEPT !.Inventory = [roster |-> roster, lineage |-> kind]]
        IN Update(IF kind = "save-as" /\ Mutant # "split_lineage"
-                 THEN MoveSaveAs(values) ELSE values)
+                 THEN MoveSaveAs(values, FromKey, ToKey) ELSE values)
+
+\* The cold observer receives the roster at ToKey and two historical hops in its first cut.
+\* Its separate scope keeps the transport/state-space checks at their original size.
+IngestColdChain ==
+    /\ Host.values.Inventory.lineage = "none"
+    /\ LET values == [Host.values EXCEPT
+                         !.Inventory = [roster |-> {ToKey}, lineage |-> "cold-chain"]]
+           first == IF Mutant = "skip_first_hop" THEN values
+                    ELSE MoveSaveAs(values, FromKey, MiddleKey)
+       IN Update(MoveSaveAs(first, MiddleKey, ToKey))
+    /\ UNCHANGED <<act, nativeOpen>>
+
+ColdChainNext == IngestColdChain \/ UNCHANGED vars
+ColdChainSpec == Init /\ [][ColdChainNext]_vars
 
 \* A second writer advances a live field, or parks fields as its document closes.
 EditFields(key) ==
@@ -397,6 +413,17 @@ LineageAtomic ==
         /\ Host'.values.Places.work[ToKey] = Host.values.Places.work[FromKey]
         /\ Host'.values.Places.work[FromKey] = ""
         /\ Host'.values.Threads.target = ToKey]_vars
+
+ColdLineageAtomic ==
+    [][(Host.values.Inventory.lineage = "none" /\ Host'.values.Inventory.lineage = "cold-chain") =>
+        /\ Host'.values.Inventory.roster = {ToKey}
+        /\ Host'.values.Places.tabs = {ToKey}
+        /\ Host'.values.Places.fields[ToKey] = Host.values.Places.fields[FromKey]
+        /\ Host'.values.Places.work[ToKey] = Host.values.Places.work[FromKey]
+        /\ Host'.values.Threads.target = ToKey
+        /\ \A previous \in {FromKey, MiddleKey} :
+               /\ Host'.values.Places.fields[previous] = EmptyField
+               /\ Host'.values.Places.work[previous] = ""]_vars
 
 FieldCAS ==
     [][(act.phase = "submitted" /\ act.kind = "field" /\ act'.phase # "submitted") =>

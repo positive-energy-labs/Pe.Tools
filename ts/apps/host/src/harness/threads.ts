@@ -919,10 +919,12 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
   function rekeyHeads(moves: readonly { from: DocumentKey; to: DocumentKey }[]) {
     const rewrite = (head: ThreadHead) => {
       let targets = head.targets;
+      let revision = head.revision;
       for (const { from, to } of moves) {
         if (from === to) continue;
         const matches = (request: DocumentRequest, key: DocumentKey) => request.key === key;
         if (!targets.some(({ request }) => matches(request, from))) continue;
+        revision++;
         const exists = targets.some(({ request }) => matches(request, to));
         targets = targets.flatMap((target) =>
           matches(target.request, from)
@@ -932,7 +934,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
             : [target],
         );
       }
-      return targets === head.targets ? head : { targets, revision: head.revision + 1 };
+      return revision === head.revision ? head : { targets, revision };
     };
     for (const threadId of threads.keys()) {
       const previous = readHead(threadId);

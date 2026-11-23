@@ -32,16 +32,33 @@ Documents(cut) ==
 FieldMemory(cut) == cut.Places.outcome.value.fields
 Clients == {Trace[i].subscriber : i \in {j \in 1..Len(Trace) : Trace[j].kind = "shell-delivery"}}
 Display(ready, sequence, cut) == [ready |-> ready, sequence |-> sequence, cut |-> cut]
-MoveMatches(event, previous, cut) ==
-    event.kind = "save-as" =>
-        /\ event.toKey \in Documents(cut)
-        /\ event.fromKey \notin Documents(cut)
-        /\ LET prior == FieldMemory(previous)
-               after == FieldMemory(cut)
-           IN IF event.fromKey \in DOMAIN prior /\ event.toKey \notin DOMAIN prior
-              THEN after = [key \in (DOMAIN prior \ {event.fromKey}) \cup {event.toKey} |->
+RECURSIVE MoveFields(_, _)
+MoveFields(prior, events) ==
+    IF Len(events) = 0 THEN prior
+    ELSE LET event == Head(events)
+             after == IF /\ event.kind = "save-as"
+                         /\ event.fromKey \in DOMAIN prior
+                         /\ event.toKey \notin DOMAIN prior
+                      THEN [key \in (DOMAIN prior \ {event.fromKey}) \cup {event.toKey} |->
                                 IF key = event.toKey THEN prior[event.fromKey] ELSE prior[key]]
-              ELSE after = prior
+                      ELSE prior
+         IN MoveFields(after, Tail(events))
+
+SameLifetime(a, b) ==
+    /\ a.kind = "save-as" /\ b.kind = "save-as"
+    /\ a.incarnationId = b.incarnationId
+    /\ a.toFence.openId = b.fromFence.openId
+
+LineageMatches(events, previous, cut) ==
+    /\ (Len(events) > 0 => FieldMemory(cut) = MoveFields(FieldMemory(previous), events))
+    /\ \A i \in 1..Len(events) :
+         LET event == events[i]
+             later == (i + 1)..Len(events)
+         IN /\ \A j \in later :
+                  events[j].incarnationId = event.incarnationId => event.seq < events[j].seq
+            /\ (event.kind = "save-as" /\ ~\E j \in later : SameLifetime(event, events[j])) =>
+                  /\ event.toKey \in Documents(cut)
+                  /\ event.fromKey \notin Documents(cut)
 
 TraceInit ==
     /\ Len(Trace) > 0
@@ -71,7 +88,7 @@ TraceNext ==
                    /\ UNCHANGED subscribers
                    /\ valid' = (CutReady(host') /\ CommitFrames(event.transfer, host') /\
                         Vector(host') = BasisMap(event.bases) /\
-                        \A i \in 1..Len(event.lineage) : MoveMatches(event.lineage[i], host, host'))
+                        LineageMatches(event.lineage, host, host'))
                [] event.kind = "shell-delivery" ->
                    /\ UNCHANGED <<host, seen>>
                    /\ LET previous == subscribers[event.subscriber]

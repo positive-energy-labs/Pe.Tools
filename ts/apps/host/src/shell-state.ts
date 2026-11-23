@@ -40,6 +40,7 @@ type Shared = {
   disposition: ShellAttention["disposition"];
   selected: string | null;
   lineage: Readonly<Record<string, number>>;
+  lineageThrough?: Readonly<Record<string, number>>;
 };
 type Update = Partial<{
   Machine: ReadingOutcome<unknown, string>;
@@ -384,10 +385,26 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       if (applyingLineage) throw Error("A Save As lineage move is already pending");
       let places = shared.places;
       const watermark = new Map(Object.entries(shared.lineage));
+      const through = new Map(Object.entries(shared.lineageThrough ?? {}));
+      let advanced = false;
       const applied: DocumentLineageEvent[] = [];
       const moves: DocumentLineageEvent[] = [];
-      for (const event of immutable(lineage).toSorted((a, b) => a.seq - b.seq)) {
-        if (watermark.has(event.lineageId)) continue;
+      for (const event of immutable(lineage).toSorted(
+        (a, b) => a.incarnationId.localeCompare(b.incarnationId) || a.seq - b.seq,
+      )) {
+        const sequence = through.get(event.incarnationId) ?? 0;
+        const known = watermark.get(event.lineageId);
+        if (known === event.seq && event.seq <= sequence) continue;
+        // The SDK numbers every event from 1 in an incarnation. An unseen roster row is fine;
+        // a missing event would leave the sequence incomplete. Validate before opening any store.
+        if ((known !== undefined && known !== event.seq) || event.seq !== sequence + 1)
+          throw Error(
+            `Document lineage sequence gap or conflict in ${event.incarnationId}: expected ${sequence + 1}, received ${event.seq}`,
+          );
+        through.set(event.incarnationId, event.seq);
+        advanced = true;
+        // Older Places files kept lineage IDs alone. A cumulative SDK snapshot supplies their cursors.
+        if (known !== undefined) continue;
         watermark.set(event.lineageId, event.seq);
         applied.push(event);
         if (event.kind !== "save-as" || event.fromKey === event.toKey) continue;
@@ -424,8 +441,13 @@ export function createShellState({ incarnation, initial, persist, now }: Options
                 error: "Machine census is awaiting the current inventory",
               }
             : undefined;
-        const next = applied.length
-          ? { ...shared, places, lineage: Object.fromEntries(watermark) }
+        const next = advanced
+          ? {
+              ...shared,
+              places,
+              lineage: Object.fromEntries(watermark),
+              lineageThrough: Object.fromEntries(through),
+            }
           : shared;
         applyingLineage = false;
         commit(
