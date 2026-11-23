@@ -23,6 +23,7 @@ import { kernelPane } from "../shell/typed-shell";
 import { SubjectDoor } from "@pe/web-kernel/shell/subject";
 import { typedSubjectDoor } from "../shell/typed-mount.ts";
 import { workFingerprintSchema } from "@pe/agent-contracts";
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture";
 const io = vi.hoisted(() => ({ call: vi.fn(), orbit: null as Scene3DProps["orbit"] | null }));
 vi.mock("#/host/client", () => ({ callHostRpc: io.call }));
 vi.mock("../scene/artifact", () => ({ fetchSceneArtifact: async () => new ArrayBuffer(0) }));
@@ -99,7 +100,7 @@ test("JZ H04 typed Fans picture demands exact elements and reach, refuses docume
       "H04: detail names only the opened walk and declared neighbours",
     ).toEqual(expected);
     expect(detail[1]).toMatchObject({ contextPaddingFt: 10, focusOnly: false });
-    expect(detail[2]).toMatchObject({ bridgeSessionId: "h04", openDocumentId: "a" });
+    expect(detail[2]).toMatchObject({ documentKey: pictureDocumentKey("a") });
     const b = open("b");
     await waitFor(() => expect(b.value().state === "ready").toBe(true));
     view.rerender(tree(b));
@@ -108,14 +109,13 @@ test("JZ H04 typed Fans picture demands exact elements and reach, refuses docume
     const count = io.call.mock.calls.length;
     expect(
       io.call.mock.calls
-        .filter(([, , options]) => options.openDocumentId === "b")
+        .filter(([, , options]) => options.documentKey === pictureDocumentKey("b"))
         .every(([, req]) => req.contextRepresentation === "overview"),
     ).toBe(true);
     fireEvent.click(view.getByRole("button", { name: "Read detailed" }));
     await waitFor(() => expect(io.call.mock.calls.length).toBeGreaterThan(count));
     expect(io.call.mock.calls.at(-1)![2]).toMatchObject({
-      bridgeSessionId: "h04",
-      openDocumentId: "b",
+      documentKey: pictureDocumentKey("b"),
     });
     expect(io.call.mock.calls.at(-1)![1].contextRepresentation).toBe("meshes");
     const empty = open("empty", true);
@@ -138,6 +138,8 @@ test("JZ H04 typed Fans picture demands exact elements and reach, refuses docume
     registry.dispose();
   }
 });
+
+const pictureDocumentKey = (openId: string) => fixtureDocumentKey({ session: "h04", openId });
 
 function pictureJourney() {
   vi.stubGlobal(
@@ -162,7 +164,11 @@ function pictureJourney() {
     const mount = mountTypedRoute(
       spec,
       {
-        target: { kind: "document", ref: { session: "h04", openId } },
+        target: {
+          kind: "document",
+          ref: { session: "h04", openId },
+          key: pictureDocumentKey(openId),
+        },
         fixture: null,
         work: { address: null, open: null },
         address: testAddress({
@@ -187,6 +193,7 @@ function pictureJourney() {
       },
       stamp,
       {
+        readings: { subscribe: () => () => {} },
         timeline: fixtureTimeline(),
         sources: {
           "fans.calc": {
@@ -592,10 +599,18 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
   let search = new URLSearchParams({ fan: JSON.stringify({ kind: "ids", ids: [selected] }) });
   const { TypedWrite } = await import("../shell/typed-shell");
   const { KeyScopeHost } = await import("@pe/kit/keys");
+  const selectedDocument = bridge.openDocuments.find(
+    ({ openId }: { openId: string }) => openId === trace.target.openId,
+  )!;
   const mount = mountTypedRoute(
     fans,
     {
-      target: { kind: "document", ref: trace.target },
+      target: {
+        kind: "document",
+        ref: trace.target,
+        key: selectedDocument.key,
+        fence: selectedDocument.fence,
+      },
       fixture: null,
       work: { address: workAddress("C:/model.rvt"), open: trace.target },
       address: withTestHistory({
@@ -661,9 +676,16 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
   try {
     render(<RouterProvider router={router} />);
     await vi.waitFor(() => expect(mount.startAction()).toBeTruthy(), { timeout: 20000 });
-    await vi.waitFor(() => expect(mount.owner()?.scope.key.binding).toBe("address"), {
-      timeout: 20000,
-    });
+    await vi.waitFor(
+      () =>
+        expect(mount.owner()?.scope.key).toMatchObject({
+          binding: "document",
+          target: selectedDocument.key,
+        }),
+      {
+        timeout: 20000,
+      },
+    );
 
     for (const route of Object.keys(fans.spec.edits!.owners)) {
       const owner = mount.owner(route)!;
