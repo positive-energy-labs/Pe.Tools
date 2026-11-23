@@ -27,21 +27,27 @@ IngestTraceConforms ==
      /\ SubSeq(event[4], 1, 2) = SubSeq(rowFence, 1, 2)
      /\ rowFence[3] = event[4][3] + 1
 
-VARIABLE traceIndex
-ReplayInit == Init /\ traceIndex = 1
+ReplayCut(index) ==
+  LET rows == Dispatches[index][3]
+      ids == {rows[i][2][2] : i \in DOMAIN rows}
+  IN [id \in ids |->
+      LET row == CHOOSE row \in SeqSet(rows) : row[2][2] = id
+      IN Row(row[1], row[2][1], row[2][3])]
+
+ReplayResult(index) ==
+  LET dispatch == Dispatches[index]
+  IN DispatchResolution(dispatch[1], dispatch[2], ReplayCut(index))
+
+VARIABLES traceIndex, observedResult
+ReplayInit == Init /\ traceIndex = 1 /\ observedResult = ReplayResult(traceIndex)
 ReplayNext ==
   /\ UNCHANGED vars
   /\ traceIndex' = IF traceIndex < Len(Dispatches) THEN traceIndex + 1 ELSE traceIndex
-ReplaySpec == ReplayInit /\ [][ReplayNext]_<<vars, traceIndex>>
+  /\ observedResult' = ReplayResult(traceIndex')
+ReplaySpec == ReplayInit /\ [][ReplayNext]_<<vars, traceIndex, observedResult>>
 
 DispatchTraceConforms ==
   LET dispatch == Dispatches[traceIndex]
-      rows == dispatch[3]
-      ids == {rows[i][2][2] : i \in DOMAIN rows}
-      cut == [id \in ids |->
-        LET row == CHOOSE row \in SeqSet(rows) : row[2][2] = id
-        IN Row(row[1], row[2][1], row[2][3])]
-      result == DispatchResolution(dispatch[1], dispatch[2], cut)
-  IN /\ Cardinality(ids) = Len(rows)
-     /\ (IF result = "applied" THEN "resolved" ELSE result) = dispatch[4]
+  IN /\ Cardinality(DOMAIN ReplayCut(traceIndex)) = Len(dispatch[3])
+     /\ (IF observedResult = "applied" THEN "resolved" ELSE observedResult) = dispatch[4]
 ====

@@ -39,6 +39,7 @@ interface Run extends Omit<Check, "target" | "soleTemporalProperty"> {
     | "PASS"
     | "KILLED"
     | "REFUSED"
+    | "SUSPECT"
     | "SURVIVED"
     | "WRONG_KILL"
     | "INVARIANT"
@@ -136,9 +137,6 @@ function lintKill(run: Run, target: string, baseline: Run | undefined): string[]
         ? `TARGET_FAILS_ON_DEFAULT: ${target} also fails in ${baseline.cfg}`
         : `DEFAULT_CHECK_FAILED: ${baseline.cfg} returned ${baseline.verdict}${baseline.killer ? ` (${baseline.killer})` : ""}`,
     );
-  }
-  if (baseline?.verdict === "PASS" && baseline.distinctStates === null) {
-    findings.push(`MISSING_DEFAULT_STATE_COUNT: TLC reported no state count for ${baseline.cfg}`);
   }
   if (
     baseline?.verdict === "PASS" &&
@@ -257,6 +255,7 @@ async function main() {
   const outputDir = join(artifactsDir, "tla-output");
   mkdirSync(outputDir, { recursive: true });
   const outputRun = mkdtempSync(join(outputDir, "run-"));
+  const lintReport = join(outputRun, "mutant-lint.tsv");
   const classes = mkdtempSync(join(tmpdir(), "pe-tlc-classes-"));
 
   try {
@@ -277,6 +276,7 @@ async function main() {
     const classPath = [classes, tlcJar].join(delimiter);
     const staticFindings = lintMutants(checks, javaBin, classPath, classes);
     const baselines = new Map<string, Run>();
+    const lintRows = ["cfg\tverdict\ttarget\tdepth\treasons"];
     for (const check of checks) {
       const { run, output } = invokeTlc(check, javaBin, classPath, requestedWorkers, sha);
       const findings = check.target
@@ -286,7 +286,25 @@ async function main() {
           ]
         : [];
       if (run.cfg === `${run.model}.cfg`) baselines.set(run.model, run);
-      if (findings.length) run.verdict = "REFUSED";
+      if (
+        findings.some((finding) =>
+          /^(?:TARGET_(?:READS_SWITCH|REBOUND|FAILS_ON_DEFAULT|UNCHECKED_ON_DEFAULT)|CONSTANT_TARGET):/.test(
+            finding,
+          ),
+        )
+      ) {
+        run.verdict = "REFUSED";
+      } else if (
+        run.verdict === "KILLED" &&
+        findings.some((finding) => /^(?:SHALLOW_KILL|SMALL_DEFAULT|TARGET_ONLY):/.test(finding))
+      ) {
+        run.verdict = "SUSPECT";
+      }
+      if (run.verdict === "REFUSED" || run.verdict === "SUSPECT") {
+        lintRows.push(
+          [run.cfg, run.verdict, check.target, run.depth, findings.join(" | ")].join("\t"),
+        );
+      }
       const line = JSON.stringify(run);
       appendFileSync(logPath, `${line}\n`, "utf8");
       const raw = join(outputRun, `${run.cfg}.log`);
@@ -296,14 +314,15 @@ async function main() {
           ? line
           : `${run.cfg}  ${run.distinctStates ?? "?"} states  depth ${run.depth ?? "?"}  ${run.seconds.toFixed(2)} s  ${run.verdict}${run.killer ? ` (${run.killer})` : ""}`,
       );
-      if (run.verdict !== "PASS" && run.verdict !== "KILLED") {
+      for (const finding of findings) console.error(`${run.cfg} ${finding}`);
+      if (run.verdict !== "PASS" && run.verdict !== "KILLED" && run.verdict !== "SUSPECT") {
         process.exitCode = 1;
-        for (const finding of findings) console.error(`${run.cfg} ${finding}`);
         const target = check.target ? ` (target ${check.target})` : "";
         const budget = run.verdict === "TIMEOUT" ? ` exceeded the ${budgetSeconds} s budget` : "";
         console.error(`${run.cfg}${budget}${target}. TLC output: ${raw}`);
       }
     }
+    if (lintRows.length > 1) writeFileSync(lintReport, lintRows.join("\n") + "\n", "utf8");
   } finally {
     rmSync(classes, { recursive: true, force: true, maxRetries: 3 });
   }

@@ -126,7 +126,7 @@ TraversalExact ==
 UnresolvedKeeps ==
   (Bound /\ admKey = NONE /\ ValidP(wantedPlan, wantedKey)) => HeldP
 ParkedHeld ==
-  (wantedKey \in Keys /\ wantedKey # Resolved /\ ValidP(wantedPlan, wantedKey)
+  (wantedKey \in Keys /\ wantedKey # ResolveTarget(FALSE) /\ ValidP(wantedPlan, wantedKey)
     /\ ~(wantedKind \in {"picker", "discard"}))
     => (place[wantedKey].plan = wantedPlan \/ Url.plan = wantedPlan)
 CarriedStep ==

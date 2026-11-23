@@ -23,8 +23,8 @@ CONSTANTS Policy, MaxR, Cap
 ASSUME Policy \in {"latest", "buffered"}
 
 D == {"i", "p"}
-VARIABLES h, hg, ch, recv   \* hg = global host version g (orders cuts)
-vars == <<h, hg, ch, recv>>
+VARIABLES h, hg, ch, recv, promoted   \* hg = global host version g (orders cuts)
+vars == <<h, hg, ch, recv, promoted>>
 
 Msg(r, v, g) == [rev |-> r, vv |-> v, g |-> g]
 Min(S)    == CHOOSE m \in S : \A x \in S : m <= x
@@ -32,6 +32,7 @@ Min(S)    == CHOOSE m \in S : \A x \in S : m <= x
 Init == /\ h = [d \in D |-> 0] /\ hg = 0
         /\ ch = [d \in D |-> <<>>]
         /\ recv = [d \in D |-> Msg(0, [k \in D |-> 0], 0)]
+        /\ promoted = FALSE
 
 Closed(r) == \A d, k \in D : r[d].vv[k] <= r[k].rev
 
@@ -62,6 +63,7 @@ HostStep(S) ==
       s   == [k \in D |-> Min(KVals(k, h1, ch1, r1))]
       sg  == Min(GVals(g1, ch1))
   IN /\ \A d \in S : Len(ch[d]) < Cap
+     /\ promoted' = FALSE
      /\ h' = [d \in D |-> h1[d] - s[d]]
      /\ hg' = g1 - sg
      /\ ch' = [d \in D |-> [j \in DOMAIN ch1[d] |->
@@ -72,23 +74,26 @@ HostStep(S) ==
 
 HostAny == \E S \in {{"i"}, {"p"}, {"i", "p"}} : HostStep(S)
 
-Deliver(d) == /\ ch[d] # <<>>
+DeliverFrame(d) == /\ ch[d] # <<>>
               /\ recv' = [recv EXCEPT ![d] = Head(ch[d])]
               /\ ch' = [ch EXCEPT ![d] = Tail(ch[d])]
               /\ UNCHANGED <<h, hg>>
+
+Deliver(d) ==
+    /\ DeliverFrame(d)
+    /\ promoted' = IF Policy = "latest" THEN Closed(recv') ELSE GStar(ch') > GStar(ch)
 
 Next == HostAny \/ \E d \in D : Deliver(d)
 Spec == Init /\ [][Next]_vars /\ \A d \in D : WF_vars(Deliver(d)) /\ WF_vars(HostAny)
 
 TypeOK == /\ \A d \in D : h[d] \in 0..MaxR /\ Len(ch[d]) <= Cap /\ hg \in 0..2*MaxR
           /\ \A d \in D : recv[d].rev \in 0..MaxR
+          /\ promoted \in BOOLEAN
 
-Promote == IF Policy = "latest"
-             THEN \E d \in D : Deliver(d) /\ Closed(recv')
-             ELSE \E d \in D : Deliver(d) /\ GStar(ch') > GStar(ch)
+Promote == (\E d \in D : DeliverFrame(d)) /\ promoted'
 
 PromotesAvailableCut ==
-    [][(\E d \in D : Deliver(d) /\ GStar(ch') > GStar(ch)) => Promote]_vars
+    [][(\E d \in D : DeliverFrame(d) /\ GStar(ch') > GStar(ch)) => promoted']_vars
 
 PromotesForever == []<><<Promote>>_vars
 HostChurns      == []<><<HostAny>>_vars

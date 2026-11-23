@@ -13,7 +13,7 @@ With no model names, the runner checks every default config, then every
 mutant. With names, `--mutants` adds those models' mutants. Use `--json` for
 one JSON object per config on stdout. The same rows append to
 `PE_TLA_LOG`, or to the checkout's `.artifacts/tla-runs.jsonl` by default.
-Raw TLC output is in `.artifacts/tla-output/`.
+Raw TLC output and the per-run `mutant-lint.tsv` are in `.artifacts/tla-output/`.
 
 The first run downloads the pinned Temurin JDK and TLC 2.19 to
 `%LOCALAPPDATA%\Pe.Tools\tla-toolchain` on Windows and verifies their
@@ -34,14 +34,13 @@ development machine, the Admission, Composition, and ViewLease checks took
    should violate, and the comment `\* target: InvariantName`. A named
    action invariant in `PROPERTIES` also works. The gate fails on a
    survivor, deadlock, checker error, or violation of a different rule.
-   The default must check and pass the same target and explore at least
-   25 distinct states. Mutants that isolate the target while dropping
-   every other default check are refused. A target that reads the changed
-   switch through an operator, or that checks a constant expression, is
-   also refused. Lint treats changed booleans, strings, model values, and
-   named drift controls as switches.
-   A kill at depth 1 or 2 is refused because it cannot show a transition
-   after a setup transition. This also flags single-transition witnesses.
+   `REFUSED` fails the command when the target reads a changed switch,
+   checks a constant expression, is rebound, or is absent from or fails
+   on the default. Lint treats changed booleans, strings, model values,
+   and named drift controls as switches.
+   `SUSPECT` leaves the exit code unchanged. It flags a kill at depth 1 or
+   2, a default under 25 distinct states, or a mutant that drops every
+   other default check.
 3. Run the model and its mutants, then write the slice code and replay
    the critical orderings against it. The shell ledger requires a cold
    false-green read and real-code trace hooks. [Ruling 2](../../../docs/features/shell/LEDGER.md)

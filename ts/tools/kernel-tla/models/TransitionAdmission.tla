@@ -43,13 +43,14 @@ Entry(i, p, pl, f, s) == [id |-> i, pin |-> p, plan |-> pl, focus |-> f,
                           own |-> NONE, ownF |-> NONE]
 Url == hist[cursor]
 Bound == admKey # NONE /\ admEntry = Url.id
-Resolved ==
+ResolveTarget(soleFallback) ==
   IF Url.pin \in docs THEN Url.pin
   ELSE IF Url.pin # NONE THEN
-         IF Drift = "sole_fallback" /\ Cardinality(docs) = 1
+         IF soleFallback /\ Cardinality(docs) = 1
          THEN CHOOSE d \in docs : TRUE ELSE NONE
   ELSE IF Cardinality(docs) = 1 THEN CHOOSE d \in docs : TRUE
   ELSE NONE
+Resolved == ResolveTarget(Drift = "sole_fallback")
 FitP(v, ready, k) == IF ready /\ ~ValidP(v, k) THEN NONE ELSE v
 FitF(v, ready, k) == IF ready /\ ~ValidF(v, k) THEN NONE ELSE v
 AdmittedPlan == IF Bound /\ roster = "ready" /\ ValidP(Url.plan, admKey)
@@ -348,7 +349,7 @@ WorkNotOrphaned ==
 \* An already claimed history entry cannot gain another entry's parked bytes.
 TraversalNoGain ==
   [][ (pend.active /\ ~pend'.active /\ pend.cause = "traversal"
-        /\ Url.claimed /\ Resolved = Url.key)
+        /\ Url.claimed /\ ResolveTarget(FALSE) = Url.key)
        => Url'.plan \in {Url.plan, NONE} /\ Url'.focus \in {Url.focus, NONE} ]_vars
 
 NoStaleStep ==
