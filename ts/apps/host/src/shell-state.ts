@@ -456,7 +456,8 @@ export function createShellState({ incarnation, initial, persist, now }: Options
           roll,
         );
       };
-      if (!moves.length || !relocate) return install();
+      if (!moves.length) return install();
+      if (!relocate) throw Error("Save As lineage requires its durable store move");
       applyingLineage = true;
       let installed = false;
       try {

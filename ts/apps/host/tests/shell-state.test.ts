@@ -68,6 +68,8 @@ test("Save As publishes the destination and fields in one commit, once", async (
     const pre = reads(shell);
     const before = frames.length;
     let dispatched = false;
+    await expect(shell.ingest(roster(toKey, [lineage]))).rejects.toThrow("durable store move");
+    expect(frames).toHaveLength(before);
     await shell.ingest(roster(toKey, [lineage]), (_moves, finish) => {
       expect(
         shell.act({

@@ -932,8 +932,8 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
   }
 
   const observedHeads = new Map<string, number>();
+  const pendingHeadRekeys = new Set<string>();
   function rekeyHeads(moves: readonly { session: string; from: Address; to: Address }[]) {
-    const changed = new Map<string, ThreadHead>();
     const rewrite = (head: ThreadHead) => {
       let targets = head.targets;
       for (const { session, from, to } of moves) {
@@ -959,7 +959,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       const next = rewrite(previous);
       if (next !== previous) {
         writeHead(threadId, next, false);
-        changed.set(threadId, next);
+        pendingHeadRekeys.add(threadId);
       }
     }
     if (moves.length && existsSync(headsDir)) {
@@ -979,13 +979,15 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
         if (next === head) continue;
         writeJson(path, next);
         const id = observed.get(path);
-        if (id && !threads.has(id)) changed.set(id, next);
+        if (id && !threads.has(id)) pendingHeadRekeys.add(id);
       }
     }
     return () => {
+      const changed = [...pendingHeadRekeys];
+      pendingHeadRekeys.clear();
       try {
-        for (const [id, head] of changed) publishHead(id, head);
-        if (changed.size) notifySummaries();
+        for (const id of changed) publishHead(id, readHead(id));
+        if (changed.length) notifySummaries();
       } catch (error) {
         warn("Could not notify a Save As thread-head observer: " + String(error));
       }

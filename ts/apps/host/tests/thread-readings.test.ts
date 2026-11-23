@@ -104,14 +104,15 @@ test("Save As rekeys a persisted thread target and defers notification until com
   const revisions: number[] = [];
   const stop = threads.heads.observe(id, ({ value }) => revisions.push(value.revision));
   await Promise.resolve();
-  const publish = threads.heads.rekey([{ session: "revit", from, to }]);
+  const move = { session: "revit", from, to };
+  threads.heads.rekey([move]); // The shell publish fails after the head file is durable.
   expect(threads.heads.read(id)).toMatchObject({
     revision: 2,
     targets: [{ request: { ...request, address: to } }],
   });
   expect(revisions).toEqual([1]);
-  publish();
-  threads.heads.rekey([{ session: "revit", from, to }])();
+  threads.heads.rekey([move])(); // Replay publishes the already durable revision.
+  threads.heads.rekey([move])();
   expect(revisions).toEqual([1, 2]);
   stop();
 });
