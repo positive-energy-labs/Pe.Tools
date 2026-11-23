@@ -3,7 +3,44 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { RuntimeTraceEvent } from "../../../packages/runtime/src/trace-port.ts";
+import { z } from "zod";
+
+const source = z.number();
+const reading = z.object({
+  basis: z.object({ incarnation: z.number(), epoch: z.number(), rev: z.number() }),
+  kind: z.enum(["success", "failure"]),
+});
+const terminal = z.enum(["resolve", "reject", "throw", "timeout", "retire"]);
+const captureSchema = z.array(
+  z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("basis"), source, incoming: reading, current: reading }),
+    z.object({
+      kind: z.literal("obligation"),
+      source,
+      signal: z
+        .union([terminal, z.enum(["open", "opened", "waiting"])])
+        .transform((signal) => (signal === "opened" ? "open" : signal)),
+      terminal: z.union([terminal, z.literal("pending")]),
+      emitted: z.boolean(),
+    }),
+    z.object({
+      kind: z.literal("set-aside"),
+      source,
+      attempt: z.number(),
+      retained: z.number(),
+      wrote: z.boolean(),
+    }),
+    z.object({
+      kind: z.literal("notices"),
+      source,
+      recorded: z.boolean(),
+      retained: z.number().nullable(),
+      expose: z.boolean(),
+      count: z.number(),
+      shown: z.number().nullable(),
+    }),
+  ]),
+);
 
 type TlaValue =
   | boolean
@@ -26,14 +63,15 @@ function tla(value: TlaValue): string {
   return JSON.stringify(value);
 }
 
-function capture(paths: readonly string[]): RuntimeTraceEvent[] {
+function capture(paths: readonly string[]) {
   let ids = 0;
   return paths.flatMap((path) => {
     const sources = new Map<number, number>();
-    const events = JSON.parse(readFileSync(path, "utf8")) as RuntimeTraceEvent[];
+    const events = captureSchema.parse(JSON.parse(readFileSync(path, "utf8")));
     return events.map((event) => {
-      if (!sources.has(event.source)) sources.set(event.source, ++ids);
-      return { ...event, source: sources.get(event.source)! };
+      const source = sources.get(event.source) ?? ++ids;
+      sources.set(event.source, source);
+      return { ...event, source };
     });
   });
 }

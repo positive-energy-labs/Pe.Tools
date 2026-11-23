@@ -5,13 +5,20 @@ declare const documentKeyBrand: unique symbol;
 /** The SDK mints this address. Its spelling is opaque to consumers. */
 export type DocumentKey = string & { readonly [documentKeyBrand]: true };
 
-export const documentKeySchema = z.custom<DocumentKey>(
-  (value) => typeof value === "string" && value.length > 0,
-  { message: "Expected a non-empty document key" },
-);
+const isDocumentKey = (value: unknown): value is DocumentKey =>
+  typeof value === "string" && value.length > 0;
+const invalidDocumentKey = "Expected a non-empty document key";
+
+export const documentKeySchema = z.custom<DocumentKey>(isDocumentKey, {
+  message: invalidDocumentKey,
+});
 
 export const documentKeyCodec = z.codec(z.string(), documentKeySchema, {
-  decode: (value) => value as DocumentKey,
+  decode: (value, ctx) => {
+    if (isDocumentKey(value)) return value;
+    ctx.issues.push({ code: "custom", input: value, message: invalidDocumentKey });
+    return z.NEVER;
+  },
   encode: (key) => key,
 });
 

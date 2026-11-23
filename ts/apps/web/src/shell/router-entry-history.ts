@@ -57,15 +57,14 @@ export function createRouterEntryHistory(
   trace?: (event: EntryEvent) => void,
 ): EntryHistory {
   const native = win.history;
-  const previousState = native.state;
+  const readNativeState = (): EntryState | null => native.state;
+  const previousState = readNativeState();
   // Use TanStack's bootstrap for its scroll-restoration metadata.
   const bootstrap = createBrowserHistory({ window: win });
   let current = bootstrap.location;
   bootstrap.destroy();
   Object.assign(current.state, { ...previousState, ...current.state });
-  const nativeIndex = () =>
-    (win as Window & { navigation?: { currentEntry: { index: number } | null } }).navigation
-      ?.currentEntry?.index;
+  const nativeIndex = () => win.navigation?.currentEntry?.index;
   current.state.__TSR_index = previousState?.__TSR_index ?? nativeIndex() ?? 0;
   const nativeState = (location: HistoryLocation, token = routerEntryToken(location.state)) => ({
     ...location.state,
@@ -127,7 +126,7 @@ export function createRouterEntryHistory(
     const pending = expected;
     expected = undefined;
     const generation = ++popGeneration;
-    const nativeEntry = native.state as EntryState | null;
+    const nativeEntry = readNativeState();
     const nextIndex = nativeEntry?.__TSR_index ?? nativeIndex() ?? pending?.index ?? index() - 1;
     if (rollback && rollback.index === nextIndex) {
       const { type } = rollback;
@@ -153,7 +152,8 @@ export function createRouterEntryHistory(
         }
       }
     }
-    const unstamped = !(next.state as EntryState).peRouterEntry;
+    const nextState: EntryState = next.state;
+    const unstamped = !nextState.peRouterEntry;
     const token = claim(next);
     if (unstamped) native.replaceState(nativeState(next, token), "");
     current = next;
@@ -185,8 +185,7 @@ export function createRouterEntryHistory(
           ? []
           : [[field, { family, value }] as const];
       });
-      if (!changed.length || (native.state as EntryState | null)?.peRouterEntry?.id !== token.id)
-        return;
+      if (!changed.length || readNativeState()?.peRouterEntry?.id !== token.id) return;
       const updated = { ...token, lineage: { ...token.lineage, ...Object.fromEntries(changed) } };
       native.replaceState(nativeState(current, updated), "");
       publish(current, updated);

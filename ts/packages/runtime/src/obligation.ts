@@ -4,7 +4,7 @@ export type ObligationFailure =
   | { readonly kind: "throw" | "reject"; readonly error: unknown }
   | { readonly kind: "timeout" | "retire" };
 type Terminal<T> = ObligationFailure | { readonly kind: "resolve"; readonly value: T };
-export type ObligationEvent = "open" | "waiting" | Terminal<never>["kind"];
+export type ObligationEvent = "opened" | "waiting" | Terminal<never>["kind"];
 
 /** Retiring settles the observation. The producer may still complete and must reconcile itself. */
 export function settleOnce<T>(execute: () => T | PromiseLike<T>, timeoutMs: number) {
@@ -52,6 +52,6 @@ export function settleOnce<T>(execute: () => T | PromiseLike<T>, timeoutMs: numb
       settle({ kind: "throw", error });
     }
   });
-  trace("open");
+  trace("opened");
   return obligation;
 }
