@@ -1,6 +1,6 @@
 import { testJournal } from "./effect-test.ts";
 import { expect, test, vi } from "vite-plus/test";
-import type { ActionReceipt, Machine } from "@pe/agent-contracts";
+import { chatValue, discoveryMachine, type ActionReceipt, type Machine } from "@pe/agent-contracts";
 import type {
   ControlledPending,
   DocListResult,
@@ -19,7 +19,8 @@ import type { Providers } from "../src/harness/providers.ts";
 import { unreadLeg } from "../src/update-reader.ts";
 import { planAcquisition } from "../src/acquisition.ts";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
-import { sdkBinary, sdkCommand } from "./sdk-replay.ts";
+import { replay, sdkBinary, sdkCommand } from "./sdk-replay.ts";
+import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -450,6 +451,67 @@ test("unread observed documents remain unknown and a reused pid cannot classify 
   }
 });
 
+test("a keyed SDK census survives the chat machine decoder", async () => {
+  const seed = machineFixture([{ session: "dev", documents: [] }]);
+  const session = seed.revit.sessions![0]!;
+  const fence = { IncarnationId: "sdk-incarnation", OpenId: "sdk-open", KeyEpoch: 1 };
+  const key = "project:unsaved:one";
+  sdkRun.mockResolvedValueOnce(
+    replay("session-list", {
+      result: {
+        sessions: [
+          {
+            case: "controlled-active",
+            bridge: {
+              documents: [{ openId: fence.OpenId, key, fence }],
+              lineage: [
+                {
+                  LineageId: "sdk-lineage",
+                  Seq: 1,
+                  IncarnationId: fence.IncarnationId,
+                  Kind: "save-as",
+                  FromKey: key,
+                  ToKey: "project:file:c:/model.rvt",
+                  FromFence: fence,
+                  ToFence: null,
+                },
+              ],
+            },
+          },
+        ],
+      },
+    }),
+  );
+  const sources = machineSources(
+    testJournal(),
+    undefined,
+    {} as Providers,
+    fixture().sources.update,
+  );
+  try {
+    const [row] = await settle(sources.sessions());
+    const decoded = chatValue.shape.machine.parse(
+      discoveryMachine({
+        ...seed,
+        revit: { ...seed.revit, sessions: [{ ...session, row: row! }] },
+      }),
+    );
+    const observed = decoded.revit.sessions![0]!.row;
+    expect(observed).toMatchObject({
+      bridge: {
+        documents: [
+          { key, fence: { incarnationId: "sdk-incarnation", openId: "sdk-open", keyEpoch: 1 } },
+        ],
+        lineage: [
+          { kind: "save-as", fromKey: key, toKey: "project:file:c:/model.rvt", toFence: null },
+        ],
+      },
+    });
+  } finally {
+    sdkRun.mockReset();
+  }
+});
+
 test("SDK adapter uses the all-row census and pid document read, refusing a different incarnation", async () => {
   const f = fixture();
   const envelope = (result: unknown, resolved: unknown = null, diagnostics: unknown[] = []) =>
@@ -475,6 +537,19 @@ test("SDK adapter uses the all-row census and pid document read, refusing a diff
     sdkRun.mockResolvedValueOnce(envelope(docs, row.process));
     expect(await settle(sources.documents(row.process))).toEqual(docs);
     expect(sdkRun).toHaveBeenLastCalledWith(["doc", "list", "--pid", "42", "--json"]);
+    const key = "project:unsaved:one";
+    const rawFence = { IncarnationId: "sdk-incarnation", OpenId: "sdk-open", KeyEpoch: 1 };
+    sdkRun.mockResolvedValueOnce(
+      envelope(
+        { ...docs, documents: [{ ...docs.documents[0], key, fence: rawFence }] },
+        row.process,
+      ),
+    );
+    expect(await settle(sources.documents(row.process))).toMatchObject({
+      documents: [
+        { key, fence: { incarnationId: "sdk-incarnation", openId: "sdk-open", keyEpoch: 1 } },
+      ],
+    });
     sdkRun.mockResolvedValueOnce(
       envelope(docs, { ...row.process, processStartUtc: "a-new-process" }),
     );
