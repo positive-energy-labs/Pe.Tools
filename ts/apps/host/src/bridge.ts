@@ -228,6 +228,11 @@ export const RevitBridgeLive = Layer.effect(
       );
 
     const lastRegistrationRefusal = yield* Ref.make<string | null>(null);
+    // Retained bridge state: the last epoch issued per session id. A socket drop clears the
+    // session's connection to null, so the next epoch must never be derived from that nullable
+    // connection (it would reset to 0: an ABA). This counter survives every drop and session
+    // retirement for the life of the bridge, so attachments of one incarnation only increase.
+    const attachmentEpochs = yield* Ref.make(new Map<string, number>());
     const events = yield* Effect.acquireRelease(
       PubSub.sliding<HostBridgeEvent>(EVENT_STREAM_CAPACITY),
       PubSub.shutdown,
@@ -353,9 +358,14 @@ export const RevitBridgeLive = Layer.effect(
               )
                 yield* endIncarnation(other);
             const previous = (yield* Ref.get(sessions)).get(sessionId);
-            const previousConnection = previous ? yield* Ref.get(previous.connection) : null;
+            const epoch = yield* Ref.modify(attachmentEpochs, (issued) => {
+              const next = (issued.get(sessionId) ?? -1) + 1;
+              const updated = new Map(issued);
+              updated.set(sessionId, next);
+              return [next, updated] as const;
+            });
             const attachment: Connection = {
-              epoch: previousConnection ? previousConnection.epoch + 1 : 0,
+              epoch,
               send,
               lane: normalizeSessionLane(registration.lane),
               sourceRoot: registration.sourceRoot ?? null,
