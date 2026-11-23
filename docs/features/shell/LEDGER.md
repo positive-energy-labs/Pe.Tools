@@ -73,6 +73,13 @@ The app shell: everything under `RootComponent` in `ts/apps/web/src/routes/__roo
   - The default scope of the admission model is one history entry, checked exhaustively in seconds. The two-entry run is a bounded, optional check, not a gate.
   - The fork authority defect (`apps/host/src/harness/threads.ts:2126`) is fixed in wave 1.
 
+- 2026-11-22, kaitpw, the remaining design defaults:
+  - **The plan exit is deleted.** "plan mode is uuseless. and i dont thinnk it even renders so yes def delete". S4 deletes the composer's plan control (`chat/composer-head.tsx:329`) and its route command.
+  - **Slot kinds.** "those 4 are all i thought we had anyways". There are four kinds: pane body, picture, sheet and overlay.
+    - Goal (the kernel-drawn list of what is still unresolved, used by the Pods route, `route/slots/goal/pane.tsx`) becomes a standard pane body the kernel supplies. It is no longer a slot kind.
+    - The picture's `overlay` hook (custom drawing beyond the closed marks, used by Fans and Duct Systems) becomes the one overlay slot.
+  - **The late first claim.** "ya makes sense". An entry that has never been admitted may seed from the Place exactly once, on its first claim. After that it restores only from its own lineage.
+
 ## Open
 - Whether ADR 0035 (two chrome layers) and the 2026-11-02 ruling (Situation band in the app bar) survive the rebuild. Round 1 variants may break both.
 
