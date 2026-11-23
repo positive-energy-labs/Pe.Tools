@@ -395,6 +395,25 @@ export function retireRouteContribution(key: string): void {
   liveRoutes.get(key)?.lease.retire();
 }
 
+/**
+ * Attach a producer claim (route options, page palette, primary controls,
+ * band host) as a child of the route's active lease, so retiring the
+ * route collapses it on the same axis: the cleanup runs on collapse, and
+ * the returned detach runs it never again. Returns null when the route's
+ * lease is not active -- an unleased producer cannot publish. Callers keep
+ * their own unmount cleanup; both paths are idempotent and fenced.
+ */
+export function attachLeaseChild(
+  route: string,
+  childId: string,
+  cleanup?: () => void,
+): (() => void) | null {
+  const lease = liveRoutes.get(route)?.lease;
+  if (!lease || lease.state() !== "active") return null;
+  if (!lease.attachChild(childId, cleanup)) return null;
+  return () => lease.detachChild(childId);
+}
+
 /** Register every builtin declaration; one refused builtin is logged and the rest still boot. */
 export function registerBuiltinContributions(): void {
   for (const row of Object.values(routeRegistry)) {

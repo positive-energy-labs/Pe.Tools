@@ -1,9 +1,18 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { afterEach, expect, test, vi } from "vite-plus/test";
+import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import {
+  PrimaryRouteControls,
+  RouteControlsOutlet,
+  RouteControlsProvider,
+  useRouteControlPresence,
+} from "../navigation/route-controls";
 import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-port";
 import {
   acquireRouteContribution,
+  attachLeaseChild,
   createContributionRegistry,
   leasedRouteAt,
   PaneActions,
@@ -189,6 +198,44 @@ test("pane action slot detaches its outlet node when the pane header goes away",
     </PaneActionSlots>,
   );
   expect(screen.queryByText("Go to")).toBeNull();
+});
+
+test("producer claims attached to a route lease collapse when the route retires", async () => {
+  const lease = acquireRouteContribution(routeRegistry.settings!);
+  const cleaned = vi.fn();
+  const detach = attachLeaseChild("settings", "options:probe", cleaned);
+  expect(detach).not.toBeNull();
+  retireRouteContribution("settings");
+  expect(cleaned).toHaveBeenCalledTimes(1);
+  detach?.();
+  expect(cleaned).toHaveBeenCalledTimes(1);
+  expect(attachLeaseChild("settings", "options:late", vi.fn())).toBeNull();
+  await lease.whenDisposed;
+});
+
+test("retiring a route releases its mounted primary-controls claim axis-wide", async () => {
+  const lease = acquireRouteContribution(routeRegistry.home!);
+  function Presence() {
+    return <output>{useRouteControlPresence("controls") ? "claimed" : "released"}</output>;
+  }
+  const root = createRootRoute({
+    component: () => (
+      <RouteControlsProvider>
+        <RouteControlsOutlet />
+        <PrimaryRouteControls route="home">
+          <span>Probe control</span>
+        </PrimaryRouteControls>
+        <Presence />
+      </RouteControlsProvider>
+    ),
+  });
+  const router = createRouter({ routeTree: root, history: createMemoryEntryHistory() });
+  await router.load();
+  render(<RouterProvider router={router} />);
+  expect(await screen.findByText("claimed")).toBeTruthy();
+  act(() => retireRouteContribution("home"));
+  expect(await screen.findByText("released")).toBeTruthy();
+  await lease.whenDisposed;
 });
 
 test("trace capture: the replacement-overlap sequence ContributionLease must accept", async () => {

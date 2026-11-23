@@ -9,6 +9,7 @@ import {
 import { Switch } from "@pe/kit/lang/switch";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { useIsPrimaryRoute } from "./route-controls";
+import { attachLeaseChild } from "#/shell/contributions";
 import { useSurfaceHost } from "./surface-host";
 import {
   createPageOptions,
@@ -68,7 +69,13 @@ export function usePublishRouteOptions<P>(
       };
     });
     store.claim({ owner, route, name, options });
-    return () => store.release(owner);
+    // The options claim is a child of the route's contribution lease:
+    // retiring the route releases it on the same collapse axis.
+    const detach = attachLeaseChild(route, `options:${name}`, () => store.release(owner));
+    return () => {
+      detach?.();
+      store.release(owner);
+    };
   }, [store, primary, definitions, page, setPage, route, name]);
 }
 

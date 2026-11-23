@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { useRouterState } from "@tanstack/react-router";
 import { routePath } from "./model";
 import { useKernelFrame } from "#/shell/kernel-root";
+import { attachLeaseChild } from "#/shell/contributions";
 
 export type RouteControlName = "controls" | "lamp" | "palette" | "inspector";
 type Slot = {
@@ -58,8 +59,14 @@ export function RouteBand({ route, children }: { route: string; children: ReactN
     if (!target || !host) return;
     host.className = "contents";
     target.replaceChildren(host);
-    return () => host.remove();
-  }, [target, host]);
+    // The band host is a child of the route's contribution lease: retiring
+    // the route removes it on the same axis as every other child outlet.
+    const detach = attachLeaseChild(route, "band", () => host.remove());
+    return () => {
+      detach?.();
+      host.remove();
+    };
+  }, [target, host, route]);
   return target && host ? createPortal(children, host) : null;
 }
 export function RouteControlsProvider({ children }: { children: ReactNode }) {
@@ -181,8 +188,12 @@ export function usePublishPagePalette(route: string, open: boolean, set: (open: 
   }, [primary, open, publish, clear, owner]);
   useEffect(() => {
     if (!primary || !clear) return;
-    return () => clear(owner);
-  }, [primary, clear, owner]);
+    const detach = attachLeaseChild(route, "palette:page", () => clear(owner));
+    return () => {
+      detach?.();
+      clear(owner);
+    };
+  }, [primary, clear, owner, route]);
 }
 /** The shell's one palette state: at most one of the page palette and the global palette is open. */
 export function usePalette() {
@@ -277,8 +288,14 @@ export function PrimaryRouteControls({
   useLayoutEffect(() => {
     if (!primary || !present || !claim || !release) return;
     claim(name, token);
-    return () => release(name, token);
-  }, [primary, present, claim, release, token, name]);
+    // The claim is also a child of the route's contribution lease, so a
+    // route retire releases it even if the Activity never unmounts cleanly.
+    const detach = attachLeaseChild(route, `control:${name}`, () => release(name, token));
+    return () => {
+      detach?.();
+      release(name, token);
+    };
+  }, [primary, present, claim, release, token, name, route]);
   useLayoutEffect(() => {
     if (!primary || !owns || !element || !portalHost) return;
     // Hidden Activities defer renders, including removal of their old portal children. Detach
