@@ -1,14 +1,30 @@
-export const title =
-  "KernelComposition (M7) — zero-state seam composer over shared KernelBasis tuples; Notices are a pure derived operator; basis change races the lagging NoticeRetire hold";
-const basis = (b) => (b ? `(inc${b.inc},e${b.epoch},r${b.rev})` : "?");
-export function state(v) {
+export const title = "K7 shell kernel";
+
+const labels = {
+  idle: "Ready",
+  dispatched: "Act pending",
+  applied: "Act applied",
+  held: "Held for acknowledgment",
+  discarded: "Act discarded",
+  failed: "Act failed",
+  unknown: "Act outcome unknown",
+};
+
+export function state({ s }) {
+  const { admission, act, cut, view } = s;
+  const { inc, epoch } = admission.attachment;
+  const verdict = labels[act.status];
+  const inventory = cut.inv.result.kind === "failure" ? "Inventory unavailable" : "Inventory ready";
+  const undo = act.undo.empty ? "" : ` · undo ${act.undo.status}`;
   return {
-    id: `inc${v.incarnation}/a${v.admBasis?.epoch}/${v.cmdState}`,
-    label: `inc ${v.incarnation} ${v.custody} · adm ${basis(v.admBasis)}${v.admLive ? "" : " (retired)"} ${v.admLifetime} · cmd ${v.cmdState}`,
-    detail: `ev ${basis(v.evBasis)} ${v.evLifetime} ${v.evState} · intent ${basis(v.intentBasis)} ${v.intentState} · cmdBasis ${basis(v.cmdBasis)} cmdEv ${basis(v.cmdEvBasis)} ack=${v.heldAcked} · view ${v.viewState} ${basis(v.viewBasis)} · writes ${v.nativeWrites} reads ${v.reads} · snap ${v.snapValid ? `${basis(v.snapBasis)} ${v.snapLifetime}` : "invalid"}`,
+    id: `${inc}/${epoch}/${admission.live}/${act.status}/${inventory}`,
+    label: `${verdict} · ${inventory}`,
+    detail: `Attachment ${inc}/${epoch} · ${admission.live ? `${admission.key[1]} / ${admission.key[2]} (${admission.custody})` : "retired"} · ${view.empty ? "no frame view" : "frame view retained"}${undo}`,
   };
 }
-export function step(action, from, to) {
-  return { label: action, detail: `${state(from).label} → ${state(to).label}` };
+
+export function group({ s }) {
+  return s.act.status;
 }
-export default { title, state, step };
+
+export default { title, state, group };

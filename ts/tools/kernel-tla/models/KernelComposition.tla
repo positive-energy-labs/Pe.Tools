@@ -1,450 +1,398 @@
------------------------ MODULE KernelComposition -----------------------
-(************************************************************************)
-(* M7 KernelComposition -- zero-state end-to-end seam composer.         *)
-(* Owns ZERO state beyond the minimal seam projections of the six       *)
-(* agreements: (1) Incarnation/Custody, (2) AdmissionEpoch,              *)
-(* (3) EvidenceBirthEpoch, (4) IntentRevision, (5) CommandAttempt,      *)
-(* (6) ViewLease. Notices are a PURE DERIVED OPERATOR (no variable),    *)
-(* per the KernelObligation derived-notices law.                        *)
-(*                                                                      *)
-(* Every seam projection is a shared KernelBasis tuple                  *)
-(* MkBasis(inc, epoch, rev): admBasis, evBasis, intentBasis, cmdBasis,  *)
-(* cmdEvBasis, viewBasis, snapBasis. Acting re-checks basis equality    *)
-(* at the last moment (BasisAdmitted); bases only ratchet (X1).         *)
-(*                                                                      *)
-(* PERFECTION / drift forbidden:                                        *)
-(*  - Basis change is SPLIT from the command hold: RetireAdmission,     *)
-(*    CustodyObserve, Incarnate and ObserveDrift NEVER touch cmdState.  *)
-(*    The lagging NoticeRetire step holds a dispatched command later,   *)
-(*    and Apply RACES it -- so X6 is proven by Apply's full basis       *)
-(*    re-check, not by an atomic side effect (mutant                    *)
-(*    Drift = "apply_skips_recheck" dies on X6).                        *)
-(*  - Evidence, intent, snapshot and view lease are tagged with the     *)
-(*    incarnation via their Basis: evidence born under incarnation 1    *)
-(*    cannot feed Seal/Dispatch/Apply in incarnation 2 (X2; mutant      *)
-(*    Drift = "dead_inc_evidence" dies on X2).                          *)
-(*  - A concurrent author may advance the intent revision while sealed  *)
-(*    or dispatched (ConcurrentIntentEdit); Apply must survive it by    *)
-(*    re-checking, never by assuming the revision stood still.          *)
-(*  - X3/AckHeld: a held result (ADR 0038/0052) cannot be cleared by    *)
-(*    ResetCmd until the person acknowledges it (HeldNeedsAck).         *)
-(*  - X4: reads are real steps (reads/lastReadBasis) that provably      *)
-(*    never write natively (ReadNeverWrites); only Apply writes, and    *)
-(*    nativeWrites runs 0..2 so second-cycle ABA is reachable.          *)
-(*  - X5 forbids chimeric ?at= snapshots mixing incarnations/epochs/    *)
-(*    lifetimes; ViewLeaseSeam does the same for the view lease.        *)
-(*  - A sealed intent under a retired admission never wedges:           *)
-(*    CancelIntent / ReopenIntent always offer a way out.               *)
-(************************************************************************)
-EXTENDS Integers, Naturals, Sequences, FiniteSets, TLC,
-        KernelBasis, KernelObligation
+------------------------- MODULE KernelComposition -------------------------
+EXTENDS Integers, Sequences, KernelBasis
 
-CONSTANTS MaxE, Drift
+CONSTANT Drift
 
-NONE == "NONE"
-Lifetimes == {"A", "A2", "B"}
-BasisVals == [inc: 0..2, epoch: 0..MaxE, rev: 0..MaxE]
+None == [empty |-> TRUE]
+NoTarget == "none"
+Root == "root"
+Frame == "frame"
+Routes == {"routeA", "routeB"}
+Roles == Routes \cup {Root, Frame}
+FirstKey == <<"p1", "d1">>
+Domains == {"inv", "plc", "thr", "att"}
+SlotKinds == {"pane", "picture", "sheet", "overlay"}
 
-VARIABLES incarnation, custody,
-          admBasis, admLive, admLifetime,
-          evBasis, evLifetime, evState,
-          intentBasis, intentLifetime, intentState,
-          cmdState, cmdBasis, cmdEvBasis, heldAcked,
-          viewState, viewBasis,
-          nativeWrites, reads, lastReadBasis,
-          snapBasis, snapLifetime, snapValid, drift
-vars == <<incarnation, custody, admBasis, admLive, admLifetime,
-          evBasis, evLifetime, evState,
-          intentBasis, intentLifetime, intentState,
-          cmdState, cmdBasis, cmdEvBasis, heldAcked,
-          viewState, viewBasis, nativeWrites, reads, lastReadBasis,
-          snapBasis, snapLifetime, snapValid, drift>>
+\* Both workloads run the same cut, view, act and undo protocol. The frame
+\* workload also changes layout and contributions on one attachment. The
+\* host workload varies admission and Work addresses with the built-in slots.
+\* This bounds independent churn sources without constraining their order
+\* relative to a command or an outstanding view in either workload.
+VARIABLE s
 
-\* PURE DERIVED OPERATOR -- zero mutable notice state.
+FirstAttachment == MkBasis(1, 1, 0)
+NextAttachments == {MkBasis(1, 2, 0), MkBasis(2, 1, 0)}
+AtAttachment(b, a) == b.inc = a.inc /\ b.epoch = a.epoch
+Reading(b, vv, result) == [basis |-> b, vector |-> vv, result |-> result]
+Success(v) == [kind |-> "success", value |-> v]
+Failure == [kind |-> "failure", value |-> "inventory unavailable"]
+
+\* S3 supplies candidate cuts. Inventory and Places change together once;
+\* Threads and Attention keep their bases. The hybrid represents a torn cut.
+Cuts(a, doc) ==
+    LET b == MkBasis(a.inc, a.epoch, 1)
+        zero == [d \in Domains |-> a]
+        pair == [zero EXCEPT !.inv = b, !.plc = b]
+        initial == [inv |-> Reading(a, zero, Success(doc)),
+                     plc |-> Reading(a, zero, Success("follow")),
+                     thr |-> Reading(a, zero, Success("thread")),
+                     att |-> Reading(a, zero, Success("visible"))]
+        failed == [initial EXCEPT !.inv = Reading(b, pair, Failure),
+                                   !.plc = Reading(b, pair, Success("pinned"))]
+    IN <<initial, failed, [failed EXCEPT !.plc = initial.plc]>>
+
+CutBases(c) == [d \in Domains |-> c[d].basis]
+Settled == {"applied", "held", "failed", "unknown", "discarded"}
+
+\* A stale attachment retains its last closed cut for inspection.
+IsClosed(c) ==
+    \A d \in Domains :
+        /\ c[d].vector[d] = c[d].basis
+        /\ \A k \in Domains : BasisLeq(c[d].vector[k], c[k].basis)
+
+FreshCut ==
+    /\ s.admission.live
+    /\ \A d \in Domains : AtAttachment(s.cut[d].basis, s.admission.attachment)
+
+\* S5 fills this admission port. Entry identity is minted at claim. The
+\* shell uses the returned pair directly as its Work address.
+EntryFence(n) == <<"entry", n>>
+AdmissionPort(n, a, key) ==
+    [fence |-> EntryFence(n), attachment |-> a, key |-> key, live |-> TRUE,
+     custody |-> "controlled"]
+
+\* S6 fills the contribution lease. Replacement retires the whole lease
+\* and its declarations. The generation also distinguishes empty leases.
+LeaseFence(entry, n) == <<"lease", entry, n>>
+InvocationFence(entry, n) == <<"invocation", entry, n>>
+Handle(role, lease) == [role |-> role, lease |-> lease, issuer |-> "kernel"]
+ForgedHandle(h) == [h EXCEPT !.issuer = "caller"]
+CurrentHandle(role) == Handle(role, LeaseFence(s.admission.fence, s.lease))
+EmptyRoutes == [r \in Routes |-> None]
+RootHandle == Handle(Root, <<"kernel-root">>)
+FrameHandle == Handle(Frame, <<"kernel-frame">>)
+
+Slot(kind, body) == [kind |-> kind, body |-> body]
+RouteSlots ==
+    [routeA |-> Slot("sheet", "review"), routeB |-> Slot("overlay", "marks")]
+Slots ==
+    [id \in {"pea", "goal", "picture"} \cup {r \in Routes : s.routes[r] # None} |->
+        CASE id = "pea" -> Slot("pane", "opaque Pea")
+          [] id = "goal" -> Slot(IF Drift = "goal_kind" THEN "goal" ELSE "pane", "goal")
+          [] id = "picture" -> Slot("picture", "viewport")
+          [] OTHER -> s.routes[id].slot]
+
+\* Private producers. Frame receives only slot descriptors and positions.
+\* Notice projection shares the command result and the retained failure.
 Notices ==
-  (IF cmdState = "held" THEN {"held"} ELSE {})
-  \cup (IF cmdState = "discarded" THEN {"discarded"} ELSE {})
-  \cup (IF cmdState = "unknown" THEN {"unknown"} ELSE {})
-  \cup (IF cmdState = "failed" THEN {"failed"} ELSE {})
-  \cup (IF drift THEN {"drift"} ELSE {})
-  \cup (IF cmdState = "applied" THEN {"applied"} ELSE {})
+    (IF s.act.status \in Settled THEN {s.act.status} ELSE {})
+    \cup (IF s.cut.inv.result.kind = "failure" THEN {"inventory failure"} ELSE {})
+    \cup (IF FreshCut THEN {} ELSE {"stale"})
 
-\* The seam basis a command is born under at Dispatch time.
-CurrentSeamBasis == MkBasis(incarnation, admBasis.epoch, intentBasis.rev)
+ResolveTarget ==
+    IF FreshCut /\ s.cut.inv.result.kind = "success"
+    THEN IF s.cut.plc.result.value = "follow" THEN s.cut.inv.result.value ELSE s.admission.key[2]
+    ELSE NoTarget
+Solve == [id \in DOMAIN Slots |-> IF id = "pea" /\ s.wide THEN "wide" ELSE "normal"]
+ComputeChrome ==
+    [connection |-> IF ResolveTarget = NoTarget THEN "unavailable" ELSE "ready",
+     drawerOpen |-> s.drawer.open,
+     canAct |-> s.admission.custody = "controlled" /\ ResolveTarget # NoTarget]
+FrameSlots ==
+    [id \in DOMAIN Slots |->
+        IF Drift = "frame_interprets" THEN Slots[id] ELSE [kind |-> Slots[id].kind]]
+Projection ==
+    [target |-> ResolveTarget, layout |-> Solve,
+     chrome |-> IF Drift = "second_producer" /\ s.wide
+                THEN [ComputeChrome EXCEPT !.connection = "external"] ELSE ComputeChrome,
+     slots |-> FrameSlots, inventory |-> s.cut.inv.result, notices |-> Notices]
 
-LiveBasis ==
-  admLive /\ custody = "controlled" /\ incarnation >= 1
-  /\ admBasis.inc = incarnation
+Version ==
+    <<s.admission.fence, s.admission.live, s.admission.custody, CutBases(s.cut), s.lease,
+      DOMAIN Slots, IF Drift = "unversioned_layout" THEN FALSE ELSE s.wide,
+      s.drawer.rev, s.act.seq, s.act.status>>
 
-\* The full last-moment re-check Apply (and only Apply) may act under.
-ApplyGuard ==
-  /\ LiveBasis /\ intentState = "sealed"
-  /\ BasisAdmitted(cmdBasis, CurrentSeamBasis)
-  /\ evState = "fresh"
-  /\ evBasis.inc = cmdBasis.inc /\ evBasis.epoch = cmdBasis.epoch
+\* Identity models possession of the privately minted object, distinct
+\* from a caller copying every public field. Values crossing the port
+\* are snapshots. ReadView is a query and has no effect step.
+MintView == [identity |-> "kernel", version |-> Version, snapshot |-> Projection]
+ForgedView(v) == [v EXCEPT !.identity = "caller"]
+OwnsView(v) ==
+    /\ s.view # None
+    /\ v.version = s.view.version
+    /\ v.snapshot = s.view.snapshot
+    /\ (v.identity = "kernel" \/ Drift = "forge_view")
+ReadView(v) ==
+    IF ~OwnsView(v) THEN None
+    ELSE IF Drift = "alias_view" THEN Projection ELSE v.snapshot
 
-TypeOK ==
-  /\ incarnation \in 0..2 /\ custody \in {"none","controlled","observed"}
-  /\ admBasis \in BasisVals /\ admLive \in BOOLEAN
-  /\ admLifetime \in Lifetimes \cup {NONE}
-  /\ evBasis \in BasisVals /\ evLifetime \in Lifetimes \cup {NONE}
-  /\ evState \in {"none","fresh","stale"}
-  /\ intentBasis \in BasisVals
-  /\ intentLifetime \in Lifetimes \cup {NONE}
-  /\ intentState \in {"none","open","sealed"}
-  /\ cmdState \in {"idle","dispatched","applied","held","failed","unknown","discarded"}
-  /\ cmdBasis \in BasisVals /\ cmdEvBasis \in BasisVals
-  /\ heldAcked \in BOOLEAN
-  /\ viewState \in {"none","held","expired"} /\ viewBasis \in BasisVals
-  /\ nativeWrites \in 0..2 /\ reads \in 0..2 /\ lastReadBasis \in BasisVals
-  /\ snapBasis \in BasisVals /\ snapLifetime \in Lifetimes \cup {NONE}
-  /\ snapValid \in BOOLEAN /\ drift \in BOOLEAN
+Intent(rev, seal) == [rev |-> rev, seal |-> seal]
+CurrentBasis == [attachment |-> s.admission.attachment, cut |-> CutBases(s.cut),
+                 entry |-> s.admission.fence, claim |-> s.admission.key,
+                 lease |-> s.lease, rev |-> s.intent.rev]
+Attempt(seq, status, fence, basis, evidence) ==
+    [seq |-> seq, status |-> status, fence |-> fence, basis |-> basis,
+     evidence |-> evidence, ack |-> FALSE, undo |-> None]
+Receipt(a) ==
+    [fence |-> a.fence, basis |-> a.basis, status |-> "ready", before |-> s.drawer.open]
 
 Init ==
-  /\ incarnation = 0 /\ custody = "none"
-  /\ admBasis = ZeroBasis /\ admLive = FALSE /\ admLifetime = NONE
-  /\ evBasis = ZeroBasis /\ evLifetime = NONE /\ evState = "none"
-  /\ intentBasis = ZeroBasis /\ intentLifetime = NONE
-  /\ intentState = "none"
-  /\ cmdState = "idle" /\ cmdBasis = ZeroBasis /\ cmdEvBasis = ZeroBasis
-  /\ heldAcked = FALSE
-  /\ viewState = "none" /\ viewBasis = ZeroBasis
-  /\ nativeWrites = 0 /\ reads = 0 /\ lastReadBasis = ZeroBasis
-  /\ snapBasis = ZeroBasis /\ snapLifetime = NONE
-  /\ snapValid = FALSE /\ drift = FALSE
+    \E workload \in {"frame", "host"} :
+        s = [workload |-> workload, admission |-> AdmissionPort(1, FirstAttachment, FirstKey),
+             cut |-> Cuts(FirstAttachment, FirstKey[2])[1],
+             lease |-> 0, routes |-> EmptyRoutes, wide |-> FALSE, view |-> None,
+             intent |-> Intent(0, None), act |-> Attempt(0, "idle", None, None, None),
+             work |-> {}, drawer |-> [open |-> FALSE, rev |-> 0]]
 
-\* Basis change ONLY: no atomic command hold (C7-1). A dispatched command
-\* keeps flying under its dead basis until NoticeRetire or Apply's
-\* re-check resolves the race. The old admission/evidence keep their
-\* incarnation-1 basis tags, so they can never feed incarnation 2 (C7-2).
-Incarnate ==
-  /\ incarnation < 2 /\ cmdState # "applied"
-  /\ incarnation' = incarnation + 1 /\ custody' = "controlled"
-  /\ UNCHANGED <<admBasis, admLive, admLifetime, evBasis, evLifetime,
-    evState, intentBasis, intentLifetime, intentState, cmdState, cmdBasis,
-    cmdEvBasis, heldAcked, viewState, viewBasis, nativeWrites, reads,
-    lastReadBasis, snapBasis, snapLifetime, snapValid, drift>>
+TakeCut(h, c) ==
+    /\ h = RootHandle \/ (Drift = "frame_ingests_cut" /\ h = FrameHandle)
+    /\ \A d \in Domains : AtAttachment(c[d].basis, s.admission.attachment)
+    /\ IsClosed(c) \/ Drift = "partial_cut"
+    /\ (/\ \A d \in Domains : BasisLeq(s.cut[d].basis, c[d].basis)
+        /\ \E d \in Domains : BasisLt(s.cut[d].basis, c[d].basis))
+       \/ (Drift = "regress_cut" /\ s.cut # c)
+    /\ s' = [s EXCEPT !.cut =
+        IF Drift = "drop_failure" /\ c.inv.result.kind = "failure"
+        THEN [c EXCEPT !.inv.result = s.cut.inv.result] ELSE c]
 
-CustodyObserve ==
-  /\ custody = "controlled" /\ cmdState # "applied" /\ custody' = "observed"
-  /\ UNCHANGED <<incarnation, admBasis, admLive, admLifetime, evBasis,
-    evLifetime, evState, intentBasis, intentLifetime, intentState,
-    cmdState, cmdBasis, cmdEvBasis, heldAcked, viewState, viewBasis,
-    nativeWrites, reads, lastReadBasis, snapBasis, snapLifetime,
-    snapValid, drift>>
+Retire(h) ==
+    /\ h = RootHandle /\ s.admission.live
+    /\ s' = [s EXCEPT !.admission.live = FALSE, !.routes = EmptyRoutes]
 
-Admit ==
-  /\ (~admLive \/ admBasis.inc # incarnation)
-  /\ cmdState # "applied" /\ admBasis.epoch < MaxE /\ incarnation >= 1
-  /\ \E lt \in Lifetimes :
-       /\ admBasis' = MkBasis(incarnation, admBasis.epoch + 1, 0)
-       /\ admLive' = TRUE /\ admLifetime' = lt
-  \* A new admission basis invalidates snapshot and view projections
-  \* (local projections, not the in-flight command).
-  /\ snapValid' = FALSE
-  /\ viewState' = IF viewState = "held" THEN "expired" ELSE viewState
-  /\ UNCHANGED <<incarnation, custody, evBasis, evLifetime, evState,
-    intentBasis, intentLifetime, intentState, cmdState, cmdBasis,
-    cmdEvBasis, heldAcked, viewBasis, nativeWrites, reads, lastReadBasis,
-    snapBasis, snapLifetime, drift>>
+ObserveCustody(h) ==
+    /\ h = RootHandle /\ s.admission.live /\ s.admission.custody = "controlled"
+    /\ s' = [s EXCEPT !.admission.custody = "observed"]
 
-RetireAdmission ==
-  /\ admLive /\ cmdState # "applied" /\ admLive' = FALSE
-  /\ snapValid' = FALSE
-  /\ viewState' = IF viewState = "held" THEN "expired" ELSE viewState
-  /\ evState' = IF evState = "fresh" THEN "stale" ELSE evState
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLifetime, evBasis,
-    evLifetime, intentBasis, intentLifetime, intentState, cmdState,
-    cmdBasis, cmdEvBasis, heldAcked, viewBasis, nativeWrites, reads,
-    lastReadBasis, snapBasis, snapLifetime, drift>>
+Admit(h, a, key, callerFence) ==
+    /\ h = RootHandle /\ ~s.admission.live
+    /\ s.admission.attachment = FirstAttachment
+    /\ s' = [s EXCEPT
+        !.admission = IF Drift = "caller_entry"
+                      THEN [AdmissionPort(2, a, key) EXCEPT !.fence = callerFence]
+                      ELSE AdmissionPort(2, a, key),
+        !.lease = 0]
 
-\* The lagging hold (C7-1): retirement is noticed LATER, in its own step,
-\* racing Apply. Enabled exactly when a dispatched command's basis no
-\* longer passes the Apply re-check.
-NoticeRetire ==
-  /\ cmdState = "dispatched" /\ ~ApplyGuard
-  /\ cmdState' = "held" /\ heldAcked' = FALSE
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime,
-    intentState, cmdBasis, cmdEvBasis, viewState, viewBasis,
-    nativeWrites, reads, lastReadBasis, snapBasis, snapLifetime,
-    snapValid, drift>>
+ReplaceLease(h, callerGeneration) ==
+    /\ h = RootHandle /\ s.admission.live /\ s.lease = 0
+    /\ s' = [s EXCEPT !.lease = IF Drift = "caller_lease" THEN callerGeneration ELSE @ + 1,
+                      !.routes = EmptyRoutes]
 
-BirthEvidence ==
-  /\ admLive /\ cmdState # "applied"
-  /\ evBasis' = MkBasis(incarnation, admBasis.epoch, 0)
-  /\ evLifetime' = admLifetime /\ evState' = "fresh"
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    intentBasis, intentLifetime, intentState, cmdState, cmdBasis,
-    cmdEvBasis, heldAcked, viewState, viewBasis, nativeWrites, reads,
-    lastReadBasis, snapBasis, snapLifetime, snapValid, drift>>
+RoutePublish(h, route) ==
+    /\ s.admission.live /\ s.routes[route] = None
+    /\ \/ h = CurrentHandle(route)
+       \/ /\ Drift = "forge_handle" /\ h = ForgedHandle(CurrentHandle(route))
+       \/ /\ Drift = "frame_publish" /\ h = FrameHandle
+       \/ /\ Drift = "other_route" /\ h.role \in Routes /\ h = CurrentHandle(h.role)
+       \/ /\ Drift = "retired_lease" /\ s.lease = 1
+          /\ h = Handle(route, LeaseFence(s.admission.fence, 0))
+       \/ /\ Drift = "retired_entry_lease" /\ s.admission.attachment # FirstAttachment
+          /\ h = Handle(route, LeaseFence(EntryFence(1), 0))
+    /\ s' = [s EXCEPT !.routes[route] = [owner |-> h, slot |-> RouteSlots[route]]]
 
-\* A REAL read step (C7-3): it observes the evidence basis into
-\* lastReadBasis and counts the read; ReadNeverWrites proves it can
-\* never move nativeWrites.
-ReadEvidence ==
-  /\ evState = "fresh" /\ reads < 2
-  /\ reads' = reads + 1 /\ lastReadBasis' = evBasis
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime,
-    intentState, cmdState, cmdBasis, cmdEvBasis, heldAcked, viewState,
-    viewBasis, nativeWrites, snapBasis, snapLifetime, snapValid, drift>>
-
-OpenIntent ==
-  /\ admLive /\ intentState \in {"none", "open"} /\ intentBasis.rev < MaxE
-  /\ intentBasis' = MkBasis(incarnation, admBasis.epoch, intentBasis.rev + 1)
-  /\ intentLifetime' = admLifetime /\ intentState' = "open"
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, cmdState, cmdBasis, cmdEvBasis,
-    heldAcked, viewState, viewBasis, nativeWrites, reads, lastReadBasis,
-    snapBasis, snapLifetime, snapValid, drift>>
-
-\* A second author edits while sealed/dispatched (C7-3): the intent
-\* revision advances under a live seal, so Dispatch/Apply equality with
-\* the sealed revision must be re-proven at act time, never assumed.
-ConcurrentIntentEdit ==
-  /\ intentState = "sealed" /\ cmdState # "applied"
-  /\ intentBasis.rev < MaxE
-  /\ intentBasis' = [intentBasis EXCEPT !.rev = intentBasis.rev + 1]
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentLifetime, intentState, cmdState,
-    cmdBasis, cmdEvBasis, heldAcked, viewState, viewBasis, nativeWrites,
-    reads, lastReadBasis, snapBasis, snapLifetime, snapValid, drift>>
-
-SealChecked ==
-  /\ intentState = "open" /\ admLive
-  /\ evState = "fresh" /\ evBasis.inc = incarnation
-  /\ evBasis.epoch = admBasis.epoch /\ evLifetime = admLifetime
-  /\ intentBasis.inc = incarnation /\ intentBasis.epoch = admBasis.epoch
-  /\ intentLifetime = admLifetime
-  /\ intentState' = "sealed"
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime, cmdState,
-    cmdBasis, cmdEvBasis, heldAcked, viewState, viewBasis, nativeWrites,
-    reads, lastReadBasis, snapBasis, snapLifetime, snapValid, drift>>
-
-\* Mutant only (Drift = "dead_inc_evidence"): sealing ignores the
-\* evidence basis entirely, so evidence born under incarnation 1 can be
-\* sealed into an incarnation-2 intent and dispatched from there.
-SealDeadEvidence ==
-  /\ intentState = "open" /\ admLive
-  /\ evState = "fresh"
-  /\ intentBasis.inc = incarnation /\ intentBasis.epoch = admBasis.epoch
-  /\ intentLifetime = admLifetime
-  /\ intentState' = "sealed"
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime, cmdState,
-    cmdBasis, cmdEvBasis, heldAcked, viewState, viewBasis, nativeWrites,
-    reads, lastReadBasis, snapBasis, snapLifetime, snapValid, drift>>
-
-SealIntent ==
-  \/ (Drift # "dead_inc_evidence" /\ SealChecked)
-  \/ (Drift = "dead_inc_evidence" /\ SealDeadEvidence)
-
-\* Anti-wedge exits (C7-5): a sealed intent whose admission retired can
-\* always be cancelled or reopened instead of wedging the seam forever.
-CancelIntent ==
-  /\ intentState \in {"open", "sealed"}
-  /\ cmdState \notin {"dispatched", "applied"}
-  /\ intentState' = "none"
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime, cmdState,
-    cmdBasis, cmdEvBasis, heldAcked, viewState, viewBasis, nativeWrites,
-    reads, lastReadBasis, snapBasis, snapLifetime, snapValid, drift>>
-
-ReopenIntent ==
-  /\ intentState = "sealed" /\ cmdState = "idle"
-  /\ intentState' = "open"
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime, cmdState,
-    cmdBasis, cmdEvBasis, heldAcked, viewState, viewBasis, nativeWrites,
-    reads, lastReadBasis, snapBasis, snapLifetime, snapValid, drift>>
-
-DispatchChecked ==
-  \* X1 guard: live basis + sealed intent + fresh same-basis evidence,
-  \* incarnation included on every tag.
-  /\ LiveBasis /\ intentState = "sealed" /\ cmdState = "idle"
-  /\ intentBasis.inc = incarnation /\ intentBasis.epoch = admBasis.epoch
-  /\ intentLifetime = admLifetime
-  /\ evState = "fresh" /\ evBasis.inc = incarnation
-  /\ evBasis.epoch = admBasis.epoch /\ evLifetime = admLifetime
-  /\ cmdState' = "dispatched" /\ cmdBasis' = CurrentSeamBasis
-  /\ cmdEvBasis' = evBasis /\ heldAcked' = FALSE
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime,
-    intentState, viewState, viewBasis, nativeWrites, reads,
-    lastReadBasis, snapBasis, snapLifetime, snapValid, drift>>
-
-\* Mutant only (Drift = "dead_inc_evidence"): dispatch accepts evidence
-\* born under a dead incarnation / retired epoch.
-DispatchDeadEvidence ==
-  /\ LiveBasis /\ intentState = "sealed" /\ cmdState = "idle"
-  /\ intentBasis.inc = incarnation /\ intentBasis.epoch = admBasis.epoch
-  /\ intentLifetime = admLifetime
-  /\ evState = "fresh"
-  /\ cmdState' = "dispatched" /\ cmdBasis' = CurrentSeamBasis
-  /\ cmdEvBasis' = evBasis /\ heldAcked' = FALSE
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime,
-    intentState, viewState, viewBasis, nativeWrites, reads,
-    lastReadBasis, snapBasis, snapLifetime, snapValid, drift>>
-
-Dispatch ==
-  \/ (Drift # "dead_inc_evidence" /\ DispatchChecked)
-  \/ (Drift = "dead_inc_evidence" /\ DispatchDeadEvidence)
-
-ApplyChecked ==
-  \* X6 guard: re-verify EVERY basis at the native write instant. This
-  \* re-check -- not NoticeRetire -- is what X6 proves, because Retire /
-  \* Incarnate / CustodyObserve no longer hold the command atomically.
-  /\ cmdState = "dispatched" /\ ApplyGuard /\ nativeWrites < 2
-  /\ cmdState' = "applied" /\ nativeWrites' = nativeWrites + 1
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime,
-    intentState, cmdBasis, cmdEvBasis, heldAcked, viewState, viewBasis,
-    reads, lastReadBasis, snapBasis, snapLifetime, snapValid, drift>>
-
-\* Mutant only (Drift = "apply_skips_recheck"): apply fires on dispatch
-\* alone, e.g. after a lagging RetireAdmission nobody noticed yet.
-ApplyUnchecked ==
-  /\ cmdState = "dispatched" /\ nativeWrites < 2
-  /\ cmdState' = "applied" /\ nativeWrites' = nativeWrites + 1
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime,
-    intentState, cmdBasis, cmdEvBasis, heldAcked, viewState, viewBasis,
-    reads, lastReadBasis, snapBasis, snapLifetime, snapValid, drift>>
-
-Apply ==
-  \/ (Drift # "apply_skips_recheck" /\ ApplyChecked)
-  \/ (Drift = "apply_skips_recheck" /\ ApplyUnchecked)
-
-SettleCmd(s) ==
-  /\ cmdState = "dispatched" /\ cmdState' = s /\ heldAcked' = FALSE
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime,
-    intentState, cmdBasis, cmdEvBasis, viewState, viewBasis,
-    nativeWrites, reads, lastReadBasis, snapBasis, snapLifetime,
-    snapValid, drift>>
-HoldCmd == SettleCmd("held")
-FailCmd == SettleCmd("failed")
-UnknownCmd == SettleCmd("unknown")
-DiscardCmd ==
-  /\ cmdState \in {"dispatched", "held"} /\ cmdState' = "discarded"
-  /\ heldAcked' = FALSE
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime,
-    intentState, cmdBasis, cmdEvBasis, viewState, viewBasis,
-    nativeWrites, reads, lastReadBasis, snapBasis, snapLifetime,
-    snapValid, drift>>
-
-\* The person's acknowledgment (ADR 0038/0052): the ONLY way a held
-\* result becomes clearable. ResetCmd from held requires it (X3 teeth).
-AckHeld ==
-  /\ cmdState = "held" /\ ~heldAcked /\ heldAcked' = TRUE
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime,
-    intentState, cmdState, cmdBasis, cmdEvBasis, viewState, viewBasis,
-    nativeWrites, reads, lastReadBasis, snapBasis, snapLifetime,
-    snapValid, drift>>
-
-ObserveDrift ==
-  /\ ~drift /\ drift' = TRUE
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime,
-    intentState, cmdState, cmdBasis, cmdEvBasis, heldAcked, viewState,
-    viewBasis, nativeWrites, reads, lastReadBasis, snapBasis,
-    snapLifetime, snapValid>>
+Arrange(h) ==
+    /\ ~s.wide
+    /\ h = FrameHandle \/ (Drift = "route_chrome" /\ h.role \in Routes)
+    /\ s' = [s EXCEPT !.wide = TRUE]
 
 AcquireView ==
-  /\ admLive /\ viewState # "held"
-  /\ viewState' = "held"
-  /\ viewBasis' = MkBasis(admBasis.inc, admBasis.epoch, 0)
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime,
-    intentState, cmdState, cmdBasis, cmdEvBasis, heldAcked,
-    nativeWrites, reads, lastReadBasis, snapBasis, snapLifetime,
-    snapValid, drift>>
+    /\ s.admission.live /\ s.act.status = "idle"
+    /\ IF s.view = None THEN TRUE ELSE s.view.version # Version
+    /\ s' = [s EXCEPT !.view = MintView]
 
-Snapshot ==
-  /\ admLive
-  /\ snapBasis' = MkBasis(admBasis.inc, admBasis.epoch, 0)
-  /\ snapLifetime' = admLifetime /\ snapValid' = TRUE
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime,
-    intentState, cmdState, cmdBasis, cmdEvBasis, heldAcked, viewState,
-    viewBasis, nativeWrites, reads, lastReadBasis, drift>>
+StageWork(h) ==
+    /\ ResolveTarget = s.admission.key[2] /\ h = CurrentHandle("routeA")
+    /\ s.admission.key \notin s.work
+    /\ s' = [s EXCEPT !.work = @ \cup
+        {CASE Drift = "work_by_place" -> <<s.admission.key[1], FirstKey[2]>>
+           [] Drift = "work_by_document" -> <<FirstKey[1], s.admission.key[2]>>
+           [] OTHER -> s.admission.key}]
 
-ResetCmd ==
-  /\ (cmdState \in {"applied","failed","unknown","discarded"}
-      \/ (cmdState = "held" /\ heldAcked))
-  /\ cmdState' = "idle" /\ intentState' = "none" /\ heldAcked' = FALSE
-  /\ UNCHANGED <<incarnation, custody, admBasis, admLive, admLifetime,
-    evBasis, evLifetime, evState, intentBasis, intentLifetime, cmdBasis,
-    cmdEvBasis, viewState, viewBasis, nativeWrites, reads, lastReadBasis,
-    snapBasis, snapLifetime, snapValid, drift>>
+\* An edit does not clear the seal or settle an in-flight command.
+EditIntent ==
+    /\ s.admission.live /\ s.intent.rev < 2
+    /\ s' = [s EXCEPT !.intent.rev = @ + 1]
 
-Wait == UNCHANGED vars
+UsableEvidence ==
+    /\ s.admission.live
+    /\ s.cut.inv.result.kind = "success"
+    /\ \/ FreshCut
+       \/ /\ Drift = "dead_inc_evidence"
+          /\ s.cut.inv.basis.inc < s.admission.attachment.inc
+       \/ /\ Drift = "dead_epoch_evidence"
+          /\ s.cut.inv.basis.inc = s.admission.attachment.inc
+          /\ s.cut.inv.basis.epoch < s.admission.attachment.epoch
 
-Next == Incarnate \/ CustodyObserve \/ Admit \/ RetireAdmission
-        \/ NoticeRetire \/ BirthEvidence \/ ReadEvidence \/ OpenIntent
-        \/ ConcurrentIntentEdit \/ SealIntent \/ CancelIntent
-        \/ ReopenIntent \/ Dispatch \/ Apply \/ HoldCmd \/ FailCmd
-        \/ UnknownCmd \/ DiscardCmd \/ AckHeld \/ ObserveDrift
-        \/ AcquireView \/ Snapshot \/ ResetCmd \/ Wait
+SealIntent ==
+    /\ s.intent.rev > 0 /\ s.intent.seal # CurrentBasis /\ UsableEvidence
+    /\ s.act.status = "idle"
+    /\ s' = [s EXCEPT !.intent.seal = CurrentBasis]
 
-Spec == Init /\ [][Next]_vars
+CancelIntent ==
+    /\ s.intent.seal # None /\ s.act.status = "idle"
+    /\ s' = [s EXCEPT !.intent.seal = None]
 
-\* Model-checking VIEW: reads/lastReadBasis are pure observers (no action's
-\* guard or priming of any other variable reads them except ReadEvidence's
-\* own counter bound), so states differing only there have identical seam
-\* futures and identical X-invariant verdicts. Projecting them away keeps
-\* the checked graph small without hiding any seam distinction.
-SeamView == <<incarnation, custody, admBasis, admLive, admLifetime,
-              evBasis, evLifetime, evState, intentBasis, intentLifetime,
-              intentState, cmdState, cmdBasis, cmdEvBasis, heldAcked,
-              viewState, viewBasis, nativeWrites, snapBasis, snapLifetime,
-              snapValid, drift>>
+Dispatch(v, callerFence) ==
+    /\ OwnsView(v)
+    /\ v.version = Version \/ Drift = "stale_dispatch"
+    /\ s.act.status = "idle" /\ s.act.seq < 2
+    /\ s.admission.custody = "controlled"
+    /\ UsableEvidence /\ s.intent.seal = CurrentBasis
+    /\ LET n == s.act.seq + 1
+           fence == IF Drift = "caller_invocation" THEN callerFence
+                    ELSE InvocationFence(s.admission.fence, n)
+       IN s' = [s EXCEPT !.act = Attempt(n, "dispatched", fence,
+                                         CurrentBasis, s.cut.inv.basis)]
 
-\* ---------------- Cross-seam invariants ----------------
-\* X1 (ratchet form): a dispatched command was born under a basis the
-\* seam has only ratcheted away from -- never an ABA-returned basis.
-\* (Dispatched under a BROKEN basis is now reachable by design; X6 is
-\* the invariant that forbids ACTING under it.)
-X1 == cmdState = "dispatched" => BasisLeq(cmdBasis, CurrentSeamBasis)
-\* X2: the evidence basis captured at Dispatch is the command's own
-\* basis (incarnation + admission epoch). Dead-incarnation evidence
-\* captured here is exactly what the mutant produces.
-X2 == cmdState \in {"dispatched","applied"} =>
-        cmdEvBasis.inc = cmdBasis.inc /\ cmdEvBasis.epoch = cmdBasis.epoch
-X3 == /\ (heldAcked => cmdState = "held")
-      /\ (cmdState = "held" => "held" \in Notices)
-      /\ (cmdState = "discarded" => "discarded" \in Notices)
-      /\ (cmdState = "unknown" => "unknown" \in Notices)
-      /\ (cmdState = "failed" => "failed" \in Notices)
-      /\ (drift => "drift" \in Notices)
-      /\ (cmdState = "applied" => "applied" \in Notices)
-X4 == cmdState = "applied" => nativeWrites >= 1
-X5 == snapValid =>
-        admLive /\ snapBasis.inc = admBasis.inc
-        /\ snapBasis.epoch = admBasis.epoch
-        /\ snapLifetime = admLifetime
-X6 == cmdState = "applied" =>
-        LiveBasis /\ BasisAdmitted(cmdBasis, CurrentSeamBasis)
-        /\ evState = "fresh" /\ evBasis.inc = cmdBasis.inc
-        /\ evBasis.epoch = cmdBasis.epoch /\ intentState = "sealed"
-ViewLeaseSeam ==
-  viewState = "held" =>
-    admLive /\ viewBasis.inc = admBasis.inc
-    /\ viewBasis.epoch = admBasis.epoch
+ApplyBasis ==
+    /\ FreshCut /\ s.cut.inv.result.kind = "success"
+    /\ s.act.basis = CurrentBasis /\ s.intent.seal = CurrentBasis
 
-\* ---------------- Action properties (KernelObligation) ----------------
-\* A read step never moves the native write counter.
-ReadNeverWrites == [][ReadEvidence => nativeWrites' = nativeWrites]_vars
-\* A held result leaves "held" for "idle" only after acknowledgment.
-HeldNeedsAck == [][cmdState = "held" /\ cmdState' = "idle" => heldAcked]_vars
-\* Settle-once: an applied verdict never mutates into another verdict;
-\* it only returns to idle for a fresh cycle via ResetCmd.
+ApplyGuard == ApplyBasis /\ s.admission.custody = "controlled"
+
+Apply ==
+    /\ s.act.status = "dispatched"
+    /\ \/ ApplyGuard
+       \/ Drift = "apply_skips_recheck"
+       \/ /\ Drift = "apply_observed" /\ ApplyBasis
+    /\ s' = [s EXCEPT !.act.status = "applied", !.act.undo = Receipt(s.act),
+                      !.drawer.open = ~@, !.drawer.rev = @ + 1]
+
+Settle(status) ==
+    /\ \/ s.act.status = "dispatched"
+       \/ /\ s.act.status = "held" /\ status = "discarded"
+       \/ /\ Drift = "overwrite_applied" /\ s.act.status = "applied" /\ status = "failed"
+    /\ s' = [s EXCEPT !.act.status = status, !.act.ack = FALSE]
+
+AckHeld ==
+    /\ s.act.status = "held" /\ ~s.act.ack
+    /\ s' = [s EXCEPT !.act.ack = TRUE]
+
+UndoBound(r) ==
+    /\ s.admission.live /\ s.admission.custody = "controlled" /\ r.basis = CurrentBasis
+    /\ r.fence = s.act.fence /\ r.basis = s.act.basis
+
+SettleUndo(r) ==
+    /\ s.act.status = "applied"
+    /\ r = s.act.undo \/ Drift = "undo_foreign"
+    /\ s.act.undo.status = "ready" \/ (Drift = "undo_twice" /\ r.status = "fired")
+    /\ LET fire == UndoBound(r) \/ Drift = "undo_unbound"
+                   \/ (Drift = "undo_foreign" /\ r.basis = CurrentBasis)
+       IN s' = [s EXCEPT !.act.undo = [r EXCEPT !.status = IF fire THEN "fired" ELSE "refused"],
+                         !.drawer.open = IF fire THEN r.before ELSE @,
+                         !.drawer.rev = IF fire THEN @ + 1 ELSE @]
+
+Drain ==
+    /\ s.act.status \in Settled
+    /\ s.act.status # "held" \/ s.act.ack \/ Drift = "drain_unacked"
+    /\ IF s.act.status = "applied" THEN s.act.undo.status # "ready" ELSE TRUE
+    /\ s' = [s EXCEPT !.act = Attempt(s.act.seq, "idle", None, None, None),
+                      !.intent.seal = None]
+
+HostInputs ==
+    \/ Retire(RootHandle)
+    \/ ObserveCustody(RootHandle)
+    \/ \E a \in NextAttachments :
+           \E key \in {FirstKey, IF a.inc = 1 THEN <<"p1", "d2">> ELSE <<"p2", "d1">>} :
+               Admit(RootHandle, a, key, <<"caller", 2>>)
+    \/ StageWork(CurrentHandle("routeA"))
+    \/ /\ s.admission.attachment # FirstAttachment
+       /\ RoutePublish(Handle("routeA", LeaseFence(EntryFence(1), 0)), "routeA")
+
+FrameInputs ==
+    \/ ReplaceLease(RootHandle, 0)
+    \/ \E route \in Routes :
+           \E h \in {FrameHandle, RootHandle}
+                 \cup {CurrentHandle(r) : r \in Routes}
+                 \cup {ForgedHandle(CurrentHandle(route))}
+                 \cup {Handle(route, LeaseFence(s.admission.fence, 0))} :
+               RoutePublish(h, route)
+    \/ \E h \in {FrameHandle, RootHandle} \cup {CurrentHandle(r) : r \in Routes} : Arrange(h)
+
+Next ==
+    \/ \E h \in {RootHandle, FrameHandle} :
+           LET cuts == Cuts(s.admission.attachment, s.admission.key[2])
+           IN \E c \in {cuts[i] : i \in 1..Len(cuts)} : TakeCut(h, c)
+    \/ IF s.workload = "host" THEN HostInputs ELSE FrameInputs
+    \/ AcquireView
+    \/ EditIntent
+    \/ SealIntent
+    \/ CancelIntent
+    \/ /\ s.view # None
+       /\ \E v \in {s.view, ForgedView(s.view)} : Dispatch(v, <<"caller", s.act.seq + 1>>)
+    \/ Apply
+    \/ \E status \in {"held", "failed", "unknown", "discarded"} : Settle(status)
+    \/ AckHeld
+    \/ /\ s.act.undo # None
+       /\ \E r \in {s.act.undo, [s.act.undo EXCEPT !.fence = InvocationFence(s.admission.fence, 0)]} :
+              SettleUndo(r)
+    \/ Drain
+    \* With no outstanding commands the clients may wait for more input.
+    \/ /\ s.act.status = "idle"
+       /\ UNCHANGED s
+
+Spec == Init /\ [][Next]_s
+
+\* State laws. Inspect published values and the actual accepted credentials
+\* rather than extra variables recording which path was exercised.
+ClosedCut == IsClosed(s.cut)
+FailureSurvives ==
+    s.cut.inv.basis.rev = 1 => s.cut.inv.result.kind = "failure"
+DeadEvidence ==
+    s.act.status = "dispatched" => AtAttachment(s.act.evidence, s.act.basis.attachment)
+
+EntryMinted ==
+    s.admission.fence = EntryFence(IF s.admission.attachment = FirstAttachment THEN 1 ELSE 2)
+InvocationMinted ==
+    s.act.status # "idle" => s.act.fence = InvocationFence(s.act.basis.entry, s.act.seq)
+FrameIsolated ==
+    \A r \in Routes : s.routes[r] # None => s.routes[r].owner.role # Frame
+RouteIsolated ==
+    \A r \in Routes : s.routes[r] # None /\ s.routes[r].owner.role \in Routes =>
+        s.routes[r].owner.role = r
+LeaseBound ==
+    \A r \in Routes : s.routes[r] # None /\ s.routes[r].owner.role = r =>
+        s.admission.live /\ s.routes[r].owner.lease = CurrentHandle(r).lease
+SealedHandle ==
+    \A r \in Routes : s.routes[r] # None => s.routes[r].owner.issuer = "kernel"
+
+FourSlotKinds ==
+    /\ \A id \in DOMAIN Slots : Slots[id].kind \in SlotKinds
+    /\ Slots.pea.kind = "pane" /\ Slots.goal.kind = "pane"
+FrameOpacity ==
+    \A id \in DOMAIN Projection.slots : DOMAIN Projection.slots[id] = {"kind"}
+SoleProducers ==
+    /\ Projection.target = ResolveTarget
+    /\ Projection.layout = Solve
+    /\ Projection.chrome = ComputeChrome
+
+SealedView == s.view # None => ReadView(ForgedView(s.view)) = None
+SnapshotRead == s.view # None => ReadView(s.view) = s.view.snapshot
+VersionCoversProjection ==
+    s.view # None /\ s.view.version = Version => s.view.snapshot = Projection
+
+\* Transition laws use the before state so a retirement, edit, or newer
+\* cut may race both dispatch and apply without retroactively undoing them.
+CutRatchets == [][\A d \in Domains : BasisLeq(s.cut[d].basis, s'.cut[d].basis)]_s
+LeaseMinted ==
+    [][s.admission = s'.admission /\ s.admission.live
+       /\ (s.lease # s'.lease \/ (s.routes # EmptyRoutes /\ s'.routes = EmptyRoutes))
+       => s'.lease = s.lease + 1]_s
+FrameCannotIngest == [][s.cut # s'.cut => ~TakeCut(FrameHandle, s'.cut)]_s
+RouteCannotArrange == [][\A r \in Routes : ~Arrange(CurrentHandle(r))]_s
+CurrentViewDispatch ==
+    [][s.act.status = "idle" /\ s'.act.status = "dispatched" => s.view.version = Version]_s
+ApplyRechecks ==
+    [][s.act.status = "dispatched" /\ s'.act.status = "applied" => ApplyGuard]_s
+HeldNeedsAck ==
+    [][s.act.status = "held" /\ s'.act.status = "idle" => s.act.ack]_s
 AppliedSettlesOnce ==
-  [][cmdState = "applied" => cmdState' \in {"applied", "idle"}]_vars
+    [][s.act.status = "applied" => s'.act.status \in {"applied", "idle"}]_s
+UndoMatchesAct ==
+    [][s'.drawer # s.drawer /\ s.act.status = "applied" => UndoBound(s'.act.undo)]_s
+UndoSettlesOnce ==
+    [][s.act.status = "applied" /\ s'.act.status = "applied" /\ s.act.undo.status # "ready"
+       => s'.act.undo = s.act.undo /\ s'.drawer = s.drawer]_s
+WorkOwnedByPair ==
+    [][s'.work # s.work => s.admission.live /\ s'.work = s.work \cup {s.admission.key}]_s
 
-================================================================
+=============================================================================
