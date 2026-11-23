@@ -4,11 +4,8 @@ import { kernelPane } from "../../../../src/shell/typed-shell.tsx";
 import { SheetPane } from "../../../../src/route/slots/sheet/pane.tsx";
 import { planned, type TypedMount } from "../../../../src/shell/typed-mount.ts";
 import type { FansRouteDocument } from "@pe/fans-contract/fans";
-import { completion } from "../../../../src/shell/work-door-observation.ts";
-import type {
-  WorkJournalDoor,
-  WorkWriteOutcome,
-} from "../../../../../../packages/agent-contracts/src/work-journal-door.ts";
+import { observeWorkWrite, settleWork } from "../../../../src/shell/work-door-observation.ts";
+import type { WorkJournalDoor } from "../../../../../../packages/agent-contracts/src/work-journal-door.ts";
 
 // Old behavior witnesses keep their assertions; only their former admitted-shell test driver changes.
 export function nativeTestAdapter(
@@ -92,9 +89,9 @@ export function nativeTestAdapter(
       }
       if (!basis) throw Error("Work unavailable");
       if (!mount.current(basis)) throw Error("Stale accepted Work basis");
-      return completion<WorkWriteOutcome>({ kind: "pending" }, async () => {
+      return observeWorkWrite(() => {
         const record = mount.owner()!;
-        const result = await _door.submitWork(
+        const result = _door.submitWork(
           record.scope,
           {
             kind: "apply",
@@ -105,14 +102,7 @@ export function nativeTestAdapter(
           },
           basis,
         );
-        return await new Promise<WorkWriteOutcome>((resolve) =>
-          result.subscribe(
-            (value) => {
-              if (value.kind !== "pending") resolve(value);
-            },
-            () => {},
-          ),
-        );
+        return settleWork(result);
       });
     },
   };

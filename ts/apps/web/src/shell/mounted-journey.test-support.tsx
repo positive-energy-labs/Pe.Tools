@@ -10,10 +10,7 @@ import { SHEET_COMMANDS } from "@pe/agent-contracts/slots";
 import { peRouteUrl } from "@pe/agent-contracts/pe-api";
 import type { UseSource } from "@pe/agent-contracts/route";
 import { refusalOf } from "@pe/web-kernel/route/typed-route";
-import type {
-  AcceptedResult,
-  WorkJournalDoor,
-} from "../../../../packages/agent-contracts/src/work-journal-door";
+import type { WorkJournalDoor } from "../../../../packages/agent-contracts/src/work-journal-door";
 import { bindControl } from "../../../host/src/control";
 import { testRegistry } from "../../../host/tests/effect-test";
 import { fixture, path, ref } from "../../../host/tests/host-read-graph.test-support";
@@ -21,7 +18,7 @@ import type { Readings } from "../host/resource-stream";
 import { routeRegistry } from "../route/registry";
 import { fixtureTimeline } from "./fixture-work-door";
 import { mountTypedRoute, type TypedMount } from "./typed-mount";
-import { completion } from "./work-door-observation";
+import { observeJournalResult } from "./work-door-observation";
 import { createWorkFeedClient } from "./work-feed-client";
 
 export { path };
@@ -185,7 +182,7 @@ export async function hosted(
         lifetime: "command",
         key: command.key,
         handle: { lifetime: "command", id: command.id as never, causalParent: command.id as never },
-        accepted: completion<AcceptedResult>({ kind: "pending" }, async () => {
+        accepted: observeJournalResult(() => {
           // A committed write changes the document: every reading of it is read again.
           if (!preview) reread();
           return {

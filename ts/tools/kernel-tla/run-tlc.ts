@@ -26,9 +26,10 @@ interface Check {
   model: string;
   cfg: string;
   target: string | null;
+  soleTemporalProperty: boolean;
 }
 
-interface Run extends Omit<Check, "target"> {
+interface Run extends Omit<Check, "target" | "soleTemporalProperty"> {
   sha: string;
   distinctStates: number | null;
   depth: number | null;
@@ -72,7 +73,8 @@ function selectChecks(names: string[], withMutants: boolean): Check[] {
     const model = modelOf(cfg);
     if (!existsSync(join(modelsDir, `${model}.tla`)))
       throw new Error(`Missing ${model}.tla for ${cfg}`);
-    if (!cfg.includes("__Mutant_")) return { model, cfg, target: null };
+    if (!cfg.includes("__Mutant_"))
+      return { model, cfg, target: null, soleTemporalProperty: false };
 
     const spec = readFileSync(join(modelsDir, cfg), "utf8");
     const declarations = [...spec.matchAll(/^[ \t]*\\\*[ \t]*target:[ \t]*(\w+)[ \t]*$/gm)];
@@ -82,7 +84,16 @@ function selectChecks(names: string[], withMutants: boolean): Check[] {
     if (/^\s*CHECK_DEADLOCK\s+FALSE\b/m.test(spec)) {
       throw new Error(`${cfg} must check for deadlock`);
     }
-    return { model, cfg, target: declarations[0]![1]! };
+    const target = declarations[0]![1]!;
+    const uncommented = spec.replace(/\\\*[^\r\n]*/g, "");
+    const properties = [...uncommented.matchAll(/^[ \t]*PROPERT(?:Y|IES)\b/gm)];
+    // TLC's anonymous liveness error is attributable only when the final
+    // config section declares exactly one property and it is the target.
+    const soleTemporalProperty =
+      properties.length === 1 &&
+      /^PROPERTY[ \t]+(\w+)\s*$/.exec(uncommented.slice(properties[0]!.index).trim())?.[1] ===
+        target;
+    return { model, cfg, target, soleTemporalProperty };
   });
 }
 
@@ -139,7 +150,9 @@ function invokeTlc(
     );
   const initialDepth = violation?.[2] === " by the initial state:" ? "1" : undefined;
   const depth = completeDepth?.[1] ?? traceDepth?.[1] ?? initialDepth ?? progressDepth?.[1];
-  const killer = violation?.[1] ?? null;
+  const livenessFailure = /^Error: Temporal properties were violated\./m.test(output);
+  const killer =
+    violation?.[1] ?? (livenessFailure && check.soleTemporalProperty ? check.target : null);
   const passed =
     result.status === 0 && output.includes("Model checking completed. No error has been found.");
 

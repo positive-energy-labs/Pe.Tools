@@ -14,9 +14,8 @@ const commandState = ({ command, published, pendingIds }) => {
 
   if (stage === "committed") {
     const { context, page, facts } = command.commit.view;
-    const publishedCommit = context === published.context
-      && page === published.page
-      && facts === published.facts;
+    const publishedCommit =
+      context === published.context && page === published.page && facts === published.facts;
     return publishedCommit ? "Postimage published" : "React committed";
   }
 
@@ -52,16 +51,18 @@ export function step(action, from, to) {
     }[to.leases[instance].command.result];
   }
 
-  return {
-    Heartbeat: "Browser renews the lease",
-    Remove: "Browser releases the lease",
-    LeaseTick: "Lease expires",
-    CommandTimeout: "Host stops waiting",
-    Dispatch: "Pea sends an edit",
-    ReducerCommit: "Browser edits the Page",
-    RefuseIntent: "Browser declines the edit",
-    ReactCommit: "React commits the Page",
-    UserCommit: "Browser changes the view",
-    PublishView: "Browser publishes the view",
-  }[action] ?? null;
+  return (
+    {
+      Heartbeat: "Browser renews the lease",
+      Remove: "Browser releases the lease",
+      LeaseTick: "Lease expires",
+      CommandTimeout: "Host stops waiting",
+      Dispatch: "Pea sends an edit",
+      ReducerCommit: "Browser edits the Page",
+      RefuseIntent: "Browser declines the edit",
+      ReactCommit: "React commits the Page",
+      UserCommit: "Browser changes the view",
+      PublishView: "Browser publishes the view",
+    }[action] ?? null
+  );
 }

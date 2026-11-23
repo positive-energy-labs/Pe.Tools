@@ -8,6 +8,7 @@ import {
   type WorkWrite,
   type WorkWriteAck,
 } from "@pe/agent-contracts";
+import { compareRevision, createBasisRatchet, revisionBasis } from "@pe/runtime/basis";
 import type { MountScope } from "./work-scope";
 type JournalDetail = { label: string; meta?: unknown };
 
@@ -87,7 +88,7 @@ function createWorkWriter(key: WorkKey, remove: () => void) {
   let running = 0;
   let retired = false;
   let conflict: number | null = null;
-  let observedRevision = 0;
+  const observed = createBasisRatchet<undefined>();
   let tail = Promise.resolve();
   // Only our acknowledged edits may advance a queued human intent. Foreign writes still refuse.
   const acknowledged = new Map<number, { revision: number; doc?: unknown }>();
@@ -111,20 +112,15 @@ function createWorkWriter(key: WorkKey, remove: () => void) {
       }
       pending.delete(ack.press);
     }
-    if (conflict !== null && ack.revision > conflict) settle();
+    if (conflict !== null && compareRevision(ack.revision, conflict) > 0) settle();
     notify();
   };
   const observe = (scope: MountScope<unknown>) => {
     const work = scope.work;
-    if (work && workKey(work.handle.key) === identity) {
-      observedRevision = Math.max(observedRevision, work.handle.revision);
-    }
-    if (
-      conflict !== null &&
-      work &&
-      workKey(work.handle.key) === identity &&
-      work.handle.revision > conflict
-    ) {
+    if (!work || workKey(work.handle.key) !== identity) return;
+    const revision = work.handle.revision;
+    observed.offer(revisionBasis(revision), { kind: "success", value: undefined });
+    if (conflict !== null && compareRevision(revision, conflict) > 0) {
       settle();
       notify();
     }
@@ -228,7 +224,7 @@ function createWorkWriter(key: WorkKey, remove: () => void) {
       } else if (
         result.code === "stale_revision" &&
         scope.work?.handle.revision === request.expectedRevision &&
-        observedRevision <= request.expectedRevision
+        compareRevision(observed.read()?.basis.rev ?? 0, request.expectedRevision) <= 0
       ) {
         conflict = request.expectedRevision;
       }
