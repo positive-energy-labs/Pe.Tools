@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-// Registration is the import, as in `routes/__root.tsx`.
-import "../route/builtin-routes";
+// Builtins lease in explicitly, as in `routes/__root.tsx`.
+import { registerBuiltinContributions } from "../shell/contributions";
+
+registerBuiltinContributions();
 
 import {
   actionReceiptSchema,

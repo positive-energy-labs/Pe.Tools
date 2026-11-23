@@ -1,6 +1,6 @@
 import { direct, mountTypedRoute, type TypedMount } from "../shell/typed-mount";
 import { currentFixture } from "@pe/web-kernel/shell/fixture-name";
-import { routeRegistry } from "../route/registry";
+import { leasedRoute } from "../shell/contributions";
 import { useOpenTypedOwner, type OpenSource } from "./typed-owner";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { OpenOwnerContext } from "./context";
@@ -8,11 +8,13 @@ import { OpenOwnerContext } from "./context";
 export function OpenControls({ children }: { children: ReactNode }) {
   const [mount, setMount] = useState<TypedMount | null>(null);
   useEffect(() => {
+    const open = leasedRoute("open");
+    if (!open) return;
     let active = true;
     const listeners = new Set<() => void>();
     let search = new URLSearchParams();
     const mounted = mountTypedRoute(
-      routeRegistry.open!.module,
+      open.module,
       {
         address: {
           read: () => new URLSearchParams(search),
@@ -31,7 +33,7 @@ export function OpenControls({ children }: { children: ReactNode }) {
         custody: { current: () => active },
         memory: () => ({}),
       },
-      routeRegistry.open!.fingerprint,
+      open.fingerprint,
     );
     setMount(mounted);
     return () => {

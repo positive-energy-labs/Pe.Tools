@@ -1,4 +1,6 @@
-import "../route/builtin-routes";
+import { registerBuiltinContributions } from "../shell/contributions";
+
+registerBuiltinContributions();
 import { OpenControlsFactory } from "../machine/context";
 import { OpenControls } from "../machine/kernel";
 import { RestoreShellPage, ShellKernelRoot, ShellNavigation } from "../shell/kernel-root";

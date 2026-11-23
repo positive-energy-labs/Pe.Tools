@@ -4,10 +4,14 @@ import { closureSchema } from "./builtin-closure.ts";
 import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 
 /**
- * The web's builtin routes, discovered (ADR 0035 rule 4): Vite expands both globs at build and test
- * time, so a route directory joins by holding a `route.ts`, here or as a product's `web` folder
- * (`ts/products/<product>/web`, ADR 0046). The host's registry is the generated
+ * The web's builtin route declarations, discovered (ADR 0035 rule 4): Vite expands both globs at
+ * build and test time, so a route directory joins by holding a `route.ts`, here or as a product's
+ * `web` folder (`ts/products/<product>/web`, ADR 0046). The host's registry is the generated
  * `apps/host/src/routes.generated.ts`; this file never reaches a `host.ts`.
+ *
+ * This is static declaration metadata only (labels, decoding, fingerprints). It is NOT an
+ * executable lookup: a declaration becomes executable only by leasing through
+ * shell/contributions (`leasedRouteAt`), so a withdrawn route is never executable (S6).
  */
 // Literal globs mirror routeFolderCandidates in ts/apps/web/route-startup.ts.
 const declarations = import.meta.glob<{
@@ -60,7 +64,3 @@ export const routeRegistry: Readonly<Record<string, WebRoute>> = Object.fromEntr
     ];
   }),
 );
-
-/** The builtin declared at `address`, or undefined. */
-export const routeAt = (address: string) =>
-  Object.values(routeRegistry).find((route) => route.module.data.address === address);

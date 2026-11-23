@@ -10,7 +10,7 @@ import { workFingerprintSchema } from "@pe/agent-contracts";
 import { mountTypedRoute } from "./typed-mount";
 import { TypedChrome } from "./typed-shell";
 import { StandaloneBand } from "./band.test-support";
-import { PaneActionSlots } from "./pane-actions";
+import { PaneActionSlots } from "./contributions";
 import {
   createMemoryHistory,
   createRootRoute,
