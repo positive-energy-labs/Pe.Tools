@@ -21,6 +21,7 @@ const modelsDir = join(suiteDir, "models");
 const repoDir = resolve(suiteDir, "../../..");
 const artifactsDir = join(repoDir, ".artifacts");
 const budgetSeconds = 180;
+const minimumBaselineStates = 25;
 
 interface Check {
   model: string;
@@ -37,6 +38,7 @@ interface Run extends Omit<Check, "target" | "soleTemporalProperty"> {
   verdict:
     | "PASS"
     | "KILLED"
+    | "REFUSED"
     | "SURVIVED"
     | "WRONG_KILL"
     | "INVARIANT"
@@ -69,8 +71,11 @@ function selectChecks(names: string[], withMutants: boolean): Check[] {
           (cfg) => cfg.includes("__Mutant_") && (!names.length || models.has(modelOf(cfg))),
         );
 
-  return [...selected, ...mutants].map((cfg) => {
+  const baselines = mutants.map((cfg) => `${modelOf(cfg)}.cfg`);
+  return [...new Set([...selected, ...baselines]), ...mutants].map((cfg) => {
     const model = modelOf(cfg);
+    if (!configs.includes(cfg))
+      throw new Error(`Missing default config ${cfg} for ${model} mutants`);
     if (!existsSync(join(modelsDir, `${model}.tla`)))
       throw new Error(`Missing ${model}.tla for ${cfg}`);
     if (!cfg.includes("__Mutant_"))
@@ -95,6 +100,61 @@ function selectChecks(names: string[], withMutants: boolean): Check[] {
       /^PROPERTY[ \t]+(\w+)\s*$/.exec(uncommented.slice(property.index).trim())?.[1] === target;
     return { model, cfg, target, soleTemporalProperty };
   });
+}
+
+function lintMutants(
+  checks: Check[],
+  javaBin: string,
+  classPath: string,
+  scratch: string,
+): Map<string, string[]> {
+  const args = checks.flatMap(({ cfg, target }) => (target ? [cfg, target] : []));
+  const findings = new Map<string, string[]>();
+  if (!args.length) return findings;
+  const lines = execFileSync(
+    javaBin,
+    [`-Djava.io.tmpdir=${scratch}`, "-cp", classPath, "MutantLint", ...args],
+    {
+      cwd: modelsDir,
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
+  for (const line of lines.trim().split(/\r?\n/).filter(Boolean)) {
+    const [cfg, reason] = line.split("\t", 2);
+    if (!cfg || !reason) throw new Error(`Unexpected mutant lint output: ${line}`);
+    findings.set(cfg, [...(findings.get(cfg) ?? []), reason]);
+  }
+  return findings;
+}
+
+function lintKill(run: Run, target: string, baseline: Run | undefined): string[] {
+  const findings = [];
+  if (baseline && baseline.verdict !== "PASS") {
+    findings.push(
+      baseline.killer === target
+        ? `TARGET_FAILS_ON_DEFAULT: ${target} also fails in ${baseline.cfg}`
+        : `DEFAULT_CHECK_FAILED: ${baseline.cfg} returned ${baseline.verdict}${baseline.killer ? ` (${baseline.killer})` : ""}`,
+    );
+  }
+  if (baseline?.verdict === "PASS" && baseline.distinctStates === null) {
+    findings.push(`MISSING_DEFAULT_STATE_COUNT: TLC reported no state count for ${baseline.cfg}`);
+  }
+  if (
+    baseline?.verdict === "PASS" &&
+    baseline.distinctStates !== null &&
+    baseline.distinctStates < minimumBaselineStates
+  ) {
+    findings.push(
+      `SMALL_DEFAULT: ${baseline.cfg} explored ${baseline.distinctStates} distinct states, minimum ${minimumBaselineStates}`,
+    );
+  }
+  if (run.verdict === "KILLED" && run.depth !== null && run.depth <= 2) {
+    findings.push(
+      `SHALLOW_KILL: ${target} failed at depth ${run.depth}; the witness has at most one transition`,
+    );
+  }
+  return findings;
 }
 
 function invokeTlc(check: Check, javaBin: string, classPath: string, workers: number, sha: string) {
@@ -200,16 +260,37 @@ async function main() {
   const classes = mkdtempSync(join(tmpdir(), "pe-tlc-classes-"));
 
   try {
-    execFileSync(javacBin, ["-cp", tlcJar, "-d", classes, join(suiteDir, "LocalTlc.java")], {
-      windowsHide: true,
-    });
+    execFileSync(
+      javacBin,
+      [
+        "-cp",
+        tlcJar,
+        "-d",
+        classes,
+        join(suiteDir, "LocalTlc.java"),
+        join(suiteDir, "MutantLint.java"),
+      ],
+      {
+        windowsHide: true,
+      },
+    );
     const classPath = [classes, tlcJar].join(delimiter);
+    const staticFindings = lintMutants(checks, javaBin, classPath, classes);
+    const baselines = new Map<string, Run>();
     for (const check of checks) {
       const { run, output } = invokeTlc(check, javaBin, classPath, requestedWorkers, sha);
+      const findings = check.target
+        ? [
+            ...(staticFindings.get(run.cfg) ?? []),
+            ...lintKill(run, check.target, baselines.get(run.model)),
+          ]
+        : [];
+      if (run.cfg === `${run.model}.cfg`) baselines.set(run.model, run);
+      if (findings.length) run.verdict = "REFUSED";
       const line = JSON.stringify(run);
       appendFileSync(logPath, `${line}\n`, "utf8");
       const raw = join(outputRun, `${run.cfg}.log`);
-      writeFileSync(raw, output, "utf8");
+      writeFileSync(raw, [output, ...findings].join("\n"), "utf8");
       console.log(
         values.json
           ? line
@@ -217,6 +298,7 @@ async function main() {
       );
       if (run.verdict !== "PASS" && run.verdict !== "KILLED") {
         process.exitCode = 1;
+        for (const finding of findings) console.error(`${run.cfg} ${finding}`);
         const target = check.target ? ` (target ${check.target})` : "";
         const budget = run.verdict === "TIMEOUT" ? ` exceeded the ${budgetSeconds} s budget` : "";
         console.error(`${run.cfg}${budget}${target}. TLC output: ${raw}`);
