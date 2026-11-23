@@ -170,7 +170,7 @@ export class RouteViewStore {
    * The browser's answer to one pending command. A stale or foreign answer (no pending command, or
    * another instance or revision) settles nothing. A refusal settles only when the page it reports
    * is the page Pea leased and still the current lease page, on the same thread and context: the
-   * patch was refused whole. If the view moved meanwhile, the command ends `stale` now.
+   * patch was refused whole. A correlated answer whose view no longer matches ends `stale`.
    */
   ack(input: RouteViewAck) {
     const pending = this.pending.get(input.commandId);
@@ -216,8 +216,15 @@ export class RouteViewStore {
       // Admitted owners decode names into identities; only legacy codecs promise wire equality.
       (!this.admitted(current.route) &&
         Object.entries(pending.patch).some(([key, value]) => input.page[key] !== value))
-    )
+    ) {
+      this.finish(input.commandId, {
+        ok: false,
+        outcome: "stale",
+        error: "view changed before the patch was acknowledged; read it again",
+        ...(current ? { view: current } : {}),
+      });
       return { ok: false, error: "view context changed before acknowledgement" };
+    }
     this.finish(input.commandId, {
       ok: true,
       outcome: "rendered",
