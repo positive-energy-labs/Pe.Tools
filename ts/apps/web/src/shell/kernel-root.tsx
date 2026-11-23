@@ -331,9 +331,11 @@ function useNavigationInput() {
     const checked = canonical(tabRoute, tabLink);
     if (!checked.ok) throw Error(checked.error);
     const prior = read();
-    const existing = prior.some((tab) => tab.id === id);
+    const existing = prior.find((tab) => tab.id === id);
+    if (existing?.route === tabRoute && existing.link === checked.link)
+      return Promise.resolve(prior);
     if (!existing && prior.length >= THREAD_TABS_MAX) throw Error(PLACE_LIMIT);
-    const next = { id, route: tabRoute, link: tabLink, at: new Date().toISOString() };
+    const next = { id, route: tabRoute, link: checked.link, at: new Date().toISOString() };
     return commit(existing ? prior.map((tab) => (tab.id === id ? next : tab)) : [...prior, next]);
   };
 
@@ -395,8 +397,6 @@ function useNavigationInput() {
     tagged?.id,
     tagged?.route,
     restoring,
-    subject.ready,
-    subject.refusal,
     ready,
   ]);
 

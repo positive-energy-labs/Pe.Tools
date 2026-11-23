@@ -507,7 +507,11 @@ function BandAlerts({ mount }: { mount: TypedMount }) {
           {subjectNotice}
         </span>
       ) : null}
-      {problem ? <span role={mount.owner()?.absent ? "status" : "alert"}>{problem}</span> : null}
+      {problem ? (
+        <span role={readiness.kind === "pending" || mount.owner()?.absent ? "status" : "alert"}>
+          {problem}
+        </span>
+      ) : null}
       {mount.absentOwners().map((owner) => {
         const route = routeOf(owner);
         return (
