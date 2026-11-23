@@ -19,6 +19,7 @@ import { peClient } from "#/host/pe-client";
 import { LoadingContext } from "#/route/loading-context";
 import { HOST_READ_WAIT_S } from "#/route/waits";
 import { useEnvironmentAccess } from "#/host/environment-state";
+import { useRouter } from "@tanstack/react-router";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 type Access =
@@ -315,15 +316,17 @@ function DevicePairing({
   environmentId: string;
   connected: () => void;
 }) {
+  const { history } = useRouter();
   const [code, setCode] = useState(() => pairingCode(window.location.href));
   const [label, setLabel] = useState("");
   const [token, setToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
   useEffect(() => {
-    if (new URLSearchParams(window.location.hash.slice(1)).has("pair"))
-      window.history.replaceState(null, "", window.location.pathname + window.location.search);
-  }, []);
+    const { pathname, search, hash, state } = history.location;
+    if (new URLSearchParams(hash.slice(1)).has("pair"))
+      history.replace(pathname + search, state, { ignoreBlocker: true });
+  }, [history]);
   const pair = () =>
     startTransition(async () => {
       setError(null);

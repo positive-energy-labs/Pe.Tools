@@ -94,12 +94,17 @@ const runChild = (file: string, args: string[], options: { cwd: string; env: Nod
   });
 
 export const killGroup = (pid: number) =>
-  new Promise((resolve) =>
-    spawn("/bin/sh", ["-c", 'kill -s KILL -- "-$1"', "sh", String(pid)], { stdio: "ignore" }).on(
-      "exit",
-      resolve,
-    ),
-  );
+  new Promise<void>((resolve) => {
+    const child =
+      process.platform === "win32"
+        ? spawn("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
+            stdio: "ignore",
+            windowsHide: true,
+          })
+        : spawn("/bin/sh", ["-c", 'kill -s KILL -- "-$1"', "sh", String(pid)], { stdio: "ignore" });
+    child.on("exit", () => resolve());
+    child.on("error", () => resolve());
+  });
 
 export const messageOf = (error: unknown) =>
   typeof error === "object" &&
@@ -194,6 +199,12 @@ const runToFiles = (
 async function findTlc(cwd: string) {
   const { TLA2TOOLS, JAVA } = process.env;
   if (TLA2TOOLS) return { jar: TLA2TOOLS, java: JAVA || "java" };
+  if (process.platform === "win32") {
+    const root = path.resolve(import.meta.dirname, "../../../..");
+    const { locateToolchain } = await import("../../../../ts/tools/kernel-tla/toolchain.ts");
+    const { javaBin, tlcJar } = await locateToolchain(path.join(root, ".artifacts", "tla-toolchain"));
+    return { jar: tlcJar, java: JAVA || javaBin };
+  }
   const mise = (...args: string[]) =>
     runChild("mise", args, { cwd, env: { ...process.env, MISE_CEILING_PATHS: cwd } });
   const where = () =>

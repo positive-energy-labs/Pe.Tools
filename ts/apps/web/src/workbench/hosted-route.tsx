@@ -8,6 +8,8 @@ export const DockSurface = createContext<DockSurfaceProps>({});
 export function dockChatAddress(address: AdmittedAddressPort): AdmittedAddressPort {
   // Fixture pages prohibit host transport; Pea uses the same attach seed as its workbench provider.
   return {
+    entry: address.entry,
+    recordEntryFields: address.recordEntryFields,
     read() {
       const search = new URLSearchParams(address.read());
       if (search.has("fixture")) search.set("fixture", "attach");

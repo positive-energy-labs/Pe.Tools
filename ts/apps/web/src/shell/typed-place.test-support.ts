@@ -3,9 +3,12 @@ import type { PlaceInput } from "./typed-place";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 export function testAddress(initial: Record<string, string>): AdmittedAddressPort {
   let search = new URLSearchParams(initial);
+  let entry = crypto.randomUUID();
   return {
     read: () => new URLSearchParams(search),
-    write(next) {
+    entry: () => entry,
+    write(next, mode) {
+      if (mode === "push") entry = crypto.randomUUID();
       search = new URLSearchParams(next);
     },
     subscribe: () => () => {},

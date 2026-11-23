@@ -85,6 +85,7 @@ try {
   let janitor: ChildProcess | undefined;
   let exitCode: number;
   try {
+    const windows = process.platform === "win32";
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "statechart-"));
     const runtime = process.versions.deno
       ? [
@@ -110,26 +111,32 @@ try {
       {
         detached: true,
         stdio: ["ignore", "inherit", "inherit"],
-        env: { ...process.env, TMPDIR: tmp },
+        env: { ...process.env, TMPDIR: tmp, TEMP: tmp },
       },
     );
-    janitor = spawn(
-      "/bin/sh",
-      [
-        "-c",
-        'while read -r line; do :; done; kill -s KILL -- "-$1"; rm -rf -- "$2" "$3"',
-        "sh",
-        String(worker.pid),
-        stage,
-        tmp,
-      ],
-      { detached: true, stdio: ["pipe", "ignore", "ignore"] },
-    );
-    const exited = new Promise<number>((resolve) =>
-      worker.on("exit", (code) => resolve(code ?? 2)),
-    );
+    if (!windows) {
+      janitor = spawn(
+        "/bin/sh",
+        [
+          "-c",
+          'while read -r line; do :; done; kill -s KILL -- "-$1"; rm -rf -- "$2" "$3"',
+          "sh",
+          String(worker.pid),
+          stage,
+          tmp,
+        ],
+        { detached: true, stdio: ["pipe", "ignore", "ignore"] },
+      );
+    }
+    const exited = new Promise<number>((resolve) => {
+      worker.on("error", (error) => {
+        console.error(messageOf(error));
+        resolve(2);
+      });
+      worker.on("exit", (code) => resolve(code ?? 2));
+    });
     await Promise.race([stopped, exited]);
-    if (worker.pid !== undefined) await killGroup(worker.pid);
+    if (worker.pid !== undefined && (stop || !windows)) await killGroup(worker.pid);
     const verdict = await exited;
     if (stop) {
       console.error(`${stop} stopped the check, so the command wrote nothing.`);
@@ -140,6 +147,7 @@ try {
     } else if ((verdict === 0 || verdict === 1) && fs.existsSync(done)) {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       try {
+        if (windows && fs.existsSync(dest)) fs.rmdirSync(dest);
         fs.renameSync(done, dest);
       } catch (error) {
         if (codeOf(error) !== "ENOTEMPTY" && codeOf(error) !== "EEXIST") throw error;

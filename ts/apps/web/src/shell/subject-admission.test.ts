@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
+import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { subjectRefCodeSchema } from "@pe/agent-contracts";
 import { test, expect, afterEach } from "vite-plus/test";
 import { waitFor } from "@testing-library/react";
-import { createMemoryHistory } from "@tanstack/react-router";
 import { z } from "zod";
 import { subjectState } from "@pe/web-kernel/shell/subject";
 import { tabTitle } from "../workbench/route-tabs";
@@ -18,7 +18,7 @@ afterEach(() => mounts.splice(0).forEach((mount) => mount.dispose()));
 
 test("admitted Fans uses its actual picker labels and decoded subject; foreign and retired Places cannot borrow them", async () => {
   const { presenter } = await admit();
-  const history = createMemoryHistory({ initialEntries: ["/fans?fixture=layout"] });
+  const history = createMemoryEntryHistory({ initialEntries: ["/fans?fixture=layout"] });
   const input = placeInput(admittedRouterAddress(history));
   const mount = nativeTestAdapter(
     mountTypedRoute(presenter.typed, input, presenter.workFingerprint),

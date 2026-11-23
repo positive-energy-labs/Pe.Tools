@@ -8,6 +8,7 @@ import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Button } from "@pe/kit/lang/button";
 import { routeTree } from "./routeTree.gen";
 import { searchCodec } from "./route/address-transport";
+import { createMemoryEntryHistory, createRouterEntryHistory } from "./shell/router-entry-history";
 const appRouteTree = routeTree;
 function NotFound() {
   return (
@@ -37,6 +38,8 @@ function RouteError({ error, reset }: ErrorComponentProps) {
 export function getRouter() {
   const router = createTanStackRouter({
     routeTree: appRouteTree,
+    history:
+      typeof window === "undefined" ? createMemoryEntryHistory() : createRouterEntryHistory(),
     scrollRestoration: true,
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
