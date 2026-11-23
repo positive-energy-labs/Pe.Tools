@@ -1,11 +1,15 @@
 /** Where a route acts: its `?target` pin, else the machine's sole user document as a fallback. */
 import type { BridgeSessionListEntry } from "@pe/host-contracts/operation-types";
 import { useMemo, useRef } from "react";
-import { type Machine, type ExecutionTarget, type Reading } from "@pe/agent-contracts";
+import {
+  type DocumentRequest,
+  type Machine,
+  type ExecutionTarget,
+  type Reading,
+} from "@pe/agent-contracts";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { peReadings } from "#/host/resource-stream";
 import {
-  type DocumentRequest,
   readingAtom,
   inventoryOf,
   previousOf,

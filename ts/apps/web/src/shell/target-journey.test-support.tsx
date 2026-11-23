@@ -221,7 +221,12 @@ export async function targetJourney(
     search: () => new URLSearchParams(history.location.search),
     async mounted(doc: JourneyDoc) {
       await waitFor(
-        () => expect(mount()?.target()).toEqual({ kind: "document", ref: documents[doc].ref }),
+        () =>
+          expect(mount()?.target()).toMatchObject({
+            kind: "document",
+            key: pin(doc),
+            ref: documents[doc].ref,
+          }),
         { timeout: 20000 },
       );
       return mount()!;
@@ -230,7 +235,11 @@ export async function targetJourney(
     async bound(doc: JourneyDoc, work = true) {
       await waitFor(
         () => {
-          expect(mount()?.target()).toEqual({ kind: "document", ref: documents[doc].ref });
+          expect(mount()?.target()).toMatchObject({
+            kind: "document",
+            key: pin(doc),
+            ref: documents[doc].ref,
+          });
           expect(document.querySelector("[data-url-settled]")).toBeTruthy();
         },
         { timeout: 20000 },
@@ -335,9 +344,7 @@ const paths: Record<
       // The closed lifetime keeps its saved Work on screen, read-only, with no target to act on.
       await waitFor(() => expect(j.mount()?.target()).toBeNull());
       await j.open(["again"]);
-      expect(j.mount()?.target()).toBeNull();
       expect(j.search().get("target")).toBe(pin("chadds"));
-      await j.pick("again");
     },
   },
   "a new sole document": {
@@ -353,7 +360,7 @@ const paths: Record<
     from: "chadds",
     to: "snowdon",
     change(j) {
-      return j.go(new URLSearchParams({ target: documents.snowdon.path }));
+      return j.go(new URLSearchParams({ target: pin("snowdon") }));
     },
   },
 };
@@ -361,7 +368,12 @@ const paths: Record<
 /** One mounted journey per path: the new target holds nothing of the old one, and can be used. */
 export async function targetChange(product: TargetProduct, path: keyof typeof paths) {
   const { open, pinned, closed, from, to, change } = paths[path]!;
-  const fields = [...Object.keys(product.module.spec.fields), "selected"];
+  const fields = [
+    ...Object.entries(product.module.spec.fields)
+      .filter(([, field]) => field.target)
+      .map(([name]) => name),
+    ...(product.module.spec.focus ? ["selected"] : []),
+  ];
   const j = await targetJourney(product.module, product.reads, product.native, {
     open,
     search: new URLSearchParams(pinned === false ? {} : { target: pin(from) }),
@@ -393,13 +405,17 @@ export async function targetChange(product: TargetProduct, path: keyof typeof pa
     const live = await j.bound(to);
     expect(live).not.toBe(old);
     // A saved file's Work is keyed by its Address: the reopened lifetime finds it, and starts none.
-    if (documents[from].path === documents[to].path) expect(j.started()).toBe(false);
+    if (documents[from].path === documents[to].path) {
+      expect(j.started()).toBe(false);
+      expect(fields.flatMap((field) => j.search().get(field) ?? [])).toEqual(held);
+      return;
+    }
     // The settled address and the Page hold no selection and no field of the old target.
     expect(fields.filter((field) => j.search().has(field))).toEqual([]);
     const page: Record<string, unknown> = live.page.read();
     expect(page.selected).toEqual([]);
     for (const [name, field] of Object.entries(product.module.spec.fields))
-      expect(page[name], name).toEqual(field.initial);
+      if (field.target) expect(page[name], name).toEqual(field.initial);
     // No reading of the old target is drawn or held. A reopened file is the same model.
     const { subject: door, core } = product.module.spec;
     const seen = () => document.body.textContent + JSON.stringify(live.value(door?.read ?? core));

@@ -365,7 +365,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
               /\/pe\/threads$|\/scope\/|\/place$/.test(new URL(event.url).pathname),
           ),
       ).toEqual([]);
-      await p.open(url(`/takeoffs?target=${encodeURIComponent(seed.address)}`));
+      await p.open(url(`/takeoffs?target=${encodeURIComponent(fixtureDocumentKey(seed.address))}`));
       await p.until(
         async () =>
           p.read<boolean>(`(() => {

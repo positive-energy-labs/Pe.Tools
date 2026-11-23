@@ -133,7 +133,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
     ),
   );
   const at = "2026-10-24T00:00:00.000Z";
-  const workUrl = `/fans?target=${encodeURIComponent(OFFICE_ADDRESS)}`;
+  const workUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey(OFFICE_ADDRESS))}`;
   const retainedPage = "15";
   const placeId = "cac00000-0000-4000-8000-000000000011";
   // Real older Places carry only an exact open ref; the Work producer carries no `from`.
@@ -174,7 +174,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
                 {
                   id: "cac00000-0000-4000-8000-000000000012",
                   route: "takeoffs",
-                  link: `/takeoffs?target=${encodeURIComponent(OFFICE_ADDRESS)}`,
+                  link: `/takeoffs?target=${encodeURIComponent(fixtureDocumentKey(OFFICE_ADDRESS))}`,
                   at,
                 },
               ]

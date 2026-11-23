@@ -372,18 +372,8 @@ function useNavigationInput() {
   // The visible tool is a Place: record its current link and tag history with its id.
   useEffect(() => {
     if (!active || restoring || !ready) return;
-    // Restoring an existing exact Place is navigation, not a new subject/native admission.
-    const known = read().some((tab) => tab.id === active.id && tab.link === active.link);
-    const builtin = routeOf(active.route);
-    if (
-      subject.refusal ||
-      (!subject.ready &&
-        (!known ||
-          (builtin &&
-            !admitted(active.route) &&
-            routeAddress(builtin).read(search).problems.length)))
-    )
-      return;
+    // An address can name a saved Work even while there is no live subject roster.
+    if (subject.refusal || !canonical(active.route, active.link).ok) return;
     void (async () => {
       // Enrollment is idempotent: a repeat run (StrictMode, or a re-render before the history tag
       // lands) reuses the record the first run stored for this exact link instead of minting another.
