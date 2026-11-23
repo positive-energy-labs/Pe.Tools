@@ -1,6 +1,39 @@
 import { sdkSessionSelectionSchema } from "./sdk-session.ts";
 import { z } from "zod";
 import { capabilityNeedsSchema } from "./capability-needs.ts";
+import {
+  sameDocumentKey,
+  type DocumentActTarget,
+  type DocumentKey,
+  type DocumentResolution,
+  type LiveDocument,
+} from "./document-key.ts";
+
+/** Resolve an address against a complete roster cut. */
+export function resolveDocumentKey(
+  key: DocumentKey,
+  roster: readonly LiveDocument[],
+): DocumentResolution {
+  const [document, duplicate] = roster.filter((row) => sameDocumentKey(row.key, key));
+  if (!document) return { kind: "document-closed" };
+  if (duplicate) return { kind: "ambiguous" };
+  return { kind: "resolved", document };
+}
+
+/** Resolve an act against the same cut and require its exact lifetime and key epoch. */
+export function resolveDocumentAct(
+  target: DocumentActTarget,
+  roster: readonly LiveDocument[],
+): DocumentResolution {
+  const result = resolveDocumentKey(target.key, roster);
+  if (result.kind !== "resolved") return result;
+  const { fence } = result.document;
+  return fence.incarnationId === target.fence.incarnationId &&
+    fence.openId === target.fence.openId &&
+    fence.keyEpoch === target.fence.keyEpoch
+    ? result
+    : { kind: "stale-fence" };
+}
 
 const documentAddressPattern =
   /^(?:[A-Za-z]:[\\/]|\\\\)|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
