@@ -34,7 +34,7 @@ export type AdmissionTraceMark = {
 type RuntimeTraceInput =
   | {
       readonly kind: "kernel-frame";
-      readonly action: "publish" | "receipt";
+      readonly action: "publish";
       readonly id: number;
       readonly version: number;
     }
@@ -43,12 +43,6 @@ type RuntimeTraceInput =
       readonly action: "dispatch";
       readonly id: number;
       readonly version: number;
-      readonly accepted: boolean;
-    }
-  | {
-      readonly kind: "kernel-frame";
-      readonly action: "undo";
-      readonly id: number;
       readonly accepted: boolean;
     }
   | {
@@ -102,12 +96,9 @@ type RuntimeTraceInput =
         | "attach"
         | "detach"
         | "publish"
-        | "dispatch"
         | "retire"
-        | "retire-again"
         | "teardown"
-        | "finish-unload"
-        | "late-cleanup";
+        | "finish-unload";
       readonly contribution: number;
       readonly generation: number;
     }

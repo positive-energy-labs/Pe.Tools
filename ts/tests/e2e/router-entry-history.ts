@@ -19,7 +19,7 @@ const html = `<!doctype html><title>Router entry history</title>
 <button id="branch">Branch</button>
 <button id="reject">Reject push</button>
 <button id="reject-forward">Reject forward</button>
-<button id="record">Record filter</button>
+<button id="record">Replace filter</button>
 <script type="module">
   import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
   import { createRouterEntryHistory } from "/src/shell/router-entry-history.ts";
@@ -67,7 +67,6 @@ const html = `<!doctype html><title>Router entry history</title>
   });
   bind("record", () => {
     port.replace("/legacy?filter=mine", port.location.state, { ignoreBlocker: true });
-    port.recordEntryFields("legacy owner", ["filter"]);
   });
   for (const button of document.querySelectorAll("button")) button.dataset.ready = "";
 </script>`;
@@ -75,7 +74,6 @@ const html = `<!doctype html><title>Router entry history</title>
 type Token = {
   id: string;
   claimed: boolean;
-  lineage: Record<string, { family: string | null; value: string }>;
 };
 type EntryEvent = {
   kind: string;
@@ -231,16 +229,11 @@ try {
       (await current(1, ["/legacy", "/", "/other", "/other"])).peRouterEntry,
       legacy.peRouterEntry,
     );
-    await click("record", 21);
+    await click("record", 20);
     const recorded = (await current(1, ["/legacy", "/", "/other", "/other"])).peRouterEntry;
     assert.equal(recorded.id, legacy.peRouterEntry.id);
-    assert.deepEqual(recorded.lineage, { filter: { family: "legacy owner", value: "mine" } });
-    await click("forward", 22);
-    assert.deepEqual(
-      (await current(2, ["/legacy", "/", "/other", "/other"])).peRouterEntry.lineage,
-      {},
-    );
-    const rows = await click("back", 23);
+    await click("forward", 21);
+    const rows = await click("back", 22);
     assert.deepEqual(
       (await current(1, ["/legacy", "/", "/other", "/other"])).peRouterEntry,
       recorded,
@@ -261,10 +254,7 @@ try {
             ? `reject-${row.rejectedTraversal.toLowerCase()}`
             : row.kind.toLowerCase();
       const url = (href: string) => (href === "/other" ? 1 : 0);
-      const lineage = ["filter", "selection"]
-        .map((field) => `${field} |-> ${field in row.token.lineage ? 1 : 0}`)
-        .join(", ");
-      const token = `[id |-> ${ids.get(row.token.id)}, claimed |-> ${String(row.token.claimed).toUpperCase()}, lineage |-> [${lineage}]]`;
+      const token = `[id |-> ${ids.get(row.token.id)}, claimed |-> ${String(row.token.claimed).toUpperCase()}]`;
       return `[kind |-> "${kind}", cursor |-> ${row.cursor}, urls |-> <<${row.nativeUrls.map(url).join(", ")}>>, token |-> ${token}]`;
     };
     const replay = `---- MODULE RouterEntryHistoryBrowserTrace ----\nBrowserTrace == <<\n  ${rows.map(fit).join(",\n  ")}\n>>\n====\n`;

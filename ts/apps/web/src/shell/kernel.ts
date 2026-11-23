@@ -37,13 +37,11 @@ export function shellSlot<T>(kind: SlotKind, body: T): ShellSlot<T> {
 }
 
 const frameVersion: unique symbol = Symbol();
-const reversal: unique symbol = Symbol();
 const invocation: unique symbol = Symbol();
 export type VersionedFrameView = Readonly<{ version: number; [frameVersion]: true }>;
-export type ShellUndo = Readonly<{ [reversal]: true }>;
 export type RouteInvocation = Readonly<{ [invocation]: true }>;
 export type PlacePublication = Parameters<typeof useRouteViewBridge>[0];
-type FrameDispatch = Readonly<{ kind: "applied"; undo?: ShellUndo } | { kind: "stale" }>;
+type FrameDispatch = Readonly<{ kind: "applied" | "stale" }>;
 
 type ChromeInput = Readonly<{ drawer: boolean; pinned: boolean; palette: boolean }>;
 type FrameAct = { kind: "drawer" | "pinned" | "palette"; value: boolean };
@@ -134,19 +132,9 @@ const slotsOf = (hasSecondary: boolean) =>
       : [shellSlot("pane-body", "start" as const)],
   );
 
-function computeChrome(input: ChromeInput, options: NativeBasis) {
-  const outcome = options.cut?.Inventory.outcome;
-  return {
-    ...input,
-    inventory: outcome ?? null,
-    notice: outcome?.kind === "failure" ? outcome.error : null,
-    fresh: options.fresh,
-  };
-}
-
 export type ShellFrame = Readonly<{
   slots: ReturnType<typeof slotsOf>;
-  chrome: ReturnType<typeof computeChrome>;
+  chrome: ChromeInput;
   places: readonly ThreadTab[];
   ready: boolean;
   error: string | null;
@@ -165,7 +153,6 @@ export interface FrameHandle {
     machine: Machine | null,
   ): DocumentRequest | null;
   dispatch(view: VersionedFrameView, act: FrameAct): FrameDispatch;
-  undo(receipt: ShellUndo): boolean;
 }
 
 export interface RouteHandle extends AdmissionPort {
@@ -207,7 +194,6 @@ export function createShellKernel(options: {
     published = [...routeViews.values()];
     for (const listener of routeListeners) listener();
   };
-  const undo = new WeakMap<ShellUndo, { at: VersionedFrameView; apply: () => void }>();
   let host: NativeBasis = { cut: null, fresh: false };
   let places: readonly ThreadTab[] = Object.freeze([]);
   let documents = new Set<DocumentKey>();
@@ -239,7 +225,7 @@ export function createShellKernel(options: {
       next,
       Object.freeze({
         slots: slotsOf(hasSecondary),
-        chrome: Object.freeze(computeChrome(chrome, host)),
+        chrome: Object.freeze({ ...chrome }),
         places,
         ready,
         error,
@@ -283,39 +269,10 @@ export function createShellKernel(options: {
         accepted,
       }));
       if (!accepted) return { kind: "stale" };
-      const prior = chrome;
       if (chrome[act.kind] === act.value) return { kind: "applied" };
       chrome = { ...chrome, [act.kind]: act.value };
-      const at = publish();
-      const receipt: ShellUndo = Object.freeze({ [reversal]: true });
-      undo.set(receipt, {
-        at,
-        apply: () => {
-          chrome = prior;
-          publish();
-        },
-      });
-      emitRuntimeTrace(identity, (id) => ({
-        kind: "kernel-frame",
-        action: "receipt",
-        id: id(receipt),
-        version: at.version,
-      }));
-      return { kind: "applied", undo: receipt };
-    },
-    undo(receipt) {
-      const act = undo.get(receipt);
-      undo.delete(receipt);
-      const accepted = act?.at === current;
-      emitRuntimeTrace(identity, (id) => ({
-        kind: "kernel-frame",
-        action: "undo",
-        id: id(receipt),
-        accepted,
-      }));
-      if (!accepted || !act) return false;
-      act.apply();
-      return true;
+      publish();
+      return { kind: "applied" };
     },
   });
 

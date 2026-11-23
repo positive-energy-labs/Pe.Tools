@@ -24,6 +24,8 @@ import { module as reference } from "@pe/fans-web/route";
 import { route } from "@pe/web-kernel/route/typed-route";
 import { scrollBody } from "@pe/web-kernel/route/body";
 import { BandOutlet, RouteControlsProvider } from "../navigation/route-controls";
+import { ShellKernelRoot } from "./kernel-root";
+import { shellTestPorts } from "#/shell/kernel-places.test-support";
 import { createFixtureWorkDoor } from "./fixture-work-door";
 import { GraphHistory } from "./graph-history";
 import { TimelineHead, type TimelineOwner } from "./situation-band";
@@ -500,10 +502,12 @@ async function chrome(refreshing = false, roundTrip = false) {
   );
   const root = createRootRoute({
     component: () => (
-      <RouteControlsProvider>
-        <BandOutlet />
-        <TypedChrome mount={mount} document={null} />
-      </RouteControlsProvider>
+      <ShellKernelRoot {...shellTestPorts}>
+        <RouteControlsProvider>
+          <BandOutlet />
+          <TypedChrome mount={mount} document={null} />
+        </RouteControlsProvider>
+      </ShellKernelRoot>
     ),
   });
   const router = createRouter({

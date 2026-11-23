@@ -489,9 +489,6 @@ function useNavigationInput() {
   const surface = useSurfaceHost().surface;
   const location = useRouterState({ select: (state) => state.location });
   const thread = location.search.thread ?? "";
-  const legacy =
-    location.pathname === "/pea" &&
-    ["plugin", "focus"].some((key) => new URLSearchParams(location.searchStr).has(key));
   const route = tabRouteAt(location.pathname);
   useLayoutEffect(() => root.docked(route !== null), [root, route]);
   const carry = placeCarry(route ?? "chat", `${location.pathname}?${rawQuery(router)}`);
@@ -778,9 +775,7 @@ function useNavigationInput() {
     active: active?.id ? { id: active.id } : null,
     ready,
     target: carry.target,
-    failure: legacy
-      ? "This old workspace group link is unavailable; open a route and choose its exact subject."
-      : (failure ?? error),
+    failure: failure ?? error,
     select: (tab: ThreadTab) => select(tab).catch(fail),
     chat: () =>
       navigate(

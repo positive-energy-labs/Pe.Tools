@@ -73,17 +73,16 @@ export function RouteBand({ route, children }: { route: string; children: ReactN
 }
 export function RouteControlsProvider({ children }: { children: ReactNode }) {
   const shell = useKernelFrame();
-  const frame = shell?.frame;
-  const view = shell?.view;
-  const chrome = shell?.snapshot.chrome;
+  // Chrome state has one owner, the kernel frame; there is no local second spelling (wave 5, C4).
+  if (!shell) throw Error("Route controls are outside the shell kernel");
+  const { frame, view } = shell;
+  const chrome = shell.snapshot.chrome;
   const [band, setBand] = useState<HTMLElement | null>(null);
   const [elements, setElements] = useState<Slot["elements"]>({});
   const [owners, setOwners] = useState<Slot["owners"]>({});
-  const [localDrawer, setLocalDrawer] = useState(false);
   const setDrawerOpen = useCallback(
     (value: boolean) => {
-      if (frame) frame.dispatch(frame.view(), { kind: "drawer", value });
-      else setLocalDrawer(value);
+      frame.dispatch(frame.view(), { kind: "drawer", value });
     },
     [frame],
   );
@@ -92,31 +91,26 @@ export function RouteControlsProvider({ children }: { children: ReactNode }) {
     (owner: symbol) => setPagePalette((prior) => (prior?.owner === owner ? null : prior)),
     [],
   );
-  const [localGlobal, setLocalGlobal] = useState(false);
   const setGlobalOpen = useCallback(
     (value: boolean) => {
-      if (frame && view) return frame.dispatch(view, { kind: "palette", value }).kind === "applied";
-      setLocalGlobal(value);
-      return true;
+      return frame.dispatch(view, { kind: "palette", value }).kind === "applied";
     },
     [frame, view],
   );
   // One palette at a time: a page palette opening by its own key closes the global one.
   const pageOpen = pagePalette?.open ?? false;
   useEffect(() => {
-    if (pageOpen && (chrome?.palette ?? localGlobal)) setGlobalOpen(false);
-  }, [pageOpen, chrome?.palette, localGlobal, setGlobalOpen]);
+    if (pageOpen && chrome.palette) setGlobalOpen(false);
+  }, [pageOpen, chrome.palette, setGlobalOpen]);
   const [dockHost, setDockHost] = useState<HTMLDivElement | null>(null);
-  const [localPinned, setLocalPinned] = useState(false);
   const setPinned: Slot["setPinned"] = useCallback(
     (next) => {
-      if (!frame || !view) return setLocalPinned(next);
       frame.dispatch(view, {
         kind: "pinned",
-        value: typeof next === "function" ? next(chrome?.pinned ?? false) : next,
+        value: typeof next === "function" ? next(chrome.pinned) : next,
       });
     },
-    [frame, view, chrome?.pinned],
+    [frame, view, chrome.pinned],
   );
   const setElement = useCallback(
     (slot: RouteControlName, element: HTMLElement | null) =>
@@ -146,13 +140,13 @@ export function RouteControlsProvider({ children }: { children: ReactNode }) {
         pagePalette,
         setPagePalette,
         clearPagePalette,
-        globalOpen: chrome?.palette ?? localGlobal,
+        globalOpen: chrome.palette,
         setGlobalOpen,
-        drawerOpen: chrome?.drawer ?? localDrawer,
+        drawerOpen: chrome.drawer,
         setDrawerOpen,
         dockHost,
         setDockHost,
-        pinned: chrome?.pinned ?? localPinned,
+        pinned: chrome.pinned,
         setPinned,
       }}
     >

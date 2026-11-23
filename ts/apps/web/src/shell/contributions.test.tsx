@@ -9,6 +9,8 @@ import {
   RouteControlsProvider,
   useRouteControlPresence,
 } from "../navigation/route-controls";
+import { ShellKernelRoot } from "./kernel-root";
+import { shellTestPorts } from "#/shell/kernel-places.test-support";
 import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-port";
 import {
   attachLeaseChild,
@@ -16,9 +18,7 @@ import {
   PaneActions,
   PaneActionSlots,
   usePaneActionSlot,
-  type BandAction,
   type ContributionLease,
-  type RoutePublication,
 } from "./contributions";
 import {
   acquireRouteContribution,
@@ -43,8 +43,7 @@ test("initial disposal: retire withdraws once, settles retired, and disposes", a
   const registry = createContributionRegistry();
   const lease = registry.acquire("tool", declaration());
   const withdraw = publish(lease);
-  const active: RoutePublication = lease.publication();
-  expect(active).toEqual({ key: "tool", generation: 1, state: "active", verdict: "none" });
+  expect(lease.state()).toBe("active");
   expect(registry.executable("tool")).toBe(lease);
   lease.retire();
   expect(withdraw).toHaveBeenCalledTimes(1);
@@ -53,28 +52,11 @@ test("initial disposal: retire withdraws once, settles retired, and disposes", a
   expect(registry.executable("tool")).toBeNull();
   await lease.whenDisposed;
   expect(lease.state()).toBe("disposed");
-  // Duplicate retire and late cleanup cannot re-settle or rewrite the verdict.
+  // A duplicate retire cannot re-settle or rewrite the verdict.
   lease.retire();
-  lease.retireAgain();
-  lease.lateCleanup();
   expect(withdraw).toHaveBeenCalledTimes(1);
   expect(lease.verdict()).toBe("retired");
   expect(lease.state()).toBe("disposed");
-});
-
-test("stale action refs are refused after retire and never execute", async () => {
-  const registry = createContributionRegistry();
-  const lease = registry.acquire("tool", declaration());
-  publish(lease);
-  const run = vi.fn();
-  const ref: BandAction = lease.action("go", run)!;
-  expect(lease.dispatch(ref)).toBe(true);
-  expect(run).toHaveBeenCalledTimes(1);
-  lease.retire();
-  expect(lease.dispatch(ref)).toBe(false);
-  await lease.whenDisposed;
-  expect(lease.dispatch(ref)).toBe(false);
-  expect(run).toHaveBeenCalledTimes(1);
 });
 
 test("replacement may activate over an unloading predecessor, never over an active one", async () => {
@@ -92,40 +74,19 @@ test("replacement may activate over an unloading predecessor, never over an acti
   expect(first.state()).toBe("unloading");
   await first.whenDisposed;
   expect(second.state()).toBe("active");
-});
-
-test("late cleanup of the old lease cannot clobber the replacement's outlets", async () => {
-  const registry = createContributionRegistry();
-  const first = registry.acquire("tool", declaration());
-  publish(first);
-  first.attachChild("header");
-  const staleRef = first.action("go", vi.fn())!;
-  first.retire();
-  const second = registry.acquire("tool", declaration());
-  publish(second);
-  second.attachChild("header");
-  const run = vi.fn();
-  const liveRef = second.action("go", run)!;
-  await first.whenDisposed;
-  first.lateCleanup();
-  first.retireAgain();
-  expect(second.state()).toBe("active");
-  expect(second.ownsChildOutlet("header")).toBe(true);
-  expect(second.dispatch(liveRef)).toBe(true);
-  expect(run).toHaveBeenCalledTimes(1);
-  expect(first.dispatch(staleRef)).toBe(false);
+  // The predecessor's teardown never strips the successor's executable outlet.
   expect(registry.executable("tool")).toBe(second);
 });
 
-test("detach clears the child outlet in the same step", () => {
+test("a detached child is not collapsed by a later retire", () => {
   const registry = createContributionRegistry();
   const lease = registry.acquire("tool", declaration());
   publish(lease);
-  expect(lease.attachChild("portal")).toBe(true);
-  expect(lease.ownsChildOutlet("portal")).toBe(true);
+  const cleaned = vi.fn();
+  expect(lease.attachChild("portal", cleaned)).toBe(true);
   lease.detachChild("portal");
-  expect(lease.hasChild("portal")).toBe(false);
-  expect(lease.ownsChildOutlet("portal")).toBe(false);
+  lease.retire();
+  expect(cleaned).not.toHaveBeenCalled();
 });
 
 test("retire and load failure collapse children recursively; late attach is refused", async () => {
@@ -135,10 +96,8 @@ test("retire and load failure collapse children recursively; late attach is refu
   lease.loaded();
   lease.attachChild("options", cleaned);
   lease.publish(() => () => {});
-  expect(lease.ownsChildOutlet("options")).toBe(true);
   lease.retire();
   expect(cleaned).toHaveBeenCalledTimes(1);
-  expect(lease.hasChild("options")).toBe(false);
   expect(lease.attachChild("late")).toBe(false);
   await lease.whenDisposed;
 
@@ -149,7 +108,6 @@ test("retire and load failure collapse children recursively; late attach is refu
   expect(failed.state()).toBe("failed");
   expect(failed.verdict()).toBe("failed");
   expect(failedCleaned).toHaveBeenCalledTimes(1);
-  expect(failed.hasChild("options")).toBe(false);
   failed.retire();
   expect(failed.verdict()).toBe("failed");
   await failed.whenDisposed;
@@ -226,13 +184,15 @@ test("retiring a route releases its mounted primary-controls claim axis-wide", a
   }
   const root = createRootRoute({
     component: () => (
-      <RouteControlsProvider>
-        <RouteControlsOutlet />
-        <PrimaryRouteControls route="home">
-          <span>Probe control</span>
-        </PrimaryRouteControls>
-        <Presence />
-      </RouteControlsProvider>
+      <ShellKernelRoot {...shellTestPorts}>
+        <RouteControlsProvider>
+          <RouteControlsOutlet />
+          <PrimaryRouteControls route="home">
+            <span>Probe control</span>
+          </PrimaryRouteControls>
+          <Presence />
+        </RouteControlsProvider>
+      </ShellKernelRoot>
     ),
   });
   const router = createRouter({ routeTree: root, history: createMemoryEntryHistory() });
@@ -317,17 +277,11 @@ test("trace capture: the replacement-overlap sequence ContributionLease must acc
     first.loaded();
     first.attachChild("header");
     first.publish(() => () => {});
-    const ref = first.action("go", () => {})!;
-    first.dispatch(ref);
     first.retire();
     const second = registry.acquire("tool", shared);
     second.loaded();
     second.publish(() => () => {});
-    const ref2 = second.action("go", () => {})!;
-    second.dispatch(ref2);
     await first.whenDisposed;
-    first.lateCleanup();
-    first.retireAgain();
     second.retire();
     await second.whenDisposed;
   } finally {
@@ -341,16 +295,12 @@ test("trace capture: the replacement-overlap sequence ContributionLease must acc
     "complete-load:1",
     "attach:1",
     "publish:1",
-    "dispatch:1",
     "retire:1",
     "acquire:2",
     "complete-load:2",
     "publish:2",
-    "dispatch:2",
     "teardown:1",
     "finish-unload:1",
-    "late-cleanup:1",
-    "retire-again:1",
     "retire:2",
     "teardown:2",
     "finish-unload:2",

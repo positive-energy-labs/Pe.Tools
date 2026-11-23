@@ -13,9 +13,9 @@ EXTENDS ContributionLease, Sequences
 \* model guard the code no longer satisfies) fails here.
 Trace == <<
   <<"acquire", 1>>, <<"complete-load", 1>>, <<"attach", 1>>, <<"publish", 1>>,
-  <<"dispatch", 1>>, <<"retire", 1>>,
-  <<"acquire", 2>>, <<"complete-load", 2>>, <<"publish", 2>>, <<"dispatch", 2>>,
-  <<"teardown", 1>>, <<"finish-unload", 1>>, <<"late-cleanup", 1>>, <<"retire-again", 1>>,
+  <<"retire", 1>>,
+  <<"acquire", 2>>, <<"complete-load", 2>>, <<"publish", 2>>,
+  <<"teardown", 1>>, <<"finish-unload", 1>>,
   <<"retire", 2>>, <<"teardown", 2>>, <<"finish-unload", 2>>
 >>
 
@@ -26,12 +26,9 @@ Step(name, g) ==
     [] name = "attach" -> AttachChild(g)
     [] name = "detach" -> DetachChild(g)
     [] name = "publish" -> Publish(g)
-    [] name = "dispatch" -> Dispatch(g)
     [] name = "retire" -> Retire(g)
-    [] name = "retire-again" -> RetireAgain(g)
     [] name = "teardown" -> AsyncTeardown(g)
     [] name = "finish-unload" -> FinishUnload(g)
-    [] name = "late-cleanup" -> LateCleanup(g)
 
 VARIABLE traceIndex
 

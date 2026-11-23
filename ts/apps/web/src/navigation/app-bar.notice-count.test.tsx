@@ -17,6 +17,8 @@ import {
 import type { NoticeFeed } from "@pe/agent-contracts";
 import { AppBar } from "./app-bar";
 import { RouteControlsProvider, usePalette } from "./route-controls";
+import { ShellKernelRoot } from "#/shell/kernel-root";
+import { shellTestPorts } from "#/shell/kernel-places.test-support";
 import { SurfaceHostProvider } from "./surface-host";
 
 const row = (key: string, group: NoticeFeed["rows"][number]["group"], verb: string) => ({
@@ -78,10 +80,12 @@ async function bar(path: string) {
   const root = createRootRoute({
     component: () => (
       <SurfaceHostProvider>
-        <RouteControlsProvider>
-          <AppBar />
-          <Open />
-        </RouteControlsProvider>
+        <ShellKernelRoot {...shellTestPorts}>
+          <RouteControlsProvider>
+            <AppBar />
+            <Open />
+          </RouteControlsProvider>
+        </ShellKernelRoot>
       </SurfaceHostProvider>
     ),
   });
