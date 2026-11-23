@@ -265,7 +265,7 @@ try {
             // Grow the real tools dock, then shrink and restore without changing its preference.
             const dock = page
               .locator("[data-layout-split]")
-              .filter({ has: page.locator('[data-pane-id="pea"]') });
+              .filter({ has: page.locator('[data-pane-id="start"]') });
             const seam = dock.locator(':scope > div > [role="separator"]');
             await seam.focus();
             for (let i = 0; i < 26; i++) await seam.press("ArrowLeft");

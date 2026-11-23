@@ -65,7 +65,7 @@ test("typed panes share declared Values; recorded Fans and Ducts use frozen Work
           history,
           readOnly: true,
           publicationInstance: "recorded",
-          memory: () => recordedPage,
+          recordedPage,
         },
         route.workFingerprint,
         {
@@ -181,7 +181,6 @@ test("optional Work and invocation arguments share one typed scope", async () =>
     target: { kind: "host" as const },
     work: { address: null, open: null },
     custody: { current: () => true },
-    memory: () => ({}),
   };
   const fingerprint = workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`);
   const browser = mountTypedRoute(
@@ -318,7 +317,6 @@ test("Timeline undo takes the latest owner step, then the prior owner", async ()
       target: { kind: "host" },
       work: { address: null, open: { session: "undo", openId: "cells" } },
       custody: { current: () => true },
-      memory: () => ({}),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     { work: door, timeline: door.timeline },

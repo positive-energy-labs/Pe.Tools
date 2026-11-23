@@ -238,7 +238,6 @@ export async function mounted(
       target: { kind: "document", ref, key: fixtureDocumentKey(path) },
       work: { address: path, open: ref },
       custody: { current: () => true },
-      memory: () => ({}),
       address: {
         read: () => new URLSearchParams(search),
         write(next: URLSearchParams, history: unknown) {

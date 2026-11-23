@@ -32,7 +32,6 @@ export function OpenControls({ children }: { children: ReactNode }) {
         target: { kind: "host" },
         work: { address: null, open: null },
         custody: { current: () => active },
-        memory: () => ({}),
       },
       open.fingerprint,
     );

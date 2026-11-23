@@ -44,7 +44,11 @@ function mountPods(readings: NonNullable<Ports["readings"]>) {
     pods,
     {
       address: {
-        read: () => new URLSearchParams({ target: fixtureDocumentKey(address) }),
+        read: () =>
+          new URLSearchParams({
+            target: fixtureDocumentKey(address),
+            member: JSON.stringify({ kind: "ids", ids: [podMemberCode(ref)] }),
+          }),
         write() {},
         subscribe: () => () => {},
       },
@@ -52,7 +56,6 @@ function mountPods(readings: NonNullable<Ports["readings"]>) {
       target: { kind: "host" },
       work: { address, open: null },
       custody: { current: () => true },
-      memory: () => ({ member: { kind: "ids", ids: [podMemberCode(ref)] } }),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     {

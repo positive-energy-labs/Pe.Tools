@@ -3,7 +3,7 @@ import { fixtureTimeline } from "../shell/fixture-work-door";
 import { timelineReceipts } from "../../../host/src/reads/work-timeline";
 import { refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
-import { host as placesHost, seedPlaces, shellTestPorts } from "../workbench/places.test-support";
+import { host as placesHost, seedPlaces, shellTestPorts } from "#/shell/kernel-places.test-support";
 // @vitest-environment jsdom
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { useState, useSyncExternalStore } from "react";
@@ -158,7 +158,6 @@ test("S6 the route publishes its roster while a declared alone image is held", a
       work: { address: path, open: ref },
       address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
       custody: { current: () => true },
-      memory: () => ({}),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     {
@@ -366,7 +365,6 @@ test("JZ Families History offers published values and marks ambiguous publicatio
         target: { kind: "document", ref, key: fixtureDocumentKey(path) },
         work: { address: path, open: ref },
         custody: { current: () => true },
-        memory: () => ({}),
       },
       routeRegistry.families!.fingerprint,
       { work, sources: { "families.view": source } },
@@ -516,7 +514,7 @@ test("JZ Families History offers published values and marks ambiguous publicatio
           target: { kind: "document", ref, key: fixtureDocumentKey(path) },
           work: { address: path, open: ref },
           custody: { current: () => true },
-          memory: () => recordedPose.page,
+          recordedPage: recordedPose.page,
         },
         workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
         { sources: { "families.view": source } },
@@ -643,7 +641,6 @@ test("JZ DuctLoss numeric drafts refuse negatives without changing the URL and r
       target: { kind: "host" },
       work: { address: null, open: null },
       custody: { current: () => true },
-      memory: () => ({}),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     {
@@ -846,7 +843,6 @@ test("JZ Fans undo after apply: public write journey leaves an honest toolbar re
       work: { address: null, open: f.target.ref },
       address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
       custody: { current: () => true },
-      memory: () => ({}),
     },
     routeRegistry.fans!.fingerprint,
     {
@@ -1694,7 +1690,6 @@ async function pendingFamiliesChoice() {
       target: { kind: "document", ref: { session: "b03-families", openId: "project" } },
       work: { address: address("C:/Models/B03-Families.rvt"), open: null },
       custody: { current: () => true },
-      memory: () => ({}),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     {
@@ -2134,7 +2129,6 @@ test.each(["Fans", "Ducts"] as const)(
           work: { address: null, open: null },
           address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
           custody: { current: () => true },
-          memory: () => ({}),
         },
         workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
       );
@@ -2222,7 +2216,6 @@ test("JZ audit named subject choices preserve all none add and toggle without ra
       target: { kind: "document", ref, key: fixtureDocumentKey(path) },
       fixture: null,
       work: { address: documentPath, open: ref },
-      memory: () => ({ fan: { kind: "ids", ids: [unknown] } }),
       custody: { current: () => true },
       address: {
         read: () => new URLSearchParams(search),

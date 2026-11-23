@@ -72,12 +72,18 @@ function mountPods(fields: Record<string, never> = {}) {
   const mount = mountTypedRoute(
     pods,
     {
-      address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
+      address: {
+        read: () =>
+          new URLSearchParams({
+            member: JSON.stringify({ kind: "ids", ids: [podMemberCode(ref)] }),
+          }),
+        write() {},
+        subscribe: () => () => {},
+      },
       fixture: null,
       target: { kind: "host" },
       work: { address: null, open: null },
       custody: { current: () => true },
-      memory: () => ({ member: { kind: "ids", ids: [podMemberCode(ref)] } }),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     {

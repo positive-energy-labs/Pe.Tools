@@ -14,7 +14,7 @@ import { TestAttention } from "../test-attention";
 import { makeAtomRegistry } from "../shell/owner";
 import { mountTypedRoute } from "../shell/typed-mount";
 import { fixtureTimeline } from "../shell/fixture-work-door";
-import { testAddress } from "../shell/typed-place.test-support";
+import { testAddress } from "../shell/route-address.test-support";
 import { hostEventSource } from "../host/event-source.test-support";
 import { route } from "@pe/web-kernel/route/typed-route";
 import { module as fans } from "@pe/fans-web/route";
@@ -166,6 +166,13 @@ function pictureJourney() {
         fixture: null,
         work: { address: null, open: null },
         address: testAddress({
+          viewport: JSON.stringify({
+            kind: "orbit",
+            yaw: 225,
+            elev: 32,
+            zoom: 1,
+            pivot: [0, 0, 0],
+          }),
           fan: JSON.stringify({
             kind: "ids",
             ids: [
@@ -177,9 +184,6 @@ function pictureJourney() {
           }),
         }),
         custody: { current: () => true },
-        memory: () => ({
-          viewport: { kind: "orbit", yaw: 225, elev: 32, zoom: 1, pivot: [0, 0, 0] },
-        }),
       },
       stamp,
       {
@@ -602,7 +606,6 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
         subscribe: () => () => {},
       },
       custody: { current: () => true },
-      memory: () => ({}),
     },
     routeRegistry.fans!.fingerprint,
     { sources: { "fans.calc": source } },

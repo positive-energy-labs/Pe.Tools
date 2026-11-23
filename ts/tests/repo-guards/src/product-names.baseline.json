@@ -150,7 +150,7 @@
   "apps/web/src/workbench/chat-plugins.test.ts",
   "apps/web/src/workbench/provider/view.test.tsx",
   "apps/web/src/workbench/route-panes.test.tsx",
-  "apps/web/src/workbench/route-retention.test.tsx",
+  "apps/web/src/shell/kernel-retention.test.tsx",
   "apps/web/tests/dev-proxy.test.ts",
   "apps/web/tests/integration/products/duct-systems/cutover.test-support.ts",
   "apps/web/tests/integration/products/ducts/cutover.test-support.ts",

@@ -3,7 +3,7 @@ import { ListPopup } from "@pe/kit/lang/list-popup";
 import { documentKeyCodec } from "@pe/agent-contracts";
 import { inventoryOf, previousOf, useInventory } from "../host/resource-state";
 import type { AdmittedAddressPort } from "./typed-address";
-import type { PlaceInput } from "./typed-place";
+import type { PlaceInput } from "./typed-address";
 
 /** A choice pins this Place to a document key. */
 export function DocumentPicker({

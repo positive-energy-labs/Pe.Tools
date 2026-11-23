@@ -101,8 +101,14 @@ test.each(["with-from", "without-from", "path-only", "canonical-handle"] as cons
           target: { kind: "document", ref },
           work: { address: path, open: ref },
           custody: { current: () => true },
-          memory: () => ({ fan: { kind: "ids", ids: [stableFanKey(fan)] } }),
-          address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
+          address: {
+            read: () =>
+              new URLSearchParams({
+                fan: JSON.stringify({ kind: "ids", ids: [stableFanKey(fan)] }),
+              }),
+            write() {},
+            subscribe: () => () => {},
+          },
         },
         workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
         {

@@ -51,13 +51,13 @@ function undoOf(result: ReturnType<ReturnType<typeof kernel>["frame"]["dispatch"
 test("a retained frame reads immutable bytes and only the current minted view can dispatch", () => {
   const { frame, root } = kernel();
   const before = frame.view();
-  const layout = { pea: { folded: true } };
+  const layout = { start: { folded: true } };
   root.docked(true);
   const current = frame.view();
   expect(frame.dispatch(current, { kind: "layout", value: layout })).toEqual({ kind: "applied" });
-  layout.pea.folded = false;
-  expect(frame.read(frame.view())?.layout.panes.pea?.folded).toBe(true);
-  expect(frame.read(before)?.layout.panes.pea?.folded).toBe(false);
+  layout.start.folded = false;
+  expect(frame.read(frame.view())?.layout.panes.start?.folded).toBe(true);
+  expect(frame.read(before)?.layout.panes.start?.folded).toBe(false);
   expect(frame.read({ ...current })).toBeUndefined();
   expect(frame.dispatch({ ...frame.view() }, { kind: "drawer", value: true })).toEqual({
     kind: "stale",
@@ -208,6 +208,7 @@ test("the host receives truncation parks in transition order across existing Pla
       current = cut(1, current.Places.basis.rev + 1);
       return { kind: "committed", bases: current.Places.vector };
     },
+    () => [],
   );
   store.recordParks("tool", before, {
     ...before,

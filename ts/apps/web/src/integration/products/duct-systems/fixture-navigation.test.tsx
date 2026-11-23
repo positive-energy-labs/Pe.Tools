@@ -22,7 +22,7 @@ afterEach(() => {
   closes.splice(0).forEach((close) => close());
   vi.unstubAllGlobals();
 });
-async function arrive(href: string, memory: Record<string, unknown> = {}) {
+async function arrive(href: string) {
   expect(Object.values(ducts.spec.panes).filter((pane) => pane.kernel === "picture")).toHaveLength(
     1,
   );
@@ -57,7 +57,6 @@ async function arrive(href: string, memory: Record<string, unknown> = {}) {
         },
         subscribe: () => () => {},
       },
-      memory: () => memory,
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
@@ -93,11 +92,9 @@ test("MUAS-1 scene fix href reaches a rendering ducts mount", async () => {
 });
 
 const repairPort = { uniqueId: uniqueIdSchema.parse("navigation:10052051"), portIndex: 1 };
-test("a fan link replaces remembered systems and Clear closes the fan scope", async () => {
+test("a fan link excludes unrelated systems and Clear closes the fan scope", async () => {
   const fan = repairPort;
-  const { mount, url } = await arrive(ductsLink(fan, { fixture: "navigation" }), {
-    system: { kind: "ids", ids: [systemCode("SA Office")] },
-  });
+  const { mount, url } = await arrive(ductsLink(fan, { fixture: "navigation" }));
   expect(mount.page.read()).toMatchObject({ fan, system: { kind: "ids", ids: [] } });
   fireEvent.click(screen.getByRole("button", { name: "Clear systems" }));
   expect(mount.page.read()).toMatchObject({ fan: null, system: { kind: "ids", ids: [] } });

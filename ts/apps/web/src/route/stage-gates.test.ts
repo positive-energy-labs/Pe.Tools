@@ -71,7 +71,6 @@ test("closed gates acquire no pane read; closing releases it and shared reads su
       target: { kind: "host" },
       work: { address: null, open: null },
       custody: { current: () => true },
-      memory: () => ({}),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     {

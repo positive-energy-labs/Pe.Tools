@@ -14,9 +14,10 @@ import {
   useRouter,
 } from "@tanstack/react-router";
 import { useRouteActivity, type RouteActivityScope } from "@pe/web-kernel/route/activity";
-import { RetainedRoutes } from "#/shell/kernel-root";
-import { PlaceBoundary, admittedRouterAddress } from "#/shell/typed-place-boundary";
-import type { AdmittedPlace } from "#/shell/typed-place";
+import { RetainedRoutes, ShellKernelRoot, useRouteAddress } from "./kernel-root";
+import { admittedRouterAddress } from "./typed-address";
+import { hostList } from "./kernel-places.test-support";
+import { shellReadings } from "#/host/resource-stream";
 afterEach(cleanup);
 
 test.each(["families", "fans", "duct-systems"])(
@@ -35,30 +36,30 @@ test.each(["families", "fans", "duct-systems"])(
       link: `${path}?${query}`,
       at: "2026-11-07T03:00:00.000Z",
     };
-    const identity = {};
-    let held: AdmittedPlace<{ dispose(): void }> | undefined;
+    const host = hostList();
+    const readings = shellReadings(host.stream);
+    let held: ReturnType<typeof useRouteAddress> | undefined;
     function Tool() {
       const router = useRouter();
       const address = useMemo(() => admittedRouterAddress(router.history), [router]);
-      return (
-        <PlaceBoundary identity={identity} path={path} address={address}>
-          {(place) => {
-            held = place;
-            return <output>{place.address.read().toString()}</output>;
-          }}
-        </PlaceBoundary>
-      );
+      held = useRouteAddress(route, address);
+      return <output>{held.address.read().toString()}</output>;
     }
     function Root() {
       const location = useRouterState({ select: (state) => state.location });
       return (
-        <RetainedRoutes
-          route={location.pathname === path ? route : null}
-          active={location.pathname === path ? { id: tab.id } : null}
-          tabs={[tab]}
-          ready
-          renderRoute={(body) => body}
-        />
+        <ShellKernelRoot
+          readings={readings}
+          savePlaces={async () => ({ kind: "refused", reason: "closed" })}
+        >
+          <RetainedRoutes
+            route={location.pathname === path ? route : null}
+            active={location.pathname === path ? { id: tab.id } : null}
+            tabs={[tab]}
+            ready
+            renderRoute={(body) => body}
+          />
+        </ShellKernelRoot>
       );
     }
     const root = createRootRoute({ component: Root });
@@ -71,15 +72,18 @@ test.each(["families", "fans", "duct-systems"])(
     });
     await router.load();
     render(<RouterProvider router={router} />);
-    await waitFor(() => expect(held?.current()).toBe(true));
-    const original = held;
+    await waitFor(() => expect(held?.admission?.current()).toBe(true));
+    const original = held?.address;
     expect(held!.address.read().toString()).toBe(query.toString());
     await act(() => router.navigate({ to: "/" }));
     // The hidden tree must retain all four inputs, before target/Work re-admission can run.
-    expect(held!.address.read().toString()).toBe(query.toString());
+    held?.address.write(new URLSearchParams("stale=1"), "replace");
+    expect(held?.address.read().toString()).toBe(query.toString());
+    expect(router.state.location.pathname).toBe("/");
+    expect(router.history.location.search).toBe("");
     await act(() => router.navigate({ href: `${path}?${query}` }));
-    await waitFor(() => expect(held!.current()).toBe(true));
-    expect(held).toBe(original);
+    await waitFor(() => expect(held?.admission?.current()).toBe(true));
+    expect(held?.address).toBe(original);
     expect(held!.address.read().toString()).toBe(query.toString());
   },
 );

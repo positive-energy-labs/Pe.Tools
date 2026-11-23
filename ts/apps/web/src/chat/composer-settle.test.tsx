@@ -53,7 +53,6 @@ test("D26 the real composer goes from working to settled, or failed at its refus
       target: null,
       fixture: "send",
       work: { address: null, open: null },
-      memory: () => ({}),
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

@@ -59,7 +59,6 @@ function held(
       target: { kind: "document", ref: { session: "busy", openId: "rooms" } },
       work: { address: null, open: { session: "busy", openId: "rooms" } },
       custody: { current: () => custody.current },
-      memory: () => ({}),
     },
     fingerprint,
     {
@@ -113,7 +112,6 @@ test("6.1 a pane whose reading is pending says aria-busy, and clears it when the
       target: { kind: "document", ref: { session: "busy", openId: "rooms" } },
       work: { address: null, open: { session: "busy", openId: "rooms" } },
       custody: { current: () => true },
-      memory: () => ({}),
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     {

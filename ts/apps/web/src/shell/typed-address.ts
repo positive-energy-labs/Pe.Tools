@@ -1,3 +1,6 @@
+import type { Address, DocumentRef, ExecutionTarget } from "@pe/agent-contracts";
+import type { AdmissionPort } from "./admission-port";
+import { routerEntryToken, type EntryHistory } from "./router-entry-history";
 import type { AdmissionEntry } from "./admission";
 
 type AddressHistory = "push" | "replace";
@@ -19,4 +22,46 @@ export interface AdmittedAddressPort {
   write(search: URLSearchParams, history: AddressHistory, picker?: boolean): void;
   /** `traversed`: the address was reached by Back or Forward, so the entry is not ours to rewrite. */
   subscribe(listener: (traversed?: boolean) => void): () => void;
+}
+
+export type PlaceInput = Readonly<{
+  address: AdmittedAddressPort;
+  fixture: string | null;
+  target: ExecutionTarget | null;
+  work: Readonly<{ address: Address | null; open: DocumentRef | null }>;
+  custody: Readonly<{ current(): boolean }>;
+  recordedPage?: Readonly<Record<string, unknown>>;
+  history?: import("./history.ts").HistorySnapshot;
+  readOnly?: boolean;
+  publicationInstance?: string;
+  admission?: AdmissionPort;
+}>;
+
+/** The router's existing history is the only URL owner; writes also notify Back/Forward listeners. */
+export function admittedRouterAddress(history: EntryHistory): AdmittedAddressPort {
+  return {
+    read: () => new URLSearchParams(history.location.search),
+    entry: () => routerEntryToken(history.location.state).id,
+    historyEntry: () => {
+      const state = history.location.state;
+      const entry = routerEntryToken(state);
+      return {
+        token: entry.id,
+        position: state.__TSR_index,
+        checkpoint: entry.admission,
+        picker: "__peDocumentPick" in state && state.__peDocumentPick === true,
+      };
+    },
+    checkpoint: (entry) => history.recordAdmission?.(entry),
+    write(search, mode, picker) {
+      const query = search.toString();
+      // Carry the entry's state: a dropped route-tab tag left the tab without custody until re-render.
+      history[mode](
+        `${history.location.pathname}${query ? `?${query}` : ""}${history.location.hash}`,
+        { ...history.location.state, __peDocumentPick: picker === true },
+      );
+    },
+    subscribe: (listener) =>
+      history.subscribe(({ action }) => listener(/^(BACK|FORWARD|GO)$/.test(action.type))),
+  };
 }

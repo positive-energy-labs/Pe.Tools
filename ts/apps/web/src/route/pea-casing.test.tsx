@@ -163,7 +163,6 @@ test.each([
       target: null,
       fixture: null,
       work: { address: null, open: null },
-      memory: () => ({}),
       custody: { current: () => true },
       address: {
         read: () => search,

@@ -5,7 +5,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useContext, useMemo, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import { seedPlaces, shellTestPorts } from "../places.test-support";
+import { seedPlaces, shellTestPorts } from "#/shell/kernel-places.test-support";
 import {
   createMemoryHistory,
   createRootRoute,

@@ -249,7 +249,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       new URL(await p.url()).pathname === "/pea" &&
       (await p.has(/^Expand tools$/i)) &&
       (await p.read<boolean>(`(() => {
-        const root = document.querySelector('section[data-slot="pane"][data-pane-id="tools"]');
+        const root = document.querySelector('section[data-slot="pane"][data-pane-id="end"]');
         return Boolean(root && [...root.querySelectorAll('[data-route-tab]')].every(e => !e.getClientRects().length));
       })()`));
     const openPea = async (what: string) => {
@@ -545,7 +545,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         await p.until(
           async () =>
             p.read<boolean>(
-              `document.querySelector('[data-pane-id="tools"]')?.closest('[data-slot="pane-split"]')?.getAttribute('data-axis') === ${JSON.stringify(axis)}`,
+              `document.querySelector('[data-pane-id="end"]')?.closest('[data-slot="pane-split"]')?.getAttribute('data-axis') === ${JSON.stringify(axis)}`,
             ),
           `${width}px dock reaches its ${axis} layout`,
         );
@@ -561,7 +561,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           return { viewport: innerWidth, document: document.documentElement.scrollWidth,
             composer: composer?.getBoundingClientRect().width ?? 0,
             pea: [...document.querySelectorAll('[data-chat="surface"]')].find(e => e.getClientRects().length)?.getBoundingClientRect().width ?? 0,
-            tools: document.querySelector('[data-pane-id="tools"]')?.getBoundingClientRect().width ?? 0,
+            tools: document.querySelector('[data-pane-id="end"]')?.getBoundingClientRect().width ?? 0,
             density: document.documentElement.getAttribute('data-density') };
         })()`);
         expect(layout.viewport).toBe(width);
@@ -719,7 +719,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       expect(await currentPlaceId()).toBe(browserPlaceId);
       expect(
         await p.read<string[]>(
-          `[...document.querySelectorAll('[data-pane-id="tools"] button[data-tone="commit"], [data-pane-id="tools"] button[data-kind="commit"]')].filter(${visible}).filter(e => !e.disabled && e.getAttribute('aria-disabled') !== 'true' && !e.hasAttribute('data-disabled')).map(e => e.getAttribute('aria-label') || e.textContent)`,
+          `[...document.querySelectorAll('[data-pane-id="end"] button[data-tone="commit"], [data-pane-id="end"] button[data-kind="commit"]')].filter(${visible}).filter(e => !e.disabled && e.getAttribute('aria-disabled') !== 'true' && !e.hasAttribute('data-disabled')).map(e => e.getAttribute('aria-label') || e.textContent)`,
         ),
       ).toEqual([]);
       expect(await workEvidence(seed.productHome)).toEqual(initial);

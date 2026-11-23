@@ -20,7 +20,7 @@ import { registerBuiltinContributions } from "./builtin-contributions";
 
 registerBuiltinContributions();
 import { RestoreShellPage, RetainedRoutes, ShellKernelRoot } from "./kernel-root";
-import { hostList } from "../workbench/places.test-support";
+import { hostList } from "#/shell/kernel-places.test-support";
 import { searchCodec } from "../route/address-transport";
 import { hosted, type JourneyDocument, type Native } from "./mounted-journey.test-support";
 import { StandaloneBand } from "./band.test-support";
@@ -173,10 +173,8 @@ export async function targetJourney(
   const Tool = () => <TypedShell module={module} fingerprint={routeRegistry[route]!.fingerprint} />;
   const root = createRootRoute({
     component: () => (
-      <>
-        <ShellKernelRoot readings={placeHost.readings} savePlaces={placeHost.savePlaces}>
-          <RestoreShellPage />
-        </ShellKernelRoot>
+      <ShellKernelRoot readings={placeHost.readings} savePlaces={placeHost.savePlaces}>
+        <RestoreShellPage />
         {start.browserHistory ? (
           <RetainedRoutes
             route={route}
@@ -188,7 +186,7 @@ export async function targetJourney(
         ) : (
           <Tool />
         )}
-      </>
+      </ShellKernelRoot>
     ),
   });
   const href = (search: URLSearchParams) => `${path}?${search}`;

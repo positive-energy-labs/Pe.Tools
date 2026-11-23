@@ -7,7 +7,8 @@ import {
   type TargetInventory,
 } from "@pe/agent-contracts";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture";
-import { retainSoleDocument, parseTarget } from "./route-target";
+import { parseTarget } from "./route-target";
+import { readSoleTarget } from "../shell/kernel";
 import { searchCodec } from "./address-transport";
 import { routeAddress } from "@pe/agent-contracts";
 
@@ -51,18 +52,18 @@ test("an incomplete or failed census retains the exact fallback; a confirmed clo
       ],
     },
   ]);
-  const first = retainSoleDocument(machine, null);
+  const first = readSoleTarget(machine, null);
   expect(first).toMatchObject({
     busy: false,
     request: { key: fixtureDocumentKey({ session: "one", openId: "doc" }) },
   });
   const slow = structuredClone(machine);
   Object.assign(slow.legs, { attachments: { ...slow.legs.attachments!, error: "Revit is busy" } });
-  expect(retainSoleDocument(slow, first.request)).toEqual({ request: first.request, busy: true });
+  expect(readSoleTarget(slow, first.request)).toEqual({ request: first.request, busy: true });
   Object.assign(slow.legs, { attachments: machine.legs.attachments! });
   Object.assign(slow.revit.sessions![0]!.attachment!, { documents: null });
-  expect(retainSoleDocument(slow, first.request)).toEqual({ request: first.request, busy: true });
-  expect(retainSoleDocument(machineFixture(), first.request)).toEqual({
+  expect(readSoleTarget(slow, first.request)).toEqual({ request: first.request, busy: true });
+  expect(readSoleTarget(machineFixture(), first.request)).toEqual({
     request: null,
     busy: false,
   });
@@ -95,8 +96,8 @@ test("N4: a fresh page mid-read (machine census busy, nothing kept) binds the li
       },
     },
   };
-  expect(retainSoleDocument(busy, null)).toEqual({ request: null, busy: true });
-  expect(retainSoleDocument(busy, null, live)).toEqual({
+  expect(readSoleTarget(busy, null)).toEqual({ request: null, busy: true });
+  expect(readSoleTarget(busy, null, live)).toEqual({
     request: { kind: "document", key },
     busy: true,
   });
@@ -113,17 +114,17 @@ test("N4: a fresh page mid-read (machine census busy, nothing kept) binds the li
       },
     },
   };
-  expect(retainSoleDocument(busy, null, two).request).toBeNull();
+  expect(readSoleTarget(busy, null, two).request).toBeNull();
   const kept = { kind: "document" as const, key };
-  expect(retainSoleDocument(busy, kept, two).request).toBe(kept);
+  expect(readSoleTarget(busy, kept, two).request).toBe(kept);
   const closed = { kind: "document" as const, key: fixtureDocumentKey("closed") };
-  expect(retainSoleDocument(busy, closed, live).request).toEqual(kept);
+  expect(readSoleTarget(busy, closed, live).request).toEqual(kept);
 
   // Live inventory does not carry access. Later evidence for this exact open can exclude it.
   Object.assign(machine.revit.sessions![0]!.attachment!.documents![0]!, {
     access: { kind: "pea", acquisition: "pea-open" },
   });
-  expect(retainSoleDocument(machine, kept, live).request).toBeNull();
+  expect(readSoleTarget(machine, kept, live).request).toBeNull();
 });
 
 test("a reconnecting attachment does not confirm that the automatic document closed", () => {
@@ -141,10 +142,10 @@ test("a reconnecting attachment does not confirm that the automatic document clo
       ],
     },
   ]);
-  const first = retainSoleDocument(machine, null);
+  const first = readSoleTarget(machine, null);
   const reconnecting = structuredClone(machine);
   Object.assign(reconnecting.revit.sessions![0]!, { attachment: null });
-  expect(retainSoleDocument(reconnecting, first.request)).toEqual({
+  expect(readSoleTarget(reconnecting, first.request)).toEqual({
     request: first.request,
     busy: true,
   });
@@ -194,14 +195,14 @@ test("an automatic target is tab memory while still open, even if preview opens 
       isFamilyDocument: false,
     },
   ];
-  const first = retainSoleDocument(machineFixture([{ session: "one", documents: docs }]), null);
+  const first = readSoleTarget(machineFixture([{ session: "one", documents: docs }]), null);
   const expanded = machineFixture([
     {
       session: "one",
       documents: [...docs, { ...docs[0]!, openId: "family", isFamilyDocument: true }],
     },
   ]);
-  expect(retainSoleDocument(expanded, first.request)).toMatchObject({ request: first.request });
+  expect(readSoleTarget(expanded, first.request)).toMatchObject({ request: first.request });
 });
 
 test("a route link and router navigation encode the SDK key once", () => {

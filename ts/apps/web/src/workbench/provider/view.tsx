@@ -90,13 +90,13 @@ export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const [draft, setDraft] = useState<HeadDraft>(EMPTY_HEAD);
   // Undefined until the human picks or clears: the draft then shows the sole user document, if any.
   const [chosenTarget, setDraftTarget] = useState<DocumentRequest | null>();
-  const { frame, view } = useTargetReader();
+  const { draftTarget: readDraftTarget } = useTargetReader();
   // Owner ruling 2026-11-13 (row 12): a draft binds to the document the URL's `?target` names. A pin
   // that names a document which is not open binds nothing: the sole user document is the default
   // only when the URL names no document, never a guess in place of the one it named. This is the
   // draft's one owner; the picker draws it.
   const targetDefault = useMachineSlice((reading) =>
-    frame.draftTarget(view, search.target, machineOf(reading)),
+    readDraftTarget(search.target, machineOf(reading)),
   );
   const draftTarget = chosenTarget !== undefined ? chosenTarget : targetDefault;
   const [error, setError] = useState<string>();

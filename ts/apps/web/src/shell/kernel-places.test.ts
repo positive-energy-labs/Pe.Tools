@@ -3,7 +3,7 @@ import { expect, test } from "vite-plus/test";
 import { waitFor } from "@testing-library/react";
 import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { hostList, testShell } from "./places.test-support";
+import { hostList, testShell } from "./kernel-places.test-support";
 import type { Readings } from "#/host/resource-stream";
 
 const tab = {

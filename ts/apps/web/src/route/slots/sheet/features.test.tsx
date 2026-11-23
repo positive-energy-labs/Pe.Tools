@@ -489,7 +489,6 @@ test.each(["ready", "stale"] as const)(
         work: { address: null, open: target.ref },
         address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
         custody: { current: () => true },
-        memory: () => ({}),
       },
       workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
       {

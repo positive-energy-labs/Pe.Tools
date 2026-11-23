@@ -646,7 +646,6 @@ test("JZ Open machine census: sampling drift lists documents; content conflict n
         fixture: null,
         work: { address: null, open: null },
         address: { read: () => new URLSearchParams(), write() {}, subscribe: () => () => {} },
-        memory: () => ({}),
         custody: { current: () => true },
       },
       workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
