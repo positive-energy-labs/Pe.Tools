@@ -1,4 +1,3 @@
-import { decodePeRevitPayload } from "@pe/host-contracts/pe-revit-cli";
 import { z } from "zod";
 import {
   nativeProcessSchema,
