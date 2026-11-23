@@ -11,6 +11,7 @@ import {
   type WorkWriteAck,
 } from "@pe/agent-contracts";
 import type { InvocationOutcome, ActionStatus } from "@pe/agent-contracts";
+import { compareRevision } from "./basis.ts";
 export interface TimelineEntry {
   kind: "invocation" | "receipt" | "checkpoint" | "feed";
   at: string | number;
@@ -233,7 +234,7 @@ export function createWorkJournal(key: WorkKey) {
       if (intent.input.press && intent.input.press === acknowledged.press) intents.delete(id);
     const ack = structuredClone(acknowledged);
     // Local callbacks and the host stream can deliver the same acknowledgement twice.
-    if (revision !== null && ack.revision <= revision) return;
+    if (revision !== null && compareRevision(ack.revision, revision) <= 0) return;
     if (revision !== null && ack.base !== revision)
       for (const step of [...undo, ...redo]) supersede(step, ack.revision, []);
     revision = ack.revision;
@@ -582,7 +583,7 @@ export function createWorkJournal(key: WorkKey) {
         { kind: "ready" }
       >["history"],
     ) {
-      if (revision !== null && snapshot.revision < revision) return;
+      if (revision !== null && compareRevision(snapshot.revision, revision) < 0) return;
       clear();
       sending = null;
       revision = null;
@@ -616,8 +617,9 @@ export function createWorkJournal(key: WorkKey) {
     /** A read proves values only at its own revision; a newer acknowledgement invalidates it. */
     observe(snapshot: { revision: number; doc: unknown }) {
       // A delayed Reading cannot erase already accepted history. A revision is not a lifetime id.
-      if (revision !== null && snapshot.revision < revision) return;
-      if (!current || snapshot.revision >= current.revision) current = structuredClone(snapshot);
+      if (revision !== null && compareRevision(snapshot.revision, revision) < 0) return;
+      if (!current || compareRevision(snapshot.revision, current.revision) >= 0)
+        current = structuredClone(snapshot);
     },
     /** Attach cloneable presentation to an accepted press, including a late Reading result. */
     describe(press: string, detail: Partial<JournalDetail>) {

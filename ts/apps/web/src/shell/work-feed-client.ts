@@ -4,6 +4,7 @@ import {
   type WorkFeedFailure,
 } from "../../../../packages/agent-contracts/src/work-journal-door";
 import { z } from "zod";
+import { compareRevision, createBasisRatchet, revisionBasis } from "@pe/runtime/basis";
 import { isReadEffect } from "@pe/host-contracts/contracts";
 import {
   actionStatusSchema,
@@ -22,7 +23,6 @@ import { writeRouteWork } from "../route/host";
 import { submitAction } from "../../../../packages/mcps/src/shared/action-client";
 import type {
   AcceptedResult,
-  WorkWriteOutcome,
   JournalCommandId,
 } from "../../../../packages/agent-contracts/src/work-journal-door";
 import type { CausalParentId } from "../../../../packages/agent-contracts/src/route-kernel-page";
@@ -247,7 +247,7 @@ const snapshotSchema = z.object({
   doc: z.unknown(),
   history: z.object({ acks: z.array(workWriteAckSchema), from: z.number().int().nonnegative() }),
 });
-import { completion, workOutcome, failedWrite } from "./work-door-observation";
+import { observeJournalResult, observeWorkWrite, workOutcome } from "./work-door-observation";
 // The shared Reading transport outlives shell/target remounts in this tab. A registration
 // mismatch latches until reload; recreating a client must never retry against other bytes.
 const reloadFailures = new WeakMap<Readings, Map<string, WorkFeedFailure>>();
@@ -363,57 +363,48 @@ export function createWorkFeedClient(
       };
     },
     submitWork(scope, write, invocation) {
-      return completion<WorkWriteOutcome>({ kind: "pending" }, async () => {
-        try {
-          const outcome = workOutcome(await ports.write(scope.key, write, invocation));
-          if (outcome.kind === "accepted" && workKey(outcome.ack.key) !== workKey(scope.key))
-            throw Error("Work response belongs to another Work");
-          return outcome;
-        } catch (error) {
-          return failedWrite(error);
-        }
+      return observeWorkWrite(async () => {
+        const outcome = workOutcome(await ports.write(scope.key, write, invocation));
+        if (outcome.kind === "accepted" && workKey(outcome.ack.key) !== workKey(scope.key))
+          throw Error("Work response belongs to another Work");
+        return outcome;
       });
     },
     submit(command) {
       const id = command.id as JournalCommandId;
       replay.set(id, { kind: "pending" });
-      const observation = completion<AcceptedResult>({ kind: "pending" }, async () => {
-        let result: AcceptedResult;
-        try {
-          const row = await ports.submit(command);
-          result =
-            row.state === "answered"
-              ? { kind: "accepted-native", outcome: "committed", result: row.result }
-              : row.state === "detached"
-                ? { kind: "pending" }
-                : row.state === "succeeded"
-                  ? {
-                      kind: "accepted-native",
-                      receiptId: row.id,
-                      outcome: "committed",
-                      result: row.result,
-                    }
-                  : row.state === "unknown"
-                    ? {
-                        kind: "accepted-native",
-                        receiptId: row.id,
-                        outcome: "unknown-until-reconciled",
-                      }
-                    : {
-                        kind: "rejected",
-                        failure: "failed",
-                        problem: "error" in row ? row.error : row.state,
-                      };
-        } catch (error) {
-          result = { kind: "rejected", failure: "unavailable", problem: String(error) };
-        }
+      const observation = observeJournalResult(async () => {
+        const row = await ports.submit(command);
+        return row.state === "answered"
+          ? { kind: "accepted-native", outcome: "committed", result: row.result }
+          : row.state === "detached"
+            ? { kind: "pending" }
+            : row.state === "succeeded"
+              ? {
+                  kind: "accepted-native",
+                  receiptId: row.id,
+                  outcome: "committed",
+                  result: row.result,
+                }
+              : row.state === "unknown"
+                ? {
+                    kind: "accepted-native",
+                    receiptId: row.id,
+                    outcome: "unknown-until-reconciled",
+                  }
+                : {
+                    kind: "rejected",
+                    failure: "failed",
+                    problem: "error" in row ? row.error : row.state,
+                  };
+      });
+      void observation.result.then((result) => {
         replay.set(id, result);
         while (replay.size > replayLimit) {
           const evict = [...replay].find(([, value]) => value.kind !== "pending")?.[0];
           if (!evict) break;
           replay.delete(evict);
         }
-        return result;
       });
       return {
         lifetime: "command",
@@ -427,7 +418,9 @@ export function createWorkFeedClient(
         subscribe(deliver, end) {
           let closed = false;
           let acquiring = true;
-          let revision: number | null = null;
+          let revisions = createBasisRatchet<undefined>();
+          const advance = (revision: number) =>
+            revisions.offer(revisionBasis(revision), { kind: "success", value: undefined });
           let stopAcks = () => {};
           let stopSnapshot = () => {};
           const buffered: WorkWriteAck[] = [];
@@ -458,7 +451,8 @@ export function createWorkFeedClient(
             end();
           };
           const recover = (to: number) => {
-            if (closed || acquiring || revision === null) return;
+            const revision = revisions.read()?.basis.rev;
+            if (closed || acquiring || revision === undefined) return;
             acquiring = true;
             emit({ kind: "gap", from: revision + 1, to });
             emit({ kind: "pending" });
@@ -478,22 +472,40 @@ export function createWorkFeedClient(
               buffered.sort((a, b) => a.revision - b.revision);
               while (!closed && !acquiring && buffered.length) {
                 const ack = buffered[0]!;
-                if (ack.revision <= revision!) {
+                const revision = revisions.read()!.basis.rev;
+                if (compareRevision(ack.revision, revision) <= 0) {
                   buffered.shift();
                   continue;
                 }
-                if (ack.revision !== revision! + 1 || ack.base !== revision) {
+                if (ack.revision !== revision + 1 || ack.base !== revision) {
                   recover(ack.revision);
-                  if (!acquiring && revision! >= ack.revision - 1) continue;
+                  if (!acquiring && revisions.read()!.basis.rev >= ack.revision - 1) continue;
                   break;
                 }
                 buffered.shift();
-                revision = ack.revision;
+                advance(ack.revision);
                 emit({ kind: "ack", ack });
               }
             } finally {
               draining = false;
             }
+          };
+          const receiveSnapshot = (value: unknown) => {
+            if (value === null) {
+              buffered.length = 0;
+              revisions = createBasisRatchet();
+              emit({ kind: "absent" });
+              return;
+            }
+            const parsed = snapshotSchema.safeParse(value);
+            if (!parsed.success) return fail(parsed.error.message);
+            const { handle, revision, doc, history } = parsed.data;
+            const accepted = advance(revision);
+            // Equal revisions can complete a reacquisition. A delayed older snapshot cannot.
+            if (!accepted && revision !== revisions.read()?.basis.rev) return;
+            acquiring = false;
+            emit({ kind: "ready", snapshot: { handle, revision, value: doc }, history });
+            drain();
           };
           emit({ kind: "pending" });
           const mismatch = reload.get(`${scope.route}:${scope.fingerprint}`);
@@ -529,25 +541,7 @@ export function createWorkFeedClient(
                   );
                 if (frame.kind === "gap")
                   return fail("Work acknowledgement transport lost an unknown revision interval");
-                if (frame.kind === "snapshot" && acquiring) {
-                  if (frame.value === null) {
-                    buffered.length = 0;
-                    revision = null;
-                    emit({ kind: "absent" });
-                    return;
-                  }
-                  const parsed = snapshotSchema.safeParse(frame.value);
-                  if (!parsed.success) return fail(parsed.error.message);
-                  revision = parsed.data.revision;
-                  acquiring = false;
-                  emit({
-                    kind: "ready",
-                    snapshot: { handle: parsed.data.handle, revision, value: parsed.data.doc },
-                    history: parsed.data.history,
-                  });
-                  drain();
-                  return;
-                }
+                if (frame.kind === "snapshot" && acquiring) return receiveSnapshot(frame.value);
                 if (frame.kind !== "event") return;
                 const parsed = workWriteAckSchema.safeParse(frame.value);
                 if (!parsed.success) return fail(parsed.error.message);
@@ -573,23 +567,7 @@ export function createWorkFeedClient(
                   frame.failure ? workFeedFailureMessage(frame.failure) : frame.error,
                   frame.failure,
                 );
-              if (!acquiring || frame.kind !== "snapshot") return;
-              if (frame.value === null) {
-                buffered.length = 0;
-                revision = null;
-                emit({ kind: "absent" });
-                return;
-              }
-              const parsed = snapshotSchema.safeParse(frame.value);
-              if (!parsed.success) return fail(parsed.error.message);
-              revision = parsed.data.revision;
-              acquiring = false;
-              emit({
-                kind: "ready",
-                snapshot: { handle: parsed.data.handle, revision, value: parsed.data.doc },
-                history: parsed.data.history,
-              });
-              drain();
+              if (acquiring && frame.kind === "snapshot") receiveSnapshot(frame.value);
             });
             if (closed) stopSnapshot();
           } catch (error) {

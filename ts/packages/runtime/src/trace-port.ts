@@ -1,0 +1,66 @@
+import type { Basis } from "./basis.ts";
+import type { ObligationEvent } from "./obligation.ts";
+
+type ReadingMark = { readonly basis: Basis; readonly kind: "success" | "failure" };
+
+type RuntimeTraceInput =
+  | { readonly kind: "basis"; readonly incoming: ReadingMark; readonly current: ReadingMark }
+  | {
+      readonly kind: "obligation";
+      readonly signal: ObligationEvent;
+      readonly terminal: "pending" | Exclude<ObligationEvent, "open" | "waiting">;
+      readonly emitted: boolean;
+    }
+  | {
+      readonly kind: "set-aside";
+      readonly attempt: number;
+      readonly retained: number;
+      readonly wrote: boolean;
+    }
+  | {
+      readonly kind: "notices";
+      readonly recorded: boolean;
+      readonly retained: number | null;
+      readonly expose: boolean;
+      readonly count: number;
+      readonly shown: number | null;
+    };
+
+export type RuntimeTraceEvent = RuntimeTraceInput & { readonly source: number };
+export type RuntimeTraceSink = (event: RuntimeTraceEvent) => void;
+
+let sink: { readonly observe: RuntimeTraceSink } | undefined;
+const ids = new WeakMap<object, number>();
+let nextId = 0;
+
+/** Install a synchronous observation sink. Restore nested captures in reverse order. */
+export function setRuntimeTraceSink(next: RuntimeTraceSink): () => void {
+  const previous = sink;
+  const binding = { observe: next };
+  sink = binding;
+  return () => {
+    if (sink === binding) sink = previous;
+  };
+}
+
+function traceId(identity: object): number {
+  let id = ids.get(identity);
+  if (id === undefined) {
+    id = ++nextId;
+    ids.set(identity, id);
+  }
+  return id;
+}
+
+/** Capture only structural evidence. Payloads and error messages stay with the caller. */
+export function emitRuntimeTrace(
+  source: object,
+  event: (id: (identity: object) => number) => RuntimeTraceInput,
+): void {
+  if (!sink) return;
+  try {
+    sink.observe({ ...event(traceId), source: traceId(source) });
+  } catch {
+    // A diagnostic sink has no authority over settlement or delivery.
+  }
+}

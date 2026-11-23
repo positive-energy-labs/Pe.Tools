@@ -1,0 +1,101 @@
+// Run from ts/: node tools/kernel-tla/models/KernelBasisRatchetReplay.ts <capture.json> [...]
+import { spawnSync } from "node:child_process";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { RuntimeTraceEvent } from "../../../packages/runtime/src/trace-port.ts";
+
+type TlaValue =
+  | boolean
+  | number
+  | string
+  | null
+  | readonly TlaValue[]
+  | {
+      readonly [key: string]: TlaValue;
+    };
+
+function tla(value: TlaValue): string {
+  if (value === null) return "0";
+  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+  if (Array.isArray(value)) return `<<${value.map(tla).join(", ")}>>`;
+  if (typeof value === "object")
+    return `[${Object.entries(value)
+      .map(([key, field]) => `${key} |-> ${tla(field)}`)
+      .join(", ")}]`;
+  return JSON.stringify(value);
+}
+
+function capture(paths: readonly string[]): RuntimeTraceEvent[] {
+  let ids = 0;
+  return paths.flatMap((path) => {
+    const sources = new Map<number, number>();
+    const events = JSON.parse(readFileSync(path, "utf8")) as RuntimeTraceEvent[];
+    return events.map((event) => {
+      if (!sources.has(event.source)) sources.set(event.source, ++ids);
+      return { ...event, source: sources.get(event.source)! };
+    });
+  });
+}
+
+const paths = process.argv.slice(2);
+if (!paths.length || !process.env.PE_TLA_LOG)
+  throw Error("Provide at least one test capture and set PE_TLA_LOG");
+const events = capture(paths);
+const stale = events.findIndex(
+  (event) =>
+    event.kind === "basis" &&
+    JSON.stringify(event.incoming.basis) !== JSON.stringify(event.current.basis),
+);
+const late = events.findIndex(
+  (event) =>
+    event.kind === "obligation" &&
+    !event.emitted &&
+    (event.signal === "resolve" || event.signal === "reject"),
+);
+const notice = events.findIndex(
+  (event) => event.kind === "notices" && event.recorded && event.count === 1,
+);
+if (stale < 0 || late < 0 || notice < 0)
+  throw Error(
+    "Capture must reach stale delivery, late settlement, and an exposed set-aside record",
+  );
+
+const model = "KernelBasisRatchetReplayWitness";
+const models = dirname(fileURLToPath(import.meta.url));
+const config = (events: string) =>
+  `INIT Init\nNEXT Next\nCONSTANT Events <- ${events}\nINVARIANT TraceConforms\n`;
+const files = {
+  [`${model}.tla`]: `---- MODULE ${model} ----
+EXTENDS KernelBasisRatchetReplay
+Trace == <<\n  ${events.map(tla).join(",\n  ")}\n>>
+AcceptStale == [Trace EXCEPT ![${stale + 1}].current = Trace[${stale + 1}].incoming]
+DoubleEmit == [Trace EXCEPT ![${late + 1}].emitted = TRUE]
+CacheNotice == [Trace EXCEPT ![${notice + 1}].shown = 0, ![${notice + 1}].count = 0]
+====
+`,
+  [`${model}.cfg`]: config("Trace"),
+  ...Object.fromEntries(
+    ["AcceptStale", "DoubleEmit", "CacheNotice"].map((drift) => [
+      `${model}__Mutant_${drift}.cfg`,
+      `\\* target: TraceConforms\n${config(drift)}`,
+    ]),
+  ),
+};
+
+const written: string[] = [];
+try {
+  for (const [file, contents] of Object.entries(files)) {
+    const path = join(models, file);
+    writeFileSync(path, contents, { flag: "wx" });
+    written.push(path);
+  }
+  const run = spawnSync("pnpm", ["tla", "check", model, "--mutants"], {
+    cwd: join(models, "../../.."),
+    stdio: "inherit",
+  });
+  if (run.error) throw run.error;
+  process.exitCode = run.status ?? 1;
+} finally {
+  for (const path of written) unlinkSync(path);
+}

@@ -245,6 +245,22 @@ test("ack invalidation after a ready snapshot requests a new snapshot instead of
   h.unsubscribe();
 });
 
+test("neither subscription can replace acquired Work with an older recovery snapshot", () => {
+  const h = harness();
+  h.emit("work-acks", snapshot(2));
+  h.emit("work-acks", ack(4));
+  expect(h.values.slice(-2)).toEqual([{ kind: "gap", from: 3, to: 4 }, { kind: "pending" }]);
+  h.emit("work", snapshot(1));
+  h.emit("work-acks", snapshot(1));
+  expect(h.values.at(-1)).toEqual({ kind: "pending" });
+  h.emit("work", snapshot(3));
+  expect(
+    h.values.filter((value) => value.kind === "ready").map(({ snapshot }) => snapshot.revision),
+  ).toEqual([2, 3]);
+  expect(h.values.at(-1)).toMatchObject({ kind: "ack", ack: { revision: 4 } });
+  h.unsubscribe();
+});
+
 test("subscribe before snapshot, buffer and sort acks, drop revisions covered by snapshot", () => {
   const h = harness([ack(3), ack(1), ack(2)]);
   expect(h.order).toEqual(["work-acks", "work"]);

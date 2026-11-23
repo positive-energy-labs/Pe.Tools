@@ -1,51 +1,102 @@
 ---- MODULE KernelNotices ----
-EXTENDS Naturals
+EXTENDS Naturals, TLC
 
-CONSTANT Drift
+CONSTANTS Drift, ReasonA, ReasonB, NoReason
 
-Reasons == {"held", "failed"}
+Reasons == {ReasonA, ReasonB}
+Surfaces == {"history", "banner"}
+Readers == Surfaces \cup {"pea"}
+Symmetry == Permutations(Reasons)
 
-\* setAside is the domain record for one incident. optedIn belongs to the
-\* surface. firstReason and writes are check-only. cached is mutant-only.
-VARIABLES setAside, optedIn, firstReason, writes, cached
-vars == <<setAside, optedIn, firstReason, writes, cached>>
+\* Conditions are reversible domain facts. A set-aside record is independent
+\* of recovery. The only audience state is each surface's own opt-in.
+\* firstReason, writes and lastRead are checks, not a stored notice feed.
+VARIABLES conditions, setAside, optedIn, firstReason, writes, lastRead
 
-Projection(record) == IF record = "none" THEN <<>> ELSE <<record>>
-
-Notices ==
-    IF optedIn \/ Drift = "show_by_default"
-    THEN IF Drift = "cache_projection" THEN cached ELSE Projection(setAside)
-    ELSE <<>>
+Empty == [live |-> {}, record |-> NoReason]
+NoRead == [viewer |-> "none", notices |-> Empty]
 
 Init ==
-    /\ setAside = "none"
-    /\ optedIn = FALSE
-    /\ firstReason = "none"
+    /\ conditions = [reason \in Reasons |-> "quiet"]
+    /\ setAside = NoReason
+    /\ optedIn = [surface \in Surfaces |-> FALSE]
+    /\ firstReason = NoReason
     /\ writes = 0
-    /\ cached = <<>>
+    /\ lastRead = NoRead
+
+AnySurfaceShows == \E surface \in Surfaces : optedIn[surface]
+
+ShowTo(viewer) ==
+    IF viewer = "pea"
+    THEN Drift # "pea_follows_surface" \/ AnySurfaceShows
+    ELSE optedIn[viewer]
+         \/ (Drift = "show_by_default" /\ ~AnySurfaceShows)
+         \/ (Drift = "peer_leaks" /\ AnySurfaceShows)
+
+Project(viewer) ==
+    IF ShowTo(viewer)
+    THEN [live |-> {reason \in Reasons :
+                       /\ conditions[reason] # "quiet"
+                       /\ (conditions[reason] # "recovered"
+                           \/ (Drift = "zombie_cache" /\ viewer \in Surfaces))},
+          record |-> IF Drift = "hide_record" /\ viewer \in Surfaces
+                     THEN NoReason ELSE setAside]
+    ELSE Empty
+
+Read(viewer) ==
+    /\ lastRead' = [viewer |-> viewer, notices |-> Project(viewer)]
+    /\ UNCHANGED <<conditions, setAside, optedIn, firstReason, writes>>
+
+Raise(reason) ==
+    /\ conditions[reason] # "active"
+    /\ conditions' = [conditions EXCEPT ![reason] = "active"]
+    /\ lastRead' = NoRead
+    /\ UNCHANGED <<setAside, optedIn, firstReason, writes>>
+
+Recover(reason) ==
+    /\ conditions[reason] = "active"
+    /\ conditions' = [conditions EXCEPT ![reason] = "recovered"]
+    /\ lastRead' = NoRead
+    /\ UNCHANGED <<setAside, optedIn, firstReason, writes>>
 
 SetAside(reason) ==
-    /\ firstReason' = IF firstReason = "none" THEN reason ELSE firstReason
-    /\ LET recordNow == (setAside = "none" /\ Drift # "drop_record")
+    /\ firstReason' = IF firstReason = NoReason THEN reason ELSE firstReason
+    /\ LET recordNow == (setAside = NoReason /\ Drift # "drop_record")
                         \/ (Drift = "rewrite_record" /\ reason = setAside)
        IN /\ setAside' = IF recordNow THEN reason ELSE setAside
           /\ writes' = IF recordNow /\ writes < 2 THEN writes + 1 ELSE writes
-    /\ cached' = IF Drift = "cache_projection" /\ optedIn
-                 THEN Projection(setAside') ELSE cached
-    /\ UNCHANGED optedIn
+    /\ lastRead' = NoRead
+    /\ UNCHANGED <<conditions, optedIn>>
 
-ChooseExposure ==
-    /\ optedIn' = ~optedIn
-    /\ UNCHANGED <<setAside, firstReason, writes, cached>>
+ChooseExposure(surface) ==
+    /\ optedIn' = [optedIn EXCEPT ![surface] = ~@]
+    /\ lastRead' = NoRead
+    /\ UNCHANGED <<conditions, setAside, firstReason, writes>>
 
-Next == ChooseExposure \/ (\E reason \in Reasons : SetAside(reason))
+Next ==
+    \/ \E reason \in Reasons : Raise(reason) \/ Recover(reason) \/ SetAside(reason)
+    \/ \E surface \in Surfaces : ChooseExposure(surface)
+    \/ \E viewer \in Readers : Read(viewer)
+
+IsSurfaceRead == lastRead.viewer \in Surfaces
+OptedInRead == IsSurfaceRead /\ optedIn[lastRead.viewer]
+Active == {reason \in Reasons : conditions[reason] = "active"}
 
 KeepsFirstRecord == setAside = firstReason
-
 NoDuplicateRecord == writes <= 1
 
-DerivedFromCurrentState ==
-    optedIn => IF setAside = "none" THEN Notices = <<>> ELSE Notices = <<setAside>>
+DefaultShowsNothing ==
+    (IsSurfaceRead /\ ~AnySurfaceShows) => lastRead.notices = Empty
 
-DefaultShowsNothing == ~optedIn => Notices = <<>>
+OptInIsLocal ==
+    (IsSurfaceRead /\ AnySurfaceShows /\ ~optedIn[lastRead.viewer]) => lastRead.notices = Empty
+
+LiveFollowsCondition ==
+    OptedInRead => lastRead.notices.live = Active
+
+SetAsideShowsWhenChosen ==
+    OptedInRead => lastRead.notices.record = setAside
+
+PeaReadsDomainState ==
+    lastRead.viewer = "pea" => lastRead.notices = [live |-> Active, record |-> setAside]
 ====

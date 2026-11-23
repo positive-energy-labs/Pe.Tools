@@ -1,4 +1,5 @@
-export const title = "KernelComposition (M7) — zero-state seam composer over shared KernelBasis tuples; Notices are a pure derived operator; basis change races the lagging NoticeRetire hold";
+export const title =
+  "KernelComposition (M7) — zero-state seam composer over shared KernelBasis tuples; Notices are a pure derived operator; basis change races the lagging NoticeRetire hold";
 const basis = (b) => (b ? `(inc${b.inc},e${b.epoch},r${b.rev})` : "?");
 export function state(v) {
   return {

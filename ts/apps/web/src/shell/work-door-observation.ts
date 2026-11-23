@@ -1,35 +1,77 @@
 import { isHistoryMetaRefusalCode, workWriteAckSchema } from "@pe/agent-contracts";
+import { settleOnce, type ObligationFailure } from "@pe/runtime/obligation";
 import type {
+  AcceptedResult,
   Observation,
   WorkWriteOutcome,
 } from "../../../../packages/agent-contracts/src/work-journal-door";
+
+const OBSERVATION_DEADLINE_MS = 30_000;
+
 /** One execution, replayed to observers. Departure releases observation, never the write. */
-export function completion<A>(pending: A, execute: () => Promise<A>): Observation<A> {
-  let value = pending;
-  let settled = false;
-  const listeners = new Map<(value: A) => void, () => void>();
-  void Promise.resolve()
-    .then(execute)
-    .then((next) => {
-      value = next;
-      settled = true;
-      for (const [deliver, end] of listeners) {
-        deliver(value);
-        end();
-      }
-      listeners.clear();
-    });
+function observe<A>(
+  pending: A,
+  execute: () => A | PromiseLike<A>,
+  failed: (error: unknown) => A,
+): Observation<A> & { readonly result: Promise<A> } {
+  const obligation = settleOnce(execute, OBSERVATION_DEADLINE_MS);
+  const project = (terminal: Awaited<typeof obligation.result>) =>
+    terminal.kind === "resolve" ? terminal.value : failed(observationError(terminal));
+  const result = obligation.result.then(project);
   return {
+    result,
     subscribe(deliver, end) {
-      deliver(value);
-      if (settled) end();
-      else listeners.set(deliver, end);
+      const finish = (value: A) => {
+        try {
+          deliver(value);
+        } finally {
+          end();
+        }
+      };
+      const current = obligation.read();
+      if (current.kind !== "pending") {
+        finish(project(current));
+        return () => {};
+      }
+      deliver(pending);
+      let listener: ((value: A) => void) | undefined = finish;
+      void result
+        .then((value) => listener?.(value))
+        .catch((error: unknown) => {
+          console.error("Work observer failed", error);
+        });
       return () => {
-        listeners.delete(deliver);
+        listener = undefined;
       };
     },
   };
 }
+
+function observationError(failure: ObligationFailure): unknown {
+  if ("error" in failure) return failure.error;
+  return failure.kind === "timeout"
+    ? new Error("Host response timed out. The outcome is unknown")
+    : new Error("Observation retired. The outcome is unknown");
+}
+
+function errorText(error: unknown): string {
+  try {
+    return String(error);
+  } catch {
+    return "Host response failed. The outcome is unknown";
+  }
+}
+
+export const observeWorkWrite = (execute: () => WorkWriteOutcome | PromiseLike<WorkWriteOutcome>) =>
+  observe<WorkWriteOutcome>({ kind: "pending" }, execute, failedWrite);
+
+export const observeJournalResult = (execute: () => AcceptedResult | PromiseLike<AcceptedResult>) =>
+  observe<AcceptedResult>({ kind: "pending" }, execute, (error) => ({
+    kind: "rejected",
+    failure: "unavailable",
+    problem: errorText(error),
+  }));
+
 export function workOutcome(
   result: import("@pe/agent-contracts").RouteStateWriteResult,
 ): WorkWriteOutcome {
@@ -60,12 +102,11 @@ export const failedWrite = (error: unknown): WorkWriteOutcome => ({
   kind: "refused",
   refusal: {
     kind: "error",
-    error: String(error),
+    error: errorText(error),
     hint: "Reconcile Work before retrying",
   },
 });
 
-// TODO: COMMON 15: completion() strands observers on rejection; settleWork cannot recover a terminal the door never emits.
 export function settleWork(
   write: Observation<WorkWriteOutcome> | { kind: "refused"; reason: "describe-threw" },
 ): Promise<WorkWriteOutcome> {
@@ -83,7 +124,7 @@ export function settleWork(
       (value) => {
         if (value.kind !== "pending") resolve(value);
       },
-      () => {},
+      () => resolve(failedWrite("Work observation ended before the host confirmed the outcome")),
     );
   });
 }

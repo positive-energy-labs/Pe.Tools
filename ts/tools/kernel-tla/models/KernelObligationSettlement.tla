@@ -25,12 +25,11 @@ Init ==
 Offer(signal) ==
     /\ firstSignal' = IF firstSignal = "none" THEN signal ELSE firstSignal
     /\ LET settled == IsObligationTerminal(terminal.phase)
-           completion == signal \in {"resolve", "reject"}
            skipped == Drift = signal /\ (signal # "retire" \/ job = "waiting")
            proposed == [phase |-> Verdict(signal), cause |-> signal]
-       IN /\ terminal' = IF skipped \/ (settled /\ ~(completion /\ Drift = "overwrite"))
+       IN /\ terminal' = IF skipped \/ (settled /\ Drift # "overwrite")
                          THEN terminal ELSE proposed
-          /\ emissions' = IF skipped \/ (settled /\ ~(completion /\ Drift = "emit_twice"))
+          /\ emissions' = IF skipped \/ (settled /\ Drift # "emit_twice")
                           THEN emissions
                           ELSE IF emissions < 2 THEN emissions + 1 ELSE emissions
 
@@ -54,8 +53,9 @@ Complete ==
     /\ \E signal \in {"resolve", "reject"} : Offer(signal)
 
 Timeout ==
-    /\ job = "waiting"
+    /\ job \in {"waiting", "returned"}
     /\ ~deadlineFired
+    /\ Drift # "no_timeout"
     /\ deadlineFired' = TRUE
     /\ UNCHANGED <<job, retired>>
     /\ Offer("timeout")

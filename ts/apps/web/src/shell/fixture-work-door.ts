@@ -9,12 +9,10 @@ import { RouteWorkspace } from "../../../../packages/runtime/src/route-workspace
 import type { z } from "zod";
 import type {
   WorkJournalDoor,
-  WorkWriteOutcome,
-  AcceptedResult,
   JournalCommandId,
 } from "../../../../packages/agent-contracts/src/work-journal-door";
 import type { CausalParentId } from "../../../../packages/agent-contracts/src/route-kernel-page";
-import { completion, workOutcome, failedWrite } from "./work-door-observation";
+import { observeJournalResult, observeWorkWrite, workOutcome } from "./work-door-observation";
 import { mergeTimeline } from "../../../../packages/runtime/src/work-timeline";
 import type { TimelineClient } from "./work-feed-client";
 
@@ -199,18 +197,14 @@ export function createFixtureWorkDoor(
       },
     }),
     submitWork: (scope, write) =>
-      completion<WorkWriteOutcome>({ kind: "pending" }, async () => {
-        try {
-          if (scope.reading && !owners[scope.reading]) throw Error("A Work reading is read-only");
-          initialize(scope.key);
-          // A fixture runs no command, so no Revit write exists to hold a step; a restore still meets
-          // the Timeline's own-step admission in the workspace.
-          return workOutcome(
-            await workspace.write(scope.key, scope.key.route, "human", write, async () => []),
-          );
-        } catch (error) {
-          return failedWrite(error);
-        }
+      observeWorkWrite(async () => {
+        if (scope.reading && !owners[scope.reading]) throw Error("A Work reading is read-only");
+        initialize(scope.key);
+        // A fixture runs no command, so no Revit write exists to hold a step; a restore still meets
+        // the Timeline's own-step admission in the workspace.
+        return workOutcome(
+          await workspace.write(scope.key, scope.key.route, "human", write, async () => []),
+        );
       }),
     submit: (command) => ({
       lifetime: "command",
@@ -220,7 +214,7 @@ export function createFixtureWorkDoor(
         id: command.id as JournalCommandId,
         causalParent: command.id as CausalParentId,
       },
-      accepted: completion<AcceptedResult>({ kind: "pending" }, async () => ({
+      accepted: observeJournalResult(() => ({
         kind: "rejected",
         failure: "unavailable",
         problem: "Native commands unavailable in fixtures",
