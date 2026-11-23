@@ -9,7 +9,7 @@ import {
   type GraphLayoutState,
   type PaneApi,
 } from "../src/components/lang/graph-layout";
-import { SPLIT_FLOOR } from "../src/components/lang/pane-resize";
+import { SPLIT_FLOOR } from "../src/components/lang/layout-graph";
 import { readTeaching } from "@pe/kit/lang/teach";
 import { TeachPage } from "@pe/kit/lang/use-teach";
 

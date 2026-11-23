@@ -1,11 +1,11 @@
 import type { LayoutNode, PaneDecl, RouteGraphWire } from "@pe/agent-contracts";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { reduceLayout } from "./layout-graph";
+import { reduceLayout, SPLIT_FLOOR } from "./layout-graph";
 import { PaneReveal } from "./pane-reveal";
 import { declaredTeaching, type TeachingLayout } from "./teach";
 import { TeachingLayoutView, type TeachingPaneRender } from "./teaching-layout";
 import { TeachReference } from "./use-teach";
-import { SPLIT_FLOOR, type PaneSide } from "./pane-resize";
+import type { PaneSide } from "./pane-resize";
 
 export type PaneApi = TeachingPaneRender;
 export type GraphPaneState = {
