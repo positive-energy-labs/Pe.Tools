@@ -512,6 +512,9 @@ test("HTTP authored writes enforce short local revision checks", async () => {
     store: (() => {
       const state = new Map<string, unknown>();
       return {
+        moveState: async () => {
+          throw new Error("Unexpected Work move in this fixture");
+        },
         getState: async ({ targetKey, route }: { targetKey: string; route: string }) =>
           structuredClone(state.get(`${targetKey}:${route}`)),
         setState: async ({

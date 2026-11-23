@@ -53,7 +53,7 @@ test("real HTTP feedback retains content and caller before body; diagnostics can
   });
   const routes = createPeRoutes({
     registrations: [],
-    store: { getState: async () => null, setState: async () => {} },
+    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
     heads: { observe: () => () => {} },
     telemetry,
   });

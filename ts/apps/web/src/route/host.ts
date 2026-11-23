@@ -8,6 +8,7 @@ import {
   type WorkWrite,
 } from "@pe/agent-contracts";
 import { peRoutes } from "@pe/mcps/product-catalog";
+import { createBasisRatchet, revisionBasis } from "@pe/runtime/basis";
 import type { WorkAdmission } from "./route-discovery";
 export function routeInput(route: string, key: WorkKey) {
   const query: Record<string, string> = {};
@@ -69,7 +70,7 @@ export function subscribeAcceptedDeltas(
   source: Readings = peReadings,
   admission?: WorkAdmission,
 ): () => void {
-  let seen: number | null = null;
+  const seen = createBasisRatchet<undefined>();
   return source.subscribe(
     { kind: "work-acks", work: key, ...(admission && { admission }) },
     (frame) => {
@@ -78,9 +79,9 @@ export function subscribeAcceptedDeltas(
       const parsed = workWriteAckSchema.safeParse(frame.value);
       if (!parsed.success) return onGap?.();
       const ack = parsed.data;
-      if (seen !== null && ack.revision <= seen) return;
-      if (seen !== null && ack.base !== seen) onGap?.();
-      seen = ack.revision;
+      const previous = seen.read()?.basis.rev;
+      if (!seen.offer(revisionBasis(ack.revision), { kind: "success", value: undefined })) return;
+      if (previous !== undefined && ack.base !== previous) onGap?.();
       onAck(ack);
     },
   );

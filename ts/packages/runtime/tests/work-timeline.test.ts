@@ -26,6 +26,9 @@ function place() {
       },
     })),
     store: {
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       getState: async ({ targetKey, route }) =>
         structuredClone(saved.get(`${route}:${targetKey}`) ?? null),
       setState: async ({ targetKey, route, value }) => {

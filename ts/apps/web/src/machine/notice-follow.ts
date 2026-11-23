@@ -49,13 +49,11 @@ export function followNotices(options: {
 export function cardOf(row: NoticeRow): MachineNotice {
   const act = row.act;
   const title =
-    act?.kind === "question"
-      ? `Pea is asking · ${row.what}`
-      : act?.kind === "reply"
-        ? row.what
-        : row.key.startsWith("thread:") && row.group === "failed"
-          ? `Pea stopped · ${row.what}`
-          : `${row.what} · ${row.verb}`;
+    act?.kind === "reply"
+      ? row.what
+      : row.key.startsWith("thread:") && row.group === "failed"
+        ? `Pea stopped · ${row.what}`
+        : `${row.what} · ${row.verb}`;
   return {
     id: row.key,
     revision: row.revision,
@@ -64,18 +62,6 @@ export function cardOf(row: NoticeRow): MachineNotice {
     ...(row.url ? { href: row.url } : {}),
     ...(row.attended ? { attended: true } : {}),
     // A held act draws as a plain card: the person confirms a held send from its Activity row.
-    ...(act?.kind === "question"
-      ? {
-          act: {
-            kind: "question" as const,
-            threadId: act.threadId,
-            requestId: act.requestId,
-            message: row.says ?? "",
-            requestedSchema: act.requestedSchema,
-          },
-        }
-      : act?.kind === "reply" || act?.kind === "automatic-updates"
-        ? { act }
-        : {}),
+    ...(act?.kind === "reply" || act?.kind === "automatic-updates" ? { act } : {}),
   };
 }

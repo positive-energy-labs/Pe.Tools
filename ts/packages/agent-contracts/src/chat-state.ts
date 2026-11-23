@@ -78,14 +78,6 @@ export type ToolCall = {
   images: string[];
 } & ToolOutcome;
 
-/** One open ACP form question (`question_request`): answered with content keyed by property, or
- * declined. The schema is the ACP elicitation form verbatim; the question card renders it. */
-export interface Question {
-  requestId: string;
-  message: string;
-  requestedSchema: Record<string, unknown>;
-}
-
 export type ChatPart =
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }
@@ -181,14 +173,13 @@ function chunkText(update: Record<string, unknown>): string {
 /**
  * The one fold of the event log into transcript rows. `prompt` opens a user row; chunks, tool
  * calls and their updates land on the turn's assistant row; `turn_end`, `error` and `session`
- * close it; a `question_request` with no later `question_resolved` is an open question.
+ * close it.
  */
 function fold(state: ChatState): Fold {
   const cached = folds.get(state);
   if (cached) return cached;
   const rows: ChatMessage[] = [];
   const calls = new Map<string, ToolCall>();
-  const questions = new Map<string, Question>();
   let open: ChatMessage | undefined;
   let turnId: string | undefined;
   let turn = false;
@@ -222,7 +213,6 @@ function fold(state: ChatState): Fold {
     if (open) open.running = false;
     open = undefined;
     turn = false;
-    questions.clear();
   };
   const line = (event: HarnessEvent, said: string) =>
     rows.push({
@@ -306,22 +296,6 @@ function fold(state: ChatState): Fold {
         }
         break;
       }
-      case "question_request":
-        questions.set(event.requestId, {
-          requestId: event.requestId,
-          message: event.message,
-          requestedSchema: event.requestedSchema,
-        });
-        break;
-      case "question_resolved":
-        questions.delete(event.requestId);
-        if (event.by !== "user")
-          line(
-            event,
-            event.by === "expired" ? "question expired unanswered" : "question cancelled",
-          );
-        else if (event.action === "decline") line(event, "question skipped");
-        break;
       case "turn_end":
         close(event.stopReason === "cancelled");
         // The user row the cancel orphaned needs its reason in the transcript.
@@ -350,7 +324,6 @@ function fold(state: ChatState): Fold {
   const result = {
     rows,
     calls: [...calls.values()],
-    questions: [...questions.values()],
     turn,
     failure,
     title,
@@ -362,7 +335,6 @@ function fold(state: ChatState): Fold {
 interface Fold {
   rows: ChatMessage[];
   calls: ToolCall[];
-  questions: Question[];
   /** A prompt's turn has not ended. */
   turn: boolean;
   failure?: string;
@@ -394,22 +366,15 @@ export function selectToolCalls(state: ChatState): ToolCall[] {
   return fold(state).calls;
 }
 
-/** Open form questions: a resolved one is a transcript record, never a head row. */
-export function selectQuestions(state: ChatState): Question[] {
-  return fold(state).questions;
-}
-
 /** The last turn's error, until the next prompt. */
 export function selectTurnFailure(state: ChatState): string | undefined {
   return fold(state).failure;
 }
 
-export type RunStatus = "idle" | "running" | "waiting";
+export type RunStatus = "idle" | "running";
 
 export function selectRunStatus(state: ChatState): RunStatus {
-  const { questions, turn } = fold(state);
-  if (questions.length > 0) return "waiting";
-  return turn ? "running" : "idle";
+  return fold(state).turn ? "running" : "idle";
 }
 
 /** The newest `session/update` of one kind, or undefined. */

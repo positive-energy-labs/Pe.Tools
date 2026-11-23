@@ -226,7 +226,7 @@ test("a script key of an unavailable Pod answers typed try-again at the shared b
     await content.read();
     const app = createPeRoutes({
       registrations: [],
-      store: { getState: async () => null, setState: async () => {} },
+      store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
       heads: { observe: () => () => {} },
       contributionRead: content.member,
     });

@@ -23,7 +23,6 @@ vi.mock("#/workbench/provider", () => ({
     cancel: vi.fn(),
     forkThread: vi.fn(),
     sendPrompt: vi.fn(),
-    answerQuestion: vi.fn(),
   }),
 }));
 vi.mock("./owner-ports", () => ({ chatReading: () => ({ state: "absent" }) }));
@@ -91,24 +90,6 @@ test("D26 the real composer goes from working to settled, or failed at its refus
     };
     screen.rerender(body());
     expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
-    expect(observed().state).toBe("settled");
-    chat = {
-      ...chat,
-      events: [
-        prompt,
-        harnessEventSchema.parse({
-          kind: "question_request",
-          seq: 2,
-          turnId: "turn",
-          at: "2026-11-13T00:00:01Z",
-          requestId: "ask",
-          message: "Which value?",
-          requestedSchema: { type: "object", properties: {} },
-        }),
-      ],
-    };
-    screen.rerender(body());
-    expect(screen.getByRole("button", { name: "Answer Pea's question" })).toBeTruthy();
     expect(observed().state).toBe("settled");
     refusal = "The provider refused the turn";
     screen.rerender(body());

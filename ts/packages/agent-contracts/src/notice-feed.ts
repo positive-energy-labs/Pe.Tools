@@ -16,13 +16,6 @@ export type NoticeGroup = z.infer<typeof noticeGroupSchema>;
 
 /** The door a row opens, when a press answers it instead of only landing on it. */
 export const noticeActSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("question"),
-    threadId: z.string().min(1),
-    requestId: z.string().min(1),
-    /** The form the answer fills; the row's `says` is the question. */
-    requestedSchema: z.record(z.string(), z.unknown()),
-  }),
   z.strictObject({ kind: z.literal("reply"), threadId: z.string().min(1) }),
   /** A host-restart death: Resume re-sends the turn the restart cut off. */
   z.strictObject({ kind: z.literal("resume"), threadId: z.string().min(1) }),

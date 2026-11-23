@@ -22,7 +22,7 @@ test("roster composition retains UniqueId for two equipment instances with the s
   const target = { session: "fixture", openId: "doc" };
   const workspace = new RouteWorkspace({
     registrations: [],
-    store: { getState: async () => null, setState: async () => {} },
+    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
   });
   const roster = (
     await evaluate(
@@ -64,7 +64,7 @@ test("a numeric UniqueId row is refused without hiding the other fan rows", asyn
   ];
   const workspace = new RouteWorkspace({
     registrations: [],
-    store: { getState: async () => null, setState: async () => {} },
+    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
   });
   const roster = (
     await evaluate(
@@ -104,7 +104,7 @@ test("a lookup by mark returns only the rows carrying that mark, and no mark ret
   const read = async (args: z.input<typeof ductsRosterRequestSchema>) => {
     const workspace = new RouteWorkspace({
       registrations: [],
-      store: { getState: async () => null, setState: async () => {} },
+      store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
     });
     return (
       await evaluate(

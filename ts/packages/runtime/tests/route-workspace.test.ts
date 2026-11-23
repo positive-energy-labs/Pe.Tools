@@ -4,6 +4,7 @@ import {
   updateResourceSubscriptions,
 } from "../src/resource-stream.ts";
 import { expect, test, vi } from "vite-plus/test";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
   address,
@@ -44,6 +45,15 @@ function memoryStore() {
   const key = (targetKey: string, route: string) => `${targetKey}\0${route}`;
   const store: RouteDocumentStore = {
     getState: async ({ targetKey, route }) => structuredClone(state.get(key(targetKey, route))),
+    moveState: async ({ fromTargetKey, toTargetKey, route, expectedSource }) => {
+      const from = key(fromTargetKey, route);
+      const to = key(toTargetKey, route);
+      if (state.get(to) != null || !isDeepStrictEqual(state.get(from), expectedSource))
+        return false;
+      state.set(to, state.get(from));
+      state.delete(from);
+      return true;
+    },
     setState: async ({ targetKey, route, value }) => {
       state.set(key(targetKey, route), structuredClone(value));
     },
@@ -419,7 +429,7 @@ test("Save As carries the addressless Work to the Address once and silently", as
   expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "A" } });
   // The migration is a move, not a copy, and says nothing on the event stream.
   expect(events).toEqual([]);
-  expect(state.get("test-route/open:revit/doc-1\0test-route")).toBeNull();
+  expect(state.has("test-route/open:revit/doc-1\0test-route")).toBe(false);
 
   // Once. Work written at the Address afterwards is never overwritten by a re-read.
   await bind(module, savedAs).apply("human", [{ path: ["values", "b"], value: "B" }], 1);

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { peReadings } from "./resource-stream";
 import type { ReadingContext, UseSource } from "@pe/agent-contracts/route";
 import { queueHolderSchema } from "@pe/agent-contracts/value";
+import { createBasisRatchet, revisionBasis } from "@pe/runtime/basis";
 
 const streamFrame = z.object({
   generation: z.number(),
@@ -10,7 +11,7 @@ const streamFrame = z.object({
   refreshCause: z.literal("document-changed").optional(),
   retry: z.number().optional(),
   holder: queueHolderSchema.optional(),
-  statusVersion: z.number().optional(),
+  statusVersion: z.number().int().nonnegative().optional(),
 });
 
 export function publicationSource<
@@ -46,7 +47,7 @@ export function publicationSource<
         held = false,
         observed = false;
       let lastPublication: string | undefined;
-      let statusVersion = -1;
+      let status = createBasisRatchet<undefined>();
       let holding = false;
       const clearHolder = () => {
         if (!holding) return;
@@ -126,7 +127,7 @@ export function publicationSource<
             if (frame.kind === "stale") {
               observed = false;
               lastPublication = undefined;
-              statusVersion = -1;
+              status = createBasisRatchet();
               clearHolder();
               return;
             }
@@ -146,8 +147,11 @@ export function publicationSource<
               holder,
               statusVersion: next,
             } = decoded.data;
-            if (holder !== undefined && next !== undefined && next > statusVersion) {
-              statusVersion = next;
+            if (
+              holder !== undefined &&
+              next !== undefined &&
+              status.offer(revisionBasis(next), { kind: "success", value: undefined })
+            ) {
               if (holding || holder) deliver({ kind: "queue-holder", holder });
               holding = holder !== null;
             }

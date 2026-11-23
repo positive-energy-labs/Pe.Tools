@@ -11,12 +11,20 @@ const row = (v) => {
 };
 
 const client = (v) =>
-  ({ empty: v.sent ? "Done waiting" : "Not sent", pre: "Sent, no ack yet", post: "Acked, waiting" })[v.outbox];
+  ({
+    empty: v.sent ? "Done waiting" : "Not sent",
+    pre: "Sent, no ack yet",
+    post: "Acked, waiting",
+  })[v.outbox];
 
 export const state = (v) => ({ Host: row(v), Client: client(v) });
 
 export const group = (v) =>
-  v.mem.state === "unknown" || v.down ? "uncertain" : v.mem.state === "running" ? "working" : "rest";
+  v.mem.state === "unknown" || v.down
+    ? "uncertain"
+    : v.mem.state === "running"
+      ? "working"
+      : "rest";
 
 export const colors = { rest: "neutral", working: "warn", uncertain: "bad" };
 

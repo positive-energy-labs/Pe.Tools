@@ -1,4 +1,5 @@
 import { applyPatches, canonicalRouteInput, workKey } from "@pe/agent-contracts";
+import { compareRevision } from "./basis.ts";
 import type { z } from "zod";
 import type {
   Immutable,
@@ -252,9 +253,9 @@ export function createRouteScopeGate<
         continuations.set(token, { page: prior?.page ?? token.pageRevision, work: revision });
       }
     };
-    if (current && revision < current.revision)
-      return { kind: "duplicate", revision: current.revision, receipt };
-    if (delivery.kind !== "snapshot" && current && revision === current.revision) {
+    const order = current ? compareRevision(revision, current.revision) : 1;
+    if (current && order < 0) return { kind: "duplicate", revision: current.revision, receipt };
+    if (delivery.kind !== "snapshot" && current && order === 0) {
       // A snapshot may precede its delta. Check its postimage without applying the inverse.
       const projected = applyPatches(
         { route: key.route, title: "Work", description: "", schema: work.workSchema },
@@ -295,7 +296,7 @@ export function createRouteScopeGate<
       hash = work.hashWork(value);
     }
     if (known.has(revision) && known.get(revision) !== hash) return recover("contradiction");
-    if (current && revision === current.revision) return { kind: "duplicate", revision, receipt };
+    if (current && order === 0) return { kind: "duplicate", revision, receipt };
     known.set(revision, hash);
     continueInvocation();
     // An ack's key is the host's canonical Work key, so its key and revision are the handle.

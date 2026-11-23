@@ -873,15 +873,8 @@ export function createThreadReceiptAdapter(
     ? receiptStampSchema.parse({ ...exporter.stamps.host, component: "pea" })
     : null;
   const threadJoin = (id: string) => exporter.journal.opaqueId("thread", id);
-  const ASKS = {
-    question_request: ["question", "asked"],
-    question_resolved: ["question", "resolved"],
-  } as const;
   const accept = (id: string, _title: string, event: HarnessEvent) => {
-    if (
-      !["prompt", "turn_end", "error", "question_request", "question_resolved"].includes(event.kind)
-    )
-      return;
+    if (!["prompt", "turn_end", "error"].includes(event.kind)) return;
     const failure = event.kind === "error" ? event.failure?.kind : undefined;
     tail = tail
       .then(async () => {
@@ -910,31 +903,21 @@ export function createThreadReceiptAdapter(
           "turnId" in event && event.turnId
             ? await exporter.journal.opaqueId("turn", `${id}:${event.turnId}`)
             : undefined;
-        const ask = event.kind in ASKS ? ASKS[event.kind as keyof typeof ASKS] : undefined;
         const requestId = await exporter.journal.opaqueId(
           "request",
-          ask && "requestId" in event
-            ? `${id}:${ask[0]}:${event.requestId}`
-            : `${id}:turn:${"turnId" in event ? event.turnId : event.seq}`,
+          `${id}:turn:${"turnId" in event ? event.turnId : event.seq}`,
         );
-        const body: ReceiptFact = ask
-          ? { kind: ask[0], phase: ask[1], localRef: { threadId: id, eventId: String(event.seq) } }
-          : {
-              kind: "turn",
-              phase:
-                event.kind === "prompt"
-                  ? "started"
-                  : event.kind === "turn_end"
-                    ? "finished"
-                    : "failed",
-              ...(event.kind === "error"
-                ? {
-                    code:
-                      failure && failure !== "other" ? (`turn.${failure}` as const) : "turn.failed",
-                  }
-                : {}),
-              ...span,
-            };
+        const body: ReceiptFact = {
+          kind: "turn",
+          phase:
+            event.kind === "prompt" ? "started" : event.kind === "turn_end" ? "finished" : "failed",
+          ...(event.kind === "error"
+            ? {
+                code: failure && failure !== "other" ? (`turn.${failure}` as const) : "turn.failed",
+              }
+            : {}),
+          ...span,
+        };
         const sourceId = await exporter.journal.opaqueId("request", `${id}:event:${event.seq}`);
         await exporter.record(
           body,

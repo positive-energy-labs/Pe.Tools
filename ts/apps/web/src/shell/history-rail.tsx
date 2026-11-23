@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { z } from "zod";
-import { historyPointSchema, historyListSchema, type Address } from "@pe/agent-contracts";
+import { historyListSchema, type Address } from "@pe/agent-contracts";
+import { createBasisRatchet, revisionBasis, type ReadingOutcome } from "@pe/runtime/basis";
+import { derivedNotices } from "@pe/runtime/derived-notices";
 import { Button } from "@pe/kit/lang/button";
 import { ListView } from "@pe/kit/lang/list-view";
 import { useList } from "@pe/kit/lang/collection";
@@ -11,6 +13,15 @@ import {
   type HistorySnapshot,
 } from "./history.ts";
 import type { AdmittedAddressPort } from "./typed-address.ts";
+
+type HistoryList = z.infer<typeof historyListSchema>;
+type HistoryReading = { document: Address } & (
+  | { kind: "success"; value: HistoryList }
+  | { kind: "failure"; error: string; previous?: HistoryList }
+);
+
+const lastHistoryList = (reading: HistoryReading | null) =>
+  reading?.kind === "success" ? reading.value : reading?.previous;
 
 /** Both shells resolve the recorded point before acquiring any live resources. */
 export function HistoryBoundary({
@@ -70,27 +81,52 @@ export function RecordedPoints({
   snapshot?: HistorySnapshot;
   compare: boolean;
 }) {
-  const [rows, setRows] = useState<z.infer<typeof historyPointSchema>[]>([]);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [unavailable, setUnavailable] = useState<z.infer<typeof historyListSchema>["unavailable"]>(
-    [],
+  const [loaded, setLoaded] = useState<HistoryReading | null>(null);
+  const [captureFailure, setCaptureFailure] = useState<{ document: Address; error: string } | null>(
+    null,
   );
+  const reading = loaded?.document === document ? loaded : null;
+  const listValue = lastHistoryList(reading);
+  const problem = derivedNotices(
+    (captureFailure?.document === document ? captureFailure.error : null) ??
+      (reading?.kind === "failure" ? reading.error : listValue?.problem) ??
+      null,
+    true,
+  )[0];
   useEffect(() => {
     if (!document) return;
+    const deliveries = createBasisRatchet<HistoryList, string>();
     let closed = false;
-    const refresh = () =>
-      void historyRequest(`?document=${encodeURIComponent(document)}`)
-        .then((value) => {
-          if (closed) return;
-          const result = historyListSchema.parse(value);
-          setRows(result.points);
-          setUnavailable(result.unavailable);
-          setProblem(result.problem);
-        })
-        .catch((error) => {
-          if (!closed) setProblem(String(error));
-        });
-    refresh();
+    let request = 0;
+    const refresh = async () => {
+      const issued = revisionBasis(++request);
+      let result: ReadingOutcome<HistoryList, string>;
+      try {
+        result = {
+          kind: "success",
+          value: historyListSchema.parse(
+            await historyRequest(`?document=${encodeURIComponent(document)}`),
+          ),
+        };
+      } catch (error) {
+        result = { kind: "failure", error: String(error) };
+      }
+      if (closed) return;
+      const accepted = deliveries.offer(issued, result);
+      if (!accepted) return;
+      setCaptureFailure((failure) => (failure?.document === document ? null : failure));
+      if (accepted.kind === "success") {
+        setLoaded({ document, kind: "success", value: accepted.value });
+      } else {
+        setLoaded((previous) => ({
+          document,
+          kind: "failure",
+          error: accepted.error,
+          previous: previous?.document === document ? lastHistoryList(previous) : undefined,
+        }));
+      }
+    };
+    void refresh();
     window.addEventListener("pe:history-change", refresh);
     return () => {
       closed = true;
@@ -103,7 +139,7 @@ export function RecordedPoints({
       await historyRequest("", { kind: "captured", document });
       window.dispatchEvent(new Event("pe:history-change"));
     } catch (error) {
-      setProblem(String(error));
+      if (document) setCaptureFailure({ document, error: String(error) });
     }
   };
   const live = () => {
@@ -114,7 +150,7 @@ export function RecordedPoints({
     if (snapshot) search.set("target", snapshot.point.history.address);
     address.write(search, "push");
   };
-  const items = rows.flatMap((point) => {
+  const items = (listValue?.points ?? []).flatMap((point) => {
     const poses = point.history.poses.filter((p) => p.route === route);
     const label =
       point.reason.kind === "afterWrite"
@@ -126,8 +162,9 @@ export function RecordedPoints({
       point,
       pose,
       refusal: pose
-        ? unavailable.find((item) => item.point === point.id && item.instance === pose.instance)
-            ?.reason
+        ? listValue?.unavailable.find(
+            (item) => item.point === point.id && item.instance === pose.instance,
+          )?.reason
         : "This route was never published at this point",
       label,
       id: `${point.id}:${pose?.instance ?? "unavailable"}`,

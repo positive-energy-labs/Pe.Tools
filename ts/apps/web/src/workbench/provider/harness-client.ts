@@ -72,12 +72,6 @@ export function harnessClient(origin: string) {
     prompt: (id: string, body: PromptRequest) =>
       client.call("thread.prompt", { params: { id }, body: { id: crypto.randomUUID(), ...body } }),
     cancel: (id: string) => client.call("thread.cancel", { params: { id } }),
-    question: (
-      id: string,
-      requestId: string,
-      action: "accept" | "decline",
-      content?: Record<string, unknown>,
-    ) => client.call("thread.question", { params: { id }, body: { requestId, action, content } }),
     fork: (id: string, providerId?: string) =>
       client.call("thread.fork", { params: { id }, body: { providerId } }),
     model: (id: string, modelId: string) =>

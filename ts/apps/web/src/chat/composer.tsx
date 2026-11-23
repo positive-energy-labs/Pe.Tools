@@ -17,11 +17,9 @@ import { useTranscript, useWorkbench } from "#/workbench/provider";
 import { EMPTY_CHAT_DRAFT, type ChatDraft } from "#/workbench/prompt";
 import {
   selectMessages,
-  selectQuestions,
   selectRunStatus,
   selectSkillCommands,
 } from "@pe/agent-contracts/chat-state";
-import { composerAnswer } from "#/workbench/question-form";
 import { ListPopup } from "@pe/kit/lang/list-popup";
 import { useSend, type ChatHandle } from "#/chat/composer-head";
 import { chatReading } from "./owner-ports";
@@ -80,18 +78,16 @@ export function ThreadComposer({
     currentThreadId,
     threads,
     draft: head,
-    answerQuestion,
     // SHIM: S gap 9; keep these Workbench callbacks until typed host commands share the command door.
     cancel,
     forkThread,
     operationError,
   } = useWorkbench();
-  const { providerId, isRunning, commands, assets, asking } = useTranscript((state) => ({
+  const { providerId, isRunning, commands, assets } = useTranscript((state) => ({
     providerId: state.providerId,
     isRunning: selectRunStatus(state) !== "idle",
     commands: selectSkillCommands(state),
     assets: threadAssets(selectMessages(state)),
-    asking: selectQuestions(state)[0],
   }));
   // Loaded and none ready: the composer carries the first-open doors and Send says why it waits.
   const noneReady = providers.list !== undefined && !providers.list.some(isReady);
@@ -115,16 +111,7 @@ export function ThreadComposer({
   const catalog = useMemo(() => read && machine && liveCatalog(read, machine), [read, machine]);
   const mentions = useMentions(draft, setDraft, catalog, area, slash.open);
   const setText = (text: string) => setDraft((previous) => withText(previous, text));
-  // A question Pea is waiting on takes the composer's text as its answer (its "Other" box), so
-  // typing while Pea waits is never silently dropped behind a stop button.
-  const answer = asking && composerAnswer(asking, draft.text.trim());
-  const answerCurrent = async () => {
-    if (!asking || !answer || !draft.text.trim()) return;
-    const sent = draft;
-    await answerQuestion(asking.requestId, "accept", answer);
-    setDraft((current) => (current === sent ? EMPTY_CHAT_DRAFT : current));
-  };
-  const sendCurrent = () => void (asking ? answerCurrent() : send.run());
+  const sendCurrent = () => void send.run();
   const SkillIcon = MENTION_KINDS.skill.icon;
 
   // The composer is a key scope inside the chat pane, not a pane: its keys bind while focus is in
@@ -317,29 +304,7 @@ export function ThreadComposer({
               </>
             }
             send={
-              asking ? (
-                <>
-                  <Button
-                    label="stop"
-                    icon={Square}
-                    refusal={!currentThreadId ? "No running thread" : null}
-                    onClick={() => void cancel()}
-                  />
-                  <Button
-                    kind="commit"
-                    label="Answer Pea's question"
-                    icon={ArrowUp}
-                    refusal={
-                      !answer
-                        ? "This question takes a pick, not text: answer it above"
-                        : draft.text.trim()
-                          ? null
-                          : "Type your answer, or pick one above"
-                    }
-                    onClick={sendCurrent}
-                  />
-                </>
-              ) : isRunning ? (
+              isRunning ? (
                 <Button
                   label="stop"
                   icon={Square}
@@ -368,13 +333,7 @@ export function ThreadComposer({
             aria-autocomplete="list"
             aria-haspopup="listbox"
             placeholder={
-              noneReady
-                ? "no provider is ready"
-                : asking
-                  ? answer
-                    ? "Pea is waiting on your answer; type it here, Enter sends it"
-                    : "Pea is waiting on a pick in the question above"
-                  : "Ask Pea; / for a skill, @ to point at a thing"
+              noneReady ? "no provider is ready" : "Ask Pea; / for a skill, @ to point at a thing"
             }
             autoFocus={autoFocus}
             value={draft.text}

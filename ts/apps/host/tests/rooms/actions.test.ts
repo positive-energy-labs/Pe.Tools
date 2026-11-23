@@ -34,6 +34,9 @@ test.each([null, unreadableRooms])(
         publicationAuthor: () => "human",
         registrations: [{ spec: roomsWork }],
         store: {
+          moveState: async () => {
+            throw new Error("Unexpected Work move in this fixture");
+          },
           getState: async () => state,
           setState: async ({ value }) => {
             state = structuredClone(value);
@@ -116,6 +119,9 @@ test.each(["adopt", "partition"] as const)(
       publicationAuthor: () => "human",
       registrations: [{ spec: takeoffsWork }],
       store: {
+        moveState: async () => {
+          throw new Error("Unexpected Work move in this fixture");
+        },
         getState: async () => state,
         setState: async ({ value }) => {
           state = structuredClone(value);
@@ -226,6 +232,9 @@ test.each([
         publicationAuthor: () => "human",
         registrations: [{ spec: roomsWork }],
         store: {
+          moveState: async () => {
+            throw new Error("Unexpected Work move in this fixture");
+          },
           getState: async () => state,
           setState: async ({ value }) => {
             state = structuredClone(value);
@@ -439,6 +448,9 @@ test("a room field under a key that is no region is refused by Work before any n
       publicationAuthor: () => "human",
       registrations: [{ spec: roomsWork }],
       store: {
+        moveState: async () => {
+          throw new Error("Unexpected Work move in this fixture");
+        },
         getState: async () => state,
         setState: async ({ value }) => {
           state = value;
@@ -477,6 +489,9 @@ test("foreign Rooms Work is refused by real action admission before native prepa
       publicationAuthor: () => "human",
       registrations: [{ spec: roomsWork }],
       store: {
+        moveState: async () => {
+          throw new Error("Unexpected Work move in this fixture");
+        },
         getState: async () => state,
         setState: async ({ value }) => {
           state = value;

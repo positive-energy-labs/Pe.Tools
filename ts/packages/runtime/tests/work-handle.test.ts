@@ -1,5 +1,6 @@
 /** ADR 0030 rule 9: one stored Work, one handle, however the caller spelled its key. */
 import { expect, test } from "vite-plus/test";
+import { isDeepStrictEqual } from "node:util";
 import {
   address,
   bindWork,
@@ -19,6 +20,15 @@ test("a Page-less catalog owner carries Save As Work over and returns its one ca
     store: {
       getState: async ({ targetKey, route }) =>
         structuredClone(state.get(`${targetKey}\0${route}`)),
+      moveState: async ({ fromTargetKey, toTargetKey, route, expectedSource }) => {
+        const from = `${fromTargetKey}\0${route}`;
+        const to = `${toTargetKey}\0${route}`;
+        if (state.get(to) != null || !isDeepStrictEqual(state.get(from), expectedSource))
+          return false;
+        state.set(to, state.get(from));
+        state.delete(from);
+        return true;
+      },
       setState: async ({ targetKey, route, value }) =>
         void state.set(`${targetKey}\0${route}`, value),
     },

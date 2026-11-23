@@ -8,13 +8,11 @@ import { MACHINE_SEEDS } from "./open-examples";
 
 import { NoticeCard } from "./notice";
 
-const question =
-  vi.fn<(id: string, requestId: string, action: string, content?: object) => Promise<void>>();
 const prompt = vi.fn<(id: string, input: { text: string }) => Promise<{ turnId: string }>>();
 const cancel = vi.fn<(id: string) => Promise<void>>();
 vi.mock("#/workbench/provider/harness-client", async (actual) => ({
   ...(await actual<typeof import("#/workbench/provider/harness-client")>()),
-  harnessClient: () => ({ question, prompt, cancel }),
+  harnessClient: () => ({ prompt, cancel }),
 }));
 
 // The feed is a key on the tab's one Readings stream. Each follower is stood in as the key it
@@ -60,19 +58,6 @@ const revit: NoticeRow = {
   says: "Revit never answered",
   url: null,
 };
-const level: NoticeRow = {
-  ...base,
-  key: "thread:t4",
-  verb: "asks",
-  what: "pipes",
-  says: "Which level?",
-  act: {
-    kind: "question",
-    threadId: "t1",
-    requestId: "q1",
-    requestedSchema: { type: "object", properties: { level: { type: "string" } } },
-  },
-};
 
 let postMessage: ReturnType<typeof vi.fn<(message: string) => void>>;
 let listeners: Set<(event: NativeMessageEvent) => void>;
@@ -104,7 +89,7 @@ beforeEach(() => {
       removeEventListener: (_event, receive) => void listeners.delete(receive),
     },
   };
-  for (const door of [question, prompt, cancel]) door.mockReset();
+  for (const door of [prompt, cancel]) door.mockReset();
   // The ledger is per-page storage; each test starts with none.
   // A card that followed before: its first feed raises what moved, not a baseline.
   const store = new Map<string, string>([["pe.notices.card-seen", "{}"]]);
@@ -141,22 +126,9 @@ test("the card follows the feed as the tray, and a malformed feed never enters i
   expect(screen.getByText("1/1")).toBeTruthy();
 });
 
-test("a question is answered through the thread's question door, and the last item ends the card", async () => {
-  question.mockResolvedValue();
-  render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />);
-  show(level);
-  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Skip" })));
-  expect(question).toHaveBeenCalledWith("t1", "q1", "decline", undefined);
-  expect(card()).toBeNull();
-  expect(postMessage).toHaveBeenLastCalledWith(JSON.stringify({ type: "notice-hide" }));
-});
-
-test("a fixture card refuses to answer or reply for Pea", () => {
+test("a fixture card refuses to reply for Pea", () => {
   render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture />);
-  show(level, finished);
-  fireEvent.click(screen.getByRole("button", { name: "Skip" }));
-  expect(question).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "next" }));
+  show(finished);
   fireEvent.change(screen.getByRole("textbox", { name: "reply to Pea" }), {
     target: { value: "go" },
   });

@@ -11,7 +11,7 @@ import { readJournalSnapshot } from "./journal-snapshot.ts";
 import { validateNativeInput } from "./native-input.ts";
 import type { ReadOwner } from "./reads/read-ownership.ts";
 import { bindActionDispatch, type DispatchRefusal } from "./action-dispatch.ts";
-import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
 import {
@@ -594,12 +594,12 @@ export class ActionJournal implements ReceiptReader {
   private fresh: string[] = [];
   private minted = new Set<string>();
   private lines = 0;
-  /** The file's size, and what the last compaction wrote (0 until one runs in this process). */
+  /** The committed byte boundary, and what the last compaction wrote (0 until one runs). */
   private bytes = 0;
   private compacted = 0;
   private factCount = 0;
   private header = false;
-  private torn = false;
+  private appendFailed = false;
   private committed: Receipt[] = [];
   private readonly subscribers = new Set<(receipt: Receipt) => void>();
   private loaded?: Promise<void>;
@@ -2085,17 +2085,23 @@ export class ActionJournal implements ReceiptReader {
    * (`signalled`); a Stop with nothing to signal is still saved and fences the next step.
    */
   async cancel(id: string): Promise<{ receipt: ActionReceipt; signalled: boolean }> {
-    const row = (await this.list(undefined, id))[0];
-    if (!row) throw Error(`Action '${id}' has no admitted receipt`);
-    if (row.state !== "running")
-      throw Error(`Action '${id}' is ${row.state}; only an active action can be cancelled`);
+    const requireRunning = () => {
+      const row = this.rows.get(id);
+      if (!row) throw Error(`Action '${id}' has no admitted receipt`);
+      if (row.state !== "running")
+        throw Error(`Action '${id}' is ${row.state}; only an active action can be cancelled`);
+      return row;
+    };
+    await this.loadOnce();
+    requireRunning();
     await this.readOwners.get(id)?.requestStop();
-    await this.serial(async () => {
-      const current = this.rows.get(id)!;
-      await this.commit([{ ...current, cancellationRequested: true }]);
+    const { row, step } = await this.serial(async () => {
+      const row = { ...requireRunning(), cancellationRequested: true };
+      const step = row.steps.find((step) => step.state === "running" && step.kind === "native");
+      await this.commit([row]);
       this.notify();
+      return { row, step };
     });
-    const step = row.steps.find((step) => step.state === "running" && step.kind === "native");
     let signalled = false;
     if (step) {
       const cancel = this.environment?.resolve(row.key).cancel;
@@ -2383,33 +2389,33 @@ export class ActionJournal implements ReceiptReader {
       this.bytes = 0;
       this.factCount = 0;
       this.header = false;
-      this.torn = false;
       this.discarded = new Date(this.now()).toISOString();
       // Written now, not at the next commit: a host that restarts before any write still knows.
       try {
-        writeState(this.file, this.headerLine());
+        const header = this.headerLine();
+        writeState(this.file, header);
+        this.bytes = Buffer.byteLength(header);
         this.header = true;
       } catch (error) {
         // The flag stays in memory, and the next commit writes the header that carries it.
         console.warn(`Could not write the fresh journal header: ${messageOf(error)}`);
       }
     };
-    let changed: ActionReceipt[];
+    let folded: ReturnType<ActionJournal["fold"]>;
     try {
-      changed = this.fold(originalBytes);
+      folded = this.fold(originalBytes);
     } catch (error) {
       return discard(error instanceof Error ? error.message : String(error));
     }
-    if (this.torn) await this.compact();
-    if (changed.length) await this.commit(changed);
+    if (folded.needsCompaction) await this.compact();
+    if (folded.changed.length) await this.commit(folded.changed);
     this.notify();
   }
   /** Replay stored lines into memory. Throws on corruption; `load` turns the throw into a discard. */
-  private fold(originalBytes: Buffer): ActionReceipt[] {
+  private fold(originalBytes: Buffer) {
     const snapshot = readJournalSnapshot(originalBytes);
     if (!snapshot) throw Error("Unsupported journal version");
     const { receipts, mappings } = snapshot;
-    this.torn = snapshot.torn;
     this.lines = snapshot.lines;
     this.bytes = originalBytes.length;
     this.header = true;
@@ -2459,7 +2465,7 @@ export class ActionJournal implements ReceiptReader {
       this.index(next);
       if (canonicalRouteInput(next) !== canonicalRouteInput(row)) changed.push(next);
     }
-    return changed;
+    return { changed, needsCompaction: snapshot.needsCompaction };
   }
 
   /** Append the revisions these rows and facts make, and any freshly minted mappings. */
@@ -2526,17 +2532,33 @@ export class ActionJournal implements ReceiptReader {
     ];
     if (lines.length) {
       if (!this.header) await mkdir(dirname(this.path), { recursive: true });
-      const text = `${this.torn ? "\n" : ""}${this.header ? "" : this.headerLine()}${lines
+      const text = `${this.header ? "" : this.headerLine()}${lines
         .map((line) => `${JSON.stringify(line)}\n`)
         .join("")}`;
+      // Even a complete write that threw was never published to the journal's indexes.
+      if (this.appendFailed) {
+        const file = await open(this.path, "r+").catch((error: NodeJS.ErrnoException) => {
+          if (this.bytes === 0 && error.code === "ENOENT") return null;
+          throw error;
+        });
+        if (file) {
+          try {
+            if ((await file.stat()).size < this.bytes)
+              throw Error("The action journal lost committed bytes after a failed append");
+            await file.truncate(this.bytes);
+          } finally {
+            await file.close();
+          }
+        }
+      }
       try {
         await appendFile(this.path, text, "utf8");
       } catch (error) {
-        this.torn = true;
+        this.appendFailed = true;
         throw error;
       }
       this.header = true;
-      this.torn = false;
+      this.appendFailed = false;
       this.lines += lines.length;
       this.bytes += Buffer.byteLength(text);
     }
@@ -2585,7 +2607,7 @@ export class ActionJournal implements ReceiptReader {
     writeState(this.file, text);
     this.bytes = this.compacted = Buffer.byteLength(text);
     this.header = true;
-    this.torn = false;
+    this.appendFailed = false;
     this.fresh = [];
     this.minted = new Set();
     this.lines = lines.length;

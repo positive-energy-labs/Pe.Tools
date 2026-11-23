@@ -84,6 +84,9 @@ test("JZ recorded bridge rejects obsolete native DTOs behind actual Adopt admiss
     publicationAuthor: () => "human",
     registrations: [{ spec: takeoffsWork }],
     store: {
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       getState: async () => state,
       setState: async ({ value }) => {
         state = structuredClone(value);
@@ -155,6 +158,9 @@ test.each([
         publicationAuthor: () => "human",
         registrations: [{ spec: works[route] }],
         store: {
+          moveState: async () => {
+            throw new Error("Unexpected Work move in this fixture");
+          },
           getState: async () => saved,
           setState: async ({ value }) => {
             saved = structuredClone(value);

@@ -38,6 +38,64 @@ Each model finishes its default scope in a few minutes. Pure data gets types and
 4. A trace from a real run (a test, a browser drive or a Revit drive) replays through the model's trace spec, and a replay that the model rejects is a defect in the code or in the model, and the writer says which.
 5. Every TLC run is logged (`PE_TLA_LOG=<run dir>/tla-runs.jsonl`). Every backlog line names what caught it: `model`, `mutant`, `trace`, `test`, `drive` or `review`. A wave report gives the minutes spent on modelling and the defects each catcher found.
 
+## The identity contract (wave 0)
+
+Written by the root, 2026-11-23, from two sealed drafts (Neon from the SDK side, Muse from the consumer side), in `Pe.Tools/.artifacts/runs/shell-crusade-20261122/identity/`. Both drafts reached the same split independently. Both models pass, and every mutant dies by its target invariant. S2-sdk and S2 build against this text, and a change to it goes through the root.
+
+**The key.** `DocumentKey` is one opaque string minted by the SDK. TypeScript never parses or derives it: its codec is the identity, it goes into a URL with one `encodeURIComponent`, and two keys are equal only when the strings are equal. The SDK mints it as:
+
+| Document | `DocumentKey` |
+|---|---|
+| cloud | `{kind}:cloud:{region}:{projectGuid}:{modelGuid}`, region lowercased |
+| any saved file: central, workshared local, plain project, saved family | `{kind}:file:{canon(PathName)}`, where `canon` is the full path with forward slashes, lowercased, and no trailing slash |
+| unsaved, or freshly detached | `{kind}:unsaved:{draftId}`, a fresh UUID that is never the openId and holds no title |
+
+`kind` is `project` or `family`. Two locals of one central differ by their own `PathName`. The central path is metadata (`centralPath`) and never part of the key. An unsaved key dies with its document. It still owns Work and parked fields, because a detached model is where Pea does disposable work (LEDGER, 2026-11-22).
+
+**The fence.** `OpenFence = (incarnationId, openId, keyEpoch)`. `keyEpoch` is 0 at admission and goes up by 1 on each in-place key change (Save As). A fence goes on every act that mutates or needs one exact lifetime. A fence never goes into a URL, a Place, a Work key, a tab or a mention. A read carries the key only.
+
+The host resolves the key against the current closed cut:
+- no open instance: refused as `document-closed`;
+- more than one: refused as `ambiguous`, never first-match;
+- one, but the fence differs in incarnation, openId, keyEpoch or key: refused as `stale-fence`, on the Revit thread before any effect.
+
+A reopen mints a new openId with `keyEpoch` 0, so every earlier fence is refused, but every address still works.
+
+**Lineage.** Every re-key emits one SDK-minted `DocumentLineageEvent(lineageId, seq, incarnationId, kind: save-as|detach|clone, fromKey, toKey, fromFence, toFence, sourceClosed)`, ordered by `(incarnationId, seq)` and deduplicated by `lineageId`. A clone's temporary staging saves are folded into one event. The host applies an event once, in one transaction, to everything keyed by `fromKey`: Work, parked fields, Places tabs and thread-head targets. It moves them when `sourceClosed` is true or the kind is `save-as`. Otherwise (a detach or clone whose source stays open) the new key starts empty, and the source keeps its state. That default is the root's, and it can be reopened. A field the new roster rejects is held pending under `toKey`. Sent mentions and receipts never move; a mention resolves through lineage when it is read.
+
+**OpAttempt.** An attempt digests the caller's immutable `(opKey, targetDocumentKey, canonicalPayload)` and never re-derives the key from the live openId. A retry of the same request on the same `(incarnation, openId)` replays, including after an in-place Save As. A retry on an ended lifetime answers `Ended` with the save evidence. A changed intent answers `Conflict`.
+
+**Wire.**
+```
+C#  record struct DocumentKey(string Value)
+C#  record OpenFence(string IncarnationId, string OpenId, int KeyEpoch)
+C#  record DocumentActTarget(DocumentKey Key, OpenFence Fence)
+C#  record DocumentLineageEvent(string LineageId, long Seq, string IncarnationId, string Kind, DocumentKey FromKey, DocumentKey ToKey, OpenFence? FromFence, OpenFence? ToFence, bool SourceClosed)
+TS  type DocumentKey = string & { readonly [documentKeyBrand]: true }
+TS  type OpenFence = { incarnationId: string; openId: string; keyEpoch: number }
+TS  type DocumentActTarget = { key: DocumentKey; fence: OpenFence }
+TS  type DocumentLineageEvent (fields as the C# record)
+```
+The live roster row is `LiveDocument { key, fence, kind, persistence: cloud|local-workshared|local|unsaved, title, path, centralPath, window, isActive, isModified, changeRevision }`.
+
+**Defects the SDK draft found in the current SDK** (branch `fix/fnd01-document-observation`, `1995fe4`), which S2-sdk fixes:
+- Workshared documents key by the central path (`DocumentKey.cs:32,63-64`), and `Find` takes the first match (`DocumentTracker.cs:178`).
+- The unsaved key embeds the openId (`TrackedDocument.cs:80`).
+- The cloud key omits the region (`DocumentKey.cs:30`).
+- `OpAttempt` re-derives the key from the live openId, so a retry after Save As answers `Conflict` (`OpAttempt.cs:157,247`).
+- Wrapper equality compares keys (`BridgeApplication.cs:839` and others). It should compare native documents.
+
+**Witnesses that only a controlled Revit drive can prove** (S2-sdk; owner, 2026-11-23: "revit proof is encouraged everywhere possible"):
+1. two locals of one central, open at once;
+2. a detached open beside its connected local;
+3. a detach from the Revit UI;
+4. a Save As, then a stale-fence refusal and an `OpAttempt` replay;
+5. a stripped clone that emits exactly one event;
+6. a cloud key across a cold restart, which needs a cloud fixture and may be Owed;
+7. a same-file reopen, and `EditFamily` followed by Save As.
+
+The mapped-drive versus UNC alias of one file is UNPROVEN, a named residual.
+
 ## Ordered deletable slices
 
 The order is Ruling 3's, with two additions: the router spike S0, and document identity S2 (split into an SDK half and a Pe.Tools half), which every later key depends on.
@@ -64,7 +122,7 @@ The plan check is done (all five groups, `Pe.Tools/.artifacts/runs/shell-crusade
 
 ```
 Wave: 0 W0-tla (the one model home and the `pnpm tla` loop), W0-key (the identity contract, two sealed drafts, written into this map by the root)
-Wave-Status: 0 ACTIVE
+Wave-Status: 0 CLOSED
 Wave: 1 S0, S1, S2-sdk, S2, S3-drifts (D1/D3, D4, D7, D8, I13, fork authority), S-noask   blocked by: W0-tla merged (S-noask and S2-sdk by nothing)
 Wave: 2 S3            blocked by: S1, and S2's first commit (the key type and codec, no consumers)
 Wave: 3 S4 + S5 on one tip, then S6   blocked by: S3, S0

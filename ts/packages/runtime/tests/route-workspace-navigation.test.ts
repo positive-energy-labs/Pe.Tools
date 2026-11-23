@@ -13,6 +13,7 @@ test("instance discovery validates actual persisted Work and never reads, create
   const store: RouteDocumentStore = {
     getState,
     setState,
+    moveState: async () => false,
     listState: async () => ({
       records: [
         {

@@ -23,16 +23,13 @@ describe("the declared host door", () => {
   it("derives the client, validates input, and preserves structured errors", async () => {
     const client = createPeClient("http://host", async (url, init) =>
       servePeRoute(new Request(url, init), async () =>
-        Response.json({ error: "No pending question" }, { status: 409 }),
+        Response.json({ error: "Fork after the running turn ends" }, { status: 409 }),
       ),
     );
     await expect(
-      client.call("thread.question", {
-        params: { id: "t" },
-        body: { requestId: "q", action: "decline" },
-      }),
-    ).rejects.toMatchObject({ status: 409, message: "No pending question" });
-    expect(matchPeRoute("POST", "/pe/threads/t/question")?.id).toBe("thread.question");
+      client.call("thread.fork", { params: { id: "t" }, body: {} }),
+    ).rejects.toMatchObject({ status: 409, message: "Fork after the running turn ends" });
+    expect(matchPeRoute("POST", "/pe/threads/t/fork")?.id).toBe("thread.fork");
   });
   it("access-085: every route has schemas, principal, permission and a unique method/path", () => {
     const signatures = Object.values(peRoutes).map((r) => `${r.method} ${r.path}`);
@@ -104,7 +101,7 @@ it("dynamic callers can consume declared streams and assets without JSON decodin
 it("the server refuses invalid input before dispatch and invalid output before publication", async () => {
   let called = false;
   const invalid = await servePeRoute(
-    new Request("http://host/pe/threads/t/question", { method: "POST", body: "{}" }),
+    new Request("http://host/pe/threads/t/queue", { method: "POST", body: "{}" }),
     async () => {
       called = true;
       return Response.json({ ok: true });
