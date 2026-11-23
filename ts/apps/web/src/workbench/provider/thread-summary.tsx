@@ -53,11 +53,6 @@ export interface WorkbenchContextValue {
   openThread: (threadId: string) => void;
   renameThread: (threadId: string, title: string) => Promise<void>;
   deleteThread: (threadId: string) => Promise<boolean>;
-  answerQuestion: (
-    requestId: string,
-    action: "accept" | "decline",
-    content?: Record<string, unknown>,
-  ) => Promise<void>;
   /** Forks `threadId` (default: the current thread) onto `providerId` (default: its own), opens it. */
   forkThread: (providerId?: string, threadId?: string) => Promise<void>;
   setModel: (modelId: string) => Promise<void>;

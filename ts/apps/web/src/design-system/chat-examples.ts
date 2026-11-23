@@ -30,7 +30,6 @@ function log(
   ...bodies: (
     | { kind: "prompt"; text: string; attachments?: PromptAttachment[]; mentions?: Mention[] }
     | { kind: "update"; update: { sessionUpdate: string; [key: string]: unknown } }
-    | Omit<Extract<HarnessEvent, { kind: "question_request" }>, "seq" | "at" | "turnId">
     | { kind: "turn_end"; stopReason: string }
   )[]
 ): HarnessEvent[] {
@@ -125,44 +124,6 @@ export const CHAT_SEED_STATE: ChatState = {
     { kind: "update", update: { sessionUpdate: "usage_update", used: 9_400, size: 200_000 } },
     say("The read-only evidence is complete. Applying the schedule change now."),
     tool("tool-write", "mcp__pea__pe_do", { key: "op:schedules.apply" }),
-  ),
-};
-
-/** Pea waiting on an AskUserQuestion, in the claude-agent-acp form shape: a pick plus its "Other" box. */
-const CHAT_ASK_STATE: ChatState = {
-  ...THREAD,
-  running: true,
-  events: log(
-    { kind: "prompt", text: "Stage one input for FC-4 supply and preview it." },
-    say("Neither FC-4 supply terminal has a design airflow, and no source supplies one."),
-    {
-      kind: "question_request",
-      requestId: "ask-input",
-      message: "Which single input should I stage and preview?",
-      requestedSchema: {
-        type: "object",
-        properties: {
-          question_0: {
-            type: "string",
-            title: "Input",
-            oneOf: [
-              {
-                const: "Terminal cfm (you give it)",
-                title: "Terminal cfm (you give it)",
-                description: "Type the terminal and the cfm in Other, e.g. 8781191 = 150 cfm.",
-              },
-              { const: "Stop at preview", title: "Stop at preview" },
-            ],
-          },
-          question_0_custom: {
-            type: "string",
-            title: "Other",
-            description:
-              "Type your own answer, or add a note to the option you chose above (optional).",
-          },
-        },
-      },
-    },
   ),
 };
 
@@ -620,12 +581,6 @@ export const CHAT_SEEDS = {
         revision: 4,
       },
     },
-    page: {},
-  },
-  ask: {
-    title: chatSeedChoices.ask,
-    work: CHAT_ASK_STATE,
-    readings: READINGS,
     page: {},
   },
   stop: {

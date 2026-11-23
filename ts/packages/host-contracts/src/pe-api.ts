@@ -144,7 +144,6 @@ export type PeApiSchemas = Record<
   | "turnStateSchema"
   | "queueRequestSchema"
   | "hostLogPageSchema"
-  | "questionResponseSchema"
   | "forkThreadRequestSchema"
   | "traitRequestSchema"
   | "threadHeadSchema"
@@ -200,7 +199,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
   const turnStateSchema = schemas.turnStateSchema as S["turnStateSchema"];
   const queueRequestSchema = schemas.queueRequestSchema as S["queueRequestSchema"];
   const hostLogPageSchema = schemas.hostLogPageSchema as S["hostLogPageSchema"];
-  const questionResponseSchema = schemas.questionResponseSchema as S["questionResponseSchema"];
   const forkThreadRequestSchema = schemas.forkThreadRequestSchema as S["forkThreadRequestSchema"];
   const traitRequestSchema = schemas.traitRequestSchema as S["traitRequestSchema"];
   const threadHeadSchema = schemas.threadHeadSchema as S["threadHeadSchema"];
@@ -593,23 +591,14 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "threads",
       "caller",
     ),
-    "thread.question": route(
-      "POST",
-      "/pe/threads/:id/question",
-      questionResponseSchema,
-      ok,
-      "human",
-      "threads",
-      "human",
-    ),
     "thread.fork": route(
       "POST",
       "/pe/threads/:id/fork",
       forkThreadRequestSchema,
       harnessThreadSummarySchema,
-      "caller",
+      "human",
       "threads",
-      "caller",
+      "human",
     ),
     "thread.model": route(
       "POST",

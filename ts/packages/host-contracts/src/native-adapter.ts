@@ -13,13 +13,6 @@ export const machineNoticeSchema = z.strictObject({
   attended: z.boolean().optional(),
   act: z
     .discriminatedUnion("kind", [
-      z.strictObject({
-        kind: z.literal("question"),
-        threadId: text,
-        requestId: text,
-        message: z.string(),
-        requestedSchema: z.record(z.string(), z.unknown()),
-      }),
       z.strictObject({ kind: z.literal("reply"), threadId: text }),
       z.strictObject({ kind: z.literal("automatic-updates") }),
     ])

@@ -115,17 +115,14 @@ test("lifecycle transitions persist, reject stale windows, and keep the exact ta
   await reopened.close();
 });
 
-test("restart recovery expires asks; archive and restore keep history", async () => {
+test("archive and restore keep history", async () => {
   const event: HarnessEvent = {
-    kind: "question_request",
-    turnId: null,
-    requestId: "ask",
-    message: "Choose",
-    requestedSchema: {},
+    kind: "prompt",
+    turnId: "t1",
+    text: "Choose",
     seq: 1,
     at: "2026-10-01T00:00:00.000Z",
   };
-  // Recovery expires the unresolved ask; write it into the fixture's next host after checking recovery.
   const { call, root } = await fixture([event]);
   const recovered = (await call()).value;
   expect(recovered.activity.pending).toBe(0);

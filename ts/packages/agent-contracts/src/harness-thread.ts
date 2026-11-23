@@ -50,7 +50,6 @@ import { turnElementNameSchema, turnElementNamesSnapshotSchema } from "./turn-el
  *   GET    /pe/threads/:id/wait?turn=<id>&timeoutMs=<n> -> TurnState   (answers once the turn
  *            settles, or as it stands after `timeoutMs`, at most {@link TURN_WAIT_MAX_MS})
  *   POST   /pe/threads/:id/cancel
- *   POST   /pe/threads/:id/question {requestId, action, content?}   (answers an ACP elicitation form)
  *   POST   /pe/threads/:id/fork {providerId?, title?} -> HarnessThreadSummary
  *            (copies the log; same provider forks the ACP session, another re-feeds the transcript)
  *   POST   /pe/threads/:id/model {modelId}
@@ -193,38 +192,6 @@ export const harnessEventSchema = z.discriminatedUnion("kind", [
     turnId: z.string().nullable(),
     update: acpSessionUpdateSchema,
   }),
-  /** An ACP `elicitation/create` in `form` mode: the harness asks the user (Claude's AskUserQuestion,
-   * an MCP elicitation). `requestedSchema` is the ACP form schema verbatim; the web renders it. A
-   * non-form mode is declined by the host and never logged. */
-  z.object({
-    seq: z.number(),
-    at: z.string(),
-    kind: z.literal("question_request"),
-    turnId: z.string().nullable(),
-    requestId: z.string(),
-    message: z.string(),
-    requestedSchema: z.record(z.string(), z.unknown()),
-  }),
-  z.discriminatedUnion("by", [
-    z.object({
-      seq: z.number(),
-      at: z.string(),
-      kind: z.literal("question_resolved"),
-      turnId: z.string().nullable(),
-      requestId: z.string(),
-      by: z.literal("user"),
-      action: z.enum(["accept", "decline"]),
-      content: z.record(z.string(), z.unknown()).optional(),
-    }),
-    z.object({
-      seq: z.number(),
-      at: z.string(),
-      kind: z.literal("question_resolved"),
-      turnId: z.string().nullable(),
-      requestId: z.string(),
-      by: z.enum(["cancel", "expired"]),
-    }),
-  ]),
   /** A `queue` prompt admitted while a turn runs. Its `prompt` follows, same `turnId`, on delivery. */
   z.object({
     seq: z.number(),
@@ -419,7 +386,7 @@ export const harnessThreadBodySchema = harnessThreadSummarySchema.extend({
   models: z.array(harnessModelSchema),
   traits: z.array(traitOptionSchema),
   /** Derivable from `events` (a `prompt` with no `turn_end`/`error`); carried so a one-shot reader
-   * need not fold the log. Open asks are the unresolved `question_request` events. */
+   * need not fold the log. */
   running: z.boolean(),
   session: z.enum(["started", "resumed", "forked", "detached", "closed"]),
   /** From the last session's `initialize`; null until a harness child has started once. */
@@ -455,12 +422,6 @@ export const TURN_WAIT_MAX_MS = 5 * 60_000;
 export const queueRequestSchema = z.object({
   turnId: z.string(),
   action: z.enum(["steer", "cancel"]),
-});
-/** `accept` carries the form's answers keyed by property; `decline` is "skip", the harness goes on. */
-export const questionResponseSchema = z.object({
-  requestId: z.string(),
-  action: z.enum(["accept", "decline"]),
-  content: z.record(z.string(), z.unknown()).optional(),
 });
 export const forkThreadRequestSchema = z.object({
   providerId: z.string().optional(),

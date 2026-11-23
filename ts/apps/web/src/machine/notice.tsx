@@ -3,7 +3,7 @@
  * tray (`notice-follow.ts`, ADR 0035 rule 7) and raises each row whose revision moved; saying
  * `notice-card` with its height shows the tray's separate window without taking focus. One card
  * pages every pending item: a new notice appends to the open card, a draining timer walks passive
- * items and ends after the last; pending asks hold the queue, hover pauses it and typing stops it
+ * items and ends after the last; hover pauses the queue and typing stops it
  * for good. Card messages ride the tray's string-JSON `type` protocol (`notice-ready`/
  * `notice-card`/`notice-hide`/`notice-panel`; a native `notice: null` ends the card); opening an href is the surface's own
  * `open-window`. The card settles nothing: every answer goes to the thread's own door, which stays
@@ -20,7 +20,6 @@ import {
   type NativeMessageEvent,
 } from "@pe/host-contracts/native-adapter";
 
-import { QuestionForm } from "#/workbench/question-form";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Row } from "@pe/kit/lang/row";
@@ -145,13 +144,12 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
   }, []);
 
   const live = items.length > 0;
-  const needsAnswer = items.some((item) => item.act?.kind === "question");
   const last = at >= items.length - 1;
   useEffect(() => {
-    if (!live || needsAnswer || held || typed || previewHeight > 0) return;
+    if (!live || held || typed || previewHeight > 0) return;
     const timer = setInterval(() => setElapsed((e) => e + TICK_MS), TICK_MS);
     return () => clearInterval(timer);
-  }, [live, needsAnswer, held, typed, previewHeight]);
+  }, [live, held, typed, previewHeight]);
   useEffect(() => {
     if (elapsed < NOTICE_DRAIN_MS) return;
     setElapsed(0);
@@ -184,17 +182,6 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
     setElapsed(0);
     setError(null);
   };
-  /** The thread's door accepted: this item is settled; the card pages on, or ends. */
-  const settle = (id: string) => {
-    const settled = items.find((n) => n.id === id);
-    if (settled) record((l) => acknowledge(l, settled));
-    const rest = items.filter((n) => n.id !== id);
-    if (rest.length === 0) return close({ type: "notice-hide" });
-    setItems(rest);
-    setAt((i) => Math.min(i, rest.length - 1));
-    setElapsed(0);
-    setError(null);
-  };
   /** Take this item off the card for an hour; it returns once, and the others stay. */
   const snoozeItem = () => {
     record((l) => snooze(l, item, Date.now()));
@@ -208,8 +195,6 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
     setElapsed(0);
     setError(null);
   };
-  const refused = (caught: unknown) => setError(`Pea did not take this answer: ${String(caught)}`);
-  const harness = () => harnessClient(resolveWorkbenchConfig().origin);
   const open = () =>
     close(
       item.href && openFullWindow(item.href) ? { type: "notice-hide" } : { type: "notice-panel" },
@@ -275,18 +260,6 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
             onTyped={() => setTyped(true)}
             onError={setError}
           />
-        ) : act?.kind === "question" ? (
-          <QuestionForm
-            key={act.requestId}
-            question={act}
-            onAnswer={(action, content) =>
-              fixture
-                ? setError(FIXTURE)
-                : harness()
-                    .question(act.threadId, act.requestId, action, content)
-                    .then(() => settle(item.id), refused)
-            }
-          />
         ) : (
           <div className="min-h-0 overflow-auto">
             <FailureNote text={item.body} onDoor={door} />
@@ -301,7 +274,7 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
           aria-hidden
           className="boundary-t -mx-2 shrink-0"
           style={{
-            width: typed || needsAnswer ? 0 : `${100 - (elapsed / NOTICE_DRAIN_MS) * 100}%`,
+            width: typed ? 0 : `${100 - (elapsed / NOTICE_DRAIN_MS) * 100}%`,
           }}
         />
       </div>

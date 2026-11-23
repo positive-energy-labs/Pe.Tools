@@ -187,16 +187,6 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
     {
       ...none,
       threads: [
-        thread(
-          "q",
-          { state: "waiting" },
-          events({
-            kind: "question_request",
-            requestId: "q1",
-            message: "Which level?",
-            requestedSchema: { type: "object" },
-          }),
-        ),
         thread("run", { state: "running" }, events({ kind: "prompt", text: "go" })),
         thread(
           "cut",
@@ -247,18 +237,12 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
   const by = Object.fromEntries(rows.map((row) => [row.key, row]));
   expect(rows.map((row) => row.group)).toEqual([
     "waits",
-    "waits",
     "working",
     "interrupted",
     "failed",
     "failed",
     "unread",
   ]);
-  expect(by["thread:q"]).toMatchObject({
-    verb: "asks",
-    says: "Which level?",
-    act: { kind: "question", requestId: "q1", requestedSchema: { type: "object" } },
-  });
   expect(by["thread:cut"]?.act).toEqual({ kind: "resume", threadId: "cut" });
   // A harness death says one sentence; its stderr is the detail to copy.
   expect(by["thread:died"]).toMatchObject({
@@ -275,32 +259,6 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
   expect(by["action:a3"]).toBeUndefined();
   // Every row is the contract's.
   noticeFeedSchema.parse({ id: 0, tray: false, rows });
-});
-
-test("an answered ask is no longer one: the waiting thread asks in its own message", () => {
-  const [row] = noticeRows(
-    {
-      ...none,
-      threads: [
-        thread(
-          "t",
-          { state: "waiting", message: "Waiting on a tool" },
-          events(
-            {
-              kind: "question_request",
-              requestId: "q1",
-              message: "Which level?",
-              requestedSchema: {},
-            },
-            { kind: "question_resolved", requestId: "q1", by: "user", action: "decline" },
-          ),
-        ),
-      ],
-    },
-    NOW,
-  );
-  expect(row).toMatchObject({ verb: "asks", says: "Waiting on a tool" });
-  expect(row?.act).toBeUndefined();
 });
 
 test("a held model act is one row that waits on the person, in held words", () => {

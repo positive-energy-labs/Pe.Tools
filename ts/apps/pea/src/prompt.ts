@@ -4,8 +4,7 @@ import { createPeClient } from "@pe/agent-contracts/pe-api";
  *
  * Creates (or, with `--thread`, continues) a host harness thread, posts the prompt, and follows
  * the thread's SSE event log until that turn ends. Nothing asks for permission (ADR 0038): a
- * guarded act comes back held in the tool result. A question card ends the turn with `stopReason: "question"` and the
- * questions as the response; the next `--thread` prompt carries the answers. Prints `{ ok, host,
+ * guarded act comes back held in the tool result. Prints `{ ok, host,
  * threadId, harness, model, stopReason, response }`.
  */
 import { randomUUID } from "node:crypto";
@@ -143,16 +142,6 @@ export async function runPeaPromptTurn(request: PeaPromptRequest): Promise<PeaPr
             chunks.push(content.text);
           }
         }
-      } else if (event.kind === "question_request") {
-        // Headless has no one to fill the question card: the turn ends here with the questions as
-        // the response, and the caller's next `--prompt --thread` carries the answers.
-        if (chunks.length > 0) chunks.push("\n\n");
-        chunks.push(renderQuestions(event.message, event.requestedSchema));
-        await client.call("thread.cancel", { params }).catch((error) => {
-          console.error("prompt: asynchronous operation failed", error);
-          return undefined;
-        });
-        return { ...result, stopReason: "question", response: chunks.join("").trim() };
       } else if (event.kind === "turn_end") {
         // The thread body's modelId is the settled model unless a model_changed already said so.
         const settled = await client.call("thread.get", { params }).catch((error) => {
@@ -185,21 +174,6 @@ export async function runPeaPromptTurn(request: PeaPromptRequest): Promise<PeaPr
   } finally {
     streamAbort.abort();
   }
-}
-
-/** The ACP form schema as text: one numbered question per property, its options after it. */
-function renderQuestions(message: string, schema: Record<string, unknown>): string {
-  const properties = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
-  const lines = [message];
-  Object.values(properties).forEach((property, index) => {
-    const title = typeof property.title === "string" ? `${property.title}: ` : "";
-    lines.push(`${index + 1}. ${title}${String(property.description ?? "")}`.trim());
-    for (const option of (property.oneOf ?? []) as Record<string, unknown>[]) {
-      const label = String(option.title ?? option.const ?? "");
-      lines.push(`   - ${label}${option.description ? `: ${String(option.description)}` : ""}`);
-    }
-  });
-  return lines.join("\n");
 }
 
 /**
