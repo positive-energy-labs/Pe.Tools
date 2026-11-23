@@ -6,6 +6,7 @@ import { textCodec } from "../../../../packages/agent-contracts/src/route-field.
 import { field, read, hostRead } from "@pe/agent-contracts/route";
 import { route } from "@pe/web-kernel/route";
 import { draw } from "@pe/web-kernel/route/draw";
+import { COMPOSER_PANE_FLOOR } from "./composer-floor.ts";
 
 export const loaded = read(
   hostRead(contracts.context, () => import("./value-fixtures.ts").then((m) => m.contextFixtures)),
@@ -71,5 +72,5 @@ export const module = route({
   layout: chatLayout,
 });
 
-/** RouteDock retains this ordinary route at /pea. */
-export const router = { dock: true } as const;
+/** RouteDock retains this ordinary route at /pea, and holds Pea at the composer's floor. */
+export const router = { dock: { floor: COMPOSER_PANE_FLOOR } } as const;
