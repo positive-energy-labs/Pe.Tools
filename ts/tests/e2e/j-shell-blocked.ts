@@ -16,6 +16,29 @@ await journey("shell-pea-blocked", async (page, step) => {
   await page.open(new URL("/pea", WEB).href);
   await setPea(page);
   await sendChat(page, prompt);
+  const thread = await page.until(async () => {
+    const id = new URL(await page.url()).searchParams.get("thread");
+    return id && /^[\da-f-]{36}$/i.test(id) ? id : null;
+  }, "the address of the new thread");
+  const log = join(stateTree(stateRoot("dev", home, home)).harnessThreads, thread, "events.jsonl");
+  const events = await page.until(
+    async () => {
+      const journal: { kind: string }[] = (await readFile(log, "utf8"))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      return journal.some((event) => event.kind === "turn_end") ? journal : null;
+    },
+    "the Host journal's terminal event",
+    60_000,
+  );
+  assert.equal(events.filter((event) => event.kind === "turn_end").length, 1);
+  assert.deepEqual(
+    events.filter((event) => /request|elicit|ask/i.test(event.kind)),
+    [],
+  );
+  step("The host journal has one terminal and no request event.");
+
   const reason = await page.until(
     () =>
       page.evaluate(
@@ -32,20 +55,6 @@ await journey("shell-pea-blocked", async (page, step) => {
     "an assistant reply naming the missing project number",
   );
   step(`The turn settled with a visible reason: ${reason}`);
-
-  const thread = new URL(await page.url()).searchParams.get("thread");
-  assert(thread && /^[\da-f-]{36}$/i.test(thread), "The composer should address the new thread");
-  const log = join(stateTree(stateRoot("dev", home, home)).harnessThreads, thread, "events.jsonl");
-  const events = (await readFile(log, "utf8"))
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  assert.equal(events.filter((event) => event.kind === "turn_end").length, 1);
-  assert.deepEqual(
-    events.filter((event) => /request|elicit|ask/i.test(event.kind)),
-    [],
-  );
-  step("The host journal has one terminal and no request event.");
 
   await page.open(new URL("/", WEB).href);
   const notices = await page.until(
