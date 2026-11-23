@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import type { ActionReceipt } from "@pe/agent-contracts";
+import { refused } from "@pe/host-internal/command-executor";
 import { readBootstrapIdle, readBootstrapInstallation } from "./bootstrap.ts";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
 import type { RequestIdentityData, NativeAnswer } from "@pe/host-internal/request-contracts";
@@ -112,19 +113,56 @@ export function commandResources(
     },
     async target(target, needs) {
       if (target.kind !== "document" && target.kind !== "session") return;
-      const session = target.kind === "document" ? target.ref.session : target.session;
-      const selected = await runPods(deps, SdkSession.resolve(bridge, { session }));
-      if (target.kind === "session") return;
-      const document = selected.state?.openDocuments.find(
-        (doc) => doc.openId === target.ref.openId,
+      if (target.kind === "session") {
+        await runPods(deps, SdkSession.resolve(bridge, { session: target.session }));
+        return;
+      }
+      const documents = target.key
+        ? await runPods(
+            deps,
+            Effect.flatMap(bridge.list, (sockets) =>
+              Effect.succeed(
+                sockets.flatMap((socket) =>
+                  socket.connected
+                    ? (socket.state?.openDocuments ?? [])
+                        .filter((doc) => doc.key === target.key)
+                        .map((doc) => ({ doc, session: socket.sessionId }))
+                    : [],
+                ),
+              ),
+            ),
+          )
+        : [];
+      const [match] = documents;
+      if (target.key && documents.length > 1)
+        throw refused("The document key is ambiguous", "ambiguous");
+      if (target.key && !match) throw refused("The document key is closed", "document-closed");
+      const fence = target.fence;
+      const liveFence = match?.doc.fence;
+      if (
+        target.key &&
+        (!fence ||
+          !liveFence ||
+          match?.session !== target.ref.session ||
+          fence.incarnationId !== liveFence.incarnationId ||
+          fence.openId !== liveFence.openId ||
+          fence.keyEpoch !== liveFence.keyEpoch ||
+          fence.openId !== target.ref.openId)
+      )
+        throw refused("The document execution fence is stale", "stale-fence");
+      const selected = await runPods(
+        deps,
+        SdkSession.resolve(bridge, { session: target.ref.session }),
       );
+      const document =
+        match?.doc ?? selected.state?.openDocuments.find((doc) => doc.openId === target.ref.openId);
       if (
         !document ||
         (needs === "project-document" && document.isFamilyDocument) ||
         (needs === "family-document" && !document.isFamilyDocument)
       )
         throw Error("Target document lifetime or kind differs from the command contract");
-      return document.address ?? null;
+      return document.key ?? null;
     },
     async probe(dependency, moment, pass) {
       switch (dependency.kind) {

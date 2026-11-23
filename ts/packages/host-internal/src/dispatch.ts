@@ -8,10 +8,17 @@ import type {
 } from "./request-contracts.d.ts";
 import { Clock, Context, Deferred, Effect, Exit, Queue, Ref, Schema } from "effect";
 import { randomUUID } from "node:crypto";
-import type { DocumentRef } from "@pe/agent-contracts/target";
+import type {
+  DocumentActTarget,
+  DocumentRef,
+  ShellActRefusal,
+  ShellDispatchFence,
+} from "@pe/agent-contracts";
+import { documentActTargetSchema } from "@pe/agent-contracts";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import type { ReadingDemand } from "./native-read.ts";
+import { isReadEffect } from "@pe/host-contracts/contracts";
 import type {
   BridgeFrame,
   BridgeResponse,
@@ -22,6 +29,10 @@ import type {
 } from "@pe/host-contracts/contracts";
 
 type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };
+export type ShellDispatchPort = {
+  capture(target: DocumentActTarget): ShellDispatchFence;
+  refusal(fence: ShellDispatchFence): ShellActRefusal | undefined;
+};
 /** Job-owned evidence; no completed-id registry. Freshness must be supplied by read admission. */
 export interface NativeDispatchHandle {
   readonly answer: Effect.Effect<NativeAnswer<unknown, "unavailable">, DoorFailure>;
@@ -50,7 +61,10 @@ export interface DispatchPorts {
 export type Connection = {
   /** Increments per attachment of one session; a late answer from an older epoch still matches. */
   readonly epoch: number;
-  readonly send: (frame: BridgeFrame) => Effect.Effect<void>;
+  readonly send: (
+    frame: BridgeFrame,
+    beforeWrite?: () => BridgeError | undefined,
+  ) => Effect.Effect<void, BridgeError>;
   // Observed selector metadata, never process identity or custody authority.
   readonly lane: Lane | null;
   readonly sourceRoot: string | null;
@@ -100,6 +114,9 @@ type Job = {
   readonly payloadJson: string;
   readonly bytes: number;
   readonly openDocumentId: string | undefined;
+  readonly targetDocumentKey: string | undefined;
+  readonly targetDocumentFence: BridgeStateSnapshot["openDocuments"][number]["fence"];
+  readonly shellFence?: { owner: ShellDispatchPort; fence: ShellDispatchFence };
   readonly requestId: string;
   readonly demand?: ReadingDemand;
   readonly label?: string;
@@ -557,6 +574,13 @@ export const makeDispatcher = (ports: DispatchPorts) =>
     });
 
     let revocation: Effect.Effect<void, BridgeError> = Effect.void;
+    let shellDispatch: ShellDispatchPort | undefined;
+    const bindShellDispatch = (owner: ShellDispatchPort) => {
+      shellDispatch = owner;
+      return () => {
+        if (shellDispatch === owner) shellDispatch = undefined;
+      };
+    };
 
     const invokeSession = Effect.fn("Dispatcher.invokeSession")(function* (
       session: Session,
@@ -656,18 +680,55 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         const payloadJson = job?.payloadJson ?? (yield* encodePayloadJson(payload));
         // From here a Request frame may be on the wire: a stopped worker reports `unknown`.
         if (job) yield* Ref.set(job.state, "sent");
+        let refusedAtSend: BridgeError | undefined;
+        const beforeWrite = () => {
+          const refuse = (message: string) =>
+            (refusedAtSend = new BridgeError(message, 409, { notDispatched: true }));
+          if (Ref.getUnsafe(session.connection) !== dispatchedOn)
+            return refuse("The Revit connection moved before dispatch");
+          if (job?.targetDocumentFence) {
+            const rows = Ref.getUnsafe(session.state).openDocuments.filter(
+              (doc) => doc.key === job.targetDocumentKey,
+            );
+            const live = rows.length === 1 ? rows[0]?.fence : undefined;
+            const expected = job.targetDocumentFence;
+            if (
+              !live ||
+              live.incarnationId !== expected.incarnationId ||
+              live.openId !== expected.openId ||
+              live.keyEpoch !== expected.keyEpoch
+            )
+              return refuse("The document key or open fence moved before dispatch");
+          }
+          if (job?.shellFence) {
+            const { owner, fence } = job.shellFence;
+            if (owner !== shellDispatch)
+              return refuse("The shell state owner moved before dispatch");
+            const rejected = owner.refusal(fence);
+            if (rejected) return refuse(`Shell dispatch refused: ${rejected.reason}`);
+          }
+        };
         const delivered = yield* Effect.exit(
-          dispatchedOn!.send({
-            kind: "Request",
-            request: {
-              requestId,
-              operationKey,
-              payloadJson,
-              openDocumentId,
-              derivedCommand: command,
+          dispatchedOn!.send(
+            {
+              kind: "Request",
+              request: {
+                requestId,
+                operationKey,
+                payloadJson,
+                openDocumentId,
+                derivedCommand: command,
+                targetDocumentKey: job?.targetDocumentKey,
+                targetDocumentFence: job?.targetDocumentFence,
+              },
             },
-          }),
+            beforeWrite,
+          ),
         );
+        if (refusedAtSend) {
+          if (job) yield* Ref.set(job.state, "running");
+          return yield* Effect.fail(refusedAtSend);
+        }
         if (Exit.isFailure(delivered)) {
           // A failed write may still have reached Revit: the caller gets `unknown`, and the
           // still-tracked request keeps its reply for a late answer from any socket.
@@ -915,6 +976,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       bridgeSessionId?: string,
       openDocumentId?: string | null,
       requestId?: string,
+      documentAct?: DocumentActTarget,
+      readDocumentKey?: string,
     ) {
       // The SDK adapter supplies one exact attachment. Census goes through `list`.
       // `op.cancel` is the exception in two ways: the request it names picks the session (an
@@ -960,7 +1023,17 @@ export const makeDispatcher = (ports: DispatchPorts) =>
 
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.flatMap(
-          enqueue(session, operationKey, payload, openDocumentId, requestId),
+          enqueue(
+            session,
+            operationKey,
+            payload,
+            openDocumentId,
+            requestId,
+            undefined,
+            undefined,
+            documentAct,
+            readDocumentKey,
+          ),
           (handle) => restore(handle.answer),
         ),
       );
@@ -974,12 +1047,33 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
+      documentAct?: DocumentActTarget,
+      readDocumentKey?: string,
     ) {
       const state = yield* Ref.get(session.state);
       const selectedDocument =
         openDocumentId === null
           ? undefined
           : (openDocumentId ?? state.openDocuments.find((document) => document.isActive)?.openId);
+      const document = state.openDocuments.find((document) => document.openId === selectedDocument);
+      const targetDocumentKey = documentAct?.key ?? readDocumentKey ?? document?.key ?? undefined;
+      const definition = hostOpCatalog.find((op) => op.key === operationKey);
+      const targetDocumentFence =
+        definition && isReadEffect(definition.effect)
+          ? undefined
+          : (documentAct?.fence ?? document?.fence ?? undefined);
+      const owner = shellDispatch;
+      const target = targetDocumentFence
+        ? documentActTargetSchema.safeParse({ key: targetDocumentKey, fence: targetDocumentFence })
+        : undefined;
+      if (target && !target.success)
+        return yield* Effect.fail(
+          new BridgeError("The document action lacks an exact SDK key and fence", 409, {
+            notDispatched: true,
+          }),
+        );
+      const shellFence =
+        owner && target?.success ? { owner, fence: owner.capture(target.data) } : undefined;
 
       // Interruption-safe enqueue: nothing below allocates a place (depth, request, job) before
       // `leave` is installed to retire it, and the waiter is interruptible only while it waits.
@@ -998,6 +1092,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             Buffer.byteLength(operationKey) +
             Buffer.byteLength(wireId) +
             Buffer.byteLength(selectedDocument ?? "") +
+            Buffer.byteLength(targetDocumentKey ?? "") +
+            Buffer.byteLength(targetDocumentFence ? JSON.stringify(targetDocumentFence) : "") +
             Buffer.byteLength(command ?? "");
           if (bytes > limits.itemBytes)
             return yield* Effect.fail(
@@ -1021,6 +1117,9 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             payloadJson,
             bytes,
             openDocumentId: selectedDocument,
+            targetDocumentKey,
+            targetDocumentFence,
+            shellFence,
             requestId: wireId,
             demand,
             label,
@@ -1083,6 +1182,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             document:
               state.openDocuments.find((document) => document.openId === result.openDocumentId)
                 ?.address ?? null,
+            documentKey: result.openDocumentId ? targetDocumentKey : undefined,
           },
         })),
       };
@@ -1097,6 +1197,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
+      readDocumentKey?: string,
     ) {
       if (operationKey === CANCEL_OPERATION_KEY)
         return yield* Effect.fail(
@@ -1112,6 +1213,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         requestId,
         demand,
         label,
+        undefined,
+        readDocumentKey,
       );
       return {
         terminal: handle.terminal,
@@ -1367,6 +1470,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       });
     return {
       retention,
+      bindShellDispatch,
       sessions,
       attached,
       settleLoss,

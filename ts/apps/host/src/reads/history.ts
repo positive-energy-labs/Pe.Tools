@@ -5,17 +5,15 @@ import {
   historyPointSchema,
   historyPoseSchema,
   recordedWorkSchema,
-  sameAddress,
-  addressSchema,
+  documentKeySchema,
   type HistoryBinding,
   type HistoryPoint,
   type HistoryPose,
-  type Address,
+  type DocumentKey,
   type DocumentRef,
   type RecordingPoint,
   type RecordingPointReason,
   type Caller,
-  documentKeyOf,
 } from "@pe/agent-contracts";
 import { canonicalRouteInput as canonicalJson } from "@pe/agent-contracts";
 import type { RecordingReader, RecordingWriter } from "@pe/host-internal/input-recording";
@@ -38,13 +36,11 @@ export function localHistory(caller: Caller) {
 }
 const json = (value: unknown) =>
   Schema.decodeUnknownSync(Schema.Json)(JSON.parse(JSON.stringify(value)));
-const addressKey = (address: Address) => address.replaceAll("/", "\\").toLowerCase();
-const documentId = (address: Address) => documentKeyOf(addressKey(address));
 type Published = {
   generation: number;
   binding: HistoryBinding;
   pose: HistoryPose;
-  address: Address;
+  address: DocumentKey;
   target: DocumentRef;
 };
 
@@ -99,14 +95,14 @@ export class History {
     subscription: string,
     read: string,
     pose: HistoryPose,
-    address: Address,
+    address: DocumentKey,
     target: DocumentRef,
     publication: Publication<unknown>,
   ): Promise<() => void> {
     if (!this.writer || this.writer.capture.truncated()) return () => {};
     const value = publication.value;
     if (!value) throw fail("No Value to record");
-    await this.run(recordingReadSetReferences(this.reader, documentId(address), value.inputs));
+    await this.run(recordingReadSetReferences(this.reader, address, value.inputs));
     const taking = await this.run(
       this.writer.append(
         {
@@ -137,10 +133,10 @@ export class History {
     });
     return () => {
       this.published.set(subscription, kept);
-      this.recorded.set(canonicalJson([addressKey(address), pose.instance, read]), kept);
-      this.poses.set(canonicalJson([addressKey(address), pose.instance]), pose);
+      this.recorded.set(canonicalJson([address, pose.instance, read]), kept);
+      this.poses.set(canonicalJson([address, pose.instance]), pose);
       const basis = canonicalJson([
-        addressKey(address),
+        address,
         value.trace.filter((t) => t.name === "document-mark").map((t) => t.hash),
       ]);
       if (!this.synced.has(basis)) {
@@ -166,32 +162,32 @@ export class History {
     return [...this.published.values()];
   }
 
-  pose(address: Address, raw: unknown) {
+  pose(address: DocumentKey, raw: unknown) {
     const pose = historyPoseSchema.parse(raw);
     if (
       !this.openPublications().some(
-        (p) => sameAddress(p.address, address) && p.pose.instance === pose.instance,
+        (p) => p.address === address && p.pose.instance === pose.instance,
       )
     )
       throw fail("No host publication for this Page");
-    this.poses.set(canonicalJson([addressKey(address), pose.instance]), immutable(pose));
+    this.poses.set(canonicalJson([address, pose.instance]), immutable(pose));
   }
 
   /** Snapshot the ledger now, before queued IO can observe a later publication. */
-  private snapshot(address: Address, reason: RecordingPointReason): RecordingPoint {
+  private snapshot(address: DocumentKey, reason: RecordingPointReason): RecordingPoint {
     if (!this.writer || this.writer.capture.truncated())
       throw fail("History storage is full or unavailable");
-    const live = this.openPublications().filter((p) => sameAddress(p.address, address));
+    const live = this.openPublications().filter((p) => p.address === address);
     // With no live pane, an explicit capture keeps the last recorded evidence; it runs no read.
     const slots = live.length
       ? live
-      : [...this.recorded.values()].filter((p) => sameAddress(p.address, address));
+      : [...this.recorded.values()].filter((p) => p.address === address);
     if (!slots.length) throw fail("No published Values for this document");
     const end = this.writer.takingCursor();
     return {
       version: 1,
       id: randomUUID() as RecordingPoint["id"],
-      document: documentId(address),
+      document: address,
       reason,
       at: Date.now(),
       identity: this.reader.identity,
@@ -201,7 +197,7 @@ export class History {
         address,
         target: slots.at(-1)!.target,
         poses: [...new Set(slots.map((p) => p.pose.instance))].map(
-          (instance) => this.poses.get(canonicalJson([addressKey(address), instance]))!,
+          (instance) => this.poses.get(canonicalJson([address, instance]))!,
         ),
         publications: slots.map((p) => {
           const latest = this.ledger?.publication(p.binding.subscription);
@@ -213,7 +209,7 @@ export class History {
       }),
     };
   }
-  capture(address: Address, reason: RecordingPointReason = { kind: "captured" }) {
+  capture(address: DocumentKey, reason: RecordingPointReason = { kind: "captured" }) {
     const point = this.snapshot(address, reason);
     const write = this.pending.then(async () => {
       // Every root must still be complete; an ancillary input capture failure cannot mint a point.
@@ -229,7 +225,7 @@ export class History {
     });
     return write;
   }
-  enqueue(address: Address, reason: RecordingPointReason) {
+  enqueue(address: DocumentKey, reason: RecordingPointReason) {
     try {
       void this.capture(address, reason).catch(() => {});
     } catch (error) {
@@ -244,13 +240,12 @@ export class History {
     ))
       this.enqueue(address, { kind: "afterWrite", receipt });
   }
-  async list(address: Address) {
+  async list(address: DocumentKey) {
     await this.pending;
     const points: HistoryPoint[] = [];
     for (const id of this.reader.points.ids()) {
       const point = await this.run(this.reader.points.get(id));
-      if (point.document === documentId(address) && point.history)
-        points.push(historyPointSchema.parse(point));
+      if (point.document === address && point.history) points.push(historyPointSchema.parse(point));
     }
     const unavailable: { point: string; instance: string; reason: string }[] = [];
     for (const point of points)
@@ -319,8 +314,10 @@ export class History {
     const taking = this.reader.taking(binding.taking);
     if (!taking || taking.input.kind !== "publication" || taking.input.key !== binding.key)
       throw fail("Missing published Value");
-    const scope = z.tuple([addressSchema, z.string(), z.string()]).parse(JSON.parse(taking.scope));
-    if (!sameAddress(scope[0], point.history.address) || scope[1] !== instance || scope[2] !== read)
+    const scope = z
+      .tuple([documentKeySchema, z.string(), z.string()])
+      .parse(JSON.parse(taking.scope));
+    if (scope[0] !== point.history.address || scope[1] !== instance || scope[2] !== read)
       throw fail("Published Value belongs to another document or pane");
     const raw = await this.run(this.reader.observation(taking));
     const publication = z

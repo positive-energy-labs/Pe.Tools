@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { emptyChatState } from "@pe/agent-contracts/chat-state";
 import { mergeThreadRoster, mergeThreadSummary } from "./thread-merge";
@@ -11,7 +12,10 @@ test("delayed mutations cannot rewind an independently streamed target, lifecycl
       ...original.head,
       targets: [
         {
-          request: { kind: "open" as const, ref: { session: "exact", openId: "new" } },
+          request: {
+            kind: "document" as const,
+            key: fixtureDocumentKey({ session: "exact", openId: "new" }),
+          },
           admission: null,
         },
       ],

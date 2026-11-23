@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { renderHook, cleanup } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -17,44 +18,37 @@ vi.mock("#/shell/owner", async (original) => ({
 }));
 afterEach(cleanup);
 
-test.each([
-  { session: "session", openId: "replacement" },
-  { session: "replacement", openId: "original" },
-])("Work retains Address on close only for the same lifetime (%j)", (replacement) => {
+test("the key keeps Work through closure and binds the reopened document", () => {
+  const key = fixtureDocumentKey("project:file:c:/models/retained.rvt");
   const saved = address("C:/Models/Retained.rvt");
-  const ref = { session: "session", openId: "original" };
-  const inventory = (open: boolean) => ({
+  const inventory = (openId: string | null) => ({
     state: "ready",
     observation: {
       sessions: [
         {
-          sessionId: ref.session,
+          sessionId: "session",
           connected: true,
-          openDocuments: open
-            ? [{ openId: ref.openId, title: "Retained", address: saved, isFamilyDocument: false }]
+          openDocuments: openId
+            ? [{ key, openId, title: "Retained", address: saved, isFamilyDocument: false }]
             : [],
         },
       ],
     },
   });
-  world.inventory = inventory(true);
+  world.inventory = inventory("original");
   const registry = AtomRegistry.make();
-  const pin = (ref: typeof replacement) => JSON.stringify({ kind: "open", ref });
-  const hook = renderHook(
-    ({ target }) => useRouteTarget({ needs: "document" }, registry, undefined, target),
-    {
-      initialProps: { target: pin(ref) },
-    },
-  );
-  expect(hook.result.current.resolution.kind).toBe("resolved");
-  expect(hook.result.current.workAddress).toBe(saved);
-  world.inventory = inventory(false);
-  hook.rerender({ target: pin(ref) });
+  const hook = renderHook(() => useRouteTarget({ needs: "document" }, registry, undefined, key));
+  expect(hook.result.current.resolution).toMatchObject({ kind: "resolved", target: { key } });
+  world.inventory = inventory(null);
+  hook.rerender();
   expect(hook.result.current.resolution).toEqual({ kind: "choose", reason: "document-closed" });
-  expect(hook.result.current.workAddress).toBe(saved);
-  expect(hook.result.current.workOpen).toEqual(ref);
-  hook.rerender({ target: pin(replacement) });
-  expect(hook.result.current.workAddress).toBeNull();
+  expect(hook.result.current.documentKey).toBe(key);
+  world.inventory = inventory("reopened");
+  hook.rerender();
+  expect(hook.result.current.resolution).toMatchObject({
+    kind: "resolved",
+    target: { key, ref: { openId: "reopened" } },
+  });
   hook.unmount();
   registry.dispose();
 });

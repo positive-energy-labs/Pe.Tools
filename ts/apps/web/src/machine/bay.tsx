@@ -389,17 +389,17 @@ function PatchBayBody({
   for (const session of sessions)
     for (const document of session.documents ?? []) {
       const row = allRows.find((each) => each.openIn?.document === document);
-      if (!row || !document.openId) continue;
-      const openId = document.openId;
+      if (!row || !document.key) continue;
+      const anchor = docKey(document, keyOf(session));
       const pea = session.whose === "pea";
       const upgrade =
         row.savedYear && row.savedYear < session.row.year
           ? `${yy(row.savedYear)}→${yy(session.row.year)}`
           : null;
       links.push({
-        key: `cable:${openId}`,
+        key: `cable:${anchor}`,
         from: [row.key, "jacks"],
-        to: docKey(document),
+        to: anchor,
         tone: pea ? "pea" : undefined,
         dashed: pea,
         label: upgrade ? (
@@ -410,7 +410,7 @@ function PatchBayBody({
         title: pea
           ? `Pea's copy of ${row.title}`
           : `${row.title} is open in Revit ${session.row.year}; press for its verbs`,
-        onClick: () => setHeld(held === openId ? null : openId),
+        onClick: () => setHeld(held === anchor ? null : anchor),
       });
     }
   const aim = draft.target ?? hover;
@@ -778,7 +778,7 @@ function Socket({
   strip: ReactNode;
   jobs: readonly PeaJob[];
   held: string | null;
-  onHeld: (openId: string | null) => void;
+  onHeld: (anchor: string | null) => void;
 }) {
   const { verbs, strip: lifecycle } = useLifecycle({ session, refusal, hr });
   const pea = session.whose === "pea";
@@ -806,8 +806,8 @@ function Socket({
         </>
       }
       documentParts={(document) => heldRowParts(document, accessOf(session, document))}
-      selectedDocument={held ? `doc:${held}` : null}
-      onDocumentPick={(document) => onHeld(document?.openId ?? document?.path ?? null)}
+      selectedDocument={held}
+      onDocumentPick={(document) => onHeld(document?.key ? docKey(document, keyOf(session)) : null)}
       documentDetail={(document) => (
         <CableControls session={session} document={document} refusal={refusal} />
       )}

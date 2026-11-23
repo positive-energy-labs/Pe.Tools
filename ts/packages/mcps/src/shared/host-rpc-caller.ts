@@ -3,6 +3,7 @@ import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { contextFetch as fetch } from "@pe/runtime/context";
 import {
+  documentKeySchema,
   documentRefSchema,
   type ActionReceipt,
   type DocumentRef,
@@ -15,8 +16,9 @@ import { resolveHostBaseUrl } from "./host-config.ts";
 /** What a /call response says it actually ran against; headers absent means no Revit session. */
 export type ResolvedTarget = {
   session: string | null;
-  /** Exact open lifetime, distinct from the persisted document Address. */
+  /** Exact native lifetime reported by the response. */
   openId?: string;
+  documentKey?: string;
   nativeObservation?: { source: "native"; document: DocumentRef; requestId: string };
 };
 import {
@@ -30,6 +32,7 @@ import {
   HOST_RPC_SDK_SESSION_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
   HostCallError,
   type OpKey,
   type OpRequestOf,
@@ -89,8 +92,12 @@ async function loadCatalog(
   if (cached && Date.now() - cached.at < CATALOG_TTL_MS) return cached.catalog;
 
   const headers: Record<string, string> = {};
-  if (scope.bridgeSessionId) headers[HOST_RPC_BRIDGE_SESSION_HEADER] = scope.bridgeSessionId;
-  if (scope.session) headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(scope.session);
+  if (scope.documentKey) {
+    headers[HOST_RPC_DOCUMENT_KEY_HEADER] = encodeURIComponent(scope.documentKey);
+  } else {
+    if (scope.bridgeSessionId) headers[HOST_RPC_BRIDGE_SESSION_HEADER] = scope.bridgeSessionId;
+    if (scope.session) headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(scope.session);
+  }
   // A transport failure must NAME THE URL: a bare `fetch failed` with the host up was the
   // 2026-08-19/20 dead end — no port, no hint, indistinguishable from a wrong-lane resolution.
   const response = await fetch(`${base}/ops`, {
@@ -221,12 +228,17 @@ export class HostRpcCaller {
           this.options.requestId,
           key,
           (request ?? {}) as Record<string, unknown>,
-          this.options.bridgeSessionId && this.options.openDocumentId
-            ? {
-                kind: "document",
-                ref: { session: this.options.bridgeSessionId, openId: this.options.openDocumentId },
-              }
-            : undefined,
+          this.options.documentKey
+            ? documentKeySchema.parse(this.options.documentKey)
+            : this.options.bridgeSessionId && this.options.openDocumentId
+              ? {
+                  kind: "document",
+                  ref: {
+                    session: this.options.bridgeSessionId,
+                    openId: this.options.openDocumentId,
+                  },
+                }
+              : undefined,
           this.options.hostBaseUrl,
           this.options.timeoutMs ?? 30_000,
         )
@@ -352,6 +364,7 @@ const callHostRpcEffect = Effect.fnUntraced(function* (
 function readResolvedTarget(response: Response): ResolvedTarget | undefined {
   const session = response.headers.get("x-pe-resolved-session");
   const openId = response.headers.get("x-pe-resolved-open-id");
+  const documentKey = response.headers.get("x-pe-resolved-document-key");
   const requestId = response.headers.get("x-pe-native-request-id");
   let nativeObservation: ResolvedTarget["nativeObservation"];
   if (session && openId && requestId?.trim()) {
@@ -367,6 +380,7 @@ function readResolvedTarget(response: Response): ResolvedTarget | undefined {
     ? {
         session,
         ...(openId ? { openId: decodeURIComponent(openId) } : {}),
+        ...(documentKey ? { documentKey: decodeURIComponent(documentKey) } : {}),
         ...(nativeObservation ? { nativeObservation } : {}),
       }
     : undefined;
@@ -390,10 +404,14 @@ export const runHostRpcEffect = Effect.fnUntraced(function* (
     try: async (signal) => {
       const headers: Record<string, string> = { "content-type": "application/json" };
       if (options.requestId) headers["x-pe-action-id"] = options.requestId;
-      if (options.session) headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(options.session);
-      if (options.bridgeSessionId)
-        headers[HOST_RPC_BRIDGE_SESSION_HEADER] = options.bridgeSessionId;
-      if (options.openDocumentId) headers[HOST_RPC_DOCUMENT_HEADER] = options.openDocumentId;
+      if (options.documentKey) {
+        headers[HOST_RPC_DOCUMENT_KEY_HEADER] = encodeURIComponent(options.documentKey);
+      } else {
+        if (options.session) headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(options.session);
+        if (options.bridgeSessionId)
+          headers[HOST_RPC_BRIDGE_SESSION_HEADER] = options.bridgeSessionId;
+        if (options.openDocumentId) headers[HOST_RPC_DOCUMENT_HEADER] = options.openDocumentId;
+      }
       const response = await createPeClient(base, fetch).response(
         "operation.call",
         { body: { key, request } },

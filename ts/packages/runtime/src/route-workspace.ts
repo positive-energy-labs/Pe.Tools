@@ -8,8 +8,7 @@ import {
   workKeySchema,
   type WorkHandle,
   type WorkKey,
-  type Address,
-  type DocumentRef,
+  type DocumentKey,
 } from "@pe/agent-contracts";
 import {
   applyPatches,
@@ -52,11 +51,9 @@ export interface RouteWorkspaceRegistration extends HostWorkRegistration {
   readonly historyDetail?: z.ZodType;
 }
 
-/** The inventory supplies an attested legacy Work address and exact open lifetime. */
-export type LineageWorkBinding = Readonly<{ address: Address | null; ref: DocumentRef }>;
 export type LineageWorkMove = Readonly<{
-  from: readonly LineageWorkBinding[];
-  to: LineageWorkBinding;
+  from: DocumentKey;
+  to: DocumentKey;
 }>;
 
 export type RouteWorkspaceEvent = {
@@ -1491,26 +1488,23 @@ export class RouteWorkspace {
         ...this.#registry.keys(),
         ...(saved?.records.map((row) => row.route) ?? []),
       ]);
-      const key = (route: string, { address, ref }: LineageWorkBinding) =>
-        workKey(bindWork(route, address, undefined, ref));
       for (const { from, to } of moves) {
+        if (from === to) continue;
         for (const route of routes) {
-          const toTargetKey = key(route, to);
-          for (const fromTargetKey of new Set(from.map((binding) => key(route, binding)))) {
-            if (fromTargetKey === toTargetKey) continue;
-            const expectedSource = await store.getState({ route, targetKey: fromTargetKey });
-            if (
-              expectedSource == null ||
-              (await store.getState({ route, targetKey: toTargetKey })) != null
-            )
-              continue;
-            if (!(await store.moveState({ route, fromTargetKey, toTargetKey, expectedSource }))) {
-              if ((await store.getState({ route, targetKey: toTargetKey })) != null) continue;
-              throw Error("Work changed during Save As lineage. Retry the roster ingest.");
-            }
-            this.#inverses.delete(fromTargetKey);
-            this.#inverses.delete(toTargetKey);
+          const toTargetKey = workKey(bindWork(route, to));
+          const fromTargetKey = workKey(bindWork(route, from));
+          const expectedSource = await store.getState({ route, targetKey: fromTargetKey });
+          if (
+            expectedSource == null ||
+            (await store.getState({ route, targetKey: toTargetKey })) != null
+          )
+            continue;
+          if (!(await store.moveState({ route, fromTargetKey, toTargetKey, expectedSource }))) {
+            if ((await store.getState({ route, targetKey: toTargetKey })) != null) continue;
+            throw Error("Work changed during Save As lineage. Retry the roster ingest.");
           }
+          this.#inverses.delete(fromTargetKey);
+          this.#inverses.delete(toTargetKey);
         }
       }
       publish();
@@ -1637,18 +1631,10 @@ function storedWorkKey(value: string, route: string): WorkKey | null {
   let candidate: unknown;
   if (suffix.startsWith("workspace:"))
     candidate = bindWork(route, null, suffix.slice("workspace:".length));
-  else if (suffix.startsWith("target:")) {
-    const target = suffix.slice("target:".length);
-    candidate = { binding: target ? "address" : "host", route, target: target || null };
-  } else if (suffix.startsWith("open:")) {
-    const parts = suffix.slice("open:".length).split("/");
-    if (parts.length !== 2) return null;
-    candidate = {
-      binding: "open",
-      route,
-      target: null,
-      open: { session: parts[0], openId: parts[1] },
-    };
+  else if (suffix.startsWith("document:")) {
+    candidate = { binding: "document", route, target: suffix.slice("document:".length) };
+  } else if (suffix === "target:") {
+    candidate = { binding: "host", route, target: null };
   } else return null;
   const parsed = workKeySchema.safeParse(candidate);
   return parsed.success && workKey(parsed.data) === value ? parsed.data : null;

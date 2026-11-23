@@ -16,8 +16,12 @@ one JSON object per config on stdout. The same rows append to
 Raw TLC output is in `.artifacts/tla-output/`.
 
 The first run downloads the pinned Temurin JDK and TLC 2.19 to
-`.artifacts/tla-toolchain/` and verifies their SHA-256 digests. Extraction
-uses the system's `tar`. The default caps TLC at 24 workers. On the 24-thread
+`%LOCALAPPDATA%\Pe.Tools\tla-toolchain` on Windows and verifies their
+SHA-256 digests. All worktrees share this cache. Set `PE_TLA_TOOLCHAIN`
+to use another directory. Extraction uses the system's `tar`.
+TLC's fingerprint-set RMI listener binds only to loopback.
+
+The default caps TLC at 24 workers. On the 24-thread
 development machine, the Admission, Composition, and ViewLease checks took
 55 s with one worker, 17 s with eight, and 15 s with 24. Set
 `PE_TLA_WORKERS` to measure on another machine.

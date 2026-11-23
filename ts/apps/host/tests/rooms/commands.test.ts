@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 /**
  * The commands of the product over the recorded native boundary. Work, the action registry,
  * consent, the journal and the executors are production; only native replies are recordings.
@@ -53,7 +54,7 @@ test("Takeoffs demo seeds round-trip edits through the declared Work", () => {
       failure: { kind: "none" },
       originalEvidence: null,
       work: {
-        key: { binding: "address", route: takeoffsWork.route, target: at },
+        key: { binding: "document", route: takeoffsWork.route, target: fixtureDocumentKey(at) },
         revision: 0,
         candidate: { edits: { [edit]: { edit: { by: "human", value: "Reviewed room" } } } },
       },
@@ -93,7 +94,11 @@ test("JZ recorded bridge rejects obsolete native DTOs behind actual Adopt admiss
       },
     },
   });
-  const key = { binding: "address" as const, route: "takeoffs", target: address("C:/model.rvt") };
+  const key = {
+    binding: "document" as const,
+    route: "takeoffs",
+    target: fixtureDocumentKey(address("C:/model.rvt")),
+  };
   const post = native.actions({ workspace, marks: testDocumentMarks(native.bridge) });
   try {
     await workspace.publish(
@@ -151,7 +156,11 @@ test.each([
   async (commandKey, intent) => {
     const dir = await mkdtemp(join(tmpdir(), "jz-takeoffs-leaf-"));
     const route = commandKey.startsWith("takeoffs.") ? "takeoffs" : "rooms";
-    const key = { binding: "address" as const, target: address("C:/model.rvt"), route };
+    const key = {
+      binding: "document" as const,
+      target: fixtureDocumentKey(address("C:/model.rvt")),
+      route,
+    };
     let saved: unknown;
     const workspace = withRoomsSheet(
       new RouteWorkspace({

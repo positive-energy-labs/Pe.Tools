@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { bindWork } from "@pe/agent-contracts";
 import { familyCellKey } from "../../../packages/agent-contracts/src/families.ts";
@@ -92,12 +93,12 @@ const receipt = (familyName: string, success: boolean, converged = success) => (
   converged,
 });
 const family = {
-  key: bindWork("families", null, undefined, target),
+  key: bindWork("families", fixtureDocumentKey(target)),
   route: "families" as const,
   cells: [cell("Fan")],
 };
 const families = {
-  key: bindWork("families", null, undefined, target),
+  key: bindWork("families", fixtureDocumentKey(target)),
   route: "families" as const,
   cells: [cell("Fan"), cell("Pump")],
   patch: true as const,

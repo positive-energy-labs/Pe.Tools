@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { routeRegistry } from "./registry";
 import { publicRoutes } from "./builtin-routes";
@@ -25,7 +26,7 @@ test("every builtin is discoverable once with its typed authority and a hosted m
 });
 test("hosted typed address retains the call's exact Work, target and thread without global URL writes", () => {
   const route = publicRoutes.typed("families")!;
-  const target = JSON.stringify({ kind: "open", ref: { session: "original", openId: "one" } });
+  const target = fixtureDocumentKey({ session: "original", openId: "one" });
   const address = hostedRouteAddress(route, {
     thread: "caller",
     target,
@@ -47,10 +48,9 @@ test("hosted typed address retains the call's exact Work, target and thread with
     capturedPlace(
       "families",
       {
-        binding: "open",
+        binding: "document",
         route: "families",
-        target: null,
-        open: { session: "original", openId: "one" },
+        target: fixtureDocumentKey({ session: "original", openId: "one" }),
       },
       {},
       undefined,

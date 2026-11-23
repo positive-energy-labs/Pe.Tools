@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { journalFixture } from "./storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -7,7 +8,6 @@ import { join } from "node:path";
 import { Context, Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
-import { address } from "@pe/agent-contracts";
 import type { RequestIdentityData } from "@pe/host-internal/request-contracts";
 import { ActionJournal } from "../src/action-journal.ts";
 import { CANCEL_OPERATION_KEY } from "../src/bridge.ts";
@@ -30,7 +30,7 @@ test("unpinning mid-action refuses the next journal step", async () => {
   bindControl({ pagePin: async () => pin });
   const minted = mintPageDoor(
     "page:@pages/pin",
-    { kind: "pinned", ref: lifetime },
+    { kind: "pinned", key: fixtureDocumentKey(lifetime) },
     "/pages/pin/act",
     true,
     lifetime,
@@ -535,33 +535,23 @@ test("closing the host scope joins the attempt; it never interrupts it", async (
   }
 });
 
-// The kernel's one Work fence (`admitWorkTarget`): no Work command and no write boundary is involved
-// here, so only admission can refuse. `address` is what the composition's document resolver answers:
-// a string, null for an unsaved document, and nothing at all where no resolver is composed.
+// The document key must match at admission, before a Work command binds any effects.
 const here = { session: "s", openId: "here" };
-const savedWork = { binding: "address" as const, route: "fence", target: address("C:/model.rvt") };
+const savedKey = fixtureDocumentKey("C:/model.rvt");
+const draftKey = fixtureDocumentKey("project:unsaved:here");
+const workFor = (target: typeof savedKey) => ({
+  binding: "document" as const,
+  route: "fence",
+  target,
+});
 test.each([
-  [
-    "an open lifetime's Work on another lifetime",
-    { binding: "open" as const, route: "fence", target: null, open: { ...here, openId: "gone" } },
-    "C:/model.rvt",
-    "Work belongs to another document",
-  ],
-  ["saved Work on another file", savedWork, "C:/other.rvt", "Work belongs to another document"],
-  [
-    "saved Work on an unsaved target",
-    savedWork,
-    null,
-    "Work belongs to a saved document, and the target document is unsaved",
-  ],
-  [
-    "saved Work where no resolver reads the target's Address",
-    savedWork,
-    undefined,
-    "Work belongs to a saved document, and this host cannot read the target's Address",
-  ],
-  ["saved Work on its own file", savedWork, "C:/model.rvt", null],
-] as const)("the Work fence at admission: %s", async (_name, key, resolved, refusal) => {
+  ["draft Work on a different key", workFor(draftKey), savedKey, false],
+  ["saved Work on another key", workFor(savedKey), fixtureDocumentKey("C:/other.rvt"), false],
+  ["saved Work on a draft", workFor(savedKey), draftKey, false],
+  ["Work where no resolver reads the key", workFor(savedKey), undefined, false],
+  ["saved Work on its own key", workFor(savedKey), savedKey, true],
+  ["draft Work on its own key", workFor(draftKey), draftKey, true],
+] as const)("the Work fence at admission: %s", async (_name, key, resolved, admitted) => {
   let bound = 0;
   const f = await fixture(undefined, false, {
     probe: async () => null,
@@ -597,14 +587,18 @@ test.each([
       ).pipe(Effect.ignore, Effect.provideService(RequestIdentity, f.submitter)),
     );
     const receipt = await f.journal.wait("fence");
-    if (refusal === null) {
+    if (admitted) {
       expect(bound).toBe(1);
       expect(receipt).not.toMatchObject({ refusal: { code: "work.target" } });
     } else {
       expect(receipt).toMatchObject({
         state: "failed",
         notDispatched: true,
-        refusal: { kind: "domain", code: "work.target", message: refusal },
+        refusal: {
+          kind: "domain",
+          code: "work.target",
+          message: "Work belongs to another document",
+        },
       });
       expect(bound).toBe(0);
     }

@@ -7,8 +7,7 @@ import { useState, useSyncExternalStore, useMemo } from "react";
 import {
   bindWork,
   workKey,
-  type Address,
-  type DocumentRef,
+  type DocumentKey,
   type CellLike,
   type WorkKey,
   type CellsDecl,
@@ -35,20 +34,15 @@ export interface HeadExits {
 type Doc = Record<string, unknown>;
 type Manifest = import("../route/route-discovery").DiscoveredWork;
 
-const keyOf = (
-  manifest: Manifest,
-  address: Address | null,
-  document: DocumentRef | null,
-): WorkKey | null =>
-  address || document ? bindWork(manifest.route, address, undefined, document ?? undefined) : null;
+const keyOf = (manifest: Manifest, key: DocumentKey | null): WorkKey | null =>
+  key ? bindWork(manifest.route, key) : null;
 
 const pending = (cell: CellLike | undefined) => cell != null && cell.edit != null;
 
 export function useHeadWorks(
-  address: Address | null,
+  documentKey: DocumentKey | null,
   subject: string,
   exits: HeadExits,
-  document: DocumentRef | null = null,
 ): HeadWork[] {
   const revision = useSyncExternalStore(
     publicRoutes.subscribe,
@@ -65,20 +59,20 @@ export function useHeadWorks(
                 manifest: work,
                 work,
                 cells: work.cells,
-                key: keyOf(work, address, document),
-                closed: document === null,
+                key: keyOf(work, documentKey),
+                closed: documentKey === null,
               },
             ]
           : [],
       ),
-    [revision, address, document?.session, document?.openId],
+    [revision, documentKey],
   );
   const summaries = useWorkHandles(headed);
   const [openRefusal, setOpenRefusal] = useState<{ route: string; message: string } | null>(null);
   const works = headed.map((one, index) => ({ ...one, work: summaries[index]! }));
   return works.flatMap(({ route, manifest, work, cells: heads }) => {
     const doc = work.doc as Doc | null;
-    const key = keyOf(manifest, address, document);
+    const key = keyOf(manifest, documentKey);
     if (!doc || !key || !publicRoutes.get(route)) return [];
     const place = capturedPlace(route, key, doc, undefined, false);
     // A review names a cell: the route's own page fields for it land on its place; a route that

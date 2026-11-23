@@ -10,6 +10,7 @@ import {
   workKeySchema,
   workHandleSchema,
   bridgeSessionFor,
+  documentKeySchema,
   type WorkHandle,
   type ActionControlKey,
   type ScheduleReadKey,
@@ -39,6 +40,8 @@ export interface AdmissionContext {
   bridgeSessionId?: string;
   session?: HostSessionScope["session"];
   openDocumentId?: string;
+  documentKey?: string;
+  documentFence?: HostSessionScope["documentFence"];
   actionId?: string;
   timeoutMs?: number;
   receipt?: boolean;
@@ -114,6 +117,8 @@ function targetFor(key: string, needs: string, context: AdmissionContext): Execu
   return {
     kind: "document",
     ref: { session: context.bridgeSessionId, openId: context.openDocumentId },
+    ...(context.documentKey ? { key: documentKeySchema.parse(context.documentKey) } : {}),
+    ...(context.documentFence ? { fence: context.documentFence } : {}),
   };
 }
 
@@ -139,7 +144,7 @@ export async function runCapability(
       context.actionId,
       key,
       input,
-      target,
+      context.documentKey ? documentKeySchema.parse(context.documentKey) : target,
       context.hostBaseUrl,
       context.timeoutMs ?? 30_000,
       async (session) =>
@@ -162,15 +167,16 @@ export async function runCapability(
     context.bridgeSessionId && context.openDocumentId
       ? { session: context.bridgeSessionId, openId: context.openDocumentId }
       : undefined;
+  const documentKey = documentKeySchema.safeParse(context.documentKey).data;
   if (intent.door === "schedule-read")
-    return readScheduleCapture(key as ScheduleReadKey, input, document, context.hostBaseUrl);
+    return readScheduleCapture(key as ScheduleReadKey, input, documentKey, context.hostBaseUrl);
   if (intent.door === "family-read") {
     const { scope, ...value } = input;
     return readFamilyCapture(
       key as FamilyReadKey,
       value,
       workKeySchema.parse(scope),
-      document,
+      documentKey,
       context.hostBaseUrl,
     );
   }
@@ -202,16 +208,11 @@ export async function runCapability(
       const response = await createPeClient(context.hostBaseUrl, fetch).response("work.get", {
         params: { route: key.route },
         query:
-          key.binding === "address"
-            ? {
-                target: key.target,
-                ...(key.from ? { open: `${key.from.session}/${key.from.openId}` } : {}),
-              }
-            : key.binding === "open"
-              ? { open: `${key.open.session}/${key.open.openId}` }
-              : key.binding === "workspace"
-                ? { work: key.work }
-                : {},
+          key.binding === "document"
+            ? { target: key.target }
+            : key.binding === "workspace"
+              ? { work: key.work }
+              : {},
       });
       if (!response.ok)
         throw Error(`Read route:${key.route} Work before preview (${response.status})`);
@@ -227,8 +228,16 @@ export async function runCapability(
   await context.beforeAdmission?.(id);
   let action: Awaited<ReturnType<typeof submitAction>>;
   if (Object.hasOwn(commands, key)) {
+    const destination = commandTarget(key, input, document);
+    const target =
+      destination.kind === "document" &&
+      document &&
+      destination.ref.session === document.session &&
+      destination.ref.openId === document.openId
+        ? targetFor(key, intent.needs, context)
+        : destination;
     action = await submitAction(
-      { id, key, target: commandTarget(key, input, document), input },
+      { id, key, target, input },
       context.hostBaseUrl,
       context.timeoutMs ?? 30_000,
     );

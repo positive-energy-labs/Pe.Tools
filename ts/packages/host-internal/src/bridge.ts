@@ -1,9 +1,9 @@
 import { Context, type Effect, type PubSub, Schema } from "effect";
 import type { HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { BridgeStateSnapshot, Lane, ValidationIssue } from "@pe/host-contracts/contracts";
-import type { DocumentRef } from "@pe/agent-contracts";
+import type { DocumentActTarget, DocumentRef } from "@pe/agent-contracts";
 import type { QueueHolder } from "@pe/agent-contracts/value";
-import type { NativeDispatchHandle } from "./dispatch.ts";
+import type { NativeDispatchHandle, ShellDispatchPort } from "./dispatch.ts";
 import type { ReadingDemand } from "./native-read.ts";
 import type { DoorFailure } from "./request-contracts.d.ts";
 
@@ -144,10 +144,17 @@ export class RevitBridge extends Context.Service<
       bridgeSessionId?: string,
       openDocumentId?: string | null,
       requestId?: string,
+      documentAct?: DocumentActTarget,
+      readDocumentKey?: string,
     ) => Effect.Effect<
       {
         value: unknown;
-        target: { session: string; document: string | null; documentRef?: DocumentRef };
+        target: {
+          session: string;
+          document: string | null;
+          documentRef?: DocumentRef;
+          documentKey?: string;
+        };
       },
       BridgeError | NoRevitSession
     >;
@@ -160,8 +167,10 @@ export class RevitBridge extends Context.Service<
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
+      readDocumentKey?: string,
     ) => Effect.Effect<NativeDispatchHandle, DoorFailure>;
     readonly observeHolder: (session: string, notify: (holder: QueueHolder) => void) => () => void;
+    readonly bindShellDispatch?: (owner: ShellDispatchPort) => () => void;
     readonly documentAddress: (ref: DocumentRef) => string | null | undefined;
     /** Retire only a host-queued request; never send op.cancel to Revit. */
     readonly cancelQueued: (requestIds: Promise<readonly string[]>) => Promise<void>;

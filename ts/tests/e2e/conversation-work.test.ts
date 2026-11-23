@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../packages/agent-contracts/tests/document-fixture.ts";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -17,6 +18,7 @@ import {
   documentRequestSchema,
   readingKey,
   bindWork,
+  workKey,
 } from "../../packages/agent-contracts/src/index.ts";
 
 const visible = `(e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'`;
@@ -842,7 +844,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
             return null;
           }
         }, "retained unsaved Work opens at its exact original lifetime");
-        expect(request).toEqual({ kind: "open", ref: UNSAVED_REF });
+        expect(request).toEqual({ kind: "document", key: fixtureDocumentKey(UNSAVED_REF) });
         const expectedKey = readingKey({
           kind: "work",
           ...bindWork("fans", null, undefined, UNSAVED_REF),
@@ -1169,8 +1171,9 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
     throw Error("PRECONDITION: HTTP mutation requires this launcher's owned source custody");
   const page = await connect();
   const checkpoints: unknown[] = [];
-  const target = "C:/Models/Office.rvt";
-  const other = "C:/Models/Annex.rvt";
+  const target = fixtureDocumentKey("C:/Models/Office.rvt");
+  const other = fixtureDocumentKey("C:/Models/Annex.rvt");
+  const scope = bindWork("fans", target);
   const route = (target: string, operation = "") =>
     `/pe/route-state/fans${operation ? `/${operation}` : ""}?target=${encodeURIComponent(target)}`;
   const request = (target: string, operation = "", body?: unknown) =>
@@ -1195,7 +1198,7 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
       const admission = publicRoutes.get('fans').work.admission;
       globalThis.__workJourney?.close();
       const state = globalThis.__workJourney = { frames: [], close: () => {} };
-      state.close = createWorkFeedClient().open({route:'fans',fingerprint:admission.fingerprint,key:{binding:'address',route:'fans',target:${JSON.stringify(target)}},target:null,subject:null}).subscribe(frame => state.frames.push(frame), () => {});
+      state.close = createWorkFeedClient().open({route:'fans',fingerprint:admission.fingerprint,key:${JSON.stringify(scope)},target:null,subject:null}).subscribe(frame => state.frames.push(frame), () => {});
     })()`);
   };
   try {
@@ -1256,8 +1259,7 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
     const savedEdit = await workEvidence(home);
     expect(savedEdit).not.toEqual(before);
     expect(
-      savedEdit.find((row) => row.record.targetKey === "fans/target:c:\\models\\office.rvt")?.record
-        .value,
+      savedEdit.find((row) => row.record.targetKey === workKey(scope))?.record.value,
     ).toMatchObject({
       revision: 3,
       doc: { flows: { "UniqueId:fixture-1001": { edit: { value: 175 } } } },
@@ -1328,8 +1330,7 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
       .toBe(true);
     const restored = await workEvidence(home);
     expect(
-      restored.find((row) => row.record.targetKey === "fans/target:c:\\models\\office.rvt")?.record
-        .value,
+      restored.find((row) => row.record.targetKey === workKey(scope))?.record.value,
     ).toMatchObject({ revision: 4, doc: initial.body.doc });
     expect(await request(other)).toEqual(otherBefore);
     expect(page.errors, "HTTP journey has no uncaught browser exceptions").toEqual([]);

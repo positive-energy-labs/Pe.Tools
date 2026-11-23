@@ -1,4 +1,5 @@
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { host, seedPlaces } from "./places.test-support";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { route as declareRoute, scrollBody } from "@pe/web-kernel/route/typed-route";
@@ -45,7 +46,7 @@ const TAB = routeAddress("duct-systems").title;
 // Three Places on the one tool, each on its own document and its own non-default Page.
 const DOC_A = address("C:/Jobs/Level A.rvt"),
   DOC_B = address("C:/Jobs/Level B.rvt");
-const place = (id: string, system: string, selected: string, target: unknown): ThreadTab => ({
+const place = (id: string, system: string, selected: string, target: string): ThreadTab => ({
   id,
   route: "duct-systems",
   link: routeAddress("duct-systems").link(
@@ -54,25 +55,19 @@ const place = (id: string, system: string, selected: string, target: unknown): T
       selected: [{ kind: "focus", id: selected }],
     } as never,
     {
-      target: JSON.stringify(target),
+      target,
     },
   ),
   at: "2026-10-24T00:00:00.000Z",
 });
-const tabA = place("aaaaaaaa-0000-4000-8000-00000000000a", "SA", "101", {
-  kind: "named",
-  session: "s1",
-  address: DOC_A,
-});
-const tabB = place("aaaaaaaa-0000-4000-8000-00000000000b", "SB", "202", {
-  kind: "named",
-  session: "s1",
-  address: DOC_B,
-});
-const tabOpen = place("aaaaaaaa-0000-4000-8000-00000000000c", "SO", "303", {
-  kind: "open",
-  ref: { session: "s1", openId: "o1" },
-});
+const tabA = place("aaaaaaaa-0000-4000-8000-00000000000a", "SA", "101", fixtureDocumentKey(DOC_A));
+const tabB = place("aaaaaaaa-0000-4000-8000-00000000000b", "SB", "202", fixtureDocumentKey(DOC_B));
+const tabOpen = place(
+  "aaaaaaaa-0000-4000-8000-00000000000c",
+  "SO",
+  "303",
+  fixtureDocumentKey({ session: "s1", openId: "o1" }),
+);
 const seeded = [ducts, tabA, tabB, tabOpen];
 const places = () => host.read() as ThreadTab[];
 // Only T and U are real host chats; the host list is seeded per test.
@@ -277,7 +272,6 @@ test("a tab press expands the tools on that Place; a Work press restores its Pag
       key: { binding: "workspace", route: "duct-systems", target: null, work: "w1" },
       url: "/duct-systems?work=w1",
       reason: null,
-      knownOpenRefs: [],
     }),
   );
   await waitFor(() => expect(router.state.location.pathname).toBe("/duct-systems"));
@@ -289,16 +283,7 @@ test("a tab press expands the tools on that Place; a Work press restores its Pag
 });
 
 // Host-shaped `work.resume` answers: the browser matches its own Places by the Work key.
-const resume = (
-  key: WorkKey,
-  url = "/duct-systems",
-  knownOpenRefs: { session: string; openId: string }[] = [],
-) => ({
-  key,
-  url,
-  reason: null,
-  knownOpenRefs,
-});
+const resume = (key: WorkKey, url = "/duct-systems") => ({ key, url, reason: null });
 const shown = (router: Awaited<ReturnType<typeof mount>>) => ({
   path: router.state.location.pathname,
   system: (() => {
@@ -320,7 +305,7 @@ test("two documents on one tool: each Work's match restores its own tab's Page a
   // The host's base url never wins over the Place it matched.
   await press(
     resume(
-      { binding: "address", route: "duct-systems", target: DOC_B },
+      { binding: "document", route: "duct-systems", target: fixtureDocumentKey(DOC_B) },
       "/duct-systems?system=base",
     ),
   );
@@ -333,7 +318,7 @@ test("two documents on one tool: each Work's match restores its own tab's Page a
   expect(shown(router).selected).toBe("202");
   await press(
     resume(
-      { binding: "address", route: "duct-systems", target: DOC_A },
+      { binding: "document", route: "duct-systems", target: fixtureDocumentKey(DOC_A) },
       "/duct-systems?system=base",
     ),
   );
@@ -349,9 +334,9 @@ test("two documents on one tool: each Work's match restores its own tab's Page a
 test("no Work-key match opens a new Place; Places are never guessed by route", async () => {
   const router = await mount();
   const key = {
-    binding: "address",
+    binding: "document",
     route: "duct-systems",
-    target: address("C:/Jobs/Level C.rvt"),
+    target: fixtureDocumentKey(address("C:/Jobs/Level C.rvt")),
   } as const;
   await press(
     resume(
@@ -361,29 +346,6 @@ test("no Work-key match opens a new Place; Places are never guessed by route", a
   );
   await waitFor(() => expect(shown(router)).toMatchObject({ path: "/duct-systems", system: "SC" }));
   expect(seeded.map((tab) => tab.id)).not.toContain(shown(router).tab);
-});
-
-// The producer's address key carries no `from`, so only the host's `knownOpenRefs` can say this
-// open-ref Place holds the Work. The legacy Place keeps its Page and id, and its
-// binding carry rebases onto the resume's stable Address so the Work stays readable once closed.
-test("an address key with no `from` restores the matched open-ref Place, rebased onto the stable Address", async () => {
-  const router = await mount();
-  const stable = "/duct-systems?target=C%3A%2FJobs%2FOpen.rvt";
-  await press(
-    resume(
-      { binding: "address", route: "duct-systems", target: address(String.raw`c:\jobs\open.rvt`) },
-      stable,
-      [{ session: "s1", openId: "o1" }],
-    ),
-  );
-  await waitFor(() =>
-    expect(shown(router)).toMatchObject({
-      system: "SO",
-      tab: "aaaaaaaa-0000-4000-8000-00000000000c",
-    }),
-  );
-  expect(shown(router).selected).toBe("303");
-  expect(shown(router).target).toBe("C:/Jobs/Open.rvt");
 });
 
 const search = (router: Awaited<ReturnType<typeof mount>>) =>
@@ -562,7 +524,7 @@ test("(e) a Work press from another thread's row keeps the selected ?thread and 
   const router = await mount("/pea?thread=T");
   await press(
     resume(
-      { binding: "address", route: "duct-systems", target: DOC_B },
+      { binding: "document", route: "duct-systems", target: fixtureDocumentKey(DOC_B) },
       "/duct-systems?system=base",
     ),
   );
@@ -663,7 +625,7 @@ test("the closed-Work band follows the Place a press opened, with no chat select
     store.actions.openWork(
       "OTHER",
       "duct-systems",
-      resume({ binding: "address", route: "duct-systems", target: DOC_A }),
+      resume({ binding: "document", route: "duct-systems", target: fixtureDocumentKey(DOC_A) }),
       { documentId: "doc-a", document: "Level A.rvt", intent: "Size A", unfinished: 1 },
     ),
   );
@@ -705,22 +667,20 @@ test("an explicit open's command id clears when the thread association changes",
   expect(router.state.location.pathname).toBe("/duct-systems");
 });
 
-test("a saved legacy open-ref Place keeps its id under StrictMode, /pea and a cross-row Work press", async () => {
+test("a saved DocumentKey Place keeps its id under StrictMode, /pea and a cross-row Work press", async () => {
   sessionStorage.clear();
   await seedPlaces([]);
   // The bytes a writer saves (host navigation.ts resume link); a restore matches saved bytes exactly.
-  const legacy = routeAddress("duct-systems").link(
+  const key = fixtureDocumentKey("project:file:c:/models/office.rvt");
+  const link = routeAddress("duct-systems").link(
     { system: { kind: "ids", ids: [systemCode("Office retained page")] } },
     {
-      target: JSON.stringify({
-        kind: "open",
-        ref: { session: "closed-session", openId: "closed-open" },
-      }),
+      target: key,
     },
   );
   // New enrollment is exercised above through actual Fans admission. This tests saved-Place rebinding.
-  await seedPlaces([{ ...ducts, link: legacy }]);
-  const router = await mount(legacy, true);
+  await seedPlaces([{ ...ducts, link }]);
+  const router = await mount(link, true);
   await waitFor(() => expect(shown(router).tab).not.toBeNull());
   await settle();
   const id = shown(router).tab;
@@ -733,9 +693,12 @@ test("a saved legacy open-ref Place keeps its id under StrictMode, /pea and a cr
       "OTHER",
       "duct-systems",
       resume(
-        { binding: "address", route: "duct-systems", target: address("C:/Models/Office.rvt") },
-        `/duct-systems?target=${encodeURIComponent("C:/Models/Office.rvt")}`,
-        [{ session: "closed-session", openId: "closed-open" }],
+        {
+          binding: "document",
+          route: "duct-systems",
+          target: key,
+        },
+        `/duct-systems?target=${encodeURIComponent(key)}`,
       ),
     ),
   );
@@ -754,7 +717,7 @@ test("after a cross-row Work press the retained body is current again under the 
   expect(bodyCurrent!()).toBe(false);
   await press(
     resume(
-      { binding: "address", route: "duct-systems", target: DOC_B },
+      { binding: "document", route: "duct-systems", target: fixtureDocumentKey(DOC_B) },
       "/duct-systems?system=base",
     ),
   );
@@ -911,7 +874,7 @@ test("N-03 typed Fans retains a newly explicit pin when its resolved target is u
   await seedPlaces([]);
   const router = await mount("/fans?fixture=layout");
   await waitFor(() => expect(places().some((tab) => tab.route === "fans")).toBe(true));
-  const pin = JSON.stringify({ kind: "open", ref: { session: "same", openId: "same" } });
+  const pin = fixtureDocumentKey({ session: "same", openId: "same" });
   await act(async () => {
     const port = admittedRouterAddress(router.history),
       query = port.read();
@@ -937,7 +900,7 @@ test("N-03 typed Fans retains a newly explicit pin when its resolved target is u
 test("6.1 a reopened Place keeps an exact ?target, and its URL mark witnesses it", async () => {
   sessionStorage.clear();
   await seedPlaces([]);
-  const pin = JSON.stringify({ kind: "open", ref: { session: "s1", openId: "o1" } });
+  const pin = fixtureDocumentKey({ session: "s1", openId: "o1" });
   // The app root's search reader and the app router's codec (router.tsx).
   const router = await mount(
     `/fans?fixture=layout&target=${encodeURIComponent(pin)}`,

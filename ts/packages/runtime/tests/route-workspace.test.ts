@@ -1,3 +1,5 @@
+import { bindWork } from "@pe/agent-contracts";
+import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import {
   observeResources,
   resourceResponse,
@@ -74,9 +76,9 @@ function workspace(
 }
 
 const documentA: WorkKey = {
-  binding: "address" as const,
+  binding: "document" as const,
   route: "test-route",
-  target: address("C:\\Models\\A.rvt"),
+  target: fixtureDocumentKey(address("C:\\Models\\A.rvt")),
 };
 
 test("trusted publish requires a resolvable caller and stamps the resolved author", async () => {
@@ -95,9 +97,9 @@ test("trusted publish requires a resolvable caller and stamps the resolved autho
   ).toMatchObject({ ok: true, doc: { esp: { a: { edit: { by: "pea" } } } } });
 });
 const documentB: WorkKey = {
-  binding: "address" as const,
+  binding: "document" as const,
   route: "test-route",
-  target: address("C:\\Models\\B.rvt"),
+  target: fixtureDocumentKey(address("C:\\Models\\B.rvt")),
 };
 
 test("throwing accepted and publish listeners cannot fail a committed write or skip peers", async () => {
@@ -393,33 +395,26 @@ function deferred<T>() {
 
 /* ── Addressless Work retains its exact document lifetime ─────────────────────── */
 
-const unsaved: WorkKey = {
-  binding: "open" as const,
-  route: "test-route",
-  target: null,
-  open: { session: "revit", openId: "doc-1" },
-};
-const savedAs: WorkKey = {
-  binding: "address",
-  route: unsaved.route,
-  target: address("C:\\Models\\Saved.rvt"),
-  from: unsaved.open,
-};
+const draftKey = fixtureDocumentKey("project:unsaved:draft-1");
+const savedKey = fixtureDocumentKey("project:file:c:/models/saved.rvt");
+const unsaved = bindWork("test-route", draftKey);
+const savedAs = bindWork("test-route", savedKey);
+const lineageMove = { from: draftKey, to: savedKey };
 
-test("an unsaved document's Work keys by its open lifetime and never by the empty target", async () => {
+test("an unsaved document's Work keys by its SDK identity and never by the empty target", async () => {
   const { store, state } = memoryStore();
   const module = workspace(store);
   expect(
     await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "A" }], 0),
   ).toMatchObject({ ok: true });
-  expect(state.has("test-route/open:revit/doc-1\0test-route")).toBe(true);
-  expect(state.has("test-route/target:\0test-route")).toBe(false);
+  expect(state.has(`${workKey(unsaved)}\0test-route`)).toBe(true);
+  expect(state.has(`${workKey(bindWork("test-route", null))}\0test-route`)).toBe(false);
   // A second unsaved document in the same session shares nothing with the first.
-  const other = { ...unsaved, open: { session: "revit", openId: "doc-2" } };
+  const other = bindWork("test-route", fixtureDocumentKey("project:unsaved:draft-2"));
   expect(await bind(module, other).read()).toBeNull();
 });
 
-test("Save As carries the addressless Work to the Address once and silently", async () => {
+test("Save As moves Work to the new SDK key once and silently", async () => {
   const { store, state } = memoryStore();
   const module = workspace(store);
   await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "A" }], 0);
@@ -427,46 +422,38 @@ test("Save As carries the addressless Work to the Address once and silently", as
   const events: RouteWorkspaceEvent[] = [];
   module.subscribeUncaptured((event) => events.push(event));
   expect(await bind(module, savedAs).read()).toBeNull();
-  await module.applyDocumentLineage(
-    [
-      {
-        from: [{ address: null, ref: unsaved.open }],
-        to: { address: savedAs.target, ref: unsaved.open },
-      },
-    ],
-    () => {},
-  );
+  await module.applyDocumentLineage([lineageMove], () => {});
   expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "A" } });
   // The migration is a move, not a copy, and says nothing on the event stream.
   expect(events).toEqual([]);
-  expect(state.has("test-route/open:revit/doc-1\0test-route")).toBe(false);
+  expect(state.has(`${workKey(unsaved)}\0test-route`)).toBe(false);
 
-  // Once. Work written at the Address afterwards is never overwritten by a re-read.
+  // Once. Work written at the destination afterwards is never overwritten by a re-read.
   await bind(module, savedAs).apply("human", [{ path: ["values", "b"], value: "B" }], 1);
   await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "later" }], 0);
   expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "A", b: "B" } });
 });
 
-test("an addressed document keeps its Work when Save As reaches an occupied destination", async () => {
+test("an SDK document keeps its Work when Save As reaches an occupied destination", async () => {
   const { store } = memoryStore();
   const module = workspace(store);
   await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "unsaved" }], 0);
-  await bind(module, {
-    binding: "address" as const,
-    route: "test-route",
-    target: savedAs.target,
-  }).apply("human", [{ path: ["values", "a"], value: "addressed" }], 0);
-  await module.applyDocumentLineage(
-    [
-      {
-        from: [{ address: null, ref: unsaved.open }],
-        to: { address: savedAs.target, ref: unsaved.open },
-      },
-    ],
-    () => {},
-  );
+  await bind(module, savedAs).apply("human", [{ path: ["values", "a"], value: "addressed" }], 0);
+  await module.applyDocumentLineage([lineageMove], () => {});
   expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "addressed" } });
   expect((await bind(module, unsaved).read())?.doc).toMatchObject({ values: { a: "unsaved" } });
+});
+
+test("reads leave Work under its SDK key until the roster commits a Save As move", async () => {
+  const { store } = memoryStore();
+  const module = workspace(store);
+  const draft = bindWork("test-route", fixtureDocumentKey("project:unsaved:draft"));
+  const saved = bindWork("test-route", fixtureDocumentKey("project:file:c:/models/saved.rvt"));
+  await bind(module, draft).apply("human", [{ path: ["values", "a"], value: "draft" }], 0);
+  expect(await bind(module, saved).read()).toBeNull();
+  await bind(module, saved).apply("human", [{ path: ["values", "a"], value: "saved" }], 0);
+  expect((await bind(module, draft).read())?.doc).toMatchObject({ values: { a: "draft" } });
+  expect((await bind(module, saved).read())?.doc).toMatchObject({ values: { a: "saved" } });
 });
 
 function feedSnapshot(module: RouteWorkspace) {

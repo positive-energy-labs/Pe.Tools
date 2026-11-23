@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import * as Atom from "effect/reactivity/Atom";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
@@ -110,8 +111,8 @@ function mount(
         <Picture
           selection={selection}
           source={{
-            native: native ? { session: "picture-lifecycle", openId: "doc" } : null,
-            doc: { session: "picture-lifecycle", openId: "doc" },
+            native: native ? fixtureDocumentKey("project:unsaved:picture-lifecycle") : null,
+            doc: fixtureDocumentKey("project:unsaved:picture-lifecycle"),
             version: revision,
             label: "fan sheet",
             refreshing: refresh,

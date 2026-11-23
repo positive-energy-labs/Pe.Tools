@@ -1,8 +1,11 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { regionCode, roomsWork } from "@pe/rooms-contract/product";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import capturedWalk from "@pe/ducts-host/tests/native-recordings/driver-ducts.snapshot.walk.json" with { type: "json" };
+import rehearsalRequest from "@pe/ducts-host/tests/native-recordings/fresh-ducts.heal.preview-request.json" with { type: "json" };
+import { VOCABULARY } from "@pe/ducts-domain/calc/scoped-snapshot";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,8 +45,8 @@ async function fixture(withPage = false) {
     });
   let workspace = makeWorkspace();
   const key = {
-    binding: "address" as const,
-    target: address("C:/model.rvt"),
+    binding: "document" as const,
+    target: fixtureDocumentKey(address("C:/model.rvt")),
     route: "parameter-links",
   };
   const body = nativeRecordings("sdk-revit.detail.parameter-links").responses[
@@ -200,8 +203,13 @@ test.each([false, true])(
       heads: () => ({
         revision: 1,
         targets: targets.map((ref) => ({
-          request: { kind: "open" as const, ref },
-          admission: { revision: 1, at: "2026-11-08T05:00:00.000Z", via: "local" as const },
+          request: { kind: "document" as const, key: f.key.target },
+          admission: {
+            lifetime: ref,
+            revision: 1,
+            at: "2026-11-08T05:00:00.000Z",
+            via: "local" as const,
+          },
         })),
       }),
     });
@@ -340,7 +348,26 @@ test("R3 a new host observation epoch cannot redeem a persisted plan", async () 
 });
 
 test("R5 a real native rehearsal receipt cannot substitute for the declared Plan", async () => {
-  const f = await nativeFixture("test");
+  const capEnds = new Set(
+    rehearsalRequest.groups.flatMap((group) => group.items.map((item) => item.end)),
+  );
+  // This fixture supplies the flow readings necessary to exercise the recorded rehearsal.
+  const rehearsalWalk = {
+    ...capturedWalk,
+    vocabulary: VOCABULARY,
+    systems: capturedWalk.systems.map((system) =>
+      system.name === "SA 1" ? { ...system, isWellConnected: true } : system,
+    ),
+    segments: capturedWalk.segments.map((segment) => ({
+      ...segment,
+      connectors: segment.connectors.map((connector) =>
+        capEnds.has(`${segment.id}:${connector.index}`) ? { ...connector, flowCfm: 0 } : connector,
+      ),
+    })),
+  };
+  const f = await nativeFixture("test", (key) =>
+    key === "ducts.snapshot.walk" ? rehearsalWalk : undefined,
+  );
   try {
     f.select("fresh-ducts.heal.preview", "fresh-ducts.heal");
     expect(
@@ -568,8 +595,13 @@ test("E9 a queued Page command loses authority before its first effect", async (
     heads: () => ({
       revision: 1,
       targets: targets.map((ref) => ({
-        request: { kind: "open" as const, ref },
-        admission: { revision: 1, at: "2026-11-08T05:00:00.000Z", via: "local" as const },
+        request: { kind: "document" as const, key: f.key.target },
+        admission: {
+          lifetime: ref,
+          revision: 1,
+          at: "2026-11-08T05:00:00.000Z",
+          via: "local" as const,
+        },
       })),
     }),
   });

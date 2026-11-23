@@ -17,7 +17,7 @@ test("open documents come from the live inventory, not the catalog's own rows", 
   const inventory = seedCatalog.machine;
   const at = "2026-10-12T18:00:00.000Z";
   const live = liveCatalog(stale, { ...inventory, observedAtUtc: at });
-  expect(mentionRows(live, "ope")[0]).toMatchObject({ key: "doc:pe.app-26/open-1" });
+  expect(mentionRows(live, "ope")[0]).toMatchObject({ key: documentRows(catalog)[0]?.key });
   expect(live.at).toBe(at);
   // The document closed: its row goes, though the catalog read at mount still carries it.
   const closed = liveCatalog(stale, { ...inventory, revit: { ...inventory.revit, sessions: [] } });

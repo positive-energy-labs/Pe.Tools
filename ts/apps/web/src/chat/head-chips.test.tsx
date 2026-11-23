@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 /** The composer ladder: provider › model › one rung per trait, read whole in its trigger. */
 import type { Reading } from "@pe/agent-contracts";
 import { cleanup, render, screen } from "@testing-library/react";
@@ -32,7 +33,9 @@ const lifetime = { session: "S1", openId: "A" };
 const headReading = (): Reading<unknown> => ({
   state: "ready",
   observation: {
-    targets: [{ request: { kind: "open", ref: lifetime }, admission: null }],
+    targets: [
+      { request: { kind: "document", key: fixtureDocumentKey(lifetime) }, admission: null },
+    ],
     revision: 3,
   },
 });

@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp, stateFixture } from "../isolated-home/storage.ts";
 // @vitest-environment jsdom
 import { stableFanKey } from "@pe/ducts-web/calc/model";
@@ -498,7 +499,7 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
     originalDirty(request, scope);
   };
   let search = new URLSearchParams({
-    target: JSON.stringify({ kind: "open", ref: trace.target }),
+    target: fixtureDocumentKey(trace.target),
     thread: "f05-probe",
     fan: JSON.stringify({
       kind: "ids",

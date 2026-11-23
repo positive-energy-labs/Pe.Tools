@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { FieldRenderer } from "./field-renderer";
 import { SchemaRenderProvider, type SchemaToFieldRenderProps, type SettingsValues } from "./shared";
 import { SchemaDocument, type SchemaNodeRef } from "@pe/schema-core";
-import type { DocumentRef } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/agent-contracts";
 import type { MemberIssue } from "@pe/host-contracts/operation-types";
 import { buildFieldChangeMap, projectHostValidationState } from "./field-state";
 
@@ -57,7 +57,7 @@ function SchemaToFieldRenderContent({
   baselineValues: SettingsValues;
   onChange: (path: string, value: unknown) => void;
   errors: ReadonlyMap<string, MemberIssue[]>;
-  optionsFrom?: DocumentRef | null;
+  optionsFrom?: DocumentKey | null;
 }) {
   const fieldChanges = useMemo(
     () => buildFieldChangeMap(baselineValues, values ?? {}),

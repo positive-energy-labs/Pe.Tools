@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { settle, testOffer } from "../effect-test.ts";
 import {
   DUCT_UNIT_KINDS,
@@ -69,10 +70,9 @@ test("the real /fans apply asks to retire its own role only, and retires it unde
     fittings: [{ id: 7, ruleKey: "elbow" }],
   };
   const key = {
-    binding: "open",
+    binding: "document",
     route: "fans",
-    target: null,
-    open: { session: "A", openId: "doc" },
+    target: fixtureDocumentKey({ session: "A", openId: "doc" }),
   };
   const retireWork = vi.fn((_key: unknown, _route: string, paths: readonly WorkPath[]) =>
     Effect.succeed({ retired: [...paths], revision: 2 }),
@@ -140,10 +140,9 @@ test("fan preview survives identical re-pricing but rejects changed model inputs
   );
   const handle = {
     key: {
-      binding: "open" as const,
+      binding: "document" as const,
       route: "duct-systems",
-      target: null,
-      open: { session: "A", openId: "doc" },
+      target: fixtureDocumentKey({ session: "A", openId: "doc" }),
     },
     revision: 1,
   };

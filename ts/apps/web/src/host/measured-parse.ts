@@ -56,6 +56,6 @@ export function useMeasuredParse(basis: unknown, scope?: HostCallOptions) {
         : { refusal: answer.refusal ?? `Revit could not read "${text}" here.` };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the ref is re-armed by `basis` above
-    [scope?.bridgeSessionId, scope?.openDocumentId],
+    [scope?.bridgeSessionId, scope?.documentKey],
   );
 }

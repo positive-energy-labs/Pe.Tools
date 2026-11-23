@@ -1,4 +1,8 @@
 import { FIRM_SEED } from "@pe/ducts-domain/input-layers";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { fixtureTimeline } from "../../../../src/shell/fixture-work-door.ts";
 import * as ductsReads from "@pe/duct-systems-contract/contract";
 import { createHash } from "node:crypto";
@@ -341,8 +345,14 @@ export function witnessFactory(dependencies: FixtureDependencies) {
             };
           },
         };
+        const ref = work?.open ?? { session: "fixture", openId: "fans" };
         input = placeInput(address, {
-          target: { kind: "document", ref: work?.open ?? { session: "fixture", openId: "fans" } },
+          target: {
+            kind: "document",
+            ref,
+            key: fixtureDocumentKey(work?.address ?? ref),
+            fence: fixtureFence({ openId: ref.openId }),
+          },
           ...(work ? { work } : {}),
         });
         places.set(place, input);

@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/agent-contracts";
 import {
   harnessThreadSummarySchema,
   pageTargetReadingSchema,
@@ -81,12 +82,19 @@ export function BindBody({ ctx }: { ctx: BindContext }) {
         documents={
           data
             ? inventoryOf(data.inventory.sessions).flatMap((session) =>
-                (session.openDocuments ?? []).map((doc) => ({
-                  title: doc.title,
-                  address: doc.address ?? null,
-                  revit: `Revit ${session.year ?? ""} / pid ${session.processId ?? ""}`,
-                  ref: { session: session.sessionId, openId: doc.openId },
-                })),
+                (session.openDocuments ?? []).flatMap((doc) => {
+                  const key = documentKeySchema.safeParse(doc.key).data;
+                  return key
+                    ? [
+                        {
+                          title: doc.title,
+                          address: doc.address ?? null,
+                          revit: `Revit ${session.year ?? ""} / pid ${session.processId ?? ""}`,
+                          key,
+                        },
+                      ]
+                    : [];
+                }),
               )
             : null
         }

@@ -90,6 +90,7 @@ export function pointHref(point: HistoryPoint, instance: string) {
   if (!pose) throw Error("This route was never published at this point");
   const url = new URL(pose.href, window.location.origin);
   url.searchParams.set("at", point.id);
+  url.searchParams.set("target", point.document);
   url.searchParams.set("atInstance", instance);
   url.searchParams.delete("compare");
   url.searchParams.delete("fixture");

@@ -1,5 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
-import type { DocumentKey, DocumentLineageEvent, OpenFence, ThreadHead } from "@pe/agent-contracts";
+import type {
+  DocumentActTarget,
+  DocumentKey,
+  DocumentLineageEvent,
+  OpenFence,
+  ThreadHead,
+} from "@pe/agent-contracts";
 import {
   shellActReads,
   shellDomains,
@@ -15,15 +21,12 @@ import {
 } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
-import type { RouteWorkspace } from "@pe/runtime";
-type LineageWorkBinding = Parameters<RouteWorkspace["applyDocumentLineage"]>[0][number]["to"];
 import type { PlacesFile } from "@pe/agent-contracts";
 
 export type ShellRoster = Readonly<{
   documents: readonly {
     readonly key: DocumentKey;
     readonly fence?: OpenFence | null;
-    readonly binding?: LineageWorkBinding;
   }[];
   sessions: unknown;
   lineage: readonly DocumentLineageEvent[];
@@ -37,7 +40,6 @@ type Shared = {
   disposition: ShellAttention["disposition"];
   selected: string | null;
   lineage: Readonly<Record<string, number>>;
-  bindings?: Readonly<Record<string, LineageWorkBinding>>;
 };
 type Update = Partial<{
   Machine: ReadingOutcome<unknown, string>;
@@ -58,18 +60,10 @@ type Options = {
   now: () => number;
 };
 
-export type LineageApplication = Readonly<{
-  event: DocumentLineageEvent;
-  from?: LineageWorkBinding;
-  to?: LineageWorkBinding;
-}>;
 type MoveLineage = (
-  moves: readonly LineageApplication[],
+  moves: readonly DocumentLineageEvent[],
   finish: (heads?: Threads["heads"]) => void,
 ) => void | Promise<void>;
-
-const identity = (key: DocumentKey, fence: OpenFence) =>
-  JSON.stringify([key, fence.incarnationId, fence.openId, fence.keyEpoch]);
 
 const ok = <T>(value: T) => ({ kind: "success", value }) as const;
 const refuse = (reason: ShellActRefusal["reason"]): ShellActRefusal => ({
@@ -390,22 +384,15 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       if (applyingLineage) throw Error("A Save As lineage move is already pending");
       let places = shared.places;
       const watermark = new Map(Object.entries(shared.lineage));
-      const bindings = new Map(Object.entries(shared.bindings ?? {}));
-      for (const { key, fence, binding } of documents)
-        if (fence && binding) bindings.set(identity(key, fence), binding);
       const applied: DocumentLineageEvent[] = [];
-      const moves: LineageApplication[] = [];
+      const moves: DocumentLineageEvent[] = [];
       for (const event of immutable(lineage).toSorted((a, b) => a.seq - b.seq)) {
         if (watermark.has(event.lineageId)) continue;
         watermark.set(event.lineageId, event.seq);
         applied.push(event);
         if (event.kind !== "save-as" || event.fromKey === event.toKey) continue;
-        const { fromKey, toKey, fromFence, toFence } = event;
-        moves.push({
-          event,
-          from: fromFence ? bindings.get(identity(fromKey, fromFence)) : undefined,
-          to: toFence ? bindings.get(identity(toKey, toFence)) : undefined,
-        });
+        const { fromKey, toKey } = event;
+        moves.push(event);
         const fields = new Map(Object.entries(places.fields));
         const source = fields.get(fromKey);
         if (source && !fields.has(toKey)) {
@@ -417,7 +404,6 @@ export function createShellState({ incarnation, initial, persist, now }: Options
           fields: Object.fromEntries(fields),
         };
       }
-      const nextBindings = Object.fromEntries(bindings);
       const inventory = ok({ documents, sessions });
       const install = (heads?: Threads["heads"]) => {
         const inventoryMoved = !isDeepStrictEqual(inventory, cut.Inventory.outcome);
@@ -438,10 +424,9 @@ export function createShellState({ incarnation, initial, persist, now }: Options
                 error: "Machine census is awaiting the current inventory",
               }
             : undefined;
-        const next =
-          applied.length || !isDeepStrictEqual(nextBindings, shared.bindings ?? {})
-            ? { ...shared, places, bindings: nextBindings, lineage: Object.fromEntries(watermark) }
-            : shared;
+        const next = applied.length
+          ? { ...shared, places, lineage: Object.fromEntries(watermark) }
+          : shared;
         applyingLineage = false;
         commit(
           {
@@ -476,6 +461,9 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       const result = apply(act);
       emitRuntimeTrace(trace, () => ({ kind: "shell-act", act, before, result }));
       return result;
+    },
+    captureDispatch(target: DocumentActTarget): ShellDispatchFence {
+      return { target, reads: { Inventory: bases.Inventory, Places: bases.Places } };
     },
     dispatch<T>(fence: ShellDispatchFence, send: () => T): T | ShellActRefusal {
       const refusal =

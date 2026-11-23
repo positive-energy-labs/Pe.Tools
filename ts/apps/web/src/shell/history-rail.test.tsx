@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { addressSchema } from "@pe/agent-contracts";
+import { documentKeySchema } from "@pe/agent-contracts";
 import { RecordedPoints } from "./history-rail";
 import { historyRequest } from "./history";
 
@@ -21,7 +21,7 @@ test.each(["newer failure", "newer success"] as const)("History retains the %s",
   vi.mocked(historyRequest).mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
   render(
     <RecordedPoints
-      document={addressSchema.parse("C:/model.rvt")}
+      document={documentKeySchema.parse("project:file:c:/model.rvt")}
       route="note"
       compare={false}
       address={{ read: () => new URLSearchParams(), write: () => {}, subscribe: () => () => {} }}

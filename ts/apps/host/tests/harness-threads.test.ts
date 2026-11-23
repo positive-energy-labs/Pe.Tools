@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { updateFixture } from "./storage.ts";
@@ -135,6 +139,12 @@ const host = async (
   });
   const log = new HostLog(stateFixture(join(root, ".log", randomUUID())), Date.now);
   const threads = await harnessThreads({
+    observeDocument: ({ key }) => {
+      const ref = [yoursRef, theirsRef, peasRef, userInPeasRef].find(
+        (item) => fixtureDocumentKey(item) === key,
+      );
+      return ref ? { key, ref, address: null, name: ref.openId } : null;
+    },
     runs: registryService(),
     log,
     prepare,
@@ -232,7 +242,7 @@ const kinds = (events: HarnessEvent[]) =>
     .map((e) => (e.kind === "update" ? `update:${e.update.sessionUpdate}` : e.kind));
 
 const chainTitle =
-  "canonical Address Work joins find, stage, sealed preview, journal apply and receipt in one chain, asking nobody";
+  "document Work joins find, stage, sealed preview, journal apply and receipt in one chain, asking nobody";
 test.each([
   { harness: "claude", capturedNetwork: false, title: chainTitle },
   { harness: "codex", capturedNetwork: false, title: chainTitle },
@@ -250,7 +260,9 @@ test.each([
       read = reader(h);
     const target = { session: "A", openId: "open-A" };
     const address = documentAddress("C:/Models/chain.rvt");
-    const key = bindWork("fans", address, undefined, target);
+    const documentKey = fixtureDocumentKey(address);
+    const document = { ...target, key: documentKey, fence: fixtureFence(target), address };
+    const key = bindWork("fans", documentKey);
     const workspace = new RouteWorkspace({
       registrations: [],
       publicationAuthor: () => workAuthorOf(currentCaller()),
@@ -260,7 +272,7 @@ test.each([
       registrations: [],
       workspace,
       heads: { observe: () => () => {} },
-      navigation: { documents: async () => [{ ...target, address }], threads: async () => [] },
+      navigation: { documents: async () => [document], threads: async () => [] },
     });
     const captured = JSON.parse(
       await readFile(
@@ -335,7 +347,10 @@ test.each([
                 },
           );
         } else throw Error(`Unexpected bridge op ${op}`);
-        return { value, target: { session: "A", document: address, documentRef: target } };
+        return {
+          value,
+          target: { session: "A", document: address, documentRef: target, documentKey },
+        };
       });
     const bridge = detachedBridge({
       list: Effect.succeed([
@@ -346,7 +361,7 @@ test.each([
           processId: 42,
           processStartUtcUnixMs: 1000,
           state: {
-            openDocuments: [{ ...target, address, isFamilyDocument: false, projectHome: null }],
+            openDocuments: [{ ...document, isFamilyDocument: false, projectHome: null }],
           },
         }),
       ]),
@@ -409,8 +424,7 @@ test.each([
       work: routes.workspace,
       resolve,
       probe: async () => true,
-      // The one open document's Address: the kernel fences Address-keyed Work against it.
-      target: async () => address,
+      target: async () => documentKey,
     });
     let base = "";
     let located: WorkHandle;
@@ -434,9 +448,7 @@ test.each([
             if (path === "/ops") return Response.json({ operations: [] });
             if (path === "/call")
               return Response.json({
-                sessions: [
-                  { sessionId: "A", connected: true, openDocuments: [{ ...target, address }] },
-                ],
+                sessions: [{ sessionId: "A", connected: true, openDocuments: [document] }],
               });
             if (path === "/pe/route-state/fans")
               return routes.fetch(new Request(`${base}${incoming.url}`));
@@ -459,21 +471,33 @@ test.each([
             }
             if (path === "/chain/locate") {
               const found = await peRead.execute(
-                { key: "route:fans", timeoutSeconds: 30, target: { kind: "open", ref: target } },
+                {
+                  key: "route:fans",
+                  timeoutSeconds: 30,
+                  target: { kind: "document", key: documentKey },
+                },
                 {},
               );
               expect(found, JSON.stringify(found)).toMatchObject({
                 ok: true,
                 target,
                 result: {
-                  handle: { key: { target: canonicalWorkKey(key).target, binding: "address" } },
+                  handle: {
+                    key: {
+                      target: canonicalWorkKey(key).target,
+                      binding: "document",
+                    },
+                  },
                   revision: 1,
                   doc: { equipmentFlows: { [equipmentSubject]: { edit: { value: 975 } } } },
                 },
               });
               const census = await routes.workspace.instances();
               expect(census.works).toHaveLength(1);
-              expect(census.works[0]).toMatchObject({ scope: { binding: "address" }, revision: 1 });
+              expect(census.works[0]).toMatchObject({
+                scope: { binding: "document" },
+                revision: 1,
+              });
               expect(workKey(census.works[0]!.scope)).toBe(workKey({ ...key, route: "fans" }));
               located = z.object({ result: z.object({ handle: workHandleSchema }) }).parse(found)
                 .result.handle;
@@ -1180,16 +1204,32 @@ test("both harnesses run in their ungated shell mode (ADR 0036)", async () => {
 
 const T0 = Date.parse("2026-10-12T12:00:00.000Z");
 const at = (ms: number) => new Date(ms).toISOString();
-const yours = { kind: "open", ref: { session: "S1", openId: "A" } } as const;
-const theirs = { kind: "open", ref: { session: "S2", openId: "B" } } as const;
-const peas = { kind: "open", ref: { session: "P", openId: "copy" } } as const;
+const yoursRef = { session: "S1", openId: "A" };
+const theirsRef = { session: "S2", openId: "B" };
+const yours = {
+  kind: "document",
+  key: fixtureDocumentKey(yoursRef),
+} as const;
+const theirs = {
+  kind: "document",
+  key: fixtureDocumentKey(theirsRef),
+} as const;
+const peasRef = { session: "P", openId: "copy" };
+const peas = {
+  kind: "document",
+  key: fixtureDocumentKey(peasRef),
+} as const;
 /** Pea acquired the copy in Revit "P"; a user document opened there later is not acquired. */
 const peaAcquiredCopy = {
   acquired: (ref: { session: string; openId: string }) =>
     ref.session === "P" && ref.openId === "copy" ? "acq-copy" : null,
   acquiredSession: (session: string) => (session === "P" ? "acq-P" : null),
 };
-const userInPeas = { kind: "open", ref: { session: "P", openId: "B" } } as const;
+const userInPeasRef = { session: "P", openId: "B" };
+const userInPeas = {
+  kind: "document",
+  key: fixtureDocumentKey(userInPeasRef),
+} as const;
 const peaOf = (thread: string): Caller => ({ kind: "pea", context: `ctx-${thread}`, thread });
 const onDoc = (ref: { session: string; openId: string }) => ({ kind: "document", ref }) as const;
 const put = (...requests: unknown[]) => requests.map((request) => ({ request }));
@@ -1237,7 +1277,7 @@ test("access-050: fork retains the targets but never inherits a human admission"
   const forked = await call("POST", `/pe/threads/${id}/fork`, {});
   expect(forked.status).toBe(200);
   expect(threads.heads.read(forked.json.id)).toEqual({
-    targets: [{ request: yours, admission: null }],
+    targets: [{ request: yours, label: "A", admission: null }],
     revision: 0,
   });
 });
@@ -1257,7 +1297,7 @@ afterEach(() =>
   }),
 );
 
-test("door 6: a human adds your open lifetimes with an admission; Pea's own and named targets hold none", async () => {
+test("door 6: a human adds an open document with an admission; acquired and closed targets hold none", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(T0);
   bindControl(peaAcquiredCopy);
@@ -1267,20 +1307,26 @@ test("door 6: a human adds your open lifetimes with an admission; Pea's own and 
   expect(set.status).toBe(200);
   expect(set.json.head).toEqual({
     revision: 1,
-    targets: [{ request: yours, admission: { revision: 1, at: at(T0), via: "local" } }],
+    targets: [
+      {
+        request: yours,
+        label: "A",
+        admission: { lifetime: yoursRef, revision: 1, at: at(T0), via: "local" },
+      },
+    ],
   });
   // Adding a second document keeps the first one's admission as it was.
-  const named = { kind: "named", session: "S1", address: "C:/Models/A.rvt" };
+  const named = { kind: "document", key: fixtureDocumentKey("C:/Models/A.rvt") };
   const both = await call("PUT", `/pe/scope/${id}`, {
     targets: put(yours, named, peas, userInPeas),
     expectedRevision: 1,
   });
   expect(both.json.head.targets.map((t: { admission: unknown }) => t.admission)).toEqual([
-    { revision: 1, at: at(T0), via: "local" },
+    { lifetime: yoursRef, revision: 1, at: at(T0), via: "local" },
     null,
     null,
     // A user's document inside Pea's Revit is yours: adding it admits it like any other.
-    { revision: 2, at: at(T0), via: "local" },
+    { lifetime: userInPeasRef, revision: 2, at: at(T0), via: "local" },
   ]);
   const stale = await call("PUT", `/pe/scope/${id}`, { targets: [], expectedRevision: 1 });
   expect([stale.status, stale.json.why]).toEqual([409, "stale"]);
@@ -1310,11 +1356,11 @@ test("thread target changes preserve Pea capability and retain revocation for ex
   const retired: string[] = [];
   const release = onRevoke((thread, lifetime) => retired.push(`${thread}:${lifetime.openId}`));
   await call("PUT", `/pe/scope/${id}`, { targets: put(yours), expectedRevision: 0 });
-  expect(crossing(peaOf(id), yours.ref)).toBeNull();
-  expect(crossing(peaOf(id), theirs.ref)).toBeNull();
+  expect(crossing(peaOf(id), yoursRef)).toBeNull();
+  expect(crossing(peaOf(id), theirsRef)).toBeNull();
   await call("PUT", `/pe/scope/${id}`, { targets: [], expectedRevision: 1 });
   expect(retired).toEqual([`${id}:A`]);
-  expect(crossing(peaOf(id), yours.ref)).toBeNull();
+  expect(crossing(peaOf(id), yoursRef)).toBeNull();
   release();
 });
 
@@ -1343,7 +1389,7 @@ test("Pea cannot create its own independent prompt and target selection grants n
   await call("PUT", `/pe/scope/${id}`, { targets: put(yours), expectedRevision: 0 });
   h.as = peaOf(id);
   expect((await call("POST", `/pe/threads/${id}/prompt`, { text: "renew me" })).status).toBe(403);
-  expect(crossing(peaOf(id), yours.ref)).toBeNull();
+  expect(crossing(peaOf(id), yoursRef)).toBeNull();
   expect(() => assertRunAdmission(originOf(peaOf(id)))).toThrow("run.none");
   await h.close();
 });

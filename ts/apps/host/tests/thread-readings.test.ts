@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HarnessEvent, HarnessThreadBody, ReadingFrame } from "@pe/agent-contracts";
-import { address } from "@pe/agent-contracts";
+import { documentKeySchema } from "@pe/agent-contracts";
 import { resourceResponse, type ResourceObserver } from "@pe/runtime";
 import { human, actAs } from "./callers.ts";
 import { HostLog } from "../src/host-log.ts";
@@ -95,20 +95,20 @@ async function host(limits?: { segmentBytes: number; segments: number; entryByte
 test("Save As rekeys a persisted thread target and defers notification until commit", async () => {
   const { threads, call } = await host();
   const id = "standalone-lineage";
-  const from = address("C:/Models/Before.rvt"),
-    to = address("C:/Models/After.rvt");
-  const request = { kind: "named", session: "revit", address: from };
+  const from = documentKeySchema.parse("project:file:C:/Models/Before.rvt"),
+    to = documentKeySchema.parse("project:file:C:/Models/After.rvt");
+  const request = { kind: "document", key: from };
   expect(
     await call("PUT", "/pe/scope/" + id, { expectedRevision: 0, targets: [{ request }] }),
   ).toMatchObject({ ok: true });
   const revisions: number[] = [];
   const stop = threads.heads.observe(id, ({ value }) => revisions.push(value.revision));
   await Promise.resolve();
-  const move = { session: "revit", from, to };
+  const move = { from, to };
   threads.heads.rekey([move]); // The shell publish fails after the head file is durable.
   expect(threads.heads.read(id)).toMatchObject({
     revision: 2,
-    targets: [{ request: { ...request, address: to } }],
+    targets: [{ request: { ...request, key: to } }],
   });
   expect(revisions).toEqual([1]);
   threads.heads.rekey([move])(); // Replay publishes the already durable revision.

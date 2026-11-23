@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
@@ -49,7 +50,7 @@ export const target = {
 export const who = { kind: "human" as const, via: "local" as const };
 export const scope = { bridgeSessionId: ref.session, openDocumentId: ref.openId };
 export const path = address("C:/Models/Chadds.rvt");
-export const key = (route: string) => bindWork(route, path, undefined, ref);
+export const key = (route: string) => bindWork(route, fixtureDocumentKey(path));
 export const gate = () => ({
   entered: Promise.withResolvers<void>(),
   release: Promise.withResolvers<void>(),
@@ -88,8 +89,13 @@ export async function fixture(
   const session = recorded.inventory?.sessions[0];
   const opened = session?.openDocuments?.[0];
   const here = opened
-    ? { session: session!.sessionId, openId: opened.openId, address: opened.address as typeof path }
-    : { ...ref, address: path };
+    ? {
+        session: session!.sessionId,
+        openId: opened.openId,
+        key: fixtureDocumentKey(opened.key ?? path),
+        address: opened.address as typeof path,
+      }
+    : { ...ref, key: fixtureDocumentKey(path), address: path };
   const target = {
     processIncarnation: { pid: 42, startedAt: 1 },
     openDocumentLifetime: { openId: here.openId },

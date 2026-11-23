@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { oneName } from "@pe/web-kernel/route/typed-route";
 import { routeAddress, type PageTargetReading } from "@pe/agent-contracts";
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
@@ -226,7 +227,14 @@ test("D40: a pin pressed while the binding Reading is pending is sent once, says
           sessionId: "S",
           year: 2025,
           processId: 1,
-          openDocuments: [{ title: "Brodie", openId: "brodie", address: null }],
+          openDocuments: [
+            {
+              title: "Brodie",
+              openId: "brodie",
+              key: fixtureDocumentKey({ session: "S", openId: "brodie" }),
+              address: null,
+            },
+          ],
         },
       ],
     },
@@ -243,7 +251,7 @@ test("D40: a pin pressed while the binding Reading is pending is sent once, says
     fireEvent.click(option());
     expect(run, "the press is sent, not dropped").toHaveBeenCalledExactlyOnceWith({
       kind: "pinned",
-      ref,
+      key: fixtureDocumentKey(ref),
     });
     expect(form.getByTestId("pages-bind").getAttribute("aria-busy")).toBe("true");
     expect(form.getByRole("status").textContent).toContain("Binding…");

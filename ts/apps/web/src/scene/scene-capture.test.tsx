@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { sceneRequest } from "./host";
@@ -52,7 +53,7 @@ afterEach(() => {
   cleanup();
   native.calls.length = 0;
 });
-const doc = { session: "capture-proof", openId: "doc" };
+const doc = fixtureDocumentKey({ session: "capture-proof", openId: "doc" });
 const finish = async (index: number, id: string) => {
   await waitFor(() => expect(native.calls[index]).toBeDefined());
   await act(async () => native.calls[index]!.resolve({ id }));
@@ -89,7 +90,7 @@ it("shares identical in-flight reads and fences a replacement document", async (
   await waitFor(() => expect(native.calls).toHaveLength(2));
   expect(first.result.current.focusReady).toBe(true);
   expect(second.result.current.focusReady).toBe(true);
-  second.rerender({ target: { ...doc, openId: "replacement" } });
+  second.rerender({ target: fixtureDocumentKey("project:unsaved:replacement") });
   await waitFor(() => expect(native.calls).toHaveLength(3));
   await finish(1, "previous-document-context");
   expect(second.result.current.meshes).toBeNull();

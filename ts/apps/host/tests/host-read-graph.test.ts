@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
@@ -54,6 +55,60 @@ import { nativeArgs } from "@pe/agent-contracts/native-output-read";
 import { body } from "@pe/host-internal/read-graph";
 const fanCode = (row: { uniqueId: string; portIndex: number }) =>
   subjectCode({ keyKind: "UniqueId", key: row.uniqueId as UniqueId, sub: { port: row.portIndex } });
+
+test("the HTTP read graph resolves a browser document key and refuses duplicate opens", async () => {
+  const key = fixtureDocumentKey(path);
+  const row = {
+    openId: ref.openId,
+    key,
+    address: path,
+    title: "Chadds",
+    isFamilyDocument: false,
+    isActive: true,
+    projectHome: null,
+  };
+  let documents = [row];
+  const f = await fixture(false, {
+    list: () =>
+      Effect.succeed({
+        sessions: [
+          {
+            sessionId: ref.session,
+            connected: true,
+            openDocumentCount: documents.length,
+            openDocuments: documents,
+          },
+        ],
+      }),
+  });
+  const target = { kind: "document", key };
+  const probe = (generation: number, release = false) =>
+    f.probe({
+      read: "fans.calc",
+      subscription: "keyed-read",
+      generation,
+      release,
+      args: { target, fan: [], calcPath: "" },
+    });
+  try {
+    const current = await probe(0);
+    expect(current.status, await current.clone().text()).toBe(200);
+    expect(await current.json()).toMatchObject({ state: "current" });
+    const nativeCalls = f.nativeCalls;
+    documents = [row, { ...row, openId: "other-open" }];
+    const ambiguous = await probe(1);
+    expect(ambiguous.status).toBe(409);
+    expect(await ambiguous.json()).toMatchObject({ problem: "ambiguous" });
+    documents = [];
+    const closed = await probe(2);
+    expect(closed.status).toBe(409);
+    expect(await closed.json()).toMatchObject({ problem: "document-closed" });
+    expect((await probe(3, true)).status).toBe(200);
+    expect(f.nativeCalls).toBe(nativeCalls);
+  } finally {
+    await f.close();
+  }
+});
 
 test("S6 a completed read reuses only the same definition, arguments and marked opening", async () => {
   const publications = new Publications();
@@ -419,7 +474,7 @@ test("History reopens the host's exact publication after newer Values, with no l
     expect(listed.points, listed.problem).toHaveLength(1);
     expect(
       (await f.history(`?document=${encodeURIComponent(path.toUpperCase())}`)).points,
-    ).toHaveLength(1);
+    ).toHaveLength(0);
     const point = historyPointSchema.parse(
       await f.history("", { kind: "captured", document: path }),
     );
@@ -442,7 +497,7 @@ test("History reopens the host's exact publication after newer Values, with no l
     await expect(cold.publication(point.id, "fans.calc", "fans.calc", next.key)).rejects.toThrow(
       "never published",
     );
-    expect(() => cold.capture(path)).toThrow();
+    expect(() => cold.capture(fixtureDocumentKey(path))).toThrow();
     f.changed();
     const stale = historyPointSchema.parse(
       await f.history("", { kind: "captured", document: path }),

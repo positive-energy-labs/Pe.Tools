@@ -1,3 +1,4 @@
+import { documentKeySchema } from "./document-key.ts";
 import { holdingsReadingSchema } from "./holdings-reading.ts";
 import { workAdmissionSchema, workFeedFailureSchema } from "./work-journal-door.ts";
 import type { HeldElement, ProcessIdentity } from "@pe/host-contracts/pe-revit-contract";
@@ -45,7 +46,7 @@ export const superseded = (older: Observation, newer: Observation): boolean =>
  */
 export const familiesMatrixEnvelopeSchema = z
   .object({
-    reading: observationSchema.extend({ at: addressSchema.nullable() }),
+    reading: observationSchema.extend({ at: documentKeySchema.nullable() }),
     bodyVersion: z.string().min(1),
   })
   .nullable();
@@ -125,10 +126,6 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
       admission: workAdmissionSchema.optional(),
     }),
     workKeySchema.options[2].extend({
-      kind: z.literal("work"),
-      admission: workAdmissionSchema.optional(),
-    }),
-    workKeySchema.options[3].extend({
       kind: z.literal("work"),
       admission: workAdmissionSchema.optional(),
     }),
@@ -215,7 +212,7 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
    */
   z.strictObject({
     kind: z.literal("field-options"),
-    target: documentRefSchema,
+    target: documentKeySchema,
     key: z.string().min(1),
     context: z.record(z.string(), z.string()).optional(),
   }),

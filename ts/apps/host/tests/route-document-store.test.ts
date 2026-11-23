@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { subjectCode } from "@pe/agent-contracts/subject-ref";
 import { z } from "zod";
 import { RouteWorkspace } from "@pe/runtime";
@@ -55,10 +56,12 @@ vi.mock("node:fs", async (load) => {
 async function saveAsFixture(dir: string) {
   const route = "save-as-witness";
   const open = { session: "revit", openId: "before-save" };
-  const source = bindWork(route, null, undefined, open);
-  const target = address("C:\\Models\\Saved.rvt");
-  const destination = bindWork(route, target, undefined, open);
-  const move = { from: [{ address: null, ref: open }], to: { address: target, ref: open } };
+  const source = bindWork(route, fixtureDocumentKey(open));
+  const destination = bindWork(route, fixtureDocumentKey(address("C:\\Models\\Saved.rvt")));
+  const move = {
+    from: fixtureDocumentKey(open),
+    to: fixtureDocumentKey(address("C:\\Models\\Saved.rvt")),
+  };
   const from = { targetKey: workKey(source), route };
   const to = { targetKey: workKey(destination), route };
   const registrations = [
@@ -135,12 +138,18 @@ test("Save As preserves the competing destination writer after observing an empt
   try {
     const { store, from, to, destination, registrations, move } = await saveAsFixture(dir);
     const prior = await store.getState(from);
+    expect(await store.getState(to)).toBeNull();
     const competing = { version: 1, schemaVersion: 1, revision: 0, doc: { count: 23 } };
     const writer = fileRouteDocumentStore(stateFixture(dir));
     const workspace = new RouteWorkspace({
       registrations,
       store: {
         ...store,
+        moveState: async (request) => {
+          const moved = await store.moveState(request);
+          expect(moved).toBe(false);
+          return moved;
+        },
         getState: async (key) => {
           const seen = await store.getState(key);
           if (key.targetKey === to.targetKey && seen == null)

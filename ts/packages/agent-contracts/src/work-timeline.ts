@@ -101,10 +101,7 @@ export const workTimelineArgsSchema = z.strictObject({
   works: z.array(workKeySchema).readonly(),
   /** The global document head only: the host resolves every registered Work at this binding. */
   document: workKeySchema
-    .refine(
-      (key) => key.binding === "open" || key.binding === "address",
-      "Timeline needs a document binding",
-    )
+    .refine((key) => key.binding === "document", "Timeline needs a document binding")
     .optional(),
 });
 export type WorkTimelineArgs = z.infer<typeof workTimelineArgsSchema>;

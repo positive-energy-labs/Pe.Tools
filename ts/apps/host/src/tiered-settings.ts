@@ -11,7 +11,7 @@ import { existsSync, readFileSync, watch } from "node:fs";
 import { userInfo } from "node:os";
 import { dirname, relative, resolve, sep } from "node:path";
 import type { Caller, HomeWriteRow, SettingTier } from "@pe/agent-contracts";
-import { homeWriteRowSchema, callerSchema, sameAddress } from "@pe/agent-contracts";
+import { homeWriteRowSchema, callerSchema } from "@pe/agent-contracts";
 import { z } from "zod";
 import { projectHome, homes } from "@pe/host-contracts/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
@@ -145,12 +145,8 @@ registerTimelineSource({
   read(works, by, documents, settingsOwners) {
     const roots = new Set(homes().map((home) => home.root));
     for (const work of works) {
-      const document = documents.find((doc) =>
-        work.binding === "address"
-          ? doc.address !== null && sameAddress(work.target, doc.address)
-          : work.binding === "open" &&
-            work.open.session === doc.session &&
-            work.open.openId === doc.openId,
+      const document = documents.find(
+        (doc) => work.binding === "document" && doc.key === work.target,
       );
       const project = projectHome(document?.projectHome);
       if (project) roots.add(project);

@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
-import type { TurnElementNamesObservation, TurnElementNamesRequest } from "@pe/agent-contracts";
+import {
+  documentKeySchema,
+  type TurnElementNamesObservation,
+  type TurnElementNamesRequest,
+} from "@pe/agent-contracts";
 import type { ChatMessage } from "@pe/agent-contracts/chat-state";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -18,7 +22,11 @@ vi.mock("./thread-view", () => ({
   useCurrentThreadView: () => ({ atoms: { openCallKey: null }, actions: {} }),
 }));
 
-const target = { session: "s", openId: "o1" };
+const target = {
+  session: "s",
+  openId: "o1",
+  key: documentKeySchema.parse("project:file:c:/a.rvt"),
+};
 const observation = (
   entries: TurnElementNamesObservation["entries"],
   complete = true,
@@ -81,7 +89,7 @@ test("only an id resolved to one element links, through attention, in its pinned
   const links = [...view.container.querySelectorAll(".subject-ref")];
   expect(
     links.map((link) => [link.getAttribute("data-subject"), link.getAttribute("data-subject-doc")]),
-  ).toEqual([[elementKey("u-10101"), "s/o1"]]);
+  ).toEqual([[elementKey("u-10101"), target.key]]);
   expect(links[0]!.textContent).toBe("FR-11");
   // Ambiguous and unresolved ids are plain text; the code span keeps its literal id.
   expect(view.container.textContent).toContain("and 10102.");

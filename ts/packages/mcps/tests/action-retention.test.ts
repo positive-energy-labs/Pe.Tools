@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   actionReceiptSchema,
@@ -452,7 +453,7 @@ test("a later root cannot rebuild a lost pre-ACK id or borrow authority; the ori
   const { withInvocationContext, readOutbox } = await import("@pe/runtime/context");
   const { runCapability } = await import("../src/shared/admission.ts");
   const work = {
-    key: { binding: "open" as const, route: "families", target: null, open: target },
+    key: { binding: "document" as const, route: "families", target: fixtureDocumentKey(target) },
     revision: 13,
   };
   const input = { work };

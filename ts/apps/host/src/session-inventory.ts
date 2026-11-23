@@ -13,6 +13,8 @@ import {
   openFenceSchema,
   documentRefSchema,
   type Address,
+  type DocumentKey,
+  type DocumentLineageEvent,
   type DocumentRef,
 } from "@pe/agent-contracts";
 import { BridgeError } from "@pe/host-internal/dispatch";
@@ -25,7 +27,7 @@ import {
 import { listBridgeSessions } from "./local-ops.ts";
 import type { DoorFailure, RequestIdentity } from "@pe/host-internal/request-contracts";
 import { RevitBridge, type BridgeSessionView } from "@pe/host-internal/bridge";
-import type { LineageApplication, ShellRoster } from "./shell-state.ts";
+import type { ShellRoster } from "./shell-state.ts";
 import type { RouteWorkspace } from "@pe/runtime";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
@@ -40,41 +42,20 @@ import {
 import { SdkSession } from "./sdk-session.ts";
 
 const shellDocument = z.object({ key: documentKeySchema, fence: openFenceSchema.nullish() });
-const optionalFence = openFenceSchema.nullish().transform((value) => value ?? null);
-const lineageWire = documentLineageEventSchema
-  .unwrap()
-  .extend({
-    fromFence: optionalFence,
-    toFence: optionalFence,
-  })
-  .array();
+const lineageWire = documentLineageEventSchema.array();
 
 /** Translate the SDK roster and lineage from the same bridge snapshot read. */
 export const shellRoster = Effect.fnUntraced(function* (snapshot: readonly BridgeSessionView[]) {
   const active = snapshot.filter((session) => session.connected);
   const sessions = yield* listBridgeSessions(Effect.succeed(active));
-  const documents = active.flatMap(({ state, sessionId }) =>
+  const documents = active.flatMap(({ state }) =>
     (state?.openDocuments ?? []).flatMap((document) => {
       const decoded = shellDocument.safeParse(document);
-      if (!decoded.success) return [];
-      return [
-        {
-          ...decoded.data,
-          ...(sessionId && {
-            binding: {
-              address: addressSchema.safeParse(document.address).data ?? null,
-              ref: { session: sessionId, openId: document.openId },
-            },
-          }),
-        },
-      ];
+      return decoded.success ? [decoded.data] : [];
     }),
   );
   const lineage = yield* Effect.try({
-    try: () =>
-      active.flatMap(({ state }) =>
-        state && "documentLineage" in state ? lineageWire.parse(state.documentLineage ?? []) : [],
-      ),
+    try: () => active.flatMap(({ state }) => lineageWire.parse(state?.documentLineage ?? [])),
     catch: () =>
       new BridgeError("Document lineage snapshot does not decode", 502, { notDispatched: true }),
   });
@@ -82,22 +63,19 @@ export const shellRoster = Effect.fnUntraced(function* (snapshot: readonly Bridg
 });
 
 export function lineageWorkMoves(
-  applications: readonly LineageApplication[],
+  applications: readonly DocumentLineageEvent[],
 ): Parameters<RouteWorkspace["applyDocumentLineage"]>[0] {
-  return applications.map(({ event, from, to }) => {
+  return applications.map((event) => {
     if (
-      !to ||
       !event.fromFence ||
       !event.toFence ||
-      event.fromFence.incarnationId !== event.toFence.incarnationId ||
-      event.fromFence.openId !== event.toFence.openId
+      event.fromFence.incarnationId !== event.incarnationId ||
+      event.toFence.incarnationId !== event.incarnationId ||
+      event.fromFence.openId !== event.toFence.openId ||
+      event.fromFence.keyEpoch >= event.toFence.keyEpoch
     )
       throw Error("Save As lineage lacks an attested destination lifetime");
-    const lifetime = {
-      address: null,
-      ref: { session: to.ref.session, openId: event.fromFence.openId },
-    };
-    return { from: from ? [from, lifetime] : [lifetime], to };
+    return { from: event.fromKey, to: event.toKey };
   });
 }
 
@@ -105,6 +83,7 @@ export interface DocumentRow {
   readonly session: string;
   readonly openId: string;
   readonly address: Address | null;
+  readonly key: DocumentKey | null;
   /** `data.path` of the document's project-home blob (homes freeze shape 4); absent or null names no project home. */
   readonly projectHome?: string | null;
 }
@@ -123,6 +102,7 @@ interface Inventory {
 const sessionCodec = Schema.Struct({ sessionId: Schema.String });
 const documentRow = documentRefSchema.extend({
   address: addressSchema.nullable(),
+  key: documentKeySchema.nullable(),
   projectHome: z.string().nullable().optional(),
 });
 const rowCodec = Schema.declare((u): u is DocumentRow => documentRow.safeParse(u).success);
@@ -160,6 +140,7 @@ export class HostSessionInventory extends Context.Service<HostSessionInventory, 
                     session: ref.session,
                     openId: ref.openId,
                     address: (open.address as Address | null | undefined) ?? null,
+                    key: documentKeySchema.safeParse(open.key).data ?? null,
                     projectHome: open.projectHome ?? null,
                   })
                 : Effect.fail(

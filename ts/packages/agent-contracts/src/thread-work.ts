@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { workKeySchema } from "./route-state.ts";
-import { documentRefSchema } from "./target.ts";
 
 /** A remembered document connection is display context, never native execution authority. */
 export const threadWorkSchema = z.strictObject({
@@ -41,8 +40,5 @@ export const workResumeSchema = z.strictObject({
   key: workKeySchema,
   url: z.string().startsWith("/").nullable(),
   reason: z.string().nullable(),
-  /** Exact lifetimes known to name this Address, without conflicting current metadata.
-   * The browser matches its own Places; this evidence grants no native authority. */
-  knownOpenRefs: z.array(documentRefSchema),
 });
 export type WorkResume = z.infer<typeof workResumeSchema>;

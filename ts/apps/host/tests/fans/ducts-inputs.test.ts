@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
@@ -62,12 +63,7 @@ test("fitting edits land on Work's own keys and read back through the Work layer
     });
     const scope = bindWork(
       "duct-systems",
-      addressSchema.parse("C:\\models\\fittings.rvt"),
-      undefined,
-      {
-        session: "s",
-        openId: "o",
-      },
+      fixtureDocumentKey(addressSchema.parse("C:\\models\\fittings.rvt")),
     );
     const key = "proposed:14106988:1|14122436:1>14106988";
     const edits: DuctsCalcEdits = {

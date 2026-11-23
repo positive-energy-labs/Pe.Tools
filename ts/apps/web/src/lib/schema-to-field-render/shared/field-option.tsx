@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from "react";
-import type { DocumentRef } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/agent-contracts";
 import type { RevitCatalogFieldOptions } from "@pe/host-contracts/generated";
 import type { MemberIssue } from "@pe/host-contracts/operation-types";
 import type {
@@ -23,7 +23,7 @@ export interface SchemaToFieldRenderProps {
   /** The host's diagnostics on these values; each lands beside the field its path names. */
   issues?: readonly MemberIssue[];
   /** The document every `x-options` field reads its options from; none reads nothing. */
-  optionsFrom?: DocumentRef | null;
+  optionsFrom?: DocumentKey | null;
 }
 
 export interface FieldRendererProps {
@@ -65,7 +65,7 @@ interface SchemaRenderContextValue {
   errors: ReadonlyMap<string, MemberIssue[]>;
   schemaDocument: SchemaDocument;
   fieldChanges: ReadonlyMap<string, FieldChangeSummary>;
-  optionsFrom?: DocumentRef | null;
+  optionsFrom?: DocumentKey | null;
 }
 
 const SchemaRenderContext = createContext<SchemaRenderContextValue | null>(null);
@@ -84,7 +84,7 @@ export function SchemaRenderProvider({
   errors: ReadonlyMap<string, MemberIssue[]>;
   schemaDocument: SchemaDocument;
   fieldChanges: ReadonlyMap<string, FieldChangeSummary>;
-  optionsFrom?: DocumentRef | null;
+  optionsFrom?: DocumentKey | null;
   children: ReactNode;
 }) {
   const contextValue = useMemo(

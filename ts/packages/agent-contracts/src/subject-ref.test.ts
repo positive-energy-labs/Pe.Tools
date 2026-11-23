@@ -76,19 +76,6 @@ test("every door refuses a document mark, a free-string sub, an unknown kind and
   expect(
     encode({ keyKind: "UniqueId", key: unique("aaaa-1"), source: mark } as never),
   ).toMatchObject({ ok: false, code: "document-mark" });
-  // a session capability row (`doc:<session>/<openId>`) is not a document address key
-  const row = "doc:s1/open-7" as DocumentKey;
-  expect(encode({ keyKind: "UniqueId", key: unique("aaaa-1"), source: row })).toMatchObject({
-    ok: false,
-    code: "bad-source",
-  });
-  expect(
-    encode({
-      keyKind: "UniqueId",
-      key: unique("aaaa-1"),
-      placement: { host: row, links: [unique("l")] },
-    }),
-  ).toMatchObject({ ok: false, code: "bad-placement" });
   expect(
     encode({ keyKind: "UniqueId", key: unique("aaaa-1"), sub: "port 2" } as never),
   ).toMatchObject({ ok: false, code: "bad-sub" });

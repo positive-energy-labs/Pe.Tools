@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { testDuctFiles, settle } from "../effect-test.ts";
 import { expect, test } from "vite-plus/test";
 import { fanRoster } from "../../../../products/fans/host/src/fan-calc.ts";
@@ -32,7 +33,7 @@ test("roster composition retains UniqueId for two equipment instances with the s
         {
           firm: (owner) => settle(testDuctFiles().firm(owner)),
           catalogs: () => settle(testDuctFiles().home("catalogs", undefined)),
-          workKey: async () => bindWork("duct-systems", null, undefined, target),
+          workKey: async () => bindWork("duct-systems", fixtureDocumentKey(target)),
           call: async () => Response.json({ ...snapshot, nodes }),
         },
         workspace,
@@ -74,7 +75,7 @@ test("a numeric UniqueId row is refused without hiding the other fan rows", asyn
         {
           firm: (owner) => settle(testDuctFiles().firm(owner)),
           catalogs: () => settle(testDuctFiles().home("catalogs", undefined)),
-          workKey: async () => bindWork("duct-systems", null, undefined, target),
+          workKey: async () => bindWork("duct-systems", fixtureDocumentKey(target)),
           call: async () => Response.json({ ...snapshot, nodes }),
         },
         workspace,
@@ -114,7 +115,7 @@ test("a lookup by mark returns only the rows carrying that mark, and no mark ret
           {
             firm: (owner) => settle(testDuctFiles().firm(owner)),
             catalogs: () => settle(testDuctFiles().home("catalogs", undefined)),
-            workKey: async () => bindWork("duct-systems", null, undefined, target),
+            workKey: async () => bindWork("duct-systems", fixtureDocumentKey(target)),
             call: async () => Response.json({ ...snapshot, nodes }),
           },
           workspace,

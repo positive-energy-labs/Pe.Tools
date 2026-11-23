@@ -25,7 +25,6 @@ const lineage = documentLineageEventSchema.parse({
   toKey,
   fromFence,
   toFence,
-  ...("sourceClosed" in documentLineageEventSchema.unwrap().shape ? { sourceClosed: false } : {}),
 });
 const owner = () =>
   createShellState({

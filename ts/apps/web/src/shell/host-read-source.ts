@@ -31,22 +31,28 @@ export function hostReadSource(read: HostRead): UseSource {
       if (ctx.signal.aborted) return;
       return publicationSource({
         async read(context, publication, release) {
+          const args = z.record(z.string(), z.unknown()).parse(contract.input.parse(context.args));
+          const picked = context.target;
+          if (picked?.kind === "document" && !picked.key)
+            throw Error("A native document read requires a document key");
+          const body = {
+            args: { ...args, target: picked ?? { kind: "host" } },
+            ...(contract.request ?? (() => ({ read: key })))(args, picked ?? undefined),
+          };
+          const requestArgs = z.record(z.string(), z.unknown()).parse(body.args);
           return publicationFrame.parse(
             await callCompose(
               context,
               contract.endpoint ?? "reads.value",
               {
                 body: {
+                  ...body,
                   ...publication,
                   release,
-                  args: {
-                    ...z.record(z.string(), z.unknown()).parse(contract.input.parse(context.args)),
-                    target: context.target ?? { kind: "host" },
-                  },
-                  ...(contract.request ?? (() => ({ read: key })))(
-                    contract.input.parse(context.args),
-                    context.target,
-                  ),
+                  args:
+                    picked?.kind === "document" && Object.hasOwn(requestArgs, "target")
+                      ? { ...requestArgs, target: { kind: "document", key: picked.key } }
+                      : requestArgs,
                 },
               } as never,
               {

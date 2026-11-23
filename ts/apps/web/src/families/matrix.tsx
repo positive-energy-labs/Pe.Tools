@@ -28,10 +28,7 @@ export function FamiliesMatrix({ ctx }: { ctx: FamiliesDrawContext }) {
   const rows = useMemo(() => (data ? joinRows(data.rows, data.facts) : []), [data]);
   const params = data?.params ?? [];
   const pivot = { pivotRows: data?.pivotRows ?? [], pivotFamilies: data?.pivotFamilies ?? [] };
-  const scope =
-    ctx.target?.kind === "document"
-      ? { bridgeSessionId: ctx.target.ref.session, openDocumentId: ctx.target.ref.openId }
-      : undefined;
+  const scope = ctx.target?.kind === "document" ? { documentKey: ctx.target.key } : undefined;
   const parse = useMeasuredParse(shown, scope);
   const filter = work?.scope.edit?.value ?? {
     categoryNames: [],

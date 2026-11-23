@@ -10,6 +10,7 @@ export type RevitObservationScope = {
   source: RevitTargetSource;
   /** The observation's existing native document key, needed when its handles carry one. */
   documentKey?: string;
+  act?: import("@pe/agent-contracts").DocumentActTarget;
   /** Identity of the displayed reading, used to fence deferred native resolution. */
   observationId?: string;
 };

@@ -1,6 +1,41 @@
 import { sdkSessionSelectionSchema } from "./sdk-session.ts";
 import { z } from "zod";
 import { capabilityNeedsSchema } from "./capability-needs.ts";
+import {
+  documentKeySchema,
+  openFenceSchema,
+  sameDocumentKey,
+  type DocumentActTarget,
+  type DocumentKey,
+  type DocumentResolution,
+  type LiveDocument,
+} from "./document-key.ts";
+
+/** Resolve an address against a complete roster cut. */
+export function resolveDocumentKey(
+  key: DocumentKey,
+  roster: readonly LiveDocument[],
+): DocumentResolution {
+  const [document, duplicate] = roster.filter((row) => sameDocumentKey(row.key, key));
+  if (!document) return { kind: "document-closed" };
+  if (duplicate) return { kind: "ambiguous" };
+  return { kind: "resolved", document };
+}
+
+/** Resolve an act against the same cut and require its exact lifetime and key epoch. */
+export function resolveDocumentAct(
+  target: DocumentActTarget,
+  roster: readonly LiveDocument[],
+): DocumentResolution {
+  const result = resolveDocumentKey(target.key, roster);
+  if (result.kind !== "resolved") return result;
+  const { fence } = result.document;
+  return fence.incarnationId === target.fence.incarnationId &&
+    fence.openId === target.fence.openId &&
+    fence.keyEpoch === target.fence.keyEpoch
+    ? result
+    : { kind: "stale-fence" };
+}
 
 const documentAddressPattern =
   /^(?:[A-Za-z]:[\\/]|\\\\)|^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -52,14 +87,10 @@ export function bridgeSessionFor(
   return named.length === 1 ? named[0]!.sessionId! : session;
 }
 
-export const documentRequestSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("open"), ref: documentRefSchema }),
-  z.strictObject({
-    kind: z.literal("named"),
-    session: z.string().min(1),
-    address: addressSchema,
-  }),
-]);
+export const documentRequestSchema = z.strictObject({
+  kind: z.literal("document"),
+  key: documentKeySchema,
+});
 export type DocumentRequest = z.infer<typeof documentRequestSchema>;
 
 /** `needs` comes from the host's capability record, never from untrusted call input.
@@ -92,6 +123,8 @@ export const targetInventorySchema = z.discriminatedUnion("kind", [
           values: z.array(
             z.strictObject({
               openId: z.string().min(1),
+              key: documentKeySchema.nullable().optional(),
+              fence: openFenceSchema.nullable().optional(),
               address: addressSchema.nullable(),
               kind: z.enum(["project", "family"]),
             }),
@@ -107,7 +140,12 @@ export const executionTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("host") }),
   z.strictObject({ kind: z.literal("sdk-session"), selection: sdkSessionSelectionSchema }),
   z.strictObject({ kind: z.literal("session"), session: z.string().min(1) }),
-  z.strictObject({ kind: z.literal("document"), ref: documentRefSchema }),
+  z.strictObject({
+    kind: z.literal("document"),
+    ref: documentRefSchema,
+    key: documentKeySchema.optional(),
+    fence: openFenceSchema.optional(),
+  }),
 ]);
 export type ExecutionTarget = z.infer<typeof executionTargetSchema>;
 
@@ -150,40 +188,49 @@ export function resolveCallTarget(
   if (!call.target && targets.length > 1) return { kind: "choose", reason: "several-targets" };
   const request = call.target ?? targets[0];
   if (!request) return { kind: "choose", reason: "missing" };
-  if (inventory.kind !== "ready") return inventory;
-  const session = request.kind === "open" ? request.ref.session : request.session;
-  const found = Object.hasOwn(inventory.sessions, session)
-    ? inventory.sessions[session]
-    : undefined;
-  if (!found) return { kind: "choose", reason: "session-gone" };
-  if (found.kind !== "ready") return found;
-  const documents = found.values.filter((doc) =>
-    request.kind === "open"
-      ? doc.openId === request.ref.openId
-      : doc.address !== null && sameAddress(doc.address, request.address),
-  );
-  if (documents.length === 0) return { kind: "choose", reason: "document-closed" };
-  if (documents.length > 1) return { kind: "choose", reason: "ambiguous" };
-  const document = documents[0]!;
+  const result = resolveInventoryDocument(request.key, inventory);
+  if (result.kind !== "resolved" || result.target.kind !== "document") return result;
+  const row = inventory.kind === "ready" ? inventory.sessions[result.target.ref.session] : null;
+  const document = row?.kind === "ready" ? row.values.find((doc) => doc.key === request.key) : null;
   if (
-    (call.needs === "family-document" && document.kind !== "family") ||
-    (call.needs === "project-document" && document.kind !== "project")
-  ) {
+    (call.needs === "family-document" && document?.kind !== "family") ||
+    (call.needs === "project-document" && document?.kind !== "project")
+  )
     return { kind: "choose", reason: "wrong-document-kind" };
-  }
-  return {
-    kind: "resolved",
-    target: { kind: "document", ref: { session, openId: document.openId } },
-  };
+  return result;
+}
+
+/** Resolve a URL key across the full roster. The reference only selects the exact native open. */
+export function resolveInventoryDocument(
+  key: DocumentKey,
+  inventory: TargetInventory,
+): TargetResolution {
+  if (inventory.kind !== "ready") return inventory;
+  const sessions = Object.entries(inventory.sessions);
+  const matches = sessions.flatMap(([session, observation]) =>
+    observation.kind === "ready"
+      ? observation.values.filter((doc) => doc.key === key).map((doc) => ({ session, doc }))
+      : [],
+  );
+  if (matches.length > 1) return { kind: "choose", reason: "ambiguous" };
+  const unread = sessions.find(([, observation]) => observation.kind !== "ready")?.[1];
+  if (unread && unread.kind !== "ready") return unread;
+  const match = matches[0];
+  return match
+    ? {
+        kind: "resolved",
+        target: {
+          kind: "document",
+          key,
+          ref: { session: match.session, openId: match.doc.openId },
+          ...(match.doc.fence ? { fence: match.doc.fence } : {}),
+        },
+      }
+    : { kind: "choose", reason: "document-closed" };
 }
 
 /** The stable key of a Target request; null is the empty key. */
-export const targetKey = (target: DocumentRequest | null): string =>
-  target === null
-    ? ""
-    : target.kind === "open"
-      ? `open:${target.ref.session}/${target.ref.openId}`
-      : `named:${target.session}/${target.address}`;
+export const targetKey = (target: DocumentRequest | null): string => target?.key ?? "";
 
 /* ── Thread head: the documents a thread targets (ADR 0021) ──────────────────────────── */
 
@@ -193,6 +240,7 @@ export const targetKey = (target: DocumentRequest | null): string =>
  * document's authority ends when its lifetime closes or a human removes it from the targets.
  */
 export const headAdmissionSchema = z.strictObject({
+  lifetime: documentRefSchema,
   /** The head revision that added it; a re-add after removal is a new admission (fencing). */
   revision: z.number().int().nonnegative(),
   /** Host clock at the human PUT that added it. */
@@ -204,18 +252,11 @@ export const headAdmissionSchema = z.strictObject({
 });
 export type HeadAdmission = z.infer<typeof headAdmissionSchema>;
 
-export const headTargetSchema = z
-  .strictObject({
-    request: documentRequestSchema,
-    /** Display snapshot only. It never participates in target resolution or admission. */
-    label: z.string().max(300).optional(),
-    /** Host-written; set only when a human added an exact open lifetime Pea did not acquire. */
-    admission: headAdmissionSchema.nullable(),
-  })
-  .refine(
-    (target) => target.admission === null || target.request.kind === "open",
-    "an admission binds an exact open lifetime, never a named address",
-  );
+export const headTargetSchema = z.strictObject({
+  request: documentRequestSchema,
+  label: z.string().max(300).optional(),
+  admission: headAdmissionSchema.nullable(),
+});
 export type HeadTarget = z.infer<typeof headTargetSchema>;
 
 /**

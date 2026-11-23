@@ -1,3 +1,4 @@
+import type { DocumentKey } from "@pe/agent-contracts";
 import { useEffect, useMemo, useRef } from "react";
 import { useScene, type SceneRead } from "#/scene/use-scene";
 import { retainSceneMeshes } from "#/scene/scene-data";
@@ -47,7 +48,7 @@ export function usePictureRead(
 /** Focus owns the first frame. Coverage grows only within one document/revision/membership. */
 export function useCapture(
   request: ReturnType<typeof sceneRequest> | null,
-  doc: { session: string; openId: string } | null,
+  doc: DocumentKey | null,
   epoch: number | string,
   cuts: SceneMeshes["cuts"] = EMPTY_CUTS,
   overviewRequest: CaptureRequest | null = null,
@@ -72,8 +73,7 @@ export function useCapture(
   const activeRequest = request;
   request = overview ? null : request;
   const identity = JSON.stringify([
-    doc?.session,
-    doc?.openId,
+    doc,
     epoch,
     request?.elementIds,
     request?.maxTriangles,

@@ -33,12 +33,13 @@ import {
   workKeySchema,
   workKey,
   bindWork,
-  addressSchema,
+  documentKeySchema,
   familiesObservationSchema,
   summarizeFamiliesObservation,
   type FamilyActionKey,
   type FamilyReadKey,
   type DocumentRef,
+  type DocumentKey,
   type PodDraftSource,
   type PodMemberSource,
   type FamilyCapture,
@@ -539,7 +540,14 @@ export function familyExecutors(
       "native",
       key,
       prepared.input,
-      (id) => nativeStep(bridge, targetOf(ctx), key, prepared.input, id),
+      (id) => {
+        const chosen = ctx.admission.target;
+        const act =
+          chosen.kind === "document" && chosen.key && chosen.fence
+            ? { key: chosen.key, fence: chosen.fence }
+            : undefined;
+        return nativeStep(bridge, { ...targetOf(ctx), act }, key, prepared.input, id);
+      },
       { process: prepared.process, ...(check ? { check } : {}) },
     );
   const planFamilies = async (
@@ -708,7 +716,14 @@ export function familyExecutors(
         .filter((x) => ["work", "incarnation", "document-mark"].includes(x.kind))
         .map((item) => {
           if (item.kind !== "work") return item;
-          if (!base) return item;
+          if (!base) {
+            const key = workKeySchema.safeParse(item.probe.handle.key);
+            if (!key.success) throw refused("The plan uses a retired Work identity");
+            return {
+              ...item,
+              probe: { ...item.probe, handle: { ...item.probe.handle, key: key.data } },
+            };
+          }
           if (canonicalRouteInput(item.probe.handle.key) !== canonicalRouteInput(base.key))
             throw refused("The plan belongs to different Work");
           return { ...item, probe: { ...item.probe, handle: base } };
@@ -1229,12 +1244,9 @@ export function familyExecutors(
           const { session } = await lifetime(bridge, target, "project", deps);
           const document = session.state?.openDocuments.find((d) => d.openId === target.openId);
           const handle = ctx.admission.input.work;
-          const expected = bindWork(
-            "families",
-            document?.address ? addressSchema.parse(document.address) : null,
-            undefined,
-            target,
-          );
+          const key = documentKeySchema.safeParse(document?.key).data;
+          if (!key) throw refused("Families Work requires the SDK document key");
+          const expected = bindWork("families", key);
           if (workKey(handle.key) !== workKey(expected))
             throw refused("Families Work belongs to another document");
           const work = await ctx.selectWork(tools.families.work, handle, () => ({
@@ -1316,7 +1328,12 @@ export function familyExecutors(
 }
 
 export async function readFamily(
-  raw: { key: string; input?: unknown; target?: unknown; scope: unknown },
+  raw: {
+    key: string;
+    input?: unknown;
+    target?: { key: DocumentKey; ref: DocumentRef };
+    scope: unknown;
+  },
   captures: ObservationFiles,
   bridge: RevitBridge["Service"],
   deps: FamilyActionDependencies = {},
@@ -1327,8 +1344,9 @@ export async function readFamily(
   if (key === "family.saved") return captures.family(familyReads[key].input.parse(input).id);
 
   const scope = workKeySchema.parse(raw.scope);
-  const target = documentRefSchema.parse(raw.target);
-  const reader = await projectReader(bridge, target, deps);
+  if (!raw.target) throw refused("A document key is required for a live Family reading");
+  const { key: documentKey, ref: target } = raw.target;
+  const reader = await projectReader(bridge, target, deps, documentKey);
   if (!deps.workspace) throw refused("Route Work is unavailable");
   // Legacy inspection is outside graph/command replay; the typed reading owns tracked Work input.
   const view = await deps.workspace.readUncaptured(scope, "parameter-links");
@@ -1383,6 +1401,7 @@ export async function projectReader(
   bridge: RevitBridge["Service"],
   target: DocumentRef,
   deps: FamilyActionDependencies = {},
+  key?: DocumentKey,
 ) {
   const { session: original, process } = await lifetime(bridge, target, "project", deps);
   const marks = deps.marks!;
@@ -1394,6 +1413,11 @@ export async function projectReader(
       next.processStartUtcUnixMs !== original.processStartUtcUnixMs
     )
       throw refused("Reading process changed");
+    if (
+      key &&
+      !next.state?.openDocuments.some((row) => row.openId === target.openId && row.key === key)
+    )
+      throw refused("The reading document key changed", "document-closed");
     assertFresh(marks, target, capturedAt);
   };
   const read = async (key: string, input: unknown) => {

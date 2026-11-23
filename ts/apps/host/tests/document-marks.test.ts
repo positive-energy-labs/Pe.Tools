@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 /**
  * Freshness is a per-document change mark, held by the host (design-system ledger, 2026-09-22).
@@ -224,7 +225,7 @@ test("the families matrix Reading streams an envelope, never the body, and wears
     placedInstanceCount: 0,
   });
   const saved = await captures.saveFamilies({
-    work: bindWork("families", address("C:/demo.rvt")),
+    work: bindWork("families", fixtureDocumentKey(address("C:/demo.rvt"))),
     document: A,
     filter,
     capturedAt: new Date().toISOString(),

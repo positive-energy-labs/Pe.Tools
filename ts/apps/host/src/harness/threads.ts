@@ -21,6 +21,7 @@ import {
   turnElementNamesObservationSchema,
   type TurnElementNamesRequest,
   type TurnElementNamesObservation,
+  type TurnElementNamesSnapshot,
 } from "../../../../packages/agent-contracts/src/turn-element-names.ts";
 import {
   turnElementTargetsEventSchema,
@@ -69,8 +70,7 @@ import {
   type HeadTarget,
   type DocumentRequest,
   type DocumentRef,
-  type Address,
-  sameAddress,
+  type DocumentKey,
   targetKey,
   type TurnState,
   readingKey,
@@ -92,7 +92,6 @@ import {
   requireHuman,
   retireContext,
   documentAcquisition,
-  sessionAcquisition,
 } from "../control.ts";
 import { Refused } from "@pe/host-internal/refused";
 import { Clock, Context, DateTime, Effect, Layer, Schema } from "effect";
@@ -633,36 +632,28 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     turnId: string,
     requests: readonly { request: DocumentRequest }[],
   ) {
-    const refs = new Map<string, DocumentRef>();
+    const refs = new Map<string, TurnElementNamesSnapshot["targets"][number]>();
     let complete = true;
     for (const { request } of requests) {
       try {
-        const seen = request.kind === "named" ? options.observeDocument?.(request) : null;
-        const ref =
-          request.kind === "open"
-            ? request.ref
-            : seen &&
-                seen.ref.session === request.session &&
-                seen.address &&
-                sameAddress(seen.address, request.address)
-              ? seen.ref
-              : null;
+        const ref = options.observeDocument?.(request)?.ref;
         if (!ref) {
           complete = false;
           continue;
         }
         if (refs.has(refKey(ref))) continue;
+        const target = { ...ref, key: request.key };
         const trial = turnElementNamesSnapshotSchema.safeParse({
           thread: t.meta.id,
           turnId,
-          targets: [...refs.values(), ref],
+          targets: [...refs.values(), target],
           complete,
         });
         if (!trial.success) {
           complete = false;
           continue;
         }
-        refs.set(refKey(ref), { ...ref });
+        refs.set(refKey(ref), target);
       } catch {
         // Metadata is optional display evidence. Its failure cannot fail delivery or grant scope.
         complete = false;
@@ -710,17 +701,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       )
         throw Error("Turn target provenance does not match its prompt");
     } else {
-      // Legacy named requests must never resolve against today's metadata.
-      const targets = (prompt.targets ?? []).flatMap(({ request }) =>
-        request.kind === "open" ? [request.ref] : [],
-      );
-      const parsed = turnElementNamesSnapshotSchema.safeParse({
-        thread: t.meta.id,
-        turnId: prompt.turnId,
-        targets,
-        complete: targets.length === (prompt.targets?.length ?? 0),
-      });
-      pins = parsed.success ? parsed.data : { targets: [], complete: false };
+      pins = { targets: [], complete: !prompt.targets?.length };
     }
     const snapshot = turnElementNamesSnapshotSchema.parse({
       ...pins,
@@ -761,7 +742,9 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
         observation.entries.some(
           (entry) =>
             entry.state === "resolved" &&
-            !snapshot.targets.some((ref) => refKey(ref) === refKey(entry.target)),
+            !snapshot.targets.some(
+              (ref) => refKey(ref) === refKey(entry.target) && ref.key === entry.target.key,
+            ),
         ) ||
         previous?.entries.some(
           (entry) => JSON.stringify(byId.get(entry.elementId)) !== JSON.stringify(entry),
@@ -933,22 +916,19 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
 
   const observedHeads = new Map<string, number>();
   const pendingHeadRekeys = new Set<string>();
-  function rekeyHeads(moves: readonly { session: string; from: Address; to: Address }[]) {
+  function rekeyHeads(moves: readonly { from: DocumentKey; to: DocumentKey }[]) {
     const rewrite = (head: ThreadHead) => {
       let targets = head.targets;
-      for (const { session, from, to } of moves) {
-        if (sameAddress(from, to)) continue;
-        const matches = (request: DocumentRequest, address: Address) =>
-          request.kind === "named" &&
-          request.session === session &&
-          sameAddress(request.address, address);
+      for (const { from, to } of moves) {
+        if (from === to) continue;
+        const matches = (request: DocumentRequest, key: DocumentKey) => request.key === key;
         if (!targets.some(({ request }) => matches(request, from))) continue;
         const exists = targets.some(({ request }) => matches(request, to));
         targets = targets.flatMap((target) =>
           matches(target.request, from)
             ? exists
               ? []
-              : [{ ...target, request: { kind: "named" as const, session, address: to } }]
+              : [{ ...target, request: { kind: "document" as const, key: to } }]
             : [target],
         );
       }
@@ -1021,19 +1001,19 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
         reason: `Refused at ${door}: a thread targets each document once.`,
       });
     const targets = input.targets.map(({ request, label }): HeadTarget => {
-      label ||= options.observeDocument?.(request)?.name;
+      const observed = options.observeDocument?.(request);
+      label ||= observed?.name;
       const held = kept(request);
       if (held) return { ...held, ...(label ? { label } : {}) };
-      const acquired =
-        request.kind === "open"
-          ? documentAcquisition(request.ref)
-          : sessionAcquisition(request.session);
+      const lifetime = observed?.ref;
+      const acquired = lifetime && documentAcquisition(lifetime);
       return {
         request,
         ...(label ? { label } : {}),
         admission:
-          caller.kind === "human" && request.kind === "open" && acquired === null
+          caller.kind === "human" && lifetime && acquired === null
             ? {
+                lifetime,
                 revision,
                 at,
                 via: caller.via,
@@ -1047,8 +1027,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     const head: ThreadHead = { targets, revision };
     writeHead(threadId, head);
     // Removal ends an admission: work it queued but Revit has not begun stops (ADR 0017 rule 6).
-    for (const held of removed)
-      if (held.admission && held.request.kind === "open") emitRevoke(threadId, held.request.ref);
+    for (const held of removed) if (held.admission) emitRevoke(threadId, held.admission.lifetime);
     return { ok: true, why: "set", head };
   }
 
@@ -1059,8 +1038,8 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     targets: () =>
       [...threads.values()].flatMap((t) =>
         t.meta.head.targets.flatMap((target) =>
-          target.admission && target.request.kind === "open"
-            ? [{ thread: t.meta.id, title: t.meta.title, lifetime: target.request.ref }]
+          target.admission
+            ? [{ thread: t.meta.id, title: t.meta.title, lifetime: target.admission.lifetime }]
             : [],
         ),
       ),

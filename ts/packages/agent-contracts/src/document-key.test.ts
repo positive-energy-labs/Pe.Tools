@@ -85,7 +85,6 @@ test("roster and lineage decode an unsaved key and its first Save As", () => {
     toKey: "project:file:c:/models/local-a.rvt",
     fromFence: fence,
     toFence: { ...fence, keyEpoch: 1 },
-    sourceClosed: false,
   };
   expect(documentLineageEventSchema.parse(event)).toEqual(event);
   expect(documentLineageEventSchema.parse({ ...event, toFence: null }).toFence).toBeNull();

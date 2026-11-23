@@ -2,7 +2,11 @@ import { contract } from "@pe/agent-contracts/handle";
 import { native } from "@pe/agent-contracts/handle";
 import * as resources from "../../../host/resource-state";
 import { product as ductSystems } from "@pe/duct-systems-contract/product";
-import { workFingerprintSchema, type WorkJournalDoor } from "@pe/agent-contracts";
+import {
+  documentKeySchema,
+  workFingerprintSchema,
+  type WorkJournalDoor,
+} from "@pe/agent-contracts";
 import { ductsSettings } from "@pe/ducts-contract/product";
 
 import { hostRead, read } from "@pe/agent-contracts/route";
@@ -572,7 +576,11 @@ test("an options domain uses its native handle and retains an unavailable stored
     .mockReturnValue({ state: "ready", observation: body, changed: false });
   const stage = vi.fn(async () => null);
   const ctx = {
-    target: { kind: "document", ref: { session: "session", openId: "open" } },
+    target: {
+      kind: "document",
+      key: documentKeySchema.parse("fixture:open"),
+      ref: { session: "session", openId: "open" },
+    },
     cells: {
       doc: {},
       at: () => ({
@@ -608,7 +616,7 @@ test("an options domain uses its native handle and retains an unavailable stored
         <SheetPane ctx={{ draw: ctx as never, slot }} />
       </RegistryContext>,
     );
-    expect(reading).toHaveBeenCalledWith(ctx.target.ref, "parameter-identities", {});
+    expect(reading).toHaveBeenCalledWith(ctx.target.key, "parameter-identities", {});
     fireEvent.click(screen.getByRole("button", { name: "Slot options" }));
     expect(await screen.findByText("Fixture flow")).toBeTruthy();
     expect(

@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { buildCapabilities } from "../src/pea/capabilities.ts";
@@ -80,8 +81,16 @@ test.each(["read", "do"])(
           revision: 1,
           targets: [
             {
-              request: { kind: "open", ref: { session: "s", openId: "chadds-lifetime" } },
-              admission: { revision: 1, at: new Date().toISOString(), via: "local" },
+              request: {
+                kind: "document",
+                key: fixtureDocumentKey({ session: "s", openId: "chadds-lifetime" }),
+              },
+              admission: {
+                lifetime: { session: "s", openId: "chadds-lifetime" },
+                revision: 1,
+                at: new Date().toISOString(),
+                via: "local",
+              },
             },
           ],
         });
@@ -115,11 +124,18 @@ test.each(["read", "do"])(
               openDocuments: [
                 {
                   openId: "chadds-lifetime",
+                  key: fixtureDocumentKey({ session: "s", openId: "chadds-lifetime" }),
                   title: "Chadds",
                   isActive: true,
                   isFamilyDocument: false,
                 },
-                { openId: ref.openId, title: "Brodie", isActive: false, isFamilyDocument: false },
+                {
+                  key: fixtureDocumentKey(ref),
+                  openId: ref.openId,
+                  title: "Brodie",
+                  isActive: false,
+                  isFamilyDocument: false,
+                },
               ],
             },
           ],
@@ -128,9 +144,9 @@ test.each(["read", "do"])(
         return Response.json({
           page: "page:@demo/pages/compare",
           slot: "default",
-          binding: { kind: "pinned", ref },
+          binding: { kind: "pinned", key: fixtureDocumentKey(ref) },
           resolution: pageResolved
-            ? { kind: "resolved", target: { kind: "document", ref } }
+            ? { kind: "resolved", target: { kind: "document", ref, key: fixtureDocumentKey(ref) } }
             : { kind: "choose", reason: "document-closed" },
           document: { ...ref, title: "Brodie" },
           write: { kind: "pea" },
@@ -162,10 +178,11 @@ test.each(["read", "do"])(
       content: expect.stringMatching(/Open documents: Chadds .*Brodie /),
     });
     expect(admitted).toHaveLength(0);
-    const exact = await run({ target: { kind: "open", ref } });
+    const exact = await run({ target: { kind: "document", key: fixtureDocumentKey(ref) } });
     expect(exact).toMatchObject({ ok: true, target: { session: "s", openId: ref.openId } });
-    expect(exact).toHaveProperty("target", { session: "s", openId: ref.openId });
-    expect(admitted.at(-1)).toMatchObject({ target: { kind: "document", ref } });
+    expect(admitted.at(-1)).toMatchObject({
+      target: { kind: "document", ref, key: fixtureDocumentKey(ref) },
+    });
     if (door === "do")
       expect(
         await peDo.execute(
@@ -182,9 +199,11 @@ test.each(["read", "do"])(
       ok: true,
       target: { session: "s", openId: ref.openId },
     });
-    expect(admitted.at(-1)).toMatchObject({ target: { kind: "document", ref } });
+    expect(admitted.at(-1)).toMatchObject({
+      target: { kind: "document", ref, key: fixtureDocumentKey(ref) },
+    });
     helperVersion = 2;
-    const fresh = await run({ target: { kind: "open", ref } });
+    const fresh = await run({ target: { kind: "document", key: fixtureDocumentKey(ref) } });
     expect(fresh).toMatchObject({
       ok: true,
       package: { sha256: scriptSourceRevision(members(bundle(2))) },
@@ -192,10 +211,12 @@ test.each(["read", "do"])(
     expect(admitted.at(-1)).toMatchObject({ input: { sourceBundle: bundle(2) } });
     corruptRevision = true;
     const beforeCorrupt = admitted.length;
-    expect(await run({ target: { kind: "open", ref } })).toMatchObject({
-      ok: false,
-      content: expect.stringContaining("revision unavailable"),
-    });
+    expect(await run({ target: { kind: "document", key: fixtureDocumentKey(ref) } })).toMatchObject(
+      {
+        ok: false,
+        content: expect.stringContaining("revision unavailable"),
+      },
+    );
     expect(admitted).toHaveLength(beforeCorrupt);
     corruptRevision = false;
     pageResolved = false;

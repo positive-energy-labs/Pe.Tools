@@ -1,10 +1,11 @@
 import { createElement } from "react";
 import { ListPopup } from "@pe/kit/lang/list-popup";
+import { documentKeyCodec } from "@pe/agent-contracts";
 import { inventoryOf, previousOf, useInventory } from "../host/resource-state";
 import type { AdmittedAddressPort } from "./typed-address";
 import type { PlaceInput } from "./typed-place";
 
-/** A choice pins this Place to an exact open lifetime; it never changes the chat's targets. */
+/** A choice pins this Place to a document key. */
 export function DocumentPicker({
   place,
   target,
@@ -27,20 +28,27 @@ export function DocumentPicker({
           (needs !== "project" && needs !== "family") ||
           doc.isFamilyDocument === (needs === "family"),
       )
-      .map((doc) => ({
-        ref: { session: session.sessionId, openId: doc.openId },
-        label: doc.title,
-        session:
-          session.sdkSessionId ??
-          `Revit${session.processId === null ? "" : ` - pid ${session.processId}`}`,
-      })),
+      .flatMap((doc) => {
+        const key = documentKeyCodec.safeParse(doc.key).data;
+        return key
+          ? [
+              {
+                key,
+                label: doc.title,
+                session:
+                  session.sdkSessionId ??
+                  `Revit${session.processId === null ? "" : ` - pid ${session.processId}`}`,
+              },
+            ]
+          : [];
+      }),
   );
-  const key = (ref: { session: string; openId: string }) => JSON.stringify(ref);
-  const selected = target?.kind === "document" ? key(target.ref) : null;
-  const chosen = options.find((option) => key(option.ref) === selected)?.label;
-  // `data-bound-document` is the bound signal scripts wait on (tests/e2e/cdp.ts requireRevit): the
-  // openId and companion session are present only while a connected Revit lists the target as open.
-  const bound = chosen && target?.kind === "document" ? target.ref.openId : undefined;
+  const unique = options.filter(
+    (option) => options.filter((row) => row.key === option.key).length === 1,
+  );
+  const selected = target?.kind === "document" ? target.key : null;
+  const chosen = unique.find((option) => option.key === selected)?.label;
+  const bound = chosen ? (selected ?? undefined) : undefined;
   return createElement(
     "span",
     {
@@ -55,8 +63,8 @@ export function DocumentPicker({
       triggerLabel: chosen ? `Document: ${chosen}; change` : "Choose a document",
       trigger: chosen ?? "Choose a document",
       "aria-label": "Document",
-      items: options,
-      keyOf: (option) => key(option.ref),
+      items: unique,
+      keyOf: (option) => option.key,
       labelOf: (option) => option.label,
       filter: "substring",
       select: "single",
@@ -65,8 +73,8 @@ export function DocumentPicker({
       row: (option) => ({ label: option.label, sub: option.session }),
       onPick: (option) => {
         const search = place.address.read();
-        if (key(option.ref) !== selected) for (const field of fields) search.delete(field);
-        search.set("target", JSON.stringify({ kind: "open", ref: option.ref }));
+        if (option.key !== selected) for (const field of fields) search.delete(field);
+        search.set("target", option.key);
         place.address.write(search, "push");
       },
     }),

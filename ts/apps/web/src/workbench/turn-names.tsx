@@ -38,9 +38,8 @@ function linkedSubjects(observation: TurnElementNamesObservation, text: string) 
   const subjects = new Map<number, TurnSubject>();
   for (const id of proseIds(text)) {
     const entry = resolved.get(id);
-    if (!entry || subjects.has(id)) continue;
-    // The attention doc every route scopes a document by: `session/openId`.
-    const doc = `${entry.target.session}/${entry.target.openId}`;
+    const doc = entry?.target.key;
+    if (!entry || !doc || subjects.has(id)) continue;
     subjects.set(id, {
       id,
       name: entry.name,

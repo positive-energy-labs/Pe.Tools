@@ -5,6 +5,7 @@
  */
 import {
   emptyThreadLifecycle,
+  documentKeySchema,
   type HarnessThreadSummary,
   type Machine,
   type MachineSession,
@@ -29,6 +30,10 @@ const exe = (year: number) => `C:\\Program Files\\Autodesk\\Revit ${year}\\Revit
 const read = { observedAtUtc: AT, attemptedAtUtc: AT, error: null };
 /** The SDK doc list's native facts when the seed does not say: unread, as a failed native read. */
 const unreadFacts = {
+  changeRevision: null,
+  fence: null,
+  key: null,
+  kind: null,
   isWorkshared: null,
   isDetached: null,
   isCloud: null,
@@ -52,6 +57,10 @@ const doc = (
   path: string,
   over: Partial<DocumentInfo> & { openId: string },
 ): DocumentInfo => ({
+  changeRevision: null,
+  fence: null,
+  key: documentKeySchema.parse(`fixture:${over.openId}`),
+  kind: null,
   centralFreshnessAtObservation: null,
   centralPath: null,
   isActive: false,
@@ -110,6 +119,7 @@ export const CHECKOUT_HOT = {
     },
     bridge: {
       bridge: "ready",
+      lineage: [],
       documents: [TOWER, SHELL],
       modal: null,
       privateBytes: null,
@@ -501,6 +511,7 @@ export const BAY_YOURS_25: MachineSession = {
       window: null,
       persistence: null,
       ...unreadFacts,
+      key: documentKeySchema.parse("fixture:18244-hospital"),
     },
     {
       isActive: false,
@@ -513,6 +524,7 @@ export const BAY_YOURS_25: MachineSession = {
       window: null,
       persistence: null,
       ...unreadFacts,
+      key: documentKeySchema.parse("fixture:18244-sd"),
     },
   ],
   holdings: null,
@@ -548,6 +560,7 @@ const peaSession = (
     bridge: {
       bridge: "ready",
       documents,
+      lineage: [],
       modal: null,
       privateBytes: null,
       queue: null,
@@ -708,7 +721,13 @@ const thread = (
   lastSeq: activity.lastSeq,
   cursor: 0,
   head: {
-    targets: [{ request: { kind: "open", ref }, label: title, admission: null }],
+    targets: [
+      {
+        request: { kind: "document", key: documentKeySchema.parse(`fixture:${ref.openId}`) },
+        label: title,
+        admission: null,
+      },
+    ],
     revision: 3,
   },
   lifecycle: emptyThreadLifecycle(),

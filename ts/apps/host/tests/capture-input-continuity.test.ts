@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -7,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Effect, Layer, Schema } from "effect";
 import { HttpRouter } from "effect/http";
 import { expect, test, vi } from "vite-plus/test";
@@ -41,7 +43,9 @@ const identity = { build: "receipt-coupled", catalog: nativeCatalogIdentity() };
 const base = "http://127.0.0.1:51519";
 const snapshotPath =
   process.env.PE_RECEIPT_SNAPSHOT ??
-  "C:/Users/kaitp/source/repos/Pe.Tools/.artifacts/tmp/ducts-sheet/chadds-snapshot-health.json";
+  fileURLToPath(
+    import.meta.resolve("@pe/ducts-host/tests/native-recordings/driver-ducts.snapshot.walk.json"),
+  );
 const snapshotRaw = JSON.parse(readFileSync(snapshotPath, "utf8").replace(/^\uFEFF/, ""));
 const snapshot = Schema.decodeUnknownSync(Schema.Json)(snapshotRaw.result ?? snapshotRaw);
 
@@ -122,7 +126,8 @@ async function setup(mode = "normal") {
     inventory: Layer.succeed(HostSessionInventory, {
       list: () => Effect.die("no inventory list"),
       subscribe: () => () => {},
-      document: () => Effect.succeed({ ...ref, address: addressValue }),
+      document: () =>
+        Effect.succeed({ ...ref, key: fixtureDocumentKey(ref), address: addressValue }),
       session: () => Effect.succeed({ sessionId: ref.session }),
       attachment: () => Effect.succeed({ sessionId: ref.session }),
     }),

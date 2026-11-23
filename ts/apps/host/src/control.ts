@@ -356,7 +356,6 @@ const sources: Sources = {
 /** Bound at boot: independent device/Page targets, acquisition evidence and the run registry. */
 export const bindControl = (bound: Partial<Sources>) => void Object.assign(sources, bound);
 export const documentAcquisition = (lifetime: DocumentRef) => sources.acquired(lifetime);
-export const sessionAcquisition = (session: string) => sources.acquiredSession(session);
 export const subscribeRunChanges = (listener: () => void) =>
   sources.runs?.subscribe(listener) ?? (() => {});
 export const assertRunAdmission = (origin: Origin) => {
@@ -429,10 +428,7 @@ const admissionOn = (thread: string, lifetime: DocumentRef) =>
   sources
     .heads?.(thread)
     .targets.find(
-      (target) =>
-        target.admission !== null &&
-        target.request.kind === "open" &&
-        sameRef(target.request.ref, lifetime),
+      (target) => target.admission !== null && sameRef(target.admission.lifetime, lifetime),
     )?.admission ?? null;
 
 /**

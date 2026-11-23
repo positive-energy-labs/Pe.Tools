@@ -26,7 +26,7 @@ export const HostNativeReadLive = Layer.effect(
       // The explicit document, else the session's one active document; gatewayTarget refuses the rest.
       const active = session.state?.openDocuments.filter((document) => document.isActive) ?? [];
       const openId =
-        request.scope.openDocumentId ?? (active.length === 1 ? active[0]!.openId : undefined);
+        session.openDocumentId ?? (active.length === 1 ? active[0]?.openId : undefined);
       const target = yield* admitted(() =>
         gatewayTarget(request.key, definition.needs, session, openId),
       );
@@ -57,7 +57,13 @@ export const HostNativeReadLive = Layer.effect(
           refusal("Native input violates its operation Schema", "read.input", 400),
         ),
       );
-      return { prepared, session: session.sessionId };
+      const documentKey =
+        target.kind === "document"
+          ? (request.scope.documentKey ??
+            session.state?.openDocuments.find((doc) => doc.openId === openId)?.key ??
+            undefined)
+          : undefined;
+      return { prepared, session: session.sessionId, documentKey };
     });
     return {
       resolve: (request) =>
@@ -69,7 +75,7 @@ export const HostNativeReadLive = Layer.effect(
         ),
       read: (request) =>
         admit(request).pipe(
-          Effect.flatMap(({ prepared, session }) =>
+          Effect.flatMap(({ prepared, session, documentKey }) =>
             Effect.flatMap(RequestIdentity, (identity) =>
               reads.join(
                 prepared,
@@ -78,6 +84,7 @@ export const HostNativeReadLive = Layer.effect(
                 request.waitForRetirement,
                 request.demand,
                 request.label,
+                documentKey,
               ),
             ),
           ),

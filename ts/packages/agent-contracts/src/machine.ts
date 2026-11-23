@@ -5,6 +5,7 @@ import type { NativeNotice } from "@pe/host-contracts/native-adapter";
 import type { UpdateBlocker, UpdatePlan, UpdateRevit } from "@pe/host-contracts/pe-revit-contract";
 import type { DiscoveryMachine } from "./discovery-machine.ts";
 import { providerSchema } from "./provider.ts";
+import { documentKeySchema, documentLineageEventSchema, openFenceSchema } from "./document-key.ts";
 import { addressSchema, documentRefSchema, type TargetInventory } from "./target.ts";
 
 /** Last confirmed data lives in the field; a failed attempt changes only this evidence. */
@@ -69,6 +70,8 @@ export const machineAttachmentDocumentSchema = z
     z.lazy(() => documentRefSchema),
     z.object({
       title: z.string(),
+      key: documentKeySchema.nullable().optional(),
+      fence: openFenceSchema.nullable().optional(),
       address: z.string().nullable(),
       isFamilyDocument: z.boolean(),
       isActive: z.boolean(),
@@ -85,6 +88,7 @@ export const machineAttachmentSchema = z
     /** Null means the payload has not attested SDK openId identity, so it cannot write. */
     documentIdentity: z.literal(DOCUMENT_IDENTITY_AUTHORITY).nullable(),
     documents: z.array(machineAttachmentDocumentSchema).readonly().nullable(),
+    lineage: z.array(documentLineageEventSchema).readonly().optional(),
   })
   .readonly();
 export const machineSessionSchema = z
@@ -205,6 +209,8 @@ export function machineInventory(machine: Machine | DiscoveryMachine | undefined
                   kind: "ready",
                   values: attachment.documents.map((doc) => ({
                     openId: doc.openId,
+                    key: doc.key,
+                    fence: doc.fence,
                     address: addressSchema.safeParse(doc.address).data ?? null,
                     kind: doc.isFamilyDocument ? "family" : "project",
                   })),

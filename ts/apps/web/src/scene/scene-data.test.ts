@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { HostCallError } from "@pe/host-contracts/operation-types";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import { sceneRequest } from "./host";
@@ -40,7 +41,7 @@ it("preserves a capture failure and its validation issues without a fallback rea
   io.call.mockRejectedValue(error);
   const data = sceneData({
     kind: "capture",
-    document: { session: "error", openId: "doc" },
+    document: fixtureDocumentKey({ session: "error", openId: "doc" }),
     revision: "invalid",
     request: sceneRequest([101], false, 0, "overview"),
   });
@@ -62,7 +63,7 @@ it("the last reader leaving aborts the client wait and ignores a late native ans
   );
   const data = sceneData({
     kind: "capture",
-    document: { session: "leave-slow", openId: "doc" },
+    document: fixtureDocumentKey({ session: "leave-slow", openId: "doc" }),
     revision: 1,
     request: sceneRequest([101], false, 15, "meshes"),
   });
@@ -90,7 +91,7 @@ it("supersedes unsent selections and releases a dispatched detailed read before 
   const source = (ids: number[], representation: "overview" | "meshes" = "overview") =>
     sceneData({
       kind: "capture",
-      document: { session: "supersede", openId: "doc" },
+      document: fixtureDocumentKey({ session: "supersede", openId: "doc" }),
       revision: 1,
       request: sceneRequest(ids, false, 15, representation),
     });

@@ -1,9 +1,10 @@
+import { fixtureDocumentKey, fixtureFence } from "./document-fixture.ts";
 import type { DiscoveryMachine } from "../src/discovery-machine.ts";
 import type { Machine, MachineAttachment, MachineAttachmentDocument } from "../src/machine.ts";
 
 const at = "2026-10-12T12:00:00.000Z";
 const leg = { observedAtUtc: at, attemptedAtUtc: at, error: null };
-type Attachment = Pick<MachineAttachment, "session"> & {
+type Attachment = Pick<MachineAttachment, "session" | "lineage"> & {
   documents: readonly Omit<MachineAttachmentDocument, "access" | "session">[] | null;
 };
 export function machineFixture(
@@ -56,6 +57,7 @@ export function machineFixture(
           bridge: {
             bridge: "ready",
             documents: [],
+            lineage: [],
             modal: null,
             privateBytes: null,
             queue: null,
@@ -74,6 +76,8 @@ export function machineFixture(
           documentIdentity: "sdk-open-v1",
           documents:
             attachment.documents?.map((doc) => ({
+              key: fixtureDocumentKey({ session: attachment.session, openId: doc.openId }),
+              fence: fixtureFence({ session: attachment.session, openId: doc.openId }),
               ...doc,
               session: attachment.session,
               access: { kind: "read" },
