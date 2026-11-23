@@ -7,7 +7,7 @@ traceVars == <<cursor, host, seen, subscribers, valid>>
 
 LOCAL INSTANCE ShellReadings WITH
     Mutant <- "none", MaxCommits <- 3, Cap <- 2,
-    journal <- <<>>, frames <- <<>>, browser <- <<>>, act <- <<>>
+    journal <- <<>>, frames <- <<>>, browser <- <<>>, act <- <<>>, nativeOpen <- 0
 
 BasisOf(stamp) == MkBasis(stamp.incarnation, stamp.epoch, stamp.rev)
 NormalizeFrame(frame) ==
