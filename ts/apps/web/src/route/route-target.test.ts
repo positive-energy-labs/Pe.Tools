@@ -207,8 +207,8 @@ test("an automatic target is tab memory while still open, even if preview opens 
 test("a route link and router navigation encode the SDK key once", () => {
   const key = documentKeyCodec.decode(" project:file:c:/models/A %+?#雪.rvt ");
   const query = `?target=${encodeURIComponent(key)}`;
-  const route = routeAddress("fixture-route");
-  expect(route.link({}, { target: key })).toBe("/fixture-route" + query);
+  const route = routeAddress("chat");
+  expect(route.link({}, { target: key })).toBe("/pea" + query);
   expect(route.read(searchCodec.parseSearch(query)).carry.target).toBe(key);
   expect(searchCodec.stringifySearch({ target: key })).toBe(query);
   expect(parseTarget(searchCodec.parseSearch(query).target)).toBe(key);
