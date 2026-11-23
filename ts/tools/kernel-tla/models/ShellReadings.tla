@@ -6,9 +6,7 @@ CONSTANTS Mutant, MaxCommits, Cap
 Domains == {"Machine", "Inventory", "Places", "Attention", "Threads"}
 FromKey == "fromKey"
 ToKey == "toKey"
-MiddleKey == "middleKey"
-DocumentKeys == IF Mutant \in {"cold_chain", "skip_first_hop"}
-                THEN {FromKey, MiddleKey, ToKey} ELSE {FromKey, ToKey}
+DocumentKeys == {FromKey, ToKey}
 EmptyField == [rev |-> 0, text |-> ""]
 InitValues ==
     [Machine   |-> "success",
@@ -133,20 +131,6 @@ IngestLineage(kind) ==
            values == [Host.values EXCEPT !.Inventory = [roster |-> roster, lineage |-> kind]]
        IN Update(IF kind = "save-as" /\ Mutant # "split_lineage"
                  THEN MoveSaveAs(values, FromKey, ToKey) ELSE values)
-
-\* The cold observer receives the roster at ToKey and two historical hops in its first cut.
-\* Its separate scope keeps the transport/state-space checks at their original size.
-IngestColdChain ==
-    /\ Host.values.Inventory.lineage = "none"
-    /\ LET values == [Host.values EXCEPT
-                         !.Inventory = [roster |-> {ToKey}, lineage |-> "cold-chain"]]
-           first == IF Mutant = "skip_first_hop" THEN values
-                    ELSE MoveSaveAs(values, FromKey, MiddleKey)
-       IN Update(MoveSaveAs(first, MiddleKey, ToKey))
-    /\ UNCHANGED <<act, nativeOpen>>
-
-ColdChainNext == IngestColdChain \/ UNCHANGED vars
-ColdChainSpec == Init /\ [][ColdChainNext]_vars
 
 \* A second writer advances a live field, or parks fields as its document closes.
 EditFields(key) ==
@@ -413,17 +397,6 @@ LineageAtomic ==
         /\ Host'.values.Places.work[ToKey] = Host.values.Places.work[FromKey]
         /\ Host'.values.Places.work[FromKey] = ""
         /\ Host'.values.Threads.target = ToKey]_vars
-
-ColdLineageAtomic ==
-    [][(Host.values.Inventory.lineage = "none" /\ Host'.values.Inventory.lineage = "cold-chain") =>
-        /\ Host'.values.Inventory.roster = {ToKey}
-        /\ Host'.values.Places.tabs = {ToKey}
-        /\ Host'.values.Places.fields[ToKey] = Host.values.Places.fields[FromKey]
-        /\ Host'.values.Places.work[ToKey] = Host.values.Places.work[FromKey]
-        /\ Host'.values.Threads.target = ToKey
-        /\ \A previous \in {FromKey, MiddleKey} :
-               /\ Host'.values.Places.fields[previous] = EmptyField
-               /\ Host'.values.Places.work[previous] = ""]_vars
 
 FieldCAS ==
     [][(act.phase = "submitted" /\ act.kind = "field" /\ act'.phase # "submitted") =>

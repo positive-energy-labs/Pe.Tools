@@ -6,11 +6,14 @@ ASSUME Keys # {} /\ OpenIds # {} /\ LineageIds # {}
        /\ Keys \cap OpenIds = {} /\ Keys \cap LineageIds = {}
        /\ OpenIds \cap LineageIds = {}
 VARIABLES roster, sdkRoster, incarnation, issued, domains, mentions,
-          lineageLog, seenLineageIds, applications, held, address, outcome
+          lineageLog, seenLineageIds, applications, held, address, outcome, observation
 
-vars == <<roster, sdkRoster, incarnation, issued, domains, mentions,
+stateVars == <<roster, sdkRoster, incarnation, issued, domains, mentions,
           lineageLog, seenLineageIds, applications, held, address, outcome>>
-\* Neither observation affects the next input. Action properties check their emitted values.
+vars == <<stateVars, observation>>
+\* Emitted action identity is independent of the guard or postimage a mutant corrupts.
+Observed(kind, key) == observation' = <<kind, key>>
+\* The observations do not affect the next input. Action properties check their emitted values.
 ViewObs == <<roster, sdkRoster, incarnation, issued, domains, mentions,
              lineageLog, seenLineageIds, applications, held>>
 Symmetry ==
@@ -49,6 +52,7 @@ Init ==
   /\ mentions = [key \in Keys |-> key]
   /\ lineageLog = <<>> /\ seenLineageIds = {} /\ applications = <<>>
   /\ held = NoTarget /\ address = <<>> /\ outcome = "idle"
+  /\ observation = <<"other", 0>>
 
 TypeOK ==
   /\ incarnation \in Incarnations /\ issued \subseteq OpenIds
@@ -174,7 +178,7 @@ Ingest(index) ==
       first == id \notin seenLineageIds
       moveState == event.kind = "save-as" \/ Drift = "move-provenance"
   IN IF ~first /\ Drift # "reapply"
-     THEN UNCHANGED vars
+     THEN UNCHANGED stateVars
      ELSE /\ Len(applications) <= Cardinality(LineageIds)
           /\ Drift = "out-of-order"
              \/ \A previous \in SeqSet(lineageLog) :
@@ -194,14 +198,16 @@ Ingest(index) ==
                         lineageLog, held, address, outcome>>
 
 Next ==
-  \/ \E id \in OpenIds, key \in Keys : Open(id, key)
-  \/ \E id \in DOMAIN roster : Close(id)
-  \/ Restart
-  \/ \E key \in Keys : Capture(key) \/ Read(key) \/ ReadMention(key)
-  \/ Dispatch
-  \/ \E kind \in Kinds, id \in DOMAIN sdkRoster, destId \in OpenIds,
-        toKey \in Keys, lineageId \in LineageIds : Emit(kind, id, destId, toKey, lineageId)
-  \/ \E index \in DOMAIN lineageLog : Ingest(index)
+  \/ /\ \/ \E id \in OpenIds, key \in Keys : Open(id, key)
+        \/ \E id \in DOMAIN roster : Close(id)
+        \/ Restart
+        \/ \E key \in Keys : Capture(key) \/ Read(key)
+        \/ \E kind \in Kinds, id \in DOMAIN sdkRoster, destId \in OpenIds,
+              toKey \in Keys, lineageId \in LineageIds : Emit(kind, id, destId, toKey, lineageId)
+     /\ Observed("other", 0)
+  \/ Dispatch /\ Observed("dispatch", 0)
+  \/ \E key \in Keys : ReadMention(key) /\ Observed("mention", key)
+  \/ \E index \in DOMAIN lineageLog : Ingest(index) /\ Observed("ingest", index)
 
 Spec == Init /\ [][Next]_vars
 
@@ -222,16 +228,16 @@ SaveAsAdvancesEpoch ==
       /\ event.toFence[3] = event.fromFence[3] + 1
 
 ClosedNeverBinds ==
-  [][(Dispatch /\ Matches(held[1]) = {}) => outcome' = "document-closed"]_vars
+  [][(Observed("dispatch", 0) /\ Matches(held[1]) = {}) => outcome' = "document-closed"]_vars
 AmbiguousNeverBinds ==
-  [][(Dispatch /\ Cardinality(Matches(held[1])) > 1) => outcome' = "ambiguous"]_vars
+  [][(Observed("dispatch", 0) /\ Cardinality(Matches(held[1])) > 1) => outcome' = "ambiguous"]_vars
 NoStaleBind ==
-  [][(Dispatch /\ Cardinality(Matches(held[1])) = 1
+  [][(Observed("dispatch", 0) /\ Cardinality(Matches(held[1])) = 1
        /\ ~(\E id \in Matches(held[1]) : Fence(id, roster[id]) = held[2]))
       => outcome' = "stale-fence"]_vars
 
 ActMutatesTarget ==
-  [][(Dispatch /\ Cardinality(Matches(held[1])) = 1
+  [][(Observed("dispatch", 0) /\ Cardinality(Matches(held[1])) = 1
        /\ (\E id \in Matches(held[1]) : Fence(id, roster[id]) = held[2])
        /\ roster = sdkRoster)
       => /\ outcome' = "applied"
@@ -240,7 +246,7 @@ ActMutatesTarget ==
                 domains'[d][key] = domains[d][key]]_vars
 
 RefusalHasNoEffect ==
-  [][(Dispatch /\ outcome' # "applied") => domains' = domains]_vars
+  [][(Observed("dispatch", 0) /\ outcome' # "applied") => domains' = domains]_vars
 
 LineageLogIsAppendOnly ==
   [][SubSeq(lineageLog', 1, Len(lineageLog)) = lineageLog]_vars
@@ -249,7 +255,7 @@ LineageLogIsAppendOnly ==
 RekeyMovesTogether ==
   [][(\A i \in DOMAIN lineageLog :
        LET e == lineageLog[i]
-       IN (Ingest(i) /\ e.lineageId \notin seenLineageIds /\ e.kind = "save-as") =>
+       IN (Observed("ingest", i) /\ e.lineageId \notin seenLineageIds /\ e.kind = "save-as") =>
             \A d \in DomainNames :
               /\ domains'[d][e.fromKey] = 0
               /\ domains'[d][e.toKey] = domains[d][e.fromKey]
@@ -258,20 +264,20 @@ RekeyMovesTogether ==
 
 ProvenanceKeepsState ==
   [][(\A i \in DOMAIN lineageLog :
-       (Ingest(i) /\ lineageLog[i].kind \in {"detach", "clone"}) => domains' = domains
+       (Observed("ingest", i) /\ lineageLog[i].kind \in {"detach", "clone"}) => domains' = domains
       )]_vars
 
 NoDeliverClobber ==
   [][(\A i \in DOMAIN lineageLog :
        LET event == lineageLog[i]
-       IN (Ingest(i) /\ event.lineageId \notin seenLineageIds /\ event.kind = "save-as") =>
+       IN (Observed("ingest", i) /\ event.lineageId \notin seenLineageIds /\ event.kind = "save-as") =>
             IsEmpty(event.toKey)
       )]_vars
 
 MentionFollowsSaveAs ==
   [][(\A event \in SeqSet(lineageLog) :
        (applications = <<event.lineageId>> /\ event.kind = "save-as"
-        /\ Cardinality(Matches(event.toKey)) = 1 /\ ReadMention(event.fromKey)) =>
+        /\ Cardinality(Matches(event.toKey)) = 1 /\ Observed("mention", event.fromKey)) =>
           /\ address' = <<event.toKey>>
           /\ outcome' = "found"
       )]_vars

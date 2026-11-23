@@ -55,12 +55,12 @@ Entry(p, pl, f) == [pin |-> p, plan |-> pl, focus |-> f]
 TabMem == Entry("A", "A", "A")
 OneOf(S) == IF Cardinality(S) = 1 THEN CHOOSE d \in S : TRUE ELSE NONE
 
-VARIABLES docs, hist, cursor, epoch, admTarget, admSubject,
+VARIABLES docs, hist, cursor, epoch, admTarget, admSubject, admissionPinnedA,
           roster, rosterInFlight, rosterEpoch,
           drawnPlan, drawnFocus, drawnEpoch,
           activity, placeFocus,
           wantedKind, wantedPin, wantedPlan, wantedFocus
-vars == <<docs, hist, cursor, epoch, admTarget, admSubject,
+vars == <<docs, hist, cursor, epoch, admTarget, admSubject, admissionPinnedA,
           roster, rosterInFlight, rosterEpoch,
           drawnPlan, drawnFocus, drawnEpoch,
           activity, placeFocus,
@@ -71,10 +71,7 @@ AdmBasis == MkBasis(0, epoch, 0)
 
 Url == hist[cursor]
 ResolveIn(ds, e) ==
-  IF e.pin # NONE
-  THEN (IF e.pin \in ds THEN e.pin
-        \* D13 mutant: a dead pin silently falls back to the sole doc.
-        ELSE (IF Drift = "sole_fallback" THEN OneOf(ds) ELSE NONE))
+  IF e.pin # NONE THEN (IF e.pin \in ds THEN e.pin ELSE NONE)
   ELSE OneOf(ds)
 Resolved == ResolveIn(docs, Url)
 Bound == admTarget # NONE /\ admTarget = Resolved
@@ -94,7 +91,7 @@ TypeOK ==
   /\ \A i \in 1..Len(hist) :
        hist[i].pin \in Pins /\ hist[i].plan \in Vals /\ hist[i].focus \in Vals
   /\ epoch \in 0..MaxEpoch
-  /\ admTarget \in Pins /\ admSubject \in Vals
+  /\ admTarget \in Pins /\ admSubject \in Vals /\ admissionPinnedA \in BOOLEAN
   /\ roster \in {"idle", "loading", "ready"}
   /\ rosterInFlight \subseteq (0..MaxEpoch) /\ rosterEpoch \in 0..MaxEpoch
   /\ drawnPlan \in Vals /\ drawnFocus \in Vals /\ drawnEpoch \in 0..MaxEpoch
@@ -109,7 +106,7 @@ Init ==
               Entry("A", "A", "A"), Entry("A", "A", NONE)} :
       \E act \in {"visible", "hidden"} :
         /\ docs = ds /\ hist = <<e>> /\ cursor = 1
-        /\ epoch = 0 /\ admTarget = NONE /\ admSubject = NONE
+        /\ epoch = 0 /\ admTarget = NONE /\ admSubject = NONE /\ admissionPinnedA = FALSE
         /\ roster = "idle" /\ rosterInFlight = {} /\ rosterEpoch = 0
         /\ drawnPlan = NONE /\ drawnFocus = NONE /\ drawnEpoch = 0
         /\ activity = act /\ placeFocus = NONE
@@ -191,15 +188,18 @@ SoleAppears == /\ docs = {} /\ Topology({"B"})
 
 Commit ==
   /\ activity # "disposed"
-  /\ Resolved # NONE /\ ~Bound /\ epoch < MaxEpoch
+  /\ LET target == IF Drift = "sole_fallback" /\ Url.pin # NONE /\ Url.pin \notin docs
+                   THEN OneOf(docs) ELSE Resolved
+     IN /\ target # NONE /\ target # admTarget
+        /\ admTarget' = target /\ admSubject' = File(target)
+        /\ placeFocus' = IF Valid(Url.focus, target) THEN Url.focus ELSE NONE
+  /\ epoch < MaxEpoch
   \* PERFECTION: history entry is NEVER rewritten here.
-  /\ admTarget' = Resolved /\ admSubject' = File(Resolved)
   /\ epoch' = epoch + 1 /\ roster' = "loading"
   \* The roster request minted here carries the NEW epoch in flight;
   \* completions minted under older epochs remain in flight (ABA bait).
   /\ rosterInFlight' = rosterInFlight \cup {epoch + 1}
   /\ drawnPlan' = NONE /\ drawnFocus' = NONE /\ drawnEpoch' = epoch + 1
-  /\ placeFocus' = IF Valid(Url.focus, Resolved) THEN Url.focus ELSE NONE
   /\ UNCHANGED <<docs, hist, cursor, activity, rosterEpoch,
                  wantedKind, wantedPin, wantedPlan, wantedFocus>>
 
@@ -289,9 +289,12 @@ Discard ==
 
 Wait == UNCHANGED vars
 
-Next == Picker \/ DirectURL \/ Reload \/ Back \/ Forward \/ Close \/ Reopen
-        \/ SoleAppears \/ Commit \/ RosterReady \/ Publish \/ PublishStale
+Next ==
+  \/ Commit /\ admissionPinnedA' = (Url.pin = "A")
+  \/ /\ Picker \/ DirectURL \/ Reload \/ Back \/ Forward \/ Close \/ Reopen
+        \/ SoleAppears \/ RosterReady \/ Publish \/ PublishStale
         \/ RestoreTab \/ Hide \/ Reveal \/ Dispose \/ Discard \/ Wait
+     /\ admissionPinnedA' = (admTarget' # NONE /\ admissionPinnedA)
 
 Spec == Init /\ [][Next]_vars
 
@@ -350,6 +353,8 @@ ScopeNonInterference ==
   /\ (drawnPlan # NONE => drawnPlan = File(admTarget))
   /\ (drawnFocus # NONE => drawnFocus = File(admTarget))
   /\ (Bound /\ Url.pin = "A" => admTarget # "A2")
+  \* A hidden activity can retain an older admission across navigation.
+  /\ (admissionPinnedA => admTarget # "A2")
 
 PinAuthorityExact ==
   Bound /\ Url.pin # NONE => admTarget = Url.pin
