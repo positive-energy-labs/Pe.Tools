@@ -8,6 +8,8 @@ import {
 } from "@pe/agent-contracts";
 import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-port";
 import { expect, test, vi } from "vite-plus/test";
+import { createAdmission } from "./admission";
+import { createAdmissionPlaceStore } from "./admission-store";
 import { createShellKernel, type ShellUndo } from "./kernel";
 
 const kernel = () =>
@@ -180,6 +182,32 @@ test("an inactive browser checkpoint resolves against the committed Save As cut"
     read: { target: { key: to, fence: next } },
   });
   expect(back?.entries[back.cursor]?.fields).toEqual({ plan: "plan" });
+});
+
+test("the host receives truncation parks in transition order across existing Place slots", async () => {
+  const a = documentKeySchema.parse("project:file:a");
+  const b = documentKeySchema.parse("project:file:b");
+  const slot = (value: string, order: number) => new Map([["plan", { value, order }]]);
+  const before = createAdmission(
+    { documents: [], saveAs: [], parked: new Map([[a, slot("old-a", 1)], [b, slot("old-b", 2)]]) },
+    { token: "active", address: { pin: null, fields: {} } },
+  );
+  let current = cut(1, 1);
+  const writes: string[] = [];
+  const store = createAdmissionPlaceStore(
+    () => current,
+    async ({ key }) => {
+      writes.push(key);
+      current = cut(1, current.Places.basis.rev + 1);
+      return { kind: "committed", bases: current.Places.vector };
+    },
+  );
+  store.recordParks("tool", before, {
+    ...before,
+    order: 4,
+    places: new Map([[a, slot("closest", 4)], [b, slot("farthest", 3)]]),
+  });
+  await vi.waitFor(() => expect(writes).toEqual([b, a]));
 });
 
 test("contributions publish through their own route lease and withdraw on retirement", () => {

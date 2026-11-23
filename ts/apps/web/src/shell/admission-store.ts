@@ -44,9 +44,15 @@ export function createAdmissionPlaceStore(
   async function flushFields() {
     const cut = read();
     if (!save || flushing || !cut) return;
-    const item = parkedWrites.entries().next().value;
-    if (!item) return;
-    const [key, patch] = item;
+    let first: { key: DocumentKey; order: number } | undefined;
+    for (const [key, writes] of parkedWrites)
+      for (const write of writes.values())
+        if (!first || write.order < first.order) first = { key, order: write.order };
+    if (!first) return;
+    const { key, order } = first;
+    const patch = new Map(
+      [...(parkedWrites.get(key) ?? [])].filter(([, write]) => write.order === order),
+    );
     const { Inventory, Places } = cut;
     const slot = storedFields()[key];
     flushing = true;
@@ -75,12 +81,18 @@ export function createAdmissionPlaceStore(
     }
   }
   function recordParks(route: string, before: AdmissionState, after: AdmissionState) {
-    if (!save) return;
+    if (!save || after.order === before.order) return;
+    const base = parkOrder;
+    parkOrder += after.order - before.order;
     for (const [document, fields] of after.places) {
       for (const [name, field] of fields) {
         if (before.places.get(document)?.get(name) === field) continue;
         const pending = new Map(parkedWrites.get(document));
-        pending.set(prefix(route) + name, { value: field.value, order: ++parkOrder });
+        // An existing Place slot's insertion order is unrelated to the engine's parking order.
+        pending.set(prefix(route) + name, {
+          value: field.value,
+          order: base + field.order - before.order,
+        });
         parkedWrites.set(document, pending);
       }
     }
