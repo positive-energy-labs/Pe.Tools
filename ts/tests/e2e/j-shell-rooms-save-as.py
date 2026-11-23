@@ -1,4 +1,4 @@
-"""Drive two Save As hops in an owned acceptance run after j-shell-rooms-stage.ts.
+"""Drive two Save As hops after products/rooms/web/journeys/j-shell-rooms-stage.ts.
 
 Run from the checkout with the acceptance run name. Pass B only to resume
 after the first hop's receipts have been checked.

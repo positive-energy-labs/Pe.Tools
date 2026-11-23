@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { BOUND, WEB, journey } from "./cdp.ts";
 
 const route = process.argv[2];
-assert(route === "rooms" || route === "fans", "Choose rooms or fans");
+assert(route && /^[a-z][a-z0-9-]*$/.test(route), "Supply one route slug");
 
 await journey(`shell-${route}-address`, async (page, step) => {
   // Supply the expected address from the independent roster, never from this page.

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { BOUND, WEB, journey } from "./cdp.ts";
+import { BOUND, WEB, journey } from "../../../../tests/e2e/cdp.ts";
 
 const plan = 'select[aria-label="Plan"]';
 
