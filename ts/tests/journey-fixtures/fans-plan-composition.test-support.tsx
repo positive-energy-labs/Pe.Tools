@@ -561,7 +561,7 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
       </StandaloneBand>,
     );
     await vi.waitFor(
-      () => expect(trace.mounts.at(-1)?.owner()?.scope.key.binding).toBe("address"),
+      () => expect(trace.mounts.at(-1)?.owner()?.scope.key.binding).toBe("document"),
       { timeout: 20000 },
     );
     const mount = trace.mounts.at(-1);

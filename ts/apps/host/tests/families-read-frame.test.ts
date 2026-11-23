@@ -1,7 +1,8 @@
 import { gunzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
-import { READING_MAX_FRAME_BYTES } from "@pe/agent-contracts";
+import { bindWork, READING_MAX_FRAME_BYTES } from "@pe/agent-contracts";
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { familyActions } from "../../../packages/agent-contracts/src/family-actions.ts";
 import { familiesReadResult } from "../src/family-actions.ts";
 
@@ -20,7 +21,9 @@ const capture = JSON.parse(
 );
 
 test("the families.read receipt for gate-ef940d36's Air Terminals read fits one reading frame, as its contract says", () => {
-  const result = familiesReadResult(capture, 3);
+  // Rebind the historical observation to the test document's current Work key.
+  const work = bindWork("families", fixtureDocumentKey(capture.document));
+  const result = familiesReadResult({ ...capture, work }, 3);
   expect(familyActions["families.read"].result.parse(result)).toEqual(result);
   const frame = JSON.stringify({
     kind: "snapshot",

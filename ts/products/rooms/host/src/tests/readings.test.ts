@@ -1,7 +1,9 @@
 import { expect, test } from "vite-plus/test";
+import { bindWork } from "@pe/agent-contracts";
 import { BridgeError } from "@pe/host-internal/bridge";
 import { bodyOf, evaluate, type InputPort } from "@pe/host-internal/reads/evaluator";
 import { product, regionCode } from "@pe/rooms-contract/product";
+import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import "../product.ts";
 
 const ref = { session: "s", openId: "snowdon" };
@@ -28,8 +30,7 @@ const port = (native: Native, work: unknown = null, taken: string[] = []): Input
   async take(name, args) {
     taken.push(name);
     if (name === "document-mark") return { observedSince: 1, changedAt: null, generation: 0 };
-    if (name === "work-scope")
-      return { binding: "open", route: "takeoffs", target: null, open: ref };
+    if (name === "work-scope") return bindWork("takeoffs", fixtureDocumentKey(ref));
     if (name === "work") return work;
     if (name === "file:takeoff-capture") {
       kept.push(args);
