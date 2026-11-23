@@ -9,7 +9,8 @@ import {
   renameSync,
   rmSync,
 } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 
 const jdkVersion = "21.0.10+7";
@@ -61,7 +62,14 @@ function publish(source: string, destination: string, ready: string) {
   }
 }
 
-export async function locateToolchain(cache: string) {
+export async function locateToolchain() {
+  const userCache =
+    process.platform === "win32"
+      ? process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local")
+      : process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+  const cache = resolve(
+    process.env.PE_TLA_TOOLCHAIN || join(userCache, "Pe.Tools", "tla-toolchain"),
+  );
   const platform = `${process.platform}-${process.arch}`;
   const jdkAsset = jdkAssets[platform];
   if (!jdkAsset) throw new Error(`No pinned JDK for ${platform}`);
@@ -75,6 +83,7 @@ export async function locateToolchain(cache: string) {
         ? "bin/java.exe"
         : "bin/java";
   const javaBin = join(jdkDir, javaPath);
+  const javacBin = join(dirname(javaBin), process.platform === "win32" ? "javac.exe" : "javac");
   const tlcJar = join(cache, `tla2tools-${tlcRelease}.jar`);
 
   mkdirSync(cache, { recursive: true });
@@ -107,5 +116,5 @@ export async function locateToolchain(cache: string) {
     }
   }
   if ((await sha256(tlcJar)) !== tlcSha256) throw new Error(`SHA-256 mismatch for ${tlcJar}`);
-  return { javaBin, tlcJar };
+  return { javaBin, javacBin, tlcJar };
 }
