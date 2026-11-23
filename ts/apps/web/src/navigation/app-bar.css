@@ -278,16 +278,13 @@
   }
 }
 .pe-appbar[data-overlay="true"] {
-  margin-left: var(--app-titlebar-x, env(titlebar-area-x, 0px));
-  width: var(--app-titlebar-width, env(titlebar-area-width, 100%));
-  height: var(--app-titlebar-height, env(titlebar-area-height, calc(var(--control-h) + 0.5rem)));
+  /* Caption geometry is the frame's: src/frame/frame.css. */
   min-height: 0;
   overflow: clip;
   -webkit-app-region: drag;
   app-region: drag;
 }
 .pe-appbar[data-overlay="true"] > .pe-appbar-row {
-  height: var(--app-titlebar-height, env(titlebar-area-height, calc(var(--control-h) + 0.5rem)));
   min-height: 0;
   flex-wrap: nowrap;
   padding-block: 0;

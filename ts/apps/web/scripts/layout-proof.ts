@@ -96,10 +96,8 @@ function measureDocument() {
       title: el.textContent,
       rect: box(el),
     })),
-    saved: {
-      pea: localStorage.getItem("pe.peaWidth"),
-      threads: localStorage.getItem("pe.sideWidth"),
-    },
+    // The frame pose (frame/pose.ts) is the only persisted layout; the S7 cutover dropped the per-split keys.
+    saved: { pea: localStorage.getItem("pe.frame.pose") },
   };
 }
 

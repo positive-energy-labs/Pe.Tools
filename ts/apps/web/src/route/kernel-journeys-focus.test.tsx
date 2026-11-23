@@ -31,7 +31,8 @@ import { route, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as fans } from "@pe/fans-web/route";
 import { module as ducts } from "@pe/duct-systems-web/route";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
-import { TypedChrome, TypedShell } from "../shell/typed-shell";
+import { TypedShell } from "../shell/typed-shell";
+import { TypedChrome } from "#/frame/chrome";
 import * as mounts from "../shell/typed-mount";
 import { planned } from "../shell/typed-mount";
 import {
@@ -1145,7 +1146,7 @@ import { VOCABULARY } from "@pe/ducts-domain/calc/scoped-snapshot";
 const realMuas = { ...rawMuas, vocabulary: VOCABULARY, walk: { ...rawMuas.walk, unreadPeers: [] } };
 import { createWitness } from "../../../../tests/journey-fixtures/fans-witness.test-support.ts";
 import type { ReceiptFeedState } from "../../../../packages/agent-contracts/src/work-journal-door";
-import { TypedWrite } from "../shell/typed-shell";
+import { TypedWrite } from "#/frame/chrome";
 import type { ReadingDelivery } from "@pe/agent-contracts/route";
 const native = vi.hoisted(() => ({ submit: vi.fn(), retained: [] as unknown[] }));
 vi.mock("../../../../packages/mcps/src/shared/action-client", async (actual) => ({
@@ -1849,14 +1850,14 @@ test("JZ E8-12 close Home clears a capacity refusal and permits another Place", 
     { createRoute },
     { RegistryContext },
     { appAtomRegistry },
-    { RouteDock },
+    { Dock },
     { createChatPageStore },
     { ShellKernelRoot, ShellNavigation },
   ] = await Promise.all([
     import("@tanstack/react-router"),
     import("@effect/atom-react"),
     import("../shell/owner"),
-    import("../workbench/route-panes"),
+    import("../frame"),
     import("../workbench/store"),
     import("../shell/kernel-root"),
   ]);
@@ -1914,7 +1915,7 @@ test("JZ E8-12 close Home clears a capacity refusal and permits another Place", 
       <RegistryContext.Provider value={appAtomRegistry}>
         <ShellKernelRoot {...shellTestPorts}>
           <ShellNavigation>
-            <RouteDock renderRoute={(body) => body}>{null}</RouteDock>
+            <Dock renderRoute={(body) => body}>{null}</Dock>
           </ShellNavigation>
         </ShellKernelRoot>
       </RegistryContext.Provider>

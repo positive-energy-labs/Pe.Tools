@@ -9,7 +9,7 @@ import "../route/slots/picture/pane.tsx";
 import "@pe/duct-systems-web/screen/screen";
 import { workFingerprintSchema } from "@pe/agent-contracts";
 import { mountTypedRoute } from "./typed-mount";
-import { TypedChrome } from "./typed-shell";
+import { TypedChrome } from "#/frame/chrome";
 import { StandaloneBand } from "./band.test-support";
 import { PaneActionSlots } from "./contributions";
 import {

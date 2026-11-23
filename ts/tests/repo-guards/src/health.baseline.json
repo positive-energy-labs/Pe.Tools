@@ -135,9 +135,9 @@
     "ts/apps/web/src/machine/pea.tsx": 1,
     "ts/apps/web/src/machine/startup.tsx": 1,
     "ts/apps/web/src/machine/typed-owner.ts": 5,
-    "ts/apps/web/src/navigation/app-bar.tsx": 4,
+    "ts/apps/web/src/navigation/app-bar.tsx": 3,
     "ts/apps/web/src/navigation/catalogue.ts": 1,
-    "ts/apps/web/src/navigation/surface-host.tsx": 6,
+    "ts/apps/web/src/navigation/surface-host.tsx": 5,
     "ts/apps/web/src/open/mount.tsx": 3,
     "ts/apps/web/src/ops/form.tsx": 6,
     "ts/apps/web/src/ops/registry.tsx": 2,
@@ -186,14 +186,12 @@
     "ts/apps/web/src/shell/fixture-work-door.ts": 5,
     "ts/apps/web/src/shell/history.ts": 2,
     "ts/apps/web/src/shell/host-read-source.ts": 1,
-    "ts/apps/web/src/shell/layout-state.ts": 1,
     "ts/apps/web/src/shell/owner.ts": 6,
     "ts/apps/web/src/shell/review-contract.ts": 1,
     "ts/apps/web/src/shell/review-value.ts": 1,
     "ts/apps/web/src/shell/route-file.ts": 2,
     "ts/apps/web/src/shell/subject-picker.tsx": 2,
     "ts/apps/web/src/shell/typed-mount.ts": 47,
-    "ts/apps/web/src/shell/typed-shell.tsx": 12,
     "ts/apps/web/src/shell/use-work-handles.ts": 1,
     "ts/apps/web/src/shell/work-document.ts": 3,
     "ts/apps/web/src/shell/work-feed-client.ts": 5,
@@ -421,7 +419,9 @@
     "ts/products/rooms/host/src/rhvac-ops.ts": 5,
     "ts/products/rooms/host/src/takeoff-adoption.ts": 1,
     "ts/products/rooms/host/src/takeoff-ops.ts": 2,
-    "ts/products/rooms/host/src/takeoffs.ts": 4
+    "ts/products/rooms/host/src/takeoffs.ts": 4,
+    "ts/apps/web/src/frame/chrome.tsx": 12,
+    "ts/apps/web/src/frame/measure.ts": 1
   },
   "nonNull": {
     "tools/space-proof/picture.ts": 2,
@@ -587,7 +587,6 @@
     "ts/apps/web/src/shell/situation-band.tsx": 1,
     "ts/apps/web/src/shell/subject-picker.tsx": 4,
     "ts/apps/web/src/shell/typed-mount.ts": 44,
-    "ts/apps/web/src/shell/typed-shell.tsx": 6,
     "ts/apps/web/src/shell/use-work-handles.ts": 3,
     "ts/apps/web/src/shell/work-feed-client.ts": 4,
     "ts/apps/web/src/shell/work-writes.ts": 5,
@@ -784,7 +783,8 @@
     "ts/products/rooms/host/src/takeoff-ops.ts": 3,
     "ts/products/rooms/host/src/takeoffs.ts": 16,
     "ts/scripts/gate.ts": 1,
-    "ts/scripts/verify.ts": 1
+    "ts/scripts/verify.ts": 1,
+    "ts/apps/web/src/frame/chrome.tsx": 6
   },
   "suppressions": {
     "build/Modules/ResolvePackageSigningModule.cs": 1,
@@ -809,7 +809,6 @@
     "ts/apps/web/src/scene/scene3d.tsx": 2,
     "ts/apps/web/src/scene/use-scene.ts": 1,
     "ts/apps/web/src/shell/pointer-list.tsx": 1,
-    "ts/apps/web/src/shell/typed-shell.tsx": 1,
     "ts/packages/agent-contracts/src/route-kernel-presentation.typecheck.ts": 8,
     "ts/packages/agent-contracts/src/route-kernel-work-description.typecheck.ts": 10,
     "ts/packages/agent-contracts/src/write-intent.typecheck.ts": 2,
@@ -824,7 +823,8 @@
     "ts/packages/kit/src/components/master-table/table.tsx": 1,
     "ts/products/duct-systems/web/src/screen/rulings.tsx": 1,
     "ts/products/ducts/web/src/picture-content.tsx": 2,
-    "ts/products/fans/web/src/calc/view.tsx": 1
+    "ts/products/fans/web/src/calc/view.tsx": 1,
+    "ts/apps/web/src/frame/chrome.tsx": 1
   },
   "todos": {
     "dotnet/Pe.App/Commands/Palette/FamilyPalette/ElementHighlighter.cs": 1,
@@ -911,7 +911,6 @@
     "ts/apps/web/src/scene/picture/picture.tsx": 1,
     "ts/apps/web/src/scene/renderer.ts": 1,
     "ts/apps/web/src/shell/typed-mount.ts": 1,
-    "ts/apps/web/src/shell/typed-shell.tsx": 1,
     "ts/apps/web/src/shell/work-feed-client.ts": 1,
     "ts/apps/web/src/workbench/moments.tsx": 1,
     "ts/packages/agent-contracts/src/chat-state.ts": 1,

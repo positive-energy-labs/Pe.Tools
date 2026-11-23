@@ -18,7 +18,7 @@ import {
 } from "@pe/agent-contracts";
 import { memberFields, fieldsNote } from "./fields.tsx";
 import { module as pods } from "./route";
-import { TypedChrome } from "../shell/typed-shell";
+import { TypedChrome } from "#/frame/chrome";
 import { mountTypedRoute } from "../shell/typed-mount";
 import { createFixtureWorkDoor } from "../shell/fixture-work-door";
 import type { UseSource } from "@pe/agent-contracts/route";

@@ -83,14 +83,12 @@ import {
   type ShellFrame,
 } from "./kernel";
 import { useRouteViewBridge } from "#/route/view-bridge";
-import { readLayoutState } from "./layout-state";
 import { reachedRouterEntry, routerEntryToken } from "./router-entry-history";
 import type { AdmittedAddressPort } from "./typed-address";
 
 type Kernel = ReturnType<typeof createShellKernel>;
 type KernelScope = Kernel & { snapshot: ShellFrame; view: ReturnType<Kernel["frame"]["view"]> };
 const KernelContext = createContext<KernelScope | null>(null);
-const DOCK_LAYOUT = "pe.dock";
 const threadIds = z.object({ heads: z.array(z.object({ id: z.string() })) });
 
 function knowsThread(frame: ShellFrame | undefined, thread: string) {
@@ -217,9 +215,6 @@ export function ShellKernelRoot({
       savePlaces,
       saveFields:
         savePlaces === saveHostPlaces ? (body) => peClient.call("places.put", { body }) : undefined,
-      initialLayout: { start: { folded: readLayoutState(DOCK_LAYOUT).pea?.folded === true } },
-      dockWidthKey: "pe.peaWidth",
-      dockTitles: ["pea", "tools"],
     }),
   );
   useLayoutEffect(() => {

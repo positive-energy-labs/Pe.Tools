@@ -13,7 +13,7 @@ import { module as fans, calc } from "../../../../products/fans/web/route";
 import { calcValueFixtures } from "../../../../products/fans/web/src/calc/value-fixtures";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { mountTypedRoute } from "./typed-mount";
-import { TypedChrome } from "./typed-shell";
+import { TypedChrome } from "#/frame/chrome";
 import { StandaloneBand } from "./band.test-support";
 
 test.each(["fixture", "unknown", "refused"])("FC-23 coverage reason: %s", async (kind) => {
