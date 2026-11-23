@@ -8,6 +8,7 @@ import {
   useEffect,
   useInsertionEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -38,6 +39,7 @@ import {
   type RouteActivityScope,
 } from "@pe/web-kernel/route/activity";
 import { subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
+import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { peClient } from "#/host/pe-client";
 import { shellReadings, useHostEvents } from "#/host/resource-stream";
@@ -80,6 +82,21 @@ function knowsThread(frame: ShellFrame | undefined, thread: string) {
 export function useKernelFrame() {
   const scope = useContext(KernelContext);
   return scope ? { frame: scope.frame, snapshot: scope.snapshot, view: scope.view } : null;
+}
+
+/** A standalone route may be mounted without the browser composition. */
+export function useTargetReader() {
+  const shell = useKernelFrame();
+  const installed = shell?.frame;
+  const frame = useMemo(
+    () =>
+      installed ??
+      createShellKernel({
+        savePlaces: async () => ({ kind: "refused", reason: "closed" }),
+      }).frame,
+    [installed],
+  );
+  return { frame, view: shell?.view ?? frame.view() };
 }
 
 function useKernel() {
@@ -207,8 +224,9 @@ function place(route: RouteKey, search: Record<string, unknown>, local: boolean)
   const { page, carry } = routeAddress(route).read(search);
   const link = routeAddress(route).link(page, { target: carry.target, work: carry.work });
   // A `?fixture=` seed rides its fixture Place.
-  return local && typeof search.fixture === "string"
-    ? `${link}${link.includes("?") ? "&" : "?"}fixture=${encodeURIComponent(search.fixture)}`
+  const seed = fixtureName(search);
+  return local && seed !== null
+    ? `${link}${link.includes("?") ? "&" : "?"}fixture=${encodeURIComponent(seed)}`
     : link;
 }
 
@@ -734,7 +752,7 @@ export function RetainedRoutes({
     // N-03: retain codec text before resolving Page/target. Router-decoded JSON was dropped by
     // the Place's string-only address capture, retiring its document/Work when Activity hid it.
     const search = Object.freeze(Object.fromEntries(rawQuery(router)));
-    const source = JSON.stringify(search.fixture ?? null);
+    const source = JSON.stringify(fixtureName(search));
     let entry = retained.current.find(
       (item) =>
         item.route === route &&

@@ -17,10 +17,9 @@ import {
   retainTargetInventory,
 } from "#/host/resource-state";
 import { useOwned } from "#/shell/owner";
-import { createShellKernel } from "#/shell/kernel";
 import { retainSoleDocument } from "#/workbench/sole-user-document";
 export { retainSoleDocument } from "#/workbench/sole-user-document";
-import { useKernelFrame } from "#/shell/kernel-root";
+import { useTargetReader } from "#/shell/kernel-root";
 
 export interface BindingLost {
   readonly title: string | null;
@@ -34,21 +33,6 @@ export type TargetProvenance =
   | { source: "url-pin"; raw: string }
   | { source: "sole-document" }
   | { source: "seed" | "none" };
-
-/** A standalone route may be mounted without the browser composition. */
-export function useTargetReader() {
-  const shell = useKernelFrame();
-  const installed = shell?.frame;
-  const frame = useMemo(
-    () =>
-      installed ??
-      createShellKernel({
-        savePlaces: async () => ({ kind: "refused", reason: "closed" }),
-      }).frame,
-    [installed],
-  );
-  return { frame, view: shell?.view ?? frame.view() };
-}
 
 export function useRouteTarget(
   manifest: { readonly needs?: "session" | "document" | "project" | "family" },

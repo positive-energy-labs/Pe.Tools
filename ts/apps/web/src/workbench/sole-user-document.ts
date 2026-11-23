@@ -14,7 +14,7 @@ const attachmentsOf = (machine: Machine | null) => [
 ];
 
 /** Access evidence applies only to the exact open lifetime reported by the Machine. */
-export function observedDocumentAccess(machine: Machine | null, ref: DocumentRef) {
+function observedDocumentAccess(machine: Machine | null, ref: DocumentRef) {
   return attachmentsOf(machine)
     .find(({ session }) => session === ref.session)
     ?.documents?.find(({ openId }) => openId === ref.openId)?.access;

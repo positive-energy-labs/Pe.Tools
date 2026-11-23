@@ -23,7 +23,7 @@ import { emptyPrompt } from "../prompt";
 import { machineOf } from "#/machine/model";
 import { useMachineSlice } from "#/machine/use-machine";
 import { useShellNavigation } from "#/shell/kernel-root";
-import { useTargetReader } from "#/route/route-target";
+import { useTargetReader } from "#/shell/kernel-root";
 
 export function WorkbenchProvider({ children }: { children: ReactNode }) {
   const config = useMemo(() => resolveWorkbenchConfig(), []);

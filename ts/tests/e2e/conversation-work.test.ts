@@ -1061,7 +1061,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           );
         throw cause;
       }
-      expect(new URL(await p.url()).searchParams.get("query")).toBe(JSON.stringify("Ducts"));
+      expect(new URL(await p.url()).searchParams.get("query")).toBe(JSON.stringify("sample query"));
       await headTargets(thread);
       expect(await workEvidence(seed.productHome)).toEqual(initial);
       receipt.coverage.explicitPeaOpen = {

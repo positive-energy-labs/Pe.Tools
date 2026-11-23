@@ -8,7 +8,7 @@ import type {
   AdmissionFields,
 } from "./admission";
 
-export type HistoryEntry = {
+type HistoryEntry = {
   token: string;
   position: number;
   checkpoint?: AdmissionEntry;
@@ -21,7 +21,7 @@ export type AdmissionArrival = HistoryEntry & {
 };
 
 /** Place is the browser's named shelf. The document key is the stable Work address. */
-export type ShellWork = Readonly<{ place: string; document: DocumentKey }>;
+type ShellWork = Readonly<{ place: string; document: DocumentKey }>;
 
 export interface AdmissionPort {
   /** The currently reached entry, as minted by the router. */

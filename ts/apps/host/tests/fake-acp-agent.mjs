@@ -252,7 +252,7 @@ new AgentSideConnection(
           thread: scope.value.thread,
           instance: mounted.instance,
           revision: mounted.revision,
-          patch: { query: JSON.stringify("Ducts") },
+          patch: { query: JSON.stringify("sample query") },
         });
         await say(`route-cutover-ack ${JSON.stringify(applied)}`);
         if (applied.status !== 200 || applied.value.outcome !== "rendered")
