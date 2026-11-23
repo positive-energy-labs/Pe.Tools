@@ -17,7 +17,7 @@ import { TypedChrome } from "../shell/typed-shell";
 import { StandaloneBand } from "../shell/band.test-support";
 import { dockChatAddress } from "./hosted-route";
 import { WorkbenchProvider } from "./provider";
-import { PaneActionSlots } from "../shell/pane-actions";
+import { PaneActionSlots } from "../shell/contributions";
 import type { DrawContext } from "@pe/web-kernel/route/typed-route";
 
 afterEach(() => {

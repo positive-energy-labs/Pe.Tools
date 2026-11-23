@@ -30,7 +30,7 @@ import { PrimaryRouteControls, usePublishPagePalette } from "#/navigation/route-
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { Ledger } from "#/navigation/ledger";
 import { LEDGER_PRESENTATIONS } from "#/navigation/ledger-model";
-import { PaneActions } from "#/shell/pane-actions";
+import { PaneActions } from "#/shell/contributions";
 import { useRevealPane } from "@pe/kit/lang/pane-reveal";
 
 import type { ChatHandle } from "./owner-ports";

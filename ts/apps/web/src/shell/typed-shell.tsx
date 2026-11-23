@@ -40,7 +40,7 @@ import { SituationBand, TimelineHead } from "./situation-band";
 import { CatalogWorkReviews } from "./catalog-work-reviews";
 import { readLayoutState, writeLayoutState } from "./layout-state";
 import { GraphHistory } from "./graph-history";
-import { PaneActions, PaneActionSlots, usePaneActionSlot } from "./pane-actions";
+import { PaneActions, PaneActionSlots, usePaneActionSlot } from "./contributions";
 import { SubjectDoor } from "@pe/web-kernel/shell/subject";
 import { SubjectPicker } from "./subject-picker";
 import { AttentionDocument } from "@pe/kit/lang/attention";

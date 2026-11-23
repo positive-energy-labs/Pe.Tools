@@ -1,7 +1,7 @@
 import { createFileRoute, notFound, useRouterState } from "@tanstack/react-router";
 import type { RouteKey } from "@pe/agent-contracts";
 import { useRouteActivity } from "@pe/web-kernel/route/activity";
-import { routeAt } from "../route/registry";
+import { leasedRouteAt } from "../shell/contributions";
 import { routeFile } from "../shell/route-file";
 import { TypedShell } from "../shell/typed-shell";
 
@@ -13,7 +13,7 @@ import { TypedShell } from "../shell/typed-shell";
 export const Route = createFileRoute("/$route")({
   ...routeFile<RouteKey>(),
   beforeLoad: ({ params }) => {
-    if (!routeAt(`/${params.route}`)) throw notFound();
+    if (!leasedRouteAt(`/${params.route}`)) throw notFound();
   },
   component: Builtin,
 });
@@ -21,7 +21,7 @@ export const Route = createFileRoute("/$route")({
 function Builtin() {
   const retained = useRouteActivity();
   const pathname = useRouterState({ select: ({ location }) => location.pathname });
-  const row = routeAt(retained?.pathname ?? pathname);
+  const row = leasedRouteAt(retained?.pathname ?? pathname);
   if (!row || row.dock) return null;
   // One component serves every address: the key remounts the shell when the route changes.
   return <TypedShell key={row.key} module={row.module} fingerprint={row.fingerprint} />;

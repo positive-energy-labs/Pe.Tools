@@ -94,6 +94,24 @@ type RuntimeTraceInput =
       readonly wrote: boolean;
     }
   | {
+      readonly kind: "contribution-lease";
+      readonly action:
+        | "acquire"
+        | "complete-load"
+        | "fail-load"
+        | "attach"
+        | "detach"
+        | "publish"
+        | "dispatch"
+        | "retire"
+        | "retire-again"
+        | "teardown"
+        | "finish-unload"
+        | "late-cleanup";
+      readonly contribution: number;
+      readonly generation: number;
+    }
+  | {
       readonly kind: "notices";
       readonly recorded: boolean;
       readonly retained: number | null;

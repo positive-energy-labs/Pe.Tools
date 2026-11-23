@@ -16,7 +16,9 @@ import { ref } from "../../../host/tests/host-read-graph.test-support";
 import { peReadings } from "../host/resource-stream";
 import { readingAtom } from "../host/resource-state";
 import { routeRegistry } from "../route/registry";
-import "../route/builtin-routes";
+import { registerBuiltinContributions } from "./contributions";
+
+registerBuiltinContributions();
 import { RestoreShellPage, RetainedRoutes, ShellKernelRoot } from "./kernel-root";
 import { hostList } from "../workbench/places.test-support";
 import { searchCodec } from "../route/address-transport";

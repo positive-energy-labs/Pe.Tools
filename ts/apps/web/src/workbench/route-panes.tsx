@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { routeAddress } from "@pe/agent-contracts";
 import { TypedShell } from "../shell/typed-shell";
-import { routeRegistry } from "../route/registry";
+import { leasedRoute } from "../shell/contributions";
 import { dockChatAddress } from "./hosted-route";
 import { admittedRouterAddress } from "../shell/typed-place-boundary";
 import { BandDestination } from "#/navigation/route-controls";
@@ -42,7 +42,7 @@ export function RouteDock({
       ),
     [router],
   );
-  const chat = routeRegistry.chat;
+  const chat = leasedRoute("chat");
   if (!chat) throw Error("The dock requires the registered chat route");
   const [peaHead, setPeaHead] = useState<HTMLDivElement | null>(null);
   const [toolHead, setToolHead] = useState<HTMLDivElement | null>(null);

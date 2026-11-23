@@ -2,7 +2,10 @@
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { routeRegistry } from "./registry";
-import { publicRoutes } from "./builtin-routes";
+import { publicRoutes } from "./route-discovery";
+import { registerBuiltinContributions } from "../shell/contributions";
+
+registerBuiltinContributions();
 import { hostedRouteAddress } from "../workbench/hosted-route";
 import { actionRoute, capturedPlace } from "../workbench/chat-plugins";
 vi.mock("../routes/__root", async () => {
