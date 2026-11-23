@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { z } from "zod";
 
 function tla(value: unknown): string {
   if (value === null) return '"null"';
@@ -16,11 +17,19 @@ function tla(value: unknown): string {
 
 const input = process.argv[2];
 if (!input || !process.env.PE_TLA_LOG) throw Error("Provide a capture and set PE_TLA_LOG");
-const events = JSON.parse(readFileSync(input, "utf8")) as {
-  kind: string;
-  lineage?: unknown[];
-  transfer?: { frames: { domain: string }[] };
-}[];
+const events = z
+  .array(
+    z.looseObject({
+      kind: z.string(),
+      lineage: z.array(z.unknown()).optional(),
+      transfer: z
+        .looseObject({
+          frames: z.array(z.looseObject({ domain: z.string() })),
+        })
+        .optional(),
+    }),
+  )
+  .parse(JSON.parse(readFileSync(input, "utf8")));
 const index = events.findIndex((event) => event.kind === "shell-commit" && event.lineage?.length);
 if (index < 0) throw Error("Shell capture did not reach the lineage commit");
 const places =

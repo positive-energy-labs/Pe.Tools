@@ -29,19 +29,22 @@ Finished(result) == [phase |-> result]
 
 \* The journal is the authority for the current postimage and for cut provenance.
 \* The installed frames retain their mint snapshot even across later commits.
-VARIABLES journal, frames, browser, act
-vars == <<journal, frames, browser, act>>
+VARIABLES journal, frames, browser, act, nativeOpen
+vars == <<journal, frames, browser, act, nativeOpen>>
 Host == journal[Len(journal)]
 OpenKeys == Host.values.Inventory.roster
 Room == Len(journal) <= MaxCommits
+InitialWatermark == InitSnapshot.bases
 Ready == browser.sync = "ready"
 
 Init ==
     /\ journal = <<InitSnapshot>>
     /\ frames = InitCut
     /\ browser = [shown |-> InitCut, sync |-> "bootstrap", queues |-> EmptyQueues,
-                  pending |-> EmptyBuffer, localDisposition |-> ""]
+                  pending |-> EmptyBuffer, delivered |-> InitialWatermark, capture |-> InitCut,
+                  secondaryDisposition |-> "open"]
     /\ act = Idle
+    /\ nativeOpen = 0
 
 ------------------------------------------------------------------------
 (* Host commit boundary *)
@@ -81,22 +84,30 @@ Commit(values, reason) ==
        IN /\ changed # {}
           /\ journal' = Append(journal, post)
           /\ frames' = cut
-          /\ browser' = Publish(cut, changed, reason)
+          /\ browser' = [Publish(cut, changed, reason) EXCEPT
+                            !.secondaryDisposition = values.Attention.disposition]
 
 Update(values) == Commit(values, "delta")
-NoCommit == UNCHANGED <<journal, frames, browser>>
+NoCommit == UNCHANGED <<journal, frames, browser, nativeOpen>>
 
 PollMachine ==
     Update([Host.values EXCEPT !.Machine = IF @ = "success" THEN "failure" ELSE "success"])
 
 ArchiveThread ==
     /\ ~Host.values.Threads.archived
-    /\ Update([Host.values EXCEPT !.Threads.archived = TRUE, !.Attention.held = FALSE])
+    /\ Update([Host.values EXCEPT !.Threads.archived = TRUE,
+                    !.Attention.held = (Mutant = "stale_projection")])
 
 SetAside ==
+    /\ Ready
     /\ Host.values.Attention.held
+    /\ browser.shown.Attention.basis = Host.bases.Attention
     /\ Host.values.Attention.disposition = "open"
-    /\ Update([Host.values EXCEPT !.Attention.disposition = "set-aside"])
+    /\ IF Mutant = "local_disposition"
+       THEN /\ browser.secondaryDisposition = "open"
+            /\ browser' = [browser EXCEPT !.secondaryDisposition = "set-aside"]
+            /\ UNCHANGED <<journal, frames>>
+       ELSE Update([Host.values EXCEPT !.Attention.disposition = "set-aside"])
 
 Rollover(reason) == Commit(Host.values, reason)
 
@@ -105,8 +116,11 @@ Rollover(reason) == Commit(Host.values, reason)
 
 MoveSaveAs(values) ==
     [values EXCEPT !.Places.tabs = (@ \ {FromKey}) \cup {ToKey},
-                   !.Places.fields[ToKey] = values.Places.fields[FromKey],
-                   !.Places.fields[FromKey] = EmptyField,
+                   !.Places.fields[ToKey] =
+                       IF @ = EmptyField \/ Mutant = "clobber_fields"
+                       THEN values.Places.fields[FromKey] ELSE @,
+                   !.Places.fields[FromKey] =
+                       IF values.Places.fields[ToKey] = EmptyField THEN EmptyField ELSE @,
                    !.Places.work[ToKey] = values.Places.work[FromKey],
                    !.Places.work[FromKey] = "",
                    !.Threads.target = ToKey]
@@ -118,30 +132,18 @@ IngestLineage(kind) ==
        IN Update(IF kind = "save-as" /\ Mutant # "split_lineage"
                  THEN MoveSaveAs(values) ELSE values)
 
-LineageWindow ==
-    Host.values.Inventory.lineage = "save-as" /\ Host.values.Threads.target = FromKey
-
-DeliverLineage ==
-    /\ Mutant = "split_lineage"
-    /\ LineageWindow
-    /\ Update(MoveSaveAs(Host.values))
-
-WriteField(key, expected) ==
-    /\ Room
-    /\ key \in OpenKeys
-    /\ LET field == Host.values.Places.fields[key]
-       IN IF expected = field.rev \/ Mutant = "blind_cas"
-          THEN Update([Host.values EXCEPT !.Places.fields[key] =
-                       [rev |-> field.rev + 1, text |-> "edited"]])
-          ELSE NoCommit
-    /\ UNCHANGED act
+\* A second writer advances a live field, or parks fields as its document closes.
+EditFields(key) ==
+    /\ Host.values.Inventory.lineage = "none"
+    /\ Host.values.Places.fields[key].text # "second"
+    /\ Update([Host.values EXCEPT !.Places.fields[key] = [rev |-> @.rev + 1, text |-> "second"]])
 
 HostStep ==
     /\ \/ PollMachine \/ ArchiveThread \/ SetAside
        \/ \E reason \in {"incarnation", "epoch"} : Rollover(reason)
-       \/ \E kind \in {"save-as", "detach", "clone"} : IngestLineage(kind)
-       \/ DeliverLineage
-    /\ UNCHANGED act
+       \/ \E kind \in {"save-as", "detach"} : IngestLineage(kind)
+       \/ \E key \in DocumentKeys : EditFields(key)
+    /\ UNCHANGED <<act, nativeOpen>>
 
 ------------------------------------------------------------------------
 (* Independent FIFO deliveries and full-cut recovery *)
@@ -186,42 +188,53 @@ Gap(d) ==
 
 Receive(d) ==
     IF Gap(d) THEN NeedSync(browser, "gap")
-    ELSE LET pending == AddFrame(d)
+    ELSE LET pending == IF Mutant = "drop_pending"
+                        THEN [browser.pending EXCEPT ![d] = {Incoming(d)}]
+                        ELSE AddFrame(d)
          IN IF Cardinality(pending[d]) > Cap THEN NeedSync(browser, "overflow")
             ELSE LET cut == SelectCut(pending)
                  IN [browser EXCEPT !.queues[d] = Tail(@), !.shown = cut,
+                      !.delivered[d] = Incoming(d).basis,
                       !.pending = [k \in Domains |->
                           {f \in pending[k] : BasisLt(cut[k].basis, f.basis)}]]
 
 Deliver(d) ==
     /\ CanDeliver(d)
     /\ browser' = Receive(d)
-    /\ UNCHANGED <<journal, frames, act>>
+    /\ UNCHANGED <<journal, frames, act, nativeOpen>>
 
 LoseHead(d) ==
-    \* One missing sequence number with a later frame to let the receiver detect it.
     /\ Ready
-    /\ Len(browser.queues[d]) > 1
+    /\ Len(browser.queues[d]) > 0
     /\ browser' = [browser EXCEPT !.queues[d] = Tail(@)]
-    /\ UNCHANGED <<journal, frames, act>>
+    /\ UNCHANGED <<journal, frames, act, nativeOpen>>
 
-Resync ==
-    /\ ~Ready
-    /\ ~(Mutant = "stuck_resync" /\ browser.sync = "gap")
-    /\ LET cut == CASE Mutant = "mixed_resync" ->
-                          [frames EXCEPT !.Inventory = browser.shown.Inventory]
-                     [] Mutant = "stale_resync" -> browser.shown
-                     [] OTHER -> frames
-       IN browser' = [NeedSync(browser, "ready") EXCEPT !.shown = cut]
-    /\ UNCHANGED <<journal, frames, act>>
-
-LocalSetAside ==
-    /\ Mutant = "local_disposition"
+\* A periodic host checkpoint also detects tail loss without a subsequent delta.
+Probe ==
     /\ Ready
-    /\ browser.localDisposition = ""
-    /\ browser.shown.Attention.value.disposition = "open"
-    /\ browser' = [browser EXCEPT !.localDisposition = "set-aside"]
-    /\ UNCHANGED <<journal, frames, act>>
+    /\ Mutant # "skip_checkpoint"
+    /\ \A d \in Domains : Len(browser.queues[d]) = 0
+    /\ Bases(browser.shown) # Host.bases
+    /\ browser' = NeedSync(browser, "gap")
+    /\ UNCHANGED <<journal, frames, act, nativeOpen>>
+
+BeginSync ==
+    /\ ~Ready /\ browser.sync # "in-flight"
+    /\ ~(Mutant = "stuck_resync" /\ browser.sync = "gap")
+    /\ browser' = [browser EXCEPT !.sync = "in-flight", !.capture = frames]
+    /\ UNCHANGED <<journal, frames, act, nativeOpen>>
+
+FinishSync ==
+    /\ browser.sync = "in-flight"
+    /\ LET captured == browser.capture
+           cut == CASE Mutant = "fabricated_resync" ->
+                          [captured EXCEPT !.Machine.value = "fabricated"]
+                    [] OTHER -> captured
+       IN browser' =
+           IF Mutant # "stale_resync" /\ Bases(captured) # Host.bases
+           THEN [browser EXCEPT !.capture = frames]
+           ELSE [NeedSync(browser, "ready") EXCEPT !.shown = cut, !.delivered = Bases(cut)]
+    /\ UNCHANGED <<journal, frames, act, nativeOpen>>
 
 ------------------------------------------------------------------------
 (* Act admission and dispatch *)
@@ -231,14 +244,25 @@ Declarations ==
     \* Exercise every omission and each otherwise valid declaration with one extra domain.
     (SUBSET ReadDomains) \cup {ReadDomains \cup {d} : d \in Domains \ ReadDomains}
 
-Submit(kind, declared, key) ==
+\* Exact ambiguity and DocumentKey resolution belong to DocumentIdentityConsumer.
+\* Reopen may reach the native boundary before its next Inventory publication.
+NativeFence == [incarnation |-> Host.bases.Inventory.inc, openId |-> nativeOpen,
+                keyEpoch |-> IF Host.values.Inventory.lineage = "save-as" THEN 1 ELSE 0]
+
+Reopen ==
+    /\ nativeOpen = 0
+    /\ act.phase = "admitted"
+    /\ nativeOpen' = 1
+    /\ UNCHANGED <<journal, frames, browser, act>>
+
+Submit(kind, declared, key, expected) ==
     /\ Ready
     /\ act.phase = "idle"
-    /\ key \in browser.shown.Inventory.value.roster
-    /\ act' = [phase |-> "submitted", kind |-> kind, key |-> key,
+    /\ act' = [phase |-> "submitted", kind |-> kind, key |-> key, expected |-> expected,
                reads |-> [d \in declared |-> browser.shown[d].basis],
-               machineFence |-> IF Mutant = "overcheck" THEN browser.shown.Machine.basis
-                                ELSE ZeroBasis]
+               fence |-> IF kind = "native" THEN NativeFence ELSE [openId |-> 0],
+               observed |-> [d \in IF Mutant = "overcheck" /\ kind # "field" THEN {"Machine"} ELSE {} |->
+                                      browser.shown[d].basis]]
     /\ NoCommit
 
 Declared == DOMAIN act.reads
@@ -246,78 +270,105 @@ ExactReads ==
     /\ Declared = ReadDomains
     /\ \A d \in ReadDomains : act.reads[d] = Host.bases[d]
 
+CheckBasis(a, b) ==
+    CASE Mutant = "ignore_epoch" -> a.inc = b.inc /\ a.rev = b.rev
+      [] Mutant = "ignore_incarnation" -> a.epoch = b.epoch /\ a.rev = b.rev
+      [] OTHER -> BasisAdmitted(a, b)
+
 Guard ==
     /\ \/ Declared = ReadDomains
        \/ Mutant = "allow_missing_read" /\ Declared \subseteq ReadDomains
        \/ Mutant = "allow_extra_read" /\ ReadDomains \subseteq Declared
     /\ \A d \in IF Mutant = "single_rev" THEN {"Inventory"}
                 ELSE Declared \cap ReadDomains :
-           BasisAdmitted(act.reads[d], Host.bases[d])
-    /\ (Mutant # "overcheck" \/ act.machineFence = Host.bases.Machine)
+           IF act.kind = "field" THEN act.reads[d] = Host.bases[d]
+           ELSE CheckBasis(act.reads[d], Host.bases[d])
+    /\ \A d \in DOMAIN act.observed : act.observed[d] = Host.bases[d]
 
 Handle ==
     /\ act.phase = "submitted"
-    /\ (act.kind = "native" \/ Room)
-    /\ IF act.key \in OpenKeys /\ Guard
-       THEN IF act.kind = "native"
-            THEN /\ act' = [act EXCEPT !.phase = "admitted"]
-                 /\ NoCommit
-            ELSE /\ \/ Update([Host.values EXCEPT !.Places.work[act.key] = "staged"])
-                    \/ Host.values.Places.work[act.key] = "staged" /\ NoCommit
-                 /\ act' = Finished("committed")
+    /\ IF (act.key \in OpenKeys \/ (Mutant = "ignore_closed" /\ act.kind # "field")) /\ Guard /\
+          (act.kind # "field" \/ Mutant = "blind_cas" \/
+             act.expected = Host.values.Places.fields[act.key].rev)
+       THEN CASE act.kind = "native" ->
+                   /\ act' = [act EXCEPT !.phase = "admitted"]
+                   /\ NoCommit
+              [] act.kind = "stage" ->
+                   /\ Update([Host.values EXCEPT !.Places.work[act.key] = "staged"])
+                   /\ act' = Finished("committed")
+                   /\ UNCHANGED nativeOpen
+              [] OTHER ->
+                   /\ Update([Host.values EXCEPT !.Places.fields[act.key] =
+                       [rev |-> @.rev + 1, text |-> "edited"]])
+                   /\ act' = Finished("committed")
+                   /\ UNCHANGED nativeOpen
        ELSE /\ act' = Finished("refused")
             /\ NoCommit
 
 Dispatch ==
     /\ act.phase = "admitted"
-    \* The terminal dispatched outcome stands for the native hand-off.
-    /\ act' = IF Mutant = "skip_dispatch_check" \/ (act.key \in OpenKeys /\ Guard)
+    /\ act' = IF act.key \in OpenKeys /\ (Mutant = "skip_dispatch_check" \/ Guard) /\
+                 (Mutant = "ignore_fence" \/ act.fence = NativeFence)
               THEN Finished("dispatched") ELSE Finished("dispatch-refused")
     /\ NoCommit
 
 Next ==
     \/ HostStep
     \/ (\E d \in Domains : Deliver(d) \/ LoseHead(d))
-    \/ Resync \/ LocalSetAside
-    \/ (\E k \in OpenKeys, r \in 0..(MaxCommits + 1) : WriteField(k, r))
-    \/ (\E kind \in {"native", "stage"}, declared \in Declarations, k \in DocumentKeys :
-           Submit(kind, declared, k))
+    \/ BeginSync \/ FinishSync \/ Probe \/ Reopen
+    \/ (\E declared \in Declarations, k \in DocumentKeys : Submit("native", declared, k, 0))
+    \/ (\E k \in DocumentKeys : Submit("stage", ReadDomains, k, 0))
+    \/ (\E k \in DocumentKeys :
+          \E expected \in {0, browser.shown.Places.value.fields[k].rev} :
+              Submit("field", ReadDomains, k, expected))
     \/ Handle \/ Dispatch
     \/ UNCHANGED vars
 
 Spec == Init /\ [][Next]_vars
-SpecLive == Spec /\ WF_vars(Resync)
+Drain == BeginSync \/ FinishSync \/ Probe \/ (\E d \in Domains : Deliver(d))
+SpecLive == Spec /\ WF_vars(Drain)
+
+\* Old journal postimages are observational evidence. Retain them in the
+\* unquotiented check, while this view preserves enabled transitions.
+ViewCompact ==
+    <<Host, Len(journal), frames,
+      [browser EXCEPT !.sync = IF @ \in {"ready", "in-flight"} THEN @ ELSE "resync",
+                      !.capture = IF browser.sync = "in-flight" THEN @ ELSE InitCut],
+      nativeOpen,
+      IF act.phase \in {"committed", "refused", "dispatched", "dispatch-refused"}
+      THEN Finished("done") ELSE act>>
 
 ------------------------------------------------------------------------
 (* Each safety rule has a target mutant in its own configuration. *)
 
 HostCommitStamped ==
-    [][journal' # journal =>
-       \A d \in Domains :
-           IF Host'.bases[d] # Host.bases[d]
-           THEN /\ frames'[d].value = Host'.values[d]
-                /\ frames'[d].basis = Host'.bases[d]
-                /\ frames'[d].vector = Host'.bases
-           ELSE frames'[d] = frames[d]]_vars
+    \A d \in Domains :
+        LET installed == frames[d]
+            birth == CHOOSE i \in 1..Len(journal) : journal[i].bases[d] = Host.bases[d] /\
+                           (i = 1 \/ journal[i - 1].bases[d] # Host.bases[d])
+        IN /\ installed.basis = Host.bases[d]
+           /\ installed.value = journal[birth].values[d]
+           /\ installed.vector = journal[birth].bases
 
 DisplayClosed == CutReady(browser.shown)
 
 PromotesNewestAvailable ==
-    [][\A d \in Domains : (CanDeliver(d) /\ Deliver(d) /\ Ready') =>
-        \A cut \in AvailableCuts(Choices(AddFrame(d))) :
-            CutReady(cut) => Dominates(browser.shown', cut)]_vars
+    Ready => \A i \in 1..Len(journal) :
+        (\A d \in Domains : BasisLeq(journal[i].bases[d], browser.delivered[d])) =>
+            \A d \in Domains : BasisLeq(journal[i].bases[d], browser.shown[d].basis)
 
 ExactActAdmission ==
-    [][(act.phase = "submitted" /\ act'.phase # "submitted") =>
+    [][(act.phase = "submitted" /\ act.kind # "field" /\ act'.phase # "submitted") =>
        ((act'.phase \in {"admitted", "committed"}) <=>
         (act.key \in OpenKeys /\ ExactReads))]_vars
 
 FenceAtDispatch ==
     [][(act.phase = "admitted" /\ act'.phase # "admitted") =>
-        ((act'.phase = "dispatched") <=> (act.key \in OpenKeys /\ ExactReads))]_vars
+        ((act'.phase = "dispatched") <=>
+            (act.key \in OpenKeys /\ ExactReads /\ act.fence = NativeFence))]_vars
 
 DisplayExisted ==
-    browser.sync # "bootstrap" =>
+    Ready =>
         \E i \in 1..Len(journal) :
             /\ journal[i].bases = Bases(browser.shown)
             /\ journal[i].values = Values(browser.shown)
@@ -330,43 +381,37 @@ ResyncFresh ==
         /\ browser.queues' = EmptyQueues
         /\ browser.pending' = EmptyBuffer]_vars
 
-ResyncConverges == (~Ready) ~> Ready
+ResyncConverges == <>[](Ready /\ Bases(browser.shown) = Host.bases)
+
+ProjectionConsistent ==
+    Host.values.Threads.archived => ~Host.values.Attention.held
 
 LineageAtomic ==
     [][(Host.values.Inventory.lineage = "none" /\ Host'.values.Inventory.lineage = "save-as") =>
         /\ Host'.values.Inventory.roster = {ToKey}
         /\ Host'.values.Places.tabs = (Host.values.Places.tabs \ {FromKey}) \cup {ToKey}
-        /\ Host'.values.Places.fields[ToKey] = Host.values.Places.fields[FromKey]
-        /\ Host'.values.Places.fields[FromKey] = EmptyField
+        /\ IF Host.values.Places.fields[ToKey] = EmptyField
+           THEN /\ Host'.values.Places.fields[ToKey] = Host.values.Places.fields[FromKey]
+                /\ Host'.values.Places.fields[FromKey] = EmptyField
+           ELSE Host'.values.Places.fields = Host.values.Places.fields
         /\ Host'.values.Places.work[ToKey] = Host.values.Places.work[FromKey]
         /\ Host'.values.Places.work[FromKey] = ""
         /\ Host'.values.Threads.target = ToKey]_vars
 
-NoEarlyLineageAdmission ==
-    [][(LineageWindow /\ act.phase = "submitted" /\ act.key = ToKey) =>
-        act'.phase \notin {"committed", "admitted"}]_vars
-
-LineageDoesNotClobber ==
-    [][(LineageWindow /\ Host'.values.Threads.target = ToKey /\
-        Host.values.Places.work[ToKey] # "") =>
-        Host'.values.Places.work[ToKey] = Host.values.Places.work[ToKey]]_vars
-
 FieldCAS ==
-    [][\A k \in OpenKeys, r \in 0..(MaxCommits + 1) :
-        WriteField(k, r) =>
-            LET before == Host.values.Places.fields[k]
-                after == Host'.values.Places.fields[k]
-            IN IF r = before.rev
-               THEN /\ after.rev = before.rev + 1
-                    /\ Host'.values.Places.tabs = Host.values.Places.tabs
-                    /\ \A other \in DocumentKeys \ {k} :
-                           Host'.values.Places.fields[other] = Host.values.Places.fields[other]
-               ELSE journal' = journal]_vars
+    [][(act.phase = "submitted" /\ act.kind = "field" /\ act'.phase # "submitted") =>
+       LET before == Host.values.Places.fields[act.key]
+           after == Host'.values.Places.fields[act.key]
+           valid == ExactReads /\ act.key \in OpenKeys /\ act.expected = before.rev
+       IN /\ ((act'.phase = "committed") <=> valid)
+          /\ IF valid
+             THEN /\ after.rev = before.rev + 1
+                  /\ Host'.values.Places.tabs = Host.values.Places.tabs
+                  /\ \A other \in DocumentKeys \ {act.key} :
+                         Host'.values.Places.fields[other] = Host.values.Places.fields[other]
+             ELSE journal' = journal]_vars
 
-EffectiveDisposition ==
-    IF browser.localDisposition = "" THEN browser.shown.Attention.value.disposition
-    ELSE browser.localDisposition
-
-HostOwnsDisposition == EffectiveDisposition = browser.shown.Attention.value.disposition
+HostOwnsDisposition ==
+    browser.secondaryDisposition = Host.values.Attention.disposition
 
 ====

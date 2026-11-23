@@ -8,6 +8,8 @@ import {
   workKeySchema,
   type WorkHandle,
   type WorkKey,
+  type Address,
+  type DocumentRef,
 } from "@pe/agent-contracts";
 import {
   applyPatches,
@@ -49,6 +51,13 @@ export interface RouteWorkspaceRegistration extends HostWorkRegistration {
   /** Captured neutral schema; presentation decoding belongs at the host write boundary. */
   readonly historyDetail?: z.ZodType;
 }
+
+/** The inventory supplies an attested legacy Work address and exact open lifetime. */
+export type LineageWorkBinding = Readonly<{ address: Address | null; ref: DocumentRef }>;
+export type LineageWorkMove = Readonly<{
+  from: readonly LineageWorkBinding[];
+  to: LineageWorkBinding;
+}>;
 
 export type RouteWorkspaceEvent = {
   type: "route_workspace";
@@ -206,6 +215,7 @@ export class RouteWorkspace {
   >();
   // ponytail: serialize this host workspace; use store transactions if parallel writes become necessary.
   #tail = Promise.resolve();
+  #lineageBlocked = false;
   readonly #listeners = new Set<(event: RouteWorkspaceEvent) => void>();
   readonly #reads = new OwnerReads();
   readonly #acceptedListeners = new Map<string, Set<(ack: WorkWriteAck) => void>>();
@@ -1126,7 +1136,11 @@ export class RouteWorkspace {
     void this.#serialized(async () => {
       const spec = this.#registry.get(scope.route)?.spec;
       if (!spec || disposed) return;
-      const decoded = await this.#decodeStored(key, spec, await this.#carryOver(scope, spec.route));
+      const decoded = await this.#decodeStored(
+        key,
+        spec,
+        await this.#store.getState({ targetKey: key, route: spec.route }),
+      );
       const raw = decoded?.raw;
       this.#inverses.set(
         key,
@@ -1448,7 +1462,7 @@ export class RouteWorkspace {
     const decoded = await this.#decodeStored(
       workKey(scope),
       spec,
-      await this.#carryOver(scope, spec.route),
+      await this.#store.getState({ targetKey: workKey(scope), route: spec.route }),
     );
     if (!decoded) {
       this.#inverses.delete(workKey(scope));
@@ -1462,35 +1476,46 @@ export class RouteWorkspace {
     return envelope;
   }
 
-  /**
-   * Save As gives an unsaved document an Address. Its staged Work moves to the Address key,
-   * preserving its revision and history. Work that wins the Address first stays there.
-   */
-  async #carryOver(scope: WorkKey, route: string): Promise<unknown> {
-    const store = this.#store;
-    const targetKey = workKey(scope);
-    const destination = { targetKey, route };
-    const raw = await store.getState(destination);
-    const openWork =
-      scope.binding === "address" && scope.from
-        ? bindWork(scope.route, null, undefined, scope.from)
-        : null;
-    if (raw != null || !openWork) return raw;
-    const fromTargetKey = workKey(openWork);
-    const carried = await store.getState({ targetKey: fromTargetKey, route });
-    if (carried == null) return null;
-    if (
-      await store.moveState({
-        route,
-        fromTargetKey,
-        toTargetKey: targetKey,
-        expectedSource: carried,
-      })
-    )
-      return carried;
-    const current = await store.getState(destination);
-    if (current != null) return current;
-    throw new Error("Work changed during Save As. Retry the read.");
+  /** Share the ordinary Work queue through the final shell commit. A retry sees already moved rows. */
+  applyDocumentLineage(moves: readonly LineageWorkMove[], publish: () => void): Promise<void> {
+    return this.#serialized(async () => {
+      this.#lineageBlocked = true;
+      await this.ready;
+      const store = this.#store;
+      const saved = await store.listState?.();
+      if (saved?.truncated || saved?.unreadable)
+        throw Error(
+          "Work inventory is incomplete. Retry Save As lineage after repairing the store.",
+        );
+      const routes = new Set([
+        ...this.#registry.keys(),
+        ...(saved?.records.map((row) => row.route) ?? []),
+      ]);
+      const key = (route: string, { address, ref }: LineageWorkBinding) =>
+        workKey(bindWork(route, address, undefined, ref));
+      for (const { from, to } of moves) {
+        for (const route of routes) {
+          const toTargetKey = key(route, to);
+          for (const fromTargetKey of new Set(from.map((binding) => key(route, binding)))) {
+            if (fromTargetKey === toTargetKey) continue;
+            const expectedSource = await store.getState({ route, targetKey: fromTargetKey });
+            if (
+              expectedSource == null ||
+              (await store.getState({ route, targetKey: toTargetKey })) != null
+            )
+              continue;
+            if (!(await store.moveState({ route, fromTargetKey, toTargetKey, expectedSource }))) {
+              if ((await store.getState({ route, targetKey: toTargetKey })) != null) continue;
+              throw Error("Work changed during Save As lineage. Retry the roster ingest.");
+            }
+            this.#inverses.delete(fromTargetKey);
+            this.#inverses.delete(toTargetKey);
+          }
+        }
+      }
+      publish();
+      this.#lineageBlocked = false;
+    }, true);
   }
 
   async #persist(
@@ -1563,8 +1588,12 @@ export class RouteWorkspace {
     }
   }
 
-  #serialized<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.#tail.then(work);
+  #serialized<T>(work: () => Promise<T>, lineage = false): Promise<T> {
+    const run = this.#tail.then(() => {
+      if (this.#lineageBlocked && !lineage)
+        throw Error("Work is waiting for Save As lineage to finish.");
+      return work();
+    });
     this.#tail = run.then(
       () => undefined,
       () => undefined,

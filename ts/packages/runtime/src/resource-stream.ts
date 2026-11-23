@@ -5,8 +5,11 @@ import {
   readingRequestSchema,
   READING_MAX_REQUEST_BYTES,
   readingKey,
+  shellDomains,
   type ReadingFrame,
   type ReadingRequest,
+  type ShellCut,
+  type ShellTransfer,
   type ThreadHead,
 } from "@pe/agent-contracts";
 import {
@@ -16,11 +19,6 @@ import {
 import type { RouteWorkspace, WorkReadContext, WorkCarriage } from "./route-workspace.ts";
 import type { OwnerValue } from "./owner-read.ts";
 import { compareBasis } from "./basis.ts";
-import {
-  shellDomains,
-  type ShellCut,
-  type ShellTransfer,
-} from "../../agent-contracts/src/shell-state.ts";
 
 /** Each delta carries one commit's changed domains. A dropped delta requires a new full cut. */
 export function applyShellTransfer(
@@ -33,13 +31,18 @@ export function applyShellTransfer(
   const supplied = new Map(frames.map((frame) => [frame.domain, frame]));
   if (supplied.size !== frames.length || (!delta && supplied.size !== shellDomains.length))
     return null;
-  const cut = Object.fromEntries(
-    shellDomains.map((domain) => [domain, supplied.get(domain) ?? previous?.cut[domain]]),
-  ) as ShellCut;
+  const frameOf = (domain: keyof ShellCut) => supplied.get(domain) ?? previous?.cut[domain];
+  const Machine = frameOf("Machine");
+  const Inventory = frameOf("Inventory");
+  const Places = frameOf("Places");
+  const Attention = frameOf("Attention");
+  const Threads = frameOf("Threads");
+  if (!Machine || !Inventory || !Places || !Attention || !Threads) return null;
+  const cut: ShellCut = { Machine, Inventory, Places, Attention, Threads };
   if (
     !shellDomains.every((domain) => {
       const frame = cut[domain];
-      if (!frame || compareBasis(frame.basis, frame.vector[domain]) !== 0) return false;
+      if (compareBasis(frame.basis, frame.vector[domain]) !== 0) return false;
       const prior = previous?.cut[domain].basis;
       if (prior && compareBasis(frame.basis, prior) < 0) return false;
       if (
@@ -51,12 +54,10 @@ export function applyShellTransfer(
           frame.basis.incarnation !== prior.incarnation)
       )
         return false;
-      return shellDomains.every(
-        (other) =>
-          cut[other] &&
-          (delta && supplied.has(domain)
-            ? compareBasis(frame.vector[other], cut[other].basis) === 0
-            : compareBasis(frame.vector[other], cut[other].basis) <= 0),
+      return shellDomains.every((other) =>
+        delta && supplied.has(domain)
+          ? compareBasis(frame.vector[other], cut[other].basis) === 0
+          : compareBasis(frame.vector[other], cut[other].basis) <= 0,
       );
     })
   )

@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HarnessEvent, HarnessThreadBody, ReadingFrame } from "@pe/agent-contracts";
+import { address } from "@pe/agent-contracts";
 import { resourceResponse, type ResourceObserver } from "@pe/runtime";
 import { human, actAs } from "./callers.ts";
 import { HostLog } from "../src/host-log.ts";
@@ -90,6 +91,30 @@ async function host(limits?: { segmentBytes: number; segments: number; entryByte
   };
   return { threads, log, call, connect };
 }
+
+test("Save As rekeys a persisted thread target and defers notification until commit", async () => {
+  const { threads, call } = await host();
+  const id = "standalone-lineage";
+  const from = address("C:/Models/Before.rvt"),
+    to = address("C:/Models/After.rvt");
+  const request = { kind: "named", session: "revit", address: from };
+  expect(
+    await call("PUT", "/pe/scope/" + id, { expectedRevision: 0, targets: [{ request }] }),
+  ).toMatchObject({ ok: true });
+  const revisions: number[] = [];
+  const stop = threads.heads.observe(id, ({ value }) => revisions.push(value.revision));
+  await Promise.resolve();
+  const publish = threads.heads.rekey([{ session: "revit", from, to }]);
+  expect(threads.heads.read(id)).toMatchObject({
+    revision: 2,
+    targets: [{ request: { ...request, address: to } }],
+  });
+  expect(revisions).toEqual([1]);
+  publish();
+  threads.heads.rekey([{ session: "revit", from, to }])();
+  expect(revisions).toEqual([1, 2]);
+  stop();
+});
 
 /** The fold every client runs: apply a thread event once, in seq order; a hole is a gap. */
 function follow(events: HarnessEvent[]) {

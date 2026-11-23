@@ -426,6 +426,16 @@ test("Save As carries the addressless Work to the Address once and silently", as
 
   const events: RouteWorkspaceEvent[] = [];
   module.subscribeUncaptured((event) => events.push(event));
+  expect(await bind(module, savedAs).read()).toBeNull();
+  await module.applyDocumentLineage(
+    [
+      {
+        from: [{ address: null, ref: unsaved.open }],
+        to: { address: savedAs.target, ref: unsaved.open },
+      },
+    ],
+    () => {},
+  );
   expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "A" } });
   // The migration is a move, not a copy, and says nothing on the event stream.
   expect(events).toEqual([]);
@@ -437,7 +447,7 @@ test("Save As carries the addressless Work to the Address once and silently", as
   expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "A", b: "B" } });
 });
 
-test("an addressed document's own Work is never replaced by a stale addressless carry-over", async () => {
+test("an addressed document keeps its Work when Save As reaches an occupied destination", async () => {
   const { store } = memoryStore();
   const module = workspace(store);
   await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "unsaved" }], 0);
@@ -446,7 +456,17 @@ test("an addressed document's own Work is never replaced by a stale addressless 
     route: "test-route",
     target: savedAs.target,
   }).apply("human", [{ path: ["values", "a"], value: "addressed" }], 0);
+  await module.applyDocumentLineage(
+    [
+      {
+        from: [{ address: null, ref: unsaved.open }],
+        to: { address: savedAs.target, ref: unsaved.open },
+      },
+    ],
+    () => {},
+  );
   expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "addressed" } });
+  expect((await bind(module, unsaved).read())?.doc).toMatchObject({ values: { a: "unsaved" } });
 });
 
 function feedSnapshot(module: RouteWorkspace) {

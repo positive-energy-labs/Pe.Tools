@@ -154,7 +154,7 @@ function subject(
           (typeof outcome.value !== "object" || outcome.value === null || !(field in outcome.value))
         )
           return accept({ kind: "failure", key, error: "Shell reading does not decode." });
-        const value = field ? (outcome.value as Record<string, unknown>)[field] : outcome.value;
+        const value: unknown = field ? Reflect.get(outcome.value, field) : outcome.value;
         accept({ kind: "snapshot", key, value });
       })
     : source.subscribe(request, accept);

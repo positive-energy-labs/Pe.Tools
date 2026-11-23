@@ -1,4 +1,4 @@
-import { placesFileSchema } from "@pe/agent-contracts";
+import { addressSchema, documentRefSchema, placesFileSchema } from "@pe/agent-contracts";
 import { read, stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 import { noticeDispositionSchema } from "../../../packages/agent-contracts/src/shell-state.ts";
@@ -9,6 +9,15 @@ const storedSchema = placesFileSchema.extend({
   disposition: z.record(z.string(), noticeDispositionSchema).default({}),
   selected: z.string().nullable().default(null),
   lineage: z.record(z.string(), z.int().nonnegative()).default({}),
+  bindings: z
+    .record(
+      z.string(),
+      z.strictObject({
+        address: addressSchema.nullable(),
+        ref: documentRefSchema,
+      }),
+    )
+    .default({}),
 });
 export const placesKind = stateKind({
   place: () => "Places",
@@ -28,11 +37,11 @@ export function openShellState(root: StateRoot = hostState()) {
   const previous = read(stamp);
   const incarnation = Math.max(Date.now(), previous.kind === "ok" ? previous.value + 1 : 1);
   writeState(stamp, JSON.stringify(incarnation));
-  const { disposition, selected, lineage, ...places } =
+  const { disposition, selected, lineage, bindings, ...places } =
     saved.kind === "ok" ? saved.value : storedSchema.parse({ places: [] });
   return createShellState({
     incarnation,
-    initial: { places, disposition, selected, lineage },
+    initial: { places, disposition, selected, lineage, bindings },
     persist: (state) =>
       writeState(
         file,
@@ -41,6 +50,7 @@ export function openShellState(root: StateRoot = hostState()) {
           disposition: state.disposition,
           selected: state.selected,
           lineage: state.lineage,
+          bindings: state.bindings,
         }),
       ),
     now: Date.now,

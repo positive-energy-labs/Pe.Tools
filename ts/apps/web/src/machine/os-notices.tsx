@@ -120,7 +120,8 @@ export function OsNotices() {
       const verdict = admit(notice, currentView(), Date.now());
       if (verdict === "unavailable") {
         waiting.set(notice.id, notice);
-        if (waiting.size > 200) waiting.delete(waiting.keys().next().value!);
+        const oldest = waiting.keys().next().value;
+        if (waiting.size > 200 && oldest !== undefined) waiting.delete(oldest);
         return;
       }
       if (verdict !== "looking" && verdict !== "show") return;

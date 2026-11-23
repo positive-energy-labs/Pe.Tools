@@ -7,7 +7,6 @@ import {
   type ShellActRefusal,
   type ShellActResult,
   type ShellAttention,
-  type ShellCut,
   type ShellDispatchFence,
   type ShellDomain,
   type ShellFrame,
@@ -16,10 +15,16 @@ import {
 } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
+import type { RouteWorkspace } from "@pe/runtime";
+type LineageWorkBinding = Parameters<RouteWorkspace["applyDocumentLineage"]>[0][number]["to"];
 import type { PlacesFile } from "@pe/agent-contracts";
 
 export type ShellRoster = Readonly<{
-  documents: readonly { readonly key: DocumentKey; readonly fence?: OpenFence | null }[];
+  documents: readonly {
+    readonly key: DocumentKey;
+    readonly fence?: OpenFence | null;
+    readonly binding?: LineageWorkBinding;
+  }[];
   sessions: unknown;
   lineage: readonly DocumentLineageEvent[];
 }>;
@@ -32,6 +37,7 @@ type Shared = {
   disposition: ShellAttention["disposition"];
   selected: string | null;
   lineage: Readonly<Record<string, number>>;
+  bindings?: Readonly<Record<string, LineageWorkBinding>>;
 };
 type Update = Partial<{
   Machine: ReadingOutcome<unknown, string>;
@@ -40,6 +46,11 @@ type Update = Partial<{
   Attention: ReadingOutcome<ShellAttention, string>;
   Threads: ReadingOutcome<Threads, string>;
 }>;
+type HostFrame<D extends ShellDomain> = Omit<ShellFrame, "domain" | "outcome"> & {
+  domain: D;
+  outcome: Required<Update>[D];
+};
+type HostCut = { readonly [D in ShellDomain]: HostFrame<D> };
 type Options = {
   incarnation: number;
   initial: Shared;
@@ -47,16 +58,54 @@ type Options = {
   now: () => number;
 };
 
+export type LineageApplication = Readonly<{
+  event: DocumentLineageEvent;
+  from?: LineageWorkBinding;
+  to?: LineageWorkBinding;
+}>;
+type MoveLineage = (
+  moves: readonly LineageApplication[],
+  finish: (heads?: Threads["heads"]) => void,
+) => void | Promise<void>;
+
+const identity = (key: DocumentKey, fence: OpenFence) =>
+  JSON.stringify([key, fence.incarnationId, fence.openId, fence.keyEpoch]);
+
 const ok = <T>(value: T) => ({ kind: "success", value }) as const;
 const refuse = (reason: ShellActRefusal["reason"]): ShellActRefusal => ({
   kind: "refused",
   reason,
 });
-const entries = <T>(read: (domain: ShellDomain) => T) =>
-  Object.fromEntries(shellDomains.map((domain) => [domain, read(domain)])) as Record<
-    ShellDomain,
-    T
-  >;
+const entries = <T>(read: (domain: ShellDomain) => T) => ({
+  Machine: read("Machine"),
+  Inventory: read("Inventory"),
+  Places: read("Places"),
+  Attention: read("Attention"),
+  Threads: read("Threads"),
+});
+
+function cutOf(frame: <D extends ShellDomain>(domain: D) => HostFrame<D>): HostCut {
+  return Object.freeze({
+    Machine: frame("Machine"),
+    Inventory: frame("Inventory"),
+    Places: frame("Places"),
+    Attention: frame("Attention"),
+    Threads: frame("Threads"),
+  });
+}
+
+function makeFrame<D extends ShellDomain>(
+  domain: D,
+  vector: ShellVector,
+  outcome: Required<Update>[D],
+): HostFrame<D> {
+  return immutable({ domain, basis: vector[domain], vector, outcome });
+}
+
+function value<T>(outcome: ReadingOutcome<T, string>): T {
+  if (outcome.kind === "failure") throw Error(outcome.error);
+  return outcome.value;
+}
 
 function moveTab(link: string, from: DocumentKey, to: DocumentKey) {
   if (!link.startsWith("/") || link.startsWith("//")) return link;
@@ -103,14 +152,7 @@ export function createShellState({ incarnation, initial, persist, now }: Options
     Attention: ok({ rows: [], disposition: shared.disposition }),
     Threads: ok({ heads: [], selected: shared.selected }),
   };
-  let cut: ShellCut = immutable(
-    entries((domain) => ({
-      domain,
-      basis: bases[domain],
-      vector: bases,
-      outcome: outcomes[domain],
-    })),
-  );
+  let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain]));
   const subscribers = new Set<Subscriber>();
   const trace = {};
   const full = (): ShellTransfer =>
@@ -177,14 +219,10 @@ export function createShellState({ incarnation, initial, persist, now }: Options
           }),
         )
       : bases;
-    const frames = changed.map(
-      (domain): ShellFrame =>
-        immutable({
-          domain,
-          basis: committedBases[domain],
-          vector: committedBases,
-          outcome: update[domain] ?? cut[domain].outcome,
-        }),
+    const nextCut = cutOf((domain) =>
+      changed.includes(domain)
+        ? makeFrame(domain, committedBases, update[domain] ?? cut[domain].outcome)
+        : cut[domain],
     );
     if (next !== shared) {
       next = immutable(next);
@@ -193,14 +231,11 @@ export function createShellState({ incarnation, initial, persist, now }: Options
     }
     if (!changed.length) return bases;
     bases = committedBases;
-    cut = Object.freeze({
-      ...cut,
-      ...Object.fromEntries(frames.map((frame) => [frame.domain, frame])),
-    });
+    cut = nextCut;
     const transfer = immutable({
       kind: roll ? "full" : "delta",
       sequence: ++sequence,
-      frames,
+      frames: changed.map((domain) => nextCut[domain]),
     } as const);
     emitRuntimeTrace(trace, () => ({
       kind: "shell-commit",
@@ -228,18 +263,13 @@ export function createShellState({ incarnation, initial, persist, now }: Options
 
   function inventory() {
     const value = cut.Inventory.outcome;
-    return value.kind === "success" ? (value.value as Omit<ShellRoster, "lineage">).documents : [];
+    return value.kind === "success" ? value.value.documents : [];
   }
   function target(key: DocumentKey, fence?: OpenFence) {
     const matches = inventory().filter((document) => document.key === key);
     if (matches.length !== 1) return refuse(matches.length ? "ambiguous" : "closed");
     if (fence && !isDeepStrictEqual(fence, matches[0]?.fence)) return refuse("stale-fence");
     return undefined;
-  }
-  function value<T>(domain: ShellDomain): T {
-    const outcome = cut[domain].outcome;
-    if (outcome.kind === "failure") throw Error(outcome.error);
-    return outcome.value as T;
   }
   function apply(act: ShellAct): ShellActResult {
     const stale = check(act.kind, act.reads);
@@ -267,7 +297,7 @@ export function createShellState({ incarnation, initial, persist, now }: Options
         return { kind: "committed", bases: commit({ Places: ok(places) }, { ...shared, places }) };
       }
       case "select-thread": {
-        const threads = value<Threads>("Threads");
+        const threads = value(cut.Threads.outcome);
         if (act.thread !== null && !threads.heads.some((head) => head.id === act.thread))
           return refuse("missing");
         return {
@@ -279,7 +309,7 @@ export function createShellState({ incarnation, initial, persist, now }: Options
         };
       }
       case "dispose-notice": {
-        const attention = value<ShellAttention>("Attention");
+        const attention = value(cut.Attention.outcome);
         const records = new Map(Object.entries(shared.disposition));
         const until = now() + 3_600_000;
         for (const { id, revision } of act.items) {
@@ -335,7 +365,7 @@ export function createShellState({ incarnation, initial, persist, now }: Options
     project(heads: Threads["heads"], rows: ShellAttention["rows"], machine?: Update["Machine"]) {
       const targets = (entries: Threads["heads"]) =>
         entries.map(({ id, head }) => [id, head?.targets]);
-      const moved = !isDeepStrictEqual(targets(value<Threads>("Threads").heads), targets(heads));
+      const moved = !isDeepStrictEqual(targets(value(cut.Threads.outcome).heads), targets(heads));
       const rest = moved
         ? rows.filter(
             (row) => !row.key.startsWith("work:") && (machine || !row.key.startsWith("machine:")),
@@ -352,60 +382,93 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       });
       return rest;
     },
-    ingest(
+    async ingest(
       { documents, sessions, lineage }: ShellRoster,
-      moveWork?: (events: readonly DocumentLineageEvent[]) => void,
+      relocate?: MoveLineage,
       roll = false,
     ) {
+      if (applyingLineage) throw Error("A Save As lineage move is already pending");
       let places = shared.places;
       const watermark = new Map(Object.entries(shared.lineage));
+      const bindings = new Map(Object.entries(shared.bindings ?? {}));
+      for (const { key, fence, binding } of documents)
+        if (fence && binding) bindings.set(identity(key, fence), binding);
       const applied: DocumentLineageEvent[] = [];
+      const moves: LineageApplication[] = [];
       for (const event of immutable(lineage).toSorted((a, b) => a.seq - b.seq)) {
-        if (event.seq <= (watermark.get(event.incarnationId) ?? -1)) continue;
-        watermark.set(event.incarnationId, event.seq);
+        if (watermark.has(event.lineageId)) continue;
+        watermark.set(event.lineageId, event.seq);
         applied.push(event);
         if (event.kind !== "save-as" || event.fromKey === event.toKey) continue;
-        const { fromKey, toKey } = event;
+        const { fromKey, toKey, fromFence, toFence } = event;
+        moves.push({
+          event,
+          from: fromFence ? bindings.get(identity(fromKey, fromFence)) : undefined,
+          to: toFence ? bindings.get(identity(toKey, toFence)) : undefined,
+        });
         const fields = new Map(Object.entries(places.fields));
         const source = fields.get(fromKey);
-        fields.delete(fromKey);
-        if (source) fields.set(toKey, source);
+        if (source && !fields.has(toKey)) {
+          fields.delete(fromKey);
+          fields.set(toKey, source);
+        }
         places = {
           places: places.places.map((tab) => ({ ...tab, link: moveTab(tab.link, fromKey, toKey) })),
           fields: Object.fromEntries(fields),
         };
       }
-      const moves = applied.filter((event) => event.kind === "save-as");
-      if (moves.length && moveWork) {
-        applyingLineage = true;
-        try {
-          moveWork(moves);
-        } finally {
-          applyingLineage = false;
-        }
-      }
+      const nextBindings = Object.fromEntries(bindings);
       const inventory = ok({ documents, sessions });
-      const inventoryMoved = !isDeepStrictEqual(inventory, cut.Inventory.outcome);
-      const attention = cut.Attention.outcome;
-      const dependent =
-        inventoryMoved && attention.kind === "success"
-          ? ok({
-              ...(attention.value as ShellAttention),
-              rows: (attention.value as ShellAttention).rows.filter(
-                (row) => !row.key.startsWith("work:") && !row.key.startsWith("machine:"),
-              ),
-            })
-          : undefined;
-      const machine =
-        inventoryMoved && cut.Machine.outcome.kind === "success"
-          ? { kind: "failure" as const, error: "Machine census is awaiting the current inventory" }
-          : undefined;
-      commit(
-        { Machine: machine, Inventory: inventory, Places: ok(places), Attention: dependent },
-        applied.length ? { ...shared, places, lineage: Object.fromEntries(watermark) } : shared,
-        applied,
-        roll,
-      );
+      const install = (heads?: Threads["heads"]) => {
+        const inventoryMoved = !isDeepStrictEqual(inventory, cut.Inventory.outcome);
+        const attention = cut.Attention.outcome;
+        const dependent =
+          inventoryMoved && attention.kind === "success"
+            ? ok({
+                ...attention.value,
+                rows: attention.value.rows.filter(
+                  (row) => !row.key.startsWith("work:") && !row.key.startsWith("machine:"),
+                ),
+              })
+            : undefined;
+        const machine =
+          inventoryMoved && cut.Machine.outcome.kind === "success"
+            ? {
+                kind: "failure" as const,
+                error: "Machine census is awaiting the current inventory",
+              }
+            : undefined;
+        const next =
+          applied.length || !isDeepStrictEqual(nextBindings, shared.bindings ?? {})
+            ? { ...shared, places, bindings: nextBindings, lineage: Object.fromEntries(watermark) }
+            : shared;
+        applyingLineage = false;
+        commit(
+          {
+            Machine: machine,
+            Inventory: inventory,
+            Places: ok(places),
+            Attention: dependent,
+            Threads: heads ? ok({ heads, selected: shared.selected }) : undefined,
+          },
+          next,
+          applied,
+          roll,
+        );
+      };
+      if (!moves.length || !relocate) return install();
+      applyingLineage = true;
+      let installed = false;
+      try {
+        await relocate(moves, (heads) => {
+          if (installed) throw Error("Lineage published more than once");
+          install(heads);
+          installed = true;
+        });
+        if (!installed) throw Error("Lineage store move did not publish the roster");
+      } finally {
+        applyingLineage = false;
+      }
     },
     act(act: ShellAct) {
       const before = bases;

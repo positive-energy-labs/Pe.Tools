@@ -52,10 +52,21 @@ const lineageWire = documentLineageEventSchema
 export const shellRoster = Effect.fnUntraced(function* (snapshot: readonly BridgeSessionView[]) {
   const active = snapshot.filter((session) => session.connected);
   const sessions = yield* listBridgeSessions(Effect.succeed(active));
-  const documents = active.flatMap(({ state }) =>
+  const documents = active.flatMap(({ state, sessionId }) =>
     (state?.openDocuments ?? []).flatMap((document) => {
       const decoded = shellDocument.safeParse(document);
-      return decoded.success ? [decoded.data] : [];
+      if (!decoded.success) return [];
+      return [
+        {
+          ...decoded.data,
+          ...(sessionId && {
+            binding: {
+              address: addressSchema.safeParse(document.address).data ?? null,
+              ref: { session: sessionId, openId: document.openId },
+            },
+          }),
+        },
+      ];
     }),
   );
   const lineage = yield* Effect.try({

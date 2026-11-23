@@ -11,7 +11,7 @@ import {
 import type { z } from "zod";
 import { RouteWorkspace } from "../src/route-workspace.ts";
 
-test("a Page-less catalog owner carries Save As Work over and returns its one canonical handle", async () => {
+test("a Page-less catalog owner returns one canonical Work handle after lineage", async () => {
   const state = new Map<string, unknown>();
   const module = new RouteWorkspace({
     registrations: [
@@ -44,7 +44,12 @@ test("a Page-less catalog owner carries Save As Work over and returns its one ca
   );
   expect(staged).toMatchObject({ ok: true, handle: workHandle(unsaved, 1) });
 
-  const saved = bindWork("parameter-links", address("C:/Jobs/A.rvt"), undefined, open);
+  const destination = address("C:/Jobs/A.rvt");
+  await module.applyDocumentLineage(
+    [{ from: [{ address: null, ref: open }], to: { address: destination, ref: open } }],
+    () => {},
+  );
+  const saved = bindWork("parameter-links", destination, undefined, open);
   const read = await module.read(saved, "parameter-links");
   expect(read).toMatchObject({
     revision: 1,

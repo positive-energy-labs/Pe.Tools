@@ -1,14 +1,14 @@
 import type { Basis } from "./basis.ts";
 import type { ObligationEvent } from "./obligation.ts";
-import type { DocumentLineageEvent } from "@pe/agent-contracts";
 import type {
+  DocumentLineageEvent,
   ShellAct,
   ShellActRefusal,
   ShellActResult,
   ShellDispatchFence,
   ShellTransfer,
   ShellVector,
-} from "../../agent-contracts/src/shell-state.ts";
+} from "@pe/agent-contracts";
 
 type ReadingMark = { readonly basis: Basis; readonly kind: "success" | "failure" };
 

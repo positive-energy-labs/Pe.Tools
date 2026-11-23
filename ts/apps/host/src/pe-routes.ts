@@ -399,9 +399,12 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const key = readingKey(request);
         if (result.kind === "failure")
           return publish({ kind: "failure", key, error: result.error });
-        const value =
-          domain === "Threads" ? (result.value as { heads: unknown }).heads : result.value;
-        publish({ kind: "snapshot", key, value });
+        const value = result.value;
+        const payload =
+          domain === "Threads" && typeof value === "object" && value !== null && "heads" in value
+            ? value.heads
+            : value;
+        publish({ kind: "snapshot", key, value: payload });
       });
     if (request.kind !== "thread-work")
       return options.observeHostResource?.(request, publish, after) ?? (() => {});
@@ -1876,13 +1879,45 @@ export const peRoutesLayer = (
             return bridge.list.pipe(
               Effect.flatMap(shellRoster),
               Effect.flatMap((snapshot) =>
-                Effect.try({
-                  try: () => {
+                Effect.tryPromise({
+                  try: async () => {
                     if (sampled !== inventoryInput.current) return;
                     const previous = inventoryInput.committed;
                     inventoryInput.committed = sampled;
                     try {
-                      shell.ingest(snapshot, undefined, rollover);
+                      await shell.ingest(
+                        snapshot,
+                        (applications, finish) => {
+                          inventoryInput.committed = previous;
+                          const moves = applications.map(({ event, from, to }) => {
+                            if (
+                              !to ||
+                              !event.fromFence ||
+                              !event.toFence ||
+                              event.fromFence.incarnationId !== event.toFence.incarnationId ||
+                              event.fromFence.openId !== event.toFence.openId
+                            )
+                              throw Error("Save As lineage lacks an attested destination lifetime");
+                            const lifetime = {
+                              address: null,
+                              ref: { session: to.ref.session, openId: event.fromFence.openId },
+                            };
+                            return { from: from ? [from, lifetime] : [lifetime], to };
+                          });
+                          const heads = applications.flatMap(({ from, to }) =>
+                            from?.address && to?.address && from.ref.session === to.ref.session
+                              ? [{ session: from.ref.session, from: from.address, to: to.address }]
+                              : [],
+                          );
+                          return routes.workspace.applyDocumentLineage(moves, () => {
+                            const notify = threads.heads.rekey(heads);
+                            inventoryInput.committed = sampled;
+                            finish(threads.shellSnapshot());
+                            notify();
+                          });
+                        },
+                        rollover,
+                      );
                       rollover = false;
                     } catch (error) {
                       inventoryInput.committed = previous;
@@ -1911,7 +1946,10 @@ export const peRoutesLayer = (
             Effect.forever,
           ),
         );
-      } else shell.ingest({ documents: [], sessions: { sessions: [] }, lineage: [] });
+      } else
+        yield* Effect.promise(() =>
+          shell.ingest({ documents: [], sessions: { sessions: [] }, lineage: [] }),
+        );
       const stopShellMachine = machine.observe(() => {});
       bindControl({
         heads: threads.heads.read,

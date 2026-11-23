@@ -36,10 +36,12 @@ MoveMatches(event, previous, cut) ==
     event.kind = "save-as" =>
         /\ event.toKey \in Documents(cut)
         /\ event.fromKey \notin Documents(cut)
-        /\ event.fromKey \notin DOMAIN FieldMemory(cut)
-        /\ (event.fromKey \in DOMAIN FieldMemory(previous) =>
-              /\ event.toKey \in DOMAIN FieldMemory(cut)
-              /\ FieldMemory(previous)[event.fromKey] = FieldMemory(cut)[event.toKey])
+        /\ LET prior == FieldMemory(previous)
+               after == FieldMemory(cut)
+           IN IF event.toKey \in DOMAIN prior
+              THEN after = prior
+              ELSE /\ event.fromKey \notin DOMAIN after
+                   /\ (event.fromKey \in DOMAIN prior => after[event.toKey] = prior[event.fromKey])
 
 TraceInit ==
     /\ Len(Trace) > 0

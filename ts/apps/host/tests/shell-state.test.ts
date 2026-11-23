@@ -48,14 +48,14 @@ const places = (shell: ShellState) => {
   return placesFileSchema.parse(frame.outcome.kind === "success" && frame.outcome.value);
 };
 
-test("Save As publishes the destination and fields in one commit, once", () => {
+test("Save As publishes the destination and fields in one commit, once", async () => {
   const events: RuntimeTraceEvent[] = [];
   const stopTrace = setRuntimeTraceSink((event) => events.push(event));
   try {
     const shell = owner();
     const frames: ShellTransfer[] = [];
     shell.subscribe((frame) => frames.push(frame));
-    shell.ingest(roster());
+    await shell.ingest(roster());
     expect(
       shell.act({
         kind: "write-fields",
@@ -68,7 +68,7 @@ test("Save As publishes the destination and fields in one commit, once", () => {
     const pre = reads(shell);
     const before = frames.length;
     let dispatched = false;
-    shell.ingest(roster(toKey, [lineage]), () => {
+    await shell.ingest(roster(toKey, [lineage]), (_moves, finish) => {
       expect(
         shell.act({
           kind: "write-fields",
@@ -78,6 +78,7 @@ test("Save As publishes the destination and fields in one commit, once", () => {
           fields: { note: "early" },
         }),
       ).toEqual({ kind: "refused", reason: "closed" });
+      finish();
     });
     expect(
       shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: pre }, () => {
@@ -97,7 +98,9 @@ test("Save As publishes the destination and fields in one commit, once", () => {
         fields: { note: "updated" },
       }).kind,
     ).toBe("committed");
-    shell.ingest(roster(toKey, [lineage]));
+    await shell.ingest(roster(toKey, [lineage]), () => {
+      throw Error("An already applied lineageId must not re-enter the stores");
+    });
     expect(places(shell).fields[toKey]).toEqual({ revision: 2, value: { note: "updated" } });
     const trace = process.env.PE_SHELL_TRACE;
     if (trace) writeFileSync(trace, JSON.stringify(events));
