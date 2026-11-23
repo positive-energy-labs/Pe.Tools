@@ -5,12 +5,39 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
-import { GUARDED_ACTS, type Caller } from "@pe/agent-contracts";
+import { documentKeySchema, GUARDED_ACTS, type Caller } from "@pe/agent-contracts";
 import { CommandRejected } from "@pe/host-internal/command-executor";
 import { guardDiscard, guardSave, guards } from "../src/guards.ts";
 import { human, pea } from "./callers.ts";
 
 const project = { title: "Office", isFamily: false, isModified: true };
+
+test("a process-wide guard holds the selected document and captures the originating run", () => {
+  const commandTarget = {
+    ...project,
+    key: documentKeySchema.parse("project:file:c:/target.rvt"),
+    isModified: false,
+  };
+  const blocked = { ...project, key: documentKeySchema.parse("project:file:c:/blocked.rvt") };
+  const caller: Caller = {
+    kind: "pea",
+    context: "ctx",
+    thread: "origin",
+    run: { thread: "origin", turn: "turn-7" },
+  };
+  expect(() => guardDiscard(caller, [commandTarget, blocked], "restart")).toThrow(
+    expect.objectContaining({
+      refusal: expect.objectContaining({
+        identity: { documentKey: blocked.key, origin: { threadId: "origin", runId: "turn-7" } },
+      }),
+    }),
+  );
+  expect(() => guardSave({ kind: "anonymous" }, "self", undefined)).toThrow(
+    expect.objectContaining({
+      refusal: expect.objectContaining({ identity: { documentKey: null, origin: null } }),
+    }),
+  );
+});
 /** The act a guard holds, or null when it lets the call through. */
 const heldAct = (run: () => void) => {
   try {

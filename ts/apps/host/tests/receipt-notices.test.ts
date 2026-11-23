@@ -9,6 +9,8 @@ import {
   actionReceiptSchema,
   held,
   noticeFeedSchema,
+  persistedActionReceiptSchema,
+  routeAddress,
   type HarnessEvent,
   type NoticeFeed,
   type ReadingFrame,
@@ -99,62 +101,104 @@ test.each(["running", "succeeded", "failed"] as const)(
   },
 );
 
-test("a succeeded script's held result is one notice, with nothing pending", async () => {
-  const journal = testJournal();
-  const result = { status: "Succeeded", held: "Held, not done: the person presses Save in Revit." };
-  const executor = gatewayExecutor(
-    "scripting.execute",
-    detachedBridge(),
-    () => Effect.succeed(result),
-    {} as PictureCaptures,
-  );
-  journal.bindCommands({
-    probe: async () => null,
-    resolve: () => ({
-      ...executor,
-      definition: async () => ({
-        says: "Run script",
-        needs: "nothing",
-        effect: "command",
-        dirties: [],
-        input: z.record(z.string(), z.unknown()),
+test.each([false, true])(
+  "a succeeded script's held result is one notice (structured: %s)",
+  async (structured) => {
+    const journal = testJournal();
+    const id = structured ? "script-held-structured" : "script-held-legacy";
+    const caller = approvedPea(id);
+    if (caller.kind !== "pea") throw Error("fixture requires a Pea caller");
+    const origin = { threadId: caller.thread, runId: caller.run?.turn ?? null };
+    const result = {
+      status: "Succeeded",
+      held: "Held, not done: the person presses Save in Revit.",
+      ...(structured && {
+        heldDetails: {
+          origin,
+          documents: [
+            { act: "overwrite-or-discard", documentKey: "project:file:c:/office.rvt" },
+            { act: "synchronize", documentKey: null },
+          ],
+        },
       }),
-      bind: async () => ({ effects: [], prepare: async () => ({ kind: "host-leaf" }) }),
+    };
+    const executor = gatewayExecutor(
+      "scripting.execute",
+      detachedBridge(),
+      (_key, input) => {
+        expect(input).toMatchObject({ caller: "Agent", holdOrigin: origin });
+        return Effect.succeed(result);
+      },
+      {} as PictureCaptures,
+    );
+    journal.bindCommands({
+      probe: async () => null,
+      resolve: () => ({
+        ...executor,
+        definition: async () => ({
+          says: "Run script",
+          needs: "nothing",
+          effect: "command",
+          dirties: [],
+          input: z.record(z.string(), z.unknown()),
+        }),
+        bind: async () => ({ effects: [], prepare: async () => ({ kind: "host-leaf" }) }),
+      }),
+    });
+    await journal.invoke(
+      {
+        id,
+        key: "scripting.execute",
+        target: { kind: "host" },
+        input: { scriptContent: "doc.Save();", holdOrigin: { threadId: "spoofed" } },
+      },
+      { caller, basis: null },
+    );
+    const action = await journal.wait(id);
+    expect(action).toMatchObject({ state: "succeeded", result });
+    const now = Date.parse(action.startedAt);
+    const rows = noticeRows({ ...none, receipts: [{ revision: 1, action }] }, now);
+    expect(rows).toMatchObject([
+      {
+        key: `action:${id}`,
+        group: "waits",
+        verb: "held",
+        says: result.held,
+        url: structured ? routeAddress("chat").link({}, { thread: origin.threadId }) : null,
+      },
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(action.state).toBe("succeeded");
+    expect(action.recovery).toEqual([]);
+    expect(action.steps).toMatchObject([{ state: "succeeded" }]);
+    expect(action.refusal).toBeUndefined();
+    if (action.state !== "succeeded") throw Error("script did not settle");
+    expect(
+      noticeRows(
+        { ...none, receipts: [{ revision: 2, action: { ...action, result: { held: null } } }] },
+        now,
+      ),
+    ).toEqual([]);
+  },
+);
+
+test("a retained guard refusal carries the guard's identity through to its one notice", () => {
+  const origin = { threadId: "origin", runId: "turn-7" };
+  const identity = { documentKey: "project:file:c:/blocked.rvt", origin };
+  const action = actionReceiptSchema.parse(
+    persistedActionReceiptSchema.parse({
+      ...receipt("guard-held", "failed").action,
+      key: "instances.restart",
+      target: { kind: "document", ref: { session: "s", openId: "other-document" } },
+      notDispatched: true,
+      refusal: { kind: "held", act: "overwrite-or-discard", message: "Held, not done", identity },
     }),
-  });
-  await journal.invoke(
-    {
-      id: "script-held",
-      key: "scripting.execute",
-      target: { kind: "host" },
-      input: { scriptContent: "doc.Save();" },
-    },
-    { caller: approvedPea("script-held"), basis: null },
   );
-  const action = await journal.wait("script-held");
-  expect(action).toMatchObject({ state: "succeeded", result });
-  const now = Date.parse(action.startedAt);
-  const rows = noticeRows({ ...none, receipts: [{ revision: 1, action }] }, now);
+  expect(action.refusal).toMatchObject({ identity });
+  const rows = noticeRows({ ...none, receipts: [{ revision: 1, action }] }, NOW);
   expect(rows).toMatchObject([
-    {
-      key: "action:script-held",
-      group: "waits",
-      verb: "held",
-      says: result.held,
-    },
+    { verb: "held", url: routeAddress("chat").link({}, { thread: origin.threadId }) },
   ]);
-  expect(rows).toHaveLength(1);
-  expect(action.state).toBe("succeeded");
-  expect(action.recovery).toEqual([]);
-  expect(action.steps).toMatchObject([{ state: "succeeded" }]);
-  expect(action.refusal).toBeUndefined();
-  if (action.state !== "succeeded") throw Error("script did not settle");
-  expect(
-    noticeRows(
-      { ...none, receipts: [{ revision: 2, action: { ...action, result: { held: null } } }] },
-      now,
-    ),
-  ).toEqual([]);
 });
 
 test.each(["stale", "invalid"] as const)(

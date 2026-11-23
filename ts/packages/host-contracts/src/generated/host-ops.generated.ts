@@ -11701,6 +11701,7 @@ export namespace ScriptingExecute {
       sourceBundle?: null | ScriptPodSourceBundle;
       caller?: ScriptCaller;
       input?: unknown;
+      holdOrigin?: null | ScriptHoldOrigin;
     }
     export interface ScriptPodSourceBundle {
       files: ScriptPodSourceFile[];
@@ -11708,6 +11709,10 @@ export namespace ScriptingExecute {
     export interface ScriptPodSourceFile {
       path: string;
       bytesBase64: string;
+    }
+    export interface ScriptHoldOrigin {
+      threadId: string;
+      runId?: null | string;
     }
   }
   export namespace Res {
@@ -11748,6 +11753,7 @@ export namespace ScriptingExecute {
       held?: null | string;
       changes?: null | ScriptChanges;
       failures?: ScriptFailure[] | null;
+      heldDetails?: null | ScriptHoldDetails;
     }
     export interface ScriptDiagnostic {
       stage: string;
@@ -11826,6 +11832,18 @@ export namespace ScriptingExecute {
       elementIds: number[];
       transaction: string;
       outcome: ScriptFailureOutcome;
+    }
+    export interface ScriptHoldDetails {
+      origin?: null | ScriptHoldOrigin;
+      documents: ScriptHeldDocument[];
+    }
+    export interface ScriptHoldOrigin {
+      threadId: string;
+      runId?: null | string;
+    }
+    export interface ScriptHeldDocument {
+      act: string;
+      documentKey?: null | string;
     }
   }
 }

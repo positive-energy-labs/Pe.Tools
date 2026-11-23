@@ -75,7 +75,7 @@ public sealed class RevitScriptExecutionService(
     ) {
         cancellation ??= ScriptCancellationScope.None;
         // ScriptSaveHold uses this caller throughout execution to hold only guarded project saves.
-        using var run = ScriptRunScope.Enter(request.Caller);
+        using var run = ScriptRunScope.Enter(request.Caller, request.HoldOrigin);
         Log.Information(
             "Revit scripting execute starting: ExecutionId={ExecutionId}, WorkspaceKey={WorkspaceKey}, SourcePath={SourcePath}",
             executionId,
@@ -1473,7 +1473,8 @@ public sealed class RevitScriptExecutionService(
         attribution,
         ScriptRunScope.Current?.Held,
         outputSink.Changes,
-        outputSink.Failures
+        outputSink.Failures,
+        ScriptRunScope.Current?.HeldDetails
     );
     }
 

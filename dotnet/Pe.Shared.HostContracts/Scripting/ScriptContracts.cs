@@ -45,7 +45,8 @@ public record ExecuteRevitScriptRequest(
     // Host-stamped over anything the input carried; a run with no stamp is the agent's and is held (ADR 0038).
     ScriptCaller Caller = ScriptCaller.Agent,
     // The script's arguments: one JSON object, at most 256 KiB, passed through untouched by every door (contract C1).
-    JObject? Input = null
+    JObject? Input = null,
+    ScriptHoldOrigin? HoldOrigin = null
 );
 
 public record ScriptPodSourceFile(string Path, string BytesBase64);
@@ -76,8 +77,21 @@ public record ExecuteRevitScriptData(
     // What the run changed in its document, in every mode; null when the script never started.
     ScriptChanges? Changes = null,
     // Every failure Revit raised while the script ran, and what became of it; null when the script never started.
-    List<ScriptFailure>? Failures = null
+    List<ScriptFailure>? Failures = null,
+    ScriptHoldDetails? HeldDetails = null
 );
+
+public sealed record ScriptHoldOrigin(
+    string ThreadId,
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] string? RunId);
+
+public sealed record ScriptHeldDocument(
+    string Act,
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] string? DocumentKey);
+
+public sealed record ScriptHoldDetails(
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] ScriptHoldOrigin? Origin,
+    List<ScriptHeldDocument> Documents);
 
 /// <summary>Element ids of one kind of change. `Ids` holds at most 2,000; `Total` counts them all.</summary>
 public record ScriptChangedIds(List<long> Ids, int Total);

@@ -48,7 +48,7 @@ import {
 } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
 import { admitScript, consentedRead } from "./control.ts";
-import { guards } from "./guards.ts";
+import { scriptCallerEvidence } from "./guards.ts";
 import { productLocal } from "./product-executors.generated.ts";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
 import { isTsOnlyOperationKey, tsOnlyOperationSchemas } from "@pe/mcps/product-operations";
@@ -412,7 +412,7 @@ export function gatewayExecutor(
           : admission.input;
         const input =
           key === "scripting.execute"
-            ? { ...capturedInput, caller: guards(caller) ? "Agent" : "Person" }
+            ? { ...capturedInput, ...scriptCallerEvidence(caller) }
             : capturedInput;
         return execution
           .step(

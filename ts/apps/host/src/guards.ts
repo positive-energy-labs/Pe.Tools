@@ -4,7 +4,13 @@
  * and what the document is, and answers "held" at once: nothing here waits on a person. They cover
  * Pea's own doors only; a shell command gets past them, so they catch mistakes, not adversaries.
  */
-import { held, type Caller, type GuardedAct } from "@pe/agent-contracts";
+import {
+  documentKeySchema,
+  held,
+  holdOrigin,
+  type Caller,
+  type GuardedAct,
+} from "@pe/agent-contracts";
 import { CommandRejected } from "@pe/host-internal/command-executor";
 
 /**
@@ -12,17 +18,32 @@ import { CommandRejected } from "@pe/host-internal/command-executor";
  * with no identity are all held, so an identity that cannot be read fails held.
  */
 export const guards = (caller: Caller) => caller.kind !== "human";
+/** Both script doors overwrite caller evidence after admitting the transport caller. */
+export const scriptCallerEvidence = (caller: Caller) => ({
+  caller: guards(caller) ? "Agent" : "Person",
+  holdOrigin: holdOrigin(caller),
+});
 
 /** What a door must know about a document to guard it; a fact that cannot be read counts against it. */
-export type GuardedDocument = { title?: string | null; isFamily?: unknown; isModified?: unknown };
+export type GuardedDocument = {
+  key?: unknown;
+  title?: string | null;
+  isFamily?: unknown;
+  isModified?: unknown;
+};
 /** Guards 1 and 2 cover project documents only: a family document is never held (rule 3). */
 const isProject = (doc: GuardedDocument) => doc.isFamily !== true;
 const name = (doc: GuardedDocument | undefined) =>
   `project document '${doc?.title ?? "(unnamed)"}'`;
 
 /** The door's answer for a held act: thrown from `bind`, so nothing is dispatched. */
-const hold = (act: GuardedAct, subject: string, how: string) =>
-  new CommandRejected(held(act, subject, how));
+const hold = (act: GuardedAct, doc: GuardedDocument | undefined, how: string, caller: Caller) =>
+  new CommandRejected(
+    held(act, name(doc), how, {
+      documentKey: documentKeySchema.safeParse(doc?.key).data ?? null,
+      origin: holdOrigin(caller),
+    }),
+  );
 
 /**
  * Pea saving over a project document. `central` is guard 1, `self` is guard 2. A save-as writes a
@@ -35,8 +56,8 @@ export function guardSave(
 ): void {
   if (!guards(caller) || to === "save-as" || (doc && !isProject(doc))) return;
   throw to === "central"
-    ? hold("synchronize", name(doc), "The person presses Synchronize in Revit.")
-    : hold("overwrite-or-discard", name(doc), "The person presses Save in Revit.");
+    ? hold("synchronize", doc, "The person presses Synchronize in Revit.", caller)
+    : hold("overwrite-or-discard", doc, "The person presses Save in Revit.", caller);
 }
 
 /**
@@ -49,7 +70,8 @@ export function guardDiscard(caller: Caller, docs: readonly GuardedDocument[], v
   if (unsaved)
     throw hold(
       "overwrite-or-discard",
-      name(unsaved),
+      unsaved,
       `It has unsaved changes that this ${verb} would discard or save over; the person saves or closes it in Revit, then the ${verb} can run.`,
+      caller,
     );
 }

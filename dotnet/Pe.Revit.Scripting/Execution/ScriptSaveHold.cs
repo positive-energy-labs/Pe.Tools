@@ -1,6 +1,7 @@
 using Autodesk.Revit.ApplicationServices;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Events;
+using Pe.Revit.Loader.Documents;
 using Pe.Shared.Scripting.Execution;
 using Serilog;
 
@@ -48,7 +49,9 @@ public static class ScriptSaveHold {
             return;
         }
         args.Cancel();
-        ScriptRunScope.Current!.RecordHeld(kind, document.Title);
+        var key = PeDocumentIdentity.TryGetOpenId(document, out var openId)
+            && PeDocumentIdentity.TryGetKey(openId, out var documentKey) ? documentKey : null;
+        ScriptRunScope.Current!.RecordHeld(kind, document.Title, key);
     }
 
     private sealed class Registration(Action remove) : IDisposable {
