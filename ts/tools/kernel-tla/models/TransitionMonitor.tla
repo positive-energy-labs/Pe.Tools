@@ -35,7 +35,7 @@ SameGhosts ==
   /\ wantedFocus' = wantedFocus /\ wantedClaimed' = wantedClaimed
   /\ carriedX' = carriedX /\ rejP' = rejP /\ rejF' = rejF
 CommitGhost ==
-  LET kk == Resolved
+  LET kk == admKey'
       oo == IF Url.supplied \in Keys THEN Url.supplied ELSE Url.key IN
   /\ wantedKey' = (IF ~Claimed(Url) /\ kk \in Keys THEN kk
                    ELSE IF Url.plan # NONE \/ Url.focus # NONE THEN WatchedHome(Url)
@@ -145,11 +145,11 @@ TraversalExact ==
     /\ (Url.focus = wantedFocus \/ (rejF /\ Url.focus = NONE)
      \/ (\E kk \in Keys : place[kk].focus = wantedFocus))
 UnresolvedKeeps ==
-  [][ (pend.active /\ ~pend'.active /\ Resolved = NONE)
+  [][ (pend.active /\ ~pend'.active /\ admKey' = NONE)
        => Url' = Url /\ place' = place ]_mvars
 \* Capture the admission edge of a traversal. Once a token has claimed,
 \* neither a missing plan nor a missing focus may gain Place memory here.
-ClaimStep == pend.active /\ ~pend'.active /\ Resolved \in Keys
+ClaimStep == pend.active /\ ~pend'.active /\ admKey' \in Keys
 TraversedNoGainClaimed ==
   [][ (ClaimStep /\ pend.cause = "traversal" /\ Claimed(Url))
        => Url'.plan \in {Url.plan, NONE} /\ Url'.focus \in {Url.focus, NONE} ]_mvars
@@ -159,20 +159,20 @@ TraversedNoGainClaimed ==
 FirstClaimSeed ==
   [][ (ClaimStep /\ ~Claimed(Url))
        => /\ Claimed(Url')
-          /\ Url'.plan \in {Url.plan, NONE, place[Resolved].plan}
-          /\ Url'.focus \in {Url.focus, NONE, place[Resolved].focus}
-          /\ (Url.plan = NONE => Url'.plan = place[Resolved].plan)
-          /\ (Url.focus = NONE => Url'.focus = place[Resolved].focus) ]_mvars
+          /\ Url'.plan \in {Url.plan, NONE, place[admKey'].plan}
+          /\ Url'.focus \in {Url.focus, NONE, place[admKey'].focus}
+          /\ (Url.plan = NONE => Url'.plan = place[admKey'].plan)
+          /\ (Url.focus = NONE => Url'.focus = place[admKey'].focus) ]_mvars
 ClaimedLineageOnly ==
   [][ (ClaimStep /\ Claimed(Url) /\ pend.cause # "traversal")
        => /\ (Url'.plan \notin {Url.plan, NONE} =>
-                Url.own = Provenance(Resolved, Url'.plan))
+                Url.own = Provenance(admKey', Url'.plan))
           /\ (Url'.focus \notin {Url.focus, NONE} =>
-                Url.ownF = Provenance(Resolved, Url'.focus)) ]_mvars
+                Url.ownF = Provenance(admKey', Url'.focus)) ]_mvars
 
 RetargetKeepsOrigin ==
   [][ (ClaimStep /\ Claimed(Url)) =>
-       LET k == Resolved IN
+       LET k == admKey' IN
        /\ (PlanHome(Url) \in Keys /\ PlanHome(Url) # k /\
            Url.plan \in PVValidFor(PlanHome(Url)) /\ Url'.plan # NONE
            => Url.own = Provenance(k, Url'.plan))

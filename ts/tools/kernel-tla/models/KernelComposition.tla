@@ -97,30 +97,31 @@ ResolveTarget ==
     IF FreshCut /\ s.cut.inv.result.kind = "success"
     THEN IF s.cut.plc.result.value = "follow" THEN s.cut.inv.result.value ELSE s.admission.key[2]
     ELSE NoTarget
-Solve == [id \in DOMAIN Slots |-> IF id = "pea" /\ s.wide THEN "wide" ELSE "normal"]
+Wide == s.layoutOwner # "none"
+Solve == [id \in DOMAIN Slots |-> IF id = "pea" /\ Wide THEN "wide" ELSE "normal"]
 ComputeChrome ==
     [connection |-> IF ResolveTarget = NoTarget THEN "unavailable" ELSE "ready",
      drawerOpen |-> s.drawer.open,
      canAct |-> s.admission.custody = "controlled" /\ ResolveTarget # NoTarget]
 FrameSlots ==
     [id \in DOMAIN Slots |->
-        IF Drift = "frame_interprets" /\ s.wide /\ id = "pea"
+        IF Drift = "frame_interprets" /\ Wide /\ id = "pea"
         THEN Slots[id] ELSE [kind |-> Slots[id].kind]]
 Projection ==
     [target |-> ResolveTarget, layout |-> Solve,
-     chrome |-> IF Drift = "second_producer" /\ s.wide
+     chrome |-> IF Drift = "second_producer" /\ Wide
                 THEN [ComputeChrome EXCEPT !.connection = "external"] ELSE ComputeChrome,
      slots |-> FrameSlots, inventory |-> s.cut.inv.result, notices |-> Notices]
 
 Version ==
     <<s.admission.fence, s.admission.live, s.admission.custody, CutBases(s.cut), s.lease,
-      DOMAIN Slots, IF Drift = "unversioned_layout" THEN FALSE ELSE s.wide,
+      DOMAIN Slots, IF Drift = "unversioned_layout" THEN FALSE ELSE Wide,
       IF Drift = "unversioned_drawer" THEN 0 ELSE s.drawer.rev,
       s.act.seq, IF Drift = "unversioned_status" THEN "idle" ELSE s.act.status>>
 
 \* Identity models possession of the privately minted object, distinct
 \* from a caller copying every public field. Values crossing the port
-\* are snapshots. ReadView is a query and has no effect step.
+\* are snapshots. ProbeFrame captures query replies without changing the frame.
 MintView == [identity |-> "kernel", version |-> Version, snapshot |-> Projection]
 ForgedView(v) == [v EXCEPT !.identity = "caller"]
 OwnsView(v) ==
@@ -132,23 +133,30 @@ ReadView(v) ==
     IF ~OwnsView(v) THEN None
     ELSE IF Drift = "alias_view" THEN Projection ELSE v.snapshot
 
+ProbeFrame ==
+    /\ s.view # None
+    /\ s' = [s EXCEPT !.frameRead =
+          [current |-> MintView, owned |-> ReadView(s.view),
+           forged |-> ReadView(ForgedView(s.view))]]
+
 Intent(rev, seal) == [rev |-> rev, seal |-> seal]
 CurrentBasis == [attachment |-> s.admission.attachment, cut |-> CutBases(s.cut),
                  entry |-> s.admission.fence, claim |-> s.admission.key,
                  lease |-> s.lease, rev |-> s.intent.rev]
 Attempt(seq, status, fence, basis, evidence) ==
     [seq |-> seq, status |-> status, fence |-> fence, basis |-> basis,
-     evidence |-> evidence, ack |-> FALSE, undo |-> None]
+     evidence |-> evidence, ack |-> FALSE, undo |-> None, dispatchVersion |-> None]
 Receipt(a) ==
     [fence |-> a.fence, basis |-> a.basis, status |-> "ready", before |-> s.drawer.open]
 
 Init ==
     \E workload \in {"frame", "host", "work"} :
         s = [workload |-> workload, admission |-> AdmissionPort(1, FirstAttachment, FirstKey),
-             cut |-> Cuts(FirstAttachment, FirstKey[2])[1],
-             lease |-> 0, routes |-> EmptyRoutes, wide |-> FALSE, view |-> None,
+             cut |-> Cuts(FirstAttachment, FirstKey[2])[1], cutOwner |-> Root,
+             lease |-> 0, routes |-> EmptyRoutes, layoutOwner |-> "none", view |-> None,
+             frameRead |-> None,
              intent |-> Intent(0, None), act |-> Attempt(0, "idle", None, None, None),
-             work |-> {}, drawer |-> [open |-> FALSE, rev |-> 0]]
+             work |-> {}, workOwner |-> None, drawer |-> [open |-> FALSE, rev |-> 0]]
 
 TakeCut(h, c) ==
     /\ h = RootHandle \/ (Drift = "frame_ingests_cut" /\ h = FrameHandle)
@@ -157,7 +165,7 @@ TakeCut(h, c) ==
     /\ (/\ \A d \in Domains : BasisLeq(s.cut[d].basis, c[d].basis)
         /\ \E d \in Domains : BasisLt(s.cut[d].basis, c[d].basis))
        \/ (Drift = "regress_cut" /\ s.cut # c)
-    /\ s' = [s EXCEPT !.cut =
+    /\ s' = [s EXCEPT !.cutOwner = h.role, !.cut =
         IF Drift = "drop_failure" /\ c.inv.result.kind = "failure"
         THEN [c EXCEPT !.inv.result = s.cut.inv.result] ELSE c]
 
@@ -197,9 +205,9 @@ RoutePublish(h, route) ==
     /\ s' = [s EXCEPT !.routes[route] = [owner |-> h, slot |-> RouteSlots[route]]]
 
 Arrange(h) ==
-    /\ ~s.wide
+    /\ ~Wide
     /\ h = FrameHandle \/ (Drift = "route_chrome" /\ h.role \in Routes)
-    /\ s' = [s EXCEPT !.wide = TRUE]
+    /\ s' = [s EXCEPT !.layoutOwner = h.role]
 
 AcquireView ==
     /\ s.admission.live
@@ -214,7 +222,7 @@ StageWork(h) ==
        \/ /\ Drift = "stage_stale_lease" /\ h # CurrentHandle("routeA")
           /\ h.role = "routeA"
     /\ s.admission.key \notin s.work
-    /\ s' = [s EXCEPT !.work = @ \cup
+    /\ s' = [s EXCEPT !.workOwner = h, !.work = @ \cup
         {CASE Drift = "work_by_place" -> <<s.admission.key[1], FirstKey[2]>>
            [] Drift = "work_by_document" -> <<FirstKey[1], s.admission.key[2]>>
            [] OTHER -> s.admission.key}]
@@ -254,8 +262,8 @@ Dispatch(v, callerFence) ==
     /\ LET n == s.act.seq + 1
            fence == IF Drift = "caller_invocation" THEN callerFence
                     ELSE InvocationFence(s.admission.fence, n)
-       IN s' = [s EXCEPT !.act = Attempt(n, "dispatched", fence,
-                                         CurrentBasis, s.cut.inv.basis)]
+           attempt == Attempt(n, "dispatched", fence, CurrentBasis, s.cut.inv.basis)
+       IN s' = [s EXCEPT !.act = [attempt EXCEPT !.dispatchVersion = Version]]
 
 ApplyComparison(b) ==
     CASE Drift = "basis_drops_lease" -> [b EXCEPT !.lease = 0]
@@ -275,13 +283,14 @@ Apply ==
        \/ Drift = "apply_skips_recheck"
        \/ /\ Drift = "apply_observed" /\ ApplyBasis
     /\ s' = [s EXCEPT !.act.status = "applied", !.act.undo = Receipt(s.act),
+                      !.act.dispatchVersion = None,
                       !.drawer.open = ~@, !.drawer.rev = @ + 1]
 
 Settle(status) ==
     /\ \/ s.act.status = "dispatched"
        \/ /\ s.act.status = "held" /\ status = "discarded"
        \/ /\ Drift = "overwrite_applied" /\ s.act.status = "applied" /\ status = "failed"
-    /\ s' = [s EXCEPT !.act.status = status, !.act.ack = FALSE]
+    /\ s' = [s EXCEPT !.act.status = status, !.act.ack = FALSE, !.act.dispatchVersion = None]
 
 AckHeld ==
     /\ s.act.status = "held" /\ ~s.act.ack
@@ -356,17 +365,20 @@ CutInputs ==
         indices == IF s.admission.attachment = FirstAttachment THEN 1..Len(cuts) ELSE {1}
     IN \E h \in {RootHandle, FrameHandle}, i \in indices : TakeCut(h, cuts[i])
 
-Next ==
+Operating ==
     \/ IF s.workload = "frame" THEN FrameInputs ELSE (HostInputs \/ CutInputs)
     \/ /\ s.workload = "work"
        /\ \E h \in WorkHandles : StageWork(h)
     \/ /\ s.workload # "work"
        /\ ActInputs
     \/ AcquireView
+    \/ ProbeFrame
     \* With no outstanding commands the clients may wait for more input.
     \/ /\ s.act.status = "idle"
        /\ UNCHANGED s
 
+\* A read has no effect on later operations. Observe it once on a terminal branch.
+Next == IF s.frameRead = None THEN Operating ELSE UNCHANGED s
 Spec == Init /\ [][Next]_s
 
 \* State laws. Inspect published values and the actual accepted credentials
@@ -375,7 +387,8 @@ ClosedCut == IsClosed(s.cut)
 FailureSurvives ==
     s.cut.inv.basis.rev = 1 => s.cut.inv.result.kind = "failure"
 FailureNotice ==
-    s.cut.inv.result.kind = "failure" => "inventory failure" \in Notices
+    s.frameRead # None /\ s.cut.inv.result.kind = "failure" =>
+        "inventory failure" \in s.frameRead.current.snapshot.notices
 DeadEvidence ==
     s.act.status = "dispatched" => AtAttachment(s.act.evidence, s.act.basis.attachment)
 
@@ -398,16 +411,21 @@ FourSlotKinds ==
     /\ \A id \in DOMAIN Slots : Slots[id].kind \in SlotKinds
     /\ Slots.pea.kind = "pane" /\ Slots.goal.kind = "pane"
 FrameOpacity ==
-    \A id \in DOMAIN Projection.slots : DOMAIN Projection.slots[id] = {"kind"}
+    s.frameRead # None =>
+        LET slots == s.frameRead.current.snapshot.slots IN
+        \A id \in DOMAIN slots : DOMAIN slots[id] = {"kind"}
 SoleProducers ==
-    /\ Projection.target = ResolveTarget
-    /\ Projection.layout = Solve
-    /\ Projection.chrome = ComputeChrome
+    s.frameRead # None =>
+        LET projected == s.frameRead.current.snapshot IN
+        /\ projected.target = ResolveTarget
+        /\ projected.layout = Solve
+        /\ projected.chrome = ComputeChrome
 
-SealedView == s.view # None => ReadView(ForgedView(s.view)) = None
-SnapshotRead == s.view # None => ReadView(s.view) = s.view.snapshot
+SealedView == s.frameRead # None => s.frameRead.forged = None
+SnapshotRead == s.frameRead # None => s.frameRead.owned = s.view.snapshot
 VersionCoversProjection ==
-    s.view # None /\ s.view.version = Version => s.view.snapshot = Projection
+    s.frameRead # None /\ s.view.version = s.frameRead.current.version =>
+        s.view.snapshot = s.frameRead.current.snapshot
 
 \* Transition laws use the before state so a retirement, edit, or newer
 \* cut may race both dispatch and apply without retroactively undoing them.
@@ -416,10 +434,11 @@ LeaseMinted ==
     [][s.admission = s'.admission /\ s.admission.live
        /\ (s.lease # s'.lease \/ (s.routes # EmptyRoutes /\ s'.routes = EmptyRoutes))
        => s'.lease = s.lease + 1]_s
-FrameCannotIngest == [][s.cut # s'.cut => ~TakeCut(FrameHandle, s'.cut)]_s
-RouteCannotArrange == [][\A r \in Routes : ~Arrange(CurrentHandle(r))]_s
+FrameCannotIngest == [][s.cut # s'.cut => s'.cutOwner = Root]_s
+RouteCannotArrange == [][s.layoutOwner # s'.layoutOwner => s'.layoutOwner = Frame]_s
 CurrentViewDispatch ==
-    [][s.act.status = "idle" /\ s'.act.status = "dispatched" => s.view.version = Version]_s
+    [][s.act.status = "idle" /\ s'.act.status = "dispatched" =>
+        s.view.version = s'.act.dispatchVersion]_s
 DispatchControlled ==
     [][s.act.status = "idle" /\ s'.act.status = "dispatched"
        => s.admission.live /\ s.admission.custody = "controlled"]_s
@@ -459,7 +478,6 @@ WorkLeaseBound ==
         /\ LET owner == s.routes.routeA.owner
            IN /\ owner.role = "routeA" /\ owner.issuer = "kernel"
               /\ owner.lease = LeaseFence(s.admission.fence, s.lease)
-              /\ StageWork(owner)
-              /\ \A h \in WorkHandles : StageWork(h) => h = owner]_s
+              /\ s'.workOwner = owner]_s
 
 =============================================================================
