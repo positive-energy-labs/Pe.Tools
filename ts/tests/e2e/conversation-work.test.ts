@@ -589,6 +589,9 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       "the tool directory changes the tool without selecting another conversation",
       async () => {
         const before = await p.url();
+        const beforePlace = await currentPlaceId();
+        const beforeHistory = await p.send("Page.getNavigationHistory");
+        const retainedEntry = beforeHistory.entries[beforeHistory.currentIndex];
         const requests = network.length;
         await p.click("Home / tool directory");
         await p.waitText("Find a tool");
@@ -633,15 +636,22 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
             ),
           "ordinary tool navigation creates no chat, document admission or Work association",
         ).toEqual([]);
-        // These two named moves return through the directory to the original retained Place.
-        for (let move = 0; move < 2; move++) {
-          const history = await p.send("Page.getNavigationHistory");
-          const back = history.entries[history.currentIndex - 1];
+        const history = await p.send("Page.getNavigationHistory");
+        const savedIndex = history.entries.findIndex(
+          (entry: { id: number }) => entry.id === retainedEntry.id,
+        );
+        expect(savedIndex).toBeGreaterThanOrEqual(0);
+        expect(history.currentIndex).toBeGreaterThan(savedIndex);
+        for (let index = history.currentIndex - 1; index >= savedIndex; index--) {
+          const back = history.entries[index];
           if (!back || new URL(back.url).origin !== base.origin)
             throw Error("PRECONDITION: missing directory history entry");
           await p.send("Page.navigateToHistoryEntry", { entryId: back.id });
           await p.until(
-            async () => (await p.url()) === back.url,
+            async () => {
+              const reached = await p.send("Page.getNavigationHistory");
+              return reached.entries[reached.currentIndex]?.id === back.id && (await p.url()) === back.url;
+            },
             "one directory history move settled",
           );
         }
@@ -649,6 +659,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           async () => (await p.url()) === before,
           "Back restores the exact prior tool Place",
         );
+        expect(await currentPlaceId()).toBe(beforePlace);
         expect(await draft()).toBe(message);
         expect(await composerIdentity()).toBe(officeComposer);
         expect(await workEvidence(seed.productHome)).toEqual(initial);
