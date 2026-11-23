@@ -933,10 +933,14 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       const returnEntry = pageHistory.entries[pageHistory.currentIndex];
       const origin = await p.evaluate(() => performance.timeOrigin);
       const fansPlace = await currentPlaceId();
-      const pages = ["chadds-duct-readiness", "chadds-duct-detail", "chadds-duct-readiness"];
+      const pages = [
+        { slug: "chadds-duct-readiness", label: "See the readiness breakdown" },
+        { slug: "chadds-duct-detail", label: "See the detail" },
+        { slug: "chadds-duct-readiness", label: "See the readiness breakdown" },
+      ];
       const pageIds: string[] = [];
-      for (const slug of pages) {
-        await p.clickAt(`a[href*="page=${slug}"]`);
+      for (const { slug, label } of pages) {
+        await p.click(label, "[data-chat-transcript]");
         await p.until(
           () =>
             p.evaluate((pageSlug) => {
@@ -993,7 +997,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       expect(await workEvidence(seed.productHome)).toEqual(initial);
       receipt.coverage.pageLinks = {
         hostOrigin: `http://127.0.0.1:${hostService.port}`,
-        pages,
+        pages: pages.map(({ slug }) => slug),
         pageIds,
         thread,
         sameDocument: true,
