@@ -2,13 +2,13 @@
 \* The history sequence abstracts the browser's entry tokens in stack order
 \* and the host's durable projection for each token. A saved browser address
 \* can be stale. Back and Forward activate the projection by token.
-EXTENDS Integers, Sequences, FiniteSets, TLC
+EXTENDS Integers, Sequences, FiniteSets
 
 CONSTANTS MaxEpoch, Drift
 ASSUME MaxEpoch \in Nat /\ MaxEpoch >= 1
 ASSUME Drift \in {"none", "stale_roster", "draw_raw", "sole_fallback",
                   "delete_on_retarget", "traversal_restore", "overwrite",
-                  "truncation_order", "reseed_claimed", "dedup_push",
+                  "truncation_order", "reseed_claimed", "dedup_push", "dedup_replace", "picker_drops_owned",
                   "skip_inactive_rekey", "copy_on_fork", "skip_first_seed",
                   "carry_across_keys", "stamp_unresolved", "adopt_cold_on_rejection"}
 \* Drift = injection points for mutants; "none" is the clean shape.
@@ -16,6 +16,7 @@ ASSUME Drift \in {"none", "stale_roster", "draw_raw", "sole_fallback",
 
 Keys == {"A", "B", "C"}
 NONE == "NONE"
+NoPush == <<>>
 Nat0 == 0..MaxEpoch
 ModelOf(k) == IF k = "B" THEN "B" ELSE "A"
 ValidP(v, k) == k \in Keys /\ ModelOf(k) = v
@@ -27,10 +28,10 @@ Causes == {"retarget", "traversal", "other"}
 
 VARIABLES docs, hist, cursor, nextId, epoch, admKey, admEntry,
           roster, pendEpoch, staleEpoch, drawnPlan, drawnFocus,
-          place, workHome, workLive, pend, pLaterA
+          place, workHome, workLive, pend, pLaterA, pushRequest
 vars == <<docs, hist, cursor, nextId, epoch, admKey, admEntry,
           roster, pendEpoch, staleEpoch, drawnPlan, drawnFocus,
-          place, workHome, workLive, pend, pLaterA>>
+          place, workHome, workLive, pend, pLaterA, pushRequest>>
 
 Provenance(k, value) == [key |-> k, value |-> value]
 EmptyProvenance == Provenance(NONE, NONE)
@@ -64,8 +65,8 @@ Park(snapshot, k, v, fo) ==
                             ![k].focus = IF fo # NONE THEN fo ELSE @],
          IF v # NONE /\ k \in {"A", "C"} THEN k = "A" ELSE snapshot[2]>>
 FieldHome(e, field, provenance) ==
-  IF e.supplied \in Keys THEN e.supplied
-  ELSE IF provenance.value = field THEN provenance.key ELSE NONE
+  IF provenance.value = field /\ provenance.key \in Keys THEN provenance.key
+  ELSE e.supplied
 PlanHome(e) == FieldHome(e, e.plan, e.own)
 FocusHome(e) == FieldHome(e, e.focus, e.ownF)
 ParkFields(snapshot, e, parkPlan, parkFocus) ==
@@ -88,7 +89,7 @@ Init ==
   /\ drawnPlan = NONE /\ drawnFocus = NONE /\ place = Place0
   /\ workHome = NONE /\ workLive = FALSE
   /\ pend = [active |-> FALSE, cause |-> "other"]
-  /\ pLaterA = FALSE
+  /\ pLaterA = FALSE /\ pushRequest = NoPush
 \* Directed scope (rounds 1-2): one entry already carrying plan/focus A.
 InitOneEntry ==
   /\ docs = {"A"} /\ hist = <<Entry(1, NONE, "A", "A", NONE)>>
@@ -97,11 +98,11 @@ InitOneEntry ==
   /\ drawnPlan = NONE /\ drawnFocus = NONE /\ place = Place0
   /\ workHome = NONE /\ workLive = FALSE
   /\ pend = [active |-> TRUE, cause |-> "retarget"]
-  /\ pLaterA = FALSE
+  /\ pLaterA = FALSE /\ pushRequest = NoPush
 OneEntry == Len(hist) = 1
-\* Seven BFS levels cover both traversal directions, a re-key followed by a
-\* historical claim, and a park followed by Save As. Two pushes fit the cut.
-TwoEntries == Len(hist) <= 2 /\ nextId <= 4 /\ TLCGet("level") <= 7
+\* Bound the stack and number of minted tokens by state, independent of TLC's
+\* exploration order. The navigation configs also sample address and open inputs.
+TwoEntries == Len(hist) <= 2 /\ nextId <= 4
 
 \* Start from a cold entry or a history with A and C both parked. The parked
 \* C write is newer until Back followed by a push or picker parks entry 2.
@@ -122,6 +123,7 @@ InitNavigation ==
        /\ place = [Place0 EXCEPT !["A"] = [plan |-> "A", focus |-> "A"], !["C"].plan = "X"]
        /\ workHome = "A" /\ workLive = FALSE
        /\ pend = [active |-> TRUE, cause |-> "retarget"] /\ pLaterA = FALSE
+       /\ pushRequest = NoPush
 
 Navigate(newHist, newCursor, cause) ==
   /\ hist' = newHist /\ cursor' = newCursor /\ admKey' = NONE /\ admEntry' = 0
@@ -142,36 +144,49 @@ TruncateForward ==
 
 Picker ==
   \E d \in docs :
-    LET nmt(k) == IF k = d THEN NONE ELSE k
-        move(e) == IF e.pin # NONE THEN e
-                   ELSE [e EXCEPT !.plan = IF ValidP(e.plan, d) THEN e.plan ELSE NONE,
-                                  !.focus = IF ValidF(e.focus, d) THEN e.focus ELSE NONE,
-                                  !.own = IF ValidP(e.plan, d) THEN e.own ELSE EmptyProvenance,
-                                  !.ownF = IF ValidF(e.focus, d) THEN e.ownF ELSE EmptyProvenance,
-                                  !.supplied = nmt(e.supplied), !.pin = d]
-        kept == Append(SubSeq(hist, 1, cursor - 1), move(Url)) IN
+    LET move == IF Drift = "picker_drops_owned" /\ d # Url.pin /\ d # Url.key /\ Claimed(Url)
+                THEN [Url EXCEPT !.pin = d, !.plan = NONE, !.focus = NONE]
+                ELSE [Url EXCEPT !.pin = d]
+        kept == Append(SubSeq(hist, 1, cursor - 1), move) IN
     /\ Navigate(kept, cursor, "retarget") /\ nextId' = nextId
     /\ TruncateForward
 
 Address(e) == <<e.pin, e.plan, e.focus>>
-PushAddresses == (Keys \cup {NONE}) \X PVals \X FVals
+AddressDomain == (Keys \cup {NONE}) \X PVals \X FVals
+PushAddresses == AddressDomain
 NavigationAddresses ==
-  {Address(Url), <<NONE, NONE, NONE>>, <<NONE, "X", NONE>>,
-   <<"A", "A", "A">>, <<"C", "X", NONE>>}
+  IF nextId = 2 THEN {Address(Url), <<NONE, "X", NONE>>} ELSE {Address(Url)}
+OpenableKeys == Keys
+NavigationKeys == {"A", "C"}
 
-\* An explicit history push mints a token even when router URL dedup would
-\* treat the requested address as equal to the current one.
-Link ==
-  \E address \in PushAddresses :
-    LET e == Entry(nextId, address[1], address[2], address[3], address[1])
-        dedup == Drift = "dedup_push" /\ address = Address(Url) IN
-    /\ nextId' = nextId + 1
-    /\ IF dedup
-       THEN UNCHANGED <<docs, hist, cursor, epoch, admKey, admEntry, roster,
-                        pendEpoch, staleEpoch, drawnPlan, drawnFocus,
-                        place, workHome, workLive, pend, pLaterA>>
-       ELSE /\ Navigate(Append(SubSeq(hist, 1, cursor), e), cursor + 1, "retarget")
-            /\ TruncateForward
+\* The caller submits an address before the router can deduplicate it. Taking
+\* the request off the queue is observable even if the stack is unchanged.
+RequestPush ==
+  /\ pushRequest = NoPush
+  /\ pushRequest' \in PushAddresses
+  /\ UNCHANGED <<docs, hist, cursor, nextId, epoch, admKey, admEntry, roster,
+                 pendEpoch, staleEpoch, drawnPlan, drawnFocus,
+                 place, workHome, workLive, pend, pLaterA>>
+SettlePush ==
+  /\ pushRequest # NoPush
+  /\ pushRequest' = NoPush
+  /\ LET address == pushRequest
+         sameAddress == address = Address(Url)
+         e == Entry(nextId, address[1], address[2], address[3], address[1]) IN
+     \/ /\ Drift = "dedup_push" /\ sameAddress
+        /\ UNCHANGED <<docs, hist, cursor, nextId, epoch, admKey, admEntry, roster,
+                       pendEpoch, staleEpoch, drawnPlan, drawnFocus,
+                       place, workHome, workLive, pend, pLaterA>>
+     \/ /\ Drift = "dedup_replace" /\ sameAddress
+        /\ LET replacement == [Url EXCEPT !.supplied = address[1],
+                                              !.own = EmptyProvenance,
+                                              !.ownF = EmptyProvenance]
+           IN Navigate([hist EXCEPT ![cursor] = replacement], cursor, "retarget")
+        /\ UNCHANGED <<nextId, place, pLaterA>>
+     \/ /\ ~(Drift \in {"dedup_push", "dedup_replace"} /\ sameAddress)
+        /\ Navigate(Append(SubSeq(hist, 1, cursor), e), cursor + 1, "retarget")
+        /\ nextId' = nextId + 1
+        /\ TruncateForward
 
 Reload == /\ pend' = [active |-> TRUE, cause |-> "retarget"]
           /\ UNCHANGED <<docs, hist, cursor, nextId, epoch, admKey, admEntry,
@@ -193,7 +208,7 @@ ResetAdmission(nd) ==
 Topology(nd) == ResetAdmission(nd) /\ UNCHANGED <<hist, cursor, nextId, epoch>>
 KeepStored == UNCHANGED <<place, pLaterA, workHome>>
 CloseDoc == \E d \in docs : Topology(docs \ {d}) /\ KeepStored
-OpenDoc == \E d \in Keys \ docs : Topology(docs \cup {d}) /\ KeepStored
+OpenDoc == \E d \in OpenableKeys \ docs : Topology(docs \cup {d}) /\ KeepStored
 
 \* C represents a fresh destination key in this action. Clone and detach
 \* both start a new lifetime. Closing A afterwards is a separate topology step.
@@ -262,12 +277,12 @@ Commit ==
      /\ hist' = [hist EXCEPT ![cursor] = e2]
      /\ place' = parked[1] /\ pLaterA' = parked[2]
      /\ epoch' = epoch + 1
-     /\ admKey' = k /\ admEntry' = Url.id
+     /\ admKey' = k /\ admEntry' = IF k \in Keys THEN Url.id ELSE 0
      /\ roster' = IF k \in Keys THEN "loading" ELSE "idle"
-     /\ pendEpoch' = epoch + 1
+     /\ pendEpoch' = IF k \in Keys THEN epoch + 1 ELSE -1
      /\ staleEpoch' = IF Drift = "stale_roster" /\ pendEpoch \in Nat0 THEN pendEpoch ELSE staleEpoch
      /\ pend' = [active |-> FALSE, cause |-> "other"]
-     /\ UNCHANGED <<docs, cursor, nextId, drawnPlan, drawnFocus, workHome, workLive>>
+     /\ UNCHANGED <<docs, cursor, nextId, drawnPlan, drawnFocus, workHome, workLive, pushRequest>>
 
 RosterReady ==
   /\ roster = "loading" /\ Bound
@@ -290,14 +305,14 @@ RosterReady ==
      /\ place' = parked[1] /\ pLaterA' = parked[2]
      /\ pendEpoch' = IF stale THEN pendEpoch ELSE -1
   /\ UNCHANGED <<docs, cursor, nextId, epoch, admKey, admEntry,
-        staleEpoch, drawnPlan, drawnFocus, workHome, workLive, pend>>
+        staleEpoch, drawnPlan, drawnFocus, workHome, workLive, pend, pushRequest>>
 
 Publish ==
   /\ drawnPlan' = IF Drift = "draw_raw" THEN Url.plan ELSE AdmittedPlan
   /\ drawnFocus' = IF Drift = "draw_raw" THEN Url.focus ELSE AdmittedFocus
   /\ UNCHANGED <<docs, hist, cursor, nextId, epoch, admKey, admEntry, roster,
        pendEpoch, staleEpoch, place, workHome, workLive, pend,
-       pLaterA>>
+       pLaterA, pushRequest>>
 
 BindWork == Bound /\ roster = "ready"
   /\ workHome' = admKey /\ workLive' = TRUE
@@ -334,12 +349,16 @@ Discard ==
        workLive, pend,
        pLaterA>>
 Wait == UNCHANGED vars
-Next == Picker \/ Link \/ Reload \/ Back \/ Forward \/ CloseDoc \/ OpenDoc
-        \/ Fork \/ Restart \/ Commit \/ RosterReady \/ Publish \/ BindWork
-        \/ SaveAs \/ Discard \/ Wait
+LocalNext == Picker \/ Reload \/ Back \/ Forward \/ CloseDoc \/ OpenDoc
+             \/ Fork \/ Restart \/ Commit \/ RosterReady \/ Publish \/ BindWork
+             \/ SaveAs \/ Discard \/ Wait
+Next == \/ pushRequest = NoPush /\ UNCHANGED pushRequest /\ LocalNext
+        \/ RequestPush
+        \/ SettlePush
+NextOne == LocalNext /\ UNCHANGED pushRequest
 Spec == InitNavigation /\ [][Next]_vars
-SpecOne == InitOneEntry /\ [][Next]_vars
-LiveSpec == InitOneEntry /\ [][Next]_vars /\ WF_vars(Commit)
+SpecOne == InitOneEntry /\ [][NextOne]_vars
+LiveSpec == InitOneEntry /\ [][NextOne]_vars /\ WF_vars(Commit)
             /\ WF_vars(RosterReady) /\ WF_vars(Publish)
 \* --- invariants (KernelAdmission names) ---------------------------------------
 TypeOK == docs \subseteq Keys /\ Len(hist) \in 1..3 /\ cursor \in 1..Len(hist)
@@ -353,7 +372,7 @@ TypeOK == docs \subseteq Keys /\ Len(hist) \in 1..3 /\ cursor \in 1..Len(hist)
   /\ \A k \in Keys : place[k].plan \in PVals /\ place[k].focus \in FVals
   /\ workHome \in Keys \cup {NONE} /\ workLive \in BOOLEAN
   /\ pend.active \in BOOLEAN /\ pend.cause \in Causes
-  /\ pLaterA \in BOOLEAN
+  /\ pLaterA \in BOOLEAN /\ (pushRequest = NoPush \/ pushRequest \in AddressDomain)
 SoleResolves == (Url.pin = NONE /\ Cardinality(docs) = 1) => Resolved \in docs
 PinAuthorityExact == (Bound /\ Url.pin # NONE) => admKey = Url.pin
 NoForeignDraw ==
@@ -361,7 +380,7 @@ NoForeignDraw ==
   /\ (drawnFocus # NONE => Bound /\ ValidF(drawnFocus, admKey))
 DrawSound == (drawnPlan # NONE => drawnPlan = Url.plan /\ Bound /\ roster = "ready")
   /\ (drawnFocus # NONE => drawnFocus = Url.focus /\ Bound)
-OneAdmission == (admKey = NONE => roster = "idle")
+OneAdmission == (admKey = NONE => roster = "idle" /\ admEntry = 0 /\ pendEpoch = -1)
   /\ (admKey # NONE => admEntry = Url.id)
   /\ ((drawnPlan # NONE \/ drawnFocus # NONE) => Bound)
 KeyedRetention ==
@@ -381,9 +400,16 @@ ClaimedStep ==
         (i <= Len(hist') /\ hist[i].id = hist'[i].id /\ Claimed(hist[i]))
           => Claimed(hist'[i]) ]_vars
 ExplicitPushCreatesEntry ==
-  [][ nextId' # nextId => /\ cursor' = cursor + 1 /\ Len(hist') = cursor'
+  [][ (pushRequest # NoPush /\ pushRequest' = NoPush)
+       => /\ cursor' = cursor + 1 /\ Len(hist') = cursor'
           /\ Url'.id = nextId /\ nextId' = nextId + 1
+          /\ Address(Url') = pushRequest
           /\ \A i \in 1..cursor : hist'[i] = hist[i] ]_vars
+
+PickerPreservesFields ==
+  [][ (Url'.id = Url.id /\ Url'.pin # Url.pin /\ docs' = docs)
+       => /\ Url'.plan = Url.plan /\ Url'.focus = Url.focus
+          /\ Url'.own = Url.own /\ Url'.ownF = Url.ownF ]_vars
 
 \* Of the dropped entries that can write an A/C plan, the nearest is parked
 \* last. Check its order independently of the fold and the Save As merge.
