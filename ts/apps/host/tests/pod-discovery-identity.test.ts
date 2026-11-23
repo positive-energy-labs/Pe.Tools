@@ -79,7 +79,11 @@ test.each(["Run.csx", "Helper.cs"])(
     try {
       const app = createPeRoutes({
         registrations: [],
-        store: { getState: async () => null, setState: async () => {} },
+        store: {
+          getState: async () => null,
+          moveState: async () => false,
+          setState: async () => {},
+        },
         heads: { observe: () => () => {} },
         contributionRead: async (key, hash) => {
           await content.read();

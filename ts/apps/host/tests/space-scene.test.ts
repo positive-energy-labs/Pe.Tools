@@ -8,7 +8,7 @@ import { createPeRoutes } from "../src/pe-routes.ts";
 test("saved scene bytes remain available with no native registrations, and integrity is checked", async () => {
   const app = createPeRoutes({
     registrations: [],
-    store: { getState: async () => null, setState: async () => {} },
+    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
     heads: { observe: () => () => {} },
   });
   const bytes = Buffer.from("PSC1 durable capture");

@@ -48,6 +48,9 @@ const memory = () => {
   const workspace = new RouteWorkspace({
     registrations: [{ spec: findingsWork }],
     store: {
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       getState: async ({ targetKey }) => structuredClone(saved[targetKey] ?? null),
       setState: async ({ targetKey, value }) => void (saved[targetKey] = structuredClone(value)),
     },

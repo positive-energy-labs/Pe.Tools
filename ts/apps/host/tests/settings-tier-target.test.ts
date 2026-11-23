@@ -42,7 +42,7 @@ function homeHistory() {
   const registrations = [{ spec: ductSystems.work }];
   const workspace = new RouteWorkspace({
     registrations,
-    store: { getState: async () => null, setState: async () => {} },
+    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
   });
   const timeline = hostTimeline(workspace, owner);
   const routes = createPeRoutes({ workspace, registrations, journal: owner });
@@ -212,7 +212,7 @@ test("Pea's first home write records its caller and refuses undo with a reason, 
     const before = readFileSync(wrote.path);
     const workspace = new RouteWorkspace({
       registrations: [{ spec: ductSystems.work }],
-      store: { getState: async () => null, setState: async () => {} },
+      store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
     });
     const timeline = hostTimeline(workspace, owner);
     const works = [bindWork("duct-systems", null, "first-write")];

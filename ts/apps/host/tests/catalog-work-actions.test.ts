@@ -25,6 +25,9 @@ test.each(["current", "moved", "unreadable"] as const)(
       publicationAuthor: () => "human",
       registrations: [{ spec: catalogWorkSpecs["parameter-links"] }],
       store: {
+        moveState: async () => {
+          throw new Error("Unexpected Work move in this fixture");
+        },
         getState: async () => state,
         setState: async ({ value }) => {
           state = structuredClone(value);
@@ -131,6 +134,9 @@ test("data-table governor refuses the real plan before any native request", asyn
     publicationAuthor: () => "human",
     registrations: [{ spec: catalogWorkSpecs["data-tables"] }],
     store: {
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       getState: async () => state,
       setState: async ({ value }) => {
         state = value;

@@ -345,6 +345,9 @@ test("journal, Work and pointer owners refuse before storage or executor access"
   const workspace = new RouteWorkspace({
     registrations: [],
     store: {
+      moveState: async () => {
+        throw new Error("Unexpected Work move in this fixture");
+      },
       getState: async () => {
         storage++;
         return null;

@@ -85,6 +85,9 @@ async function admit(workspace: RouteWorkspace) {
 const memory = (): RouteDocumentStore => {
   const state = new Map<string, unknown>();
   return {
+    moveState: async () => {
+      throw new Error("Unexpected Work move in this fixture");
+    },
     getState: async ({ targetKey, route }) => structuredClone(state.get(`${targetKey}\0${route}`)),
     setState: async ({ targetKey, route, value }) => {
       state.set(`${targetKey}\0${route}`, structuredClone(value));

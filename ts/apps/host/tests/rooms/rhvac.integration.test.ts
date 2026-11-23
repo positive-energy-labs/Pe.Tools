@@ -48,6 +48,9 @@ test.skipIf(process.env.PE_DEMO_JET !== "1")(
         publicationAuthor: () => "human",
         registrations: [{ spec: takeoffsWork }],
         store: {
+          moveState: async () => {
+            throw new Error("Unexpected Work move in this fixture");
+          },
           getState: async () => state,
           setState: async ({ value }) => {
             state = structuredClone(value);
