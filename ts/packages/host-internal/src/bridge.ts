@@ -1,7 +1,7 @@
 import { Context, type Effect, type PubSub, Schema } from "effect";
 import type { HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { BridgeStateSnapshot, Lane, ValidationIssue } from "@pe/host-contracts/contracts";
-import type { DocumentRef } from "@pe/agent-contracts";
+import type { DocumentActTarget, DocumentRef } from "@pe/agent-contracts";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import type { NativeDispatchHandle } from "./dispatch.ts";
 import type { ReadingDemand } from "./native-read.ts";
@@ -144,10 +144,11 @@ export class RevitBridge extends Context.Service<
       bridgeSessionId?: string,
       openDocumentId?: string | null,
       requestId?: string,
+      documentAct?: DocumentActTarget,
     ) => Effect.Effect<
       {
         value: unknown;
-        target: { session: string; document: string | null; documentRef?: DocumentRef };
+        target: { session: string; document: string | null; documentRef?: DocumentRef; documentKey?: string };
       },
       BridgeError | NoRevitSession
     >;

@@ -1,9 +1,8 @@
 import { z } from "zod";
-
-declare const documentKeyBrand: unique symbol;
+import type { DocumentKey as SdkDocumentKey } from "@pe/host-contracts/pe-revit-contract";
 
 /** The SDK mints this address. Its spelling is opaque to consumers. */
-export type DocumentKey = string & { readonly [documentKeyBrand]: true };
+export type DocumentKey = SdkDocumentKey;
 
 export const documentKeySchema = z.custom<DocumentKey>(
   (value) => typeof value === "string" && value.length > 0,
@@ -11,7 +10,7 @@ export const documentKeySchema = z.custom<DocumentKey>(
 );
 
 export const documentKeyCodec = z.codec(z.string(), documentKeySchema, {
-  decode: (value) => value as DocumentKey,
+  decode: (value) => documentKeySchema.parse(value),
   encode: (key) => key,
 });
 

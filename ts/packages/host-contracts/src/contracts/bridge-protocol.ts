@@ -90,8 +90,27 @@ export type BridgeRegistrationAck = Schema.Schema.Type<typeof bridgeRegistration
 
 /** `openId` is the SDK bridge's open-lifetime id when the snapshot carries `documentIdentity`.
  * `address` is null until the document is saved (detached, new, or an EditFamily family). */
+const bridgeOpenFenceSchema = Schema.Struct({
+  incarnationId: Schema.String,
+  openId: Schema.String,
+  keyEpoch: Schema.Int,
+});
+
+const bridgeDocumentLineageEventSchema = Schema.Struct({
+  lineageId: Schema.String,
+  seq: Schema.Int,
+  incarnationId: Schema.String,
+  kind: Schema.Literals(["save-as", "detach", "clone"]),
+  fromKey: Schema.String,
+  toKey: Schema.String,
+  fromFence: Schema.optional(Schema.NullOr(bridgeOpenFenceSchema)),
+  toFence: Schema.optional(Schema.NullOr(bridgeOpenFenceSchema)),
+});
+
 export const bridgeDocumentSnapshotSchema = Schema.Struct({
   openId: Schema.String,
+  key: nullableString,
+  fence: Schema.optional(Schema.NullOr(bridgeOpenFenceSchema)),
   title: Schema.String,
   address: nullableString,
   isFamilyDocument: Schema.Boolean,
@@ -114,6 +133,7 @@ export const bridgeStateSnapshotSchema = Schema.Struct({
   activeDocumentTitle: nullableString,
   // DOCUMENT_IDENTITY_AUTHORITY only when the payload attested every openId; anything else is no join.
   documentIdentity: nullableString,
+  documentLineage: Schema.optional(Schema.NullOr(Schema.Array(bridgeDocumentLineageEventSchema))),
   hasActiveDocument: Schema.Boolean,
   openDocuments: Schema.Array(bridgeDocumentSnapshotSchema),
   revitVersion: Schema.String,
@@ -195,6 +215,8 @@ export const bridgeRequestSchema = Schema.Struct({
   operationKey: Schema.String,
   payloadJson: Schema.String,
   requestId: Schema.String,
+  targetDocumentKey: nullableString,
+  targetDocumentFence: Schema.optional(Schema.NullOr(bridgeOpenFenceSchema)),
 });
 export type BridgeRequest = Schema.Schema.Type<typeof bridgeRequestSchema>;
 

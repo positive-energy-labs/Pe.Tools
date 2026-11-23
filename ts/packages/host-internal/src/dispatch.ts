@@ -8,7 +8,7 @@ import type {
 } from "./request-contracts.d.ts";
 import { Clock, Context, Deferred, Effect, Exit, Queue, Ref, Schema } from "effect";
 import { randomUUID } from "node:crypto";
-import type { DocumentRef } from "@pe/agent-contracts/target";
+import type { DocumentActTarget, DocumentRef } from "@pe/agent-contracts";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import type { ReadingDemand } from "./native-read.ts";
@@ -100,6 +100,8 @@ type Job = {
   readonly payloadJson: string;
   readonly bytes: number;
   readonly openDocumentId: string | undefined;
+  readonly targetDocumentKey: string | undefined;
+  readonly targetDocumentFence: BridgeStateSnapshot["openDocuments"][number]["fence"];
   readonly requestId: string;
   readonly demand?: ReadingDemand;
   readonly label?: string;
@@ -665,6 +667,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               payloadJson,
               openDocumentId,
               derivedCommand: command,
+              targetDocumentKey: job?.targetDocumentKey,
+              targetDocumentFence: job?.targetDocumentFence,
             },
           }),
         );
@@ -915,6 +919,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       bridgeSessionId?: string,
       openDocumentId?: string | null,
       requestId?: string,
+      documentAct?: DocumentActTarget,
     ) {
       // The SDK adapter supplies one exact attachment. Census goes through `list`.
       // `op.cancel` is the exception in two ways: the request it names picks the session (an
@@ -960,7 +965,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
 
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.flatMap(
-          enqueue(session, operationKey, payload, openDocumentId, requestId),
+          enqueue(session, operationKey, payload, openDocumentId, requestId, undefined, undefined, documentAct),
           (handle) => restore(handle.answer),
         ),
       );
@@ -974,12 +979,18 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
+      documentAct?: DocumentActTarget,
     ) {
       const state = yield* Ref.get(session.state);
       const selectedDocument =
         openDocumentId === null
           ? undefined
           : (openDocumentId ?? state.openDocuments.find((document) => document.isActive)?.openId);
+      const document = state.openDocuments.find(
+        (document) => document.openId === selectedDocument,
+      );
+      const targetDocumentKey = documentAct?.key ?? document?.key ?? undefined;
+      const targetDocumentFence = documentAct?.fence ?? document?.fence ?? undefined;
 
       // Interruption-safe enqueue: nothing below allocates a place (depth, request, job) before
       // `leave` is installed to retire it, and the waiter is interruptible only while it waits.
@@ -998,6 +1009,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             Buffer.byteLength(operationKey) +
             Buffer.byteLength(wireId) +
             Buffer.byteLength(selectedDocument ?? "") +
+            Buffer.byteLength(targetDocumentKey ?? "") +
+            Buffer.byteLength(targetDocumentFence ? JSON.stringify(targetDocumentFence) : "") +
             Buffer.byteLength(command ?? "");
           if (bytes > limits.itemBytes)
             return yield* Effect.fail(
@@ -1021,6 +1034,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             payloadJson,
             bytes,
             openDocumentId: selectedDocument,
+            targetDocumentKey,
+            targetDocumentFence,
             requestId: wireId,
             demand,
             label,
@@ -1083,6 +1098,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             document:
               state.openDocuments.find((document) => document.openId === result.openDocumentId)
                 ?.address ?? null,
+            documentKey: result.openDocumentId === selectedDocument ? targetDocumentKey : undefined,
           },
         })),
       };

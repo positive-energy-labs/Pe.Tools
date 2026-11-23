@@ -153,9 +153,8 @@ public sealed class World {
             new SourceRevision(RevisionKind.Observed, SpaceWorld.Epoch(p.Doc), Version(p.Doc), null), Matrix(p.Transform), SceneSourceState.Loaded))
             .Concat(this._unread.Select(p => new SourceObservation(new Placement(this.HostDocumentKey, p.UniqueId), null,
                 new SourceRevision(RevisionKind.Unavailable, null, null, RevisionUnavailableReason.SourceUnread), Matrix(p.Transform), p.State))).ToArray();
-        // Unsaved tracker keys use the SDK open id, not GetDocumentKey's wrapper hash.
         var ledgerHost = PeDocumentIdentity.TryGetOpenId(host, out var openId)
-            ? DocumentKey.For(host, openId).Value : this.HostDocumentKey;
+            && PeDocumentIdentity.TryGetKey(openId, out var key) ? key : this.HostDocumentKey;
         GeometryLedger.Sources(ledgerHost, this._partitions.Select(p => p.DocumentKey));
         this.BuiltUtc = DateTime.UtcNow;
     }

@@ -33,13 +33,22 @@ public enum BridgeFrameKind {
 ///     <c>Address</c> is the cloud model GUID or absolute path; null until the document is saved
 ///     (detached, new, or opened by <c>EditFamily</c>). The address follows SaveAs; <c>OpenId</c> does not change.
 /// </summary>
+public sealed record BridgeOpenFence(string IncarnationId, string OpenId, int KeyEpoch);
+
+public sealed record BridgeDocumentLineageEvent(
+    string LineageId, long Seq, string IncarnationId, string Kind, string FromKey, string ToKey,
+    BridgeOpenFence? FromFence, BridgeOpenFence? ToFence
+);
+
 public sealed record BridgeDocumentSnapshot(
     string OpenId,
     string Title,
     string? Address,
     bool IsFamilyDocument,
     bool IsActive,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] string? ProjectHome
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] string? ProjectHome,
+    string? Key = null,
+    BridgeOpenFence? Fence = null
 );
 
 public sealed record BridgeStateSnapshot(
@@ -60,7 +69,8 @@ public sealed record BridgeStateSnapshot(
     List<BridgeDocumentSnapshot> OpenDocuments,
     List<HostRuntimeAssemblyData> RuntimeAssemblies,
     // BridgeProtocol.DocumentIdentity only when every listed id was attested by the SDK authority; else null.
-    string? DocumentIdentity
+    string? DocumentIdentity,
+    List<BridgeDocumentLineageEvent>? DocumentLineage = null
 );
 
 // Vocabulary: a SESSION is one Revit process incarnation; a CONNECTION is one WS attachment to it.
@@ -102,7 +112,9 @@ public sealed record BridgeRequest(
     string OperationKey,
     string PayloadJson,
     string? OpenDocumentId = null,
-    string? DerivedCommand = null
+    string? DerivedCommand = null,
+    string? TargetDocumentKey = null,
+    BridgeOpenFence? TargetDocumentFence = null
 );
 
 public sealed record BridgeResponse(
