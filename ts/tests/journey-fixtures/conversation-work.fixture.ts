@@ -136,8 +136,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
   const workUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey(OFFICE_ADDRESS))}`;
   const retainedPage = "15";
   const placeId = "cac00000-0000-4000-8000-000000000011";
-  // Real older Places carry only an exact open ref; the Work producer carries no `from`.
-  const placeUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey({ session: "closed-session", openId: "closed-open" }))}&contextRadiusFt=${encodeURIComponent(retainedPage)}`;
+  const placeUrl = `${workUrl}&contextRadiusFt=${encodeURIComponent(retainedPage)}`;
   const unsavedUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey(UNSAVED_REF))}`;
   for (const [kind, id] of Object.entries(CONVERSATION_THREADS)) {
     const office = kind === "office";
@@ -195,7 +194,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
                     id: "office-document",
                     name: "Office model",
                     address: OFFICE_ADDRESS,
-                    refs: [{ session: "closed-session", openId: "closed-open" }],
+                    key: fixtureDocumentKey(OFFICE_ADDRESS),
                   },
                 ]
               : unsaved
@@ -204,7 +203,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
                       id: "unsaved-document",
                       name: "Unsaved design",
                       address: null,
-                      refs: [UNSAVED_REF],
+                      key: fixtureDocumentKey(UNSAVED_REF),
                     },
                   ]
                 : [],
