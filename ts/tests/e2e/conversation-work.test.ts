@@ -239,7 +239,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
     };
     const toolsCollapsed = async () =>
       new URL(await p.url()).pathname === "/pea" &&
-      (await p.has("Expand tools")) &&
+      (await p.has(/^Expand tools$/i)) &&
       (await p.read<boolean>(`(() => {
         const root = document.querySelector('section[data-slot="pane"][data-pane-id="tools"]');
         return Boolean(root && [...root.querySelectorAll('[data-route-tab]')].every(e => !e.getClientRects().length));
@@ -259,7 +259,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       );
     };
     const choosePlace = async (label: string | RegExp) => {
-      if (await p.has("Expand tools")) await p.click("Expand tools");
+      if (await p.has(/^Expand tools$/i)) await p.click(/^Expand tools$/i);
       await p.click(label, '[aria-label="Places"]');
     };
     const draft = () =>
@@ -302,7 +302,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       ).toEqual(Object.fromEntries(before.searchParams));
       expect(after.hash).toBe(before.hash);
       expect(await currentPlaceId(), "thread selection preserves the exact Place").toBe(place);
-      expect(await p.has("Expand tools")).toBe(false);
+      expect(await p.has(/^Expand tools$/i)).toBe(false);
       expect(await workEvidence(seed.productHome)).toEqual(initial);
     };
     const composerIdentity = async () => {
@@ -503,7 +503,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       );
       await headTargets();
       // Opening Work can fit Threads by folding the chat to its rail; reveal it before reading it.
-      await p.click("Expand chat", undefined, async () =>
+      await p.click(/^Expand chat$/i, undefined, async () =>
         p.read<boolean>(
           `[...document.querySelectorAll('textarea[aria-label="Message"],input[aria-label="Message"]')].some(${visible})`,
         ),
@@ -615,7 +615,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           new URL(await p.url()).searchParams.get("target"),
           "the directory never inherits another tool's subject",
         ).toBeNull();
-        await p.click("Expand chat", undefined, async () =>
+        await p.click(/^Expand chat$/i, undefined, async () =>
           p.read<boolean>(
             `[...document.querySelectorAll('textarea[aria-label="Message"],input[aria-label="Message"]')].some(${visible})`,
           ),
@@ -768,7 +768,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       await p.waitText("Office model");
       await p.waitText("3 unfinished");
       expect(await p.count('[role="dialog"]')).toBe(0);
-      await p.click("Expand chat", undefined, async () =>
+      await p.click(/^Expand chat$/i, undefined, async () =>
         p.read<boolean>(
           `[...document.querySelectorAll('textarea[aria-label="Message"],input[aria-label="Message"]')].some(${visible})`,
         ),
@@ -1198,9 +1198,8 @@ test("persisted Work edit, stale writer, subject switch and undo share the real 
   };
   try {
     await page.open(new URL("/pea", process.env.WEB_BASE_URL).href);
-    await page.until(
-      () => page.count('textarea[aria-label="Message"],input[aria-label="Message"]'),
-      "real composer ready for HTTP witness",
+    await page.click(/^Expand chat$/i, undefined, async () =>
+      Boolean(await page.count('textarea[aria-label="Message"],input[aria-label="Message"]')),
     );
     const initial = await request(target);
     expect(initial.status).toBe(200);
