@@ -43,8 +43,12 @@ function shape(type: ts.Type): Shape {
   if (type.isUnion()) return { union: type.types.map(shape) };
   if (type.flags & ts.TypeFlags.String) return "string";
   // The SDK's opaque key is a JSON string. Its generated unique-symbol brand is type-only.
-  if (type.aliasSymbol?.name === "DocumentKey" && type.isIntersection() &&
-      type.types.some((part) => part.flags & ts.TypeFlags.String)) return "string";
+  if (
+    type.aliasSymbol?.name === "DocumentKey" &&
+    type.isIntersection() &&
+    type.types.some((part) => part.flags & ts.TypeFlags.String)
+  )
+    return "string";
   if (type.flags & ts.TypeFlags.Number) return "number";
   if (type.flags & ts.TypeFlags.Boolean) return "boolean";
   if (checker.isTupleType(type)) throw Error(`Unsupported SDK tuple ${checker.typeToString(type)}`);
