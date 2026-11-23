@@ -12,7 +12,6 @@ Matches(row, native, position, token) ==
     /\ position = row.cursor
     /\ token.id = row.token.id
     /\ token.claimed = row.token.claimed
-    /\ (IF token.lineage = NoValue THEN 0 ELSE 1) = row.token.lineage.filter
 
 ReplayInit ==
     /\ Init /\ ~loading
@@ -38,7 +37,6 @@ Advance ==
          [] row.kind = "reload" -> FinishReload
          [] row.kind = "back" -> Back
          [] row.kind = "forward" -> Forward
-         [] row.kind = "record" -> RecordField(CHOOSE value \in Values : TRUE)
          [] OTHER -> FALSE
     /\ Matches(Trace[step'], stack', cursor', observed')
 

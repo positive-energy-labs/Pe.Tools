@@ -150,8 +150,10 @@ test("An unresolved entry seeds once on first claim, including on Back", () => {
   const host = inventory(second, cut([aDoc], [], memory(a, { plan: "seed" })));
   const first = load(claim(traverse(host, "one")), { plan: "seed" });
   expect(admissionVisible(first)).toEqual({ plan: "seed" });
-  const discarded = advanceAdmission(first, { kind: "discard" });
-  const repeated = load(claim(advanceAdmission(discarded, { kind: "restart" })), { plan: "seed" });
+  // Reload, restart and discard are model-only actions (wave 5); a production field replace on the
+  // claimed entry reaches the same no-reseed state.
+  const cleared = advanceAdmission(first, { kind: "replace-fields", fields: {} });
+  const repeated = load(claim(cleared), { plan: "seed" });
   expect(admissionVisible(repeated)).toEqual({});
   expect(current(repeated).last).toEqual(aDoc);
 });

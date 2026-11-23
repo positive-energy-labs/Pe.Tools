@@ -31,38 +31,19 @@ import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 
 type LeaseState = "pending" | "loading" | "active" | "failed" | "unloading" | "disposed";
 type LeaseVerdict = "none" | "failed" | "retired";
-
-/** The lease-owned snapshot consumers read; never a writable registration. */
-export interface RoutePublication {
-  readonly key: string;
-  readonly generation: number;
-  readonly state: LeaseState;
-  readonly verdict: LeaseVerdict;
-}
-
-/** A retained action ref minted at publish; executed only via its lease. */
-export interface BandAction {
-  readonly key: string;
-  readonly contribution: string;
-  readonly generation: number;
-}
-
 type Withdraw = () => void;
-type ActionFn = (...args: never[]) => unknown;
 
+// Model actions with no production caller (action refs, dispatch, retire-again, late cleanup,
+// outlet introspection) are checked in ContributionLease.tla only (root ruling, wave 5).
 interface LeaseCore {
   readonly key: string;
   readonly declaration: object;
   readonly generation: number;
   state: LeaseState;
   verdict: LeaseVerdict;
-  settles: number;
   loaded: boolean;
   loadPending: boolean;
-  refMinted: boolean;
   pendingUnmount: boolean;
-  retireEcho: boolean;
-  lateEcho: boolean;
   withdraw: Withdraw | null;
   readonly kids: Map<string, (() => void) | undefined>;
   settleDisposed: () => void;
@@ -71,12 +52,10 @@ interface LeaseCore {
   readonly listeners: Set<() => void>;
 }
 
+/** The one executable generation per contribution key. */
 interface Outlets {
   nextGen: number;
   active: LeaseCore | null;
-  slotOwner: LeaseCore | null;
-  eager: LeaseCore | null;
-  readonly childOwners: Map<string, LeaseCore>;
 }
 
 export interface ContributionLease {
@@ -84,7 +63,6 @@ export interface ContributionLease {
   readonly generation: number;
   state(): LeaseState;
   verdict(): LeaseVerdict;
-  publication(): RoutePublication;
   /** In-flight async load completed; fenced off once retired. */
   loaded(): void;
   /** In-flight async load failed; settles once in loading, ignored after retire. */
@@ -93,17 +71,8 @@ export interface ContributionLease {
   publish(produce: () => Withdraw): boolean;
   /** Attach a child lease (portal/option/publisher/header ref). False after retire. */
   attachChild(id: string, cleanup?: () => void): boolean;
-  /** Detach a child and clear its shared outlet entry in the same step. */
   detachChild(id: string): void;
-  hasChild(id: string): boolean;
-  ownsChildOutlet(id: string): boolean;
-  /** Mint a retained action ref; only an active lease mints. */
-  action(key: string, fn: (...args: never[]) => unknown): BandAction | null;
-  /** Execute a retained ref iff this lease is the active generation. */
-  dispatch(action: BandAction, ...args: never[]): boolean;
   retire(): void;
-  retireAgain(): void;
-  lateCleanup(): void;
   /** Observe lifecycle transitions (publish, fail, retire, dispose). */
   subscribe(listener: () => void): () => void;
   readonly whenDisposed: Promise<void>;
@@ -117,9 +86,6 @@ export interface ContributionRegistry {
 export function createContributionRegistry(): ContributionRegistry {
   const identity = {};
   const outlets = new Map<string, Outlets>();
-  const actions = new WeakMap<BandAction, { lease: LeaseCore; fn: ActionFn }>();
-
-  const journalOf = new Map<string, { gen: number; activeAtExec: number }>();
 
   type TraceAction = Extract<
     import("@pe/runtime/trace-port").RuntimeTraceEvent,
@@ -136,34 +102,23 @@ export function createContributionRegistry(): ContributionRegistry {
   const outletFor = (key: string): Outlets => {
     let outlet = outlets.get(key);
     if (!outlet) {
-      outlet = { nextGen: 1, active: null, slotOwner: null, eager: null, childOwners: new Map() };
+      outlet = { nextGen: 1, active: null };
       outlets.set(key, outlet);
     }
     return outlet;
   };
 
-  // Generation-fenced sweep: clear each shared entry only if it still
-  // names this lease, so a predecessor can never strip its successor.
+  // Generation-fenced: a predecessor can never strip its successor.
   const sweep = (outlet: Outlets, core: LeaseCore) => {
-    if (outlet.slotOwner === core) outlet.slotOwner = null;
     if (outlet.active === core) outlet.active = null;
-    if (outlet.eager === core) outlet.eager = null;
-    for (const [id, owner] of outlet.childOwners) {
-      if (owner === core) outlet.childOwners.delete(id);
-    }
   };
 
   const settle = (core: LeaseCore, verdict: Exclude<LeaseVerdict, "none">) => {
-    if (core.verdict !== "none") return;
-    core.verdict = verdict;
-    core.settles += 1;
+    if (core.verdict === "none") core.verdict = verdict;
   };
 
-  const collapseKids = (outlet: Outlets, core: LeaseCore) => {
-    for (const [id, cleanup] of core.kids) {
-      cleanup?.();
-      if (outlet.childOwners.get(id) === core) outlet.childOwners.delete(id);
-    }
+  const collapseKids = (core: LeaseCore) => {
+    for (const cleanup of core.kids.values()) cleanup?.();
     core.kids.clear();
   };
 
@@ -188,12 +143,6 @@ export function createContributionRegistry(): ContributionRegistry {
       generation: core.generation,
       state: () => core.state,
       verdict: () => core.verdict,
-      publication: () => ({
-        key: core.key,
-        generation: core.generation,
-        state: core.state,
-        verdict: core.verdict,
-      }),
       loaded() {
         if (!core.loadPending) return;
         core.loadPending = false;
@@ -211,23 +160,18 @@ export function createContributionRegistry(): ContributionRegistry {
         core.state = "failed";
         settle(core, "failed");
         notify(core);
-        collapseKids(outlet, core);
-        core.lateEcho = true;
+        collapseKids(core);
         trace("fail-load", core);
       },
       publish(produce) {
         if (core.state !== "loading" || !core.loaded) return false;
         if (outlet.active && outlet.active !== core) return false;
-        // Fence FIRST: state and shared outlets transition before the
+        // Fence FIRST: state and the executable outlet transition before the
         // producer callback runs, so a nested publish (this lease or the
         // next generation) sees an active owner and is refused instead of
         // leaving two active generations.
         core.state = "active";
-        core.refMinted = true;
         outlet.active = core;
-        outlet.slotOwner = core;
-        outlet.eager = core;
-        for (const id of core.kids.keys()) outlet.childOwners.set(id, core);
         notify(core);
         core.withdraw = produce();
         trace("publish", core);
@@ -237,78 +181,32 @@ export function createContributionRegistry(): ContributionRegistry {
         if (core.state !== "loading" && core.state !== "active") return false;
         if (core.kids.has(id)) return false;
         core.kids.set(id, cleanup);
-        if (core.state === "active") outlet.childOwners.set(id, core);
         trace("attach", core);
         return true;
       },
       detachChild(id) {
         core.kids.delete(id);
-        // The detach clears the shared outlet entry in the same step;
-        // dropping the ref alone leaks the outlet (Lifetime Gap 2).
-        if (outlet.childOwners.get(id) === core) outlet.childOwners.delete(id);
         trace("detach", core);
-      },
-      hasChild: (id) => core.kids.has(id),
-      ownsChildOutlet: (id) => outlet.childOwners.get(id) === core,
-      action(key, fn) {
-        if (core.state !== "active" || !core.refMinted) return null;
-        const ref: BandAction = Object.freeze({
-          key,
-          contribution: core.key,
-          generation: core.generation,
-        });
-        actions.set(ref, { lease: core, fn });
-        return ref;
-      },
-      dispatch(ref, ...args: never[]) {
-        const held = actions.get(ref);
-        if (!held || held.lease !== core) return false;
-        if (core.state !== "active" || outlet.active !== core) return false;
-        journalOf.set(core.key, { gen: core.generation, activeAtExec: core.generation });
-        trace("dispatch", core);
-        held.fn(...args);
-        return true;
       },
       retire() {
         if (core.state !== "active" && core.state !== "loading" && core.state !== "failed") return;
-        // Fence FIRST: capture callbacks, leave "active", clear shared
-        // outlets and settle BEFORE any callback runs. A re-entrant
-        // retire from inside a cleanup sees "unloading" and returns, so
-        // withdrawal and child cleanups can never run twice.
+        // Fence FIRST: capture callbacks, leave "active", clear the outlet
+        // and settle BEFORE any callback runs. A re-entrant retire from
+        // inside a cleanup sees "unloading" and returns, so withdrawal and
+        // child cleanups can never run twice.
         const withdraw = core.withdraw;
         core.withdraw = null;
         const kids = [...core.kids.values()];
         core.kids.clear();
         sweep(outlet, core);
         settle(core, "retired");
-        if (journalOf.get(core.key)?.gen === core.generation) journalOf.delete(core.key);
         core.state = "unloading";
         core.pendingUnmount = true;
-        core.retireEcho = true;
-        core.lateEcho = true;
         notify(core);
         trace("retire", core);
         withdraw?.();
         for (const cleanup of kids) cleanup?.();
         queueMicrotask(() => finishTeardown(outlet, core));
-      },
-      retireAgain() {
-        if (!core.retireEcho) return;
-        if (core.state !== "unloading" && core.state !== "disposed") return;
-        core.retireEcho = false;
-        trace("retire-again", core);
-      },
-      lateCleanup() {
-        if (!core.lateEcho) return;
-        if (
-          core.state !== "disposed" &&
-          core.state !== "failed" &&
-          !(core.state === "unloading" && !core.pendingUnmount)
-        )
-          return;
-        core.lateEcho = false;
-        sweep(outlet, core);
-        trace("late-cleanup", core);
       },
       subscribe(listener) {
         core.listeners.add(listener);
@@ -335,13 +233,9 @@ export function createContributionRegistry(): ContributionRegistry {
         generation: outlet.nextGen++,
         state: "loading",
         verdict: "none",
-        settles: 0,
         loaded: false,
         loadPending: true,
-        refMinted: false,
         pendingUnmount: false,
-        retireEcho: false,
-        lateEcho: false,
         withdraw: null,
         kids: new Map(),
         settleDisposed,

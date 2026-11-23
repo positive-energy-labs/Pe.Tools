@@ -10,9 +10,7 @@ const capture = z.array(
   z
     .discriminatedUnion("action", [
       z.object({ action: z.literal("publish"), ...minted }),
-      z.object({ action: z.literal("receipt"), ...minted }),
       z.object({ action: z.literal("dispatch"), ...minted, accepted: z.boolean() }),
-      z.object({ action: z.literal("undo"), id: minted.id, accepted: z.boolean() }),
     ])
     .and(z.object({ kind: z.literal("kernel-frame"), source: z.int().positive() })),
 );
@@ -20,9 +18,8 @@ const events = capture.parse(JSON.parse(readFileSync(path, "utf8")));
 if (new Set(events.map((event) => event.source)).size !== 1)
   throw Error("A witness follows one shell kernel");
 const stale = events.findIndex((event) => event.action === "dispatch" && !event.accepted);
-const lastUndo = events.findLastIndex((event) => event.action === "undo" && !event.accepted);
-if (stale < 0 || lastUndo < 0 || !events.some((event) => event.action === "undo" && event.accepted))
-  throw Error("The capture must include a refused frame and both undo outcomes");
+if (stale < 0 || !events.some((event) => event.action === "dispatch" && event.accepted))
+  throw Error("The capture must include a refused and an accepted frame dispatch");
 
 const witness = "TraceKernelCompositionWitness";
 const encode = (event: (typeof events)[number]) =>
@@ -31,7 +28,7 @@ const encode = (event: (typeof events)[number]) =>
   ", id |-> " +
   event.id +
   ", version |-> " +
-  ("version" in event ? event.version : 0) +
+  event.version +
   ", accepted |-> " +
   ("accepted" in event && event.accepted ? "TRUE" : "FALSE") +
   "]";
@@ -43,13 +40,10 @@ const outputs = {
     "EXTENDS TraceKernelComposition",
     "Events == <<" + events.map(encode).join(",\n           ") + ">>",
     "AcceptedStale == [Events EXCEPT ![" + (stale + 1) + "].accepted = TRUE]",
-    "AcceptedExpiredUndo == [Events EXCEPT ![" + (lastUndo + 1) + "].accepted = TRUE]",
     "====",
   ].join("\n"),
   [witness + ".cfg"]: config("Events"),
   [witness + "__Mutant_AcceptedStale.cfg"]: "\\* target: TraceConforms\n" + config("AcceptedStale"),
-  [witness + "__Mutant_AcceptedExpiredUndo.cfg"]:
-    "\\* target: TraceConforms\n" + config("AcceptedExpiredUndo"),
 };
 const written: string[] = [];
 try {

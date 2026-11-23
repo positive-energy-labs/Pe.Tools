@@ -63,12 +63,14 @@ test("two mounted typed routes publish only the addressed route's band", async (
   const fingerprint = workFingerprintSchema.parse(`builtin-closure:${"0".repeat(64)}`);
   const root = createRootRoute({
     component: () => (
-      <RouteControlsProvider>
-        <BandOutlet />
-        {modules.map((module) => (
-          <TypedShell key={module.spec.key} module={module} fingerprint={fingerprint} />
-        ))}
-      </RouteControlsProvider>
+      <ShellKernelRoot>
+        <RouteControlsProvider>
+          <BandOutlet />
+          {modules.map((module) => (
+            <TypedShell key={module.spec.key} module={module} fingerprint={fingerprint} />
+          ))}
+        </RouteControlsProvider>
+      </ShellKernelRoot>
     ),
   });
   const router = createRouter({
@@ -90,16 +92,18 @@ test("the shell attaches only its current owner's host across retained route swi
   function Shell() {
     const path = useRouterState({ select: (state) => state.location.pathname });
     return (
-      <RouteControlsProvider>
-        <BandOutlet className="pe-appbar-situation" />
-        {(["duct-systems", "fans"] as const).map((route) => (
-          <Activity key={route} mode={path === `/${route}` ? "visible" : "hidden"}>
-            <RouteBand route={route}>
-              <span data-slot="situation-band">{route} controls</span>
-            </RouteBand>
-          </Activity>
-        ))}
-      </RouteControlsProvider>
+      <ShellKernelRoot>
+        <RouteControlsProvider>
+          <BandOutlet className="pe-appbar-situation" />
+          {(["duct-systems", "fans"] as const).map((route) => (
+            <Activity key={route} mode={path === `/${route}` ? "visible" : "hidden"}>
+              <RouteBand route={route}>
+                <span data-slot="situation-band">{route} controls</span>
+              </RouteBand>
+            </Activity>
+          ))}
+        </RouteControlsProvider>
+      </ShellKernelRoot>
     );
   }
   const root = createRootRoute({ component: Shell });
@@ -153,10 +157,12 @@ test("a host route with no Work draws one band and no Timeline", async () => {
   const fingerprint = workFingerprintSchema.parse(`builtin-closure:${"0".repeat(64)}`);
   const root = createRootRoute({
     component: () => (
-      <RouteControlsProvider>
-        <BandOutlet />
-        <TypedShell module={pea} fingerprint={fingerprint} />
-      </RouteControlsProvider>
+      <ShellKernelRoot>
+        <RouteControlsProvider>
+          <BandOutlet />
+          <TypedShell module={pea} fingerprint={fingerprint} />
+        </RouteControlsProvider>
+      </ShellKernelRoot>
     ),
   });
   const router = createRouter({

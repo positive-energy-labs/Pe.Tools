@@ -113,10 +113,13 @@ Projection ==
                 THEN [ComputeChrome EXCEPT !.connection = "external"] ELSE ComputeChrome,
      slots |-> FrameSlots, inventory |-> s.cut.inv.result, notices |-> Notices]
 
+\* Without chrome undo (wave 5, C10) the drawer moves only in Apply, which also moves
+\* act.status, so an "unversioned_drawer" mutant is equivalent and was retired. Production
+\* still versions every chrome change; kernel.test.ts reads the retained view's old chrome.
 Version ==
     <<s.admission.fence, s.admission.live, s.admission.custody, CutBases(s.cut), s.lease,
       DOMAIN Slots, IF Drift = "unversioned_layout" THEN FALSE ELSE Wide,
-      IF Drift = "unversioned_drawer" THEN 0 ELSE s.drawer.rev,
+      s.drawer.rev,
       s.act.seq, IF Drift = "unversioned_status" THEN "idle" ELSE s.act.status>>
 
 \* Identity models possession of the privately minted object, distinct
@@ -145,9 +148,7 @@ CurrentBasis == [attachment |-> s.admission.attachment, cut |-> CutBases(s.cut),
                  lease |-> s.lease, rev |-> s.intent.rev]
 Attempt(seq, status, fence, basis, evidence) ==
     [seq |-> seq, status |-> status, fence |-> fence, basis |-> basis,
-     evidence |-> evidence, ack |-> FALSE, undo |-> None, dispatchVersion |-> None]
-Receipt(a) ==
-    [fence |-> a.fence, basis |-> a.basis, status |-> "ready", before |-> s.drawer.open]
+     evidence |-> evidence, ack |-> FALSE, dispatchVersion |-> None]
 
 Init ==
     \E workload \in {"frame", "host", "work"} :
@@ -282,7 +283,7 @@ Apply ==
     /\ \/ ApplyGuard
        \/ Drift = "apply_skips_recheck"
        \/ /\ Drift = "apply_observed" /\ ApplyBasis
-    /\ s' = [s EXCEPT !.act.status = "applied", !.act.undo = Receipt(s.act),
+    /\ s' = [s EXCEPT !.act.status = "applied",
                       !.act.dispatchVersion = None,
                       !.drawer.open = ~@, !.drawer.rev = @ + 1]
 
@@ -296,24 +297,9 @@ AckHeld ==
     /\ s.act.status = "held" /\ ~s.act.ack
     /\ s' = [s EXCEPT !.act.ack = TRUE]
 
-UndoBound(r) ==
-    /\ s.admission.live /\ s.admission.custody = "controlled" /\ r.basis = CurrentBasis
-    /\ r.fence = s.act.fence /\ r.basis = s.act.basis
-
-SettleUndo(r) ==
-    /\ s.act.status = "applied"
-    /\ r = s.act.undo \/ Drift = "undo_foreign"
-    /\ s.act.undo.status = "ready" \/ (Drift = "undo_twice" /\ r.status = "fired")
-    /\ LET fire == UndoBound(r) \/ Drift = "undo_unbound"
-                   \/ (Drift = "undo_foreign" /\ r.basis = CurrentBasis)
-       IN s' = [s EXCEPT !.act.undo = [r EXCEPT !.status = IF fire THEN "fired" ELSE "refused"],
-                         !.drawer.open = IF fire THEN r.before ELSE @,
-                         !.drawer.rev = IF fire THEN @ + 1 ELSE @]
-
 Drain ==
     /\ s.act.status \in Settled
     /\ s.act.status # "held" \/ s.act.ack \/ Drift = "drain_unacked"
-    /\ IF s.act.status = "applied" THEN s.act.undo.status # "ready" ELSE TRUE
     /\ s' = [s EXCEPT !.act = Attempt(s.act.seq, "idle", None, None, None),
                       !.intent.seal = None]
 
@@ -355,9 +341,6 @@ ActInputs ==
     \/ Apply
     \/ \E status \in {"held", "failed", "unknown", "discarded"} : Settle(status)
     \/ AckHeld
-    \/ /\ s.act.undo # None
-       /\ \E r \in {s.act.undo, [s.act.undo EXCEPT !.fence = InvocationFence(s.admission.fence, 0)]} :
-              SettleUndo(r)
     \/ Drain
 
 CutInputs ==
@@ -465,11 +448,6 @@ HeldNeedsAck ==
     [][s.act.status = "held" /\ s'.act.status = "idle" => s.act.ack]_s
 AppliedSettlesOnce ==
     [][s.act.status = "applied" => s'.act.status \in {"applied", "idle"}]_s
-UndoMatchesAct ==
-    [][s'.drawer # s.drawer /\ s.act.status = "applied" => UndoBound(s'.act.undo)]_s
-UndoSettlesOnce ==
-    [][s.act.status = "applied" /\ s'.act.status = "applied" /\ s.act.undo.status # "ready"
-       => s'.act.undo = s.act.undo /\ s'.drawer = s.drawer]_s
 WorkOwnedByPair ==
     [][s'.work # s.work => s.admission.live /\ s'.work = s.work \cup {s.admission.key}]_s
 WorkLeaseBound ==

@@ -11,6 +11,8 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { ChromeSettings } from "./chrome-settings";
 import { RouteControlsProvider } from "./route-controls";
+import { ShellKernelRoot } from "#/shell/kernel-root";
+import { shellTestPorts } from "#/shell/kernel-places.test-support";
 import { SurfaceHostProvider } from "./surface-host";
 
 vi.mock("./options", () => ({
@@ -30,9 +32,11 @@ test("a primary route's settings section appears inside the Settings popover, an
   const root = createRootRoute({
     component: () => (
       <SurfaceHostProvider>
-        <RouteControlsProvider>
-          <ChromeSettings />
-        </RouteControlsProvider>
+        <ShellKernelRoot {...shellTestPorts}>
+          <RouteControlsProvider>
+            <ChromeSettings />
+          </RouteControlsProvider>
+        </ShellKernelRoot>
       </SurfaceHostProvider>
     ),
   });

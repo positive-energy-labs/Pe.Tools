@@ -44,7 +44,7 @@ type ReachedEntry = Readonly<{
   checkpoint?: AdmissionEntry;
 }>;
 type Binding = { phase: "idle" } | { phase: "loading" | "ready"; read: AdmissionRead };
-type Arrival = "retarget" | "traversal" | "restart";
+type Arrival = "retarget" | "traversal";
 type TraceScope = { symbols: Map<string, object> };
 export type AdmissionState = Readonly<{
   entries: readonly AdmissionEntry[];
@@ -70,7 +70,7 @@ export type AdmissionAction =
       result: { kind: "pushed"; token: string; position?: number } | { kind: "blocked" };
     }
   | { kind: "traverse"; token: string; reached?: ReachedEntry }
-  | { kind: "reload" | "restart" | "claim" | "discard" }
+  | { kind: "claim" }
   | {
       kind: "roster-ready";
       read: AdmissionRead;
@@ -415,12 +415,6 @@ function transition(state: AdmissionState, action: AdmissionAction): AdmissionSt
       return claim(state);
     case "roster-ready":
       return rosterReady(state, action);
-    case "reload":
-      return arrive(state, "retarget");
-    case "restart":
-      return arrive(state, "restart");
-    case "discard":
-      return replaceActive(state, { ...active(state), fields: {}, own: new Map(), supplied: null });
     case "pick": {
       const target = unique(state.cut.documents, action.key);
       if (!target) return state;

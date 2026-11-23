@@ -11,15 +11,13 @@ type EntryToken = Readonly<{
   id: string;
   claimed: true;
   admission?: AdmissionEntry;
-  lineage: Readonly<Record<string, { family: string | null; value: string }>>;
 }>;
 type EntryState = HistoryLocation["state"] & { peRouterEntry?: EntryToken };
 export type EntryHistory = RouterHistory & {
   recordAdmission?(entry: AdmissionEntry): void;
-  recordEntryFields?(family: string, fields: readonly string[]): void;
 };
 type EntryEvent = Readonly<{
-  kind: "reach" | "PUSH" | "REPLACE" | "BACK" | "FORWARD" | "GO" | "reject" | "record";
+  kind: "reach" | "PUSH" | "REPLACE" | "BACK" | "FORWARD" | "GO" | "reject";
   href: string;
   token: EntryToken;
   rejectedTraversal?: "BACK" | "FORWARD" | "GO";
@@ -35,12 +33,10 @@ export function reachedRouterEntry(state: EntryState): EntryToken | null {
   return state.peRouterEntry ?? null;
 }
 
-const mint = (search: string): EntryToken => ({
+// Field provenance is admission's (`AdmissionEntry.own`); the token carries identity only.
+const mint = (): EntryToken => ({
   id: globalThis.crypto.getRandomValues(new Uint32Array(4)).join("-"),
   claimed: true,
-  lineage: Object.fromEntries(
-    Array.from(new URLSearchParams(search), ([field, value]) => [field, { family: null, value }]),
-  ),
 });
 
 function publish(location: HistoryLocation, token: EntryToken): EntryToken {
@@ -56,7 +52,7 @@ function publish(location: HistoryLocation, token: EntryToken): EntryToken {
 
 function claim(location: HistoryLocation): EntryToken {
   const state: EntryState = location.state;
-  return publish(location, state.peRouterEntry ?? mint(location.search));
+  return publish(location, state.peRouterEntry ?? mint());
 }
 
 export function createRouterEntryHistory(
@@ -103,7 +99,7 @@ export function createRouterEntryHistory(
   };
   const write = (href: string, state: EntryState, push: boolean) => {
     const next = locationAt(href, { ...state, __TSR_index: index() + Number(push) });
-    const token = publish(next, push ? mint(next.search) : routerEntryToken(current.state));
+    const token = publish(next, push ? mint() : routerEntryToken(current.state));
     if (push) native.pushState(nativeState(next, token), "", href);
     else native.replaceState(nativeState(next, token), "", href);
     current = next;
@@ -193,23 +189,6 @@ export function createRouterEntryHistory(
       native.replaceState(nativeState(current, updated), "");
       publish(current, updated);
     },
-    recordEntryFields(family: string, fields: readonly string[]) {
-      const state: EntryState = current.state;
-      const token = routerEntryToken(state);
-      const search = new URLSearchParams(current.search);
-      const changed = fields.flatMap((field) => {
-        const value = search.get(field);
-        const previous = token.lineage[field];
-        return value === null || (previous?.family === family && previous.value === value)
-          ? []
-          : [[field, { family, value }] as const];
-      });
-      if (!changed.length || readNativeState()?.peRouterEntry?.id !== token.id) return;
-      const updated = { ...token, lineage: { ...token.lineage, ...Object.fromEntries(changed) } };
-      native.replaceState(nativeState(current, updated), "");
-      publish(current, updated);
-      emit("record");
-    },
   });
 }
 
@@ -227,11 +206,7 @@ export function createMemoryEntryHistory(
       return history.location;
     },
     push(href, state, options) {
-      history.push(
-        href,
-        { ...state, peRouterEntry: mint(new URL(href, "http://memory").search) },
-        options,
-      );
+      history.push(href, { ...state, peRouterEntry: mint() }, options);
     },
     replace(href, state, options) {
       history.replace(href, { ...state, peRouterEntry: claim(history.location) }, options);

@@ -10,7 +10,7 @@ import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-p
 import { expect, test, vi } from "vite-plus/test";
 import { createAdmission } from "./admission";
 import { createAdmissionPlaceStore } from "./admission-store";
-import { createShellKernel, type ShellUndo } from "./kernel";
+import { createShellKernel } from "./kernel";
 
 const kernel = () =>
   createShellKernel({
@@ -43,11 +43,6 @@ function cut(epoch: number, rev: number, failure?: string): ShellCut {
   };
 }
 
-function undoOf(result: ReturnType<ReturnType<typeof kernel>["frame"]["dispatch"]>): ShellUndo {
-  if (result.kind !== "applied" || !result.undo) throw Error("Expected a reversible act");
-  return result.undo;
-}
-
 test("a retained frame reads immutable bytes and only the current minted view can dispatch", () => {
   const { frame, root } = kernel();
   const before = frame.view();
@@ -76,14 +71,18 @@ test("a cut ratchets by domain, preserves failure, and rejects a torn attachment
   expect(frame.view()).toBe(opening);
   root.offer(cut(2, 0, "inventory unavailable"), true);
   const failed = frame.view();
-  expect(frame.read(failed)?.chrome.notice).toBe("inventory unavailable");
+  // The frame publishes the ratcheted cut itself; no derived chrome copy (wave 5, C5).
+  expect(frame.read(failed)?.cut?.Inventory.outcome).toEqual({
+    kind: "failure",
+    error: "inventory unavailable",
+  });
   root.offer(cut(1, 9), true);
   expect(frame.view()).toBe(failed);
   root.offer(cut(2, 0), true);
   expect(frame.view()).toBe(failed);
   root.offer(cut(2, 1), true);
-  expect(frame.read(frame.view())?.chrome.notice).toBeNull();
-  expect(frame.read(failed)?.chrome.inventory).toEqual({
+  expect(frame.read(frame.view())?.cut?.Inventory.outcome.kind).toBe("success");
+  expect(frame.read(failed)?.cut?.Inventory.outcome).toEqual({
     kind: "failure",
     error: "inventory unavailable",
   });
@@ -253,38 +252,19 @@ test("contributions publish through their own route lease and withdraw on retire
   unsubscribe();
 });
 
-test("reentrant publication cannot bind a reversal to a different basis", () => {
-  const { frame, root } = kernel();
-  const release = frame.subscribe(() => {
-    root.reach("later entry");
-  });
-  const receipt = undoOf(frame.dispatch(frame.view(), { kind: "drawer", value: true }));
-  expect(frame.undo(receipt)).toBe(false);
-  expect(frame.read(frame.view())?.chrome.drawer).toBe(true);
-  release();
-});
-
-test("records a real frame admission and undo witness for KernelComposition", () => {
+test("records a real frame admission witness for KernelComposition", () => {
   const events: RuntimeTraceEvent[] = [];
   const stop = setRuntimeTraceSink((event) => events.push(event));
   try {
-    const { frame, root } = kernel();
+    const { frame } = kernel();
     const opening = frame.view();
-    const receipt = undoOf(frame.dispatch(opening, { kind: "drawer", value: true }));
+    expect(frame.dispatch(opening, { kind: "drawer", value: true }).kind).toBe("applied");
     expect(frame.dispatch(opening, { kind: "pinned", value: true }).kind).toBe("stale");
     expect(frame.dispatch({ ...frame.view() }, { kind: "pinned", value: true }).kind).toBe("stale");
-    expect(frame.undo({ ...receipt })).toBe(false);
-    expect(frame.undo(receipt)).toBe(true);
-    expect(frame.undo(receipt)).toBe(false);
-    const another = undoOf(frame.dispatch(frame.view(), { kind: "pinned", value: true }));
-    root.reach("different entry");
-    expect(frame.undo(another)).toBe(false);
+    expect(frame.dispatch(frame.view(), { kind: "pinned", value: true }).kind).toBe("applied");
   } finally {
     stop();
   }
-  expect(events.some((event) => event.kind === "kernel-frame" && event.action === "receipt")).toBe(
-    true,
-  );
   const capture = process.env.PE_KERNEL_CAPTURE;
   if (capture) writeFileSync(capture, JSON.stringify(events));
 });
