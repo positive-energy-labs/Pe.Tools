@@ -1,4 +1,3 @@
-import { fixtureDocumentKey } from "../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp, stateFixture } from "../isolated-home/storage.ts";
 // @vitest-environment jsdom
 import { stableFanKey } from "@pe/ducts-web/calc/model";
@@ -49,6 +48,7 @@ import { admittedReceiptStamps } from "../../apps/host/src/receipt-export.ts";
 import { canonicalRouteInput, actionStatusSchema } from "@pe/agent-contracts";
 import "@pe/fans-web/mount";
 import { TypedShell } from "../../apps/web/src/shell/typed-shell.tsx";
+import { withTestHistory } from "../../apps/web/src/shell/route-address.test-support.ts";
 import { module as fans } from "@pe/fans-web/route";
 import { routeRegistry } from "../../apps/web/src/route/registry.ts";
 import { peReadings, bindActionReadings } from "../../apps/web/src/host/resource-stream.ts";
@@ -64,7 +64,7 @@ const trace = vi.hoisted(() => ({
   http: [] as any[],
   fetch: vi.fn(),
   base: "",
-  target: null as any,
+  documentKey: "",
   holdPlan: () => Promise.resolve(),
 }));
 // These Work journeys do not import Pods; bootstrap otherwise outlives the isolated host's home.
@@ -189,7 +189,6 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
     planPending = true;
     return releasePlan.promise;
   };
-  let bridge: any;
   const roster = nativeResponseSchema("ducts.snapshot.roster").parse({
     ...rosterCapture,
     vocabulary: VOCABULARY,
@@ -215,8 +214,10 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
   const native = Layer.effect(
     HostNativeRead,
     Effect.gen(function* () {
-      bridge = yield* connectTestBridge();
-      trace.target = bridge.target;
+      const bridge = yield* connectTestBridge();
+      const document = bridge.openDocuments.find(({ openId }) => openId === bridge.target.openId);
+      if (!document?.key) return yield* Effect.die("The selected fixture document has no key");
+      trace.documentKey = document.key;
       yield* Effect.forkScoped(
         Effect.forever(
           Queue.take(bridge.outgoing).pipe(
@@ -499,7 +500,7 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
     originalDirty(request, scope);
   };
   let search = new URLSearchParams({
-    target: fixtureDocumentKey(trace.target),
+    target: trace.documentKey,
     thread: "f05-probe",
     fan: JSON.stringify({
       kind: "ids",
@@ -512,7 +513,7 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
     }),
   });
   const listeners = new Set<() => void>();
-  const address = {
+  const address = withTestHistory({
     read: () => new URLSearchParams(search),
     write: (next: URLSearchParams) => {
       search = new URLSearchParams(next);
@@ -524,7 +525,7 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
         listeners.delete(f);
       };
     },
-  };
+  });
   const root = createRootRoute({
     validateSearch: (s: Record<string, unknown>) => s,
     component: () => (
@@ -560,11 +561,15 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
         <RouterProvider router={router} />
       </StandaloneBand>,
     );
-    await vi.waitFor(
-      () => expect(trace.mounts.at(-1)?.owner()?.scope.key.binding).toBe("document"),
+    const mount = await vi.waitFor(
+      () => {
+        const current = trace.mounts.at(-1);
+        expect(current?.target()).toMatchObject({ kind: "document", key: trace.documentKey });
+        expect(current.owner()?.scope.key.binding).toBe("document");
+        return current;
+      },
       { timeout: 20000 },
     );
-    const mount = trace.mounts.at(-1);
     await mount.whenReady();
     // ADR 0042 removed the browser journal's implicit receipt subscription; this transport witness owns its consumer.
     if (journey === "watched publications")
@@ -589,7 +594,7 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
             "work.apply",
             {
               params: { route: "fans" },
-              query: { open: `${trace.target.session}/${trace.target.openId}` },
+              query: { target: trace.documentKey },
             },
             host.base,
           ),
