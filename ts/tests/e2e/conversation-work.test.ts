@@ -940,7 +940,22 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       ];
       const pageIds: string[] = [];
       for (const { slug, label } of pages) {
-        await p.click(label, "[data-chat-transcript]");
+        // An inline link can wrap around a line break. Activate the focused link with Enter.
+        await p.until(
+          () =>
+            p.evaluate((name) => {
+              const links = document.querySelectorAll<HTMLAnchorElement>(
+                "[data-chat-transcript] a[href]",
+              );
+              const link = [...links].find(
+                (anchor) => anchor.getClientRects().length && anchor.innerText.trim() === name,
+              );
+              link?.focus();
+              return link !== undefined && document.activeElement === link;
+            }, label),
+          `focus the visible Page link "${label}"`,
+        );
+        await p.press("Enter");
         await p.until(
           () =>
             p.evaluate((pageSlug) => {
