@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { regionCode, roomsWork } from "@pe/rooms-contract/product";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -42,8 +43,8 @@ async function fixture(withPage = false) {
     });
   let workspace = makeWorkspace();
   const key = {
-    binding: "address" as const,
-    target: address("C:/model.rvt"),
+    binding: "document" as const,
+    target: fixtureDocumentKey(address("C:/model.rvt")),
     route: "parameter-links",
   };
   const body = nativeRecordings("sdk-revit.detail.parameter-links").responses[
@@ -200,8 +201,13 @@ test.each([false, true])(
       heads: () => ({
         revision: 1,
         targets: targets.map((ref) => ({
-          request: { kind: "open" as const, ref },
-          admission: { revision: 1, at: "2026-11-08T05:00:00.000Z", via: "local" as const },
+          request: { kind: "document" as const, key: f.key.target },
+          admission: {
+            lifetime: ref,
+            revision: 1,
+            at: "2026-11-08T05:00:00.000Z",
+            via: "local" as const,
+          },
         })),
       }),
     });
@@ -568,8 +574,13 @@ test("E9 a queued Page command loses authority before its first effect", async (
     heads: () => ({
       revision: 1,
       targets: targets.map((ref) => ({
-        request: { kind: "open" as const, ref },
-        admission: { revision: 1, at: "2026-11-08T05:00:00.000Z", via: "local" as const },
+        request: { kind: "document" as const, key: f.key.target },
+        admission: {
+          lifetime: ref,
+          revision: 1,
+          at: "2026-11-08T05:00:00.000Z",
+          via: "local" as const,
+        },
       })),
     }),
   });

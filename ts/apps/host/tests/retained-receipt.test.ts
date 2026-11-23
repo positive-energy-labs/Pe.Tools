@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/agent-contracts";
 import { expect, test } from "vite-plus/test";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
@@ -16,7 +17,6 @@ import {
   persistActionReceipt,
   persistReceipt,
   projectActionReceipt,
-  address as documentAddress,
   retainedDocumentRefSchema,
   retainedWorkKeySchema,
   projectRetainedDocument,
@@ -296,13 +296,18 @@ test("captures share retained document and Work projection without promoting his
     target: "C:\\Original.rvt",
     from: old,
   });
-  expect(
-    sameReceiptWork(address, {
-      binding: "address",
-      route: "families",
-      target: documentAddress("C:\\original.rvt"),
-    }),
-  ).toBe(true);
+  const key = documentKeySchema.parse("project:file:c:/original.rvt");
+  expect(sameReceiptWork(address, { binding: "document", route: "families", target: key })).toBe(
+    false,
+  );
+  const canonical = retainedWorkKeySchema.parse({
+    binding: "document",
+    route: "families",
+    target: key,
+  });
+  expect(sameReceiptWork(canonical, { binding: "document", route: "families", target: key })).toBe(
+    true,
+  );
 });
 
 test("retained original-id observation and retry preserve disk identity and do not resolve a new label", async () => {

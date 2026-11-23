@@ -1,10 +1,11 @@
+import { sameReceiptWork } from "./receipt-work.ts";
+import type { retainedConsumedSchema, retainedRefusalSchema } from "./receipt-evidence.ts";
 import { blobRefSchema } from "./blob-ref.ts";
 import { z } from "zod";
 import type { GraphJsonValue } from "./route-graph.ts";
 import {
   canonicalWorkKey,
   workKeySchema,
-  workKey,
   type RouteStateSpec,
   type WorkKey,
 } from "./route-state.ts";
@@ -32,13 +33,9 @@ export function workHandleForRoute(route: string) {
     })
     .describe(`The route:${route} Work handle { key, revision }.`);
 }
-/**
- * The one handle every stored Work read and write returns (ADR 0030 rule 9): the canonical key and
- * revision. Call it after the Save As carry-over ran, since the handle no longer carries `from`.
- */
+/** The stored Work identity and revision, without fields from its carrier request. */
 export function workHandle(scope: WorkKey, revision: number): WorkHandle {
-  const { from: _from, ...key } = canonicalWorkKey(scope) as WorkKey & { from?: unknown };
-  return { key: key as WorkKey, revision };
+  return { key: canonicalWorkKey(scope), revision };
 }
 export type WorkPath = readonly (string | number)[];
 export const workPathSchema = z.array(z.union([z.string(), z.number()]));
@@ -200,17 +197,18 @@ export interface Command<I = unknown, R = unknown> {
   };
 }
 
-export function receiptsForWork<R extends { consumes: Consumed[]; refusal?: CommandRefusal }>(
-  rows: readonly R[],
-  key: import("./route-state.ts").WorkKey,
-): R[] {
-  const id = workKey(key);
-  const matches = (items: Consumed[]) =>
-    items.some((item) => item.kind === "work" && workKey(item.probe.handle.key) === id);
+export function receiptsForWork<
+  R extends {
+    consumes: z.output<typeof retainedConsumedSchema>[];
+    refusal?: z.output<typeof retainedRefusalSchema>;
+  },
+>(rows: readonly R[], key: import("./route-state.ts").WorkKey): R[] {
+  const matches = (items: z.output<typeof retainedConsumedSchema>[]) =>
+    items.some((item) => item.kind === "work" && sameReceiptWork(item.probe.handle.key, key));
   return rows.filter(
     (row) =>
       matches(row.consumes) ||
-      (row.refusal?.kind === "stale_revision" && workKey(row.refusal.handle.key) === id) ||
+      (row.refusal?.kind === "stale_revision" && sameReceiptWork(row.refusal.handle.key, key)) ||
       (row.refusal?.kind === "stale" && matches(row.refusal.consumed)),
   );
 }

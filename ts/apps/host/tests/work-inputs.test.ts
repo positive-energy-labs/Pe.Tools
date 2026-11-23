@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
@@ -70,8 +71,8 @@ const admission = {
 const terminalSubject = elementSubject({
   uniqueId: "6d52156a-3876-4d76-b641-341454252f26-00000004",
 });
-const key = bindWork("fans", address("C:\\Models\\A.rvt"));
-const other = bindWork("fans", address("C:\\Models\\B.rvt"));
+const key = bindWork("fans", fixtureDocumentKey(address("C:\\Models\\A.rvt")));
+const other = bindWork("fans", fixtureDocumentKey(address("C:\\Models\\B.rvt")));
 const identity = { build: "build-1", catalog: nativeCatalogIdentity() };
 const bounds = { maxBytes: 1_000_000, maxTakings: 100 };
 /** The real builtin Fans admission, held open until the test ends (or `retire` closes it). */

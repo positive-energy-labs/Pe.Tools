@@ -20,7 +20,7 @@ import type { DocumentRef, Receipt } from "@pe/agent-contracts";
 import { sdkSessionSelectionSchema } from "@pe/agent-contracts";
 import {
   addressSchema,
-  sameAddress,
+  documentKeySchema,
   bindWork,
   documentRefSchema,
   documentRows,
@@ -293,84 +293,38 @@ export function createPeRoutes(options: PeRoutesOptions) {
     route: string,
     shape: "read" | "write",
     caller: Caller,
-    lookup?: PeRouteInvocation["document"],
+    _lookup?: PeRouteInvocation["document"],
   ) {
     const scope = workKey(url, route, shape);
     if (scope instanceof Response || scope.binding === "workspace" || scope.binding === "host")
       return scope;
-    const shared = caller.kind === "human" || caller.kind === "pea" || caller.kind === "anonymous";
-    // Saved Addresses remain usable offline. An explicit open/from claim must match real inventory.
-    if (shared && scope.binding === "address" && !scope.from) return scope;
-    const exact =
-      scope.binding === "open" ? scope.open : scope.binding === "address" ? scope.from : undefined;
-    if (shared && exact && lookup) {
-      const row = await lookup(exact);
-      if (
-        row.session !== exact.session ||
-        row.openId !== exact.openId ||
-        (scope.binding === "address" &&
-          (row.address === null || !sameAddress(scope.target, row.address)))
-      )
-        return json(
-          { ok: false, error: "Route Work target Address does not match its exact open document." },
-          403,
-        );
-      return bindWork(route, row.address, undefined, exact);
-    }
+    if (caller.kind === "human" || caller.kind === "pea" || caller.kind === "anonymous")
+      return scope;
     const refused = (error: string) => json({ ok: false, error, hint: error }, 403);
     const thread = callerThread(caller);
-    if (!shared && !thread)
-      return refused("Document-owned route Work requires this caller's thread targets.");
-    let documents;
+    if (!thread) return refused("Document-owned Work requires a thread target.");
+    const head = threadHead(thread);
     try {
-      const entries = z.array(z.unknown()).parse(await options.navigation?.documents());
-      documents = entries.flatMap((entry) => {
-        const ref = documentRefSchema.strip().safeParse(entry);
-        if (!ref.success) return [];
-        // An unsaved/foreign relative path has no Address, but keeps its exact open identity.
-        const address = addressSchema.safeParse((entry as { address?: unknown }).address);
-        return [{ ...ref.data, address: address.success ? address.data : null }];
-      });
+      const entries = z
+        .array(
+          documentRefSchema.extend({
+            key: documentKeySchema.nullable(),
+            address: addressSchema.nullable(),
+            projectHome: z.string().nullable().optional(),
+          }),
+        )
+        .parse(await options.navigation?.documents());
+      const matching = entries.filter((doc) => doc.key === scope.target);
+      if (matching.length !== 1) return refused("Route Work target is closed or ambiguous.");
+      const [doc] = matching;
+      if (!doc) return refused("Route Work document is closed.");
+      const targeted = head?.targets.some(({ request }) => request.key === doc.key);
+      return targeted
+        ? scope
+        : refused("Route Work target must be one of this thread's documents.");
     } catch {
-      return refused("Current document bindings are unavailable; retained Work has not changed.");
+      return refused("Current document bindings are unavailable.");
     }
-    const head = thread ? threadHead(thread) : null;
-    const targeted = (doc: (typeof documents)[number]) =>
-      shared ||
-      head?.targets.some(({ request }) =>
-        request.kind === "open"
-          ? request.ref.session === doc.session && request.ref.openId === doc.openId
-          : request.session === doc.session &&
-            doc.address !== null &&
-            sameAddress(request.address, doc.address),
-      );
-    const ref = scope.binding === "open" ? scope.open : scope.from;
-    const matching = documents.filter((doc) =>
-      ref
-        ? doc.session === ref.session && doc.openId === ref.openId
-        : scope.binding === "address" &&
-          doc.address !== null &&
-          sameAddress(scope.target, doc.address) &&
-          targeted(doc),
-    );
-    // Retained Work makes no native freshness claim. A closed lifetime keeps its authored key.
-    if (shared && matching.length === 0) return scope;
-    if (matching.length !== 1)
-      return refused(
-        "Route Work target is closed or ambiguous; name an exact current open document.",
-      );
-    const doc = matching[0]!;
-    if (
-      scope.binding === "address" &&
-      (doc.address === null || !sameAddress(scope.target, doc.address))
-    )
-      return refused("Route Work target Address does not match its exact open document.");
-    if (!targeted(doc))
-      return refused(
-        "Route Work target must be one of this thread's documents, even under Full. Retained Work has not changed.",
-      );
-    // Identity and revision checks govern shared Work; thread targets only constrain trust adapters.
-    return bindWork(route, doc.address, undefined, { session: doc.session, openId: doc.openId });
   }
   const views = new RouteViewStore(() => work.admittedRoutes());
   const workReads = new OwnerReads();
@@ -445,6 +399,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
             .array(
               documentRefSchema.extend({
                 address: addressSchema.nullable(),
+                key: documentKeySchema.nullable(),
                 projectHome: z.string().nullable().optional(),
               }),
             )
@@ -536,6 +491,20 @@ export function createPeRoutes(options: PeRoutesOptions) {
     }
     if (method === "GET" && declared.id === "family.spec") {
       const scope = readSessionScope(Object.fromEntries(request.headers));
+      if (scope.documentKey) {
+        const document = (await options.navigation?.documents()) ?? [];
+        const matches = z
+          .array(
+            z.object({
+              key: documentKeySchema.nullable(),
+              projectHome: z.string().nullable().optional(),
+            }),
+          )
+          .parse(document)
+          .filter((row) => row.key === scope.documentKey);
+        if (matches.length > 1) return json({ error: "ambiguous" }, 409);
+        return familySpecAsset(url, undefined, matches[0]?.projectHome);
+      }
       const document =
         scope.bridgeSessionId && scope.openDocumentId && invocation.document
           ? await invocation.document({
@@ -618,9 +587,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
       try {
         const query = url.searchParams;
         const catalog = await options.capabilityCatalog.read({
-          bridgeSessionId:
-            scope.binding === "open" ? scope.open.session : (query.get("session") ?? undefined),
-          openDocumentId: scope.binding === "open" ? scope.open.openId : undefined,
+          bridgeSessionId: query.get("session") ?? undefined,
+          documentKey: query.get("target") ?? undefined,
           session: query.has("sdk")
             ? sdkSessionSelectionSchema.parse(JSON.parse(query.get("sdk")!))
             : undefined,
@@ -936,37 +904,22 @@ export function createPeRoutes(options: PeRoutesOptions) {
 }
 
 /**
- * The WorkKey a request names: `?work=<id>` for a standalone workspace, `?target=<address>` for
- * document-scoped Work, neither for the host-only Work. `open=<session>/<openId>` is the exact
- * document lifetime: alone it keys an unsaved document's retained Work; beside a Target it is what
- * a Save As migration carries over from.
+ * A request names a workspace with `?work=<id>` or document Work with `?target=<DocumentKey>`.
+ * A request with neither names host-only Work.
  */
 function workKey(url: URL, route: string, shape: "read" | "write"): WorkKey | Response {
-  const query = (name: string) => url.searchParams.get(name)?.trim() || undefined;
   const invalid = (error: string) =>
     json(shape === "read" ? { error } : { ok: false, kind: "error", error, hint: error }, 400);
-  const work = query("work");
-  const target = query("target");
+  if (url.searchParams.has("open")) return invalid("Expected a document key");
+  const work = url.searchParams.get("work")?.trim();
+  const target = url.searchParams.get("target");
   if (work) {
     if (target || work.length > 200) return invalid("Provide exactly one Work key");
     return bindWork(route, null, work);
   }
-  const open = query("open");
-  let ref: { session: string; openId: string } | undefined;
-  if (open) {
-    const cut = open.indexOf("/");
-    const parsed = documentRefSchema.safeParse({
-      session: open.slice(0, Math.max(cut, 0)),
-      openId: open.slice(cut + 1),
-    });
-    if (cut < 1 || !parsed.success)
-      return invalid("invalid open document: expected <session>/<openId>");
-    ref = parsed.data;
-  }
-  if (!target) return bindWork(route, null, undefined, ref);
-  const parsed = addressSchema.safeParse(target);
-  if (!parsed.success) return invalid("invalid Target: expected a document Address");
-  return bindWork(route, parsed.data, undefined, ref);
+  if (target === null) return bindWork(route, null);
+  const parsed = documentKeySchema.safeParse(target);
+  return parsed.success ? bindWork(route, parsed.data) : invalid("Expected a document key");
 }
 
 /**
@@ -1383,17 +1336,12 @@ function* hostPeRoutes(
         session.connected && session.sessionId
           ? (session.state?.openDocuments ?? []).flatMap((doc) => {
               const address = addressSchema.safeParse(doc.address).data ?? null;
-              const matching =
-                request.kind === "open"
-                  ? session.sessionId === request.ref.session && doc.openId === request.ref.openId
-                  : session.sessionId === request.session &&
-                    address !== null &&
-                    sameAddress(address, request.address);
-              return matching
+              return doc.key === request.key
                 ? [
                     {
                       ref: { session: session.sessionId!, openId: doc.openId },
                       address,
+                      key: documentKeySchema.safeParse(doc.key).data ?? null,
                       name: doc.title,
                     },
                   ]
@@ -1456,6 +1404,7 @@ function* hostPeRoutes(
               session: session.sessionId!,
               openId: document.openId,
               address: document.address ?? null,
+              key: documentKeySchema.safeParse(document.key).data ?? null,
               projectHome: document.projectHome ?? null,
             }))
           : [],

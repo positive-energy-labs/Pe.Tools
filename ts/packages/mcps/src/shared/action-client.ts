@@ -15,6 +15,7 @@ import {
   actionAdmissionSchema,
   ADMISSION_RESEND_HEADER,
   type ExecutionTarget,
+  type DocumentKey,
   type Command,
   type WorkHandle,
   actionReceiptSchema,
@@ -166,7 +167,7 @@ export async function recoverAction(
   id: string,
   key: string,
   input: Record<string, unknown>,
-  target: ExecutionTarget | undefined,
+  target: ExecutionTarget | DocumentKey | undefined,
   base = "",
   waitMs = Infinity,
   resolveSession?: (session: string) => Promise<string>,
@@ -186,6 +187,11 @@ export async function recoverAction(
   }
   const script = retainedScriptIntent(key, input, original.input);
   if (script) ({ key, input } = script);
+  if (typeof target === "string") {
+    if (original.target.kind !== "document" || original.target.key !== target)
+      throw Error(`Action '${id}' already holds a different intent or target document key`);
+    target = original.target;
+  }
   if (
     resolveSession &&
     target?.kind === "document" &&

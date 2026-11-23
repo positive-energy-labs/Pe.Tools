@@ -55,6 +55,7 @@ export class NativeReads extends Context.Service<
       waitForRetirement?: boolean,
       demand?: ReadingDemand,
       label?: string,
+      documentKey?: string,
     ) => Effect.Effect<NativeAnswer<A>, DoorFailure>;
     readonly state: (owner: RequestIdentityData) => CausalTerminalState;
     readonly settle: (owner: RequestIdentityData) => Effect.Effect<CausalTerminalState>;
@@ -94,9 +95,12 @@ export class NativeReads extends Context.Service<
         waitForRetirement = false,
         demand?: ReadingDemand,
         label?: string,
+        documentKey?: string,
       ) {
         const descriptor = read.descriptor;
-        const identity = canonicalJson(Schema.decodeUnknownSync(Schema.Json)(descriptor));
+        const identity = canonicalJson(
+          Schema.decodeUnknownSync(Schema.Json)([descriptor, documentKey ?? null]),
+        );
         if (Buffer.byteLength(identity) > limits.keyBytes)
           return yield* busy("Native read identity exceeds its byte bound");
         return yield* Effect.uninterruptibleMask((restore) =>
@@ -159,6 +163,7 @@ export class NativeReads extends Context.Service<
                       },
                     },
                     label,
+                    documentKey,
                   ),
                 );
                 if (Exit.isFailure(acquired)) {

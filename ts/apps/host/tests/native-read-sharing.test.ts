@@ -985,6 +985,7 @@ test.each([false, true])(
               Effect.succeed({
                 session: "session",
                 openId: "open-a",
+                key: null,
                 address: addressSchema.parse("C:/model.rvt"),
               }),
           },

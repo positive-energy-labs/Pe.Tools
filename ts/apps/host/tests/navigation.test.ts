@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { registryService, harnessThreads } from "./effect-test.ts";
@@ -49,9 +50,9 @@ const bytes = async (directory: string) =>
       .map(async (file) => [file, await readFile(join(directory, file), "utf8")]),
   );
 
-test("HTTP navigation resumes only the exact unique current document and reflects later writes", async () => {
+test("HTTP navigation preserves the Work address across open, ambiguous and closed rosters", async () => {
   const store = fileRouteDocumentStore(stateFixture(await temporary()));
-  const scope = bindWork("families", address("C:\\Models\\A.rvt"));
+  const scope = bindWork("families", fixtureDocumentKey(address("C:\\Models\\A.rvt")));
   await store.setState({ targetKey: workKey(scope), route: "families", value: envelope });
   let documents = [
     { session: "process-incarnation", openId: "open-lifetime", address: scope.target },
@@ -69,10 +70,7 @@ test("HTTP navigation resumes only the exact unique current document and reflect
   const linked = (await read()).works[0]!;
   const url = new URL(linked.url!, "http://host");
   expect(url.pathname).toBe("/families");
-  expect(JSON.parse(url.searchParams.get("target")!)).toEqual({
-    kind: "open",
-    ref: { session: "process-incarnation", openId: "open-lifetime" },
-  });
+  expect(url.searchParams.get("target")).toBe(scope.target);
   await store.setState({
     targetKey: workKey(scope),
     route: "families",
@@ -80,20 +78,16 @@ test("HTTP navigation resumes only the exact unique current document and reflect
   });
   expect((await read()).works[0]!.revision).toBe(4);
   documents = [...documents, { ...documents[0]!, session: "another-process" }];
-  expect((await read()).works[0]).toMatchObject({
-    url: null,
-    reason: "This address has multiple current document bindings.",
-  });
+  expect((await read()).works[0]?.url).toBe(linked.url);
   documents = [];
-  expect((await read()).works[0]!.url).toBeNull();
-  expect((await read()).works[0]!.reason).toContain("not currently available");
+  expect((await read()).works[0]?.url).toBe(linked.url);
 });
 
 test("discovery reports transplanted Work identity without mutating its file", async () => {
   const directory = await temporary();
   const store = fileRouteDocumentStore(stateFixture(directory));
-  const scope = bindWork("families", address("C:\\Models\\A.rvt"));
-  const other = bindWork("families", address("C:\\Models\\B.rvt"));
+  const scope = bindWork("families", fixtureDocumentKey(address("C:\\Models\\A.rvt")));
+  const other = bindWork("families", fixtureDocumentKey(address("C:\\Models\\B.rvt")));
   await store.setState({ targetKey: workKey(scope), route: "families", value: envelope });
   const path = join(directory, filename(workKey(scope), "families"));
   const content = JSON.parse(await readFile(path, "utf8"));

@@ -272,6 +272,7 @@ internal sealed class BridgeAgent : IDisposable {
         var deferred = false;
         // Stays `none` only when the handler never started; once it ran, the runner's statement replaces it.
         Touched touched = new Touched.None();
+        string? resolvedOpenId = null;
 
         try {
             Log.Information(
@@ -296,7 +297,7 @@ internal sealed class BridgeAgent : IDisposable {
                             return OpRunner.RunAsync(
                                 op,
                                 request.PayloadJson,
-                                ResolveDocument(op, request, mutation, context.Cancellation),
+                                ResolveDocument(op, request, mutation, context.Cancellation, out resolvedOpenId),
                                 cancellationToken, request.DerivedCommand);
                         },
                         new RevitRunOptions { Label = op.Key },
@@ -363,7 +364,7 @@ internal sealed class BridgeAgent : IDisposable {
                         requestBytes,
                         responseBytes
                     ),
-                    op.Definition.Needs == OpNeeds.Nothing ? null : request.OpenDocumentId,
+                    resolvedOpenId,
                     ran.EvidenceJson,
                     touched
                 )
@@ -635,8 +636,10 @@ internal sealed class BridgeAgent : IDisposable {
         new(BridgeFrameKind.Response, Response: new BridgeResponse(request.RequestId, false, payloadJson, message, statusCode,
             [BridgeOperationExceptions.Issue("$", code, message, null)], new PerformanceMetrics(0, 0, 0, 0, 0), Touched: touched));
 
-    private static object? ResolveDocument(Op op, BridgeRequest request, bool mutation, CancellationToken cancellationToken) {
+    private static object? ResolveDocument(Op op, BridgeRequest request, bool mutation, CancellationToken cancellationToken,
+        out string? resolvedOpenId) {
         cancellationToken.ThrowIfCancellationRequested();
+        resolvedOpenId = null;
         if (op.Definition.Needs == OpNeeds.Nothing)
             return null;
 
@@ -648,17 +651,30 @@ internal sealed class BridgeAgent : IDisposable {
                 new DocumentActTarget(new DocumentKey(key), new OpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch)));
             if (resolved is null)
                 throw DocumentActRefused(refusal ?? "document-closed");
+            resolvedOpenId = fence.OpenId;
             return SdkOperations.Wrap(op.Definition.Needs, resolved);
         }
 
-        var tracked = request.OpenDocumentId == null ? null : DocumentTrackerAccessor.Current?.FindOpenId(request.OpenDocumentId);
-        var document = tracked?.Resolve()
-            ?? throw BridgeOperationExceptions.Conflict("The selected document is no longer open. Select a document and retry.");
+        if (request.TargetDocumentKey is not { } readKey)
+            throw DocumentActRefused("document-closed");
+        var matches = PeDocumentIdentity.ReadSnapshot().Documents
+            .Where(row => string.Equals(row.Key.Value, readKey, StringComparison.Ordinal)).Take(2).ToArray();
+        if (matches.Length != 1)
+            throw DocumentActRefused(matches.Length == 0 ? "document-closed" : "ambiguous");
+        var (document, readRefusal) = PeDocumentIdentity.ResolveActTarget(RevitUiSession.CurrentUIApplication,
+            new DocumentActTarget(matches[0].Key, matches[0].Fence));
+        if (document is null)
+            throw DocumentActRefused(readRefusal == "ambiguous" ? readRefusal : "document-closed");
+        resolvedOpenId = matches[0].Fence.OpenId;
         return SdkOperations.Wrap(op.Definition.Needs, document);
     }
 
     private static BridgeOperationException DocumentActRefused(string code) {
-        const string message = "The selected document no longer has the requested execution fence.";
+        var message = code switch {
+            "document-closed" => "The selected document key is closed.",
+            "ambiguous" => "The selected document key names multiple open documents.",
+            _ => "The selected document no longer has the requested execution fence."
+        };
         return BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", code, message, null)]);
     }
 
@@ -802,45 +818,34 @@ internal sealed class BridgeAgent : IDisposable {
 
     private BridgeStateSnapshot BuildStateSnapshot() {
         var activeDocument = RevitUiSession.CurrentUIApplication.GetActiveDocument();
-        var tracker = DocumentTrackerAccessor.Current
-            ?? throw new InvalidOperationException("Document tracker is unavailable.");
-        // Title and address come from the live document, never the tracker's event-time snapshot:
-        // SaveAs changes the path, and an EditFamily document is admitted before it has a title.
-        DocumentIdentitySnapshot? identity = null;
-        try {
-            identity = PeDocumentIdentity.ReadSnapshot();
-        } catch (InvalidOperationException ex) {
-            Log.Debug(ex, "The SDK document identity snapshot is not yet available.");
-        }
-        var attested = identity is not null;
-        var sdkDocuments = identity?.Documents.ToDictionary(row => row.Fence.OpenId, StringComparer.Ordinal);
-        // The tracker owns identity, but a LoadFamily internal close can omit lifecycle events.
-        // Membership must come from Revit's current census, never retained tracker wrappers.
-        var liveDocuments = RevitUiSession.CurrentUIApplication.Application.Documents
-            .Cast<Autodesk.Revit.DB.Document>().ToArray();
+        var identity = PeDocumentIdentity.ReadSnapshot();
+        var tracker = DocumentTrackerAccessor.Current;
         var documents = new List<BridgeDocumentSnapshot>();
-        foreach (var tracked in tracker.Open) {
+        foreach (var row in identity.Documents) {
+            var openId = row.Fence.OpenId;
+            var captured = new BridgeDocumentSnapshot(openId, row.Title, row.Path, row.Kind == "family",
+                row.IsActive, null);
             try {
-                var document = tracked.Resolve();
-                if (!document.IsValidObject || !liveDocuments.Any(tracked.Matches)) {
-                    Log.Warning("Host bridge skipped closed document {OpenId} retained by the SDK tracker.", tracked.OpenId);
-                    continue;
-                }
-                if (document.IsLinked)
-                    continue;
-                // The SDK authority, not this payload, names the lifetime; one disagreement withholds the marker.
-                attested &= PeDocumentIdentity.TryGetOpenId(document, out var authority) && authority == tracked.OpenId;
-                var captured = CaptureDocument(document, tracked.OpenId, activeDocument != null && tracked.Matches(activeDocument));
-                if (sdkDocuments is not null && sdkDocuments.TryGetValue(tracked.OpenId, out var sdk))
-                    captured = captured with { Key = sdk.Key.Value, Fence = ProjectFence(sdk.Fence) };
-                else
-                    attested = false;
-                documents.Add(captured);
+                var tracked = tracker?.FindOpenId(openId);
+                if (tracked?.Resolve() is { IsValidObject: true } document)
+                    captured = CaptureDocument(document, openId, row.IsActive);
             } catch (Exception ex) {
-                // One bad wrapper must never strand every document by preventing registration.
-                Log.Warning(ex, "Host bridge could not capture document {OpenId}; skipping it.", tracked.OpenId);
+                Log.Debug(ex, "Host bridge could not enrich SDK document {OpenId}.", openId);
             }
+            documents.Add(captured with {
+                Key = row.Key.Value,
+                Fence = ProjectFence(row.Fence),
+                Title = row.Title,
+                Kind = row.Kind,
+                Persistence = row.Persistence,
+                Path = row.Path,
+                CentralPath = row.CentralPath,
+                Window = row.Window,
+                IsModified = row.IsModified,
+                ChangeRevision = row.ChangeRevision
+            });
         }
+        var activeIdentity = identity.Documents.FirstOrDefault(row => row.IsActive);
         var runtimeAssemblies = CaptureRuntimeAssemblies();
         Log.Debug(
             "Host bridge state snapshot: ActiveDocument={ActiveDocumentTitle}",
@@ -851,7 +856,7 @@ internal sealed class BridgeAgent : IDisposable {
             RuntimeInformation.FrameworkDescription,
             activeDocument != null,
             activeDocument?.Title,
-            activeDocument == null ? null : activeDocument.GetDocumentKey(),
+            activeIdentity?.Key.Value,
             activeDocument == null ? null : activeDocument.GetDocumentPath(),
             activeDocument?.IsFamilyDocument ?? false,
             activeDocument?.IsWorkshared ?? false,
@@ -863,8 +868,8 @@ internal sealed class BridgeAgent : IDisposable {
             RevitUiSession.CurrentUIApplication.Application.SharedParametersFilename,
             documents,
             runtimeAssemblies,
-            attested && documents.Count == sdkDocuments?.Count ? BridgeProtocol.DocumentIdentity : null,
-            identity?.Lineage.Select(entry => new BridgeDocumentLineageEvent(
+            BridgeProtocol.DocumentIdentity,
+            identity.Lineage.Select(entry => new BridgeDocumentLineageEvent(
                 entry.LineageId, entry.Seq, entry.IncarnationId, entry.Kind, entry.FromKey.Value, entry.ToKey.Value,
                 ProjectFence(entry.FromFence), ProjectFence(entry.ToFence))).ToList()
         );

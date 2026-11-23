@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { z } from "zod";
-import { historyListSchema, type Address } from "@pe/agent-contracts";
+import { historyListSchema, type DocumentKey } from "@pe/agent-contracts";
 import { createBasisRatchet, revisionBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { derivedNotices } from "@pe/runtime/derived-notices";
 import { Button } from "@pe/kit/lang/button";
@@ -15,7 +15,7 @@ import {
 import type { AdmittedAddressPort } from "./typed-address.ts";
 
 type HistoryList = z.infer<typeof historyListSchema>;
-type HistoryReading = { document: Address } & (
+type HistoryReading = { document: DocumentKey } & (
   | { kind: "success"; value: HistoryList }
   | { kind: "failure"; error: string; previous?: HistoryList }
 );
@@ -75,16 +75,17 @@ export function RecordedPoints({
   snapshot,
   compare,
 }: {
-  document: Address | null;
+  document: DocumentKey | null;
   route: string;
   address: AdmittedAddressPort;
   snapshot?: HistorySnapshot;
   compare: boolean;
 }) {
   const [loaded, setLoaded] = useState<HistoryReading | null>(null);
-  const [captureFailure, setCaptureFailure] = useState<{ document: Address; error: string } | null>(
-    null,
-  );
+  const [captureFailure, setCaptureFailure] = useState<{
+    document: DocumentKey;
+    error: string;
+  } | null>(null);
   const reading = loaded?.document === document ? loaded : null;
   const listValue = lastHistoryList(reading);
   const problem = derivedNotices(
@@ -147,7 +148,6 @@ export function RecordedPoints({
     search.delete("at");
     search.delete("atInstance");
     search.delete("compare");
-    if (snapshot) search.set("target", snapshot.point.history.address);
     address.write(search, "push");
   };
   const items = (listValue?.points ?? []).flatMap((point) => {

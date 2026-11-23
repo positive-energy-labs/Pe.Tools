@@ -1,13 +1,12 @@
 /** Where a route acts: its `?target` pin, else the machine's sole user document as a fallback. */
 import type { BridgeSessionListEntry } from "@pe/host-contracts/operation-types";
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import {
   machineInventory,
   resolveCallTarget,
-  sameAddress,
+  resolveInventoryDocument,
   type Machine,
-  type Address,
-  type DocumentRef,
+  type DocumentKey,
   type DocumentRequest,
   type ExecutionTarget,
   type Reading,
@@ -26,47 +25,20 @@ import { observedDocumentAccess, soleUserDocument } from "#/workbench/sole-user-
 import { useOwned } from "#/shell/owner";
 
 export interface BindingLost {
-  readonly ref: { readonly session: string; readonly openId: string };
   readonly title: string | null;
   readonly sentence: string;
-  readonly reason: "document-closed" | "session-gone";
-  readonly reopened: { readonly openId: string; readonly title: string } | null;
 }
 
-/** The inventory's open documents, keyed `session/openId`, with their titles. */
-const openTitles = (inventory: Reading<unknown>) => {
-  const observed = previousOf(inventory) as
-    | { sessions?: readonly BridgeSessionListEntry[] }
-    | undefined;
-  return new Map(
-    inventoryOf(observed?.sessions ?? []).flatMap((session) =>
-      (session.openDocuments ?? []).map(
-        (doc) => [`${session.sessionId}/${doc.openId}`, doc.title] as const,
-      ),
-    ),
-  );
-};
-
-/**
- * Target-owned state. The Page (every field and the selection), the Place memory, the readings and
- * the Work binding are state of the resolved target: a change of this key, by any path (the picker,
- * a `?target` pin, a reopened binding, a new sole document, Back and Forward), drops them in the
- * shell before the next mount. A route lists nothing. The key is the exact document lifetime, so a
- * reopened document is a new owner. The exact open ref names the same owner while only its
- * saved Work is available. Address-bound Work has its own key. A recorded point owns nothing
- * (null), and the shell gives a fixture no owner.
- * Default taken: the whole Page resets, because no field role says "survives a document".
- */
-export const targetOwner = (input: {
-  readonly target: ExecutionTarget | null;
-  readonly work: { readonly open: DocumentRef | null; readonly address: string | null };
-  readonly history?: unknown;
-}): string | null => {
+export const targetOwner = (
+  input: {
+    readonly target: ExecutionTarget | null;
+    readonly history?: unknown;
+  },
+  key: DocumentKey | null,
+): string | null => {
   if (input.history) return null;
-  const ref = input.target?.kind === "document" ? input.target.ref : input.work.open;
-  if (ref) return JSON.stringify([ref.session, ref.openId]);
-  const owner = input.target ?? input.work.address;
-  return owner ? JSON.stringify(owner) : null;
+  if (input.target?.kind === "document") return key ?? input.target.key ?? null;
+  return key ?? (input.target ? JSON.stringify(input.target) : null);
 };
 
 export { parseTarget } from "./target-codec";
@@ -110,13 +82,12 @@ export function retainSoleDocument(
         : busy
           ? null
           : soleUserDocument(machine);
-  return {
-    request:
-      request?.kind === "open" && observedDocumentAccess(machine, request.ref)?.kind === "pea"
-        ? null
-        : request,
-    busy,
-  };
+  const bound = request && resolveInventoryDocument(request.key, observed);
+  const access =
+    bound?.kind === "resolved" && bound.target.kind === "document"
+      ? observedDocumentAccess(machine, bound.target.ref)
+      : null;
+  return { request: access?.kind === "pea" ? null : request, busy };
 }
 
 /**
@@ -128,10 +99,9 @@ function liveSoleDocument(
 ): DocumentRequest | null {
   const sessions = Object.entries(live.sessions);
   if (sessions.length !== 1) return null;
-  const [session, found] = sessions[0]!;
-  return found.kind === "ready" && found.values.length === 1
-    ? { kind: "open", ref: { session, openId: found.values[0]!.openId } }
-    : null;
+  const found = sessions[0]?.[1];
+  const key = found?.kind === "ready" && found.values.length === 1 ? found.values[0]?.key : null;
+  return key ? { kind: "document", key } : null;
 }
 
 export function useRouteTarget(
@@ -181,176 +151,50 @@ export function useRouteTarget(
     !several &&
     (inventoryResult.state !== "ready" ||
       (!target && (held.busy || machineResult?.state !== "ready")));
-  const soleKey = JSON.stringify(sole);
-  const fallback = useMemo((): DocumentRequest[] => (sole ? [sole] : []), [soleKey]);
+  const chosen = parseTarget(target);
   const resolution: TargetResolution = useMemo(() => {
-    // A seed's explicit synthetic Target is its authority; host is the backward-safe absence.
-    if (seed)
-      return {
-        kind: "resolved",
-        target: seed.target ?? ({ kind: "host" } as ExecutionTarget),
-      };
-    if (!manifest.needs) return { kind: "resolved", target: { kind: "host" } as ExecutionTarget };
-    // Adding a document Reading reconnects the shared stream. Retain the observed target
-    // across that gap, or dropping its Readings would trigger another reconnect forever.
-    const inventory = inventoryView;
+    if (seed) return { kind: "resolved", target: seed.target ?? { kind: "host" } };
+    if (!manifest.needs) return { kind: "resolved", target: { kind: "host" } };
 
-    // See `parseTarget` for the `?target` grammar.
-    const chosen = parseTarget(target);
-    if (chosen?.kind === "invalid")
-      return {
-        kind: "failed",
-        message: "?target is invalid JSON; choose an exact document again.",
-      };
-    let request: DocumentRequest | null = null;
-    if (chosen && inventory.kind === "ready") {
-      if (chosen.kind === "request") {
-        request = chosen.request;
-      } else if (chosen.kind === "session") {
-        const found = inventory.sessions[chosen.session];
-        if (!found) return { kind: "choose", reason: "session-gone" };
-        if (found.kind !== "ready") return found;
-        if (found.values.length === 0) return { kind: "choose", reason: "document-closed" };
-        if (found.values.length > 1) return { kind: "choose", reason: "ambiguous" };
-        request = {
-          kind: "open",
-          ref: { session: chosen.session, openId: found.values[0]!.openId },
-        };
-      } else {
-        const holders = Object.entries(inventory.sessions).filter(
-          ([, found]) =>
-            found.kind === "ready" &&
-            found.values.some(
-              (doc) => doc.address !== null && sameAddress(doc.address, chosen.address),
-            ),
-        );
-        if (holders.length === 0) return { kind: "choose", reason: "document-closed" };
-        if (holders.length > 1) return { kind: "choose", reason: "ambiguous" };
-        request = { kind: "named", session: holders[0]![0], address: chosen.address };
-      }
-    }
-    const sessionOf = request ?? (fallback.length === 1 ? fallback[0]! : null);
-    const session = sessionOf?.kind === "open" ? sessionOf.ref.session : sessionOf?.session;
-    const needs =
-      manifest.needs === "session"
-        ? ({ needs: "session", target: session ?? "" } as const)
-        : ({
-            needs:
-              manifest.needs === "family"
-                ? ("family-document" as const)
-                : manifest.needs === "project"
-                  ? ("project-document" as const)
-                  : ("document" as const),
-          } as const);
-    if (needs.needs === "session" && !needs.target) return { kind: "choose", reason: "missing" };
-    return resolveCallTarget(needs as never, request ? [request] : fallback, inventory);
-  }, [seed, manifest.needs, inventoryView, fallback, target]);
+    const result = chosen
+      ? resolveInventoryDocument(chosen, inventoryView)
+      : resolveCallTarget({ needs: "document" }, sole ? [sole] : [], inventoryView);
+    if (result.kind !== "resolved" || result.target.kind !== "document") return result;
 
-  // A bound exact document that left the inventory: named, with the title it last had, and the
-  // same title reopened in its session offered. Titles seen are remembered for exactly this.
-  const seenTitles = useRef(new Map<string, string>());
-  const open = useMemo(() => openTitles(inventoryResult), [inventoryResult]);
-  for (const [id, title] of open) seenTitles.current.set(id, title);
-  const bindingLost = useMemo((): BindingLost | null => {
-    if (seed || resolution.kind !== "choose") return null;
-    if (resolution.reason !== "document-closed" && resolution.reason !== "session-gone")
-      return null;
-    const chosen = parseTarget(target);
-    const pinned = chosen?.kind === "request";
-    const request = pinned ? chosen.request : fallback.length === 1 ? fallback[0]! : null;
-    if (request?.kind !== "open") return null;
-    const { ref } = request;
-    const title = seenTitles.current.get(`${ref.session}/${ref.openId}`) ?? null;
-    const reopened =
-      title === null
-        ? null
-        : ([...open].find(
-            ([id, other]) =>
-              other === title &&
-              id.startsWith(`${ref.session}/`) &&
-              id !== `${ref.session}/${ref.openId}`,
-          ) ?? null);
-    return {
-      ref,
-      title,
-      // A `?target` pin is this page's own binding; the sole-document fallback is the machine's. Remembered titles only label it; they never rebind.
-      sentence: pinned
-        ? `the document this page was bound to closed (${title ?? "untitled"} · ${ref.openId.slice(0, 8)}…); bind it again in the sentence above`
-        : `the Chat's document is no longer open — pick it again (${title ?? "untitled"} · ${ref.openId.slice(0, 8)}…)`,
-      reason: resolution.reason,
-      reopened: reopened
-        ? { openId: reopened[0].slice(ref.session.length + 1), title: reopened[1] }
-        : null,
-    };
-  }, [seed, resolution, target, fallback, open]);
-  const bindingLostRef = useRef(bindingLost);
-  bindingLostRef.current = bindingLost;
+    const ref = result.target.ref;
+    if (manifest.needs === "session")
+      return { kind: "resolved", target: { kind: "session", session: ref.session } };
+    const observed = inventoryView.kind === "ready" ? inventoryView.sessions[ref.session] : null;
+    const doc =
+      observed?.kind === "ready" ? observed.values.find((row) => row.openId === ref.openId) : null;
+    if (
+      (manifest.needs === "family" || manifest.needs === "project") &&
+      doc?.kind !== manifest.needs
+    )
+      return { kind: "choose", reason: "wrong-document-kind" };
+    return result;
+  }, [seed, manifest.needs, inventoryView, sole, chosen]);
 
-  // The Work key is the resolved document's Address, so a session-key `?target` and an Address
-  // `?target` for the same document read and write the same Work.
-  const resolvedAddress = useMemo((): Address | null => {
-    if (resolution.kind !== "resolved" || resolution.target.kind !== "document") return null;
-    const inventory = inventoryView;
-    const found =
-      inventory.kind === "ready" ? inventory.sessions[resolution.target.ref.session] : undefined;
-    const ref = resolution.target.ref;
-    return found?.kind === "ready"
-      ? (found.values.find((doc) => doc.openId === ref.openId)?.address ?? null)
+  const docs = inventoryOf(
+    previousOf(inventoryResult as Reading<{ sessions: BridgeSessionListEntry[] }>)?.sessions ?? [],
+  ).flatMap((session) => session.openDocuments ?? []);
+  const titleByKey = useRef(new Map<string, string>());
+  for (const doc of docs) if (doc.key) titleByKey.current.set(doc.key, doc.title);
+  const title = chosen ? (titleByKey.current.get(chosen) ?? null) : null;
+  const bindingLost: BindingLost | null =
+    chosen && resolution.kind === "choose" && resolution.reason === "document-closed"
+      ? { title, sentence: `The document this page names is closed${title ? ` (${title})` : ""}.` }
       : null;
-  }, [resolution, inventoryView]);
-  // Work identity alone: the live Address, else a known raw Address (a `?target` Address, or a
-  // named request pinned or held by the fallback) so a closed document's Work stays readable. Never a
-  // remembered title, and never an open/session ref reread as a new lifetime. Nothing native,
-  // no action and no binding reads this; they stay on `resolution`.
-  const selectedAddress = useMemo((): Address | null => {
-    if (resolvedAddress || seed) return resolvedAddress;
-    const chosen = parseTarget(target);
-    const request =
-      chosen?.kind === "request" ? chosen.request : chosen ? null : (fallback[0] ?? null);
-    const raw =
-      chosen?.kind === "address"
-        ? chosen.address
-        : request?.kind === "named" && (chosen || fallback.length === 1)
-          ? request.address
-          : null;
-    return raw;
-  }, [resolvedAddress, seed, target, fallback]);
-  // The same rule for an exact open request (a `?target` pin, or the sole fallback): it names
-  // its own lifetime's saved Work, read-only, while native resolution says choose. The ref is
-  // used as given, never re-resolved, so it never stands for a new lifetime.
-  const workOpen = useMemo(() => {
-    // Only once native resolution has answered "choose" (closed, gone): never while it is still
-    // checking, when the same ref may yet resolve live and must stay armed.
-    if (seed || resolution.kind !== "choose") return null;
-    const chosen = parseTarget(target);
-    const request =
-      chosen?.kind === "request"
-        ? chosen.request
-        : chosen
-          ? null
-          : fallback.length === 1
-            ? fallback[0]!
-            : null;
-    return request?.kind === "open" ? request.ref : null;
-  }, [seed, resolution, target, fallback]);
-  const openRef =
+  const resolved =
     resolution.kind === "resolved" && resolution.target.kind === "document"
-      ? resolution.target.ref
-      : workOpen;
-  const openKey = openRef && JSON.stringify([openRef.session, openRef.openId]);
-  const retained = useRef({ openKey, address: selectedAddress });
-  // Retain Work identity for this exact lifetime, never native authority.
-  const workAddress =
-    selectedAddress ??
-    (openKey && retained.current.openKey === openKey ? retained.current.address : null);
-  useLayoutEffect(() => {
-    retained.current = { openKey, address: workAddress };
-  }, [openKey, workAddress]);
+      ? resolution.target
+      : null;
+  const documentKey = chosen ?? resolved?.key ?? null;
   const targetProvenance: TargetProvenance = seed
     ? { source: "seed" }
     : target
       ? { source: "url-pin", raw: target }
-      : fallback.length
+      : sole
         ? { source: "sole-document" }
         : { source: "none" };
   return {
@@ -359,10 +203,7 @@ export function useRouteTarget(
     several,
     resolution,
     bindingLost,
-    bindingLostRef,
-    resolvedAddress,
-    workAddress,
-    workOpen,
+    documentKey,
     targetProvenance,
   };
 }

@@ -1,3 +1,4 @@
+import { documentKeySchema, documentRequestSchema, valueReadRequest } from "@pe/agent-contracts";
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { stateScope } from "@pe/host-contracts/service-identity";
 import { currentCaller, workAuthorOf } from "./control.ts";
@@ -404,6 +405,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                     session: session.sessionId,
                     openId: document.openId,
                     address: addressSchema.nullable().parse(document.address ?? null),
+                    key: documentKeySchema.safeParse(document.key).data ?? null,
                     projectHome: document.projectHome,
                   }))
                 : [],
@@ -420,24 +422,94 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
       query: Object.fromEntries(url.searchParams),
       body: web.method === "GET" ? undefined : await web.clone().json(),
     });
-    const graph = graphRouteIds.includes(declared.id)
+    const graphInput = graphRouteIds.includes(declared.id)
+      ? valueReadRequest.parse(input.body)
+      : null;
+    const at = web.headers.get("x-pe-history-point");
+    const saved = Boolean(at && web.headers.get("x-pe-history-compare") !== "now");
+    if (graphInput?.release)
+      return {
+        readGraph: async () => {
+          if (saved) localHistory(identity.caller);
+          else
+            publications.release(
+              canonicalJson([identity.caller, graphInput.subscription]),
+              graphInput.generation,
+            );
+          return {
+            key: "",
+            generation: graphInput.generation,
+            version: 0,
+            value: null,
+            state: "superseded",
+          };
+        },
+      };
+    const targetField = z
+      .object({ target: documentRequestSchema })
+      .safeParse(graphInput?.args).data;
+    const readKey = targetField?.target.key;
+    const requestedDocument = readKey
+      ? await (async () => {
+          if (saved && at) {
+            localHistory(identity.caller);
+            const point = await history?.get(at);
+            if (point?.document !== readKey)
+              throw new InvalidRead({
+                message: "History point belongs to another document",
+                status: 409,
+                problem: "history.unavailable",
+              });
+            return point.history.target;
+          }
+          const rows = bridge
+            ? (await invoke(bridge.list)).flatMap((session) =>
+                session.connected && session.sessionId
+                  ? (session.state?.openDocuments ?? []).map((doc) => ({
+                      session: session.sessionId,
+                      doc,
+                    }))
+                  : [],
+              )
+            : (await invoke(Context.get(services, HostSessionInventory).list())).sessions.flatMap(
+                (session) =>
+                  session.connected
+                    ? (session.openDocuments ?? []).map((doc) => ({
+                        session: session.sessionId,
+                        doc,
+                      }))
+                    : [],
+              );
+          const matches = rows.filter(({ doc }) => doc.key === readKey);
+          const [found] = matches;
+          if (matches.length !== 1 || !found?.session) {
+            const problem = matches.length > 1 ? "ambiguous" : "document-closed";
+            throw new InvalidRead({ message: problem, status: 409, problem });
+          }
+          return { session: found.session, openId: found.doc.openId };
+        })()
+      : undefined;
+    const graph = graphInput
       ? graphRoute(
           declared.id,
-          input.body,
+          graphInput,
           undefined,
           identity.caller.kind === "pea"
             ? "pea"
             : identity.caller.kind === "human"
               ? "human"
               : null,
+          requestedDocument,
         )
       : null;
     const graphRequest = graph?.publication;
     const rawArgs = graph?.args;
     const rawTarget =
       rawArgs && typeof rawArgs === "object" && "target" in rawArgs ? rawArgs.target : undefined;
-    const historyDocument = documentRefSchema.safeParse(rawTarget);
     const target = executionTargetSchema.safeParse(rawTarget);
+    const historyDocument = documentRefSchema.safeParse(
+      target.data?.kind === "document" ? target.data.ref : rawTarget,
+    );
     const document = historyDocument.success
       ? historyDocument.data
       : target.data?.kind === "document"
@@ -446,8 +518,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     const session =
       document?.session ??
       (target.data?.kind === "session" ? target.data.session : identity.scope.bridgeSessionId);
-    const at = web.headers.get("x-pe-history-point");
-    if (at && web.headers.get("x-pe-history-compare") !== "now" && graph) {
+    if (saved && at && graph) {
       return {
         readGraph: async () => {
           localHistory(identity.caller);
@@ -457,14 +528,6 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
               status: 409,
               problem: "history.unavailable",
             });
-          if (graphRequest.release)
-            return {
-              key: "",
-              generation: graphRequest.generation,
-              version: 0,
-              value: null,
-              state: "superseded",
-            };
           if (!history)
             throw new InvalidRead({
               message: "History storage is unavailable",
@@ -479,22 +542,6 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         },
       };
     }
-    if (graphRequest?.release)
-      return {
-        readGraph: async () => {
-          publications.release(
-            canonicalJson([identity.caller, graphRequest.subscription]),
-            graphRequest.generation,
-          );
-          return {
-            key: "",
-            generation: graphRequest.generation,
-            version: 0,
-            value: null,
-            state: "superseded",
-          };
-        },
-      };
     const admission = graphRequest
       ? publications.admission(
           canonicalJson([identity.caller, graphRequest.subscription]),
@@ -620,6 +667,10 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         const invoke = <A, E>(effect: Effect.Effect<A, E, RequestIdentityKey | HostNativeRead>) =>
           runPods({}, Effect.provide(effect, context));
         const documents = new Map<string, ReturnType<typeof inventory.document>>();
+        const keyFor = (ref: DocumentRef) =>
+          requestedDocument?.session === ref.session && requestedDocument.openId === ref.openId
+            ? readKey
+            : undefined;
         const documentRead: typeof inventory.document = (ref) =>
           Effect.gen(function* () {
             const key = JSON.stringify(ref);
@@ -628,7 +679,15 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
               read = yield* Effect.cached(inventory.document(ref));
               documents.set(key, read);
             }
-            return yield* read;
+            const row = yield* read;
+            const documentKey = keyFor(ref);
+            if (documentKey !== undefined && documentKey !== row.key)
+              return yield* new InvalidRead({
+                message: "The document key changed",
+                status: 409,
+                problem: "document-closed",
+              });
+            return row;
           });
         const document = (ref: import("@pe/agent-contracts").DocumentRef) =>
           invoke(documentRead(ref));
@@ -645,8 +704,11 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                 : name === "capture"
                   ? scoped(current)(asset(String(args), true)).then(() => String(args))
                   : takeFile(name, args, current),
-          workKey: async (ref, route) =>
-            bindWork(route, (await document(ref)).address, undefined, ref),
+          workKey: async (ref, route) => {
+            const { key } = await document(ref);
+            if (!key) throw new RefreshNeeded("The document key is unavailable", "document-mark");
+            return bindWork(route, key);
+          },
           inputs: {
             consumption: current,
             run: scoped(current),
@@ -703,11 +765,16 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
             if (!safety || (safety.effect !== "Read" && safety.effect !== "TransactRead"))
               throw Error(`Native leaf is not a catalog Read: ${key}`);
             const ref = chosen.kind === "document" ? chosen.ref : null;
+            const documentKey = ref ? keyFor(ref) : undefined;
             const retainedBy = retainedReadingOf(key);
             if (!retainedBy) {
               const native = Context.get(services, HostNativeRead);
               const scope = ref
-                ? { bridgeSessionId: ref.session, openDocumentId: ref.openId }
+                ? {
+                    bridgeSessionId: ref.session,
+                    openDocumentId: ref.openId,
+                    ...(documentKey && { documentKey }),
+                  }
                 : chosen.kind === "session"
                   ? { bridgeSessionId: chosen.session }
                   : {};
@@ -723,7 +790,12 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
             if (!ref) throw Error("Retained document read requires a document target");
             const scope = {
               bridgeSessionId: ref.session,
-              ...(retainedBy.scope === "session" ? {} : { openDocumentId: ref.openId }),
+              ...(retainedBy.scope === "session"
+                ? {}
+                : {
+                    openDocumentId: ref.openId,
+                    ...(documentKey && { documentKey }),
+                  }),
             };
             return HttpServerResponse.toWeb(
               await take(retained(current, { key, input, scope }, { version }, role, documentRead)),
@@ -1170,7 +1242,12 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                                 .document(historyDocument.data)
                                 .pipe(Effect.provideService(RequestIdentity, identity)),
                             );
-                            const address = addressSchema.parse(row.address);
+                            const key = row.key;
+                            if (!key)
+                              throw new RefreshNeeded(
+                                "The document key is unavailable",
+                                "document-mark",
+                              );
                             if (publication.value?.inputs === consumption.id)
                               await complete(consumption);
                             // A hit keeps its original sealed inputs. History verifies those references.
@@ -1192,7 +1269,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                               canonicalJson([identity.caller, graph.publication!.subscription]),
                               graph.name,
                               pose,
-                              address,
+                              key,
                               row,
                               publication,
                             );

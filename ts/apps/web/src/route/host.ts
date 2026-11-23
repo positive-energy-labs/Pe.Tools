@@ -13,11 +13,7 @@ import type { WorkAdmission } from "./route-discovery";
 export function routeInput(route: string, key: WorkKey) {
   const query: Record<string, string> = {};
   if (key.work !== undefined) query.work = key.work;
-  else {
-    if (key.target !== null) query.target = key.target;
-    const open = key.binding === "address" ? key.from : key.open;
-    if (open) query.open = `${open.session}/${open.openId}`;
-  }
+  else if (key.target !== null) query.target = key.target;
   return { params: { route }, query };
 }
 

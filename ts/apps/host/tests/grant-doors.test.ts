@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { serviceHeaders, contextHeaders } from "./callers.ts";
@@ -50,7 +51,7 @@ beforeEach(async () => {
       key: "work.start",
       target: { kind: "host" },
       input: {
-        key: bindWork("takeoffs", address("C:/Models/guard.rvt")),
+        key: bindWork("takeoffs", fixtureDocumentKey(address("C:/Models/guard.rvt"))),
         seed: takeoffsWork.schema.parse({}),
       },
     },

@@ -1,3 +1,4 @@
+import { documentKeySchema } from "@pe/agent-contracts";
 import type { ActionExecution, AttemptHost } from "@pe/host-internal/action-execution";
 import type { HostInputContext } from "./input-context.ts";
 import type {
@@ -552,33 +553,17 @@ const RETAIN_RECEIPTS = 10_000;
  * facts plus every command once the file holds twice what is live, counted in lines or, past
  * {@link COMPACT_BYTES}, in bytes against what the last compaction wrote.
  */
-/**
- * The kernel's Work fence, for every product: Work is staged against one document, and no command
- * spends it on another. It runs at admission and at every Work selection, before any native step.
- * The document's identity is the Work key's own: the exact open lifetime, or the saved Address.
- * An unsaved target has no Address, so Address-keyed Work refuses there and says why. A composition
- * with no document resolver cannot confirm an Address, so Address-keyed Work refuses there too.
- * This is the only fence: the Work write boundary derives from Work that admission already fenced.
- * `workspace` is given for the Work a Work command writes from (its `workIntent.workspace`), where
- * every binding is ruled; other handles are fenced on their document bindings alone.
- */
+/** Every Work selection is fenced by the current SDK document key. */
 function admitWorkTarget(
   target: ExecutionTarget,
-  address: string | null | void,
+  observed: string | null | void,
   { key }: WorkHandle,
   workspace?: boolean,
 ) {
   if (target.kind !== "document") return;
-  if (workspace === undefined && key.binding !== "open" && key.binding !== "address") return;
-  if (!workBinding(key).admits(target.ref, address ?? null, workspace))
-    throw refused(
-      key.binding !== "address" || address
-        ? "Work belongs to another document"
-        : address === null
-          ? "Work belongs to a saved document, and the target document is unsaved"
-          : "Work belongs to a saved document, and this host cannot read the target's Address",
-      "work.target",
-    );
+  if (workspace === undefined && key.binding !== "document") return;
+  if (!workBinding(key).admits(documentKeySchema.safeParse(observed).data ?? null, workspace))
+    throw refused("Work belongs to another document", "work.target");
 }
 
 export class ActionJournal implements ReceiptReader {
@@ -1091,7 +1076,7 @@ export class ActionJournal implements ReceiptReader {
     admission: ActionAdmission,
     crossing: Crossing,
     consumed: Consumed[],
-    located: { address?: string | null | void },
+    located: { documentKey?: string | null | void },
   ): CommandContext {
     const workspace = this.workReads(admission),
       owner = this.environment?.work;
@@ -1113,7 +1098,7 @@ export class ActionJournal implements ReceiptReader {
       selectWork: async (spec, handle, select) => {
         if (handle.key.route !== spec.route)
           throw refused("Work belongs to another tool", "work.route");
-        admitWorkTarget(admission.target, located.address, handle);
+        admitWorkTarget(admission.target, located.documentKey, handle);
         const identity = workKey(handle.key);
         let original = context.consumed.find(
           (value) => value.kind === "work" && workKey(value.probe.handle.key) === identity,
@@ -1408,7 +1393,7 @@ export class ActionJournal implements ReceiptReader {
     // carries the caller alone.
     crossing = { ...crossing, caller: retainActionCaller(crossing.caller) };
     const activePrior = prior ? executableActionReceiptSchema.parse(prior) : undefined;
-    const located: { address?: string | null | void } = {};
+    const located: { documentKey?: string | null | void } = {};
     const context = this.context(admission, crossing, activePrior?.consumes ?? [], located);
     let executor!: CommandExecutor;
     let definition!: Command;
@@ -1451,7 +1436,13 @@ export class ActionJournal implements ReceiptReader {
       const expectedTarget = definition.target?.(admission.input);
       if (
         expectedTarget &&
-        canonicalRouteInput(expectedTarget) !== canonicalRouteInput(admission.target)
+        (expectedTarget.kind === "document" && admission.target.kind === "document"
+          ? canonicalRouteInput(expectedTarget.ref) !== canonicalRouteInput(admission.target.ref) ||
+            (expectedTarget.key !== undefined && expectedTarget.key !== admission.target.key) ||
+            (expectedTarget.fence !== undefined &&
+              canonicalRouteInput(expectedTarget.fence) !==
+                canonicalRouteInput(admission.target.fence))
+          : canonicalRouteInput(expectedTarget) !== canonicalRouteInput(admission.target))
       )
         throw new CommandRejected({
           kind: "domain",
@@ -1472,7 +1463,7 @@ export class ActionJournal implements ReceiptReader {
           message: "Target does not match the command contract",
         });
       if (!retirementOnly) {
-        located.address = await this.environment?.target?.(admission.target, definition.needs);
+        located.documentKey = await this.environment?.target?.(admission.target, definition.needs);
         const { work, readWorks } = admission.input;
         // A Work command declares whether its Work may be a workspace's (`workIntent.workspace`).
         const intent = "workIntent" in definition ? definition.workIntent : undefined;
@@ -1485,7 +1476,7 @@ export class ActionJournal implements ReceiptReader {
           if (handle.success)
             admitWorkTarget(
               admission.target,
-              located.address,
+              located.documentKey,
               handle.data,
               held === work ? ruled : undefined,
             );

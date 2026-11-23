@@ -200,8 +200,13 @@ export function gatewayExecutor(
         key === "settings.tiers.write" && target
           ? { kind: "document" as const, ref: target }
           : gatewayTarget(key, metadata.needs, session, target?.openId);
-      if (canonicalRouteInput(expected) !== canonicalRouteInput(admission.target))
+      const actual = admission.target;
+      if (expected.kind === "document" && actual.kind === "document") {
+        if (canonicalRouteInput(expected.ref) !== canonicalRouteInput(actual.ref))
+          throw refused("Target does not match operation needs");
+      } else if (canonicalRouteInput(expected) !== canonicalRouteInput(actual)) {
         throw refused("Target does not match operation needs");
+      }
       validateInput(admission.input, metadata);
       if (session) {
         process = await readOriginalProcess(
@@ -465,21 +470,19 @@ export function gatewayExecutor(
               const target = admission.target;
               if (target.kind !== "document" && target.kind !== "session")
                 return Effect.fail(refused("Native target required"));
+              const nativeTarget =
+                target.kind === "document"
+                  ? {
+                      ...target.ref,
+                      ...(target.key && target.fence
+                        ? { act: { key: target.key, fence: target.fence } }
+                        : {}),
+                    }
+                  : { session: target.session };
               const step =
                 key === "scripting.execute"
-                  ? runPodScript(
-                      bridge,
-                      target.kind === "document" ? target.ref : { session: target.session },
-                      input,
-                      requestId,
-                    )
-                  : nativeStep(
-                      bridge,
-                      target.kind === "document" ? target.ref : { session: target.session },
-                      key,
-                      input,
-                      requestId,
-                    );
+                  ? runPodScript(bridge, nativeTarget, input, requestId)
+                  : nativeStep(bridge, nativeTarget, key, input, requestId);
               // A capture command (the focused view image) keeps its picture as the read door does, so
               // its result names the capture and never a path on the host's disk.
               return isViewImage(key)

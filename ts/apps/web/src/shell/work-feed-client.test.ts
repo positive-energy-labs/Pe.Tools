@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { workFingerprintSchema } from "../../../../packages/agent-contracts/src/route-kernel-admission";
 import { expect, test, vi } from "vite-plus/test";
 import { peReadings, type Readings } from "../host/resource-stream";
@@ -107,10 +108,9 @@ test("the no-owner document head reads and steps the same host document scope", 
     return stop;
   });
   const document = {
-    binding: "open",
+    binding: "document",
     route: "chat",
-    target: null,
-    open: { session: "proof", openId: "document" },
+    target: fixtureDocumentKey({ session: "proof", openId: "document" }),
   } as const;
   const expected = { work: { ...document, route: "pumps" }, revision: 1, label: "Pumps" };
   const response = vi.fn(async (name: string, _input: unknown) =>

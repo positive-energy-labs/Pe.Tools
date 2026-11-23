@@ -17,6 +17,7 @@ import {
   type ActionAdmission,
   type ActionReceipt,
   type CatalogTouch,
+  type DocumentActTarget,
   type DocumentRef,
   type WorkHandle,
   type WorkKey,
@@ -98,12 +99,14 @@ export function CatalogWorkReview({
   owner,
   at,
   target,
+  act,
   client,
 }: {
   owner: Owner;
   /** The owner's Work key at this document (the route's key with `route: owner`). */
   at: WorkKey;
   target: DocumentRef;
+  act: DocumentActTarget;
   client: CatalogWorkClient;
 }) {
   const key = applyKeyOf(owner);
@@ -129,7 +132,7 @@ export function CatalogWorkReview({
         setProblem(reason);
       },
     );
-  }, [client, at, target.session, target.openId]);
+  }, [client, at, act.key, act.fence.incarnationId, act.fence.openId, act.fence.keyEpoch]);
   const cells = work ? catalogWorkCells(owner, work.doc) : [];
   // The plan holds only while the Work it sealed is current; any later revision disarms it.
   const held =
@@ -144,7 +147,7 @@ export function CatalogWorkReview({
     client.submit({
       id: `${id}-${crypto.randomUUID()}`,
       key: k,
-      target: { kind: "document", ref: target },
+      target: { kind: "document", ref: target, ...act },
       input: { work: work!.handle },
     });
   const runPlan = async (): WriteRun => {

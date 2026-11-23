@@ -1,13 +1,9 @@
+import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { createHash } from "node:crypto";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import {
-  address,
-  emptyThreadHead,
-  type CaptureDisclosure,
-  type ThreadHead,
-} from "@pe/agent-contracts";
+import { emptyThreadHead, type CaptureDisclosure, type ThreadHead } from "@pe/agent-contracts";
 import { checkoutRootFrom } from "@pe/host-contracts/service-identity";
 import { createPeaMcpServer } from "../src/server.ts";
 import { fakeRuntimeHost } from "./runtime-host-fixture.ts";
@@ -59,14 +55,19 @@ test("one MCP connection discovers session and target changes without startup co
     expect(await discover()).toMatchObject({ target: null, machine });
     for (const [index, openId] of ["a", "b"].entries()) {
       head = {
-        targets: [{ request: { kind: "open", ref: { session: "s1", openId } }, admission: null }],
+        targets: [
+          {
+            request: { kind: "document", key: fixtureDocumentKey({ session: "s1", openId }) },
+            admission: null,
+          },
+        ],
         revision: index + 1,
       };
       expect(await discover()).toMatchObject({
         target: head.targets[0]!.request,
         targets: [head.targets[0]!.request],
         revision: head.revision,
-        defaultDocument: { session: "s1", openId },
+        defaultDocument: fixtureDocumentKey({ session: "s1", openId }),
         machine,
       });
     }
@@ -80,7 +81,7 @@ test("one MCP connection discovers session and target changes without startup co
   }
 });
 
-test("capture_view refuses null and named targets before host work and preserves exact open targeting", async () => {
+test("capture_view refuses a missing target and sends a document key to native reads", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");
   // A harness child: the host minted its context at spawn, so its own scope answers.
   vi.stubEnv("PE_CONTEXT", "test-context");
@@ -121,8 +122,16 @@ test("capture_view refuses null and named targets before host work and preserves
     }
     expect(url.pathname).toBe("/call");
     const headers = new Headers(init?.headers);
-    expect(headers.get("x-pe-bridge-session-id")).toBe("selected-session");
-    expect(headers.get("x-pe-open-document-id")).toBe("selected-open");
+    expect(headers.get("x-pe-document-key")).toBe(
+      encodeURIComponent(
+        fixtureDocumentKey({
+          session: "selected-session",
+          openId: "selected-open",
+        }),
+      ),
+    );
+    expect(headers.get("x-pe-open-document-id")).toBeNull();
+    expect(headers.get("x-pe-bridge-session-id")).toBeNull();
     expect(headers.has("x-pe-action-actor")).toBe(false);
     expect(JSON.parse(typeof init?.body === "string" ? init.body : "{}").key).toBe(
       "revit.context.view-image",
@@ -148,14 +157,8 @@ test("capture_view refuses null and named targets before host work and preserves
   try {
     await server.connect(serverTransport);
     await client.connect(clientTransport);
-    for (const target of [
-      null,
-      { kind: "named" as const, session: "selected-session", address: address("C:/Models/A.rvt") },
-    ]) {
-      head = {
-        targets: target ? [{ request: target, admission: null }] : [],
-        revision: head.revision + 1,
-      };
+    {
+      head = emptyThreadHead;
       paths.length = 0;
       const result = await client.callTool({ name: "capture_view", arguments: {} });
       expect(result.isError).toBe(true);
@@ -165,7 +168,10 @@ test("capture_view refuses null and named targets before host work and preserves
     head = {
       targets: [
         {
-          request: { kind: "open", ref: { session: "selected-session", openId: "selected-open" } },
+          request: {
+            kind: "document",
+            key: fixtureDocumentKey({ session: "selected-session", openId: "selected-open" }),
+          },
           admission: null,
         },
       ],

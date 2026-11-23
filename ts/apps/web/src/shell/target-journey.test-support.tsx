@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 /**
  * Mounted journeys of a change of target. The shell is production: the Place, the route target,
  * the document picker and the typed mount, over one fixture host per document. Recorded: the
@@ -83,7 +84,7 @@ vi.mock("./typed-mount", async (original) => {
         module,
         input,
         fingerprint,
-        world.ports(input.work.open?.openId),
+        world.ports(input.target?.kind === "document" ? input.target.ref.openId : undefined),
       );
       world.mounts.push(mount);
       return mount;
@@ -106,7 +107,7 @@ const documents = {
   },
 } satisfies Record<string, Required<JourneyDocument>>;
 export type JourneyDoc = keyof typeof documents;
-export const pin = (doc: JourneyDoc) => JSON.stringify({ kind: "open", ref: documents[doc].ref });
+export const pin = (doc: JourneyDoc) => fixtureDocumentKey(documents[doc].path);
 
 export async function targetJourney(
   module: TypedRoute,
@@ -145,6 +146,7 @@ export async function targetJourney(
   const open = (docs: JourneyDoc[], updateMachine = true) => {
     const rows = docs.map((doc, index) => ({
       openId: documents[doc].ref.openId,
+      key: pin(doc),
       title: documents[doc].title,
       address: documents[doc].path,
       isActive: index === 0,

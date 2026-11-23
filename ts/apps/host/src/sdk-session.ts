@@ -13,6 +13,7 @@ import {
   HOST_RPC_SDK_SESSION_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
   type HostSessionScope,
 } from "@pe/host-contracts/operation-types";
 import { BridgeError, NoRevitSession, RevitBridge } from "@pe/host-internal/bridge";
@@ -38,8 +39,12 @@ export const SdkDriver = Context.Service<SdkDriver>("SdkDriver");
 
 export function readSessionScope(headers: Record<string, string | undefined>): HostSessionScope {
   const raw = headers[HOST_RPC_SDK_SESSION_HEADER];
+  const key = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
+  if (key !== undefined && (!key || headers[HOST_RPC_DOCUMENT_HEADER]))
+    throw Error("Pass one document key");
   // Absent selectors stay absent: this same scope is the native capture/replay JSON fence.
   return {
+    ...(key === undefined ? {} : { documentKey: decodeURIComponent(key) }),
     ...(raw === undefined ? {} : { session: sdkSessionTargetSchema.parse(JSON.parse(raw)) }),
     ...(headers[HOST_RPC_BRIDGE_SESSION_HEADER] === undefined
       ? {}
@@ -57,6 +62,27 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
   read: SdkDriver,
   cache: ResolutionCache,
 ) {
+  const documentKey = scope.documentKey;
+  const socketsAtAdmission = yield* bridge.list;
+  const keyed =
+    documentKey === undefined
+      ? []
+      : socketsAtAdmission.flatMap((socket) =>
+          socket.connected && socket.sessionId && !runtimeOwnerRejection(hostOwnership, socket)
+            ? (socket.state?.openDocuments ?? [])
+                .filter((doc) => doc.key === documentKey)
+                .map((doc) => ({ sessionId: socket.sessionId, openId: doc.openId }))
+            : [],
+        );
+  const [match] = keyed;
+  if (keyed.length > 1) return yield* refuse("ambiguous");
+  if (documentKey !== undefined && !match) return yield* refuse("document-closed");
+  if (match && scope.bridgeSessionId && match.sessionId !== scope.bridgeSessionId)
+    return yield* refuse("document-closed");
+  if (match && scope.openDocumentId && match.openId !== scope.openDocumentId)
+    return yield* refuse("document-closed");
+  const bridgeSessionId = match?.sessionId ?? scope.bridgeSessionId;
+  const openDocumentId = match?.openId ?? scope.openDocumentId;
   const target =
     scope.session === undefined ? undefined : sdkSessionTargetSchema.parse(scope.session);
   const exact = target && "session" in target ? target : undefined;
@@ -66,12 +92,12 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
         Effect.mapError((error) => refusal(error.message)),
       )
     : undefined;
-  if (scope.openDocumentId && !scope.bridgeSessionId && !exact)
+  if (openDocumentId && !bridgeSessionId && !exact)
     return yield* refuse("A product document lifetime requires its exact bridge attachment");
-  const attachments = scope.bridgeSessionId
-    ? (yield* bridge.list).filter((s) => s.sessionId === scope.bridgeSessionId)
+  const attachments = bridgeSessionId
+    ? socketsAtAdmission.filter((s) => s.sessionId === bridgeSessionId)
     : [];
-  if (scope.bridgeSessionId && attachments.length !== 1)
+  if (bridgeSessionId && attachments.length !== 1)
     return yield* refuse("The exact bridge attachment is no longer available");
   const held = attachments[0] ?? exactAttachment;
   if (held && (!held.connected || !held.processId || !held.processStartUtcUnixMs))
@@ -190,8 +216,11 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
   )
     return yield* refuse("The exact bridge attachment no longer matches the SDK process", envelope);
   if (
-    scope.openDocumentId &&
-    !socket.state?.openDocuments.some((doc) => doc.openId === scope.openDocumentId)
+    openDocumentId &&
+    !socket.state?.openDocuments.some(
+      (doc) =>
+        doc.openId === openDocumentId && (documentKey === undefined || doc.key === documentKey),
+    )
   )
     return yield* refuse("The exact product document lifetime is no longer open", envelope);
   cache.set(key, { resolved, sessionId: socket.sessionId! });
@@ -201,6 +230,7 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
     processId: resolved.pid!,
     processStartUtcUnixMs: start,
     resolved,
+    openDocumentId,
   };
 });
 
@@ -347,8 +377,8 @@ const SdkSessionLayer = Layer.effect(
             pid: resolved.processId,
             startedAt: resolved.processStartUtcUnixMs,
           },
-          openDocumentLifetime: scope.openDocumentId
-            ? { openId: scope.openDocumentId }
+          openDocumentLifetime: resolved.openDocumentId
+            ? { openId: resolved.openDocumentId }
             : { kind: "session-only" as const },
         };
       },

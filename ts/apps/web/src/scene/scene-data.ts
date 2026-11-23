@@ -5,13 +5,14 @@ import { decodeScene, SCENE_FORMAT, type Psc1Metadata } from "./psc1";
 import { SceneCache, sceneFootprint } from "./scene-cache";
 import { sceneMemory, type SceneMemoryLease } from "./scene-memory";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
+import type { DocumentKey } from "@pe/agent-contracts";
 import type { sceneRequest } from "./host";
 
 export type SceneSource =
   | { kind: "artifact"; id: string }
   | {
       kind: "capture";
-      document: { session: string; openId: string };
+      document: DocumentKey;
       revision: string | number;
       request: ReturnType<typeof sceneRequest>;
     };
@@ -33,13 +34,7 @@ const sources = new Map<string, SceneData>();
 const identity = (source: SceneSource) =>
   source.kind === "artifact"
     ? `artifact:${source.id}`
-    : JSON.stringify([
-        SCENE_FORMAT,
-        source.document.session,
-        source.document.openId,
-        source.revision,
-        source.request,
-      ]);
+    : JSON.stringify([SCENE_FORMAT, source.document, source.revision, source.request]);
 
 /** Freshness belongs to the exact source identity; there is no elapsed-time substitute for a revision.
  * Subscriptions lease immutable data. The last subscriber owns cancellation, including StrictMode reconnects. */
@@ -116,8 +111,7 @@ class SceneData {
         if (abort.signal.aborted || !this.listeners.size) return;
         const call = (request: ReturnType<typeof sceneRequest>) =>
           callHostRpc("revit.detail.space-scene", request, {
-            bridgeSessionId: source.document.session,
-            openDocumentId: source.document.openId,
+            documentKey: source.document,
             signal: abort.signal,
           });
         const operation = call(source.request).then((value) => ({ value, notice: null }));

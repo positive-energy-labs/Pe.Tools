@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
 import { withInvocationContext } from "@pe/runtime/context";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -59,8 +60,9 @@ const operations: HostOperationDefinition[] = [
     needs: "document",
   },
 ];
-const target = { kind: "open", ref: { session: "A", openId: "open-A" } } as const;
-const destination = { kind: "document", ref: target.ref };
+const ref = { session: "A", openId: "open-A" };
+const target = { kind: "document", key: fixtureDocumentKey(ref) } as const;
+const destination = { ...target, ref };
 const receipt = (admission: Record<string, unknown>) => {
   return {
     ...admission,
@@ -119,7 +121,9 @@ function host(
               sessionId: "A",
               sdkSessionId,
               connected: true,
-              openDocuments: [{ openId: "open-A", address: "C:/A.rvt", isFamilyDocument: false }],
+              openDocuments: [
+                { openId: "open-A", key: target.key, address: "C:/A.rvt", isFamilyDocument: false },
+              ],
             },
           ],
         });
@@ -264,7 +268,7 @@ test("pe_read refuses mutations; pe_do refuses unknown and missing or closed tar
     { key: "op:scripting.execute" },
     {
       key: "op:scripting.execute",
-      target: { kind: "open", ref: { session: "A", openId: "closed" } },
+      target: { kind: "document", key: fixtureDocumentKey({ session: "A", openId: "closed" }) },
     },
   ])
     expect(await call(peDo, input)).toMatchObject({ isError: true });
@@ -299,15 +303,15 @@ test("pe_do replays the original receipt without catalog or target discovery and
     await call(peDo, {
       key: "op:scripting.execute",
       input: { scriptContent: "x" },
-      target: { kind: "open", ref: { session: "B", openId: "open-B" } },
+      target: { kind: "document", key: fixtureDocumentKey({ session: "B", openId: "open-B" }) },
     }),
   ).toMatchObject({ isError: true, content: expect.stringContaining("target") });
   expect(posts).toHaveLength(0);
   expect(new Set(reads)).toEqual(new Set(["/actions"]));
 });
 
-test("pe_do recovers a draw by its public session name and exact original intent", async () => {
-  const work = { key: { binding: "address", route: "rooms", target: "C:/A.rvt" }, revision: 1 };
+test("pe_do recovers a draw by its original SDK key and immutable intent", async () => {
+  const work = { key: { binding: "document", route: "rooms", target: target.key }, revision: 1 };
   const { posts, reads } = host(
     {
       ...receipt({ id: "draw", key: "rooms.draw", target: destination, input: { work } }),
@@ -319,7 +323,7 @@ test("pe_do recovers a draw by its public session name and exact original intent
   const retry = {
     key: "op:rooms.draw",
     actionId: "draw",
-    target: { kind: "open", ref: { session: "public-A", openId: target.ref.openId } },
+    target,
     input: { work },
   };
   expect(await call(peDo, retry)).toMatchObject({
@@ -328,15 +332,15 @@ test("pe_do recovers a draw by its public session name and exact original intent
   });
   for (const changed of [
     { ...retry, input: { work: { ...work, revision: 2 } } },
-    { ...retry, target: { ...retry.target, ref: { ...retry.target.ref, openId: "other" } } },
-    { ...retry, target: { ...retry.target, ref: { ...retry.target.ref, session: "other" } } },
+    { ...retry, target: { ...retry.target, key: fixtureDocumentKey("another-model") } },
+    { ...retry, target: { ...retry.target, key: fixtureDocumentKey("reopened-as-another-model") } },
   ])
     expect(await call(peDo, changed)).toMatchObject({
       isError: true,
       content: expect.stringContaining("different intent or target"),
     });
   expect(posts).toEqual([]);
-  expect(new Set(reads)).toEqual(new Set(["/actions", "/call"]));
+  expect(new Set(reads)).toEqual(new Set(["/actions"]));
 });
 
 test("pe_do admits a lifecycle action at the session its input names, with no head lifetime", async () => {
@@ -365,10 +369,9 @@ test("semantic recovery normalizes declared defaults before reading a later thre
   const selected = {
     work: {
       key: {
-        binding: "open",
+        binding: "document",
         route: "takeoffs",
-        target: null,
-        open: { session: "A", openId: "open-A" },
+        target: target.key,
       },
       revision: 13,
     },
@@ -405,7 +408,10 @@ test("semantic recovery normalizes declared defaults before reading a later thre
     content: expect.stringContaining("different intent or target"),
   });
   expect(
-    await recover(selected, { kind: "open", ref: { session: "B", openId: "open-B" } }),
+    await recover(selected, {
+      kind: "document",
+      key: fixtureDocumentKey({ session: "B", openId: "open-B" }),
+    }),
   ).toMatchObject({ isError: true, content: expect.stringContaining("target") });
   expect(posts).toEqual([]);
   expect(new Set(reads)).toEqual(new Set(["/actions"]));
@@ -457,16 +463,24 @@ import { runCapability } from "../src/shared/admission.ts";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
 import { workHandle } from "@pe/agent-contracts";
-test.each(["open", "address", "workspace", "host"] as const)(
+test.each(["draft", "saved", "workspace", "host"] as const)(
   "Duct Systems preview reads exact %s Work with or without a Fans write scope",
   async (binding) => {
     for (const scoped of [false, true]) {
       const posts: unknown[] = [];
       const key =
-        binding === "address"
-          ? { route: "duct-systems", binding, target: "C:/Models/A.rvt" }
-          : binding === "open"
-            ? { route: "duct-systems", binding, target: null, open: target.ref }
+        binding === "saved"
+          ? {
+              route: "duct-systems",
+              binding: "document",
+              target: fixtureDocumentKey("project:file:c:/models/a.rvt"),
+            }
+          : binding === "draft"
+            ? {
+                route: "duct-systems",
+                binding: "document",
+                target: fixtureDocumentKey("project:unsaved:ducts-draft"),
+              }
             : binding === "workspace"
               ? { route: "duct-systems", binding, target: null, work: "draft" }
               : { route: "duct-systems", binding, target: null };
@@ -478,13 +492,11 @@ test.each(["open", "address", "workspace", "host"] as const)(
           url.pathname === "/pe/route-state/fans"
         ) {
           const expected =
-            binding === "address"
-              ? { target: "C:/Models/A.rvt" }
-              : binding === "open"
-                ? { open: "A/open-A" }
-                : binding === "workspace"
-                  ? { work: "draft" }
-                  : {};
+            binding === "saved" || binding === "draft"
+              ? { target: key.target }
+              : binding === "workspace"
+                ? { work: "draft" }
+                : {};
           expect(Object.fromEntries(url.searchParams)).toEqual(expected);
           // The fan walk lives in fans Work at the same document key (the host derive reads it there).
           return Response.json(

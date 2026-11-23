@@ -1,7 +1,7 @@
 import { productReads } from "../product-executors.generated.ts";
 import { routeRegistry } from "../routes.generated.ts";
 import { placesRead, readPlaces } from "../places.ts";
-import { valueReadRequest, type HostRouteModule } from "@pe/agent-contracts";
+import { valueReadRequest, type DocumentRef, type HostRouteModule } from "@pe/agent-contracts";
 import { usesOf } from "@pe/agent-contracts/handle";
 import {
   bodyOf,
@@ -187,14 +187,24 @@ export function graphRoute(
   raw: unknown,
   registry: HostReadRegistry = registeredReads,
   by: WorkAuthor | null = null,
+  document?: DocumentRef,
 ) {
   if (!graphRouteIds.includes(id)) throw Error(`Unknown read door: ${id}`);
   const request = valueReadRequest.parse(raw),
     definition = registry.reads.get(request.read);
   if (!definition) throw Error(`Host read is not registered: ${request.read}`);
+  const args = withTimelineCaller(request.read, request.args, by);
+  if (!document) return bind(definition, definition.input.parse(args), request);
+  const fields = z.record(z.string(), z.unknown()).parse(args);
+  const withExecutionTarget = definition.input.safeParse({
+    ...fields,
+    target: { kind: "document", ref: document },
+  });
   return bind(
     definition,
-    definition.input.parse(withTimelineCaller(request.read, request.args, by)),
+    withExecutionTarget.success
+      ? withExecutionTarget.data
+      : definition.input.parse({ ...fields, target: document }),
     request,
   );
 }

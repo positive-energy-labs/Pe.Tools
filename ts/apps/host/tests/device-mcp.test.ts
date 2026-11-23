@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { createDevices } from "../src/remote-device.ts";
 import { admitCrossing, bindControl, live } from "../src/control.ts";
@@ -14,8 +15,8 @@ test("access-086: paired MCP writes only its bound thread's human-added targets;
   const head: ThreadHead = {
     targets: [
       {
-        request: { kind: "open", ref: lifetime },
-        admission: { revision: 4, at: new Date().toISOString(), via: "local" },
+        request: { kind: "document", key: fixtureDocumentKey(lifetime) },
+        admission: { lifetime: lifetime, revision: 4, at: new Date().toISOString(), via: "local" },
       },
     ],
     revision: 4,

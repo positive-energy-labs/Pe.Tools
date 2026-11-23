@@ -5,7 +5,7 @@ import type { ExecutionTarget } from "@pe/agent-contracts";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_ORIGIN_HEADER,
   HostCallError,
   type OpKey,
@@ -88,11 +88,12 @@ export async function callOp<K extends OpKey>(
   key: K,
   request: OpRequestOf<K>,
 ): Promise<OpResponseOf<K>> {
+  if (context.target?.kind === "document" && !context.target.key)
+    throw Error("A native document read requires a document key");
   const headers: Record<string, string> | undefined =
-    context.target?.kind === "document"
+    context.target?.kind === "document" && context.target.key
       ? {
-          [HOST_RPC_BRIDGE_SESSION_HEADER]: context.target.ref.session,
-          [HOST_RPC_DOCUMENT_HEADER]: context.target.ref.openId,
+          [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(context.target.key),
           [HOST_RPC_ORIGIN_HEADER]: `web:${typeof window === "undefined" ? "/" : window.location.pathname}`,
         }
       : context.target?.kind === "session"

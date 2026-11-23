@@ -1,16 +1,19 @@
 import { expect, test, vi } from "vite-plus/test";
 import { handle } from "@pe/agent-contracts/handle";
+import { documentKeySchema } from "@pe/agent-contracts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { hostActions } from "@pe/mcps/product-actions";
 import { isMutation } from "../ops/manifest";
-import {
-  HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
-} from "@pe/host-contracts/operation-types";
+import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/operation-types";
 import { sendCommand, createWorkFeedClient, browserWorkPorts } from "./work-feed-client";
 import type { AcceptedResult } from "../../../../packages/agent-contracts/src/work-journal-door";
 
-const target = { kind: "document", ref: { session: "session-a", openId: "open-a" } } as const;
+const target = {
+  kind: "document",
+  key: documentKeySchema.parse("project:file:c:/models/a.rvt"),
+  ref: { session: "session-a", openId: "open-a" },
+  fence: { incarnationId: "revit-a", openId: "open-a", keyEpoch: 0 },
+} as const;
 const ports = (value: unknown = {}) => ({
   submit: vi.fn(async () => ({
     state: "detached" as const,
@@ -91,7 +94,7 @@ test("Page binding uses its route and answers without inventing an action receip
   expect(result).toEqual({ state: "answered", result: { bound: true } });
 });
 
-test("native read route retains the exact session and open document", async () => {
+test("native read route sends only the opaque document key", async () => {
   const transport = ports({ rows: [] });
   await sendCommand(
     handle("ops.read"),
@@ -107,8 +110,7 @@ test("native read route retains the exact session and open document", async () =
     "/call",
     expect.objectContaining({
       headers: expect.objectContaining({
-        [HOST_RPC_BRIDGE_SESSION_HEADER]: "session-a",
-        [HOST_RPC_DOCUMENT_HEADER]: "open-a",
+        [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(target.key),
       }),
       body: JSON.stringify({ key: "revit.detail.elements", request: { ids: ["one"] } }),
     }),
@@ -190,7 +192,7 @@ test("parameter link reads project the owning Work into scope outside the strict
   expect(JSON.parse(String(transport.fetch.mock.calls[0]![1]!.body))).toEqual({
     key: "parameter-links.read",
     input: { evaluate: false },
-    target: target.ref,
+    target: target.key,
     scope: work.key,
   });
   expect(transport.submit).not.toHaveBeenCalled();

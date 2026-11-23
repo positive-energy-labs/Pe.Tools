@@ -37,20 +37,6 @@ export const mentionSchema = z
   }, "Mention kind must match its canonical contribution key");
 export type Mention = z.infer<typeof mentionSchema>;
 
-declare const openDocumentRef: unique symbol;
-/** An open Revit document as a session capability row; session state, never SubjectRef identity. */
-export type OpenDocumentRef = string & { readonly [openDocumentRef]: true };
-export const openDocumentRefOf = (session: string, openId: string) =>
-  `doc:${session}/${openId}` as OpenDocumentRef;
-
-/** `doc:<session>/<openId>` → its halves; null for any other key. */
-export function parseOpenDocumentRef(key: string): { session: string; openId: string } | null {
-  if (!key.startsWith("doc:")) return null;
-  const rest = key.slice("doc:".length);
-  const slash = rest.indexOf("/");
-  return slash <= 0 ? null : { session: rest.slice(0, slash), openId: rest.slice(slash + 1) };
-}
-
 type MentionMachine = {
   readonly revit: {
     readonly sessions:
@@ -70,26 +56,54 @@ export const machineAttachments = (machine: MentionMachine) => [
 
 /** Open documents of every answering session as capability rows, so one search finds them. */
 export function documentRows(catalog: { machine: MentionMachine }): Capability[] {
-  // A session with no id has no key to point through; `doc:/<openId>` would not parse back.
-  return machineAttachments(catalog.machine).flatMap(({ session: sessionId, documents }) =>
-    (documents ?? []).map((document) => ({
-      key: openDocumentRefOf(sessionId ?? "", document.openId),
-      kind: "document" as const,
-      title: document.title,
-      finds: [document.address ?? "", document.isFamilyDocument ? "family" : "project"].filter(
-        Boolean,
-      ),
-      description:
-        `${document.isFamilyDocument ? "Family" : "Project"} document open in Revit ${catalog.machine.revit.sessions?.find((row) => row.attachment?.session === sessionId)?.row.year ?? ""}`.trim(),
-      needs: "nothing" as const,
-      effect: "query" as const,
-      mutates: false,
-      principal: capabilityPrincipals(false),
-      input: {},
-      source: "inventory",
-      rank: document.isActive ? 1 : 0,
-    })),
-  );
+  const rows = new Map<string, Capability>();
+  for (const { documents } of machineAttachments(catalog.machine))
+    for (const doc of documents ?? []) {
+      if (!doc.key || rows.has(doc.key)) continue;
+      rows.set(doc.key, {
+        key: doc.key,
+        kind: "document",
+        title: doc.title,
+        finds: [doc.address ?? "", doc.isFamilyDocument ? "family" : "project"].filter(Boolean),
+        description: doc.isFamilyDocument
+          ? "Family document open in Revit"
+          : "Project document open in Revit",
+        needs: "nothing",
+        effect: "query",
+        mutates: false,
+        principal: capabilityPrincipals(false),
+        input: {},
+        source: "inventory",
+        rank: doc.isActive ? 1 : 0,
+      });
+    }
+  return [...rows.values()];
+}
+
+/** Follow observed Save As lineage from an immutable sent mention. */
+export function readDocumentMention(
+  catalog: { machine: MentionMachine },
+  sentKey: string,
+): Capability | { kind: "ambiguous" } | undefined {
+  const attachments = machineAttachments(catalog.machine);
+  const events = attachments
+    .flatMap(({ lineage }) => lineage ?? [])
+    .sort(
+      (left, right) =>
+        left.incarnationId.localeCompare(right.incarnationId) || left.seq - right.seq,
+    );
+  const seen = new Set<string>();
+  let current = sentKey;
+  for (const event of events) {
+    if (seen.has(event.lineageId)) continue;
+    seen.add(event.lineageId);
+    if (event.kind === "save-as" && event.fromKey === current) current = event.toKey;
+  }
+  const opens = attachments
+    .flatMap(({ documents }) => documents ?? [])
+    .filter(({ key }) => key === current);
+  if (opens.length > 1) return { kind: "ambiguous" };
+  return documentRows(catalog).find((row) => row.key === current);
 }
 
 /** `recent:<path>` for a local file, `recent:cloud:<region>/<projectGuid>/<modelGuid>` for a cloud model. */
@@ -210,31 +224,21 @@ export function mentionOf(
       },
     };
   }
-  const doc = parseOpenDocumentRef(row.key);
-  if (doc) {
-    const session = catalog.machine.revit.sessions?.find(
-      (s) => s.attachment?.session === doc.session,
-    );
-    const document = machineAttachments(catalog.machine)
-      .find((s) => s.session === doc.session)
-      ?.documents?.find((d) => d.openId === doc.openId);
+  if (row.kind === "document") {
+    const matches = machineAttachments(catalog.machine)
+      .flatMap((session) => session.documents ?? [])
+      .filter((doc) => doc.key === row.key);
+    const document = matches.length === 1 ? matches[0] : undefined;
     return {
       key: row.key,
       kind: row.kind,
       title: row.title,
       takenAt: catalog.at,
       facts: {
-        session: doc.session,
-        openId: doc.openId,
         address: document?.address ?? null,
         family: document?.isFamilyDocument ?? null,
         active: document?.isActive ?? null,
-        revit: session ? String(session.row.year) : null,
-        custody: session
-          ? session.row.case === "observed-active"
-            ? "observed"
-            : "controlled"
-          : null,
+        ambiguous: matches.length > 1,
       },
     };
   }

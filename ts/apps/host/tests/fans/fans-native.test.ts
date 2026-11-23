@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { closedFan } from "../../../../products/fans/host/src/tests/closed-fan.fixture.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -23,7 +24,7 @@ const scenario = (key: string, input: unknown) =>
 
 const closes: (() => Promise<void>)[] = [];
 // The kernel's Work fence (owner ruling 2026-11-20): Work staged on one document is spent on no other.
-// `selected-open` is C:/model.rvt; this Work is keyed to the other open document's Address.
+// The bridge admits C:/model.rvt, while the staged Work belongs to C:/other.rvt.
 test.each(["fans", "duct-systems"] as const)(
   "%s Work staged on another document refuses its plan and its write, with nothing written",
   async (route) => {
@@ -49,9 +50,9 @@ test("Duct Systems Work of another document beside this document's Fans Work is 
   closes.push(() => f.close());
   const work = await stage(f);
   const elsewhere = {
-    binding: "address" as const,
+    binding: "document" as const,
     route: "duct-systems",
-    target: address("C:/other.rvt"),
+    target: fixtureDocumentKey(address("C:/other.rvt")),
   };
   const staged = await f.saved.apply(
     elsewhere,
@@ -379,11 +380,11 @@ test("P-096: a stale duct-systems sibling refuses sealed write before native dis
   expect(f.dispatched.filter((row) => row.key === "ducts.apply")).toEqual([]);
 });
 
-test("H1: a canonical Fans handle beside an Address key carrying case and Save As from is the same document", async () => {
+test("H1: a sibling Work handle must name the same SDK document key", async () => {
   const f = await nativeFixture("test", scenario, address("C:/model.rvt"));
   closes.push(() => f.close());
   const work = await stage(f);
-  expect(work.key).toMatchObject({ binding: "address", from: expect.anything() });
+  expect(work.key).toEqual({ binding: "document", route: "fans", target: f.target.key });
   const fans = (await f.saved.view({ ...f.key, route: "fans" }, "fans"))!.handle;
   const plan = async (id: string, handle: typeof fans) => {
     await f.post("/actions", {
@@ -398,7 +399,11 @@ test("H1: a canonical Fans handle beside an Address key carrying case and Save A
   expect(same, JSON.stringify(same)).toMatchObject({ state: "succeeded" });
   const foreign = await plan("foreign", {
     ...fans,
-    key: { binding: "address", route: "fans", target: address("C:/other.rvt") },
+    key: {
+      binding: "document",
+      route: "fans",
+      target: fixtureDocumentKey(address("C:/other.rvt")),
+    },
   });
   // The kernel's admission fences a sibling handle to the target before Ducts compares the two.
   expect(foreign).toMatchObject({

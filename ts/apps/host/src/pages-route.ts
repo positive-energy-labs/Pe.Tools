@@ -21,8 +21,7 @@ import { Effect, Option } from "effect";
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http";
 import {
   HOST_CONTEXT_HEADER,
-  HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_ORIGIN_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
   HOST_RUNTIME_SERVICE_QUERY,
@@ -46,6 +45,8 @@ import {
   type ReadingRequest,
   type Caller,
   type DocumentRef,
+  type OpenFence,
+  documentKeySchema,
   type PageBinding,
   type PageChoice,
   type PageTargetReading,
@@ -211,6 +212,8 @@ type Signal = (event: "binding" | "file", data: unknown) => void;
 /** One open document as the bridge lists it. */
 type LiveDocument = {
   openId: string;
+  key?: string | null;
+  fence?: OpenFence | null;
   title: string;
   address?: string | null;
   isFamilyDocument: boolean;
@@ -233,6 +236,9 @@ const noLive: PageLive = {
   forward: async () => problem(503, "this host has no Revit composition"),
 };
 
+const samePin = (held: DocumentRef | undefined, current: DocumentRef | null) =>
+  !!held && !!current && held.session === current.session && held.openId === current.openId;
+
 const callBodySchema = peRoutes["page.call"].body;
 const actBodySchema = peRoutes["page.act"].body;
 
@@ -248,6 +254,8 @@ const inventoryOf = (sessions: readonly LiveSession[]): TargetInventory => ({
             values: documents.map((doc) => ({
               openId: doc.openId,
               address: addressSchema.safeParse(doc.address).data ?? null,
+              key: documentKeySchema.safeParse(doc.key).data ?? null,
+              fence: doc.fence,
               kind: doc.isFamilyDocument ? ("family" as const) : ("project" as const),
             })),
           },
@@ -268,7 +276,7 @@ function resolveSlot(slot: PageChoice, sessions: readonly LiveSession[]): Target
     );
   if (slot.kind === "pinned")
     return resolveCallTarget(
-      { needs: "document", target: { kind: "open", ref: slot.ref } },
+      { needs: "document", target: { kind: "document", key: slot.key } },
       [],
       inventoryOf(sessions),
     );
@@ -567,7 +575,9 @@ export function createPagesHandler(
       if (binding.boundBy.default !== "human" || binding.slots.default.kind !== "pinned")
         return null;
       const resolution = resolveSlot(binding.slots.default, sessions);
-      return resolution.kind === "resolved" && resolution.target.kind === "document"
+      return resolution.kind === "resolved" &&
+        resolution.target.kind === "document" &&
+        samePin(binding.pinLifetimes.default, resolution.target.ref)
         ? resolution.target.ref
         : null;
     },
@@ -714,6 +724,10 @@ export function createPagesHandler(
     const slot = binding.slots.default;
     const sessions = await live.sessions();
     let resolution: PageTargetReading["resolution"] = resolveSlot(slot, sessions);
+    const documentKey =
+      resolution.kind === "resolved" && resolution.target.kind === "document"
+        ? resolution.target.key
+        : undefined;
     const ref =
       resolution.kind === "resolved" && resolution.target.kind === "document"
         ? resolution.target.ref
@@ -730,7 +744,7 @@ export function createPagesHandler(
             (pod) => pod.id === podId,
           )?.for
         : undefined;
-    if (model && ref) {
+    if (model && ref && documentKey) {
       const response = await cross(
         page,
         slot,
@@ -739,8 +753,7 @@ export function createPagesHandler(
         "/pages/target",
         "/call",
         {
-          [HOST_RPC_BRIDGE_SESSION_HEADER]: ref.session,
-          [HOST_RPC_DOCUMENT_HEADER]: ref.openId,
+          [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(documentKey),
         },
         {
           key: "revit.detail.elements",
@@ -770,9 +783,7 @@ export function createPagesHandler(
           resolution.target,
           actDoor,
           false,
-          binding.boundBy.default === "human" && slot.kind === "pinned" && ref
-            ? { page, target: ref }
-            : undefined,
+          samePin(binding.pinLifetimes.default, ref) && ref ? { page, target: ref } : undefined,
         );
         write =
           basis?.kind === "person-pin"
@@ -854,27 +865,23 @@ export function createPagesHandler(
     const binding = state.binding();
     const slot = binding.slots.default;
     // A person's pin consents to its resolved document (ADR 0043); thread bindings need a human-added target.
-    const humanBound = binding.boundBy.default === "human" && slot.kind === "pinned";
+    const humanBound = (ref: DocumentRef | null) => samePin(binding.pinLifetimes.default, ref);
     try {
       if (verb === "call") {
         const body = callBodySchema.safeParse(raw);
         if (!body.success) return problem(400, "a page call is { key, request? }");
         const resolution = resolveSlot(slot, await live.sessions());
         if (resolution.kind !== "resolved") return unresolved(at, resolution);
-        const ref = resolution.target.kind === "document" ? resolution.target.ref : null;
+        const target = resolution.target.kind === "document" ? resolution.target : null;
+        const ref = target?.ref ?? null;
         return await cross(
           page,
           slot,
-          humanBound,
+          humanBound(ref),
           ref,
           at,
           "/call",
-          ref
-            ? {
-                [HOST_RPC_BRIDGE_SESSION_HEADER]: ref.session,
-                [HOST_RPC_DOCUMENT_HEADER]: ref.openId,
-              }
-            : {},
+          target?.key ? { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(target.key) } : {},
           {
             key: bareOp(body.data.key),
             ...(body.data.request === undefined ? {} : { request: body.data.request }),
@@ -889,25 +896,21 @@ export function createPagesHandler(
       const action = await operationOf(body.data.key, body.data.input, page);
       if ("problem" in action) return problem(400, action.problem);
       // Decided here first, so a refusal names this door; `/actions` decides again under the same slot.
+      const ref = resolution.target.kind === "document" ? resolution.target.ref : null;
       admitPage(
         slot,
         resolution.target,
         at,
-        humanBound && readsOnly(action.key, action.input),
-        humanBound && resolution.target.kind === "document"
+        humanBound(ref) && readsOnly(action.key, action.input),
+        humanBound(ref) && resolution.target.kind === "document"
           ? { page, target: resolution.target.ref }
           : undefined,
       );
-      return await cross(
-        page,
-        slot,
-        humanBound,
-        resolution.target.kind === "document" ? resolution.target.ref : null,
-        at,
-        "/actions",
-        {},
-        { id: randomUUID(), target: resolution.target, ...action } satisfies ActionAdmission,
-      );
+      return await cross(page, slot, humanBound(ref), ref, at, "/actions", {}, {
+        id: randomUUID(),
+        target: resolution.target,
+        ...action,
+      } satisfies ActionAdmission);
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);
       throw error;
@@ -990,7 +993,7 @@ export function createPagesHandler(
     if (!parsed.success)
       return problem(
         400,
-        "a binding is { kind: thread, thread } | { kind: pinned, ref: { session, openId } } | { kind: none }",
+        "a binding is { kind: thread, thread } | { kind: pinned, key } | { kind: none }",
       );
     const slot = parsed.data;
     if (caller.kind === "anonymous")
@@ -1005,12 +1008,12 @@ export function createPagesHandler(
         door: at,
         reason: `Refused at ${at}: a Page cannot bind itself; Bind… opens the picker.`,
       });
+    const resolution = slot.kind === "pinned" ? resolveSlot(slot, await live.sessions()) : null;
+    const lifetime =
+      resolution?.kind === "resolved" && resolution.target.kind === "document"
+        ? resolution.target.ref
+        : null;
     if (caller.kind !== "human") {
-      const resolution = slot.kind === "pinned" ? resolveSlot(slot, await live.sessions()) : null;
-      const lifetime =
-        resolution?.kind === "resolved" && resolution.target.kind === "document"
-          ? resolution.target.ref
-          : null;
       if (!lifetime || documentAcquisition(lifetime) === null)
         return refused({
           code: "page.binding-not-yours",
@@ -1019,7 +1022,11 @@ export function createPagesHandler(
         });
     }
     const current = state.binding();
+    const pinLifetimes = { ...current.pinLifetimes };
+    if (lifetime && caller.kind === "human") pinLifetimes.default = lifetime;
+    else delete pinLifetimes.default;
     state.writeBinding({
+      pinLifetimes,
       slots: { ...current.slots, default: slot },
       boundBy: { ...current.boundBy, default: caller.kind === "human" ? "human" : "agent" },
     });
@@ -1028,8 +1035,8 @@ export function createPagesHandler(
       current.slots.default?.kind === "pinned" &&
       (caller.kind !== "human" ||
         slot.kind !== "pinned" ||
-        slot.ref.session !== current.slots.default.ref.session ||
-        slot.ref.openId !== current.slots.default.ref.openId)
+        slot.key !== current.slots.default.key ||
+        !samePin(current.pinLifetimes.default, lifetime))
     )
       emitPagePinRevoke(page);
     return json(await target(page, state));

@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { registryService, harnessThreads } from "./effect-test.ts";
@@ -78,7 +79,10 @@ async function fixture(events: HarnessEvent[] = []) {
 
 test("lifecycle transitions persist, reject stale windows, and keep the exact target", async () => {
   const { host, call, root, options } = await fixture();
-  const scope = { kind: "open", ref: { session: "exact/session", openId: "exact/open" } };
+  const scope = {
+    kind: "document",
+    key: fixtureDocumentKey({ session: "exact/session", openId: "exact/open" }),
+  };
   await host.fetch(
     new Request("http://host/pe/scope/thread", {
       method: "PUT",

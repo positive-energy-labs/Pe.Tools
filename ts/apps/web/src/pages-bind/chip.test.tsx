@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -59,7 +60,7 @@ test("ADR 0021: a thread slot that writes names its document; no clock, no revok
   expect(await screen.findByText("MEP")).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.getByRole("link", { name: "Bind…" }).getAttribute("href")).toBe(
-    `/bind?page=${PAGE}&target=project%3Aclinic&work=work-a`,
+    `/bind?page=${PAGE}&work=work-a&target=project%3Aclinic`,
   );
 });
 test("access-061/062: a disconnected Page reading immediately stops naming its document", async () => {
@@ -91,7 +92,7 @@ test("D24, ADR 0043: a person's pin that writes names its document, never the ba
   await renderChip();
   const pinned: PageTargetReading = {
     ...writes,
-    binding: { kind: "pinned", ref: { session: "S", openId: "A" } },
+    binding: { kind: "pinned", key: fixtureDocumentKey({ session: "S", openId: "A" }) },
     write: { kind: "human" },
   };
   act(() => stream.send({ kind: "snapshot", key: "k", value: pinned }));

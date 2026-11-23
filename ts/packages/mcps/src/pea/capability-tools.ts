@@ -47,12 +47,13 @@ import {
   capabilityMap,
   capabilityNeedsSchema,
   documentRequestSchema,
+  documentKeySchema,
   resolveCallTarget,
   addressSchema,
   findCapabilities,
   mentionOf,
+  readDocumentMention,
   message,
-  bridgeSessionFor,
   parseContributionKey,
   declaredScriptRun,
   parseRouteKey,
@@ -70,6 +71,7 @@ import {
   type CapabilityCatalog,
   type DocumentRequest,
   type TargetInventory,
+  type DocumentKey,
   type DocumentRef,
   type ThreadHead,
 } from "@pe/agent-contracts";
@@ -92,24 +94,8 @@ export const peaHostBaseUrl = base;
 /** The thread head's default Target request; null when the thread names no document. */
 type Target = DocumentRequest | null;
 
-/** The Address a Target names, or null for an exact open lifetime, which carries no Address. */
-const targetAddress = (target: Target): string | null =>
-  target?.kind === "named" ? target.address : null;
-
-/**
- * A request carries no evidence of which session answered.
- */
-const unresolvedTarget = (): ResolvedTarget => ({
-  session: null,
-});
-
-/** The session a Target names, whichever shape it wears. */
-const targetSession = (target: Target): string | undefined =>
-  target ? (target.kind === "open" ? target.ref.session : target.session) : undefined;
-
-/** The exact open lifetime a Target already names; a named request resolves per call instead. */
-const targetDocument = (target: Target): DocumentRef | null =>
-  target?.kind === "open" ? target.ref : null;
+/** A request carries no evidence of which session answered. */
+const unresolvedTarget = (): ResolvedTarget => ({ session: null });
 
 /** A thread's head as a tool reads it. */
 export type Scope = ThreadHead & { thread: string };
@@ -142,7 +128,7 @@ async function openToolTab(
   // The host builds the link from the route's registered identity; this carries only the target.
   const opened = await client.response("view.open", {
     params: { route },
-    body: { thread, ...(target ? { target: JSON.stringify(target) } : {}) },
+    body: { thread, ...(target ? { target: target.key } : {}) },
   });
   if (!opened.ok) throw Error(`Could not open ${route}: ${await opened.text()}`);
   const { commandId } = (await opened.json()) as { commandId: string };
@@ -187,46 +173,33 @@ async function targetOf(): Promise<{
   return { target: soleTarget(targets), targets, revision: turn?.revision ?? 0 };
 }
 
-/** The Work key query a route or capability read runs under: `?target=<address>`, or none. */
-const targetQuery = (target: Target): string => {
-  const address = targetAddress(target);
-  return address ? new URLSearchParams({ target: address }).toString() : "";
-};
-
-/**
- * Resolve route Work like the browser: Address when saved, exact open lifetime when unsaved.
- * Carry the lifetime beside an Address for Save As migration; a closed lifetime refuses (E2E-J1).
- */
+/** Resolve the SDK key from the current open roster before selecting Work. */
 async function routeWorkScope(target: Target): Promise<{ query: string; target: ResolvedTarget }> {
-  if (target?.kind !== "open") return { query: targetQuery(target), target: unresolvedTarget() };
+  if (!target) return { query: "", target: unresolvedTarget() };
   const { sessions } = await new HostRpcCaller({ hostBaseUrl: base(), timeoutMs: 30_000 }).call(
     "bridge.sessions.list",
   );
-  // pe_do skips bridgeTarget, so an SDK session id (as op results print it) resolves here too.
-  const id = bridgeSessionFor(target.ref.session, sessions);
-  const session = sessions.find((session) => session.sessionId === id);
-  if (session && !session.connected)
-    throw Error(
-      "The document's session is disconnected; its open document inventory is unavailable.",
-    );
-  const document = session?.openDocuments?.find((doc) => doc.openId === target.ref.openId);
-  if (!document)
-    throw Error(
-      "The Chat's document is no longer open in its session; ask the person to pick an open document again.",
-    );
-  const address = addressSchema.safeParse(document.address).data ?? null;
-  const query = new URLSearchParams({ open: `${id}/${target.ref.openId}` });
-  if (address) query.set("target", address);
+  const matches = sessions.flatMap((session) =>
+    session.connected
+      ? (session.openDocuments ?? [])
+          .filter((doc) => doc.key === target.key)
+          .map((doc) => ({ session: session.sessionId, doc }))
+      : [],
+  );
+  const [match] = matches;
+  if (matches.length > 1) throw Error("ambiguous");
   return {
-    query: query.toString(),
-    target: { session: id, openId: target.ref.openId },
+    query: new URLSearchParams({ target: target.key }).toString(),
+    target: match
+      ? { session: match.session, openId: match.doc.openId, documentKey: target.key }
+      : { session: null, documentKey: target.key },
   };
 }
 
 export const peFind = createTool({
   id: "pe_find",
   description:
-    "Find a capability. No query returns the map: connected Revit sessions with their active document and custody, counts per kind, top rows per kind, and which sources answered. A query ranks rows across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (doc:<session>/<openId>, the same pointer the user @-mentions), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). Filter with kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
+    "Find a capability. No query returns the map: connected Revit sessions with their active document and custody, counts per kind, top rows per kind, and which sources answered. A query ranks rows across host operations (op:), the collaborative route documents you co-edit with the user and their commands (route:), packaged scripts (script:@), Pages (page:@), skills (skill:@), and read-only members (member:@), documents open in Revit (the same SDK document key the user @-mentions), and Revit's recent documents, not open (recent:<path> or recent:cloud:<region>/<project>/<model>). Filter with kind, needs, mutates. Every row you may run is visible; nothing is tiered, and human and Pea share semantic commands. Each row declares effect query or command; pe_read runs queries and pe_do runs either.",
   inputSchema: z.object({
     query: z.string().optional().describe("Keywords describing what you need."),
     kind: capabilityKindSchema.optional(),
@@ -241,7 +214,7 @@ export const peFind = createTool({
   execute: async (input) => {
     const { target, targets, revision } = await targetOf();
     const catalog = await readCatalog(target, undefined, {
-      bridgeSessionId: targetSession(target),
+      documentKey: target?.key,
     });
     if ("isError" in catalog) return catalog;
     // A human-only row is the person's press, never Pea's move: it is not offered at all.
@@ -258,12 +231,12 @@ export const peFind = createTool({
         revision,
         bridgeSessionId: catalog.bridgeSessionId,
         machine: catalog.machine,
-        defaultDocument: targetDocument(target),
+        defaultDocument: target?.key ?? null,
         sources: catalog.sources,
         source: peSourceTree(),
         diagnostics: catalog.diagnostics,
         map: capabilityMap(offered),
-        hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Thread targets are defaults, never write authority. Pass an exact open target for document-owned Work or commands. Nothing asks before a command runs. Two acts on a project document come back held for the person at once (synchronize with central, save over or discard its state): report the hold and carry on. A file sent outward is not held; it goes at once with a notice. Draft edits and receipts remain immediate. External MCP and Page callers retain their separate trust boundaries. Unknown effects refuse. Scripts can reach sibling documents and must declare their complete footprint.",
+        hint: "Query pe_find for rows. pe_read runs queries; pe_do runs commands and queries. Thread targets are defaults, never write authority. Pass the SDK document key for document-owned Work or commands. Nothing asks before a command runs. Two acts on a project document come back held for the person at once (synchronize with central, save over or discard its state): report the hold and carry on. A file sent outward is not held; it goes at once with a notice. Draft edits and receipts remain immediate. External MCP and Page callers retain their separate trust boundaries. Unknown effects refuse. Scripts can reach sibling documents and must declare their complete footprint.",
       };
     const rows = findCapabilities(offered, input);
     return {
@@ -308,10 +281,10 @@ const runInputSchema = z.object({
       "When running a script for a Page, default to this Page's binding target. An unresolved binding refuses.",
     ),
   target: z
-    .union([sdkSessionSelectionSchema, documentRequestSchema.options[0]])
+    .union([sdkSessionSelectionSchema, documentRequestSchema])
     .optional()
     .describe(
-      "Op calls take SDK selection {id: name} or {pid: number} for session work, or {kind: open, ref: {session, openId}} for an exact product document. Document-owned Work accepts any exact open target. Overrides affect this call; omitted target uses the thread default and refuses ambiguity. Commands ask nobody before they run, whatever the thread targets.",
+      "Op calls take SDK selection {id: name} or {pid: number} for session work, or {kind: document, key: <DocumentKey>} for an exact product document. Document-owned Work accepts any exact open target. Overrides affect this call; omitted target uses the thread default and refuses ambiguity. Commands ask nobody before they run, whatever the thread targets.",
     ),
   expectedRevision: z
     .number()
@@ -350,7 +323,7 @@ const peDoInputSchema = z
 export const peRead = createTool({
   id: "pe_read",
   description:
-    "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, or a doc: row's mention (its session, openId, address and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. Split from pe_do so reads never wait on an approval prompt. Runs under this thread's Scope; the result names the revision and the resolved target.",
+    "Run one capability that does not mutate: an op: row with mutates false, a route: document read, a skill: body, or a doc: row's mention (its document key and custody, read now), or a recent: row's mention (its path, year and the openWith source that opens it). Refuses mutating rows with a hint to use pe_do. Split from pe_do so reads never wait on an approval prompt. Runs under this thread's Scope; the result names the revision and the resolved target.",
   inputSchema: runInputSchema,
   execute: (input, context) =>
     executeTool(input, context, (row) =>
@@ -413,7 +386,7 @@ export const peDo = createTool({
       context,
       (row) =>
         row.kind === "document"
-          ? `'${row.key}' is a document, a pointer and not an action; pass its session and openId to an op as target {kind: open, ref: {session, openId}}.`
+          ? `'${row.key}' is a document, a pointer and not an action; pass its document key to an op as target {kind: document, key: <DocumentKey>}.`
           : row.kind === "recent"
             ? `'${row.key}' is a recent document, a pointer and not an action; open it first: pe_read it for openWith, then open it with pe_do op:instances.open, input {source: <openWith>, into: {session: {id}} or {start: {year, owner: pea, addins: on}}}.`
             : row.kind === "member"
@@ -424,37 +397,12 @@ export const peDo = createTool({
   },
 });
 
-/**
- * Op results print the SDK session id (`pe.app-25`); the inventory keys the bridge id. A document target
- * that names the SDK id of one connected attachment is rewritten to that attachment's bridge id.
- */
-async function bridgeTarget(target: RunInput["target"]): Promise<RunInput["target"]> {
-  if (!target || !("kind" in target)) return target;
-  try {
-    const { sessions } = await new HostRpcCaller({ hostBaseUrl: base(), timeoutMs: 30_000 }).call(
-      "bridge.sessions.list",
-    );
-    const session = bridgeSessionFor(target.ref.session, sessions);
-    return session === target.ref.session
-      ? target
-      : { kind: "open", ref: { ...target.ref, session } };
-  } catch (error) {
-    // The unrewritten target still reaches the resolver, which refuses it in its own words.
-    console.error("capability-tools: session list unavailable for target", error);
-    return target;
-  }
-}
-
 async function executeTool(
   input: RunInput,
   context: unknown,
   gate: (row: Capability) => string | null,
   replayOperations = false,
 ): Promise<Record<string, unknown>> {
-  // A replay or recovery reads an original receipt whose target is already resolved: no discovery.
-  const target =
-    replayOperations || input.actionId ? input.target : await bridgeTarget(input.target);
-  if (target !== input.target) input = { ...input, target };
   const contribution = parseContributionKey(input.key);
   const requestId = input.actionId ?? requestIdentity(context);
   if (input.key.startsWith("op:")) {
@@ -555,15 +503,12 @@ async function executeTool(
   }
   if (replayOperations && contribution?.kind === "script") {
     const payload = coerceJsonObject(input.input) as Record<string, unknown> | undefined;
-    const target =
-      input.target && "kind" in input.target
-        ? { kind: "document" as const, ref: input.target.ref }
-        : undefined;
+    const key = input.target && "kind" in input.target ? input.target.key : undefined;
     const recovered = await recoverAction(
       requestId,
       contribution?.kind === "script" ? input.key : input.key.slice(3),
       payload ?? {},
-      target,
+      key,
       base(),
       input.timeoutSeconds * 1000,
     );
@@ -617,7 +562,12 @@ async function executeTool(
     transportScope(input.target, defaultTarget),
   );
   if ("isError" in catalog) return catalog;
-  const row = catalog.capabilities.find((candidate) => candidate.key === input.key);
+  const found = catalog.capabilities.find((candidate) => candidate.key === input.key);
+  const row =
+    !replayOperations && (!found || found.kind === "document")
+      ? readDocumentMention(catalog, input.key)
+      : found;
+  if (row?.kind === "ambiguous") return refuse(input.key, revision, "ambiguous");
   if (!row && contribution?.kind === "member" && !replayOperations && !input.target) {
     const response = await createPeClient(base(), fetch).response("contributions.read", {
       query: { key: input.key },
@@ -826,7 +776,7 @@ async function dispatch(
       const page = input.page ?? (callerContext?.kind === "page" ? callerContext.page : undefined);
       const pageTarget =
         !input.target && page
-          ? { kind: "open" as const, ref: await pageRunTarget(page) }
+          ? { kind: "document" as const, key: (await pageRunTarget(page)).key }
           : undefined;
       const target = await operationTarget(
         { ...row, needs: "document" },
@@ -976,20 +926,12 @@ async function dispatch(
           if (key.success && key.data.route === parsed.route) {
             const work = key.data,
               query = new URLSearchParams();
-            if (work.binding === "address") query.set("target", work.target);
+            if (work.binding === "document") query.set("target", work.target);
             if (work.binding === "workspace") query.set("work", work.work);
-            const open =
-              work.binding === "open"
-                ? work.open
-                : work.binding === "address"
-                  ? work.from
-                  : undefined;
-            if (open) query.set("open", `${open.session}/${open.openId}`);
             mountedScope = {
               query: query.toString(),
               target: {
-                session: open?.session ?? null,
-                ...(open ? { openId: open.openId } : {}),
+                session: null,
               },
             };
             if (parsed.member === undefined && mounted.work)
@@ -1015,7 +957,7 @@ async function dispatch(
           workTarget = input.target;
         } else if (targets.length > 1) {
           throw Error(
-            "Target choose: several-targets. Name one of this thread's documents with an exact per-call target {kind: open, ref: {session, openId}}.",
+            "Target choose: several-targets. Name one of this thread's documents with an exact per-call target {kind: document, key: <DocumentKey>}.",
           );
         }
       }
@@ -1172,11 +1114,7 @@ async function contributionRead(row: Capability) {
 function transportScope(target: RunInput["target"], fallback: Target = null): HostSessionScope {
   if (target && !("kind" in target)) return { session: target };
   const document = target ?? fallback;
-  return document?.kind === "open"
-    ? { bridgeSessionId: document.ref.session, openDocumentId: document.ref.openId }
-    : document
-      ? { bridgeSessionId: document.session }
-      : {};
+  return document ? { documentKey: document.key } : {};
 }
 
 /**
@@ -1213,9 +1151,15 @@ function scriptResultForModel(result: HostOperationCallResult): unknown {
   };
 }
 
-async function pageRunTarget(page: string): Promise<DocumentRef>;
-async function pageRunTarget(page: string, required: false): Promise<DocumentRef | null>;
-async function pageRunTarget(page: string, required = true): Promise<DocumentRef | null> {
+async function pageRunTarget(page: string): Promise<DocumentRef & { key: DocumentKey }>;
+async function pageRunTarget(
+  page: string,
+  required: false,
+): Promise<(DocumentRef & { key: DocumentKey }) | null>;
+async function pageRunTarget(
+  page: string,
+  required = true,
+): Promise<(DocumentRef & { key: DocumentKey }) | null> {
   const slug = pageSlugOf(page);
   if (!slug) throw Error("Expected a canonical Page key");
   const response = await createPeClient(base(), fetch).response("page.target", {
@@ -1224,11 +1168,15 @@ async function pageRunTarget(page: string, required = true): Promise<DocumentRef
   if (!response.ok) throw Error(`Page target unavailable: ${await response.text()}`);
   const reading = pageTargetReadingSchema.parse(await response.json());
   const resolution = reading.resolution;
-  if (resolution.kind !== "resolved" || resolution.target.kind !== "document") {
+  if (
+    resolution.kind !== "resolved" ||
+    resolution.target.kind !== "document" ||
+    !resolution.target.key
+  ) {
     if (!required) return null;
     throw Error(`Page ${page} has no resolved document target: ${JSON.stringify(resolution)}`);
   }
-  return resolution.target.ref;
+  return { ...resolution.target.ref, key: resolution.target.key };
 }
 
 async function operationTarget(
@@ -1254,12 +1202,12 @@ async function operationTarget(
       .filter((session) => session.connected)
       .flatMap((session) =>
         (session.openDocuments ?? []).map(
-          (doc) => `${doc.title} (doc:${session.sessionId}/${doc.openId})`,
+          (doc) => `${doc.title} (${doc.key ?? "identity unavailable"})`,
         ),
       );
     if (open.length !== 1 || targets.length !== 1)
       throw Error(
-        `Name one exact document target for this script with target {kind: open, ref: {session, openId}}. Open documents: ${open.join(", ") || "none"}.`,
+        `Name one exact document target for this script with target {kind: document, key: <DocumentKey>}. Open documents: ${open.join(", ") || "none"}.`,
       );
   }
   const inventory: TargetInventory = {
@@ -1273,6 +1221,8 @@ async function operationTarget(
               kind: "ready" as const,
               values: session.openDocuments.map((doc) => ({
                 openId: doc.openId,
+                key: documentKeySchema.safeParse(doc.key).data ?? null,
+                fence: doc.fence,
                 address: addressSchema.safeParse(doc.address).data ?? null,
                 kind: doc.isFamilyDocument ? ("family" as const) : ("project" as const),
               })),
@@ -1280,18 +1230,10 @@ async function operationTarget(
       ]),
     ),
   };
-  // pe_do skips bridgeTarget, so an SDK session id (as op results print it) maps here, as in routeWorkScope.
-  const named =
-    override && "kind" in override
-      ? {
-          ...override,
-          ref: { ...override.ref, session: bridgeSessionFor(override.ref.session, sessions) },
-        }
-      : override;
-  const resolution = resolveCallTarget({ needs: row.needs, target: named }, targets, inventory);
+  const resolution = resolveCallTarget({ needs: row.needs, target: override }, targets, inventory);
   if (resolution.kind === "choose" && resolution.reason === "several-targets")
     throw Error(
-      "Target choose: several-targets. This thread targets several documents; name one with an exact per-call target {kind: open, ref: {session, openId}}.",
+      "Target choose: several-targets. This thread targets several documents; name one with an exact per-call target {kind: document, key: <DocumentKey>}.",
     );
   if (resolution.kind !== "resolved")
     throw Error(
@@ -1299,7 +1241,12 @@ async function operationTarget(
     );
   const target = resolution.target;
   return target.kind === "document"
-    ? { bridgeSessionId: target.ref.session, openDocumentId: target.ref.openId }
+    ? {
+        bridgeSessionId: target.ref.session,
+        openDocumentId: target.ref.openId,
+        documentKey: target.key,
+        documentFence: target.fence,
+      }
     : target.kind === "session"
       ? { bridgeSessionId: target.session }
       : {};
@@ -1471,7 +1418,9 @@ export async function readCatalog(
   let url = hostBaseUrl;
   try {
     url ??= base();
-    const query = new URLSearchParams(targetQuery(target));
+    const query = new URLSearchParams();
+    const documentKey = scope.documentKey ?? target?.key;
+    if (documentKey) query.set("target", documentKey);
     if (scope.bridgeSessionId) query.set("session", scope.bridgeSessionId);
     if (scope.session) query.set("sdk", JSON.stringify(scope.session));
     const response = await createPeClient(url, fetch).response("capabilities.find", {

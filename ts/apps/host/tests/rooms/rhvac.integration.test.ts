@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,7 +42,11 @@ test.skipIf(process.env.PE_DEMO_JET !== "1")(
       const { bridge, calls, journal } = native;
       const { target: ref } = await native.connect();
       const at = address("C:/model.rvt");
-      const key = { binding: "address" as const, route: takeoffsWork.route, target: at };
+      const key = {
+        binding: "document" as const,
+        route: takeoffsWork.route,
+        target: fixtureDocumentKey(at),
+      };
       const captures = captureStore(join(root, "captures"));
       let state: unknown;
       const workspace = new RouteWorkspace({

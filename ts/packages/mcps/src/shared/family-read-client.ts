@@ -2,7 +2,7 @@ import {
   familyCaptureSchema,
   type FamilyReadKey,
   type WorkKey,
-  type DocumentRef,
+  type DocumentKey,
 } from "@pe/agent-contracts";
 import { contextFetch as fetch } from "@pe/runtime/context";
 
@@ -10,7 +10,7 @@ export async function readFamilyCapture(
   key: FamilyReadKey,
   input: unknown,
   scope: WorkKey,
-  target?: DocumentRef,
+  target?: DocumentKey,
   base = "",
 ) {
   const response = await fetch(`${base}/family/readings`, {

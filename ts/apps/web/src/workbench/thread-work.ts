@@ -84,7 +84,7 @@ export type ClosedWork = {
   unfinished: number;
 };
 
-export type Resumed = Pick<WorkResume, "url" | "reason" | "knownOpenRefs"> & {
+export type Resumed = Pick<WorkResume, "url" | "reason"> & {
   key: WorkResume["key"] | null;
 };
 export async function resumeWork(workId: string): Promise<Resumed> {
@@ -98,7 +98,6 @@ export async function resumeWork(workId: string): Promise<Resumed> {
     return {
       key: null,
       url: null,
-      knownOpenRefs: [],
       reason:
         typeof said === "string" ? said : error instanceof Error ? error.message : String(error),
     };

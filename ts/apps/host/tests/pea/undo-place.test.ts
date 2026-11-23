@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { emptyThreadHead } from "@pe/agent-contracts";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture.ts";
@@ -25,7 +29,8 @@ test("Pea undo falls back to its owner when the Place read returns non-JSON", as
   fakeRuntimeHost("http://127.0.0.1:9");
   const project = "C:\\Models\\projectA.rvt";
   const ref = { session: "b1", openId: "project-a" };
-  const fansWork = { binding: "address", route: "fans", target: project };
+  const key = fixtureDocumentKey(project);
+  const fansWork = { binding: "document", route: "fans", target: key };
   const works = [fansWork];
   const step = { work: fansWork, revision: 7, label: "Edit supply velocity" };
   const reads: { read: string; args: { works?: { route: string }[] } }[] = [];
@@ -38,7 +43,7 @@ test("Pea undo falls back to its owner when the Place read returns non-JSON", as
         ...emptyThreadHead,
         thread: "t1",
         revision: 4,
-        targets: [{ request: { kind: "open", ref }, admission: null }],
+        targets: [{ request: { kind: "document", key }, admission: null }],
       });
     if (body?.key === "bridge.sessions.list")
       return Response.json({
@@ -46,7 +51,15 @@ test("Pea undo falls back to its owner when the Place read returns non-JSON", as
           {
             sessionId: "b1",
             connected: true,
-            openDocuments: [{ openId: "project-a", address: project, isFamilyDocument: false }],
+            openDocuments: [
+              {
+                openId: ref.openId,
+                key,
+                fence: fixtureFence(ref),
+                address: project,
+                isFamilyDocument: false,
+              },
+            ],
           },
         ],
       });

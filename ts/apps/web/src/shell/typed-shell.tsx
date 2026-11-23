@@ -27,7 +27,6 @@ import { PreviewAction } from "@pe/kit/lang/write-action";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
 import { routeOf, routeAddress, canonicalRouteInput, type LayoutNode } from "@pe/agent-contracts";
 import { targetOwner, useRouteTarget } from "../route/route-target";
-import { parseTarget } from "../route/target-codec";
 import { appAtomRegistry } from "./owner";
 import { admittedRouterAddress, PlaceBoundary } from "./typed-place-boundary";
 import type { AdmittedPlace, PlaceInput } from "./typed-place";
@@ -132,7 +131,7 @@ function TypedPlace({
   const pose = poses.length === 1 ? poses[0] : undefined,
     instance = pose?.instance ?? liveInstance;
   const rawPin = params.get("target");
-  const pin = compare ? snapshot.point.history.address : rawPin;
+  const pin = rawPin;
   const needs = module.spec.needs;
   const required =
     needs === "host"
@@ -145,7 +144,13 @@ function TypedPlace({
   const seed = useMemo(
     () =>
       history
-        ? { target: { kind: "document" as const, ref: history.point.history.target } }
+        ? {
+            target: {
+              kind: "document" as const,
+              key: history.point.document,
+              ref: history.point.history.target,
+            },
+          }
         : fixture === null && required
           ? undefined
           : {},
@@ -168,8 +173,7 @@ function TypedPlace({
     rawPin,
     resolved,
     ownerKnown,
-    target.workAddress,
-    target.workOpen,
+    target.documentKey,
     history?.point.id,
     !!snapshot,
     instance,
@@ -184,10 +188,7 @@ function TypedPlace({
       history,
       readOnly: !!snapshot,
       publicationInstance: instance,
-      work: {
-        address: history?.point.history.address ?? target.workAddress,
-        open: resolved?.kind === "document" ? resolved.ref : target.workOpen,
-      },
+      work: { address: null, open: null },
       custody: {
         current: () =>
           place.current() &&
@@ -202,14 +203,14 @@ function TypedPlace({
   const mount = mounted?.input === input ? mounted.mount : null;
   const [problem, setProblem] = useState<string | null>(null);
   // Saved Work may be available before the inventory establishes the Page's owner.
-  const owner = fixture === null && ownerKnown ? targetOwner(input) : null;
+  const owner = fixture === null && ownerKnown ? targetOwner(input, target.documentKey) : null;
   const liveDocument = input.target?.kind === "document";
   const fields = useMemo(() => [...Object.keys(module.spec.fields), "selected"], [module]);
   useEffect(() => {
     place.setVisible(visible);
     if (
       (snapshot && !pose) ||
-      (needs !== "browser" && !input.target && !input.work.address && !input.work.open) ||
+      (needs !== "browser" && !input.target && !target.documentKey) ||
       !place.enter(owner, fields, liveDocument)
     ) {
       setMount(null);
@@ -249,9 +250,9 @@ function TypedPlace({
     const remember = () => {
       const page = mount.page.read();
       if (!history) place.remember(page);
-      if (snapshot || !target.workAddress || fixture !== null || !mount.urlCurrent()) return;
+      if (snapshot || !target.documentKey || fixture !== null || !mount.urlCurrent()) return;
       const pose = publicationPose(instance, module.spec.key, page);
-      const signature = canonicalRouteInput([target.workAddress, pose]);
+      const signature = canonicalRouteInput([target.documentKey, pose]);
       window.dispatchEvent(new Event("pe:history-change"));
       // The host admits a pose only for a Page it has published (409 before that). Until a Value
       // lands, the read's own `historyPose` carries the pose; this fires again when one does.
@@ -264,20 +265,20 @@ function TypedPlace({
         return;
       if (lastPose.current === signature) return;
       lastPose.current = signature;
-      void historyRequest("", { kind: "page", document: target.workAddress, pose })
+      void historyRequest("", { kind: "page", document: target.documentKey, pose })
         .then(() => window.dispatchEvent(new Event("pe:history-change")))
         .catch(() => {});
     };
     remember();
     return mount.subscribe(remember);
-  }, [mount, place, history, snapshot, target.workAddress, instance, fixture, module]);
+  }, [mount, place, history, snapshot, target.documentKey, instance, fixture, module]);
   // Slice 6.1: a script awaits `[data-url-settled]` before it reads or reloads the URL. A Place
   // whose `?target` does not parse never claims it, so a re-encoded target shows here first.
   const addressStatus = useSyncExternalStore(mount?.subscribe ?? still, () => {
     if (!mount || !visible) return null;
     // A document roster can still be loading after every drawn pane and docked Pea have settled.
     if (liveDocument && mount.targetFieldsPending()) return "validating";
-    return parseTarget(rawPin)?.kind !== "invalid" && mount.urlCurrent() ? "settled" : null;
+    return mount.urlCurrent() ? "settled" : null;
   });
   const document = (
     <DocumentPicker
@@ -295,7 +296,7 @@ function TypedPlace({
   // The recorded-point verbs (capture, compare, live) open from the Timeline, the topbar's history door.
   const recorded = (
     <RecordedPoints
-      document={snapshot?.point.history.address ?? target.workAddress}
+      document={snapshot?.point.document ?? target.documentKey}
       route={module.spec.key}
       address={place.address}
       snapshot={snapshot}
@@ -646,13 +647,25 @@ export function TypedPane({
   ctx: DrawContext<any, any, any, any>;
 }) {
   const bindings = mount.spec.panes[id]!.bindings?.(ctx);
-  const document = ctx.target?.kind === "document" ? ctx.target.ref : null;
-  const doc = document ? `${document.session}/${document.openId}` : `${mount.spec.key}:unbound`;
+  const document = ctx.target?.kind === "document" ? ctx.target : null;
+  const doc = document
+    ? `${document.ref.session}/${document.ref.openId}`
+    : `${mount.spec.key}:unbound`;
   const selected = useMemo(
     () => Atom.make(() => new Set(bindings?.selected ?? [])),
     [bindings?.selected],
   );
-  const observation = bindings?.observation ?? { scope: null, references: [] };
+  const observed = bindings?.observation ?? { scope: null, references: [] };
+  const ref = observed.scope?.document;
+  const scope =
+    observed.scope &&
+    document?.key &&
+    document.fence &&
+    ref?.session === document.ref.session &&
+    ref.openId === document.ref.openId
+      ? { ...observed.scope, act: { key: document.key, fence: document.fence } }
+      : observed.scope;
+  const observation = { ...observed, scope };
   // The shell overlays refreshing and stale: the body draws the held value, the shell says it is not current.
   // A pane with no read has no value of its own (ctx.value is absent) and nothing to overlay.
   const stale = ctx.value ? retainedLine(ctx.value) : null;

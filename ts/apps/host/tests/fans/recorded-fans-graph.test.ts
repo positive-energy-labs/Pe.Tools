@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { READING_MAX_KEYS } from "@pe/agent-contracts";
 import { stateFixture } from "../../../../tests/isolated-home/storage.ts";
@@ -163,7 +164,7 @@ const identity = { build: "recorded-fans-graph-witness", catalog: nativeCatalogI
 const bounds = { maxBytes: 512 * 1024 * 1024, maxTakings: 2000 };
 const run = settle;
 const caller = { kind: "human" as const, via: "local" as const };
-const key = (route: string) => bindWork(route, path, undefined, ref);
+const key = (route: string) => bindWork(route, fixtureDocumentKey(path));
 const nativeValue = async (response: Response) => ({
   sha256: createHash("sha256")
     .update(canonicalJson(await response.json()))
@@ -365,7 +366,7 @@ test.each([
           })),
         ),
     });
-    const row = { ...ref, address: path };
+    const row = { ...ref, key: fixtureDocumentKey(ref), address: path };
     let changedAt = 300;
     const markListeners = new Set<() => void>();
     const livePorts = {
@@ -919,7 +920,7 @@ test.each([
         const fingerprint = workFingerprintSchema.parse(
           `builtin-closure:${fans.closure.fingerprint}`,
         );
-        const scope = bindWork("fans", null, undefined, ref);
+        const scope = bindWork("fans", fixtureDocumentKey(ref));
         const admission = { routeKey: "fans", fingerprint };
         // Fans' admission reads only its own Work (ruling 2026-11-10); /ducts' feed is /ducts' to admit.
         const works: ReadingRequest[] = [

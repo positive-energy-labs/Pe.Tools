@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { fullWindowDestination, nativeNavigationHistory } from "./surface-host";
 
@@ -17,7 +18,7 @@ describe("surface host admission", () => {
       expect(nativeNavigationHistory(message)).toBeNull();
   });
   it("hands off the same explicit resource while dropping only tray presentation", () => {
-    const target = JSON.stringify({ kind: "open", ref: { session: "a", openId: "b" } });
+    const target = fixtureDocumentKey({ session: "a", openId: "b" });
     const source = new URL("/families", "https://tools.example");
     source.searchParams.set("target", target);
     source.searchParams.set("thread", "chosen");

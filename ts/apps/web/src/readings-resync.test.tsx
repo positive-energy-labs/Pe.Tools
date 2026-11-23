@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 /**
  * The one Readings owner's liveness rule: a faulted, silent or woken stream marks its Readings
  * stale, reconnects with backoff, has every follower (a thread's log tail) re-read, and only a
@@ -421,7 +422,7 @@ test.each(["before Back", "after Back"])(
     const value = {
       page: "page:@pdrop/pages/tour",
       slot: "default",
-      binding: { kind: "pinned", ref: { session: "S", openId: "A" } },
+      binding: { kind: "pinned", key: fixtureDocumentKey({ session: "S", openId: "A" }) },
       resolution: {
         kind: "resolved",
         target: { kind: "document", ref: { session: "S", openId: "A" } },
@@ -453,7 +454,7 @@ test.each(["before Back", "after Back"])(
         {
           id: "pin-again",
           key: "page.bind",
-          target: { kind: "document", ref: value.binding.ref },
+          target: { kind: "host" },
           input: { slug: request.slug, binding: value.binding },
         },
         {

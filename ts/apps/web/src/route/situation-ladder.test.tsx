@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 /** The document ladder never writes a pin by itself: no lone-document bind, no lost-pin rebind. */
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -23,7 +24,12 @@ afterEach(() => {
   choose.mockReset();
 });
 
-const doc = (openId: string) => ({ ...CHECKOUT_HOT.documents![0]!, openId, title: openId });
+const doc = (openId: string) => ({
+  ...CHECKOUT_HOT.documents![0]!,
+  openId,
+  key: fixtureDocumentKey({ openId }),
+  title: openId,
+});
 function Probe({
   docs,
   lost,
@@ -90,12 +96,9 @@ test("a person's pick in a tool with a chat selected writes only that tool's ?ta
   render(<Probe docs={["a", "b"]} />);
   const session = ladder!.levels[0]!;
   act(() => session.pick(session.options![0]!.id));
-  act(() => ladder!.levels[1]!.pick("b"));
+  act(() => ladder!.levels[1]!.pick(fixtureDocumentKey({ openId: "b" })));
   expect(choose).toHaveBeenCalledTimes(1);
-  expect(JSON.parse(choose.mock.calls[0]![0])).toMatchObject({
-    kind: "open",
-    ref: { openId: "b" },
-  });
+  expect(choose.mock.calls[0]![0]).toBe(fixtureDocumentKey({ openId: "b" }));
   // Pushed (a named move), and no thread-head or target call reaches the host.
   expect(choose.mock.calls[0]![1]).toBeUndefined();
   expect(call).not.toHaveBeenCalled();

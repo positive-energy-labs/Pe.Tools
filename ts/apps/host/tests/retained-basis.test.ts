@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { mkdir, rm, rename, writeFile } from "node:fs/promises";
@@ -54,7 +55,7 @@ const actualTarget = {
   processIncarnation: { pid: 42, startedAt: 1000 },
   openDocumentLifetime: { openId: ref.openId },
 };
-const row = { ...ref, address: addressSchema.parse("C:/HVAC.rvt") };
+const row = { ...ref, key: fixtureDocumentKey(ref), address: addressSchema.parse("C:/HVAC.rvt") };
 const value = Schema.decodeUnknownSync(Schema.Json)(snapshot);
 const temp = async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-retained-basis-"));

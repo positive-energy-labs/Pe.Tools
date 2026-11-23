@@ -4,7 +4,7 @@ import {
   resolveCallTarget,
   targetKey,
   targetsLabel,
-  address,
+  documentKeySchema,
   type DocumentRequest,
   type HarnessThreadBody,
   type HarnessThreadSummary,
@@ -106,9 +106,7 @@ export function targetLabel(thread: { head: ThreadHead }): string {
   const only = targets[0];
   if (!only) return "Untargeted";
   if (only.label) return only.label;
-  const target = only.request;
-  if (target.kind === "named") return target.address.split(/[\\/]/).at(-1) || target.address;
-  return `Document in ${target.ref.session}`;
+  return "Document";
 }
 
 /** Title, target, provider/model, and immutable identity share one search surface. */
@@ -284,9 +282,8 @@ export const oneThreadRefusal = (verb: string, selected: number): string | undef
 /** Fixture-only navigation beside the existing demo transcript; never a product store. */
 export function demoThreads(body: HarnessThreadBody): HarnessThreadSummary[] {
   const target = {
-    kind: "named" as const,
-    session: "pe.app-26",
-    address: address("C:/Review/Operations Demo.rvt"),
+    kind: "document" as const,
+    key: documentKeySchema.parse("project:file:c:/review/operations demo.rvt"),
   };
   const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
   const base = {
@@ -342,7 +339,10 @@ export function demoThreads(body: HarnessThreadBody): HarnessThreadSummary[] {
       head: {
         targets: [
           {
-            request: { ...target, address: address("C:/Families/Air Handling Unit.rfa") },
+            request: {
+              ...target,
+              key: documentKeySchema.parse("family:file:c:/families/air handling unit.rfa"),
+            },
             admission: null,
           },
         ],
@@ -385,7 +385,15 @@ export function demoThreads(body: HarnessThreadBody): HarnessThreadSummary[] {
       title: "Resize the ductwork on Level 1",
       updatedAt: at(75),
       head: {
-        targets: [{ request: { ...target, session: "pe.app-25" }, admission: null }],
+        targets: [
+          {
+            request: {
+              ...target,
+              key: documentKeySchema.parse("project:file:c:/review/closed demo.rvt"),
+            },
+            admission: null,
+          },
+        ],
         revision: 2,
       },
       lifecycle: { ...base.lifecycle, readSeq: 2 },

@@ -4,6 +4,7 @@
  * it is the SDK session service and the bridge list under the caller's own policy. Recorded, it is
  * historical identity only: nothing here mints a current session, a bridge or an attachment.
  */
+import { documentKeySchema, type DocumentKey } from "@pe/agent-contracts";
 import { z } from "zod";
 import { Context, Effect, Layer, Schema } from "effect";
 import {
@@ -38,6 +39,7 @@ export interface DocumentRow {
   readonly session: string;
   readonly openId: string;
   readonly address: Address | null;
+  readonly key: DocumentKey | null;
   /** `data.path` of the document's project-home blob (homes freeze shape 4); absent or null names no project home. */
   readonly projectHome?: string | null;
 }
@@ -56,6 +58,7 @@ interface Inventory {
 const sessionCodec = Schema.Struct({ sessionId: Schema.String });
 const documentRow = documentRefSchema.extend({
   address: addressSchema.nullable(),
+  key: documentKeySchema.nullable(),
   projectHome: z.string().nullable().optional(),
 });
 const rowCodec = Schema.declare((u): u is DocumentRow => documentRow.safeParse(u).success);
@@ -93,6 +96,7 @@ export class HostSessionInventory extends Context.Service<HostSessionInventory, 
                     session: ref.session,
                     openId: ref.openId,
                     address: (open.address as Address | null | undefined) ?? null,
+                    key: documentKeySchema.safeParse(open.key).data ?? null,
                     projectHome: open.projectHome ?? null,
                   })
                 : Effect.fail(

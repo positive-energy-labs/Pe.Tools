@@ -424,22 +424,14 @@ export function jobsOf(
 ): PeaJob[] {
   return (threads ?? []).flatMap((thread) =>
     thread.head.targets.flatMap(({ request }) => {
-      const ref = request.kind === "open" ? request.ref : null;
-      if (!ref) return [];
-      const session = sessions.find(
-        (each) => each.whose === "pea" && each.attachment?.session === ref.session,
+      const matches = sessions.flatMap((session) =>
+        session.whose === "pea"
+          ? (session.documents ?? [])
+              .filter((doc) => doc.key === request.key)
+              .map((doc) => ({ thread, session, openId: doc.openId }))
+          : [],
       );
-      return session
-        ? [
-            {
-              thread,
-              session,
-              openId: session.documents?.some((doc) => doc.openId === ref.openId)
-                ? ref.openId
-                : null,
-            },
-          ]
-        : [];
+      return matches.length === 1 ? matches : [];
     }),
   );
 }

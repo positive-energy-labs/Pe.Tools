@@ -24,8 +24,9 @@ await journey("J-V7", async (page, step, dir) => {
     throw Error("PRECONDITION: E2E_CONTEXT_PATH for own CLI caller required");
   if (process.env.E2E_TARGET) {
     const target = JSON.parse(process.env.E2E_TARGET);
-    if (target.kind !== "document") throw Error("PRECONDITION: document execution target required");
-    url.searchParams.set("target", JSON.stringify({ kind: "open", ref: target.ref }));
+    if (target.kind !== "document" || typeof target.key !== "string" || !target.key)
+      throw Error("PRECONDITION: execution target with an SDK document key required");
+    url.searchParams.set("target", target.key);
   }
   const call = async (path: string, body?: unknown) => {
     const response = await fetch(`${process.env.JV7_HOST}/pe/route-view/fans${path}`, {

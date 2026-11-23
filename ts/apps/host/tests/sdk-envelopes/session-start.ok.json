@@ -1,5 +1,6 @@
 {
   "result": {
+    "lifecycle": null,
     "id": "acc-r1",
     "phase": "ready",
     "session": {
@@ -11,6 +12,7 @@
       },
       "bridge": {
         "bridge": "ready",
+        "lineage": null,
         "sessionDescriptor": "C:/Users/person/AppData/Local/Pe.Revit.Sdk/sessions/acc-r1/generations/20261014040555790/payload/Pe.App/Pe.App.session.json",
         "queue": {
           "health": "responsive",

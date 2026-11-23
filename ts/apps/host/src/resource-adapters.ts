@@ -76,10 +76,7 @@ const documentOf = (request: { kind: string } & Record<string, unknown>): Docume
     ? ((request.target as DocumentRef | undefined) ?? null)
     : request.kind === "family-readings"
       ? (((request.work as { open?: DocumentRef }).open ?? null) as DocumentRef | null)
-      : request.kind === "work"
-        ? (((request.binding === "address" ? request.from : request.open) ??
-            null) as DocumentRef | null)
-        : null;
+      : null;
 
 /**
  * When the observation in a served value was taken, on the host's clock. A stored capture served

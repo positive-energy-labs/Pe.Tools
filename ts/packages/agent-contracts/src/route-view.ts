@@ -66,7 +66,7 @@ export const viewRoutes = (admitted: readonly AdmittedView[]): ViewRoute[] => [
 ];
 /** What an explicit open delivers: the registered address carrying the target. The browser owner decodes. */
 export const viewOpenLink = (view: ViewRoute, target?: string) =>
-  `${view.address}${target ? `?${new URLSearchParams({ target })}` : ""}`;
+  `${view.address}${target ? `?target=${encodeURIComponent(target)}` : ""}`;
 
 /**
  * Browser-owned Page state of one mounted, visible view. `page` holds exactly the agent keys.

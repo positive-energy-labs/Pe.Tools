@@ -8,7 +8,7 @@ namespace Pe.Shared.HostContracts.Bridge;
 public static class BridgeProtocol {
     // 25: open ids come from the SDK bridge's sole document identity authority (SDK beta.202)
     // and the snapshot attests it with DocumentIdentity; a beta.200 payload's own mint is refused.
-    public const int ContractVersion = 25;
+    public const int ContractVersion = 26;
 
     /// <summary>Snapshot marker: every listed open id is the SDK bridge's id for that lifetime.</summary>
     public const string DocumentIdentity = "sdk-open-v1";
@@ -26,20 +26,15 @@ public enum BridgeFrameKind {
     Terminal
 }
 
-/// <summary>
-///     One open document as the bridge reads it live on every snapshot.
-///     <c>OpenId</c> is the SDK bridge's open-lifetime id (<c>TrackedDocument.OpenId</c>, one authority per
-///     process since SDK beta.202): the id a route <c>?target=</c> accepts and the id <c>pe-revit doc list</c> prints.
-///     <c>Address</c> is the cloud model GUID or absolute path; null until the document is saved
-///     (detached, new, or opened by <c>EditFamily</c>). The address follows SaveAs; <c>OpenId</c> does not change.
-/// </summary>
 public sealed record BridgeOpenFence(string IncarnationId, string OpenId, int KeyEpoch);
 
 public sealed record BridgeDocumentLineageEvent(
     string LineageId, long Seq, string IncarnationId, string Kind, string FromKey, string ToKey,
-    BridgeOpenFence? FromFence, BridgeOpenFence? ToFence
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] BridgeOpenFence? FromFence,
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] BridgeOpenFence? ToFence
 );
 
+/// <summary>The SDK's live row, enriched with product home and native address metadata.</summary>
 public sealed record BridgeDocumentSnapshot(
     string OpenId,
     string Title,
@@ -48,7 +43,14 @@ public sealed record BridgeDocumentSnapshot(
     bool IsActive,
     [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] string? ProjectHome,
     string? Key = null,
-    BridgeOpenFence? Fence = null
+    BridgeOpenFence? Fence = null,
+    string? Kind = null,
+    string? Persistence = null,
+    string? Path = null,
+    string? CentralPath = null,
+    string? Window = null,
+    bool? IsModified = null,
+    long? ChangeRevision = null
 );
 
 public sealed record BridgeStateSnapshot(

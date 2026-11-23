@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { subjectCode } from "@pe/agent-contracts/subject-ref";
 import { z } from "zod";
 import { RouteWorkspace } from "@pe/runtime";
@@ -55,8 +56,8 @@ vi.mock("node:fs", async (load) => {
 async function saveAsFixture(dir: string) {
   const route = "save-as-witness";
   const open = { session: "revit", openId: "before-save" };
-  const source = bindWork(route, null, undefined, open);
-  const destination = bindWork(route, address("C:\\Models\\Saved.rvt"), undefined, open);
+  const source = bindWork(route, fixtureDocumentKey(open));
+  const destination = bindWork(route, fixtureDocumentKey(address("C:\\Models\\Saved.rvt")));
   const from = { targetKey: workKey(source), route };
   const to = { targetKey: workKey(destination), route };
   const registrations = [
@@ -73,19 +74,24 @@ async function saveAsFixture(dir: string) {
   const workspace = new RouteWorkspace({ registrations, store });
   const write = await workspace.apply(source, route, "human", [{ path: ["count"], value: 7 }], 0);
   expect(write).toMatchObject({ ok: true, revision: 1 });
-  return { store, workspace, from, to, destination, registrations };
+  const move = (expectedSource: unknown) =>
+    store.moveState({
+      route,
+      fromTargetKey: from.targetKey,
+      toTargetKey: to.targetKey,
+      expectedSource,
+    });
+  return { store, from, to, move };
 }
 
 test("Save As recovers its only Work journal after interrupted source removal", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-work-move-recovery-"));
   try {
-    const { store, workspace, from, to, destination } = await saveAsFixture(dir);
+    const { store, move, from, to } = await saveAsFixture(dir);
     const prior = await store.getState(from);
     const [sourceFile] = readdirSync(dir);
     interleave.failRemove = join(dir, sourceFile!);
-    await workspace.read(destination, to.route).catch((error: unknown) => {
-      expect(error).toMatchObject({ message: "interrupted source removal" });
-    });
+    await expect(move(prior)).rejects.toThrow("interrupted source removal");
     expect(interleave.failRemove).toBeNull();
 
     const recovered = fileRouteDocumentStore(stateFixture(dir));
@@ -103,16 +109,14 @@ test.each(["before", "after"] as const)(
   async (point) => {
     const dir = mkdtempSync(join(tmpdir(), "pe-work-move-commit-"));
     try {
-      const { store, workspace, from, to, destination } = await saveAsFixture(dir);
+      const { store, move, from, to } = await saveAsFixture(dir);
       const prior = await store.getState(from);
       const destinationFile = createHash("sha256")
         .update(`${to.route}:${to.targetKey}`)
         .digest("hex");
       interleave.failPublish =
         point === "before" ? "pending-work-move.json" : `${destinationFile}.json`;
-      await expect(workspace.read(destination, to.route)).rejects.toThrow(
-        "interrupted publication",
-      );
+      await expect(move(prior)).rejects.toThrow("interrupted publication");
 
       const recovered = fileRouteDocumentStore(stateFixture(dir));
       const owner = point === "before" ? from : to;
@@ -131,23 +135,12 @@ test.each(["before", "after"] as const)(
 test("Save As preserves the competing destination writer after observing an empty destination", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-work-move-race-"));
   try {
-    const { store, from, to, destination, registrations } = await saveAsFixture(dir);
+    const { store, move, from, to } = await saveAsFixture(dir);
     const prior = await store.getState(from);
+    expect(await store.getState(to)).toBeNull();
     const competing = { version: 1, schemaVersion: 1, revision: 0, doc: { count: 23 } };
-    const writer = fileRouteDocumentStore(stateFixture(dir));
-    const workspace = new RouteWorkspace({
-      registrations,
-      store: {
-        ...store,
-        getState: async (key) => {
-          const seen = await store.getState(key);
-          if (key.targetKey === to.targetKey && seen == null)
-            await writer.setState({ ...to, value: competing });
-          return seen;
-        },
-      },
-    });
-    expect(await workspace.read(destination, to.route)).toMatchObject({ doc: { count: 23 } });
+    await fileRouteDocumentStore(stateFixture(dir)).setState({ ...to, value: competing });
+    expect(await move(prior)).toBe(false);
     expect(await store.getState(from)).toEqual(prior);
     expect(await store.getState(to)).toEqual(competing);
   } finally {

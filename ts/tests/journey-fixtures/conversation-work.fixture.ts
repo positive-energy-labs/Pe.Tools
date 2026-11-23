@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../packages/agent-contracts/tests/document-fixture.ts";
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
@@ -136,8 +137,8 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
   const retainedPage = "15";
   const placeId = "cac00000-0000-4000-8000-000000000011";
   // Real older Places carry only an exact open ref; the Work producer carries no `from`.
-  const placeUrl = `/fans?target=${encodeURIComponent(JSON.stringify({ kind: "open", ref: { session: "closed-session", openId: "closed-open" } }))}&contextRadiusFt=${encodeURIComponent(retainedPage)}`;
-  const unsavedUrl = `/fans?target=${encodeURIComponent(JSON.stringify({ kind: "open", ref: UNSAVED_REF }))}`;
+  const placeUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey({ session: "closed-session", openId: "closed-open" }))}&contextRadiusFt=${encodeURIComponent(retainedPage)}`;
+  const unsavedUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey(UNSAVED_REF))}`;
   for (const [kind, id] of Object.entries(CONVERSATION_THREADS)) {
     const office = kind === "office";
     const unsaved = kind === "unsaved";

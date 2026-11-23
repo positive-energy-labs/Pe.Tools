@@ -8,6 +8,7 @@ import { canonicalRouteInput } from "../../../../packages/agent-contracts/src/ro
  */
 import {
   addressSchema,
+  documentKeySchema,
   type Reading,
   type ReadingRequest,
   type TargetInventory,
@@ -242,7 +243,7 @@ export interface SessionInventory {
   activeDocumentTitle?: string;
   openDocumentCount: number;
   openDocuments?: BridgeSessionListEntry["openDocuments"];
-  openDocumentId?: string;
+  documentKey?: string;
   observedAtUnixMs?: number;
 }
 
@@ -294,6 +295,8 @@ export function targetInventory(
             kind: "ready",
             values: session.openDocuments.map((doc) => ({
               openId: doc.openId,
+              key: documentKeySchema.safeParse(doc.key).data ?? null,
+              fence: doc.fence ?? null,
               address: addressSchema.safeParse(doc.address).data ?? null,
               kind: doc.isFamilyDocument ? ("family" as const) : ("project" as const),
             })),

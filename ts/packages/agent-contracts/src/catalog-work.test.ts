@@ -1,18 +1,16 @@
+import { fixtureDocumentKey } from "../tests/document-fixture.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { catalogWorks, CatalogWorkRefused, mergeParameterProfile } from "./catalog-work.ts";
 import type { ParameterLinkProfile } from "./parameter-links.ts";
 import { bindWork, canonicalWorkKey, workKey } from "./route-state.ts";
-import { address } from "./target.ts";
 
 describe("Work identity", () => {
-  const from = { session: "s", openId: "o" };
-  const saved = bindWork("pipes", address("C:/Jobs/A.rvt"), undefined, from);
-  const plain = bindWork("pipes", address("c:\\jobs\\a.rvt"));
-
-  it("folds address spelling into one key and keeps Save As from until carry-over", () => {
-    expect(workKey(saved)).toBe(workKey(plain));
-    expect(canonicalWorkKey(saved)).toEqual({ ...plain, target: "c:\\jobs\\a.rvt", from });
-    expect(workKey(bindWork("pipes", null, undefined, from))).not.toBe(workKey(plain));
+  it("preserves the SDK key's exact bytes", () => {
+    const saved = bindWork("pipes", fixtureDocumentKey("project:file:c:/jobs/a.rvt"));
+    const different = bindWork("pipes", fixtureDocumentKey("project:file:c:/jobs/A.rvt"));
+    expect(workKey(saved)).not.toBe(workKey(different));
+    const request = { ...saved, kind: "work", admission: { routeKey: "pipes" } };
+    expect(canonicalWorkKey(request)).toEqual(saved);
   });
 });
 

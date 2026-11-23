@@ -2,6 +2,7 @@ import { parseTarget } from "#/route/target-codec";
 import {
   machineInventory,
   resolveCallTarget,
+  resolveInventoryDocument,
   type DocumentRef,
   type DocumentRequest,
   type Machine,
@@ -30,20 +31,15 @@ export function soleUserDocument(machine: Machine | null): DocumentRequest | nul
   const [only] = revits;
   if (revits.length !== 1 || only?.documents?.length !== 1) return null;
   const document = only.documents[0];
-  if (!document || document.access.kind === "pea") return null;
-  const request = {
-    kind: "open",
-    ref: { session: only.session, openId: document.openId },
-  } as const;
+  if (!document?.key || document.access.kind === "pea") return null;
+  const request: DocumentRequest = { kind: "document", key: document.key };
   return resolveCallTarget({ needs: "document" }, [request], machineInventory(machine)).kind ===
     "resolved"
     ? request
     : null;
 }
 
-/** Whether a `?target` names a document (an address or an exact request), not a session or nothing. */
-export const pinsDocument = (target?: string | null) =>
-  ["address", "request"].includes(parseTarget(target)?.kind ?? "");
+export const pinsDocument = (target?: string | null) => parseTarget(target) !== null;
 
 /**
  * The one open document a `?target` pin names; none when the pin is absent, names no open
@@ -53,23 +49,11 @@ export const pinsDocument = (target?: string | null) =>
 export function pinnedDocument(
   inventory: ReturnType<typeof machineInventory>,
   target?: string | null,
-): { kind: "open"; ref: { session: string; openId: string } } | null {
+): DocumentRequest | null {
   const parsed = parseTarget(target);
-  if (inventory.kind !== "ready") return null;
-  if (parsed?.kind === "request") {
-    const resolution = resolveCallTarget({ needs: "document" }, [parsed.request], inventory);
-    return resolution.kind === "resolved" && resolution.target.kind === "document"
-      ? { kind: "open", ref: resolution.target.ref }
-      : null;
-  }
-  if (parsed?.kind !== "address") return null;
-  const refs = Object.entries(inventory.sessions).flatMap(([session, found]) =>
-    found.kind === "ready"
-      ? found.values
-          .filter((doc) => doc.address === parsed.address)
-          .map((doc) => ({ session, openId: doc.openId }))
-      : [],
-  );
-  const [only, ...others] = refs;
-  return only && !others.length ? { kind: "open", ref: only } : null;
+  if (!parsed) return null;
+  const resolution = resolveInventoryDocument(parsed, inventory);
+  return resolution.kind === "resolved" && resolution.target.kind === "document"
+    ? { kind: "document", key: parsed }
+    : null;
 }

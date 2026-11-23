@@ -149,6 +149,7 @@ export const listBridgeSessions = Effect.fnUntraced(function* (
         lane: bridge.lane ?? null,
         openDocumentCount: bridge.state?.openDocuments.length ?? 0,
         openDocuments: bridge.state?.openDocuments ?? null,
+        lineage: bridge.state?.documentLineage ?? null,
         processId: bridge.processId ?? null,
         processStartUtcUnixMs: bridge.processStartUtcUnixMs ?? null,
         revitVersion: bridge.state?.revitVersion ?? null,

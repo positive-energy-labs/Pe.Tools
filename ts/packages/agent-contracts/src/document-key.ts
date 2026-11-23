@@ -4,12 +4,12 @@ import type { DocumentKey as SdkDocumentKey } from "@pe/host-contracts/pe-revit-
 /** The SDK mints this address. Its spelling is opaque to consumers. */
 export type DocumentKey = SdkDocumentKey;
 
-export const documentKeySchema = z.custom<DocumentKey>(
-  (value) => typeof value === "string" && value.length > 0,
-  { message: "Expected a non-empty document key" },
+const wireKey = z.string().min(1);
+export const documentKeySchema: z.ZodType<DocumentKey, string> = wireKey.refine(
+  (value): value is DocumentKey => value.length > 0,
 );
 
-export const documentKeyCodec = z.codec(z.string(), documentKeySchema, {
+export const documentKeyCodec = z.codec(wireKey, documentKeySchema, {
   decode: (value) => documentKeySchema.parse(value),
   encode: (key) => key,
 });

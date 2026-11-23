@@ -21,6 +21,7 @@ import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
 import {
   HOST_RPC_SDK_SESSION_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "./product-operations.generated.ts";
 import type { SkillSnapshot } from "./skill-publication.ts";
@@ -255,6 +256,8 @@ async function fetchRecents(base: string): Promise<CapabilityRecent[]> {
 async function fetchOps(base: string, scope: HostSessionScope) {
   const headers: Record<string, string> = {};
   if (scope.bridgeSessionId) headers[HOST_RPC_BRIDGE_SESSION_HEADER] = scope.bridgeSessionId;
+  if (scope.documentKey)
+    headers[HOST_RPC_DOCUMENT_KEY_HEADER] = encodeURIComponent(scope.documentKey);
   if (scope.session) headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(scope.session);
   const response = await fetch(`${base}/ops`, {
     headers,

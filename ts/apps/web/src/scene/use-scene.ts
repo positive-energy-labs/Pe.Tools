@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { sceneData, type SceneSource, type SourceSnapshot } from "./scene-data";
+import type { DocumentKey } from "@pe/agent-contracts";
 import type { sceneRequest } from "./host";
 import type { SceneMeshes } from "@pe/web-kernel/scene/types";
 import type { Psc1Metadata } from "./psc1";
@@ -46,7 +47,7 @@ function useSource(source: SceneSource | null): ArtifactRead {
 /** React declares an exact requested view and subscribes; the shared data owner executes it. */
 export function useScene(
   request: ReturnType<typeof sceneRequest> | null,
-  document: { session: string; openId: string } | null,
+  document: DocumentKey | null,
   revision: number | string,
 ): SceneRead {
   const read = useSource(

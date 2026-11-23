@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { workHandle, type ActionAdmission } from "@pe/agent-contracts";
+import { documentKeySchema, workHandle, type ActionAdmission } from "@pe/agent-contracts";
 import { CatalogWorkReview, type CatalogWorkClient } from "./catalog-work";
 
 afterEach(cleanup);
 
-const at = { binding: "address" as const, target: "c:\\models\\a.rvt", route: "data-tables" };
+const key = documentKeySchema.parse("project:file:c:/models/a.rvt");
+const at = { binding: "document" as const, target: key, route: "data-tables" };
 const target = { session: "s", openId: "o" };
+const source = { key, fence: { incarnationId: "s", openId: "o", keyEpoch: 0 } };
 const doc = {
   name: { edit: { value: "T", by: "pea" } },
   columns: { "text:0": { edit: { value: "A", by: "human" } } },
@@ -49,7 +51,13 @@ test("a Page-less owner shows its staged cells with authors and plans then appli
     }),
   };
   render(
-    <CatalogWorkReview owner="data-tables" at={at as never} target={target} client={client} />,
+    <CatalogWorkReview
+      owner="data-tables"
+      at={at as never}
+      target={target}
+      act={source}
+      client={client}
+    />,
   );
   await screen.findByText(/r4 · 3 staged/);
   expect(
@@ -81,7 +89,13 @@ test("nothing staged refuses the plan and sends nothing", async () => {
     submit: vi.fn(),
   };
   render(
-    <CatalogWorkReview owner="data-tables" at={at as never} target={target} client={client} />,
+    <CatalogWorkReview
+      owner="data-tables"
+      at={at as never}
+      target={target}
+      act={source}
+      client={client}
+    />,
   );
   await screen.findByText(/r0 · 0 staged/);
   fireEvent.click(screen.getByRole("button", { name: /plan data-tables/ }));
@@ -101,7 +115,13 @@ test("a host Work update disarms the plan without reopening its review", async (
       ({ id: admission.id, state: "succeeded", result: sealed }) as never,
   };
   render(
-    <CatalogWorkReview owner="data-tables" at={at as never} target={target} client={client} />,
+    <CatalogWorkReview
+      owner="data-tables"
+      at={at as never}
+      target={target}
+      act={source}
+      client={client}
+    />,
   );
   await screen.findByText(/r4 · 3 staged/);
   fireEvent.click(screen.getByRole("button", { name: /plan data-tables/ }));
@@ -113,8 +133,8 @@ test("a host Work update disarms the plan without reopening its review", async (
 
 test("parameter links: the held plan shows before and after per touched id with its author, from the plan response", async () => {
   const links = {
-    binding: "address" as const,
-    target: "c:\models\a.rvt",
+    binding: "document" as const,
+    target: key,
     route: "parameter-links",
   };
   const d = (name: string) => ({
@@ -178,6 +198,7 @@ test("parameter links: the held plan shows before and after per touched id with 
       owner="parameter-links"
       at={links as never}
       target={target}
+      act={source}
       client={client}
     />,
   );

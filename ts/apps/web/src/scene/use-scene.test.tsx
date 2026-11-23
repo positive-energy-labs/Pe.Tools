@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { act, cleanup, fireEvent, render, renderHook, waitFor } from "@testing-library/react";
 import { Activity, StrictMode, useRef, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
@@ -61,7 +62,8 @@ it("forwards capture completeness with the decoded meshes and clears it for an i
   });
   const request = sceneRequest([71], false, 15, "link-boxes");
   const view = renderHook(
-    ({ active }) => useScene(active ? request : null, { session: "test", openId: "doc" }, 0),
+    ({ active }) =>
+      useScene(active ? request : null, fixtureDocumentKey("project:unsaved:scene"), 0),
     { initialProps: { active: true } },
   );
   expect(view.result.current).toMatchObject({

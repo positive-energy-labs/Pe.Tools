@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
@@ -156,6 +160,10 @@ export const sessionView = ({
       isFamilyDocument: false,
       isActive: false,
       projectHome: null,
+      key: fixtureDocumentKey(
+        document.address ?? { session: view.sessionId ?? undefined, openId: document.openId },
+      ),
+      fence: fixtureFence({ session: view.sessionId ?? undefined, openId: document.openId }),
       ...document,
     })),
   },

@@ -2,6 +2,7 @@
 import { createContext, useContext, useState } from "react";
 import {
   machineAttachments,
+  type DocumentKey,
   type MachineAttachment,
   type Machine,
   type Reading,
@@ -36,10 +37,9 @@ export function useDocumentLadder(
   handle: RouteHandle<any, any, any, any>,
   onTarget?: () => void,
   binding?: {
-    bound: { session: string; openId: string } | null;
-    /** Every exact open document the thread targets; the rung checks each. */
-    targets: readonly { session: string; openId: string }[];
-    bind: (ref: { session: string; openId: string }) => void;
+    bound: { session: string; key: DocumentKey } | null;
+    targets: readonly DocumentKey[];
+    bind: (key: DocumentKey, title: string) => void;
   },
 ) {
   const hosted = useContext(ChatHosted);
@@ -78,29 +78,32 @@ export function useDocumentLadder(
     sessions.find((s) => s.session === attachment.session)!.label;
   const bound = binding
     ? binding.bound
-    : handle.resolution.kind === "resolved" && handle.resolution.target.kind === "document"
-      ? handle.resolution.target.ref
+    : handle.resolution.kind === "resolved" &&
+        handle.resolution.target.kind === "document" &&
+        handle.resolution.target.key
+      ? { session: handle.resolution.target.ref.session, key: handle.resolution.target.key }
       : null;
   const [chosenSession, chooseSession] = useState<string | null>(null);
-  // A binding whose document closed still names its session, so the ladder can offer the same
-  // title reopened there as its first row (F-X-1). Never taken for the person.
   const lost = binding ? null : handle.bindingLost;
-  const sessionId = chosenSession ?? bound?.session ?? lost?.ref.session ?? null;
+  const sessionId = chosenSession ?? bound?.session ?? null;
   const session = sessions.find((item) => item.session === sessionId) ?? null;
-  const doc = session?.documents?.find((item) => item.openId === bound?.openId) ?? null;
+  const doc = session?.documents?.find((item) => item.key === bound?.key) ?? null;
   const note =
     inventory.state === "failed"
       ? inventory.message
       : inventory.state === "loading" && !sessions.length
         ? "reading sessions…"
         : undefined;
-  const pick = (openId: string) => {
-    if (!sessionId) return;
+  const pick = (key: string) => {
+    if (!sessionId || !session) return;
+    const matches = session.documents?.filter((item) => item.key === key) ?? [];
+    if (matches.length !== 1) return;
+    const [selected] = matches;
+    if (!selected?.key) return;
     onTarget?.();
     chooseSession(null);
-    const ref = { session: sessionId, openId };
-    if (binding) binding.bind(ref);
-    else choose(JSON.stringify({ kind: "open", ref }));
+    if (binding) binding.bind(selected.key, selected.title);
+    else choose(selected.key);
   };
   const sessionWord = session ? name(session) : null;
   const notLoaded = "Pe.Tools is not loaded in this Revit. Finish the install, then restart Revit.";
@@ -152,36 +155,28 @@ export function useDocumentLadder(
             label: doc?.title ?? null,
             placeholder: "choose a document",
             options: session
-              ? (session.documents ?? [])
-                  .map((item) => ({
-                    id: item.openId,
-                    label: item.title,
-                    sub:
-                      item.openId === lost?.reopened?.openId
-                        ? "reopened — the document this page was bound to, under a new openId"
-                        : item.isFamilyDocument
-                          ? "family"
-                          : "project",
-                  }))
-                  .sort(
-                    (a, b) =>
-                      Number(b.id === lost?.reopened?.openId) -
-                      Number(a.id === lost?.reopened?.openId),
-                  )
+              ? (session.documents ?? []).flatMap((item) =>
+                  item.key
+                    ? [
+                        {
+                          id: item.key,
+                          label: item.title,
+                          sub: item.isFamilyDocument ? "family" : "project",
+                        },
+                      ]
+                    : [],
+                )
               : null,
             note: session
               ? session.documents === null
                 ? notLoaded
                 : "nothing open here"
               : "choose a session first",
-            picked: (id: string) => id === bound?.openId,
+            picked: (id: string) => id === doc?.key,
             ...(binding
               ? {
                   multi: true,
-                  checked: (id: string) =>
-                    binding.targets.some(
-                      (target) => target.session === sessionId && target.openId === id,
-                    ),
+                  checked: (id: string) => binding.targets.some((key) => key === id),
                 }
               : {}),
             pick,

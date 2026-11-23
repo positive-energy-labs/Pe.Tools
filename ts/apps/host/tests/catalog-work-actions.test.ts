@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
@@ -5,10 +9,68 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { RouteWorkspace } from "@pe/runtime";
-import { address, catalogWorkSpecs } from "@pe/agent-contracts";
+import { address, bindWork, catalogWorkSpecs } from "@pe/agent-contracts";
 import { fixtureNative } from "./fixture-native.ts";
 import { nativeRecordings } from "./native-recordings.ts";
 import { testDocumentMarks } from "./effect-test.ts";
+
+test("the HTTP act door refuses a Save As epoch, a same-central sibling fence, and an ambiguous key before dispatch", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-act-fence-"));
+  const native = await fixtureNative(join(dir, "native"));
+  const old = fixtureFence({ openId: "selected-open" });
+  const current = { ...old, keyEpoch: 1 };
+  const sibling = fixtureFence({ openId: "other-open" });
+  const key = fixtureDocumentKey("project:file:c:/local-a.rvt");
+  const centralPath = "C:/central.rvt";
+  const row = {
+    openId: current.openId,
+    fence: current,
+    key,
+    centralPath,
+    title: "Local A",
+    isFamilyDocument: false,
+    isActive: true,
+    projectHome: null,
+  };
+  try {
+    const socket = await native.connect({
+      openDocuments: [
+        row,
+        {
+          ...row,
+          openId: sibling.openId,
+          fence: sibling,
+          key: fixtureDocumentKey("project:file:c:/local-b.rvt"),
+          title: "Local B",
+          isActive: false,
+        },
+      ],
+    });
+    const post = native.actions();
+    const attempt = async (id: string, fence: typeof current, code: string) => {
+      const response = await post({
+        id,
+        key: "parameter-links.apply",
+        target: { kind: "document", ref: { ...socket.target, openId: fence.openId }, key, fence },
+        input: { work: { key: bindWork("parameter-links", key), revision: 0 } },
+      });
+      expect(response.status, await response.clone().text()).toBeLessThan(400);
+      expect(await native.journal.wait(id)).toMatchObject({
+        state: "failed",
+        notDispatched: true,
+        refusal: { code },
+      });
+    };
+    await attempt("old-epoch", old, "stale-fence");
+    await attempt("sibling-fence", sibling, "stale-fence");
+    await native.connect({ openDocuments: [row] }, 43);
+    await attempt("duplicate-key", current, "ambiguous");
+    expect(native.calls).toEqual([]);
+  } finally {
+    await native.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test.each(["current", "moved", "unreadable"] as const)(
   "recorded parameter-links %s base runs real plan/apply admission and preserves unstaged stored ids",
@@ -35,8 +97,8 @@ test.each(["current", "moved", "unreadable"] as const)(
       },
     });
     const key = {
-      binding: "address" as const,
-      target: address("C:/model.rvt"),
+      binding: "document" as const,
+      target: fixtureDocumentKey(address("C:/model.rvt")),
       route: "parameter-links",
     };
     const body = nativeRecordings("sdk-revit.detail.parameter-links").responses[
@@ -144,8 +206,8 @@ test("data-table governor refuses the real plan before any native request", asyn
     },
   });
   const key = {
-    binding: "address" as const,
-    target: address("C:/model.rvt"),
+    binding: "document" as const,
+    target: fixtureDocumentKey(address("C:/model.rvt")),
     route: "data-tables",
   };
   try {

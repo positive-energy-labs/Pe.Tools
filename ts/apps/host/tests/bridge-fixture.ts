@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { ownedSession } from "./callers.ts";
 import { Effect, Queue } from "effect";
 import { type HttpServerRequest } from "effect/http";
@@ -32,6 +36,35 @@ export const connectTestBridge = (
       }),
     } as unknown as HttpServerRequest.HttpServerRequest;
     const connection = yield* Effect.forkScoped(bridge.handleConnection(req));
+    const openDocuments = (
+      state.openDocuments ?? [
+        {
+          openId: "selected-open",
+          key: fixtureDocumentKey("C:/model.rvt"),
+          fence: fixtureFence({ openId: "selected-open" }),
+          title: "Selected",
+          address: "C:/model.rvt",
+          isActive: false,
+          isFamilyDocument: false,
+          projectHome: null,
+        },
+        {
+          openId: "other-open",
+          key: fixtureDocumentKey("C:/other.rvt"),
+          fence: fixtureFence({ openId: "other-open" }),
+          title: "Active",
+          address: "C:/other.rvt",
+          isActive: true,
+          isFamilyDocument: false,
+          projectHome: null,
+        },
+      ]
+    ).map((document) => ({
+      key: fixtureDocumentKey(document.address ?? document.openId),
+      fence: fixtureFence(document),
+      ...document,
+    }));
+
     yield* Queue.offer(
       incoming,
       JSON.stringify({
@@ -50,33 +83,16 @@ export const connectTestBridge = (
             activeDocumentObservedAtUnixMs: 1,
             hasActiveDocument: true,
             activeDocumentPath: "C:/model.rvt",
-            openDocuments: [
-              {
-                openId: "selected-open",
-                title: "Selected",
-                address: "C:/model.rvt",
-                isActive: false,
-                isFamilyDocument: false,
-                projectHome: null,
-              },
-              {
-                openId: "other-open",
-                title: "Active",
-                address: "C:/other.rvt",
-                isActive: true,
-                isFamilyDocument: false,
-                projectHome: null,
-              },
-            ],
             revitVersion: "test",
             runtimeAssemblies: [],
             runtimeFramework: "test",
             ...state,
+            openDocuments,
           },
         },
       }),
     );
     const ack = yield* Queue.take(outgoing);
     const target = { session: ack.registrationAck!.sessionId!, openId: "selected-open" };
-    return { bridge, incoming, outgoing, connection, target, ack };
+    return { bridge, incoming, outgoing, connection, target, ack, openDocuments };
   });

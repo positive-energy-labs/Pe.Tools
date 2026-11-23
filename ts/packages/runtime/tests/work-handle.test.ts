@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 /** ADR 0030 rule 9: one stored Work, one handle, however the caller spelled its key. */
 import { expect, test } from "vite-plus/test";
 import { isDeepStrictEqual } from "node:util";
@@ -6,35 +7,38 @@ import {
   bindWork,
   catalogWorkSpecs,
   workHandle,
+  workKey,
   type RouteStateSpec,
 } from "@pe/agent-contracts";
 import type { z } from "zod";
 import { RouteWorkspace } from "../src/route-workspace.ts";
 
-test("a Page-less catalog owner carries Save As Work over and returns its one canonical handle", async () => {
+test("a Page-less catalog owner returns its one canonical handle after the store moves Work", async () => {
   const state = new Map<string, unknown>();
-  const module = new RouteWorkspace({
-    registrations: [
-      { spec: catalogWorkSpecs["parameter-links"] as unknown as RouteStateSpec<z.ZodType> },
-    ],
-    store: {
-      getState: async ({ targetKey, route }) =>
-        structuredClone(state.get(`${targetKey}\0${route}`)),
-      moveState: async ({ fromTargetKey, toTargetKey, route, expectedSource }) => {
-        const from = `${fromTargetKey}\0${route}`;
-        const to = `${toTargetKey}\0${route}`;
-        if (state.get(to) != null || !isDeepStrictEqual(state.get(from), expectedSource))
-          return false;
-        state.set(to, state.get(from));
-        state.delete(from);
-        return true;
+  const makeWorkspace = () =>
+    new RouteWorkspace({
+      registrations: [
+        { spec: catalogWorkSpecs["parameter-links"] as unknown as RouteStateSpec<z.ZodType> },
+      ],
+      store: {
+        getState: async ({ targetKey, route }) =>
+          structuredClone(state.get(`${targetKey}\0${route}`)),
+        moveState: async ({ fromTargetKey, toTargetKey, route, expectedSource }) => {
+          const from = `${fromTargetKey}\0${route}`;
+          const to = `${toTargetKey}\0${route}`;
+          if (state.get(to) != null || !isDeepStrictEqual(state.get(from), expectedSource))
+            return false;
+          state.set(to, state.get(from));
+          state.delete(from);
+          return true;
+        },
+        setState: async ({ targetKey, route, value }) =>
+          void state.set(`${targetKey}\0${route}`, value),
       },
-      setState: async ({ targetKey, route, value }) =>
-        void state.set(`${targetKey}\0${route}`, value),
-    },
-  });
+    });
+  const module = makeWorkspace();
   const open = { session: "s", openId: "o" };
-  const unsaved = bindWork("parameter-links", null, undefined, open);
+  const unsaved = bindWork("parameter-links", fixtureDocumentKey(open));
   const staged = await module.apply(
     unsaved,
     "parameter-links",
@@ -44,27 +48,32 @@ test("a Page-less catalog owner carries Save As Work over and returns its one ca
   );
   expect(staged).toMatchObject({ ok: true, handle: workHandle(unsaved, 1) });
 
-  const saved = bindWork("parameter-links", address("C:/Jobs/A.rvt"), undefined, open);
-  const read = await module.read(saved, "parameter-links");
+  const saved = bindWork("parameter-links", fixtureDocumentKey(address("C:/Jobs/A.rvt")));
+  expect(await module.read(saved, "parameter-links")).toBeNull();
+  const oldStorageKey = `${workKey(unsaved)}\0parameter-links`;
+  state.set(`${workKey(saved)}\0parameter-links`, state.get(oldStorageKey));
+  state.delete(oldStorageKey);
+  const reloaded = makeWorkspace();
+  const read = await reloaded.read(saved, "parameter-links");
   expect(read).toMatchObject({
     revision: 1,
     doc: { assignments: { a1: { edit: { value: { definitionId: "d1" } } } } },
   });
-  expect(read?.handle).toEqual(
-    workHandle(bindWork("parameter-links", address("c:\\jobs\\a.rvt")), 1),
-  );
+  expect(read?.handle).toEqual(workHandle(saved, 1));
   expect(read?.handle.key).not.toHaveProperty("from");
-  expect((await module.readRaw(read!.handle.key, "parameter-links"))?.handle).toEqual(read?.handle);
+  expect((await reloaded.readRaw(read!.handle.key, "parameter-links"))?.handle).toEqual(
+    read?.handle,
+  );
 
   const fed: unknown[] = [];
   const acks: unknown[] = [];
-  const stop = module.observeFeed(
+  const stop = reloaded.observeFeed(
     saved,
     (value) => fed.push(value),
     (ack) => acks.push(ack.key),
     () => {},
   );
-  await module.apply(
+  await reloaded.apply(
     saved,
     "parameter-links",
     "pea",

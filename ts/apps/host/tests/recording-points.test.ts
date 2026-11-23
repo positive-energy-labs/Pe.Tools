@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { randomUUID } from "node:crypto";
@@ -9,10 +10,10 @@ import { expect, vi } from "vite-plus/test";
 import {
   address,
   bindWork,
+  documentKeySchema,
   type RecordingPointId,
   type RecordingConsumer,
 } from "@pe/agent-contracts";
-import type { DocumentKey } from "../../../packages/agent-contracts/src/subject-ref.ts";
 import { CurrentInputConsumption, type InputConsumption } from "@pe/host-internal/input-occurrence";
 import { HostInputReadSets } from "../src/input-occurrence.ts";
 import {
@@ -32,9 +33,8 @@ const identity = { build: "point-body-selection", catalog: "catalog" };
 const bounds = { maxBytes: 32 * 1024 * 1024, maxTakings: 4096 };
 const ref = { session: "point-session", openId: "point-open" };
 const path = address("C:/Models/point.rvt");
-const documentId = (document: string) => document as DocumentKey;
-const doc = documentId(path),
-  foreign = documentId("C:/Models/foreign.rvt");
+const doc = fixtureDocumentKey(path),
+  foreign = fixtureDocumentKey("C:/Models/foreign.rvt");
 const consumer = (instance: string): RecordingConsumer => ({
   instance,
   reading: "main",
@@ -68,7 +68,7 @@ const nativeBody = (
       { kind: "document", scope: selector },
       selector,
       Schema.Unknown,
-      Effect.succeed({ ...ref, address: path }),
+      Effect.succeed({ ...ref, key: doc, address: path }),
     ).pipe(Effect.provideService(CurrentInputConsumption, root));
     const attempt = root.start(nativeInput, scope);
     if (Result.isFailure(attempt)) return yield* Effect.fail(attempt.failure);
@@ -100,7 +100,7 @@ const fixture = Effect.gen(function* () {
   const live = yield* readSets({ kind: "live", captureStore: writer });
   const a = yield* nativeBody(writer, live, "native-A"),
     b = yield* nativeBody(writer, live, "native-B");
-  const key = bindWork("test", path, undefined, ref),
+  const key = bindWork("test", fixtureDocumentKey(path)),
     work = yield* live.open(workRecipe, null);
   const workValue = { doc: { count: 7 }, revision: 1, handle: { key, revision: 1 } };
   yield* captureInput(
@@ -187,7 +187,7 @@ effectTest("point bindings reopen the exact A/B recipe without live inputs", () 
       yield* current.close;
       const work = yield* f.points.open(doc, f.point.id, consumer(instance), workRecipe);
       expect(work.id).toBe(f.work);
-      const key = bindWork("test", path, undefined, ref);
+      const key = bindWork("test", fixtureDocumentKey(path));
       const value = yield* replayInput(
         f.reader,
         workInput(key, "raw"),
@@ -306,7 +306,9 @@ if (corpus)
         record.inputs.find((input) => input.input.kind === "document")!.takingId,
       )!;
       const value = yield* writer.observation(taking);
-      const document = documentId((value as { address: string }).address);
+      const document = documentKeySchema.parse(
+        value && typeof value === "object" && "key" in value ? value.key : undefined,
+      );
       const point = {
         version: 1 as const,
         id: randomUUID() as RecordingPointId,

@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { readdir, rm } from "node:fs/promises";
@@ -16,7 +17,7 @@ const filter = {
   familyNames: [],
   placementScope: "AllLoaded" as const,
 };
-const work = bindWork("families", address("C:/air.rvt"), undefined, document);
+const work = bindWork("families", fixtureDocumentKey(address("C:/air.rvt")));
 const reading = {
   work,
   document,

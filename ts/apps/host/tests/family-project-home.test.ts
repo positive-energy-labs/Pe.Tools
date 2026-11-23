@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -26,7 +27,12 @@ test("family spec HTTP assets read the scoped document's project Pod", async () 
       {
         document: async (ref) => {
           expect(ref).toEqual(f.target.ref);
-          return { ...ref, address: null, projectHome: "Projects/Example" };
+          return {
+            ...ref,
+            key: fixtureDocumentKey(ref),
+            address: null,
+            projectHome: "Projects/Example",
+          };
         },
       },
     ),

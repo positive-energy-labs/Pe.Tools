@@ -279,7 +279,7 @@ async function sendFeedbackWhileDeliveryWaits() {
   });
   const routes = createPeRoutes({
     registrations: [],
-    store: { getState: async () => null, setState: async () => {} },
+    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
     heads: { observe: () => () => {} },
     telemetry,
   });
@@ -565,6 +565,10 @@ test("JZ Open machine census: sampling drift lists documents; content conflict n
             path: "C:/Models/Running.rvt",
             isModified: false,
             isActive: true,
+            key: null,
+            fence: null,
+            kind: null,
+            changeRevision: null,
             isFamily: false,
             window: null,
             isWorkshared: null,

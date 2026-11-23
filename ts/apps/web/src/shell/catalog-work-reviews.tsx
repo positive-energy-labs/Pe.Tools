@@ -39,10 +39,15 @@ const catalogClient: CatalogWorkClient = {
   },
 };
 
-export function CatalogWorkReviews({ mount }: { mount: Pick<TypedMount, "work" | "workBasis"> }) {
+export function CatalogWorkReviews({
+  mount,
+}: {
+  mount: Pick<TypedMount, "work" | "workBasis" | "target">;
+}) {
   const visible = useContext(RouteVisibility);
   const key = mount.work()?.handle.key;
-  const target = mount.workBasis()?.token.scope.identity.target;
+  const target = mount.target();
+  const scoped = mount.workBasis()?.token.scope.identity.target;
   const identity = key ? workKey(key) : null;
   const owners = useMemo(
     () =>
@@ -54,7 +59,18 @@ export function CatalogWorkReviews({ mount }: { mount: Pick<TypedMount, "work" |
         : [],
     [identity],
   );
-  if (!visible || !key || target?.kind !== "document") return null;
+  if (
+    !visible ||
+    !key ||
+    target?.kind !== "document" ||
+    !target.key ||
+    !target.fence ||
+    scoped?.kind !== "document" ||
+    scoped.ref.session !== target.ref.session ||
+    scoped.ref.openId !== target.ref.openId
+  )
+    return null;
+  const act = { key: target.key, fence: target.fence };
   return (
     <Popover>
       <PopoverTrigger aria-label="Open Work">Work</PopoverTrigger>
@@ -69,6 +85,7 @@ export function CatalogWorkReviews({ mount }: { mount: Pick<TypedMount, "work" |
               owner={owner}
               at={at}
               target={target.ref}
+              act={act}
               client={catalogClient}
             />
           );

@@ -277,7 +277,7 @@ export class ObservationFiles {
         if (progress)
           return {
             reading: {
-              at: progress.work.binding === "address" ? progress.work.target : null,
+              at: progress.work.binding === "document" ? progress.work.target : null,
               version: null,
               observedAt: progress.capturedAt,
             },
@@ -293,7 +293,7 @@ export class ObservationFiles {
         return latest
           ? {
               reading: {
-                at: latest.work.binding === "address" ? latest.work.target : null,
+                at: latest.work.binding === "document" ? latest.work.target : null,
                 version: null,
                 // A readback re-read what the apply touched, after the apply's own change.
                 observedAt: latest.readback ? latest.completedAt : latest.capturedAt,

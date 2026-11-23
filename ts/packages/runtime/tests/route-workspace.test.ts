@@ -1,3 +1,5 @@
+import { bindWork } from "@pe/agent-contracts";
+import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import {
   observeResources,
   resourceResponse,
@@ -15,11 +17,7 @@ import {
 } from "@pe/agent-contracts";
 import type { WorkAuthor, RouteStatePatch, RouteStateSpec, WorkKey } from "@pe/agent-contracts";
 import { RouteWorkspace } from "../src/route-workspace.ts";
-import type {
-  RouteDocumentStore,
-  RouteWorkspaceEvent,
-  RouteWorkspaceRegistration,
-} from "../src/route-workspace.ts";
+import type { RouteDocumentStore, RouteWorkspaceRegistration } from "../src/route-workspace.ts";
 
 const documentSchema = z
   .object({
@@ -74,9 +72,9 @@ function workspace(
 }
 
 const documentA: WorkKey = {
-  binding: "address" as const,
+  binding: "document" as const,
   route: "test-route",
-  target: address("C:\\Models\\A.rvt"),
+  target: fixtureDocumentKey(address("C:\\Models\\A.rvt")),
 };
 
 test("trusted publish requires a resolvable caller and stamps the resolved author", async () => {
@@ -95,9 +93,9 @@ test("trusted publish requires a resolvable caller and stamps the resolved autho
   ).toMatchObject({ ok: true, doc: { esp: { a: { edit: { by: "pea" } } } } });
 });
 const documentB: WorkKey = {
-  binding: "address" as const,
+  binding: "document" as const,
   route: "test-route",
-  target: address("C:\\Models\\B.rvt"),
+  target: fixtureDocumentKey(address("C:\\Models\\B.rvt")),
 };
 
 test("throwing accepted and publish listeners cannot fail a committed write or skip peers", async () => {
@@ -391,62 +389,16 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-/* ── Addressless Work retains its exact document lifetime ─────────────────────── */
-
-const unsaved: WorkKey = {
-  binding: "open" as const,
-  route: "test-route",
-  target: null,
-  open: { session: "revit", openId: "doc-1" },
-};
-const savedAs: WorkKey = {
-  binding: "address",
-  route: unsaved.route,
-  target: address("C:\\Models\\Saved.rvt"),
-  from: unsaved.open,
-};
-
-test("an unsaved document's Work keys by its open lifetime and never by the empty target", async () => {
-  const { store, state } = memoryStore();
-  const module = workspace(store);
-  expect(
-    await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "A" }], 0),
-  ).toMatchObject({ ok: true });
-  expect(state.has("test-route/open:revit/doc-1\0test-route")).toBe(true);
-  expect(state.has("test-route/target:\0test-route")).toBe(false);
-  // A second unsaved document in the same session shares nothing with the first.
-  const other = { ...unsaved, open: { session: "revit", openId: "doc-2" } };
-  expect(await bind(module, other).read()).toBeNull();
-});
-
-test("Save As carries the addressless Work to the Address once and silently", async () => {
-  const { store, state } = memoryStore();
-  const module = workspace(store);
-  await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "A" }], 0);
-
-  const events: RouteWorkspaceEvent[] = [];
-  module.subscribeUncaptured((event) => events.push(event));
-  expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "A" } });
-  // The migration is a move, not a copy, and says nothing on the event stream.
-  expect(events).toEqual([]);
-  expect(state.has("test-route/open:revit/doc-1\0test-route")).toBe(false);
-
-  // Once. Work written at the Address afterwards is never overwritten by a re-read.
-  await bind(module, savedAs).apply("human", [{ path: ["values", "b"], value: "B" }], 1);
-  await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "later" }], 0);
-  expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "A", b: "B" } });
-});
-
-test("an addressed document's own Work is never replaced by a stale addressless carry-over", async () => {
+test("reads leave Work under its SDK key until the roster commits a Save As move", async () => {
   const { store } = memoryStore();
   const module = workspace(store);
-  await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "unsaved" }], 0);
-  await bind(module, {
-    binding: "address" as const,
-    route: "test-route",
-    target: savedAs.target,
-  }).apply("human", [{ path: ["values", "a"], value: "addressed" }], 0);
-  expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "addressed" } });
+  const draft = bindWork("test-route", fixtureDocumentKey("project:unsaved:draft"));
+  const saved = bindWork("test-route", fixtureDocumentKey("project:file:c:/models/saved.rvt"));
+  await bind(module, draft).apply("human", [{ path: ["values", "a"], value: "draft" }], 0);
+  expect(await bind(module, saved).read()).toBeNull();
+  await bind(module, saved).apply("human", [{ path: ["values", "a"], value: "saved" }], 0);
+  expect((await bind(module, draft).read())?.doc).toMatchObject({ values: { a: "draft" } });
+  expect((await bind(module, saved).read())?.doc).toMatchObject({ values: { a: "saved" } });
 });
 
 function feedSnapshot(module: RouteWorkspace) {

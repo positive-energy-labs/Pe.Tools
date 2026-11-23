@@ -73,11 +73,7 @@ export interface RouteHandle<W, R extends string, P, A extends string> {
   readonly readings: Readonly<Record<R, Reading<unknown>>>;
   /** The bridge inventory the resolution reads; a seed's `inventory` reading when seeded. */
   readonly inventory: Reading<unknown>;
-  /**
-   * The exact document this route was bound to (session › openId) is gone from the live
-   * inventory. Its sentence is every verb's refusal; `reopened` is the same title open under a
-   * new openId in that session, offered first and never taken for the person (F-X-1).
-   */
+  /** The pinned document key is absent from the live roster. */
   readonly bindingLost: BindingLost | null;
   /** The existing owner registry, also used by its derived Page consumers. */
   readonly registry: AtomRegistry.AtomRegistry;

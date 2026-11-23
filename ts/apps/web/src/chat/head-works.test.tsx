@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { address } from "@pe/agent-contracts";
 import { regionCode, roomsWork } from "@pe/rooms-contract/product";
 import { publicRoutes } from "../route/builtin-routes";
 import { useHeadWorks } from "./head-works";
@@ -40,12 +40,16 @@ test("the chat head reads executable graph Work and cell families for addressed 
   const exits = { open: vi.fn(), planIn: vi.fn() };
   const rendered = renderHook(({ target }) => useHeadWorks(target, "Building", exits, doc), {
     initialProps: {
-      target: address("C:/Models/Building.rvt") as ReturnType<typeof address> | null,
+      target: fixtureDocumentKey("C:/Models/Building.rvt"),
     },
   });
   expect(reads.entries.find((entry) => entry.work.route === "rooms")).toMatchObject({
     work: { schema: roomsWork.schema },
-    key: { binding: "address", route: "rooms", target: "C:/Models/Building.rvt", from: doc },
+    key: {
+      binding: "document",
+      route: "rooms",
+      target: fixtureDocumentKey("C:/Models/Building.rvt"),
+    },
   });
   expect(
     reads.entries.some((entry) => entry.work.route === "pods" || entry.work.route === "open"),
@@ -54,12 +58,11 @@ test("the chat head reads executable graph Work and cell families for addressed 
   expect(head.cells[key]?.edit?.value).toBe("Pantry");
   head.open?.();
   expect(exits.open).toHaveBeenCalledWith(expect.objectContaining({ route: "rooms", ok: true }));
-  rendered.rerender({ target: null });
+  rendered.rerender({ target: fixtureDocumentKey(doc) });
   expect(reads.entries.find((entry) => entry.work.route === "rooms")?.key).toEqual({
-    binding: "open",
+    binding: "document",
     route: "rooms",
-    target: null,
-    open: doc,
+    target: fixtureDocumentKey(doc),
   });
 });
 
@@ -70,7 +73,9 @@ test("admitted Families contributes a head row with its typed focus and exact re
   };
   const document = { session: "original-session", openId: "original-open" };
   const exits = { open: vi.fn(), planIn: vi.fn() };
-  const { result } = renderHook(() => useHeadWorks(null, "Building", exits, document));
+  const { result } = renderHook(() =>
+    useHeadWorks(fixtureDocumentKey(document), "Building", exits, document),
+  );
   expect(reads.entries.filter(({ work }) => work.route === "families")).toHaveLength(1);
   const head = result.current.find((row) => row.route === "Families")!;
   expect(head).toBeDefined();
@@ -82,7 +87,7 @@ test("admitted Families contributes a head row with its typed focus and exact re
     expect.objectContaining({
       route: "families",
       page: expect.objectContaining({ focus: 'name:["Family","Type"]#field:Parameter' }),
-      carry: expect.objectContaining({ target: JSON.stringify({ kind: "open", ref: document }) }),
+      carry: expect.objectContaining({ target: fixtureDocumentKey(document) }),
     }),
   );
 });

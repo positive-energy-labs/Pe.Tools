@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
 import {
   documentKeyCodec,
+  readDocumentMention,
   resolveDocumentAct,
   resolveDocumentKey,
   type DocumentKey,
@@ -9,6 +10,7 @@ import {
   type LiveDocument,
   type OpenFence,
 } from "./index.ts";
+import { machineFixture } from "../tests/machine-fixture.ts";
 
 const keyA = documentKeyCodec.decode("project:file:c:/local-a.rvt");
 const keyB = documentKeyCodec.decode("project:file:c:/local-b.rvt");
@@ -55,6 +57,75 @@ test.each(dispatches)("%s", (_, key, fence, roster, expected) => {
 test("a read can resolve a reopened document by key alone", () => {
   expect(resolveDocumentKey(keyA, [reopened])).toEqual({ kind: "resolved", document: reopened });
   expect(resolveDocumentKey(keyA, [localA, duplicate])).toEqual({ kind: "ambiguous" });
+});
+
+test("reading a document mention refuses a key open in two Revits", () => {
+  const catalog = {
+    machine: machineFixture(
+      [localA, duplicate].map(({ key, fence, path, title }, index) => ({
+        session: `revit-${index}`,
+        documents: [
+          {
+            key,
+            fence,
+            openId: fence.openId,
+            title,
+            address: path,
+            isFamilyDocument: false,
+            isActive: true,
+          },
+        ],
+      })),
+    ),
+  };
+  expect(readDocumentMention(catalog, keyA)).toEqual({ kind: "ambiguous" });
+});
+
+test("a sent mention follows Save As and ignores detach provenance", () => {
+  const detached = documentKeyCodec.decode("project:unsaved:detached");
+  const move = {
+    lineageId: "saved",
+    seq: 1,
+    incarnationId: fenceA.incarnationId,
+    kind: "save-as" as const,
+    fromKey: keyA,
+    toKey: keyB,
+    fromFence: fenceA,
+    toFence: afterSaveAs,
+  };
+  const catalog = {
+    machine: machineFixture([
+      {
+        session: "attachment",
+        documents: [
+          {
+            key: keyB,
+            openId: fenceA.openId,
+            fence: afterSaveAs,
+            title: "Saved",
+            address: saved.path,
+            isFamilyDocument: false,
+            isActive: true,
+          },
+        ],
+        lineage: [
+          {
+            ...move,
+            lineageId: "detached",
+            seq: 2,
+            kind: "detach",
+            fromKey: keyB,
+            toKey: detached,
+          },
+          move,
+          move,
+        ],
+      },
+    ]),
+  };
+  const sent = Object.freeze({ key: keyA });
+  expect(readDocumentMention(catalog, sent.key)).toMatchObject({ kind: "document", key: keyB });
+  expect(sent.key).toBe(keyA);
 });
 
 type TraceValue = string | number | readonly TraceValue[];

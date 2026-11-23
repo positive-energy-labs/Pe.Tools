@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -136,6 +137,7 @@ test("B16: a healthy Page's act route refuses an unavailable Pod's declared scri
           documents: [
             {
               openId: "d",
+              key: fixtureDocumentKey({ session: "s", openId: "d" }),
               title: "Fixture",
               address: "C:\\fixture.rvt",
               isFamilyDocument: false,
@@ -153,7 +155,10 @@ test("B16: a healthy Page's act route refuses an unavailable Pod's declared scri
     handler(
       new Request("http://host/pe/pages/controller--hello/binding", {
         method: "PUT",
-        body: JSON.stringify({ kind: "pinned", ref: { session: "s", openId: "d" } }),
+        body: JSON.stringify({
+          kind: "pinned",
+          key: fixtureDocumentKey({ session: "s", openId: "d" }),
+        }),
       }),
     ),
   );

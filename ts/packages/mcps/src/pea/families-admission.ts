@@ -1,15 +1,13 @@
 import {
-  addressSchema,
   familiesRouteState,
   familyCellAddress,
   familyCellKey,
   familyCatalogProblem,
   familyCatalogRequest,
   message,
-  sameAddress,
   sameValue,
   stagedFilter,
-  type Address,
+  type DocumentKey,
   type AppliedFilter,
   type FamiliesRefusal,
   type FamiliesRefusalCode,
@@ -23,7 +21,7 @@ import { HostRpcCaller } from "../shared/host-rpc-caller.ts";
 
 /** The families loaded in the Work's document, narrowed by its scope. */
 export type LoadedFamilies = (
-  target: Address | null,
+  target: DocumentKey | null,
   scope: AppliedFilter,
 ) => Promise<readonly { familyName: string; types: readonly { typeName: string }[] }[]>;
 
@@ -165,8 +163,8 @@ export const hostLoadedFamilies =
     const open = sessions.flatMap((session) =>
       session.connected
         ? (session.openDocuments ?? []).flatMap((doc) => {
-            const at = addressSchema.safeParse(doc.address).data;
-            return at && sameAddress(at, target)
+            const at = doc.key;
+            return at === target
               ? [{ bridgeSessionId: session.sessionId, openDocumentId: doc.openId }]
               : [];
           })
