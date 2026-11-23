@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 // Builtins lease in explicitly, as in `routes/__root.tsx`.
 import { registerBuiltinContributions } from "../shell/contributions";
 
@@ -144,6 +145,10 @@ describe("chat plugin records", () => {
   });
 
   it("records root cells and domain maps without mistaking a cell key for its rung", () => {
+    const documentKey = fixtureDocumentKey({
+      session: "original-session",
+      openId: "original-open",
+    });
     const record = proposedRecord(
       "pe_do",
       {
@@ -158,11 +163,15 @@ describe("chat plugin records", () => {
           ],
         },
       },
-      { ok: true, target: { session: "original-session", document: "C:/Models/Original.rvt" } },
+      { ok: true, target: { session: "original-session", document: "Original.rvt", documentKey } },
     );
     expect(record).toMatchObject({
       changes: 2,
-      place: { ok: true, page: { system: { kind: "ids", ids: ["system-name:AHU-1"] } } },
+      place: {
+        ok: true,
+        page: { system: { kind: "ids", ids: ["system-name:AHU-1"] } },
+        carry: { target: documentKey },
+      },
     });
   });
 });
