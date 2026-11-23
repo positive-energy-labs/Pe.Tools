@@ -11,8 +11,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
-import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
-import type { RouteFingerprint } from "@pe/agent-contracts";
 import { publicRoutes, typedWorkCells } from "../route/route-discovery";
 import { routeRegistry, type WebRoute } from "../route/registry";
 
@@ -34,20 +32,11 @@ import { routeRegistry, type WebRoute } from "../route/registry";
  * surface.
  */
 
-export type SlotKind = "pane-body" | "picture" | "sheet" | "overlay";
-export type LeaseState = "pending" | "loading" | "active" | "failed" | "unloading" | "disposed";
-export type LeaseVerdict = "none" | "failed" | "retired";
-
-/** A colocated typed route declaration admitted through a lease. */
-export interface RouteContribution {
-  readonly key: string;
-  readonly module: TypedRoute;
-  readonly fingerprint: RouteFingerprint;
-  readonly dock: boolean;
-}
+type LeaseState = "pending" | "loading" | "active" | "failed" | "unloading" | "disposed";
+type LeaseVerdict = "none" | "failed" | "retired";
 
 /** The lease-owned snapshot consumers read; never a writable registration. */
-export interface RoutePublication {
+interface RoutePublication {
   readonly key: string;
   readonly generation: number;
   readonly state: LeaseState;
@@ -55,7 +44,7 @@ export interface RoutePublication {
 }
 
 /** A retained action ref minted at publish; executed only via its lease. */
-export interface BandAction {
+interface BandAction {
   readonly key: string;
   readonly contribution: string;
   readonly generation: number;
@@ -347,7 +336,7 @@ export function createContributionRegistry(): ContributionRegistry {
 }
 
 /** The app's one contribution registry; builtin routes lease from it. */
-export const contributionLeases = createContributionRegistry();
+const contributionLeases = createContributionRegistry();
 
 const HostedTypedRoute = lazy(() =>
   import("./typed-shell").then((m) => ({ default: m.HostedTypedRoute })),
