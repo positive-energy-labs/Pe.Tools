@@ -420,10 +420,18 @@ test("a frame's corner rail folds its own splits and its routes' splits into a h
   expect(working.dataset.surface).toBe("desk");
   // A corner fold takes no strip and no gutter.
   expect(working.style.gridTemplateColumns).toMatch(/^0px 0px /);
-  // The frame's own sides do not recede; a route's split keeps the kit's ground.
-  expect(
-    working.querySelectorAll(':scope > [data-pane-side][data-surface="support"]'),
-  ).toHaveLength(0);
+  // Every frame-owned split (outside any pane: working and review) draws the frame's ground and
+  // recedes no side; only the route's graph, inside a pane, keeps the kit's.
+  const frameSplits = [
+    ...view.container.querySelectorAll<HTMLElement>('[data-slot="pane-split"]'),
+  ].filter((node) => !node.closest('[data-slot="pane"]'));
+  expect(frameSplits).toHaveLength(2);
+  for (const node of frameSplits) {
+    expect(node.dataset.surface).toBe("desk");
+    expect(node.querySelectorAll(':scope > [data-pane-side][data-surface="support"]')).toHaveLength(
+      0,
+    );
+  }
   // The corner sits in the head of the first pane open on that edge, even a headless one, and
   // that pane keeps its name without drawing its title.
   const inbox = view.container.querySelector<HTMLElement>('[data-pane-id="inbox"]')!;
