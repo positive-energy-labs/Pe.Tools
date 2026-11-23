@@ -1,44 +1,53 @@
 --------------------------- MODULE ContributionLease ---------------------------
-\* S6 contribution lease (MAP.md S6 row; plan-check E).
+\* S6 contribution lease (MAP.md S6 row; plan-check E), revised after the
+\* sealed cold false-green read of f6258a02 (L26).
 \*
-\* One contribution (one route/slot identity), two generations: generation 2
-\* is the replacement for generation 1. Fiber states (Cordis) mapped onto the
-\* owned lease:
-\*   pending   -- handle minted by Acquire's caller, not yet acquired
-\*   loading   -- Acquire done, declarations not yet visible
-\*   active    -- Publish done: slot/band declarations, portal/option child
-\*                publishers and pane-header refs are visible and executable
-\*   failed    -- load failed; the lease obligation settles here (Law 2)
-\*   unloading -- Retire done: withdrawn, children collapsed, settled once;
-\*                async dispose / React unmount may still be outstanding
-\*   disposed  -- unloading finished; terminal
+\* One contribution (one route/slot identity), two generations; generation 2
+\* replaces generation 1. Fiber states (Cordis) on the owned lease:
+\*   pending -> loading -> active, loading -> failed, and
+\*   active/loading/failed -> unloading -> disposed.
 \*
-\* Every effect carries an explicit generation handle (no ambient kernel
-\* access): Publish, Dispatch, Retire and LateCleanup all present `g`, and
-\* Dispatch executes only when the presented handle is the registry's
-\* active generation. `activeGen` is the single executable lookup (the
-\* eager/unleased lookup of plan-check E Lifetime gap 1, made lease-owned):
-\* withdrawal clears it, so a withdrawn contribution is not executable by
-\* any path.
+\* Shared registry/outlet state (not per-generation booleans): one slot
+\* identity has ONE physical home for each of
+\*   activeGen  -- the leased executable lookup (who may dispatch)
+\*   slotOwner  -- whose slot/band declarations occupy the shared outlet
+\*   childOwner -- whose portal/option/pane-header child occupies the outlet
+\*   eagerGen   -- the eager-glob discovery cache (registry.ts), which must
+\*                 be lease-withdrawn too; Dispatch never consults it
+\* Each holds a generation or 0. A generation's own state is its fiber
+\* state, its terminal verdict (Law 2), whether a child lease is attached
+\* (kid), whether an action ref was minted at Publish (refMinted), its
+\* in-flight async load (loadPending/loaded), and its pending async
+\* teardown work (pendingUnmount: async disposer / React unmount still
+\* outstanding while "unloading").
 \*
-\* Ruling on the MAP question -- can a new lease become active while the old
-\* one is still unloading? YES, under a generation-fenced handoff, and NO
-\* while the old one is still active. Publish requires no other generation
-\* to be active, but an unloading predecessor is fine because Retire already
-\* withdrew it (activeGen cleared, declarations unpublished, children
-\* collapsed, obligation settled). What makes overlap safe is the fence:
-\* LateCleanup(g) may touch only generation g's own entries, never the
-\* registry entries now owned by a newer active generation. The mutants
-\* prove both failure modes of the naive alternatives: DoubleActive
-\* (activating before withdrawal -> two owners of one slot identity) and
-\* LateCleanupClobber (overlap with unfenced cleanup -> the old lease's
-\* late callback unpublishes the new lease). Strict serialization until
-\* disposed is therefore not required; withdrawal-then-fenced-overlap is.
+\* Races modelled, not assumed away:
+\*   - retained refs are minted only at Publish, survive retire, and are
+\*     presented to Dispatch later (capture is split from dispatch; the
+\*     journal is stamped at execution and cleared when its gen retires)
+\*   - async load completion/failure lands after Retire(loading): a late
+\*     completion cannot publish, a late failure cannot overwrite the
+\*     "retired" verdict (KernelObligation!SettleOnceLaw, checked as the
+\*     action property VerdictSettleOnce)
+\*   - re-entrant Retire on unloading/disposed is an idempotent no-op
+\*   - children attach during loading or active; attach after retire is
+\*     refused; retire and load-failure collapse attached children (C2)
+\*   - retiring clears shared outlets synchronously (withdrawal), but the
+\*     async teardown callback fires later; during that window the old
+\*     lease is "unloading" while its replacement may already be active
 \*
-\* `journal` is the action journal's last execution stamp: the presented
-\* generation and the registry's active generation at execution time. It is
-\* stamped at Dispatch and never restamped, so a stale execution stays
-\* visible after later legitimate state changes.
+\* Ruling on the MAP question -- can a new lease become active while the
+\* old one is still unloading? YES, under a generation-fenced handoff, and
+\* NO while the old one is still active. Publish blocks only on another
+\* ACTIVE generation, because Retire already withdrew the predecessor from
+\* every shared outlet. The async teardown and any duplicate late cleanup
+\* are generation-fenced: they clear a shared outlet only if it still names
+\* their own generation. The mutants prove the two failure modes of the
+\* naive alternatives on the shared state: DoubleActive (activate before
+\* withdrawal -> two active owners) and LateCleanupClobber (unfenced sweep
+\* during overlap -> the old lease clears the new lease's outlets).
+\* ClobberActiveGen proves the symmetric fence on the executable lookup.
+\* Strict serialization until disposed is not required.
 \*
 \* Drift selects one injected defect per mutant config; "none" is the design.
 
@@ -48,148 +57,283 @@ CONSTANT Drift
 
 Gens == {1, 2}
 FiberStates == {"pending", "loading", "active", "failed", "unloading", "disposed"}
+Verdicts == {"none", "failed", "retired"}
+PhaseOf(v) == IF v = "retired" THEN "cancelled" ELSE v
 
-VARIABLES st, pub, child, settles, activeGen, journal, nextGen
-vars == <<st, pub, child, settles, activeGen, journal, nextGen>>
+VARIABLES st, verdict, settles, kid, refMinted, loadPending, loaded,
+          pendingUnmount, activeGen, slotOwner, childOwner, eagerGen,
+          journal, nextGen
+vars == <<st, verdict, settles, kid, refMinted, loadPending, loaded,
+          pendingUnmount, activeGen, slotOwner, childOwner, eagerGen,
+          journal, nextGen>>
 
 Init ==
     /\ st = [g \in Gens |-> "pending"]
-    /\ pub = [g \in Gens |-> FALSE]
-    /\ child = [g \in Gens |-> FALSE]
+    /\ verdict = [g \in Gens |-> "none"]
     /\ settles = [g \in Gens |-> 0]
+    /\ kid = [g \in Gens |-> FALSE]
+    /\ refMinted = [g \in Gens |-> FALSE]
+    /\ loadPending = [g \in Gens |-> FALSE]
+    /\ loaded = [g \in Gens |-> FALSE]
+    /\ pendingUnmount = [g \in Gens |-> FALSE]
     /\ activeGen = 0
+    /\ slotOwner = 0
+    /\ childOwner = 0
+    /\ eagerGen = 0
     /\ journal = [gen |-> 0, activeAtExec |-> 0]
     /\ nextGen = 1
 
-\* Acquire: pending -> loading. Generations are minted in order; acquiring
-\* the replacement while its predecessor is active or unloading is allowed
-\* (loading owns nothing executable).
 Acquire(g) ==
     /\ g = nextGen
     /\ st[g] = "pending"
     /\ st' = [st EXCEPT ![g] = "loading"]
+    /\ loadPending' = [loadPending EXCEPT ![g] = TRUE]
     /\ nextGen' = nextGen + 1
-    /\ UNCHANGED <<pub, child, settles, activeGen, journal>>
+    /\ UNCHANGED <<verdict, settles, kid, refMinted, loaded, pendingUnmount,
+                   activeGen, slotOwner, childOwner, eagerGen, journal>>
 
-\* Publish: loading -> active, declarations and child publishers become
-\* visible and this generation becomes the executable lookup, atomically.
-\* Blocked while another generation is active (withdrawal must precede
-\* activation); an unloading predecessor does not block (fenced handoff).
+\* Async load completion. If Retire(loading) won the race, the late
+\* completion is fenced: it records nothing and can never publish.
+CompleteLoad(g) ==
+    /\ loadPending[g]
+    /\ loadPending' = [loadPending EXCEPT ![g] = FALSE]
+    /\ loaded' = [loaded EXCEPT ![g] = IF st[g] = "loading" THEN TRUE ELSE @]
+    /\ UNCHANGED <<st, verdict, settles, kid, refMinted, pendingUnmount,
+                   activeGen, slotOwner, childOwner, eagerGen, journal, nextGen>>
+
+\* Async load failure. In "loading" it settles the lease as "failed" and
+\* collapses children attached during loading. After Retire won the race
+\* it is ignored -- unless the overwrite_verdict defect lets it (or Retire)
+\* rewrite a verdict already settled, which VerdictSettleOnce kills.
+FailLoad(g) ==
+    /\ loadPending[g]
+    /\ loadPending' = [loadPending EXCEPT ![g] = FALSE]
+    /\ IF st[g] = "loading"
+       THEN /\ st' = [st EXCEPT ![g] = "failed"]
+            /\ verdict' = [verdict EXCEPT ![g] = "failed"]
+            /\ settles' = [settles EXCEPT ![g] = 1]
+            /\ kid' = [kid EXCEPT ![g] = IF Drift = "no_collapse" THEN @ ELSE FALSE]
+       ELSE /\ st' = st
+            /\ verdict' = IF Drift = "overwrite_verdict"
+                          THEN [verdict EXCEPT ![g] = "failed"] ELSE verdict
+            /\ UNCHANGED <<settles, kid>>
+    /\ UNCHANGED <<refMinted, loaded, pendingUnmount, activeGen, slotOwner,
+                   childOwner, eagerGen, journal, nextGen>>
+
+\* Attach a child lease (portal/option publisher, pane-header ref). Allowed
+\* during loading (visible only from Publish) and active (takes the shared
+\* child outlet). Refused after retire/failure: no late attach.
+AttachChild(g) ==
+    /\ st[g] \in {"loading", "active"}
+    /\ ~kid[g]
+    /\ kid' = [kid EXCEPT ![g] = TRUE]
+    /\ childOwner' = IF st[g] = "active" THEN g ELSE childOwner
+    /\ UNCHANGED <<st, verdict, settles, refMinted, loadPending, loaded,
+                   pendingUnmount, activeGen, slotOwner, eagerGen, journal, nextGen>>
+
+DetachChild(g) ==
+    /\ kid[g]
+    /\ kid' = [kid EXCEPT ![g] = FALSE]
+    /\ childOwner' = IF childOwner = g THEN 0 ELSE childOwner
+    /\ UNCHANGED <<st, verdict, settles, refMinted, loadPending, loaded,
+                   pendingUnmount, activeGen, slotOwner, eagerGen, journal, nextGen>>
+
+\* Publish: declarations take the shared slot outlet, an attached child
+\* takes the child outlet, the eager cache and the executable lookup name
+\* g, and action refs are minted -- atomically. Blocked only by another
+\* ACTIVE generation; an unloading predecessor (already withdrawn) does
+\* not block. The double_active defect drops that guard.
 Publish(g) ==
     /\ st[g] = "loading"
+    /\ loaded[g]
     /\ Drift = "double_active" \/ \A h \in Gens : st[h] # "active"
     /\ st' = [st EXCEPT ![g] = "active"]
-    /\ pub' = [pub EXCEPT ![g] = TRUE]
-    /\ child' = [child EXCEPT ![g] = TRUE]
+    /\ refMinted' = [refMinted EXCEPT ![g] = TRUE]
+    /\ slotOwner' = g
+    /\ childOwner' = IF kid[g] THEN g ELSE childOwner
     /\ activeGen' = g
-    /\ UNCHANGED <<settles, journal, nextGen>>
+    /\ eagerGen' = g
+    /\ UNCHANGED <<verdict, settles, kid, loadPending, loaded,
+                   pendingUnmount, journal, nextGen>>
 
-\* Load failure settles the lease obligation exactly once (Law 2); a later
-\* Retire of the failed lease must not settle it again.
-LoadFail(g) ==
-    /\ st[g] = "loading"
-    /\ st' = [st EXCEPT ![g] = "failed"]
-    /\ settles' = [settles EXCEPT ![g] = 1]
-    /\ UNCHANGED <<pub, child, activeGen, journal, nextGen>>
-
-\* Dispatch: the caller presents a retained action ref carrying generation
-\* g. It executes (and is journal-stamped) only if g is the active
-\* generation. The stale_dispatch defect executes retained refs of
-\* unloading/disposed/failed generations anyway.
+\* Dispatch presents a retained ref (minted at Publish). It executes and is
+\* journal-stamped only when the presented generation is the executable
+\* lookup. The stale_dispatch defect executes refs of unloading/disposed
+\* generations. The eager cache is never consulted here.
 Dispatch(g) ==
+    /\ refMinted[g]
     /\ \/ g = activeGen /\ st[g] = "active"
-       \/ Drift = "stale_dispatch" /\ st[g] \in {"unloading", "disposed", "failed"}
+       \/ Drift = "stale_dispatch" /\ st[g] \in {"unloading", "disposed"}
     /\ journal' = [gen |-> g, activeAtExec |-> activeGen]
-    /\ UNCHANGED <<st, pub, child, settles, activeGen, nextGen>>
+    /\ UNCHANGED <<st, verdict, settles, kid, refMinted, loadPending, loaded,
+                   pendingUnmount, activeGen, slotOwner, childOwner, eagerGen, nextGen>>
 
-\* Retire: active/loading/failed -> unloading. Withdrawal (executable lookup
-\* cleared, declarations unpublished), recursive child collapse (C2: child
-\* slot declarations, portal/option publishers, pane-header refs), and the
-\* settle-once emission happen in this one step, before unloading begins.
+\* Retire: synchronous withdrawal from every shared outlet (each clear is
+\* fenced to entries still naming g), recursive child collapse, settle-once
+\* verdict, and queueing of the async teardown (pendingUnmount). The
+\* defects each drop one piece: no_collapse keeps the child, keep_published
+\* keeps the slot outlet, eager_bypass keeps the eager cache,
+\* clobber_activegen clears the lookup unfenced, overwrite_verdict
+\* rewrites an already-settled verdict.
 Retire(g) ==
     /\ st[g] \in {"active", "loading", "failed"}
     /\ st' = [st EXCEPT ![g] = "unloading"]
-    /\ pub' = [pub EXCEPT ![g] = IF Drift = "keep_published" THEN @ ELSE FALSE]
-    /\ child' = [child EXCEPT ![g] = IF Drift = "no_collapse" THEN @ ELSE FALSE]
-    /\ activeGen' = IF Drift = "skip_withdraw" THEN activeGen
+    /\ pendingUnmount' = [pendingUnmount EXCEPT ![g] = TRUE]
+    /\ kid' = [kid EXCEPT ![g] = IF Drift = "no_collapse" THEN @ ELSE FALSE]
+    /\ activeGen' = IF Drift = "clobber_activegen" THEN 0
                     ELSE IF activeGen = g THEN 0 ELSE activeGen
+    /\ slotOwner' = IF Drift = "keep_published" THEN slotOwner
+                    ELSE IF slotOwner = g THEN 0 ELSE slotOwner
+    /\ childOwner' = IF childOwner = g THEN 0 ELSE childOwner
+    /\ eagerGen' = IF Drift = "eager_bypass" THEN eagerGen
+                   ELSE IF eagerGen = g THEN 0 ELSE eagerGen
     /\ settles' = [settles EXCEPT ![g] = IF @ = 0 THEN 1 ELSE @]
-    /\ UNCHANGED <<journal, nextGen>>
+    /\ verdict' = [verdict EXCEPT ![g] =
+                     IF Drift = "overwrite_verdict" THEN "retired"
+                     ELSE IF @ = "none" THEN "retired" ELSE @]
+    /\ journal' = IF journal.gen = g THEN [gen |-> 0, activeAtExec |-> 0] ELSE journal
+    /\ UNCHANGED <<refMinted, loadPending, loaded, nextGen>>
+
+\* Re-entrant retire of an unloading/disposed lease: idempotent no-op.
+RetireAgain(g) ==
+    /\ st[g] \in {"unloading", "disposed"}
+    /\ UNCHANGED vars
+
+\* Fenced sweep shared by the async teardown and duplicate late cleanup:
+\* clear a shared outlet only if it still names this generation. The
+\* clobber defect makes the TEARDOWN sweep owner-blind (by slot identity),
+\* so its mutant can only die on the unloading-overlap path.
+FencedSweep(g, ownerBlind) ==
+    /\ slotOwner' = IF ownerBlind THEN 0
+                    ELSE IF slotOwner = g THEN 0 ELSE slotOwner
+    /\ childOwner' = IF ownerBlind THEN 0
+                     ELSE IF childOwner = g THEN 0 ELSE childOwner
+    /\ activeGen' = IF activeGen = g THEN 0 ELSE activeGen
+    /\ eagerGen' = IF eagerGen = g THEN 0 ELSE eagerGen
+
+\* The async disposer / React unmount outstanding during "unloading". This
+\* is the step that genuinely overlaps a successor's active lifetime. The
+\* stuck_unloading defect disables it, wedging the lease in unloading.
+AsyncTeardown(g) ==
+    /\ Drift # "stuck_unloading"
+    /\ st[g] = "unloading"
+    /\ pendingUnmount[g]
+    /\ pendingUnmount' = [pendingUnmount EXCEPT ![g] = FALSE]
+    /\ FencedSweep(g, Drift = "clobber")
+    /\ UNCHANGED <<st, verdict, settles, kid, refMinted, loadPending, loaded,
+                   journal, nextGen>>
 
 FinishUnload(g) ==
     /\ st[g] = "unloading"
+    /\ ~pendingUnmount[g]
     /\ st' = [st EXCEPT ![g] = "disposed"]
-    /\ UNCHANGED <<pub, child, settles, activeGen, journal, nextGen>>
+    /\ UNCHANGED <<verdict, settles, kid, refMinted, loadPending, loaded,
+                   pendingUnmount, activeGen, slotOwner, childOwner, eagerGen,
+                   journal, nextGen>>
 
-\* Late cleanup: an async dispose callback or React unmount for generation g
-\* firing after retire, failure, replacement or disposal. Generation-fenced
-\* and idempotent in the design: it may clear only g's own (already
-\* withdrawn) entries and never re-settles. The clobber defect deletes the
-\* slot registration by identity regardless of owner, unpublishing the
-\* newer active generation; the double_settle defect emits settlement again.
+\* Duplicate late cleanup after teardown, failure or disposal (a second
+\* unmount callback, an async dispose resolving twice). Fenced and
+\* idempotent -- unless the double_settle defect makes it settle again.
 LateCleanup(g) ==
-    /\ st[g] \in {"unloading", "disposed", "failed"}
-    /\ pub' = IF Drift = "clobber" /\ activeGen # 0 /\ activeGen # g
-              THEN [pub EXCEPT ![activeGen] = FALSE]
-              ELSE [pub EXCEPT ![g] = FALSE]
-    /\ child' = [child EXCEPT ![g] = FALSE]
+    /\ st[g] \in {"disposed", "failed"} \/ (st[g] = "unloading" /\ ~pendingUnmount[g])
     /\ settles' = IF Drift = "double_settle" /\ settles[g] < 2
-                  THEN [settles EXCEPT ![g] = @ + 1]
-                  ELSE settles
-    /\ activeGen' = IF activeGen = g THEN 0 ELSE activeGen
-    /\ UNCHANGED <<st, journal, nextGen>>
+                  THEN [settles EXCEPT ![g] = @ + 1] ELSE settles
+    /\ FencedSweep(g, FALSE)
+    /\ UNCHANGED <<st, verdict, kid, refMinted, loadPending, loaded,
+                   pendingUnmount, journal, nextGen>>
 
-Wait == UNCHANGED vars
+\* Terminal stutter only: every non-terminal state must offer a real step,
+\* so TLC's deadlock check stays meaningful.
+Wait ==
+    /\ \A g \in Gens : st[g] = "disposed"
+    /\ UNCHANGED vars
 
 Next ==
     \/ Wait
     \/ \E g \in Gens :
-         \/ Acquire(g) \/ Publish(g) \/ LoadFail(g) \/ Dispatch(g)
-         \/ Retire(g) \/ FinishUnload(g) \/ LateCleanup(g)
+         \/ Acquire(g) \/ CompleteLoad(g) \/ FailLoad(g)
+         \/ AttachChild(g) \/ DetachChild(g)
+         \/ Publish(g) \/ Dispatch(g)
+         \/ Retire(g) \/ RetireAgain(g)
+         \/ AsyncTeardown(g) \/ FinishUnload(g) \/ LateCleanup(g)
+
+Spec ==
+    /\ Init
+    /\ [][Next]_vars
+    /\ WF_vars(AsyncTeardown(1)) /\ WF_vars(AsyncTeardown(2))
+    /\ WF_vars(FinishUnload(1)) /\ WF_vars(FinishUnload(2))
 
 TypeOK ==
     /\ st \in [Gens -> FiberStates]
-    /\ pub \in [Gens -> BOOLEAN]
-    /\ child \in [Gens -> BOOLEAN]
+    /\ verdict \in [Gens -> Verdicts]
     /\ settles \in [Gens -> 0..2]
-    /\ activeGen \in 0..2
+    /\ kid \in [Gens -> BOOLEAN]
+    /\ refMinted \in [Gens -> BOOLEAN]
+    /\ loadPending \in [Gens -> BOOLEAN]
+    /\ loaded \in [Gens -> BOOLEAN]
+    /\ pendingUnmount \in [Gens -> BOOLEAN]
+    /\ activeGen \in 0..2 /\ slotOwner \in 0..2
+    /\ childOwner \in 0..2 /\ eagerGen \in 0..2
     /\ journal \in [gen : 0..2, activeAtExec : 0..2]
     /\ nextGen \in 1..3
 
-\* One slot identity has at most one active owner at a time.
 SingleActiveLease ==
     \A g, h \in Gens : (st[g] = "active" /\ st[h] = "active") => g = h
 
-\* The executable lookup admits only an active generation; once a lease
-\* leaves active, no lookup path can execute it.
+\* Biconditional: a generation is executable iff it is active. An active
+\* lease that is not the lookup (forgotten or clobbered) is as much a
+\* defect as a lookup naming a withdrawn lease.
 ExecutableOnlyWhenActive ==
-    activeGen = 0 \/ st[activeGen] = "active"
+    \A g \in Gens : (st[g] = "active") <=> (activeGen = g)
 
-\* A journaled execution presented the then-active generation: stale refs
-\* from unloading, failed, replaced or disposed leases never execute.
+\* The eager discovery cache is withdrawn with the lease; it can never
+\* name a generation that has left active.
+EagerLookupWithdrawn ==
+    eagerGen = 0 \/ st[eagerGen] = "active"
+
+\* A journaled execution presented a ref minted at Publish whose
+\* generation was, and still is (retire clears the journal), the active
+\* executable generation.
 StaleRefNeverExecutes ==
-    journal.gen = 0 \/ journal.activeAtExec = journal.gen
+    journal.gen = 0 \/
+        /\ st[journal.gen] = "active"
+        /\ journal.activeAtExec = journal.gen
+        /\ refMinted[journal.gen]
 
-\* Retiring collapses every child resource on the same axis; no child
-\* publisher survives into unloading or disposal.
+\* Retire and load-failure collapse every attached child lease; no child
+\* survives its parent leaving loading/active.
 RetireCollapsesChildren ==
-    \A g \in Gens : st[g] \in {"unloading", "disposed"} => ~child[g]
+    \A g \in Gens : st[g] \in {"failed", "unloading", "disposed"} => ~kid[g]
 
-\* Withdrawn generations have no visible declarations.
+\* No shared outlet names a generation that has left active.
 WithdrawnNotPublished ==
-    \A g \in Gens : st[g] # "active" => ~pub[g]
+    /\ slotOwner = 0 \/ st[slotOwner] = "active"
+    /\ childOwner = 0 \/ st[childOwner] = "active"
 
-\* Law 2 (KernelObligation settle-once): every lease that failed, is
-\* unloading or is disposed has settled, and none settles more than once
-\* across failure, retire, replacement and late cleanup.
 SettleExactlyOnce ==
     \A g \in Gens :
         /\ settles[g] <= 1
+        /\ (settles[g] = 1) <=> (verdict[g] # "none")
         /\ st[g] \in {"failed", "unloading", "disposed"} => settles[g] = 1
 
-\* An active generation's declarations stay published; a predecessor's late
-\* cleanup cannot unpublish (clobber) the newer lease that replaced it.
+\* An active generation owns the slot outlet, and its attached child owns
+\* the child outlet -- a predecessor's teardown or late cleanup during
+\* overlap cannot strip either.
 ActiveRemainsPublished ==
-    \A g \in Gens : st[g] = "active" => pub[g]
+    \A g \in Gens : st[g] = "active" =>
+        /\ slotOwner = g
+        /\ kid[g] => childOwner = g
+
+\* Law 2 as an action property, enforced through KernelObligation's
+\* SettleOnceLaw: a settled verdict never changes phase or label.
+VerdictSettleOnce ==
+    [][\A g \in Gens :
+         SettleOnceLaw(PhaseOf(verdict[g]), PhaseOf(verdict'[g]),
+                       verdict[g], verdict'[g])]_vars
+
+\* Unloading always finishes: the async teardown and unload make progress
+\* (WF in Spec). The stuck_unloading mutant kills this.
+EventuallyDisposed ==
+    \A g \in Gens : (st[g] = "unloading") ~> (st[g] = "disposed")
 
 =============================================================================
