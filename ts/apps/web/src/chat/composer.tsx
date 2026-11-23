@@ -106,10 +106,19 @@ export function ThreadComposer({
   const [area, setArea] = useState<HTMLTextAreaElement | null>(null);
   // N1: focus moves on page arrival, but never off a control the person already holds. A composer
   // that mounts late (a cold load) took focus from the bar with `autoFocus` (DRIVER-J4-COLD-HANDOFF).
+  // Arrival happens once per mount, as `autoFocus` did: a folded Pea re-shows its Activity and
+  // reruns effects, which took focus the frame was handing to a reopened pane
+  // (DRIVER-J4-WARM-REOPEN-FOCUS). The check waits a frame so the frame's focus keeper goes first.
+  const arrival = useRef(autoFocus);
   useEffect(() => {
-    const held = document.activeElement;
-    if (autoFocus && area && (!held || held === document.body)) area.focus();
-  }, [autoFocus, area]);
+    if (!arrival.current || !area) return;
+    arrival.current = false;
+    const frame = requestAnimationFrame(() => {
+      const held = document.activeElement;
+      if (!held || held === document.body) area.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [area]);
   const form = area?.form ?? null;
   // Documents come from the live inventory, never the catalog read at mount.
   const machine = previousOf(chatReading<Machine>(handle, "machine"));
