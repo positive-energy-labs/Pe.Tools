@@ -185,7 +185,7 @@ test("Save As persists its chain and merges parked writes in the same cut across
   }
 });
 
-test("a Rooms tab replaying its old URL on the latest Places basis cannot undo either Save As hop", async () => {
+test("a tab replaying its old URL on the latest Places basis cannot undo either Save As hop", async () => {
   const shell = owner();
   const finalKey = documentKeySchema.parse("project:file:final");
   const finalFence = { ...toFence, keyEpoch: 2 };
@@ -200,12 +200,12 @@ test("a Rooms tab replaying its old URL on the latest Places basis cannot undo e
   });
   const tab = {
     id: "94605661-b0f5-4b6c-9169-ade6c9a4e928",
-    route: "rooms",
+    route: "plans",
     link: "",
     at: "2026-11-23T14:16:46.957Z",
   };
   const link = (key: string, plan: string) =>
-    `/rooms?view=${encodeURIComponent(JSON.stringify(plan))}&target=${encodeURIComponent(key)}`;
+    `/plans?view=${encodeURIComponent(JSON.stringify(plan))}&target=${encodeURIComponent(key)}`;
   const write = (key: typeof fromKey, plan: string) =>
     shell.act({
       kind: "replace-tabs",
