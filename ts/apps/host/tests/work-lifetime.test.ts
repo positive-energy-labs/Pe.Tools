@@ -41,7 +41,7 @@ import { createReceiptExport } from "../src/receipt-export.ts";
 import { createShellState } from "../src/shell-state.ts";
 import { lineageWorkMoves, shellRoster } from "../src/session-inventory.ts";
 import { human, pea, actAs } from "./callers.ts";
-import { detachedBridge, registryService, sessionView } from "./effect-test.ts";
+import { detachedBridge, registryService, sessionView, settle } from "./effect-test.ts";
 
 afterEach(() =>
   bindControl({
@@ -365,7 +365,7 @@ test("HTTP unsaved Work survives workspace recreation under its SDK key", async 
       toFence,
     });
     const roster = (key: typeof fromKey, fence: typeof fromFence, lineage?: (typeof event)[]) =>
-      Effect.runPromise(
+      settle(
         shellRoster([
           sessionView({
             connected: true,
