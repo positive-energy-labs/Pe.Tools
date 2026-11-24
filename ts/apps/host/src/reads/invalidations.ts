@@ -157,7 +157,8 @@ export function readInvalidations(
         );
     }
     if (revisions.size > 4096) {
-      const evicted = revisions.keys().next().value!;
+      const { done, value: evicted } = revisions.keys().next();
+      if (done) return revision;
       const [name, args] = JSON.parse(evicted);
       revisions.delete(evicted);
       if (name === "document-mark") seenMarks.delete(canonicalRouteInput(args));
