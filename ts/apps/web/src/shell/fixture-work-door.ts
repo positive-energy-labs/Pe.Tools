@@ -1,4 +1,3 @@
-import { memoryLanding } from "@pe/runtime";
 import {
   workHandle,
   workKey,
@@ -6,7 +5,7 @@ import {
   type RouteStateSpec,
   type WorkHandle,
 } from "@pe/agent-contracts";
-import { RouteWorkspace } from "../../../../packages/runtime/src/route-workspace";
+import { memoryLanding, RouteWorkspace } from "../../../../packages/runtime/src/route-workspace";
 import type { z } from "zod";
 import type {
   WorkJournalDoor,

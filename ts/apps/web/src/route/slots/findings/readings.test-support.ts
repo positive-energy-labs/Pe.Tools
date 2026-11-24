@@ -1,5 +1,5 @@
 import type { WorkKey } from "@pe/agent-contracts";
-import type { RouteWorkspace } from "@pe/runtime";
+import type { RouteWorkspace } from "../../../../../../packages/runtime/src/route-workspace";
 import type { Readings } from "#/host/resource-stream";
 
 /** The host's `work` Reading, answered by a real `RouteWorkspace`: the mount's `readings` port in a witness. */
