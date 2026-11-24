@@ -5,6 +5,8 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { address } from "@pe/agent-contracts";
 import { useRouteTarget } from "./route-target";
+import { createShellKernel } from "../shell/kernel";
+import { KernelContext } from "../shell/kernel-scope";
 
 const world = vi.hoisted(() => ({ inventory: {} as unknown }));
 vi.mock("#/host/resource-state", async (original) => ({
@@ -37,7 +39,17 @@ test("the key keeps Work through closure and binds the reopened document", () =>
   });
   world.inventory = inventory("original");
   const registry = AtomRegistry.make();
-  const hook = renderHook(() => useRouteTarget({ needs: "document" }, registry, undefined, key));
+  const kernel = createShellKernel({
+    savePlaces: async () => ({ kind: "refused", reason: "closed" }),
+  });
+  const view = kernel.frame.view();
+  const snapshot = kernel.frame.read(view);
+  if (!snapshot) throw Error("Expected initial frame");
+  const hook = renderHook(() => useRouteTarget({ needs: "document" }, registry, undefined, key), {
+    wrapper: ({ children }) => (
+      <KernelContext value={{ ...kernel, view, snapshot }}>{children}</KernelContext>
+    ),
+  });
   expect(hook.result.current.resolution).toMatchObject({ kind: "resolved", target: { key } });
   world.inventory = inventory(null);
   hook.rerender();

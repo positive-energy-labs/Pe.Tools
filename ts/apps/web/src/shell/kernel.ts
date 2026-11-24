@@ -75,10 +75,6 @@ function resolveTarget({ needs, seed, key, sole, inventory }: TargetInput): Targ
     : result;
 }
 
-export function readShellTarget(input: TargetInput): TargetResolution {
-  return resolveTarget(input);
-}
-
 function soleCandidate(inventory: TargetInventory): DocumentRequest | null {
   if (inventory.kind !== "ready") return null;
   const sessions = Object.values(inventory.sessions);

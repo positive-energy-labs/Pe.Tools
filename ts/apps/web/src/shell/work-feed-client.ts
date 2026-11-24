@@ -509,8 +509,7 @@ export function createWorkFeedClient(
             if (!parsed.success) return fail(parsed.error.message);
             const { handle, revision, doc, history } = parsed.data;
             const accepted = advance(revision);
-            // Equal revisions can complete a reacquisition. A delayed older snapshot cannot.
-            if (!accepted && revision !== revisions.read()?.basis.rev) return;
+            if (!accepted && (!acquiring || revision !== revisions.read()?.basis.rev)) return;
             acquiring = false;
             emit({ kind: "ready", snapshot: { handle, revision, value: doc }, history });
             drain();

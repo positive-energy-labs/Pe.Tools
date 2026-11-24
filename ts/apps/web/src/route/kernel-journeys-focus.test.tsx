@@ -31,6 +31,7 @@ import { route, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as fans } from "@pe/fans-web/route";
 import { module as ducts } from "@pe/duct-systems-web/route";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { ShellKernelRoot as KernelRoot } from "../shell/kernel-root";
 import { TypedShell } from "../shell/typed-shell";
 import { TypedChrome } from "#/frame/chrome";
 import * as mounts from "../shell/typed-mount";
@@ -971,7 +972,11 @@ test("JM H17 browse an optional host route without a pin, then refuse malformed 
     },
   });
   const root = createRootRoute({
-    component: () => <TypedShell module={module} fingerprint={stamp} address={address} />,
+    component: () => (
+      <KernelRoot>
+        <TypedShell module={module} fingerprint={stamp} address={address} />
+      </KernelRoot>
+    ),
   });
   const router = createRouter({
     routeTree: root,
@@ -1095,7 +1100,13 @@ test("JZ B02 undo follows focus between typed routes, portal and hidden pane; te
       </>
     );
   }
-  const root = createRootRoute({ component: Journey });
+  const root = createRootRoute({
+    component: () => (
+      <KernelRoot>
+        <Journey />
+      </KernelRoot>
+    ),
+  });
   const router = createRouter({
     routeTree: root,
     history: createMemoryHistory({ initialEntries: ["/"] }),
@@ -2372,11 +2383,13 @@ test("JZ audit optional document pins retain exact source authority and retire r
   const router = createRouter({
     routeTree: createRootRoute({
       component: () => (
-        <TypedShell
-          module={module}
-          fingerprint={workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`)}
-          address={address}
-        />
+        <KernelRoot>
+          <TypedShell
+            module={module}
+            fingerprint={workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`)}
+            address={address}
+          />
+        </KernelRoot>
       ),
     }),
     history: createMemoryHistory({ initialEntries: ["/"] }),

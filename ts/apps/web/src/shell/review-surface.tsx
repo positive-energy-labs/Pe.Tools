@@ -6,7 +6,7 @@ import { Popover, SubjectPopoverContent } from "@pe/kit/lang/popover";
 import { borrowWords, WorksharingNote } from "./worksharing-note";
 import { type Worksharing } from "./review-contract";
 
-/** One review portal for admitted and legacy projections. Authority stays with the owner. */
+/** The review owner controls admission and supplies the actions to this portal. */
 export function ReviewSurface({
   label,
   sentence,

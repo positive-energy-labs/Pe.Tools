@@ -417,16 +417,13 @@ export function createPageAdmission<P extends Page>(
       options.live &&
       target?.kind === "document" &&
       target.key &&
+      target.fence &&
       admission?.arrive({
         ...address.historyEntry(),
         address: { pin: parseTarget(search.get("target")), fields },
         target: {
           key: target.key,
-          fence: target.fence ?? {
-            incarnationId: target.ref.session,
-            openId: target.ref.openId,
-            keyEpoch: 0,
-          },
+          fence: target.fence,
         },
         traversed,
       });

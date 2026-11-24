@@ -25,13 +25,7 @@
     "ts/packages/host-internal/src/bridge.ts | readDocumentKey?: string,",
     "ts/packages/host-internal/src/command-executor.ts | basis?: Basis | null;"
   ],
-  "W2-shell-edges-docs": [
-    "ts/apps/web/src/host/resource-state.ts | documentKey?: string;",
-    "ts/apps/web/src/shell/owner.ts | identity?: unknown,",
-    "ts/apps/web/src/shell/review-surface.tsx | /** One review portal for admitted and legacy projections. Authority stays with the owner. */",
-    "ts/apps/web/src/shell/work-feed-client.ts | // Equal revisions can complete a reacquisition. A delayed older snapshot cannot.",
-    "ts/packages/web-kernel/src/shell/subject.ts | /** Active legacy owners project the same display contract until their production migration. */"
-  ],
+  "W2-shell-edges-docs": [],
   "Unowned-outside-run": [
     "ts/apps/host/src/control.ts | \"Legacy Full-access approval is historical evidence only; submit a new explicit command under the current run\",",
     "ts/apps/host/src/family-actions.ts | // Legacy inspection is outside graph/command replay; the typed reading owns tracked Work input.",

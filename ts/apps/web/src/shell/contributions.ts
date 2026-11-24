@@ -250,9 +250,6 @@ export function bindRouteLease(route: string, lease: ContributionLease): void {
   liveRouteLeases.set(route, lease);
 }
 
-/** Whether a lease was ever bound for this route (vs an unleased unit-test context). */
-export const routeLeaseBound = (route: string): boolean => liveRouteLeases.has(route);
-
 /** The route's lease iff it is the active generation, else null. */
 export function activeRouteLease(route: string): ContributionLease | null {
   const lease = liveRouteLeases.get(route);
@@ -263,17 +260,17 @@ export function activeRouteLease(route: string): ContributionLease | null {
  * Attach a producer claim (route options, page palette, primary controls,
  * band host, pane-header outlet) as a child of the route's active lease,
  * so retiring the route collapses it on the same axis: the cleanup runs
- * on collapse, and the returned detach runs it never again. Returns null
- * when the route's lease is not active. Callers keep their own unmount
- * cleanup; both paths are idempotent and fenced.
+ * on collapse. Returns undefined before a lease has been bound, and null
+ * when a bound lease refuses the child. Unmount cleanup remains idempotent.
  */
 export function attachLeaseChild(
   route: string,
   childId: string,
   cleanup?: () => void,
-): (() => void) | null {
-  const lease = activeRouteLease(route);
-  if (!lease || !lease.attachChild(childId, cleanup)) return null;
+): (() => void) | null | undefined {
+  const lease = liveRouteLeases.get(route);
+  if (!lease) return undefined;
+  if (lease.state() !== "active" || !lease.attachChild(childId, cleanup)) return null;
   return () => lease.detachChild(childId);
 }
 

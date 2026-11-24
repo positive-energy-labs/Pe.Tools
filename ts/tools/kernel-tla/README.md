@@ -4,7 +4,7 @@ Run from `ts/` before implementing a slice with ordering or concurrency.
 
 ```sh
 pnpm tla
-pnpm tla check ShellReadings Churn
+pnpm tla check ShellReadings
 pnpm tla check TransitionAdmission --mutants
 pnpm tla check KernelComposition --json
 ```
@@ -70,8 +70,7 @@ Set `PE_RUNTIME_TRACE` to `1` when launching the dev host to emit `pe-runtime-tr
   full two-entry config retains the wider scope that exceeded the round-4
   budget. The traversal mutant uses two entries to reach Back and Forward.
 - `ShellReadings` builds on the F6 Neon model's cut and act checks, with ordered atomic deltas,
-  gap recovery, and the cold review's convergence property. `Churn` checks continuous progress with two
-  independently delivered domains.
+  gap recovery, and the cold review's convergence property.
 
 The experiment at `b919f122` records nine false-green trace-driver holes
 in `ts/tools/kernel-tla/REPORT.md`. Use it when wiring each slice's traces:

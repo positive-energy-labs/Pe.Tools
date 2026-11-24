@@ -59,52 +59,6 @@ export function subjectState(route: string, search: Record<string, unknown>): Su
   return waiting;
 }
 
-/** Active legacy owners project the same display contract until their production migration. */
-export function legacySubjectState(
-  graph: Declaration,
-  search: Record<string, unknown>,
-  roster?: { current: boolean; value?: unknown; error?: string },
-): SubjectState {
-  const subject = graph.subjectField;
-  if (!subject) return waiting;
-  const field = graph.fields[subject.field]!;
-  const { decoded } = decodePageField(field, search, subject.field);
-  if (!decoded.success)
-    return {
-      ready: false,
-      refusal: `${subject.noun} ${JSON.stringify(search[subject.field])} is malformed`,
-      label: "",
-    };
-  const value = decoded.data;
-  const ids: string[] = value === "all" ? [] : Array.isArray(value) ? value : value ? [value] : [];
-  if (field.picker && !roster?.current && (ids.length || value === "all"))
-    return { ready: false, refusal: roster?.error ?? null, label: "" };
-  const options = roster?.current ? field.picker?.options(roster.value) : undefined;
-  const unknown = options && ids.find((id) => !options.some((option) => option.id === id));
-  const named = subject.keyKind !== "UniqueId";
-  if (unknown)
-    return {
-      ready: false,
-      refusal: named
-        ? `${subject.noun} ${unknown} not in this model`
-        : `A ${subject.noun} in this link is not in this model; choose it again from the roster`,
-      label: "",
-    };
-  const labels = ids.map(
-    (id) => options?.find((option) => option.id === id)?.label ?? (named ? subject.show(id) : null),
-  );
-  return {
-    ready: true,
-    refusal: null,
-    label:
-      value === "all"
-        ? `All ${subject.noun}s`
-        : labels.every((label) => label !== null)
-          ? labels.join(" + ")
-          : `${ids.length} ${subject.noun}${ids.length === 1 ? "" : "s"}`,
-  };
-}
-
 /** A refused subject never becomes input to the next roster pick. Wait for a current roster. */
 export function admittedSubject(
   graph: Declaration,
