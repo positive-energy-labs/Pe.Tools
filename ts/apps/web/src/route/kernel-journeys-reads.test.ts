@@ -10,7 +10,7 @@ import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { systemCode } from "@pe/ducts-web/identity";
 import { expect, test, vi } from "vite-plus/test";
 import { fileURLToPath } from "node:url";
-import { testAddress, withTestHistory } from "../shell/route-address.test-support";
+import { testAdmission, testAddress, withTestHistory } from "../shell/route-address.test-support";
 import retiredReads from "../../../../tests/repo-guards/src/retired-read-aliases.forbidden.json";
 
 test("JZ Ducts chooser search box does not move across recorded Reading settlement", async () => {
@@ -511,6 +511,7 @@ async function journey(recorded: Parameters<typeof fixture>[1] = {}) {
   );
   let search = new URLSearchParams();
   const input = {
+    admission: testAdmission,
     target: { kind: "document" as const, ref, key: fixtureDocumentKey(path) },
     fixture: null,
     work: { address: path, open: ref },
@@ -803,6 +804,7 @@ async function compareSystemAnswers() {
   const mount = mountTypedRoute(
     ducts,
     {
+      admission: testAdmission,
       target: { kind: "document", ref, key: fixtureDocumentKey(path) },
       fixture: null,
       work: { address: path, open: ref },
@@ -1286,6 +1288,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
     const mounted = mountTypedRoute(
       module,
       {
+        admission: testAdmission,
         target: { kind: "document", ref: target, ...act },
         fixture: null,
         work: { address: path, open: target },

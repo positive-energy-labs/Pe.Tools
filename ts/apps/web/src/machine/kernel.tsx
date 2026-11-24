@@ -32,6 +32,7 @@ export function OpenControls({ children }: { children: ReactNode }) {
         },
         fixture: currentFixture(),
         target: { kind: "host" },
+        admission: null,
         work: { address: null, open: null },
         custody: { current: () => active },
       },

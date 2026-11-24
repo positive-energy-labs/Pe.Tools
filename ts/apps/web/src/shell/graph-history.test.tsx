@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { z } from "zod";
@@ -474,6 +474,7 @@ async function chrome(refreshing = false, roundTrip = false) {
   const mount = mountTypedRoute(
     module,
     {
+      admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
       target: { kind: "host" },

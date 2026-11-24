@@ -2,7 +2,7 @@
 import { hostState } from "../../../host/src/host-ownership.ts";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { fixtureTimeline } from "../shell/fixture-work-door";
-import { testAddress, withTestHistory } from "../shell/route-address.test-support";
+import { testAddress, testAdmission, withTestHistory } from "../shell/route-address.test-support";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture";
 import { refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
@@ -261,6 +261,7 @@ async function journey(module: TypedRoute = fans) {
     `builtin-closure:${builtinEnrollments.find((e) => e.routeKey === "fans")!.closure.fingerprint}`,
   );
   const input: Omit<PlaceInput, "address"> = {
+    admission: testAdmission,
     target: { kind: "document", ref, key: documentKey },
     fixture: null,
     work: { address: path, open: ref },
@@ -374,6 +375,11 @@ test("JZ release reads preserves Work edits until departure or disposal", async 
     await j.start();
     const cells = j.cells(),
       token = cells.basis!;
+    const detached = j.mount(false, { admission: null });
+    await vi.waitFor(() => {
+      expect(detached.value()).toMatchObject({ state: "ready" });
+      expect(detached.draw("calc-inputs", (ctx) => ctx.cells.basis)).toBeNull();
+    });
     const revision = j.m.owner()!.handle!.revision;
     j.m.release();
     expect(j.m.current(token)).toBe(true);

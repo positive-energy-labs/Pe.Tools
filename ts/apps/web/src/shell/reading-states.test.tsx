@@ -1,4 +1,4 @@
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { contract } from "@pe/agent-contracts/handle";
 // @vitest-environment jsdom
 import { useSyncExternalStore } from "react";
@@ -134,6 +134,7 @@ test("a refused core read shows every pane the same refusal line, and a body tha
   const mount = mountTypedRoute(
     probe,
     {
+      admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
       target: { kind: "host" },

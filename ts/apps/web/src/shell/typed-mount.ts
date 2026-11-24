@@ -102,7 +102,6 @@ const inFlight = (snapshot: Snapshot) =>
 const retain = (publication: Publication): Publication =>
   publication && freezePage({ ...publication, freshness: "refresh-needed" as const });
 
-/** Typed routes execute declarations directly. No graph admission, body slots or reading scheduler. */
 export function mountTypedRoute(
   module: TypedRoute,
   input: PlaceInput,
@@ -411,7 +410,7 @@ export function mountTypedRoute(
       if (input.admission) shellBasis.set(token, input.admission.capture());
       return token;
     };
-    const shellCurrent = (token: InvocationToken) => shellBasis.get(token)?.() ?? !input.admission;
+    const shellCurrent = (token: InvocationToken) => shellBasis.get(token)?.() === true;
     const invocationCurrent = (token: InvocationToken) =>
       gate.current(token) && shellCurrent(token);
     const dependencies = () =>
@@ -899,6 +898,7 @@ export function mountTypedRoute(
         : null;
     const basisRefusal = () => {
       if (input.readOnly || input.history) return "needs live Revit";
+      if (!input.admission) return "This route has no active Place";
       const admitted = actionable();
       if (typeof admitted === "string") return admitted;
       if (!edits) return "No Work declared";

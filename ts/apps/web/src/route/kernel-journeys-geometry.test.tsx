@@ -14,7 +14,7 @@ import { TestAttention } from "../test-attention";
 import { makeAtomRegistry } from "../shell/owner";
 import { mountTypedRoute } from "../shell/typed-mount";
 import { fixtureTimeline } from "../shell/fixture-work-door";
-import { testAddress, withTestHistory } from "../shell/route-address.test-support";
+import { testAdmission, testAddress, withTestHistory } from "../shell/route-address.test-support";
 import { hostEventSource } from "../host/event-source.test-support";
 import { route } from "@pe/web-kernel/route/typed-route";
 import { module as fans } from "@pe/fans-web/route";
@@ -164,6 +164,7 @@ function pictureJourney() {
     const mount = mountTypedRoute(
       spec,
       {
+        admission: testAdmission,
         target: {
           kind: "document",
           ref: { session: "h04", openId },
@@ -605,6 +606,7 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
   const mount = mountTypedRoute(
     fans,
     {
+      admission: testAdmission,
       target: {
         kind: "document",
         ref: trace.target,

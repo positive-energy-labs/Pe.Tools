@@ -1,4 +1,4 @@
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 /**
  * One mounted route over the real host: the HTTP read graph, the Work store and the typed mount
@@ -235,6 +235,7 @@ export async function mounted(
   const mount = mountTypedRoute(
     module as never,
     {
+      admission: testAdmission,
       fixture: null,
       target: { kind: "document", ref, key: fixtureDocumentKey(path) },
       work: { address: path, open: ref },

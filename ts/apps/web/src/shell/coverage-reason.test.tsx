@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { test, expect, vi } from "vite-plus/test";
 import { render, cleanup } from "@testing-library/react";
 import {
@@ -51,6 +51,7 @@ test.each(["fixture", "unknown", "refused"])("FC-23 coverage reason: %s", async 
   const mount = mountTypedRoute(
     module,
     {
+      admission: testAdmission,
       fixture: kind === "fixture" ? "scene" : null,
       target: { kind: "document", ref: { session: "fixture", openId: "clinic" } },
       work: { address: null, open: { session: "fixture", openId: "clinic" } },

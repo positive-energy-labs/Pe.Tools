@@ -1,4 +1,4 @@
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -160,6 +160,7 @@ test("S6 the route publishes its roster while a declared alone image is held", a
   const mount = mounts.mountTypedRoute(
     module,
     {
+      admission: testAdmission,
       target: { kind: "document", ref, key: fixtureDocumentKey(path) },
       fixture: null,
       work: { address: path, open: ref },
@@ -366,6 +367,7 @@ test("JZ Families History offers published values and marks ambiguous publicatio
     const live = mounts.mountTypedRoute(
       families,
       {
+        admission: testAdmission,
         address,
         fixture: null,
         publicationInstance: lifecyclePose.instance,
@@ -513,6 +515,7 @@ test("JZ Families History offers published values and marks ambiguous publicatio
       const mounted = mounts.mountTypedRoute(
         families,
         {
+          admission: testAdmission,
           address,
           fixture: null,
           history,
@@ -637,6 +640,7 @@ test("JZ DuctLoss numeric drafts refuse negatives without changing the URL and r
   const mount = mounts.mountTypedRoute(
     ductLoss,
     {
+      admission: testAdmission,
       address: withTestHistory({
         read: () => new URLSearchParams(search),
         write: (next) => {
@@ -845,6 +849,7 @@ test("JZ Fans undo after apply: public write journey leaves an honest toolbar re
   const mount = mounts.mountTypedRoute(
     fans,
     {
+      admission: testAdmission,
       target: f.target,
       fixture: null,
       work: { address: null, open: f.target.ref },
@@ -1679,6 +1684,7 @@ async function pendingFamiliesChoice() {
   const mount = mounts.mountTypedRoute(
     families,
     {
+      admission: testAdmission,
       address: withTestHistory({
         read: () => new URLSearchParams(search),
         write: (next) => {
@@ -2124,6 +2130,7 @@ test.each(["Fans", "Ducts"] as const)(
       const mount = mounts.mountTypedRoute(
         module,
         {
+          admission: testAdmission,
           target: { kind: "host" },
           fixture: "layout",
           work: { address: null, open: null },
@@ -2213,6 +2220,7 @@ test("JZ audit named subject choices preserve all none add and toggle without ra
   const mount = mounts.mountTypedRoute(
     module,
     {
+      admission: testAdmission,
       target: { kind: "document", ref, key: fixtureDocumentKey(path) },
       fixture: null,
       work: { address: documentPath, open: ref },

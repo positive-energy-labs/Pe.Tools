@@ -4,7 +4,10 @@ import { expect, test, vi } from "vite-plus/test";
 import { address } from "@pe/agent-contracts";
 import { historySnapshotSchema } from "../../../apps/web/src/shell/history.ts";
 import { direct, mountTypedRoute, planned } from "../../../apps/web/src/shell/typed-mount.ts";
-import { withTestHistory } from "../../../apps/web/src/shell/route-address.test-support.ts";
+import {
+  testAdmission,
+  withTestHistory,
+} from "../../../apps/web/src/shell/route-address.test-support.ts";
 import { scrollBody } from "@pe/web-kernel/route/body";
 import type { ReadingContext } from "@pe/agent-contracts/route";
 import { createWitness } from "../../journey-fixtures/fans-witness.test-support.ts";
@@ -171,6 +174,7 @@ test("optional Work and invocation arguments share one typed scope", async () =>
   } as unknown as import("@pe/agent-contracts").WorkJournalDoor;
   let search = new URLSearchParams();
   const input = {
+    admission: testAdmission,
     address: withTestHistory({
       read: () => new URLSearchParams(search),
       write: (next: URLSearchParams) => {
@@ -313,6 +317,7 @@ test("Timeline undo takes the latest owner step, then the prior owner", async ()
   const mount = mountTypedRoute(
     module,
     {
+      admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
       target: { kind: "host" },

@@ -1,4 +1,4 @@
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { WorkKey } from "@pe/agent-contracts";
 import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
@@ -150,6 +150,7 @@ test("D25: document-bound Pea opens document Timeline without editable owners", 
   const mount = mountTypedRoute(
     chat,
     {
+      admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
       target: { kind: "document", ref, key },

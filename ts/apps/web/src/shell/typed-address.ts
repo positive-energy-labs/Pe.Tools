@@ -34,8 +34,8 @@ export type PlaceInput = Readonly<{
   history?: import("./history.ts").HistorySnapshot;
   readOnly?: boolean;
   publicationInstance?: string;
-  admission?: AdmissionPort;
-}>;
+}> &
+  Readonly<{ admission: AdmissionPort } | { admission: null }>;
 
 /** The router's existing history is the only URL owner; writes also notify Back/Forward listeners. */
 export function admittedRouterAddress(history: EntryHistory): AdmittedAddressPort {
