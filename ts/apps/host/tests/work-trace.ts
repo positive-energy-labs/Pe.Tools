@@ -11,6 +11,8 @@ export const captureWorkTrace = () => {
   return () => {
     stop();
     const file = process.env.PE_WORK_TRACE;
-    if (file) appendFileSync(file, events.map((event) => JSON.stringify(event) + "\n").join(""));
+    // Each capture opens with a marker: windows and records are judged per capture.
+    const lines = [{ kind: "capture" }, ...events].map((event) => JSON.stringify(event) + "\n");
+    if (file) appendFileSync(file, lines.join(""));
   };
 };

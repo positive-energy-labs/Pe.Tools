@@ -32,6 +32,7 @@ const event = z.union([
   }),
   // A shell commit's frames are TraceShellReadings' business; here only its order counts.
   z.object({ kind: z.literal("shell-commit") }),
+  z.object({ kind: z.literal("capture") }),
   z.object({
     kind: z.literal("work-retire"),
     via: z.enum(["attempt", "recovery"]),
@@ -43,7 +44,9 @@ const events = readFileSync(input, "utf8")
   .split(/\r?\n/)
   .filter(Boolean)
   .map((line) => JSON.parse(line))
-  .filter((row) => ["work-move", "work-retire", "shell-lineage", "shell-commit"].includes(row.kind))
+  .filter((row) =>
+    ["capture", "work-move", "work-retire", "shell-lineage", "shell-commit"].includes(row.kind),
+  )
   .map((row) => {
     const { source: _source, ...rest } = row;
     return event.parse(
@@ -96,6 +99,17 @@ const mutants: Record<string, string> = {
   // The shell publishes the successor before the store moved Work (ShellFollowsStore).
   ShellFirst: `SubSeq(Events, 1, ${opened}) \\o <<Events[${installed}]>> \\o SubSeq(Events, ${opened + 1}, ${installed - 1}) \\o SubSeq(Events, ${installed + 1}, Len(Events))`,
 };
+// The probe's two: a window closed and published before its store moved, and one left open.
+const closed = at((e, i) => i >= opened && e.kind === "shell-lineage" && !e.applying, "close");
+const early = events.filter((_, i) => i !== closed - 1 && i !== installed - 1);
+early.splice(
+  opened,
+  0,
+  ...events.slice(closed - 1, closed),
+  ...events.slice(installed - 1, installed),
+);
+mutants.CloseAndPublishBeforeStore = tla(early);
+mutants.LeaveWorkWindowOpen = tla([...events, ...events.slice(opened - 1, opened)]);
 const model = [
   "---- MODULE " + name + " ----",
   "EXTENDS TraceWorkCommit",

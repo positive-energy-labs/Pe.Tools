@@ -38,11 +38,12 @@ VARIABLES
     drain,     \* this boot re-queued the row's retirement (action-journal.ts interrupted)
     hop,       \* the Save As batch: "move" (a->b) or "noop" (a->b->a folds to no move)
     landed,    \* durable: the move drained, its shell install not yet settled (landed-work-moves.json)
-    failed     \* the one shell install that throws
+    failed,    \* the one shell install that throws
+    retiring   \* volatile: Work committed the retirement; the row has not recorded it yet
 vars == <<store, pending, revitKey, shell, lineage, cursor, crashes,
-          doc, undo, gen, row, body, revit, held, entries, drain, hop, landed, failed>>
+          doc, undo, gen, row, body, revit, held, entries, drain, hop, landed, failed, retiring>>
 saveVars == <<store, pending, revitKey, shell, lineage, cursor, hop, landed, failed>>
-commandVars == <<doc, undo, gen, row, body, revit, held, entries, drain>>
+commandVars == <<doc, undo, gen, row, body, revit, held, entries, drain, retiring>>
 
 Init ==
     /\ \E occupied \in BOOLEAN :
@@ -54,10 +55,10 @@ Init ==
     /\ lineage = "idle"
     /\ cursor = {}
     /\ crashes = 0
-    /\ doc = [v |-> 1, retired |-> FALSE]
-    /\ undo = [open |-> TRUE, back |-> 0, after |-> 1]
+    /\ doc = [v |-> 1, val |-> "a", retired |-> FALSE]
+    /\ undo = [open |-> TRUE, back |-> 0, backVal |-> "a", after |-> 1]
     /\ gen = 1
-    /\ row = [phase |-> "none", consumed |-> 0, native |-> "none", retire |-> 0]
+    /\ row = [phase |-> "none", consumed |-> 0, val |-> "a", native |-> "none", retire |-> 0]
     /\ body = "idle"
     /\ revit = 0
     /\ held = FALSE
@@ -66,6 +67,7 @@ Init ==
     /\ hop \in {"move", "noop"}
     /\ landed = FALSE
     /\ failed = FALSE
+    /\ retiring = FALSE
 
 ------------------------------------------------------------------------
 (* Part S: Save As *)
@@ -178,29 +180,29 @@ SaveStep ==
 \* A running, landed or unknown write holds the step it consumed; only a refusal lets go.
 Barrier == row.phase \in {"armed", "dispatched", "answered", "retired", "unknown"}
 
-\* Another writer edits the cell; Work is never held for Revit.
+\* Another writer edits the cell, an equal value included; Work is never held for Revit.
 Edit ==
     /\ gen < MaxGen /\ StoreQuiet /\ ~held
     /\ gen' = gen + 1
-    /\ doc' = [v |-> gen + 1, retired |-> FALSE]
-    /\ undo' = [open |-> TRUE, back |-> doc.v, after |-> gen + 1]
-    /\ UNCHANGED <<row, body, revit, held, entries, drain>>
+    /\ \E val \in {"a", "b"} : doc' = [v |-> gen + 1, val |-> val, retired |-> FALSE]
+    /\ undo' = [open |-> TRUE, back |-> doc.v, backVal |-> doc.val, after |-> gen + 1]
+    /\ UNCHANGED <<row, body, revit, held, entries, drain, retiring>>
 
 \* The person undoes their last step, unless it is the one a running command consumed.
 Undo ==
     /\ undo.open /\ StoreQuiet /\ ~held
     /\ doc.v = undo.after
     /\ Mutant = "skip_barrier" \/ ~(Barrier /\ undo.after = row.consumed)
-    /\ doc' = [v |-> undo.back, retired |-> FALSE]
+    /\ doc' = [v |-> undo.back, val |-> undo.backVal, retired |-> FALSE]
     /\ undo' = [undo EXCEPT !.open = FALSE]
-    /\ UNCHANGED <<gen, row, body, revit, held, entries, drain>>
+    /\ UNCHANGED <<gen, row, body, revit, held, entries, drain, retiring>>
 
 Admit ==
     /\ row.phase = "none" /\ ~doc.retired /\ doc.v > 0
-    /\ row' = [row EXCEPT !.phase = "armed", !.consumed = doc.v]
+    /\ row' = [row EXCEPT !.phase = "armed", !.consumed = doc.v, !.val = doc.val]
     /\ body' = "running"
     /\ entries' = 1
-    /\ UNCHANGED <<doc, undo, gen, revit, held, drain>>
+    /\ UNCHANGED <<doc, undo, gen, revit, held, drain, retiring>>
 
 \* The dispatch gate re-reads the consumed Work: a newer edit refuses the write as stale.
 Dispatch ==
@@ -213,7 +215,7 @@ Dispatch ==
        ELSE /\ row' = [row EXCEPT !.phase = "refused"]
             /\ body' = "idle"
             /\ UNCHANGED <<revit, held>>
-    /\ UNCHANGED <<doc, undo, gen, entries, drain>>
+    /\ UNCHANGED <<doc, undo, gen, entries, drain, retiring>>
 
 \* The answer and its retirement data land in one row save (live or SDK recovery).
 Answered == [row EXCEPT !.phase = "answered", !.native = "succeeded", !.retire = row.consumed]
@@ -222,7 +224,7 @@ NativeAnswer ==
     /\ body = "running" /\ row.native = "running"
     /\ row' = Answered
     /\ held' = FALSE
-    /\ UNCHANGED <<doc, undo, gen, body, revit, entries, drain>>
+    /\ UNCHANGED <<doc, undo, gen, body, revit, entries, drain, retiring>>
 
 \* After a crash the SDK answers the dispatched step: proven success, or no proven outcome.
 SdkAnswer ==
@@ -230,27 +232,36 @@ SdkAnswer ==
     /\ body = "idle" /\ row.native = "running"
     /\ row' = Answered
     /\ drain' = TRUE   \* the answer read now retires in the same call
-    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries>>
+    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries, retiring>>
 
 SdkUnresolved ==
     /\ Mutant # "lose_answer"
     /\ body = "idle" /\ row.native = "running"
     /\ row' = [row EXCEPT !.phase = "unknown", !.native = "unknown"]
-    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries, drain>>
+    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries, drain, retiring>>
 
 \* A row interrupted before it dispatched settles with nothing dispatched.
 Abandon ==
     /\ body = "idle" /\ row.phase = "armed"
     /\ row' = [row EXCEPT !.phase = "refused"]
-    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries, drain>>
+    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries, drain, retiring>>
 
-\* Conditional retirement: only the consumed edit retires; a newer edit stays staged.
+\* The Work commit of a retirement: only the consumed edit retires, by its identity (draft.ts
+\* retire); mutant value_compare matches its value, so an equal re-stage retires too (5df0e819).
 Retire(stored) ==
-    /\ StoreQuiet
-    /\ doc' = IF doc.v = stored \/ Mutant = "blind_retire" THEN [doc EXCEPT !.retired = TRUE] ELSE doc
+    /\ StoreQuiet /\ ~retiring
+    /\ LET match == IF Mutant = "value_compare" THEN doc.val = row.val ELSE doc.v = stored
+       IN doc' = IF match \/ Mutant = "blind_retire" THEN [doc EXCEPT !.retired = TRUE] ELSE doc
+    /\ retiring' = TRUE
+    /\ UNCHANGED <<row, body, undo, gen, revit, held, entries, drain>>
+
+\* The row records the retirement after Work committed it; a crash between loses only this step.
+RecordRetire ==
+    /\ retiring
     /\ row' = [row EXCEPT !.phase = "retired"]
     /\ body' = "idle"
-    /\ UNCHANGED <<undo, gen, revit, held, entries, drain>>
+    /\ retiring' = FALSE
+    /\ UNCHANGED <<doc, undo, gen, revit, held, entries, drain>>
 
 LiveRetire ==
     /\ body = "running" /\ row.phase = "answered"
@@ -259,18 +270,18 @@ LiveRetire ==
 \* Recovery reads the row. It never re-enters the executor body: mutant reenter replays the
 \* cached answer into a restarted body (f40f66ae), mutant redispatch restarts it from the top.
 Recover ==
-    /\ body = "idle"
+    /\ body = "idle" /\ ~retiring
     /\ Mutant # "no_recover"
     /\ \/ /\ row.phase = "answered" /\ drain
           /\ CASE Mutant = "reenter" ->
                     /\ body' = "running"
                     /\ entries' = entries + 1
-                    /\ UNCHANGED <<row, doc, undo, gen, revit, held, drain>>
+                    /\ UNCHANGED <<row, doc, undo, gen, revit, held, drain, retiring>>
                [] Mutant = "redispatch" ->
                     /\ row' = [row EXCEPT !.phase = "armed"]
                     /\ body' = "running"
                     /\ entries' = entries + 1
-                    /\ UNCHANGED <<doc, undo, gen, revit, held, drain>>
+                    /\ UNCHANGED <<doc, undo, gen, revit, held, drain, retiring>>
                [] OTHER -> Retire(row.retire)
        \/ /\ Mutant = "retire_unanswered"
           /\ row.native = "running"
@@ -278,7 +289,7 @@ Recover ==
 
 CommandStep ==
     \/ Edit \/ Undo \/ Admit \/ Dispatch \/ NativeAnswer \/ SdkAnswer \/ SdkUnresolved \/ Abandon
-    \/ LiveRetire \/ Recover
+    \/ LiveRetire \/ Recover \/ RecordRetire
 
 ------------------------------------------------------------------------
 
@@ -296,11 +307,11 @@ Crash ==
     \* The answer row carries the pending marker, so the next boot re-queues its retirement;
     \* mutant drop_pending re-queues only a row still running (29b2bf82).
     /\ drain' = (row.phase = "answered" /\ (Mutant # "drop_pending" \/ body = "running"))
+    /\ retiring' = FALSE
     /\ UNCHANGED <<store, revitKey, shell, doc, undo, gen, row, revit, entries, hop, failed>>
 
-SaveFrame == UNCHANGED <<crashes, doc, undo, gen, row, body, revit, held, entries, drain>>
-CommandFrame == UNCHANGED <<crashes, store, pending, revitKey, shell, lineage, cursor,
-                            hop, landed, failed>>
+SaveFrame == UNCHANGED <<crashes, commandVars>>
+CommandFrame == UNCHANGED <<crashes, saveVars>>
 
 Next ==
     \/ SaveStep /\ SaveFrame
@@ -313,6 +324,7 @@ Progress ==
           \/ BeginLineage \/ CommitAll \/ LoopDone \/ Install
        /\ SaveFrame
     \/ /\ \/ Dispatch \/ NativeAnswer \/ SdkAnswer \/ SdkUnresolved \/ Abandon \/ LiveRetire \/ Recover
+          \/ RecordRetire
        /\ CommandFrame
 Spec == Init /\ [][Next]_vars /\ WF_vars(Progress)
 
@@ -340,8 +352,7 @@ NoRevertUnderRevit ==
 
 \* Only the consumed edit retires; a newer edit stays staged.
 RetireConditional ==
-    [][row.phase # "retired" /\ row'.phase = "retired" =>
-         (doc'.retired <=> (doc.v = row.retire \/ doc.retired))]_vars
+    [][~doc.retired /\ doc'.retired => doc'.v = doc.v /\ doc.v = row.retire]_vars
 
 \* The write applies the Work the dispatch gate read.
 DispatchFresh ==
