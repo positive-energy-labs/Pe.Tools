@@ -66,6 +66,7 @@ const attached: AttachmentRead = {
       session: "product-open",
       openId: "product-id",
       title: "Tower.rvt",
+      fence: null,
       address: null,
       isFamilyDocument: false,
       isActive: true,

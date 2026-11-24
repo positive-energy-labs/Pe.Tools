@@ -73,7 +73,6 @@ export interface Leaf<I, O> {
   readonly leaf: true;
   /** Re-read this input before publication. Native bodies use their document mark instead. */
   readonly validate: boolean;
-  readonly fence?: boolean;
   /** Content identity may exclude sampling telemetry; the full evidence still reaches the pane. */
   content?(value: O, args: I): unknown;
 }
@@ -83,24 +82,17 @@ export const leaf = <I, O>(
   output: z.ZodType<O>,
   validate = true,
 ): Leaf<I, O> => Object.freeze({ name, input, output, leaf: true, validate });
-/** Standard tracked Work inputs, shared by every host route. */
-export const workValue = z
-  .object({ doc: z.unknown(), revision: z.number() })
-  .passthrough()
-  .nullable();
-export const documentMark = {
-  ...leaf(
-    "document-mark",
-    documentRefSchema,
-    z.object({
-      observedSince: z.number(),
-      changedAt: z.number().nullable(),
-      generation: z.number().int().nonnegative(),
-    }),
-  ),
-  fence: true,
-};
-export const assetFile = leaf(
+/** Validated last: a document mark fences every other input the read re-checked. */
+export const documentMark = leaf(
+  "document-mark",
+  documentRefSchema,
+  z.object({
+    observedSince: z.number(),
+    changedAt: z.number().nullable(),
+    generation: z.number().int().nonnegative(),
+  }),
+);
+const assetFile = leaf(
   "file:capture",
   z.string().regex(/^[0-9a-f]{64}$/),
   z.string().regex(/^[0-9a-f]{64}$/),

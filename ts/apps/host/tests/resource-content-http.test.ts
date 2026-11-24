@@ -15,6 +15,7 @@ import { read } from "@pe/host-internal/reads/evaluator";
 import { registeredReads } from "../src/reads/routes.ts";
 import { resources } from "@pe/host-internal/builtin-read-handles";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
+import { machineClock, type MachineListener } from "../src/machine.ts";
 import { listBridgeSessions } from "../src/local-ops.ts";
 import type { HostSessionInventory } from "../src/session-inventory.ts";
 
@@ -88,16 +89,17 @@ test("machine HTTP version ignores the SDK queue's running request; the host set
   if (row.case !== "controlled-active") throw Error("Fixture needs a controlled session");
   const bridge = row.bridge;
   if (bridge.bridge !== "ready") throw Error("Fixture needs a ready bridge");
+  const stamp = machineClock();
   const owner = {
     current: () => seed,
     refresh: async () => seed,
     fresh: async () => seed,
     acquisitions: () => [],
-    observe(accept: (value: Machine) => void) {
+    observe(accept: MachineListener) {
       const n = ++samples,
         caught = n % 2 === 0;
       const gone = change === "once" ? n === 2 : change === "lasting" && caught;
-      accept({
+      const value: Machine = {
         ...machineAt(n),
         revit: {
           ...seed.revit,
@@ -123,7 +125,8 @@ test("machine HTTP version ignores the SDK queue's running request; the host set
                 },
               ],
         },
-      });
+      };
+      accept(value, stamp(value));
       return () => {};
     },
   };

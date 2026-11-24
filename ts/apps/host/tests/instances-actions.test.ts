@@ -387,6 +387,7 @@ async function setup(
           openId,
           address: openId,
           title: openId,
+          fence: null,
           isFamilyDocument: false,
           isActive: false,
         })),

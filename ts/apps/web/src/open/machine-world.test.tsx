@@ -139,6 +139,7 @@ test("F8: web rows and pe_find preserve the same Machine identities, access and 
         session,
         openId: "exact-open",
         title: "Grant document",
+        fence: null,
         address: null,
         isActive: true,
         isFamilyDocument: false,

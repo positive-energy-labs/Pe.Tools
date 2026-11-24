@@ -1465,34 +1465,34 @@ function* hostPeRoutes(
     receipts: Map<string, NoticeSources["receipts"][number]>;
     works?: { inputs: Partial<ShellVector>; value: NoticeSources["works"] };
   } = { receipts: new Map() };
-  const projectNotices = (machine?: NonNullable<NoticeSources["machine"]>) => {
+  /** Pure: the notice rows from the host's own stores and the last Machine census committed. */
+  const noticeDrafts = () => {
     const works = noticeCache.works;
-    const rows = noticeRows(
+    return noticeRows(
       {
         threads: threads.historySnapshot(),
         receipts: [...noticeCache.receipts.values()],
         works: works && shell.matches(works.inputs) ? works.value : [],
         machine:
-          machine ??
-          (committedMachine &&
+          committedMachine &&
           shell.read().Machine.outcome.kind === "success" &&
           shell.matches(committedMachine.inputs)
             ? committedMachine.value
-            : null),
+            : null,
         stored: storedNotices(hostState()),
         firmHomeUnavailable: contentRootsUnavailable(),
       },
       Date.now(),
     );
-    const committedRows = shell.project(
-      threads.shellSnapshot(),
-      rows,
-      machine ? { kind: "success", value: discoveryMachine(machine) } : undefined,
-    );
-    return { id: hostLog.last, rows: committedRows };
   };
+  // The rows the shell last committed: a Machine census commits its frame beside them, unbuilt.
+  let committedRows: ReturnType<typeof noticeDrafts> = [];
   const notices = createNoticeFeed({
-    build: () => projectNotices(),
+    // One build per change: the shell's Attention rows are this projection's, so it commits them.
+    build: () => {
+      committedRows = shell.project(threads.shellSnapshot(), noticeDrafts());
+      return { id: hostLog.last, rows: committedRows };
+    },
     subscribe: (changed) => {
       const receipt = (r: Receipt) => {
         if (r.body.kind !== "action") return;
@@ -1576,7 +1576,11 @@ function* hostPeRoutes(
         return (value) => {
           if (!shell.matches(inputs) || roster !== inventoryInput.current || heads !== headInput)
             return;
-          projectNotices(value);
+          // The census commits its frame only; the feed's one Machine trigger rebuilds the rows.
+          committedRows = shell.project(threads.shellSnapshot(), committedRows, {
+            kind: "success",
+            value: discoveryMachine(value),
+          });
           committedMachine = { inputs: { Inventory: inputs.Inventory }, value };
         };
       },

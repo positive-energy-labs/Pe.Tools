@@ -83,12 +83,10 @@ test.each(["succeeded", "cancelled"])(
         last = wire;
         accept({ kind: "snapshot", key: request.subscription, value });
       };
-      const stop = invalidations.observePublication(
-        request.subscription,
-        request.generation,
-        (publication, retry) => send(publication.state, publication.version, retry),
-        { recipe: "open.documents", observe: () => () => {} },
-      );
+      const stop = publications.observe(request.subscription, (publication, retry) => {
+        if (publication.generation === request.generation)
+          send(publication.state, publication.version, retry);
+      });
       if (!last) send("absent", 0);
       return stop;
     });

@@ -71,7 +71,7 @@ export const machineAttachmentDocumentSchema = z
     z.object({
       title: z.string(),
       key: documentKeySchema.nullable().optional(),
-      fence: openFenceSchema.nullable().optional(),
+      fence: openFenceSchema.nullable(),
       address: z.string().nullable(),
       isFamilyDocument: z.boolean(),
       isActive: z.boolean(),

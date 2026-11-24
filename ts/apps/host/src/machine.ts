@@ -11,10 +11,13 @@ import {
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import {
+  canonicalRouteInput,
   documentKeySchema,
   documentLineageEventSchema,
+  keptMachineLegAt,
   openFenceSchema,
 } from "@pe/agent-contracts";
+import { inputClock, type ClockStamp } from "@pe/runtime";
 import type {
   ActionReceipt,
   DocumentRef,
@@ -57,6 +60,41 @@ import {
   type Acquisition,
 } from "./acquisition.ts";
 import { hostRedirectionTrust } from "./redirection-trust.ts";
+
+const sessionKey = ({ row, whose, attachment, documentsLeg, holdingsLeg }: MachineSession) => {
+  const process =
+    row.case === "controlled-pending" && row.attempt.attempt === "launched"
+      ? row.attempt.process
+      : "process" in row
+        ? row.process
+        : null;
+  return canonicalRouteInput([
+    row.case,
+    "id" in row ? row.id : null,
+    row.year,
+    process,
+    row.execution,
+    whose,
+    "bridge" in row ? row.bridge.bridge : null,
+    row.case === "controlled-active" && row.bridge.bridge === "ready" && row.bridge.unresponsive,
+    attachment?.session ?? null,
+    documentsLeg.error,
+    holdingsLeg.error,
+  ]);
+};
+/** What people can act on: SDK sampling time and bridge ticks never move it. */
+export const machineActionKey = ({ revit, legs }: Machine) =>
+  canonicalRouteInput([
+    revit.years?.slice().sort((a, b) => a - b) ?? null,
+    legs.years?.error != null,
+    keptMachineLegAt(legs.years),
+    revit.sessions?.map(sessionKey).sort() ?? null,
+    legs.sessions?.observedAtUtc != null,
+    legs.sessions?.error ?? null,
+  ]);
+/** The Machine's InputClock; the owner stamps every publication with it. */
+export const machineClock = () => inputClock(machineActionKey);
+export type MachineListener = (value: Machine, clock: ClockStamp) => void;
 
 export interface MachineShareAdapter {
   read(): Promise<MachineShare>;
@@ -292,7 +330,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   /** Automatic attempts keyed by candidate version, not plan UUID (every feed check mints a plan). */
   let attemptState: { candidate: string; count: number; notBefore: number } | null = null;
   let announced: string | null = null;
-  const listeners = new Set<(value: Machine) => void>();
+  const listeners = new Set<MachineListener>();
   let inFlight: Deferred.Deferred<Machine> | undefined;
   let release: (() => void) | undefined;
   let closed = false;
@@ -321,6 +359,8 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     providers: null,
     legs: { ...legs },
   };
+  const stamp = machineClock();
+  let clock = stamp(latest);
 
   /** Bound one source by the leg deadline; a stall is a typed failure, not an unsettled frame. */
   const deadline = <A, E>(effect: Effect.Effect<A, E>, key: string) =>
@@ -369,9 +409,11 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       );
     });
 
+  // The one choke point: the clock is stamped from typed state here, never parsed from output.
   const publish = (value: Machine) => {
     latest = value;
-    if (!closed) for (const accept of listeners) accept(value);
+    clock = stamp(value);
+    if (!closed) for (const accept of listeners) accept(value, clock);
     return value;
   };
 
@@ -835,10 +877,10 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     }),
   );
 
-  function observe(accept: (value: Machine) => void) {
+  function observe(accept: MachineListener) {
     if (closed) throw new MachineRetired();
     listeners.add(accept);
-    if (latest.legs.sessions || latest.revit.years !== null) accept(latest);
+    if (latest.legs.sessions || latest.revit.years !== null) accept(latest, clock);
     if (listeners.size === 1) {
       const unwatch = sources.subscribe?.(notify);
       const untarget = sources.targets.subscribe(notify);
@@ -948,6 +990,9 @@ export const machineForRead = async (
   const seen = held.legs.sessions?.observedAtUtc;
   return seen && now - Date.parse(seen) < POLL_PERIOD_MS ? held : refresh();
 };
+/** The host Machine's InputClock, late-bound like the face below; no owner, no clock. */
+export const hostMachineClock = (stamped: (clock: ClockStamp) => void) =>
+  hostMachine ? hostMachine.observe((_, clock) => stamped(clock)) : () => {};
 export const hostMachineFace: MachineOwnerPromise = {
   refresh: () => liveMachine().refresh(),
   sessionCensus: (process, signal) => liveMachine().sessionCensus(process, signal),

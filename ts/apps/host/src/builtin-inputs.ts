@@ -71,11 +71,13 @@ import { canonicalJson, HostNativeRead, type NativeReadInput } from "@pe/host-in
 import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
 import { createRouteRegistrations } from "@pe/mcps";
 import {
+  Demand,
   observeResources,
-  OwnerReads,
   resourceSnapshot,
   RouteWorkspace,
   WorkCarriage,
+  type ClockStamp,
+  type DemandValue,
   type ResourceObserver,
   type WorkReadContext,
 } from "@pe/runtime";
@@ -100,6 +102,7 @@ import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { markReadings } from "./resource-adapters.ts";
 import { fileRouteDocumentStore } from "./route-document-store.ts";
 import { HostSessionInventory } from "./session-inventory.ts";
+import { hostMachineClock } from "./machine.ts";
 import { staticSpaLayer } from "./static-spa.ts";
 
 import { guardedNativeRead, liveNativeRecipe } from "./native-read-root.ts";
@@ -137,6 +140,8 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     readonly initialize?: (workspace: RouteWorkspace) => Promise<void>;
     readonly registrations?: HostWork["registrations"];
     readonly pointers?: HostWork["pointers"];
+    /** The Machine's InputClock; the host's own owner unless a test drives one. */
+    readonly machine?: (stamped: (clock: ClockStamp) => void) => () => void;
   } = {},
 ) {
   const runtime = yield* Effect.context<never>();
@@ -274,6 +279,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
       };
     },
     timelineJournal && ((changed) => timelineJournal.subscribe({ kinds: ["action"] }, changed)),
+    options.machine ?? hostMachineClock,
   );
   yield* Effect.addFinalizer(() => Effect.sync(invalidations.close));
   const json = (value: unknown) =>
@@ -896,7 +902,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                 });
             };
             const accept = (
-              result: import("@pe/runtime").OwnerValue<Awaited<ReturnType<typeof read>>>,
+              result: DemandValue<Awaited<ReturnType<typeof read>>>,
             ) => {
               if (released) return;
               if ("error" in result) {
@@ -913,7 +919,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
               return () => {};
             }
             // ADR0029 shared native dispatch does not share metadata consumers: each keeps its own context.
-            return new OwnerReads().observe(key, read, inventory.subscribe, accept);
+            return new Demand().observe(key, read, inventory.subscribe, accept);
           }
           const registered = retainedRequest(reading);
           if (!registered) {
@@ -1101,14 +1107,13 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
               key,
               value: { generation, ...state, ...(statusVersion && { holder, statusVersion }) },
             });
-          const stop = invalidations.observePublication(
+          const stop = publications.observe(
             subscription,
-            generation,
-            ({ version, state: lifecycle, refreshCause }, retry) => {
+            ({ generation: current, version, state: lifecycle, refreshCause }, retry) => {
+              if (current !== generation) return;
               state = { version, state: lifecycle, refreshCause, retry };
               send();
             },
-            { recipe: "open.documents", observe: fallback },
           );
           const stopHolder = publications.observeHolder(
             subscription,

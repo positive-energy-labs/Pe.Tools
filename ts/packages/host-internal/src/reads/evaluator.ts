@@ -13,6 +13,7 @@ import type { DocumentRef } from "@pe/agent-contracts/target";
 import type { ReadingDemand } from "../native-read.ts";
 import {
   bodyOf,
+  documentMark,
   firm as firmFile,
   settingsFile,
   firmOwner,
@@ -28,6 +29,8 @@ import {
 } from "./door.ts";
 // The Pod-facing half (read, leaf, nativeRead, the firm layer) is the effect-free door.
 export * from "./door.ts";
+/** The one byte bound on a read's Value and on a native answer it is built from. */
+export const READ_VALUE_BYTES = 32 * 1024 * 1024;
 
 export const fingerprint = (data: unknown) =>
   createHash("sha256")
@@ -328,7 +331,9 @@ export async function evaluate<I, O>(
     closed = true;
   }
   for (const check of [...checks.values()].sort(
-    (a, b) => Number(!!a.definition.fence) - Number(!!b.definition.fence),
+    (a, b) =>
+      Number(a.definition.name === documentMark.name) -
+      Number(b.definition.name === documentMark.name),
   )) {
     const current = check.definition.output.parse(
       await port.take(check.definition.name, check.args),
@@ -374,7 +379,7 @@ export async function evaluate<I, O>(
     origin: port.origin,
     freshness: "current",
   };
-  if (Buffer.byteLength(JSON.stringify(value)) > 32 * 1024 * 1024)
+  if (Buffer.byteLength(JSON.stringify(value)) > READ_VALUE_BYTES)
     throw Error("Read Value exceeds the 32 MiB bound; data was not clipped");
   return immutable(value);
 }

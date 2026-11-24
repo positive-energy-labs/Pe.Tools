@@ -15,7 +15,7 @@ import {
   type Trace,
   type Value,
 } from "@pe/host-internal/reads/evaluator";
-import { startFlight, type Flight, type ReadLease } from "./read-ownership.ts";
+import { flight, type DemandLease as ReadLease, type Flight } from "@pe/runtime";
 import { ReadBusy } from "@pe/host-internal/read-errors";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
@@ -36,13 +36,13 @@ type Pending = {
   demands: Set<ReadingDemand>;
   basis: InputRevision[];
   superseded: boolean;
-  timelineInvalidated?: boolean;
 };
 type PublicationListener = (replacement?: Publication<unknown>, retry?: number) => void;
 type Slot = {
   generation: number;
   key: string;
   published?: Publication<unknown>;
+  /** Refused because an input moved mid-read: that input's next sample wakes it once. */
   inputRaced?: boolean;
   attempt: number;
   pending?: Pending;
@@ -79,7 +79,7 @@ export class Publications {
   constructor(
     private readonly capacity = 128,
     private readonly byteLimit = 128 * 1024 * 1024,
-    private readonly open: StartFlight = startFlight,
+    private readonly open: StartFlight = flight,
   ) {}
   observe(id: string, notify: (publication: Publication<unknown>, retry?: number) => void) {
     const listeners = this.listeners.get(id) ?? new Set<PublicationListener>();
@@ -167,7 +167,6 @@ export class Publications {
       const previous = slot.published;
       const pending = slot.pending?.inputs.some((input) => input.name === "work" && matches(input));
       const pendingTimeline = slot.pending?.inputs.some(changesTimeline);
-      if (pendingTimeline && slot.pending) slot.pending.timelineInvalidated = true;
       if (pending || pendingTimeline || previous?.value?.trace.some(matches)) {
         // Work creation or editing replaces the pending basis, including the first publication.
         if (pending && slot.pending) {
@@ -192,14 +191,17 @@ export class Publications {
       }
     }
   }
-  /** Claim one retry for a retained read after a newer input observation. */
-  takeRacedRead(id: string, generation: number) {
-    const slot = this.slots.get(id);
-    const published = this.publication(id);
-    if (!slot?.inputRaced || slot.pending || slot.generation !== generation || !published?.value)
-      return;
-    slot.inputRaced = false;
-    return published;
+  /**
+   * A new sample of an input (InputClock `sample`), actionable or not. A retained read refused
+   * because that input raced it is already stale, so the sample gives it one more chance.
+   */
+  sampled(matches: (trace: Dependency) => boolean) {
+    for (const [id, slot] of this.slots) {
+      const published = this.publication(id);
+      if (!slot.inputRaced || slot.pending || !published?.value?.trace.some(matches)) continue;
+      slot.inputRaced = false;
+      this.notify(id, undefined, ++this.retryVersion);
+    }
   }
   /** Pin only this ID's release fence before opening inputs; close on every request exit. */
   admission(
@@ -390,9 +392,9 @@ export class Publications {
       const reuse = load?.freshBy?.[0] === "document-mark" ? port.reuse : undefined;
       const cacheKey = reuse ? fingerprint([key, reuse.target, reuse.scope]) : undefined;
       const candidate = cacheKey ? this.completed.get(cacheKey, definition) : undefined;
-      const matches = (basis: readonly InputRevision[]) =>
-        reuse?.current() &&
-        basis.every(({ name, args, revision }) => port.revision(name, args) === revision);
+      const moved = (basis: readonly InputRevision[]) =>
+        basis.find(({ name, args, revision }) => port.revision(name, args) !== revision);
+      const matches = (basis: readonly InputRevision[]) => reuse?.current() && !moved(basis);
       const cached =
         candidate && reuse && (await reuse.ready(candidate.nativeKeys)) && matches(candidate.basis)
           ? candidate
@@ -440,12 +442,12 @@ export class Publications {
           const settle = async (left: number): Promise<Value<unknown>> => {
             pending.basis.length = 0;
             try {
-              return await evaluate(
-                definition,
-                args,
-                tracked,
-                reuse ? (input) => pending.basis.push(input) : undefined,
+              const value = await evaluate(definition, args, tracked, (input) =>
+                pending.basis.push(input),
               );
+              const changed = moved(pending.basis);
+              if (changed) throw new RefreshNeeded("Inputs changed while reading", changed.name);
+              return value;
             } catch (error) {
               if (!(error instanceof RefreshNeeded) || !left || pending.superseded) throw error;
               return settle(left - 1);
@@ -488,28 +490,15 @@ export class Publications {
         const nextBytes = this.bytes - (this.retainedBytes.get(id) ?? 0) + bytes;
         if (nextBytes > this.byteLimit)
           throw Error("Published Values exceed the shared byte bound; old Value retained");
-        const dependencies = keep
-          ? value.trace
-              .filter((trace) => trace.outcome === "answered")
-              .map((trace) => ({ trace, revision: port.revision(trace.name, trace.args) }))
-          : [];
         const commit = await keep?.(published);
         if (!mine()) return obsolete();
-        if (cached && !matches(cached.basis))
-          throw new RefreshNeeded("The cached document basis changed", "document-mark");
-        if (pending.timelineInvalidated)
-          throw new RefreshNeeded(
-            "Timeline receipts changed while publishing the read",
-            "work-timeline",
-          );
-        const changed = dependencies.find(
-          ({ trace, revision }) => port.revision(trace.name, trace.args) !== revision,
-        );
+        // One commit fence: every input revision the Value read on is still current.
+        const basis = cached?.basis ?? pending.basis;
+        const changed = moved(basis);
         if (changed)
-          throw new RefreshNeeded(
-            "Inputs invalidated while persisting the publication",
-            changed.trace.name,
-          );
+          throw new RefreshNeeded("Inputs changed while publishing the read", changed.name);
+        if (cached && !reuse?.current())
+          throw new RefreshNeeded("The cached document basis changed", "document-mark");
         const retainedBytes = this.bytes - (this.retainedBytes.get(id) ?? 0) + bytes;
         if (retainedBytes > this.byteLimit)
           throw Error("Published Values exceed the shared byte bound; old Value retained");
@@ -517,8 +506,7 @@ export class Publications {
         this.retainedBytes.set(id, bytes);
         slot.inputRaced = false;
         slot.published = published;
-        const basis = cached?.basis ?? pending.basis;
-        if (reuse && cacheKey && matches(basis))
+        if (reuse?.current() && cacheKey)
           this.completed.keep(
             cacheKey,
             definition,

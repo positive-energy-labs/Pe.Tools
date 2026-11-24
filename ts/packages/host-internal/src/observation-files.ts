@@ -16,7 +16,7 @@ function retainedStamp(value: unknown): { workspaceId: string; capturedAt: strin
     ? { workspaceId: v.workspaceId, capturedAt: v.capturedAt }
     : null;
 }
-import { OwnerReads, type OwnerValue } from "@pe/runtime";
+import { Demand, type DemandValue } from "@pe/runtime";
 import {
   familyCaptureSchema,
   canonicalRouteInput,
@@ -177,7 +177,7 @@ export class CaptureStoreClosed extends Error {
 export class ObservationFiles {
   /** The captures products declare, by kind. The readings below are the platform's own. */
   readonly kept: CaptureKinds;
-  private readonly reads = new OwnerReads();
+  private readonly reads = new Demand();
   private readonly familiesSaves = new Map<string, Promise<unknown>>();
   /** Progressive reads this process is running; a stored "reading" revision outside it was interrupted. */
   private readonly liveReads = new Set<string>();
@@ -229,7 +229,7 @@ export class ObservationFiles {
   }
   observeFamily(
     scope: WorkKey,
-    listener: (value: OwnerValue<FamilyCapture[]>) => void,
+    listener: (value: DemandValue<FamilyCapture[]>) => void,
     prepare?: () => Promise<unknown>,
   ) {
     const key = `family:${canonicalRouteInput(scope)}`;
@@ -248,7 +248,7 @@ export class ObservationFiles {
   /** The typed route reads the same full observation as the explicit Families command. */
   observeFamilies(
     work: WorkKey,
-    listener: (value: OwnerValue<FamiliesObservation | null>) => void,
+    listener: (value: DemandValue<FamiliesObservation | null>) => void,
   ) {
     const key = `families-reading:${workKey(work)}`;
     return this.reads.observe(
@@ -267,7 +267,7 @@ export class ObservationFiles {
   observeFamiliesMatrix(
     target: DocumentRef,
     filter: AppliedFilter,
-    listener: (value: OwnerValue<FamiliesMatrixEnvelope>) => void,
+    listener: (value: DemandValue<FamiliesMatrixEnvelope>) => void,
   ) {
     const key = `families-matrix:${keyOf(target)}`;
     return this.reads.observe(
@@ -593,7 +593,7 @@ export class ObservationFiles {
   }
 
   /** Null when `id` is not a progress revision. A "reading" revision whose run is not live here (host
-   *  restart, or an older revision of a settled run) can never finish, so it reads as failed. */
+   *  restart, or an earlier revision of a settled run) can never finish, so it reads as failed. */
   private async progressManifest(id: string): Promise<ProgressManifest | null> {
     familyObservationId(id);
     const manifest = storedCapture(
