@@ -721,9 +721,13 @@ public sealed class FamilyModelConnector {
     ///     plane back into its `midway:A|B` entry.
     ///     A connector with neither a crossing plane nor a midway pair in one in-face direction is `unmodeled` with
     ///     reason <see cref="UnmodeledReason.ConnectorCenterNotOnPlanes" />.
+    ///     A connector on a reference line's end has no `at` and the slot is not written; on any other connector a
+    ///     missing `at` is `center-two-planes`, not `invalid-json`.
     /// </summary>
-    [JsonProperty("at", Required = Required.Always)]
+    [JsonProperty("at")]
     public List<string> At { get; init; } = [];
+
+    public bool ShouldSerializeAt() => this.At.Count > 0;
 
     [JsonProperty("shape", NullValueHandling = NullValueHandling.Ignore)]
     public ConnectorShape? Shape { get; init; }
@@ -766,7 +770,12 @@ public sealed class FamilyModelConnector {
     ///     `MakeConnectors` hosts a duct or pipe connector on the form face centred on its position, so the connector
     ///     follows the stub. A connector that already has its stub (a form named `s.stub`, or a solid extrusion with one
     ///     end on <see cref="On" /> centred on the <see cref="At" /> entries by its own constraints, which is how capture
-    ///     reads one back) is left alone. A parsed model never carries this slot and capture never emits it.
+    ///     reads one back) is left alone, and restating this slot on it re-drives the one dimension that holds that
+    ///     stub's depth, or is refused when no single dimension does. A parsed model never carries this slot and capture
+    ///     never emits it.
+    ///     RULING (main agent, 2026-11-23): the stub is mandatory for a connector the engine CREATES. A connector a
+    ///     captured family already holds, which a patch leaves as it is, is never expanded
+    ///     (`FamilyReconciler.Desired`): no stub, no planes, no refusal.
     /// </summary>
     [JsonProperty("stub", NullValueHandling = NullValueHandling.Ignore)]
     public PortableLength? Stub { get; set; }
@@ -1297,7 +1306,11 @@ public static class FamilyModelJson {
     ///     and bad literals are `invalid-json`; everything after is a validator code. A returned model never
     ///     contains a macro.
     /// </summary>
-    public static FamilyModelParseResult Parse(string json) {
+    /// <param name="existingConnector">
+    ///     True for a connector that already exists as written and so takes no stub macro (see
+    ///     <see cref="FamilyModelConnector.Stub" />). Only a patch over a captured family passes one.
+    /// </param>
+    public static FamilyModelParseResult Parse(string json, Func<string, FamilyModelConnector, bool>? existingConnector = null) {
         try {
             var token = JToken.Parse(json, new JsonLoadSettings { DuplicatePropertyNameHandling = DuplicatePropertyNameHandling.Error });
             if (token is JObject o) {
@@ -1306,7 +1319,7 @@ public static class FamilyModelJson {
             }
             var model = token.ToObject<FamilyModel>(JsonSerializer.Create(Settings))
                         ?? throw new JsonSerializationException("Family model deserialized to null.");
-            var diagnostics = FamilyModelMacros.Expand(model);
+            var diagnostics = FamilyModelMacros.Expand(model, existingConnector);
             if (diagnostics.Count > 0) return new FamilyModelParseResult(null, diagnostics);
             return new FamilyModelParseResult(model, FamilyModelValidator.Validate(model));
         } catch (JsonException ex) {
@@ -1358,7 +1371,7 @@ public static class FamilyModelJson {
 public static class FamilyModelMacros {
     public static readonly string[] PrismSuffixes = [".left", ".right", ".front", ".back", ".top"];
 
-    public static IReadOnlyList<FamilyModelDiagnostic> Expand(FamilyModel m) {
+    public static IReadOnlyList<FamilyModelDiagnostic> Expand(FamilyModel m, Func<string, FamilyModelConnector, bool>? existingConnector = null) {
         var d = new List<FamilyModelDiagnostic>();
         // Revit retains connected symbolic loops, not JSON grouping names.
         foreach (var (name, detail) in m.Details.Where(p => p.Value.Family is null && p.Value.Curves is { Count: > 1 }).ToList()) {
@@ -1420,8 +1433,10 @@ public static class FamilyModelMacros {
         foreach (var (slug, c) in m.Connectors.ToList()) {
             if (c.Domain is not (ConnectorDomain.Duct or ConnectorDomain.Pipe)) {
                 if (c.Stub is not null) d.Add(new(FamilyModelDiagnosticCodes.SlotNotLegalForKind, $"$.connectors.{slug}.stub", "Only a Duct or Pipe connector has a stub."));
+            } else if (existingConnector?.Invoke(slug, c) == true) { // not the engine's to stub: see FamilyModelConnector.Stub
             } else if (c.On.StartsWith("line:", StringComparison.Ordinal)) LineStub(m, slug, c, d);
-            else if (c.Stub is not null || !HasStub(m, slug, c)) Stub(m, slug, c, d);
+            else if (StubOf(m, slug, c) is not { } stub) Stub(m, slug, c, d);
+            else if (c.Stub is { } depth) Restub(m, slug, c, stub, depth, d);
         }
         return d;
     }
@@ -1430,20 +1445,50 @@ public static class FamilyModelMacros {
     public static readonly PortableLength DefaultStubDepth = PortableLength.Parse("2in");
 
     /// <summary>
-    ///     True when the model already holds this connector's stub: the form the macro names, or (a captured family, whose
-    ///     forms carry capture's names) a solid extrusion with one end on `on` whose single loop is centred on the `at`
-    ///     entries by constraint: a circle on them, or four lines whose opposite pairs are each held EQ about one.
+    ///     The key of the form that is this connector's stub, or null when the model holds none: the form the macro names,
+    ///     or (a captured family, whose forms carry capture's names) a solid extrusion with one end on `on` whose single
+    ///     loop is the connector's own section, centred on the `at` entries by constraint: a circle on them with the
+    ///     connector's diameter, or four lines whose opposite pairs are each held EQ about one and are the connector's
+    ///     width and height apart. The size is what tells a stub from the cabinet a connector sits mid-face on, which is
+    ///     centred on the same planes (seen 2026-11-23: a box read as its own connector's stub, so `stub` restated on
+    ///     that connector drove the box's height). `MakeConnectors` hosts the connector on exactly this form.
     /// </summary>
-    // ponytail: a cabinet held EQ about the same two planes as a connector on its face reads as that connector's stub,
-    // so that connector gets no stub of its own; compare the loop's size to the connector's when that case shows up.
-    private static bool HasStub(FamilyModel m, string slug, FamilyModelConnector c) {
-        if (m.Forms.ContainsKey(slug + ".stub")) return true;
+    public static string? StubOf(FamilyModel m, string slug, FamilyModelConnector c) {
+        if (m.Forms.ContainsKey(slug + ".stub")) return slug + ".stub";
         var at = new HashSet<string>(c.At, StringComparer.Ordinal);
         var eq = m.Dimensions.Values.Where(x => x.Equality == true && x.Between.Count == 3).Select(x => x.Between).ToList();
         string? Middle(string a, string b) => eq.Where(x => x.Contains(a) && x.Contains(b)).Select(x => x.First(n => n != a && n != b)).FirstOrDefault(at.Contains);
-        return m.Forms.Values.Any(f => f.Kind == FormKind.Extrusion && f.Void != true && (f.End == c.On || f.Start == c.On) && f.Profile is [{ Curves: var curves }] && (
-            curves is [{ Kind: CurveKind.Circle, Center: { Count: 2 } centre }] ? at.SetEquals(centre)
-            : curves.Count == 4 && curves.All(x => x.On is not null) && Middle(curves[0].On!, curves[2].On!) is { } p && Middle(curves[1].On!, curves[3].On!) is { } q && p != q));
+        static bool Same(PortableLength? a, PortableLength? b) => a is { } x && b is { } y &&
+            (x.IsParameter || y.IsParameter ? x.Parameter == y.Parameter : Math.Abs(x.Feet!.Value - y.Feet!.Value) < 1e-6);
+        bool Apart(string a, string b, PortableLength? size) => a != b && m.Dimensions.Values.Any(x => x.Equality != true && x.Between.Count == 2 &&
+            x.Between.Contains(a) && x.Between.Contains(b) && Same(x.Label is { } label ? new PortableLength(label, null, "param:" + label) : x.Locked, size));
+        var round = c.Shape is null or ConnectorShape.Round;
+        return m.Forms.FirstOrDefault(e => e.Value is { Kind: FormKind.Extrusion, Profile: [{ Curves: var curves }] } f && f.Void != true && (f.End == c.On || f.Start == c.On) && (
+            round ? curves is [{ Kind: CurveKind.Circle, Center: { Count: 2 } centre, Diameter: var diameter }] && at.SetEquals(centre) && Same(diameter, c.Diameter)
+            : curves.Count == 4 && curves.All(x => x.On is not null) && Middle(curves[0].On!, curves[2].On!) is { } p && Middle(curves[1].On!, curves[3].On!) is { } q && p != q &&
+              ((Apart(curves[0].On!, curves[2].On!, c.Width) && Apart(curves[1].On!, curves[3].On!, c.Height)) ||
+               (Apart(curves[0].On!, curves[2].On!, c.Height) && Apart(curves[1].On!, curves[3].On!, c.Width))))).Key;
+    }
+
+    /// <summary>
+    ///     `stub` restated on a connector that already has its stub. A `param:` depth re-drives the one dimension between
+    ///     `on` and the stub's other end, which is what holds its depth: the label moves the stub's plane. A literal depth
+    ///     cannot: a locked dimension locks the distance the planes already have (`MakeDims`), so a literal that differs
+    ///     from the held depth is refused by name, as is a stub no single dimension holds. The depth it already has is
+    ///     accepted and changes nothing.
+    /// </summary>
+    private static void Restub(FamilyModel m, string slug, FamilyModelConnector c, string stub, PortableLength depth, List<FamilyModelDiagnostic> d) {
+        var form = m.Forms[stub];
+        var back = form.End == c.On ? form.Start ?? form.SketchPlane : form.End;
+        var held = m.Dimensions.Where(x => x.Value.Equality != true && x.Value.Between.Count == 2 && x.Value.Between.Contains(c.On) && x.Value.Between.Contains(back!)).ToList();
+        var before = d.Count;
+        string Refuse(string why) => $"Connector '{slug}' already has its stub (form '{stub}'), {why}";
+        if (back is null || back == c.On || held.Count != 1)
+            d.Add(new(FamilyModelDiagnosticCodes.SlotNotLegalForKind, $"$.connectors.{slug}.stub", Refuse($"and no single dimension between '{c.On}' and '{back}' holds its depth. Change that form or its dimensions instead of restating stub.")));
+        else if (depth.IsParameter) m.Dimensions[held[0].Key] = Driven(held[0].Value.Between, depth, held[0].Value.View);
+        else if (held[0].Value.Locked is not { Feet: { } now } || Math.Abs(now - depth.Feet!.Value) > 1e-6)
+            d.Add(new(FamilyModelDiagnosticCodes.SlotNotLegalForKind, $"$.connectors.{slug}.stub", Refuse($"whose depth dimension '{held[0].Key}' holds {(held[0].Value.Label is { } label ? $"parameter '{label}'" : held[0].Value.Locked?.Text)}. A literal depth cannot move an existing plane: restate stub as a `param:` length, which drives it, or change that parameter.")));
+        if (d.Count == before) c.Stub = null;
     }
 
     /// <summary>

@@ -2,15 +2,16 @@ using Autodesk.Revit.DB.Electrical;
 using Autodesk.Revit.DB.Mechanical;
 using Autodesk.Revit.DB.Plumbing;
 using Pe.Revit.Extensions.FamDocument;
+using Pe.Revit.FamilyFoundry.Capture;
 using Pe.Shared.RevitData.Families;
 
 namespace Pe.Revit.FamilyFoundry.Operations;
 
 /// <summary>
 ///     Create connectors at the intersection of the `on` and `at` planes, constrained so they follow a family-type change.
-///     A duct or pipe connector always sits on its stub (RULING kaitpw 2026-11-23): the solid form whose face on `on` is
-///     centred on the connector's position, which the parse-time macro guarantees, hosts it, and the connector follows
-///     the stub (GROUNDING 28). A connector whose `on` is a reference line's end (`line:line-N.end`) follows the line,
+///     A duct or pipe connector always sits on its stub (RULING kaitpw 2026-11-23): its own stub form
+///     (<see cref="FamilyModelMacros.StubOf" />), found in the document by that form's identity and never by position,
+///     hosts it on its face on `on`, and the connector follows the stub (GROUNDING 28). A connector whose `on` is a reference line's end (`line:line-N.end`) follows the line,
 ///     which is how one connector moves between faces; a duct one sits on the stub this operation builds along the line.
 ///     Every other connector is hosted on the `on` plane (or the line end's work plane) and a plane-hosted one has its
 ///     two centre references locked to the two `at` planes.
@@ -21,6 +22,8 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
 
     public override OperationLog Execute(FamilyDocument doc, FamilyProcessingContext ctx, OperationContext g) {
         var logs = new List<LogEntry>();
+        // One capture for the batch, made on first need: it maps a stub form to its native element by identity.
+        FamilyModelCapturer? capture = null;
         foreach (var (slug, spec) in connectors) {
             try {
                 // A connector on a reference line's end is positioned, faced and constrained by that line alone.
@@ -31,7 +34,7 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
                 var center = onLine ? plane.Origin : FamilyRefs.Intersect(plane, at[0].Plane, at[1].Plane);
                 var face = spec.Domain is not (ConnectorDomain.Duct or ConnectorDomain.Pipe) ? null
                     : onLine ? LineStub(doc, spec)
-                    : StubFace(doc, plane, center) ?? throw new InvalidOperationException($"Connector '{slug}' has no stub: no solid form has a face on {spec.On} centred on {string.Join(" × ", spec.At)}.");
+                    : StubFace(capture ??= new FamilyModelCapturer(doc), model, slug, spec, plane, center);
                 if (face is not null) reference = face.Reference;
                 var connector = spec.Domain switch {
                     ConnectorDomain.Duct => ConnectorElement.CreateDuctConnector(doc, Revit<ConnectorSystemType, DuctSystemType>(spec.SystemType),
@@ -96,14 +99,18 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
     }
 
     /// <summary>
-    ///     The face a duct or pipe connector is hosted on: a solid extrusion's face on the `on` plane whose centre is the
-    ///     connector's position. A face centred elsewhere (the cabinet side a pipe merely pierces) is not a stub: Revit
-    ///     centres a face-hosted connector on its face, so hosting there would move the connector.
+    ///     The face a duct or pipe connector is hosted on: the face on the `on` plane of the connector's OWN stub form,
+    ///     the native extrusion with that form's structural identity. Never the first solid with a face there: a stub
+    ///     that ends flush with the cabinet shares that plane, and that centre when the connector is mid-face, with the
+    ///     cabinet. Revit centres a face-hosted connector on its face, so a stub face centred elsewhere is refused.
     /// </summary>
-    private static PlanarFace? StubFace(FamilyDocument doc, Plane on, XYZ center) =>
-        new FilteredElementCollector(doc).OfClass(typeof(Extrusion)).Cast<Extrusion>().Where(e => e.IsSolid)
-            .Select(e => MakeForms.FaceOn(doc, e, on))
-            .FirstOrDefault(f => f is not null && f.Evaluate((f.GetBoundingBox().Min + f.GetBoundingBox().Max) * 0.5).DistanceTo(center) < 1e-4);
+    private static PlanarFace StubFace(FamilyModelCapturer capture, FamilyModel model, string slug, FamilyModelConnector spec, Plane on, XYZ center) {
+        var key = FamilyModelMacros.StubOf(model, slug, spec) ?? throw new InvalidOperationException($"Connector '{slug}' has no stub form in the model.");
+        var stub = capture.FindElements(model.Forms[key]).OfType<Extrusion>().Single();
+        var face = MakeForms.FaceOn(stub.Document, stub, on) ?? throw new InvalidOperationException($"Connector '{slug}': its stub form '{key}' has no face on {spec.On}.");
+        return face.Evaluate((face.GetBoundingBox().Min + face.GetBoundingBox().Max) * 0.5).DistanceTo(center) < 1e-4 ? face
+            : throw new InvalidOperationException($"Connector '{slug}': its stub form '{key}' is not centred on {string.Join(" × ", spec.At)}.");
+    }
 
     /// <summary>
     ///     The stub of a duct connector on a reference line's end, and its outer face. The solid is sketched on the line's

@@ -36,10 +36,12 @@ internal static class FamilyRefs {
         var center = curve.CenterPointReference ?? throw new InvalidOperationException("Circle has no center reference.");
         foreach (var plane in spec.Center!) Align(doc, view, Resolve(doc, plane).Reference, center);
         if (curve.GeometryCurve is not Arc arc || arc.Reference is null) throw new InvalidOperationException("Circle has no arc reference.");
+        // A literal diameter takes no dimension: Revit refuses IsLocked on a diameter dimension (2026-10-06, HCB coil stubs;
+        // again 2026-11-23, where it failed every round stub with a literal size), and nothing else drives the circle, so it
+        // keeps the diameter it was drawn with, which is what capture reads back.
+        if (spec.Diameter?.Parameter is not { } label) return;
         var dimension = doc.Document.FamilyCreate.NewDiameterDimension(view, arc.Reference, arc.Center + arc.XDirection * arc.Radius * 0.5);
-        if (spec.Diameter?.Parameter is { } label) doc.LabelDimensions([(dimension, Param(doc, label))]);
-        // TODO: Revit refuses IsLocked on diameter dimensions (2026-10-06, HCB coil stubs); label it with a constant parameter instead.
-        else dimension.IsLocked = true;
+        doc.LabelDimensions([(dimension, Param(doc, label))]);
     }
 
     internal static bool IsCircle(Arc arc) => !arc.IsBound || Math.Abs(arc.Length - 2 * Math.PI * arc.Radius) < 1e-4;

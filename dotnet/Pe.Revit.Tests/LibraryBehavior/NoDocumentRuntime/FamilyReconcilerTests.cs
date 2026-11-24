@@ -406,6 +406,54 @@ public sealed class FamilyReconcilerTests {
         });
     }
 
+    /// <summary>
+    ///     RULING (main agent, 2026-11-23): the mandatory stub binds connectors the engine creates. A patch that leaves a
+    ///     captured family's connector as written plans nothing for it: no stub form, plane or dimension, no connector
+    ///     change, no refusal, wherever the connector sits. A patch that changes the connector makes it the engine's:
+    ///     it gets its stub and is recreated onto it.
+    /// </summary>
+    [TestCase("w6-revit-air-terminal.captured", "duct-supplyair")]
+    [TestCase("w8-revit-sprinkler.captured", "pipe-fireprotectiondry")]
+    public void A_parameter_patch_leaves_a_captured_familys_connectors_and_geometry_alone(string fixture, string connector) {
+        var geometry = new[] { "refPlanes", "refLines", "dimensions", "forms", "nested", "arrays", "connectors", "details" };
+        var text = File.ReadAllText(FixturePath(fixture));
+        // A captured current is what exists: nothing is expanded into it.
+        var current = FamilyModelJson.Parse(text, (_, _) => true).Value!;
+        (FamilyModelParseResult Desired, List<string> Changes) Plan(FamilyModel have, string patchJson) {
+            var patch = FamilyPatch.Parse(patchJson);
+            var desired = FamilyReconciler.Desired(have, patch);
+            return (desired, desired.Value is null ? [] : FamilyReconciler.Diff(desired.Value, have, UnitResolvers.Portable)
+                .Where(change => geometry.Contains(change.Section)).Select(change => $"{change.Section}:{change.Key}:{change.Kind}").ToList());
+        }
+
+        const string parameterOnly = """{"patch":{"parameters":{"PE_Test_Note":{"dataType":"Text","value":"x"}}}}""";
+        var (untouched, none) = Plan(current, parameterOnly);
+        Assert.Multiple(() => {
+            Assert.That(untouched.Diagnostics.Select(d => $"{d.Path} {d.Code}: {d.Message}"), Is.Empty);
+            Assert.That(untouched.Value, Is.Not.Null);
+            Assert.That(none, Is.Empty, "A parameter-only patch plans no geometry or connector change.");
+            Assert.That(untouched.Value!.Forms.Keys, Is.EquivalentTo(current.Forms.Keys));
+        });
+
+        // The same connector on a template plane, whose normal has no sign: still patchable, still untouched.
+        var moved = Newtonsoft.Json.Linq.JObject.Parse(text);
+        moved["connectors"]![connector]!["on"] = "Center (Front/Back)";
+        moved["connectors"]![connector]!["at"] = new Newtonsoft.Json.Linq.JArray("Center (Left/Right)", "Ref. Level");
+        var onDatum = FamilyModelJson.Parse(moved.ToString(), (_, _) => true).Value!;
+        var (datumDesired, datumChanges) = Plan(onDatum, parameterOnly);
+        Assert.That(datumDesired.Diagnostics.Where(d => d.Path.StartsWith("$.connectors", StringComparison.Ordinal)).Select(d => $"{d.Path} {d.Code}"), Is.Empty);
+        Assert.That(datumDesired.Value, Is.Not.Null);
+        Assert.That(datumChanges, Is.Empty);
+
+        // Changing the connector makes it one the engine creates: its stub is added and the connector is recreated on it,
+        // whether the patch changes a connector field or only asks for a stub.
+        foreach (var authored in new[] { """{"flowDirection":"Out"}""", """{"stub":"3in"}""" }) {
+            var (desired, changes) = Plan(current, "{\"patch\":{\"connectors\":{\"" + connector + "\":" + authored + "}}}");
+            Assert.That(desired.Diagnostics.Select(d => $"{d.Path} {d.Code}: {d.Message}"), Is.Empty, authored);
+            Assert.That(changes, Does.Contain($"forms:{connector}.stub:Add").And.Contain($"connectors:{connector}:Recreate"), authored);
+        }
+    }
+
     [Test]
     public void A_patch_null_deletes_and_empty_object_ensures() {
         var current = Load("a-box");

@@ -395,7 +395,7 @@ public sealed class FamilyModelContractTests {
 
     [Test]
     public void Connector_stub_expands_once_and_a_connector_may_ride_a_reference_line_end() {
-        var doc = Doc("""{"parameters":{"A":{"dataType":"Angle","value":"0deg","isInstance":true}},"refPlanes":{"Face":{"normal":"PlusY","at":"1ft"},"Level":{"normal":"PlusZ","at":"1ft"}},"refLines":{"line-1":{"on":"Center (Left/Right)","from":["Center (Front/Back)","Level"],"length":"6in","angleFrom":"Level","angle":"param:A"}},"connectors":{"pipe":{"domain":"Pipe","systemType":"HydronicSupply","on":"Face","at":["Center (Left/Right)","Level"],"shape":"Round","diameter":"1in","stub":"3in"},"bare":{"domain":"Pipe","systemType":"HydronicReturn","on":"Level","at":["Center (Left/Right)","Center (Front/Back)"],"diameter":"1in"},"power":{"domain":"Electrical","systemType":"PowerBalanced","on":"Face","at":["Center (Left/Right)","Level"]},"duct":{"domain":"Duct","systemType":"SupplyAir","on":"line:line-1.end","at":[],"shape":"Rectangular","width":"6in","height":"4in"}}}""");
+        var doc = Doc("""{"parameters":{"A":{"dataType":"Angle","value":"0deg","isInstance":true}},"refPlanes":{"Face":{"normal":"PlusY","at":"1ft"},"Level":{"normal":"PlusZ","at":"1ft"}},"refLines":{"line-1":{"on":"Center (Left/Right)","from":["Center (Front/Back)","Level"],"length":"6in","angleFrom":"Level","angle":"param:A"}},"connectors":{"pipe":{"domain":"Pipe","systemType":"HydronicSupply","on":"Face","at":["Center (Left/Right)","Level"],"shape":"Round","diameter":"1in","stub":"3in"},"bare":{"domain":"Pipe","systemType":"HydronicReturn","on":"Level","at":["Center (Left/Right)","Center (Front/Back)"],"diameter":"1in"},"power":{"domain":"Electrical","systemType":"PowerBalanced","on":"Face","at":["Center (Left/Right)","Level"]},"duct":{"domain":"Duct","systemType":"SupplyAir","on":"line:line-1.end","shape":"Rectangular","width":"6in","height":"4in"}}}""");
         var parsed = FamilyModelJson.Parse(doc);
         Assert.That(parsed.Diagnostics.Select(d => $"{d.Code} {d.Path}: {d.Message}"), Is.Empty);
         var model = parsed.Value!;
@@ -425,8 +425,71 @@ public sealed class FamilyModelContractTests {
         Assert.That(pinned.Value!.RefLines["line-1"].Length, Is.Null);
         Assert.That(FamilyModelJson.Parse(doc.Replace("\"length\":\"6in\",", "\"length\":\"6in\",\"to\":[\"Face\",\"Level\"],")).Diagnostics.Select(d => d.Code), Does.Contain(FamilyModelDiagnosticCodes.Required), "length and to exclude each other.");
         Assert.That(FamilyModelJson.Parse(doc.Replace("\"shape\":\"Rectangular\",\"width\":\"6in\",\"height\":\"4in\"", "\"shape\":\"Round\",\"diameter\":\"6in\"")).Diagnostics.Select(d => d.Code), Does.Contain(FamilyModelDiagnosticCodes.SlotNotLegalForKind), "A round duct on a line end has no stub recipe, so it is refused.");
-        var withAt = FamilyModelJson.Parse(doc.Replace("\"at\":[],", "\"at\":[\"Center (Left/Right)\",\"Level\"],"));
+        var withAt = FamilyModelJson.Parse(doc.Replace("\"on\":\"line:line-1.end\",", "\"on\":\"line:line-1.end\",\"at\":[\"Center (Left/Right)\",\"Level\"],"));
         Assert.That(withAt.Diagnostics.Select(d => d.Code), Does.Contain(FamilyModelDiagnosticCodes.CenterTwoPlanes), "A line end is the position; at planes are refused.");
+        // `at` is omitted on a line end and never written back; `"at": []` still parses. Elsewhere a missing `at` names itself.
+        Assert.That(FamilyModelJson.Serialize(model), Does.Not.Contain("\"at\": []"));
+        Assert.That(FamilyModelJson.Parse(doc.Replace("\"on\":\"line:line-1.end\",", "\"on\":\"line:line-1.end\",\"at\":[],")).Diagnostics, Is.Empty);
+        var noAt = FamilyModelJson.Parse(doc.Replace("\"on\":\"Face\",\"at\":[\"Center (Left/Right)\",\"Level\"],\"shape\"", "\"on\":\"Face\",\"shape\""));
+        Assert.That(noAt.Diagnostics.Select(d => $"{d.Code} {d.Path}"), Does.Contain($"{FamilyModelDiagnosticCodes.CenterTwoPlanes} $.connectors.pipe.at"));
+        Assert.That(noAt.Diagnostics.Select(d => d.Code), Does.Not.Contain(FamilyModelDiagnosticCodes.InvalidJson));
+    }
+
+    /// <summary>
+    ///     RULING (main agent, 2026-11-23): the mandatory stub binds connectors the engine creates. A connector the caller
+    ///     says already exists as written is not expanded and not refused, wherever it sits; `stub` restated on a
+    ///     connector that has its stub re-drives the one dimension holding its depth, or is refused by name.
+    /// </summary>
+    [Test]
+    public void An_existing_connector_takes_no_stub_and_a_restated_depth_resizes_or_refuses() {
+        foreach (var fixture in new[] { "w6-revit-air-terminal.captured.json", "w8-revit-sprinkler.captured.json" }) {
+            var text = File.ReadAllText(Path.Combine(FixtureDir, fixture));
+            var kept = FamilyModelJson.Parse(text, (_, _) => true);
+            var created = FamilyModelJson.Parse(text);
+            Assert.That(kept.Value, Is.Not.Null, fixture);
+            Assert.That(kept.Value!.Forms.Keys.Concat(kept.Value.RefPlanes.Keys).Concat(kept.Value.Dimensions.Keys).Where(k => k.Contains(".stub")), Is.Empty, fixture + ": an existing connector gains nothing.");
+            Assert.That(created.Value!.Forms.Keys.Count(k => k.EndsWith(".stub", StringComparison.Ordinal)), Is.EqualTo(1), fixture + ": the same connector, authored, gets its stub.");
+        }
+        // A duct connector on a template plane (unsigned normal): refused when the engine must create it, left alone when it exists.
+        var onDatum = Doc("""{"connectors":{"duct":{"domain":"Duct","systemType":"SupplyAir","on":"Center (Front/Back)","at":["Center (Left/Right)","Ref. Level"],"shape":"Round","diameter":"6in"}}}""");
+        Assert.That(FamilyModelJson.Parse(onDatum).Diagnostics.Select(d => d.Code), Does.Contain(FamilyModelDiagnosticCodes.UnknownReference));
+        Assert.That(FamilyModelJson.Parse(onDatum, (_, _) => true).Diagnostics, Is.Empty);
+
+        var built = FamilyModelJson.Parse(Doc("""{"refPlanes":{"Face":{"normal":"PlusY","at":"1ft"}},"connectors":{"pipe":{"domain":"Pipe","systemType":"HydronicSupply","on":"Face","at":["Center (Left/Right)","Ref. Level"],"diameter":"1in","stub":"3in"}}}""")).Value!;
+        string Restated(FamilyModel m, string depth, bool captureNames = false) {
+            var o = JObject.Parse(FamilyModelJson.Serialize(m));
+            o["connectors"]!["pipe"]!["stub"] = depth;
+            if (captureNames)
+                foreach (var (section, was, now) in new[] { ("forms", "pipe.stub", "extrusion"), ("dimensions", "pipe.stub.depth", "lock-face-pipe-stub") }) {
+                    o[section]![now] = o[section]![was];
+                    ((JObject)o[section]!).Remove(was);
+                }
+            return o.ToString();
+        }
+        // A `param:` depth re-drives the dimension that holds the stub's depth: never a name collision.
+        built.Parameters["Stub Depth"] = new FamilyModelParameter { DataType = DataType.Length, Value = PortableValue.Parse("5in") };
+        var resized = FamilyModelJson.Parse(Restated(built, "param:Stub Depth"));
+        Assert.Multiple(() => {
+            Assert.That(resized.Diagnostics.Select(d => $"{d.Code} {d.Path}: {d.Message}"), Is.Empty);
+            Assert.That(resized.Value!.Dimensions["pipe.stub.depth"].Label, Is.EqualTo("Stub Depth"));
+            Assert.That(resized.Value.Dimensions["pipe.stub.depth"].Locked, Is.Null);
+            Assert.That(resized.Value.Forms.Count, Is.EqualTo(built.Forms.Count));
+            Assert.That(resized.Value.Connectors["pipe"].Stub, Is.Null);
+        });
+        // The same stub under capture's names: the depth dimension is found by what it spans, not by its key.
+        var captured = FamilyModelJson.Parse(Restated(built, "param:Stub Depth", captureNames: true));
+        Assert.That(captured.Diagnostics.Select(d => $"{d.Code} {d.Path}: {d.Message}"), Is.Empty);
+        Assert.That(captured.Value!.Forms.ContainsKey("extrusion"), Is.True);
+        Assert.That(captured.Value.Dimensions["lock-face-pipe-stub"].Label, Is.EqualTo("Stub Depth"));
+        // The depth it already has changes nothing; another literal cannot move an existing plane and is refused at the slot.
+        var same = FamilyModelJson.Parse(Restated(built, "3in"));
+        Assert.That(same.Diagnostics, Is.Empty);
+        Assert.That(FamilyModelJson.Serialize(same.Value!), Is.EqualTo(FamilyModelJson.Serialize(built)));
+        var refusal = new[] { $"{FamilyModelDiagnosticCodes.SlotNotLegalForKind} $.connectors.pipe.stub" };
+        Assert.That(FamilyModelJson.Parse(Restated(built, "5in")).Diagnostics.Select(d => $"{d.Code} {d.Path}"), Is.EqualTo(refusal));
+        // No single dimension holds the depth: refused at the slot too.
+        built.Dimensions.Remove("pipe.stub.depth");
+        Assert.That(FamilyModelJson.Parse(Restated(built, "param:Stub Depth")).Diagnostics.Select(d => $"{d.Code} {d.Path}"), Is.EqualTo(refusal));
     }
 
     [Test]
