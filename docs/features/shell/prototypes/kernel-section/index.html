@@ -1,0 +1,286 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Work ticket press · Pe.Tools</title>
+  <link rel="stylesheet" href="press.css">
+</head>
+<body>
+  <main class="lesson">
+    <header class="masthead">
+      <span>Pe.Tools <span class="masthead-divider">/</span> Shell kernel</span>
+      <nav aria-label="Companion lessons">
+        <a id="timing-link" href="timing.html">Commit timing</a>
+        <a href="lineage.html">Save As lineage</a>
+      </nav>
+    </header>
+
+    <header class="intro">
+      <h1>The Work ticket press</h1>
+      <p>A command takes a ticket for the edit you send to Revit. Operate the press, then see which ticket recovery can clear after the host crashes.</p>
+    </header>
+
+    <section class="bench" aria-label="Interactive WorkCommit trace">
+      <div class="instrument">
+        <div class="instrument-head">
+          <span>WorkCommit</span>
+          <span>Model replay</span>
+        </div>
+        <div id="press-art"></div>
+      </div>
+
+      <section class="operations" aria-label="Operate the press">
+        <div class="step-reading" aria-live="polite" aria-atomic="true">
+          <p class="counter" id="step-counter">WorkCommit</p>
+          <h2 id="step-title">Loading the press</h2>
+          <p id="step-note"></p>
+        </div>
+        <div id="fork" class="fork" hidden>
+          <h3>While Revit runs</h3>
+          <button type="button" class="primary" id="restage">Stage the same value again</button>
+          <button type="button" id="unchanged">Leave Work as it is</button>
+        </div>
+        <div class="controls">
+          <button type="button" id="back" aria-label="Previous step" disabled>← Back</button>
+          <button type="button" class="primary" id="next" disabled>Admit command →</button>
+        </div>
+        <div class="endings" id="endings" hidden>
+          <button type="button" id="compare">Replay the other outcome</button>
+          <button type="button" id="reset">Start over</button>
+        </div>
+      </section>
+    </section>
+
+    <section class="inspector" aria-labelledby="inspector-title">
+      <div class="inspector-head">
+        <h2 id="inspector-title">Inspect the press</h2>
+        <div id="parts" class="part-controls" aria-label="Press parts"></div>
+      </div>
+      <div class="inspection" id="inspection" aria-live="polite">
+        <h3 id="part-title">Staged Work</h3>
+        <div>
+          <p id="part-copy"></p>
+          <details id="part-evidence">
+            <summary>Source and boundary</summary>
+            <div id="part-sources"></div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="references" aria-label="Model and architecture references">
+      <details><summary>Architecture and source map</summary><div id="architecture"></div></details>
+      <details><summary>Baseline and model coverage</summary><div id="coverage"></div></details>
+      <details><summary>Current model record</summary><p id="model-source"></p><pre id="raw"></pre></details>
+    </section>
+  </main>
+  <script src="model.js"></script>
+  <script src="evidence.js"></script>
+  <script src="press.js"></script>
+  <script>
+    const model = window.kernelModel;
+    const evidence = window.kernelEvidence ?? {};
+    const $ = (id) => document.getElementById(id);
+    const scenarios = model?.scenarios ?? { restaged: { steps: model?.steps ?? [] } };
+    const partLabels = {
+      work: 'Staged Work', journal: 'Journal', drive: 'Drive', ram: 'Ram',
+      sdk: 'SDK witness', retirement: 'Retirement',
+    };
+    const partNotes = {
+      work: ['Work can still be edited while the write is in flight. Staging the same value again creates a newer edit version.', ['human', 'pea', 'declaration']],
+      journal: ['The host keeps the admitted command and the native answer in a durable row. The answer can carry a retirement target.', ['journal', 'admission']],
+      drive: ['The executor enters once and sends the native request. Recovery reads the stored answer and retirement target.', ['executor', 'bridge']],
+      ram: ['The native write targets Revit. A host crash can leave its outcome unknown to the host until the SDK resolves it.', ['revit', 'bridge']],
+      sdk: ['Native attempt identity lets the host recover the outcome for the original dispatch.', ['sdk']],
+      retirement: ['The host compares the consumed edit with the latest writer revision. An edit staged again during dispatch stays in Work.', ['journal', 'declaration']],
+    };
+    const architecture = {
+      human: 'Human', pea: 'Pea', declaration: 'Product contracts', admission: 'Host admission',
+      journal: 'Action journal', executor: 'Executor', demand: 'Read demand',
+      projection: 'Host and browser projections', kernel: 'Web shell kernel', bridge: 'Private bridge',
+      revit: 'Revit payload', sdk: 'Pe.Revit.Sdk',
+    };
+    const nextLabels = {
+      Admit: 'Admit command', Dispatch: 'Dispatch to Revit', Crash: 'Crash the host',
+      SdkAnswer: 'Read SDK outcome', Recover: 'Check retirement', RecordRetire: 'Record completion',
+    };
+    let scenario = 'restaged';
+    let stepIndex = 0;
+    let kept = false;
+    let displayed;
+    let selected = 'work';
+    let press;
+    const partButtons = new Map();
+
+    function make(tag, text) {
+      const element = document.createElement(tag);
+      element.textContent = text;
+      return element;
+    }
+
+    function sourceLink({ path, line, label, url }) {
+      const link = make('a', label ?? path);
+      link.href = url ?? ('../../../../../' + path + (line ? '#L' + line : ''));
+      link.title = path + (line ? ':' + line : '');
+      if (line) link.append(make('span', ' · L' + line));
+      return link;
+    }
+
+    function appendEvidence(parent, proof, title) {
+      if (!proof) return;
+      if (title) parent.append(make('h4', title));
+      if (proof.summary) parent.append(make('p', proof.summary));
+      if (proof.sources?.length) {
+        const list = make('ul', '');
+        for (const source of proof.sources) {
+          const item = make('li', '');
+          item.append(sourceLink(source));
+          list.append(item);
+        }
+        parent.append(list);
+      }
+      if (proof.limits) {
+        parent.append(make('p', Array.isArray(proof.limits) ? proof.limits.join(' ') : proof.limits));
+      }
+    }
+
+    function inspect(id, update = true) {
+      if (!partButtons.has(id)) return;
+      selected = id;
+      press?.select?.(id);
+      const [note, sources] = partNotes[id];
+      $('part-title').textContent = partLabels[id];
+      $('part-copy').textContent = note;
+      $('part-sources').replaceChildren();
+      for (const source of sources) {
+        appendEvidence($('part-sources'), evidence[source], sources.length > 1 ? architecture[source] : null);
+      }
+      for (const [key, button] of partButtons) button.setAttribute('aria-pressed', String(key === id));
+      if (update) updateAddress();
+    }
+
+    function updateAddress() {
+      const hash = '#' + new URLSearchParams({ outcome: scenario, step: stepIndex + 1, part: selected, ...(kept ? { kept: '1' } : {}) });
+      if (location.hash !== hash) history.pushState(null, '', hash);
+    }
+
+    function steps() {
+      return scenarios[scenario]?.steps ?? [];
+    }
+
+    function restoreAddress() {
+      const params = new URLSearchParams(location.hash.slice(1));
+      const requested = params.get('outcome');
+      scenario = Object.hasOwn(scenarios, requested) ? requested : 'restaged';
+      kept = scenario === 'unchanged' && params.get('kept') === '1';
+      const index = Number(params.get('step')) - 1;
+      render(Number.isInteger(index) ? index : 0, false);
+      inspect(partButtons.has(params.get('part')) ? params.get('part') : 'work', false);
+    }
+
+    function render(index, update = true, animate = false) {
+      const trace = steps();
+      if (!trace.length) {
+        $('step-title').textContent = 'Model replay unavailable';
+        $('step-note').textContent = 'Open this page alongside its model.js file.';
+        return;
+      }
+      stepIndex = Math.min(Math.max(index, 0), trace.length - 1);
+      const step = trace[stepIndex];
+      const following = trace[stepIndex + 1];
+      const choosing = step.action === 'Dispatch' && !kept && Boolean(scenarios.unchanged?.steps.length);
+      const finished = !following;
+      const counter = choosing ? 'Choose what happens during dispatch' :
+        (kept || stepIndex > trace.findIndex(({ action }) => action === 'Dispatch')) && scenarios.unchanged
+          ? scenario === 'restaged' ? 'Same value restaged' : 'Work left unchanged'
+          : 'Command recovery';
+
+      $('step-counter').textContent = counter + ' · ' + (stepIndex + 1) + ' / ' + trace.length;
+      $('step-title').textContent = step.label;
+      $('step-note').textContent = step.note;
+      $('timing-link').href = 'timing.html?' + new URLSearchParams({ outcome: scenario, step: stepIndex + 1 });
+      $('fork').hidden = !choosing;
+      $('back').disabled = stepIndex === 0;
+      $('next').hidden = choosing || finished;
+      $('next').disabled = choosing || finished;
+      $('next').textContent = (nextLabels[following?.action] ?? following?.label ?? 'Next') + ' →';
+      $('endings').hidden = !finished;
+      $('compare').hidden = !scenarios.unchanged?.steps.length;
+      $('model-source').replaceChildren(sourceLink({ path: model.source, line: step.line, label: step.action }));
+      $('raw').textContent = JSON.stringify(step.raw ?? step, null, 2);
+      press?.render(step, animate ? displayed : undefined, { canRestage: choosing });
+      displayed = step;
+      if (update) updateAddress();
+    }
+
+    function choose(key) {
+      const trace = scenarios[key]?.steps;
+      if (!trace?.length) return;
+      const dispatch = trace.findIndex(({ action }) => action === 'Dispatch');
+      const animate = key === scenario && steps()[stepIndex]?.action === 'Dispatch';
+      scenario = key;
+      kept = key === 'unchanged';
+      render(kept ? dispatch : dispatch + 1, true, animate && !kept);
+      $('next').focus();
+    }
+
+    for (const [id, label] of Object.entries(partLabels)) {
+      const button = make('button', label);
+      button.type = 'button';
+      button.setAttribute('aria-controls', 'inspection');
+      button.addEventListener('click', () => inspect(id));
+      $('parts').append(button);
+      partButtons.set(id, button);
+    }
+    for (const [id, label] of Object.entries(architecture)) {
+      const group = make('details', '');
+      group.append(make('summary', label));
+      appendEvidence(group, evidence[id]);
+      $('architecture').append(group);
+    }
+    for (const id of ['wave2', 'models']) appendEvidence($('coverage'), evidence[id]);
+    press = window.ticketPress?.mount($('press-art'), {
+      inspect,
+      operate(action) {
+        if (action === 'dispatch' && steps()[stepIndex + 1]?.action === 'Dispatch') $('next').click();
+        if (action === 'restage' && !$('fork').hidden) choose('restaged');
+      }
+    });
+    if (!press) $('press-art').append(make('p', 'Press drawing unavailable. The trace and source notes remain operable.'));
+
+    $('back').addEventListener('click', () => {
+      if (kept && steps()[stepIndex]?.action === 'Dispatch') {
+        kept = false;
+        render(stepIndex);
+        $('unchanged').focus();
+      } else render(stepIndex - 1);
+    });
+    $('next').addEventListener('click', () => {
+      render(stepIndex + 1, true, true);
+      if (!$('fork').hidden) $('restage').focus();
+      if (!$('endings').hidden) ($('compare').hidden ? $('reset') : $('compare')).focus();
+    });
+    $('restage').addEventListener('click', () => choose('restaged'));
+    $('unchanged').addEventListener('click', () => choose('unchanged'));
+    $('compare').addEventListener('click', () => choose(scenario === 'restaged' ? 'unchanged' : 'restaged'));
+    $('reset').addEventListener('click', () => {
+      scenario = 'restaged';
+      kept = false;
+      render(0);
+      $('next').focus();
+    });
+    window.addEventListener('popstate', restoreAddress);
+    window.addEventListener('hashchange', restoreAddress);
+    window.addEventListener('keydown', (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          event.target.closest?.('a, button, input, textarea, select, summary, [role=button]')) return;
+      if (event.key === 'ArrowRight' && !$('next').disabled) $('next').click();
+      else if (event.key === 'ArrowLeft' && !$('back').disabled) $('back').click();
+      else return;
+      event.preventDefault();
+    });
+    restoreAddress();
+  </script>
+</body>
+</html>

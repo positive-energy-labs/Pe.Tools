@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Save As · Pe.Tools</title>
+<style>
+:root{color-scheme:dark;--ink:#e5eae6;--muted:#a7b2ae;--line:#414b48;--on:#c3dc96;--paper:#191f20}*{box-sizing:border-box}body{margin:0;background:#111618;color:var(--ink);font:15px/1.5 "Segoe UI",sans-serif}main{max-width:1080px;margin:auto;padding:clamp(16px,4vw,48px)}header,nav,.toolbar,.readback{display:flex;gap:18px;justify-content:space-between;align-items:center;flex-wrap:wrap}header{border-bottom:1px solid var(--line);padding-bottom:15px}header,small,dt,.oper,button,.tag{font:12px/1.5 Consolas,monospace}.tag,small,dt{letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}a{color:var(--on);text-underline-offset:4px}h1{font-size:clamp(40px,7vw,76px);letter-spacing:-.065em;line-height:.98;margin:30px 0 12px}.lead{max-width:66ch;color:var(--muted);margin:0 0 26px}.panel{border:1px solid var(--line);background:var(--paper);padding:clamp(12px,3vw,32px);background-image:radial-gradient(#33403d 1px,transparent 1px);background-size:16px 16px}.rail{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid #64706a;background:#2a3333;box-shadow:0 5px 0 #303a3c,0 6px 0 #55605d}.meter{border-right:1px solid #59655f;padding:clamp(9px,2.2vw,22px)}.meter:last-child{border:0}.glass{margin-top:12px;background:#101615;border:1px solid #505b58;box-shadow:inset 0 2px 4px #050606;padding:12px;color:var(--on);font:clamp(18px,3vw,30px)/1.15 Consolas,monospace;min-height:2.4em;display:flex;align-items:center;overflow-wrap:anywhere}.counts{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:22px}.counts span{display:flex;align-items:baseline;gap:10px}.counts b{background:#171e1a;border:1px solid #647163;color:var(--on);font:20px/1.2 Consolas,monospace;padding:3px 6px}.readback{margin:24px 0;align-items:start}.readback article{flex:1;min-width:210px}.readback h2{font-size:23px;margin:4px 0}.readback p{margin:0}.toolbar{padding:15px 0;border-block:1px solid var(--line)}button{cursor:pointer;background:#202829;color:var(--ink);border:1px solid var(--line);padding:8px 14px}button:disabled{opacity:.4}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--on);outline-offset:2px}.toolbar input{flex:1;accent-color:var(--on);min-width:65px}.summary{display:grid;grid-template-columns:1fr 1fr 1fr;gap:15px}.summary dd{margin:4px 0;color:var(--ink)}footer{margin-top:18px;color:var(--muted);font-size:13px}@media(max-width:560px){.meter{padding:6px}.glass{padding:4px;font-size:16px}.summary{grid-template-columns:1fr;gap:5px}.summary dl{margin:4px 0}.meter small{font-size:10px}}
+
+.rail{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;border:0;box-shadow:none;background:none}.ticket{position:relative;padding:clamp(14px,3vw,25px);background:#d8dccc;color:#26322d;border-radius:3px 14px 3px 3px;border-bottom:4px solid #939b8f;box-shadow:0 5px 8px #1116}.ticket small{color:#48564d}.ticket h2{font:600 clamp(27px,5vw,44px)/1 Consolas,monospace;margin:16px 0;letter-spacing:-.08em}.pilot{display:inline-block;width:13px;height:13px;background:#37463e;border:3px double #a0a69a;border-radius:100%;margin-right:6px;vertical-align:middle}.ticket[data-landed="true"] .pilot{background:#e6af4c;box-shadow:0 0 0 3px #c89c582c}.ticket dl{border-top:1px dashed #828d7a;padding-top:12px;margin:14px 0 0}.ticket dt{color:#4b594e}.ticket dd{font:600 20px Consolas,monospace;margin:4px 0}.statusPlate{display:block;margin:10px 0;font:600 clamp(15px,3vw,24px) Consolas,monospace}.pair{margin:3px 0;font:16px Consolas,monospace}.toolbar{margin-bottom:14px}
+</style><main>
+<header><span>Pe.Tools / WorkLineage</span><nav><a href="index.html">Kernel section</a><a href="timing.html">Commit recorder</a></nav></header>
+<h1>Same keys, two saves</h1><p class="lead">A Save As moves Work before the shell finishes installing the change. If installation fails, a durable record identifies the event on retry. A later save can use the very same pair of document keys.</p>
+<div class="panel"><div class="rail" id="events"></div><div class="counts"><span><small>Shell install failures</small><b id="failures"></b></span></div></div>
+<div class="readback" aria-live="polite"><article><small id="number"></small><h2 id="caption"></h2><p id="note"></p></article><code id="operator"></code></div>
+<div class="toolbar"><button id="back" aria-label="Previous lineage state">←</button><input id="range" type="range" aria-label="Lineage state" min="0" step="1"><button id="forward" aria-label="Next lineage state">→</button></div>
+<footer>Each card represents one modeled native event. The amber lamp means its landed record is still present. <a id="source">Inspect the model action</a>.</footer></main>
+<script src="lineage.js"></script><script>
+const frames=window.lineageModel.steps,field=id=>document.getElementById(id),range=field('range');
+range.max=frames.length-1;
+for (const i of [1,2]) {
+ const ticket=document.createElement('article');
+ ticket.className='ticket';ticket.id='event'+i;
+ ticket.innerHTML='<small>Save As event</small><h2>e'+i+'</h2><div class="pair"></div><strong class="statusPlate"></strong><div><i class="pilot"></i><span class="record"></span></div><dl><dt>Work moves</dt><dd></dd></dl>';
+ field('events').append(ticket);
+}
+function show(index){
+ const frame=frames[index],raw=frame.raw;range.value=index;
+ for(const i of [1,2]){
+  const ticket=field('event'+i),marked=raw['marked'+i];
+  ticket.dataset.landed=marked;
+  ticket.querySelector('.pair').textContent='Document keys '+[...raw['pair'+i]].join(' → ');
+  ticket.querySelector('.statusPlate').textContent=raw['event'+i];
+  ticket.querySelector('.record').textContent=marked?'Record present':'No landed record';
+  ticket.querySelector('dd').textContent=raw['moves'+i];
+ }
+ field('failures').textContent=raw.installFailures;
+ field('number').textContent='State '+String(index).padStart(2,'0')+' / '+String(frames.length-1).padStart(2,'0');
+ field('caption').textContent=frame.label;field('operator').textContent=frame.action;field('note').textContent=frame.note;
+ field('source').href='../../../../../'+window.lineageModel.source+'#L'+frame.line;
+ field('back').disabled=index===0;field('forward').disabled=index===frames.length-1;
+}
+field('back').onclick=()=>show(+range.value-1);field('forward').onclick=()=>show(+range.value+1);range.oninput=()=>show(+range.value);show(0);
+</script></html>
