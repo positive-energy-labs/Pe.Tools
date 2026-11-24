@@ -81,7 +81,7 @@ function splits(node: LayoutNode | null): Split[] {
 }
 
 /** The smallest extent `node` holds along `axis` with only `open` leaves drawn. */
-export function minimumExtent(
+function minimumExtent(
   node: LayoutNode,
   axis: Axis,
   open: ReadonlySet<string>,

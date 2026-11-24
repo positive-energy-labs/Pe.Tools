@@ -1,8 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { pane, split, type LayoutNode } from "@pe/agent-contracts";
 import { COMPACT_WIDTH, hardFloor, solveFrame, type FrameInput } from "./solve";
-import { reduceLayout } from "@pe/kit";
-import { ductsData } from "@pe/duct-systems-web/route";
 
 // ponytail: a seeded loop over a small generator, not fast-check (not installed, and not added).
 function random(seed: number) {
@@ -302,26 +300,59 @@ test("a frame's hard floor holds measured floors and rails, not declared fold pr
   expect(floor({})).toBe(32 + 8);
 });
 
-// S7c (J4b): the ducts route in the desk's tool sheet. A press opened nothing at 464 px (the
-// route was already under its own floor) and, at 896 px, folded Systems and Design while Rulings
-// stayed folded: an expanded leaf that did not fit stopped every leaf after it from opening.
+// S7c (J4b): a route shaped as the desk's tool sheet drew one (its subject gates closed). A press
+// opened nothing at 464 px (the route was already under its own floor) and, at 896 px, folded the
+// list and the detail while the notes stayed folded: an expanded leaf that did not fit stopped
+// every leaf after it from opening.
+const sheet = split(
+  "sidebar",
+  {
+    axis: "h",
+    sized: "start",
+    size: 420,
+    minSize: 280,
+    maxSize: 760,
+    minOtherSize: 400,
+    rails: { start: { title: "List" } },
+  },
+  split(
+    "stack",
+    { axis: "v", sized: "end", size: 300 },
+    pane("list"),
+    split("lower", { axis: "v", sized: "end", size: 220 }, pane("rules"), pane("detail")),
+  ),
+  split(
+    "drawing",
+    {
+      axis: "h",
+      sized: "end",
+      size: 340,
+      minSize: 260,
+      maxSize: 520,
+      minOtherSize: 360,
+      rails: { end: { title: "Notes" } },
+    },
+    pane("picture"),
+    pane("notes"),
+  ),
+);
 test("a press opens the leaf it names, and folds nothing else to do it", () => {
-  const ducts = reduceLayout(ductsData.layout as LayoutNode, () => false)!;
   const solve = (width: number, height: number, folded: string[], expanded: string | null) =>
     solveFrame({
-      tree: ducts,
+      tree: sheet,
       measured: { viewport: { width, height }, caption: null, minimums: {}, rail: 32, gutter: 8 },
       pose: { sizes: {}, folded },
       history: { focused: null, expanded },
     }).folded;
-  // 464 px: the route is under its own floor, so everything that can fold has. Unfold Systems
-  // shows Systems and folds nothing (Design, which costs no width there, may open with it).
+  // 464 px: the route is under its own floor, so everything that can fold has. Unfolding the list
+  // shows it and folds nothing (the detail, which costs no width there, may open with it).
   const narrow = solve(464, 760, [], null);
-  expect(narrow).toEqual(["design", "e-inbox", "e-systems"]);
-  const pressed = solve(464, 760, [], "e-systems");
-  expect(pressed).not.toContain("e-systems");
+  expect(narrow).toEqual(["detail", "list", "notes"]);
+  const pressed = solve(464, 760, [], "list");
+  expect(pressed).not.toContain("list");
   for (const id of pressed) expect(narrow).toContain(id);
-  // 896 px: Rulings folded by the person; Unfold Rulings opens it and Systems and Design stay open.
-  expect(solve(896, 809, ["e-inbox"], null)).toEqual(["e-inbox"]);
-  expect(solve(896, 809, [], "e-inbox")).toEqual([]);
+  // 896 px: the notes folded by the person; unfolding them opens them and the list and the detail
+  // stay open.
+  expect(solve(896, 809, ["notes"], null)).toEqual(["notes"]);
+  expect(solve(896, 809, [], "notes")).toEqual([]);
 });
