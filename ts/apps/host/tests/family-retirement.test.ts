@@ -88,7 +88,7 @@ effectTest(
       expect(result).toMatchObject({ native: answer });
       // The journal evaluates the declaration over the recorded answer: it confirms no cell.
       const declared = executor.retire!(
-        executor.prepared.parse(prepared),
+        prepared,
         [{ kind: "native", key: "families.apply", input: prepared.input, result: answer }],
         {},
       );
