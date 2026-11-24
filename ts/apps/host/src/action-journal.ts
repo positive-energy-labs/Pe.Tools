@@ -9,7 +9,9 @@ import type {
 import { claimRejected, type CommandEnvironment } from "./command-executor.ts";
 import { CommandRejected, StepFailure, io, refused } from "@pe/host-internal/command-executor";
 import { readJournalSnapshot } from "./journal-snapshot.ts";
-import { writeAct } from "./read-fences.ts";
+import { recordRead, writeAct } from "./read-fences.ts";
+import { readScope } from "@pe/host-internal/dispatch";
+import { commandCatalogAxes } from "../../../packages/agent-contracts/src/command-axes.ts";
 import { validateNativeInput } from "./native-input.ts";
 import type { ReadOwner } from "./reads/read-ownership.ts";
 import { bindActionDispatch, type DispatchRefusal } from "./action-dispatch.ts";
@@ -2003,7 +2005,18 @@ export class ActionJournal implements ReceiptReader {
         await this.waitForTurn(row.id, retirementOnly);
         if (row.prepared.state !== "ready") {
           const value = structuredClone(
-            executor.prepared.parse((await binding?.prepare?.()) ?? null),
+            executor.prepared.parse(
+              // Owner ruling 5: only a Read command's prepare is a read for its caller; a write's own
+              // re-read never fences itself.
+              (await (Object.entries(commandCatalogAxes).some(
+                ([key, axes]) => key === row.key && axes.effect === "Read",
+              )
+                ? readScope.run(
+                    (act) => recordRead(row.caller, act),
+                    () => binding?.prepare?.(),
+                  )
+                : binding?.prepare?.())) ?? null,
+            ),
           );
           await this.export(row.id, "preparation.json", value);
           await save((current) => ({ ...current, prepared: { state: "ready", value } }));

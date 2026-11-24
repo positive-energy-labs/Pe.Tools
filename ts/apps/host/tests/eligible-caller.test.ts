@@ -47,6 +47,7 @@ test.each(["/call", "/native"])("eligible caller witness at %s", async (door) =>
     freshness: { freshnessGeneration: "witness:0" },
     cost: {},
     outcome: "native-acknowledged" as const,
+    ranOn: null,
   };
   const session = sessionView({
     ...hostOwnership,

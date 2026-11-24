@@ -382,6 +382,7 @@ test.each([
                 freshness: { freshnessGeneration: null, freshnessEvidence: "unavailable" as const },
                 cost: {},
                 outcome: "native-acknowledged" as const,
+                ranOn: null,
               })),
             ),
           );

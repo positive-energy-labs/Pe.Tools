@@ -8,6 +8,7 @@ import type {
 } from "./request-contracts.d.ts";
 import { Clock, Context, Deferred, Effect, Exit, Queue, Ref, Schema } from "effect";
 import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   DocumentActTarget,
   DocumentRef,
@@ -29,13 +30,23 @@ import type {
 } from "@pe/host-contracts/contracts";
 
 type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };
+/**
+ * Owner ruling 5: who remembers a catalogued read's confirmed open. The journal sets it around an
+ * action's prepare, so a plan's read (any reader, not only shared flights) fences its caller's write.
+ */
+export const readScope = new AsyncLocalStorage<(act: DocumentActTarget) => void>();
+
 export type ShellDispatchPort = {
   capture(target: DocumentActTarget): ShellDispatchFence;
   refusal(fence: ShellDispatchFence): ShellActRefusal | undefined;
 };
 /** Job-owned evidence; no completed-id registry. Freshness must be supplied by read admission. */
 export interface NativeDispatchHandle {
-  readonly answer: Effect.Effect<NativeAnswer<unknown, "unavailable">, DoorFailure>;
+  /** `ranOn`: the exact act of the open the reply confirmed (owner ruling 5); null when none. */
+  readonly answer: Effect.Effect<
+    NativeAnswer<unknown, "unavailable"> & { readonly ranOn: DocumentActTarget | null },
+    DoorFailure
+  >;
   readonly terminal: Effect.Effect<NativeOutcome>;
 }
 
@@ -942,10 +953,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       for (const session of (yield* Ref.get(sessions)).values()) {
         const request = (yield* Ref.get(session.requests)).get(requestId);
         if (!request) continue;
-        const target = {
-          session: session.sessionId,
-          document: null,
-        };
+        const target = { session: session.sessionId, document: null, ranOn: null };
         if (request.phase === "dispatched") {
           const result = yield* invokeSession(
             session,
@@ -999,7 +1007,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
                   requestId: named,
                   message: `Request '${named}' is not in flight; nothing to cancel.`,
                 },
-                target: { session: live.sessionId, document: null },
+                target: { session: live.sessionId, document: null, ranOn: null },
               };
       }
       // New work targets only an attached session; a session in reconciliation takes none.
@@ -1017,7 +1025,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         );
         return {
           value: result.value,
-          target: { session: session.sessionId, document: null },
+          target: { session: session.sessionId, document: null, ranOn: null },
         };
       }
 
@@ -1085,6 +1093,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       // Interruption-safe enqueue: nothing below allocates a place (depth, request, job) before
       // `leave` is installed to retire it, and the waiter is interruptible only while it waits.
       const command = ports.command();
+      const reader = writes ? undefined : readScope.getStore();
       const wireId = requestId ?? randomUUID();
       const handle = yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -1178,7 +1187,11 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       return {
         terminal: handle.terminal,
         nativeRequestId: handle.nativeRequestId,
-        answer: Effect.map(handle.answer, (result) => ({
+        answer: Effect.map(handle.answer, (result) => {
+          const act =
+            ranOn(state.openDocuments.find((row) => row.openId === result.openDocumentId)) ?? null;
+          if (reader && act) reader(act);
+          return {
           value: result.value,
           target: {
             session: session.sessionId,
@@ -1190,10 +1203,17 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               state.openDocuments.find((document) => document.openId === result.openDocumentId)
                 ?.address ?? null,
             documentKey: result.openDocumentId ? targetDocumentKey : undefined,
+            // The open the reply confirmed, as this dispatch's own cut saw it: a reopen mints a new
+            // openId, so the act names exactly the lifetime the op ran on (owner ruling 5).
+            ranOn: act,
           },
-        })),
+          };
+        }),
       };
     });
+
+    const ranOn = (row?: { key?: string | null; fence?: unknown }) =>
+      documentActTargetSchema.safeParse({ key: row?.key, fence: row?.fence }).data;
 
     /** Cancel uses invoke(op.cancel), which bypasses the line and never becomes a queued job. */
     const invokeHandle = Effect.fn("Dispatcher.invokeHandle")(function* (
@@ -1241,6 +1261,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           freshness: { freshnessGeneration: null, freshnessEvidence: "unavailable" as const },
           cost: {},
           outcome: "native-acknowledged" as const,
+          ranOn: result.target.ranOn,
         })),
       } satisfies NativeDispatchHandle;
     });

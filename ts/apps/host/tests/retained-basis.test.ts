@@ -268,6 +268,7 @@ effectTest(
                   },
                   cost: {},
                   outcome: "native-acknowledged" as const,
+                  ranOn: null,
                 }),
               ),
               terminal: Deferred.await(nativeReady).pipe(Effect.as("native-acknowledged" as const)),
