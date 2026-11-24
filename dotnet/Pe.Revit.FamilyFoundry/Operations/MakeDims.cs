@@ -38,9 +38,6 @@ public sealed class MakeDims((string Slug, FamilyModelDim Spec)[] dims, FamilyMo
                 logs.Add(new LogEntry(slug).Success($"{string.Join(" | ", spec.Between)}{(spec.Label is null ? "" : $" = {spec.Label}")}{(spec.Equality == true ? " EQ" : "")}"));
             } catch (Exception ex) { logs.Add(new LogEntry(slug).Error(ex)); }
         }
-        // A label whose parameter is formula-driven has no value yet (formulas land after dimensions), so two planes
-        // such labels keep apart would meet on every other type; where a reference line runs between them that is fatal.
-        FamilyRefs.SeedLabels(doc, labels.Where(l => model.Parameters.TryGetValue(l.Item2.Definition.Name, out var p) && p.Formula is not null));
         doc.LabelDimensions(labels);
         return new OperationLog(this.Name, logs);
     }
