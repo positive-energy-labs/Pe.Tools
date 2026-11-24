@@ -36,11 +36,8 @@ test("cold native command admission and its recorded outcome cross the real brid
     await native.journal.close();
     const restored = journalAt(join(dir, "partition-operations.json"), Date.now);
     try {
-      // A restored receipt keeps the retained projection of its target: the exact ref alone.
-      expect(await restored.wait("lens")).toEqual({
-        ...result,
-        target: { kind: "document", ref: socket.target },
-      });
+      // A restored receipt is the receipt it was: exact key and fence included.
+      expect(await restored.wait("lens")).toEqual(result);
     } finally {
       await restored.close();
     }

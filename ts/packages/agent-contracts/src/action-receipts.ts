@@ -77,7 +77,12 @@ export function projectRetainedDocument(
   return fresh.success ? fresh.data : { kind: "unavailable-original", original: target };
 }
 export function projectReceiptTarget(original: RetainedOriginalTarget): ReceiptTarget {
-  if (original.kind === "document") return projectRetainedDocument(original.ref);
+  // A restored row is the target it was admitted with: its exact key and fence are the act a
+  // recovered step carries (owner ruling 5). Only an unreadable ref becomes unavailable.
+  if (original.kind === "document") {
+    const exact = executionTargetSchema.options[3].safeParse(original);
+    return exact.success ? exact.data : projectRetainedDocument(original.ref);
+  }
   const fresh = executionTargetSchema.safeParse(original);
   return fresh.success ? fresh.data : { kind: "unavailable-original", original };
 }
