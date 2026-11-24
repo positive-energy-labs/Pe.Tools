@@ -7,7 +7,6 @@ import type {
   RouteStatePatch,
   RouteStateWriteResult,
   WorkKey,
-  WorkPath,
 } from "@pe/agent-contracts";
 import type { RequestIdentity as IdentityKey } from "./request-contracts.d.ts";
 
@@ -36,11 +35,6 @@ export type ActionExecution = {
     route: string,
     patches: readonly RouteStatePatch[],
   ): Step<Extract<RouteStateWriteResult, { ok: true }>>;
-  retireWork(
-    key: WorkKey,
-    route: string,
-    paths: readonly WorkPath[],
-  ): Step<{ retired: WorkPath[]; revision: number }>;
   readonly prepared: unknown;
   recorded(kind: ActionStep["kind"], key: string): ActionStep | undefined;
 };
