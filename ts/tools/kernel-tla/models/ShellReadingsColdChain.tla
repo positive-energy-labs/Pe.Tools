@@ -9,11 +9,11 @@ ColdDocumentKeys == {FromKey, MiddleKey, ToKey}
 IngestColdChain ==
     /\ Host.values.Inventory.lineage = "none"
     /\ LET values == [Host.values EXCEPT
-                         !.Inventory = [roster |-> {ToKey}, lineage |-> "cold-chain"]]
+                         !.Inventory.roster = {ToKey}, !.Inventory.lineage = "cold-chain"]
            first == IF Mutant = "skip_first_hop" THEN values
                     ELSE MoveSaveAs(values, FromKey, MiddleKey)
        IN Update(MoveSaveAs(first, MiddleKey, ToKey))
-    /\ UNCHANGED <<act, nativeOpen>>
+    /\ UNCHANGED <<act, nativeOpen, applying>>
 
 ColdChainNext == IngestColdChain \/ UNCHANGED vars
 ColdChainSpec == Init /\ [][ColdChainNext]_vars
