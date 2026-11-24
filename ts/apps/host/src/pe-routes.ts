@@ -1819,10 +1819,7 @@ export const peRoutesLayer = (
       if (bridge) {
         const unbindDispatch = bridge.bindShellDispatch?.({
           capture: shell.captureDispatch,
-          refusal: (fence) =>
-            inventoryInput.current !== inventoryInput.committed
-              ? { kind: "refused", reason: "stale-basis" }
-              : shell.dispatch(fence, () => undefined),
+          refusal: (fence) => shell.dispatch(fence, () => undefined),
         });
         if (unbindDispatch) yield* Effect.addFinalizer(() => Effect.sync(unbindDispatch));
         const release = bridge.subscribe((event) => {

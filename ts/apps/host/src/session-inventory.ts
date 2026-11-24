@@ -41,7 +41,10 @@ import {
 } from "@pe/host-internal/input-recording";
 import { SdkSession } from "./sdk-session.ts";
 
-const shellDocument = z.object({ key: documentKeySchema, fence: openFenceSchema.nullish() });
+const shellDocument = z.object({
+  key: documentKeySchema,
+  fence: openFenceSchema.nullish().transform((fence) => fence ?? null),
+});
 const lineageWire = documentLineageEventSchema.array();
 
 /** Translate the SDK roster and lineage from the same bridge snapshot read. */

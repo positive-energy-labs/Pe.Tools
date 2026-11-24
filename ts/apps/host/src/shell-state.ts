@@ -4,6 +4,7 @@ import type {
   DocumentKey,
   DocumentLineageEvent,
   OpenFence,
+  PlacesFile,
   ThreadHead,
 } from "@pe/agent-contracts";
 import {
@@ -21,13 +22,9 @@ import {
 } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
-import type { PlacesFile } from "@pe/agent-contracts";
 
 export type ShellRoster = Readonly<{
-  documents: readonly {
-    readonly key: DocumentKey;
-    readonly fence?: OpenFence | null;
-  }[];
+  documents: readonly { readonly key: DocumentKey; readonly fence: OpenFence | null }[];
   sessions: unknown;
   lineage: readonly DocumentLineageEvent[];
 }>;
@@ -47,7 +44,7 @@ type Shared = {
 type Update = Partial<{
   Machine: ReadingOutcome<unknown, string>;
   Inventory: ReadingOutcome<
-    Omit<ShellRoster, "lineage"> & { saveAs?: readonly DocumentLineageEvent[] },
+    Omit<ShellRoster, "lineage"> & { saveAs: readonly DocumentLineageEvent[] },
     string
   >;
   Places: ReadingOutcome<PlacesFile, string>;
@@ -137,6 +134,9 @@ const immutable = <T>(value: T): T => {
   return copy;
 };
 
+// What an Inventory read fences on. `sessions` is a Revit sample, so a read holds across it.
+const inventoryIdentity = ({ Inventory: { outcome } }: HostCut) =>
+  outcome.kind === "success" && [outcome.value.documents, outcome.value.saveAs];
 type Subscriber = {
   send: (transfer: ShellTransfer) => void;
   ready: boolean;
@@ -181,6 +181,7 @@ export function createShellState({ incarnation, initial, persist, now }: Options
   let applyingLineage = false;
   const start = basis(incarnation, 0, 0);
   let bases: ShellVector = immutable(entries(() => start));
+  let inventoryFloor = start;
   const outcomes: Required<Update> = {
     Machine: { kind: "failure", error: "Machine has not published" },
     Inventory: { kind: "failure", error: "Inventory has not published" },
@@ -266,6 +267,8 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       shared = next;
     }
     if (!changed.length) return bases;
+    if (roll || !isDeepStrictEqual(inventoryIdentity(nextCut), inventoryIdentity(cut)))
+      inventoryFloor = committedBases.Inventory;
     bases = committedBases;
     cut = nextCut;
     const transfer = immutable({
@@ -290,7 +293,8 @@ export function createShellState({ incarnation, initial, persist, now }: Options
     if (
       required.some((d) => {
         const stamp = reads[d];
-        return !stamp || compareBasis(stamp, bases[d]) !== 0;
+        const floor = d === "Inventory" ? inventoryFloor : bases[d];
+        return !stamp || compareBasis(stamp, bases[d]) > 0 || compareBasis(stamp, floor) < 0;
       })
     )
       return refuse("stale-basis");
@@ -489,14 +493,12 @@ export function createShellState({ incarnation, initial, persist, now }: Options
         if (known === event.seq && event.seq <= sequence) continue;
         // The SDK numbers every event from 1 in an incarnation. An unseen roster row is fine;
         // a missing event would leave the sequence incomplete. Validate before opening any store.
-        if ((known !== undefined && known !== event.seq) || event.seq !== sequence + 1)
+        if (known !== undefined || event.seq !== sequence + 1)
           throw Error(
             `Document lineage sequence gap or conflict in ${event.incarnationId}: expected ${sequence + 1}, received ${event.seq}`,
           );
         through.set(event.incarnationId, event.seq);
         advanced = true;
-        // Older Places files kept lineage IDs alone. A cumulative SDK snapshot supplies their cursors.
-        if (known !== undefined) continue;
         watermark.set(event.lineageId, event.seq);
         applied.push(event);
         if (event.kind !== "save-as" || event.fromKey === event.toKey) continue;

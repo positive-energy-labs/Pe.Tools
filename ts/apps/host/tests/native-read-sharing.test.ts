@@ -34,7 +34,7 @@ import {
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { createShellState } from "../src/shell-state.ts";
 
-for (const stale of ["basis", "open-fence"] as const)
+for (const stale of ["basis", "open-fence", "closed", "reopened", "disconnected"] as const)
   effectTest(`S3 refuses a stale ${stale} at the native write after queue admission`, () =>
     Effect.gen(function* () {
       const atWrite = yield* Deferred.make<void>();
@@ -50,11 +50,11 @@ for (const stale of ["basis", "open-fence"] as const)
       });
       const key = fixtureDocumentKey("project:file:s3-native");
       const fence = fixtureFence({ openId: "s3-open" });
-      const state = (keyEpoch: number) =>
+      const state = (...open: (typeof fence)[]) =>
         sessionView({
           connected: true,
           sessionId: "s3",
-          state: { openDocuments: [{ key, fence: { ...fence, keyEpoch }, openId: fence.openId }] },
+          state: { openDocuments: open.map((fence) => ({ key, fence, openId: fence.openId })) },
         }).state!;
       const shell = createShellState({
         incarnation: 1,
@@ -77,7 +77,7 @@ for (const stale of ["basis", "open-fence"] as const)
         sessionId: "s3",
         processId: 43,
         processStartUtcUnixMs: 1000,
-        state: state(fence.keyEpoch),
+        state: state(fence),
         connection: {
           epoch: 1,
           send: (frame, beforeWrite) =>
@@ -100,9 +100,16 @@ for (const stale of ["basis", "open-fence"] as const)
         dispatcher.invoke("test.native", {}, "s3", fence.openId, "s3-write", { key, fence }),
       );
       yield* Deferred.await(atWrite);
+      // The shell alone has seen the lifetime move; every other case moves live bridge state only.
+      const reopened = { ...fence, openId: "s3-reopened" };
       if (stale === "basis")
-        yield* Effect.promise(() => shell.ingest({ ...roster, sessions: ["new"] }));
-      else yield* Ref.set(session.state, state(fence.keyEpoch + 1));
+        yield* Effect.promise(() =>
+          shell.ingest({ ...roster, documents: [{ key, fence: reopened }] }),
+        );
+      else if (stale === "disconnected") yield* Ref.set(session.connection, null);
+      else if (stale === "closed") yield* Ref.set(session.state, state());
+      else if (stale === "reopened") yield* Ref.set(session.state, state(reopened));
+      else yield* Ref.set(session.state, state({ ...fence, keyEpoch: fence.keyEpoch + 1 }));
       yield* Deferred.succeed(resume, undefined);
       const result = yield* Effect.raceFirst(
         Fiber.await(pending).pipe(Effect.map((exit) => ({ kind: "answer" as const, exit }))),
@@ -119,7 +126,9 @@ for (const stale of ["basis", "open-fence"] as const)
                   message:
                     stale === "basis"
                       ? "Shell dispatch refused: stale-basis"
-                      : "The document key or open fence moved before dispatch",
+                      : stale === "disconnected"
+                        ? "The Revit connection moved before dispatch"
+                        : "The document key or open fence moved before dispatch",
                   evidence: { notDispatched: true },
                 },
               },

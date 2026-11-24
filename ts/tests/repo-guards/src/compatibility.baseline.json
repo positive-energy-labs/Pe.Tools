@@ -29,7 +29,6 @@
     "ts/apps/host/src/sdk-session.ts | /** I removes these legacy callable faces with their L/R consumers. Converted reads use the scoped service below. */",
     "ts/apps/host/src/settings.ts | // only older files deliberately rewritten with identical metadata escape it.",
     "ts/apps/host/src/share.ts | // Mutations and reads share one queue so an older status cannot overwrite a newer switch.",
-    "ts/apps/host/src/shell-state.ts | readonly fence?: OpenFence | null;",
     "ts/apps/host/src/shell-state.ts | function target(key: DocumentKey, fence?: OpenFence) {",
     "ts/apps/host/src/tiered-settings.ts | // that save and the later saves of this file, including after an older undo lands next.",
     "ts/apps/host/src/update-reader.ts | // beta.210: the stub's identity lets the SDK read a lost stub as abandoned; older receipts lack it.",
@@ -87,9 +86,6 @@
     "ts/packages/web-kernel/src/revit/element-target.ts | documentKey?: string;",
     "ts/packages/web-kernel/src/revit/element-target.ts | act?: import(\"@pe/agent-contracts\").DocumentActTarget;",
     "ts/packages/web-kernel/src/shell/subject.ts | /** Active legacy owners project the same display contract until their production migration. */"
-  ],
-  "W0-edges-inv": [
-    "ts/apps/host/src/shell-state.ts | // Older Places files kept lineage IDs alone. A cumulative SDK snapshot supplies their cursors."
   ],
   "W0-fencing-pea": [
     "ts/apps/host/src/gateway-actions.ts | ...(target.key && target.fence",
