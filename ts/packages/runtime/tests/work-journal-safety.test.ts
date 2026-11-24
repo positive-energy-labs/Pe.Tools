@@ -1,3 +1,4 @@
+import { memoryLanding } from "../src/route-workspace.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   bindWork,
@@ -43,6 +44,7 @@ function fixture() {
   const workspace = new RouteWorkspace({
     registrations: [{ spec }],
     store: {
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

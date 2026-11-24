@@ -1,3 +1,4 @@
+import { memoryLanding } from "../src/route-workspace.ts";
 import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
@@ -11,6 +12,7 @@ test("instance discovery validates actual persisted Work and never reads, create
   const store: RouteDocumentStore = {
     getState,
     setState,
+    ...memoryLanding(),
     moveState: async () => false,
     listState: async () => ({
       records: [

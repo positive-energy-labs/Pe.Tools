@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 // @vitest-environment jsdom
 import { RegistryContext } from "@effect/atom-react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -72,6 +73,7 @@ test("a person's finding on a fan port draws one mark on the port's geometry in 
     registrations: [{ spec: findingsWork }],
     store: {
       getState: async () => structuredClone(saved),
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

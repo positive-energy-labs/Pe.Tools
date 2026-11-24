@@ -17,7 +17,7 @@ import {
   unwrittenReason,
 } from "@pe/fans-host/actions";
 import { Effect } from "effect";
-import type { WorkPath } from "@pe/agent-contracts";
+import type { RecordedOutcome } from "@pe/host-internal/command-executor";
 import { designOf } from "@pe/ducts-domain/test-design";
 import { mergeFar } from "@pe/ducts-domain/calc/joins";
 import {
@@ -74,9 +74,7 @@ test("the real /fans apply asks to retire its own role only, and retires it unde
     route: "fans",
     target: fixtureDocumentKey({ session: "A", openId: "doc" }),
   };
-  const retireWork = vi.fn((_key: unknown, _route: string, paths: readonly WorkPath[]) =>
-    Effect.succeed({ retired: [...paths], revision: 2 }),
-  );
+  const outcomes: RecordedOutcome[] = [];
   const ctx = {
     admission: {
       target: { kind: "document", ref: { session: "A", openId: "doc" } },
@@ -91,16 +89,22 @@ test("the real /fans apply asks to retire its own role only, and retires it unde
       subjects: { [role]: "5" },
       cells: [["roles", role]],
     },
-    step: () => Effect.succeed(answer),
-    retireWork,
+    step: (kind: "native", stepKey: string, stepInput: unknown) =>
+      Effect.sync(() => {
+        outcomes.push({ kind, key: stepKey, input: stepInput, result: answer });
+        return answer;
+      }),
   };
-  await settle(
-    fanLosses("sheet.apply", "apply")({} as never, testOffer()).run(
-      ctx as never,
-      execution as never,
-    ) as Effect.Effect<unknown>,
+  const executor = fanLosses("sheet.apply", "apply")({} as never, testOffer());
+  await settle(executor.run(ctx as never, execution as never) as Effect.Effect<unknown>);
+  const declared = executor.retire!(
+    executor.prepared.parse(execution.prepared),
+    outcomes,
+    ctx.admission.input,
   );
-  expect(retireWork.mock.calls).toEqual([[key, "fans", [["roles", role]]]]);
+  expect(declared.map(({ work, route, paths }) => [work, route, paths])).toEqual([
+    [key, "fans", [["roles", role]]],
+  ]);
 });
 
 test("fan preview survives identical re-pricing but rejects changed model inputs", () => {

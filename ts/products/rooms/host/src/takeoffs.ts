@@ -6,6 +6,7 @@ import { Effect } from "effect";
 import {
   nativeProcessSchema,
   workAdmissionSchema,
+  workHandleSchema,
   type Consumed,
   type NativeProcess,
 } from "@pe/agent-contracts";
@@ -200,6 +201,25 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
         }),
     }),
     "takeoffs.sync": command(commands["takeoffs.sync"], preparedSyncSchema, {
+      // The synced file consumed each recorded room's staged edits.
+      retire: (prepared, outcomes, input) => {
+        const synced = outcomes.find(({ kind, key }) => kind === "file" && key === "rhvac.sync");
+        const work = workHandleSchema.optional().parse(input.work);
+        if (!synced || !work) return [];
+        const { consumed } = z.object({ consumed: z.array(z.string()) }).parse(synced.input);
+        return [
+          {
+            work: work.key,
+            route: "takeoffs",
+            paths: consumed.flatMap((roomId) =>
+              Object.keys(prepared.edits[roomId]?.next ?? {}).map((field) => [
+                "edits",
+                takeoffEditKey(roomId, field as keyof StagedRoomEdit["next"]),
+              ]),
+            ),
+          },
+        ];
+      },
       seal: (p) => ({
         request: {
           process: p.process,
@@ -322,76 +342,65 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
             throw refused(
               `${replacement.reason}. Preview and apply rooms.draw, rooms.partition, or takeoffs.adopt to recover it.`,
             );
-          const recordedFile = execution.recorded("file", "rhvac.sync");
-          const request: RhvacSyncRequest = recordedFile
-            ? (recordedFile.input as { request: RhvacSyncRequest }).request
-            : yield* Effect.gen(function* () {
-                const before = yield* rhvac.open(input.path);
-                const firstRoomNumber = Math.max(0, ...before.rooms.map((room) => room.number)) + 1;
-                const bySystemName = new Map(
-                  before.systems
-                    .filter((system) => system.name.trim())
-                    .map((system) => [system.name.trim().toLocaleLowerCase(), system.number]),
-                );
-                const [only, ...others] = before.rooms;
-                const firstRun =
-                  only !== undefined &&
-                  !others.length &&
-                  only.number === 1 &&
-                  !only.name.trim() &&
-                  only.areaSquareFeet === 0;
-                let nextSystem = Math.max(0, ...before.systems.map((system) => system.number)) + 1;
-                const systems = new Map<string, number>();
-                for (const { zone } of inserts) {
-                  const tag = zone.tags[0]!;
-                  if (systems.has(tag)) continue;
-                  const existing = bySystemName.get(tag.trim().toLocaleLowerCase());
-                  if (existing !== undefined) systems.set(tag, existing);
-                  else if (firstRun) systems.set(tag, nextSystem++);
-                  else throw refused(`system '${tag}' does not exist in this non-first-run .r10`);
-                }
-                const fileRooms = new Map(before.rooms.map((room) => [room.identifier, room]));
-                const updates = linked.map((room) => {
-                  const current = fileRooms.get(room.r10!.identifier);
-                  if (!current)
-                    throw refused(`Linked .r10 room ${room.r10!.identifier} no longer exists`);
-                  return rhvac.applyStaged(current, edits.get(room.guid)!);
-                });
-                return {
-                  targetPath: input.path,
-                  updates,
-                  inserts: inserts.map(({ zone, room }, index) =>
-                    edits.has(room.guid)
-                      ? rhvac.applyStaged(
-                          rhvac.buildInsert(
-                            room,
-                            firstRoomNumber + index,
-                            systems.get(zone.tags[0]!)!,
-                          ),
-                          edits.get(room.guid)!,
-                        )
-                      : rhvac.buildInsert(
-                          room,
-                          firstRoomNumber + index,
-                          systems.get(zone.tags[0]!)!,
-                        ),
-                  ),
-                  systems: [
-                    ...before.systems.map((system) => ({
-                      number: system.number,
-                      name: system.name,
-                    })),
-                    ...[...systems]
-                      .filter(
-                        ([, number]) => !before.systems.some((system) => system.number === number),
-                      )
-                      .map(([name, number]) => ({ name, number })),
-                  ],
-                  deleteUntouchedSeedRoom: inserts.length > 0,
-                } satisfies RhvacSyncRequest;
-              });
+          const request: RhvacSyncRequest = yield* Effect.gen(function* () {
+            const before = yield* rhvac.open(input.path);
+            const firstRoomNumber = Math.max(0, ...before.rooms.map((room) => room.number)) + 1;
+            const bySystemName = new Map(
+              before.systems
+                .filter((system) => system.name.trim())
+                .map((system) => [system.name.trim().toLocaleLowerCase(), system.number]),
+            );
+            const [only, ...others] = before.rooms;
+            const firstRun =
+              only !== undefined &&
+              !others.length &&
+              only.number === 1 &&
+              !only.name.trim() &&
+              only.areaSquareFeet === 0;
+            let nextSystem = Math.max(0, ...before.systems.map((system) => system.number)) + 1;
+            const systems = new Map<string, number>();
+            for (const { zone } of inserts) {
+              const tag = zone.tags[0]!;
+              if (systems.has(tag)) continue;
+              const existing = bySystemName.get(tag.trim().toLocaleLowerCase());
+              if (existing !== undefined) systems.set(tag, existing);
+              else if (firstRun) systems.set(tag, nextSystem++);
+              else throw refused(`system '${tag}' does not exist in this non-first-run .r10`);
+            }
+            const fileRooms = new Map(before.rooms.map((room) => [room.identifier, room]));
+            const updates = linked.map((room) => {
+              const current = fileRooms.get(room.r10!.identifier);
+              if (!current)
+                throw refused(`Linked .r10 room ${room.r10!.identifier} no longer exists`);
+              return rhvac.applyStaged(current, edits.get(room.guid)!);
+            });
+            return {
+              targetPath: input.path,
+              updates,
+              inserts: inserts.map(({ zone, room }, index) =>
+                edits.has(room.guid)
+                  ? rhvac.applyStaged(
+                      rhvac.buildInsert(room, firstRoomNumber + index, systems.get(zone.tags[0]!)!),
+                      edits.get(room.guid)!,
+                    )
+                  : rhvac.buildInsert(room, firstRoomNumber + index, systems.get(zone.tags[0]!)!),
+              ),
+              systems: [
+                ...before.systems.map((system) => ({
+                  number: system.number,
+                  name: system.name,
+                })),
+                ...[...systems]
+                  .filter(
+                    ([, number]) => !before.systems.some((system) => system.number === number),
+                  )
+                  .map(([name, number]) => ({ name, number })),
+              ],
+              deleteUntouchedSeedRoom: inserts.length > 0,
+            } satisfies RhvacSyncRequest;
+          });
           const syncedAt = new Date().toISOString();
-          if (inserts.length && !recordedFile) {
+          if (inserts.length) {
             // Jet assigns a signed int and the file identity is the input basename plus a 16-digit hex stamp.
             yield* nativeStep(bridge, { ...target, act: null }, "takeoffs.rhvac-links.preflight", {
               writes: inserts.map(({ room }) => ({
@@ -407,10 +416,16 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
             }).pipe(Effect.mapError((error) => refused(error.message)));
           }
           const expectedVersion = input.fileVersion as string;
+          // The rooms whose staged edits this file write consumes: the retirement reads them back.
+          const consumed = base
+            ? [...linked, ...inserts.map(({ room }) => room)]
+                .map((room) => room.guid)
+                .filter((guid) => edits.has(guid))
+            : [];
           const result = yield* execution.step(
             "file",
             "rhvac.sync",
-            { request, expectedVersion },
+            { request, expectedVersion, consumed },
             () => rhvac.sync(request, expectedVersion),
           );
           const byNumber = new Map(
@@ -432,37 +447,13 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
               },
             };
           });
-          if (writes.length) {
-            const recordedLinks = execution.recorded("native", "takeoffs.rhvac-links");
-            yield* native(
-              "takeoffs.rhvac-links",
-              recordedLinks?.input ?? { writes, replacing: replacement },
-            );
-          }
-          let retirement: unknown;
-          if (base) {
-            const consumed = new Map(
-              [...linked, ...inserts.map(({ room }) => room)]
-                .filter((room) => edits.has(room.guid))
-                .map((room) => [room.guid, edits.get(room.guid)!]),
-            );
-            retirement = yield* execution.retireWork(
-              base.key,
-              "takeoffs",
-              [...consumed].flatMap(([roomId, edit]) =>
-                Object.keys(edit.next).map((field) => [
-                  "edits",
-                  takeoffEditKey(roomId, field as keyof typeof edit.next),
-                ]),
-              ),
-            );
-          }
+          if (writes.length)
+            yield* native("takeoffs.rhvac-links", { writes, replacing: replacement });
           return {
             inserted: result.insertedRooms.length,
             updated: result.updated,
             text: `synced ${result.insertedRooms.length} inserted and ${result.updated} updated rooms into ${input.path}`,
             file: result,
-            retirement,
           };
         });
       },

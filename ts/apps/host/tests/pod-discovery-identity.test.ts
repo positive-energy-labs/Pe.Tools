@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -81,6 +82,7 @@ test.each(["Run.csx", "Helper.cs"])(
         registrations: [],
         store: {
           getState: async () => null,
+          ...memoryLanding(),
           moveState: async () => false,
           setState: async () => {},
         },

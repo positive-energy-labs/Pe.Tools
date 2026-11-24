@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
@@ -53,7 +54,12 @@ test("real HTTP feedback retains content and caller before body; diagnostics can
   });
   const routes = createPeRoutes({
     registrations: [],
-    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
+    store: {
+      getState: async () => null,
+      ...memoryLanding(),
+      moveState: async () => false,
+      setState: async () => {},
+    },
     heads: { observe: () => () => {} },
     telemetry,
   });

@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { serviceHeaders } from "./callers.ts";
@@ -345,6 +346,7 @@ test("journal, Work and pointer owners refuse before storage or executor access"
   const workspace = new RouteWorkspace({
     registrations: [],
     store: {
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

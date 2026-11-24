@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import {
   workHandle,
   workKey,
@@ -22,6 +23,7 @@ export function fixtureTimeline(
     registrations: [],
     store: {
       getState: async () => undefined,
+      ...memoryLanding(),
       moveState: async () => false,
       setState: async () => {},
     },
@@ -114,6 +116,7 @@ export function createFixtureWorkDoor(
     ],
     store: {
       getState: async ({ targetKey }) => structuredClone(stored.get(targetKey)),
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

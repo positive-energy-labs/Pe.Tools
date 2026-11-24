@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { RouteWorkspace } from "@pe/runtime";
 import { expect, test, vi } from "vite-plus/test";
 import { hostMarks } from "../src/document-marks.ts";
@@ -18,6 +19,7 @@ test("old read inputs stop observing marks and cannot reuse an evicted basis", (
     registrations: [],
     store: {
       getState: async () => null,
+      ...memoryLanding(),
       moveState: async () => false,
       setState: async () => {},
     },

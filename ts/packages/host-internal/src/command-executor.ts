@@ -13,6 +13,7 @@ import type {
   Consumed,
   Footprint,
   WorkHandle,
+  WorkKey,
   WorkPath,
   RouteStateSpec,
   ExecutionTarget,
@@ -177,6 +178,30 @@ export type StepRecovery = (
   observation?: Extract<import("@pe/agent-contracts").ReceiptFact, { kind: "native" }>;
 }>;
 
+/** A succeeded external step as the journal recorded it: the only input a retirement reads. */
+export type RecordedOutcome = {
+  readonly kind: "file" | "native";
+  readonly key: string;
+  readonly input: unknown;
+  readonly result: unknown;
+};
+/** Consumed Work cells a proven external outcome lets the journal retire, conditionally. */
+export type Retirement = {
+  readonly work: WorkKey;
+  readonly route: string;
+  readonly paths: readonly WorkPath[];
+};
+/**
+ * A pure function of recorded data (WorkCommit.tla RetiresAfterCrash). The journal evaluates it
+ * after the attempt exits and again on recovery against the SDK's answers; it never runs the
+ * executor body to learn what to retire.
+ */
+export type RetirementDeclaration<P = unknown> = (
+  prepared: P,
+  outcomes: readonly RecordedOutcome[],
+  input: Record<string, unknown>,
+) => readonly Retirement[];
+
 /** One stable executor per command. Only bind creates invocation-local closures. */
 export interface CommandExecutor {
   /** A preview binds and seals the request without running its executor. */
@@ -192,8 +217,8 @@ export interface CommandExecutor {
   recover?: StepRecovery;
   /** Set only by `workWriteBoundary`: the executor derives, seals and rechecks against Work. */
   boundary?: "work";
-  /** Receipt-confirmed cells retired by the shared Work write boundary. */
-  retires?(result: unknown): readonly WorkPath[];
+  /** What the command retires once its external writes are proven. */
+  retire?: RetirementDeclaration;
   /** `op.cancel` for a dispatched native step; the journal forks it into its own scope. */
   cancel?(requestId: string): Effect.Effect<unknown, unknown>;
 }
@@ -204,9 +229,10 @@ export function command<C extends Command, S extends z.ZodType>(
   prepared: S,
   implementation: Omit<
     CommandExecutor,
-    "definition" | "prepared" | "bind" | "run" | "recover" | "seal"
+    "definition" | "prepared" | "bind" | "run" | "recover" | "seal" | "retire"
   > & {
     seal?(prepared: z.output<S>): { request: unknown; evidence?: unknown };
+    retire?: RetirementDeclaration<z.output<S>>;
     bind(
       context: Omit<CommandContext, "admission"> & {
         admission: Omit<ActionAdmission, "input"> & { input: AuthoredInput<C> };

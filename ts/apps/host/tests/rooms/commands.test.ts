@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { selectedAct } from "../bridge-fixture.ts";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 /**
@@ -86,6 +87,7 @@ test("JZ recorded bridge rejects obsolete native DTOs behind actual Adopt admiss
     publicationAuthor: () => "human",
     registrations: [{ spec: takeoffsWork }],
     store: {
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },
@@ -168,6 +170,7 @@ test.each([
         publicationAuthor: () => "human",
         registrations: [{ spec: works[route] }],
         store: {
+          ...memoryLanding(),
           moveState: async () => {
             throw new Error("Unexpected Work move in this fixture");
           },
@@ -242,7 +245,12 @@ test.each([
     const post = native.actions(deps, captures);
     const invoke = async (key: string, input: Record<string, unknown>) => {
       const id = `${key}-${(await journal.list()).length}`;
-      const response = await post({ id, key, target: { kind: "document", ref, ...selectedAct }, input });
+      const response = await post({
+        id,
+        key,
+        target: { kind: "document", ref, ...selectedAct },
+        input,
+      });
       expect([200, 202], await response.clone().text()).toContain(response.status);
       const receipt = await journal.wait(id);
       expect(receipt.state, JSON.stringify(receipt)).toBe("succeeded");

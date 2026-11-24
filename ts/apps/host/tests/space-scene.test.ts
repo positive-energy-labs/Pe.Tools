@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { expect, test } from "vite-plus/test";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile, rm } from "node:fs/promises";
@@ -8,7 +9,12 @@ import { createPeRoutes } from "../src/pe-routes.ts";
 test("saved scene bytes remain available with no native registrations, and integrity is checked", async () => {
   const app = createPeRoutes({
     registrations: [],
-    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
+    store: {
+      getState: async () => null,
+      ...memoryLanding(),
+      moveState: async () => false,
+      setState: async () => {},
+    },
     heads: { observe: () => () => {} },
   });
   const bytes = Buffer.from("PSC1 durable capture");

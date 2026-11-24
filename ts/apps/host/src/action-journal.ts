@@ -5,13 +5,38 @@ import type {
   CommandContext,
   CommandBinding,
   CommandExecutor,
+  RecordedOutcome,
 } from "@pe/host-internal/command-executor";
 import { claimRejected, type CommandEnvironment } from "./command-executor.ts";
 import { CommandRejected, StepFailure, io, refused } from "@pe/host-internal/command-executor";
 import { readJournalSnapshot } from "./journal-snapshot.ts";
 import { recordRead, writeAct } from "./read-fences.ts";
 import { readScope } from "@pe/host-internal/dispatch";
-import { commandCatalogAxes } from "../../../packages/agent-contracts/src/command-axes.ts";
+import { commandCatalogAxes } from "@pe/agent-contracts/command-axes";
+import { emitRuntimeTrace } from "@pe/runtime/trace-port";
+
+const recoveredOnly = "A recovered action only retires its Work; submit a new action for the rest";
+/** The load's verdict on a row it found running: its attempt never reached its own exit. */
+const interruptedOutcome = "Host restarted before the executor recorded an outcome";
+/** What a recovered row says once every step is answered and its retirement is still owed. */
+const retirementPending =
+  "Revit answered every step in that session, and each step's report says what it did there; the host restarted before this action's follow-up (such as retiring its Work) ran, and nothing here says whether that session's changes were saved";
+/** A recorded proven effect: a succeeded file step, or a succeeded native step that dispatched. */
+const provenOutcomes = (steps: readonly ActionStep[]) =>
+  steps.flatMap((step): RecordedOutcome[] =>
+    step.state === "succeeded" &&
+    (step.kind === "file" || (step.kind === "native" && step.dispatchedAt))
+      ? [{ kind: step.kind, key: step.key, input: step.input, result: step.result }]
+      : [],
+  );
+/** The positive retirement-completion fact: a recorded `work.retire` step (one per declared scope). */
+const retirementRecorded = (steps: readonly ActionStep[]) =>
+  steps.some(
+    (step) =>
+      step.state === "succeeded" && step.kind === "publication" && step.key === "work.retire",
+  );
+// A row key is any command's: widen the catalog so an uncatalogued key reads undefined.
+const catalogAxes: Readonly<Record<string, { readonly effect: string }>> = commandCatalogAxes;
 import { validateNativeInput } from "./native-input.ts";
 import type { ReadOwner } from "./reads/read-ownership.ts";
 import { bindActionDispatch, type DispatchRefusal } from "./action-dispatch.ts";
@@ -193,6 +218,10 @@ const patchSnapshot = (snapshot: unknown, patch: RouteStatePatch): void => {
   if (patch.value === undefined) delete parent[key];
   else parent[key] = structuredClone(patch.value);
 };
+/** One path writes the other when either is a prefix of the other. */
+const overlaps = (a: readonly (string | number)[], b: readonly (string | number)[]) =>
+  a.slice(0, b.length).every((part, i) => part === b[i]) ||
+  b.slice(0, a.length).every((part, i) => part === a[i]);
 const valueAt = (root: unknown, path: WorkPath): unknown =>
   path.reduce<unknown>(
     (value, segment) =>
@@ -370,7 +399,7 @@ const failure = (error: unknown): DispatchFailure => {
     return { ...detail, state: error.outcome === "failed" ? "failed" : "unknown" };
   }
   const problem = error as { message?: string; statusCode?: number } | null;
-  // Exception spelling and legacy flags are not independent evidence of a completed effect.
+  // A thrown value's own spelling and flags are not independent evidence of a completed effect.
   return {
     state: "unknown",
     error: problem?.message ?? String(error),
@@ -435,9 +464,7 @@ function settle(
   const thrown = cause.kind === "threw" ? failure(cause.error) : undefined;
   const reason =
     thrown ??
-    (cause.kind === "interrupted"
-      ? { error: "Host restarted before the executor recorded an outcome", status: 503 }
-      : undefined);
+    (cause.kind === "interrupted" ? { error: interruptedOutcome, status: 503 } : undefined);
   const uncertain = steps.find((step) => step.state === "unknown" || step.state === "running");
   if (uncertain) {
     if (cause.kind === "recovered")
@@ -577,7 +604,7 @@ export class ActionJournal implements ReceiptReader {
   /** Action id to its receipt id, and step id to its action id. */
   private readonly actionReceipt = new Map<string, string>();
   private readonly stepAction = new Map<string, string>();
-  /** Rows this load found running and interrupted: each may re-enter for retirement once (K1b). */
+  /** Rows this load found running and interrupted: each asks for its answers once (K1b). */
   private readonly interrupted = new Set<string>();
   /** Mapping keys minted since the last append, and since the last compaction. */
   private fresh: string[] = [];
@@ -977,10 +1004,10 @@ export class ActionJournal implements ReceiptReader {
       receipt: stored.body.kind === "action" ? this.seal(stored.body.value.id, stored) : stored,
     };
   }
-  private async waitForTurn(id: string, retirementOnly = false) {
+  private async waitForTurn(id: string) {
     for (;;) {
       const row = this.rows.get(id)!;
-      if (!retirementOnly) await this.gate(row, "turn");
+      await this.gate(row, "turn");
       const earlier = [...this.rows.values()].slice(0, [...this.rows.keys()].indexOf(id));
       const blocked = earlier.find(
         (other) =>
@@ -1080,7 +1107,7 @@ export class ActionJournal implements ReceiptReader {
     admission: ActionAdmission,
     crossing: Crossing,
     consumed: Consumed[],
-    located: { documentKey?: string | null | void },
+    located: { documentKey: string | null },
   ): CommandContext {
     const workspace = this.workReads(admission),
       owner = this.environment?.work;
@@ -1189,13 +1216,12 @@ export class ActionJournal implements ReceiptReader {
   private async gate(
     retained: ActionReceipt,
     moment: "admit" | "authorize" | "turn" | "prepared" | "step" | "dispatch",
-    postcondition = false,
   ): Promise<void> {
     const row = executableActionReceiptSchema.parse(retained);
     const inputRefusal = this.inputContext?.check({ kind: "command", key: row.key });
     if (inputRefusal) throw inputRefusal;
-    // A Stop does not undo a landed write: the host-owned retirement of what it wrote still runs.
-    if (row.cancellationRequested && !postcondition)
+    // A Stop does not undo a landed write: retireDeclared, which passes no gate, still retires it.
+    if (row.cancellationRequested)
       throw new StepFailure("Command cancelled before dispatch", 499, "refused");
     // Every Pea command belongs to a run (ADR 0038): it starts in an open one, and a Stop, a failed
     // turn or a host restart ends it. Whether it has effects decides nothing here.
@@ -1223,18 +1249,6 @@ export class ActionJournal implements ReceiptReader {
     const pass = {};
     for (const dependency of row.consumes) {
       if (dependency.kind === "work") {
-        // Retirement compares each submitted cell against live Work itself.
-        if (
-          postcondition ||
-          (moment !== "step" &&
-            moment !== "dispatch" &&
-            row.recovery.length > 0 &&
-            row.steps.some(
-              (step) => step.kind === "native" && step.state === "succeeded" && step.dispatchedAt,
-            ) &&
-            row.steps.every((step) => step.state === "succeeded"))
-        )
-          continue;
         const current = await this.workReads(row)?.view(
           dependency.probe.handle.key,
           dependency.probe.handle.key.route,
@@ -1317,12 +1331,7 @@ export class ActionJournal implements ReceiptReader {
     }
   }
 
-  async invoke(
-    raw: unknown,
-    crossing: Crossing,
-    /** Only `recover` sets it: replay recorded steps and run nothing but Work retirement. */
-    retirementOnly = false,
-  ): Promise<ActionReceipt> {
+  async invoke(raw: unknown, crossing: Crossing): Promise<ActionReceipt> {
     const request = z.object({ id: z.string().min(1), key: z.string().min(1) }).parse(raw);
     const inputRefusal = this.inputContext?.check({ kind: "command", key: request.key });
     if (inputRefusal) throw inputRefusal;
@@ -1388,30 +1397,13 @@ export class ActionJournal implements ReceiptReader {
           code: "id-conflict",
           message: `request id '${admission.id}' conflicts with its admitted intent or target`,
         });
-      if (!retirementOnly || (prior.state !== "unknown" && prior.state !== "incomplete"))
-        return structuredClone(prior);
-      // recover re-enters only a ready, current-schema row whose steps all succeeded.
+      return structuredClone(prior);
     }
-    // Native evidence authorizes only its host-owned retirement, never a fresh external effect.
-    const gate = (
-      current: ActionReceipt,
-      moment: Parameters<ActionJournal["gate"]>[1],
-      postcondition = false,
-    ) =>
-      retirementOnly && (postcondition || (moment !== "step" && moment !== "dispatch"))
-        ? Promise.resolve()
-        : this.gate(current, moment, postcondition);
     // Keep only this action's in-memory authority across the HTTP request's retirement.
-    // Receipt callers remain portable data. Exception to "a continuation checks live trust": a
-    // retirementOnly re-entry skips live() and the footprint check at admit, authorize, prepared and
-    // postcondition gates, and authors work.retire as the row's stored caller. The write already
-    // landed and the retirement only records it. What holds: its patches derive from the row's
-    // frozen `consumes`, any unrecorded step but work.retire is refused, and its invocation context
-    // carries the caller alone.
+    // Receipt callers remain portable data.
     crossing = { ...crossing, caller: retainActionCaller(crossing.caller) };
-    const activePrior = prior ? executableActionReceiptSchema.parse(prior) : undefined;
-    const located: { documentKey?: string | null | void } = {};
-    const context = this.context(admission, crossing, activePrior?.consumes ?? [], located);
+    const located: { documentKey: string | null } = { documentKey: null };
+    const context = this.context(admission, crossing, [], located);
     let executor!: CommandExecutor;
     let definition!: Command;
     let binding: CommandBinding | undefined;
@@ -1422,13 +1414,13 @@ export class ActionJournal implements ReceiptReader {
       basis: crossing.basis,
       target: structuredClone(admission.target),
       input: structuredClone(admission.input),
-      consumes: activePrior?.consumes ?? [],
-      claims: prior?.claims ?? [],
-      effects: activePrior?.effects ?? [],
-      steps: prior?.steps ?? [],
-      prepared: prior?.prepared ?? { state: "unprepared" },
-      recovery: prior?.recovery ?? [],
-      startedAt: prior?.startedAt ?? new Date(this.now()).toISOString(),
+      consumes: [],
+      claims: [],
+      effects: [],
+      steps: [],
+      prepared: { state: "unprepared" },
+      recovery: [],
+      startedAt: new Date(this.now()).toISOString(),
       state: "running",
     };
     // Invariant: a `serial` body never awaits the bridge, an executor, or a resource probe. The
@@ -1479,8 +1471,9 @@ export class ActionJournal implements ReceiptReader {
           code: "target.required",
           message: "Target does not match the command contract",
         });
-      if (!retirementOnly) {
-        located.documentKey = await this.environment?.target?.(admission.target, definition.needs);
+      {
+        located.documentKey =
+          (await this.environment?.target?.(admission.target, definition.needs)) ?? null;
         const { work, readWorks } = admission.input;
         // A Work command declares whether its Work may be a workspace's (`workIntent.workspace`).
         const intent = "workIntent" in definition ? definition.workIntent : undefined;
@@ -1499,9 +1492,8 @@ export class ActionJournal implements ReceiptReader {
             );
         }
       }
-      if (prior?.prepared.state === "ready") executor.prepared.parse(prior.prepared.value);
       row = { ...row, input: structuredClone(admission.input) };
-      if (!prior) {
+      {
         binding = await executor.bind(context);
         const effects = await Promise.all(
           binding.effects.map(async (effect) =>
@@ -1520,13 +1512,13 @@ export class ActionJournal implements ReceiptReader {
         context.consumed = structuredClone(row.consumes);
         context.basis = row.basis;
       }
-      await gate(row, "admit");
+      await this.gate(row, "admit");
     } catch (error) {
       observed = { error };
     }
     const admitted = await this.serial(async (): Promise<ActionReceipt | undefined> => {
       // Another admission committed this id while this one observed: re-admit against that row.
-      if (this.rows.get(admission.id) !== prior) return undefined;
+      if (this.rows.has(admission.id)) return undefined;
       if (this.closing)
         throw new CommandRejected({
           kind: "domain",
@@ -1536,17 +1528,6 @@ export class ActionJournal implements ReceiptReader {
       try {
         if (observed) throw observed.error;
         this.activeCallers.set(row.id, crossing.caller);
-        const reconciliation =
-          prior &&
-          [...this.rows.values()].find(
-            (other) =>
-              other.id !== prior.id &&
-              this.claimsOf(other).some(
-                (claim) => claim.kind === "reconciliation" && claim.id === prior.id,
-              ),
-          );
-        if (prior && reconciliation)
-          throw claimRejected({ kind: "reconciliation", id: prior.id }, reconciliation);
         for (const claim of row.claims) {
           if (claim.kind !== "reconciliation") continue;
           const original = this.rows.get(claim.id);
@@ -1581,7 +1562,7 @@ export class ActionJournal implements ReceiptReader {
         }
       } catch (error) {
         this.activeCallers.delete(row.id);
-        if (error instanceof Refused || prior) throw error;
+        if (error instanceof Refused) throw error;
         const failed = actionReceiptSchema.parse({
           ...row,
           state: "failed",
@@ -1619,7 +1600,6 @@ export class ActionJournal implements ReceiptReader {
           row = next;
         });
       const releaseDispatch: (() => void)[] = [];
-      let cursor = 0;
       const journal = this;
       const execution: ActionExecution = {
         get prepared() {
@@ -1649,243 +1629,97 @@ export class ActionJournal implements ReceiptReader {
               return result;
             }),
           ),
-        retireWork: (key, route, paths) =>
-          Effect.suspend(() => {
-            const priorPublications = row.steps.filter(
-              (step) =>
-                step.state === "succeeded" &&
-                step.kind === "publication" &&
-                step.key === "work.retire" &&
-                workKey((step.input as { work: WorkKey }).work) === workKey(key),
-            );
-            const priorResults = priorPublications.map(
-              (step) =>
-                (step as Extract<ActionStep, { state: "succeeded" }>).result as {
-                  fulfilled: WorkPath[];
-                  retired: WorkPath[];
-                  revision: number;
-                },
-            );
-            const completed = new Set(
-              priorResults.flatMap((result) => result.fulfilled.map(canonicalRouteInput)),
-            );
-            const outstanding = paths.filter((path) => !completed.has(canonicalRouteInput(path)));
-            const alreadyRetired = priorResults
-              .flatMap((result) => result.retired)
-              .filter((path) =>
-                paths.some(
-                  (requested) => canonicalRouteInput(requested) === canonicalRouteInput(path),
-                ),
-              );
-            if (!outstanding.length)
-              return io(async () => {
-                const current = await this.workReads(row)?.view(key, route);
-                if (!current) throw Error("Work retirement is unavailable");
-                return { retired: alreadyRetired, revision: current.revision };
-              });
-            const continuation = cursor;
-            cursor = row.steps.length;
-            return execution
-              .step("publication", "work.retire", { work: key, route, paths: outstanding }, () =>
-                io(async () => {
-                  if (
-                    !row.steps.some(
-                      (step) =>
-                        step.state === "succeeded" &&
-                        (step.kind === "file" || (step.kind === "native" && step.dispatchedAt)),
-                    )
-                  )
-                    throw new StepFailure(
-                      "Retirement requires a proven external outcome",
-                      409,
-                      "refused",
-                    );
-                  const work = this.environment?.work;
-                  const current = await this.workReads(row)?.view(key, route);
-                  const original = row.consumes.find(
-                    (dependency) =>
-                      dependency.kind === "work" &&
-                      workKey(dependency.probe.handle.key) === workKey(key),
-                  );
-                  if (!work || !current || original?.kind !== "work")
-                    throw Error("Consumed Work is unavailable for retirement");
-                  const patches: RouteStatePatch[] = [];
-                  const retired: WorkPath[] = [];
-                  for (const path of outstanding) {
-                    const before = valueAt(original.expected, path) as CellLike | undefined;
-                    const now = valueAt(current.doc, path) as CellLike | undefined;
-                    if (!before?.edit || !now) continue;
-                    const next = cellPatches(
-                      path.slice(0, -1).map(String),
-                      String(path.at(-1)),
-                      now,
-                      { kind: "retire", consumed: before.edit },
-                    );
-                    if (next.length) retired.push([...path]);
-                    patches.push(...next);
-                  }
-                  if (patches.length) {
-                    const publication = await work.publish(
-                      key,
-                      route,
-                      patches,
-                      current.revision,
-                      row.id,
-                    );
-                    if (!publication.ok)
-                      throw new ActionIncomplete("Work retirement did not land", publication);
-                    return {
-                      retired,
-                      revision: publication.revision,
-                      patches,
-                      fulfilled: outstanding,
-                    };
-                  }
-                  return { retired, revision: current.revision, patches, fulfilled: outstanding };
-                }),
-              )
-              .pipe(
-                Effect.map((result) => ({
-                  retired: [...alreadyRetired, ...result.retired],
-                  revision: result.revision,
-                })),
-                Effect.ensuring(Effect.sync(() => void (cursor = continuation))),
-              );
-          }),
         step: (kind, key, input, effect, options) =>
           Effect.gen(function* () {
-            const begun = yield* io(
-              async (): Promise<{ replayed: unknown } | { step: ActionStep }> => {
-                const process = options?.process;
-                if (kind === "native") validateNativeInput(key, input);
-                while (cursor < row.steps.length) {
-                  const previous = row.steps[cursor++]!;
-                  if (
-                    previous.state === "succeeded" &&
-                    previous.kind === "publication" &&
-                    previous.key === "work.retire" &&
-                    key !== "work.retire"
-                  )
-                    continue;
-                  if (retirementOnly && previous.state === "failed") {
-                    if (previous.notDispatched || previous.retired) continue;
-                    throw Error(
-                      "A dispatched failed effect needs explicit reconciliation before it can repeat",
-                    );
-                  }
-                  if (
-                    previous.kind !== kind ||
-                    previous.key !== key ||
-                    canonicalRouteInput(previous.input) !== canonicalRouteInput(input) ||
-                    (process &&
-                      canonicalRouteInput(previous.process) !== canonicalRouteInput(process))
-                  )
-                    throw Error(
-                      "Original continuation differs from its recorded effect input or process",
-                    );
-                  if (previous.state === "succeeded") {
-                    const result = structuredClone(previous.result) as never;
-                    options?.check?.(result);
-                    return { replayed: result };
-                  }
-                  throw Error("An uncertain effect cannot be replayed");
-                }
-                if (retirementOnly && (kind !== "publication" || key !== "work.retire"))
-                  throw new ActionIncomplete(
-                    "A recovered action only retires its Work; submit a new action for the rest",
-                    null,
-                  );
-                const incarnation = row.consumes.find(
-                  (dependency) =>
-                    dependency.kind === "incarnation" &&
-                    canonicalRouteInput(dependency.probe.target) ===
-                      canonicalRouteInput(row.target),
-                );
-                const exactProcess =
-                  process ??
-                  (incarnation?.kind === "incarnation" ? incarnation.probe.process : undefined);
-                const step: ActionStep = {
-                  // Step ids are their own namespace, never a caller-chosen action id: a native
-                  // request id is one step's, and two steps never share one.
-                  id: randomUUID(),
-                  kind,
-                  key,
-                  input: structuredClone(input),
-                  ...(kind === "native" && exactProcess
-                    ? { process: structuredClone(exactProcess) }
-                    : {}),
-                  state: "running",
-                };
-                await save((current) => ({ ...current, steps: [...current.steps, step] }));
-                cursor = row.steps.length;
-                if (kind === "native")
-                  releaseDispatch.push(
-                    bindActionDispatch(step.id, {
-                      refusal: () => journal.dispatchRefusal(step.id),
-                      validate: () => journal.validateDispatch(step.id),
-                      dispatched: (transport) => journal.markDispatched(step.id, transport),
-                      progress: (progress) =>
-                        save((current) =>
-                          current.state === "running" &&
-                          current.steps.some(
-                            (held) => held.id === step.id && held.state === "running",
-                          )
-                            ? { ...current, progress }
-                            : current,
-                        ),
-                      terminal: async (touched, evidenceJson) => {
-                        const parsed = touchedSchema.safeParse(touched);
-                        let nativeEvidence: import("@pe/agent-contracts").Observed | undefined;
-                        try {
-                          nativeEvidence = observedSchema.safeParse(
-                            JSON.parse(evidenceJson ?? "null"),
-                          ).data;
-                        } catch {
-                          /* Malformed evidence cannot establish an observation. */
-                        }
-                        await save((current) => ({
-                          ...current,
-                          steps: current.steps.map((held): ActionStep => {
-                            if (
-                              held.id !== step.id ||
-                              held.transport !== "bridge" ||
-                              (!parsed.success && held.bridgeReply === "touched")
-                            )
-                              return held;
-                            const base = { ...held };
-                            delete base.touched;
-                            const bridgeReply: typeof held.bridgeReply = parsed.success
-                              ? "touched"
-                              : touched == null
-                                ? "missing-touched"
-                                : "invalid-touched";
-                            return {
-                              ...base,
-                              bridgeReply,
-                              ...(parsed.success ? { touched: parsed.data } : {}),
-                              ...(nativeEvidence ? { nativeEvidence } : {}),
-                            };
-                          }),
-                        }));
-                      },
-                      uncertain: async (reason) =>
-                        save((current) => ({
-                          ...current,
-                          steps: current.steps.map((held) =>
+            const step = yield* io(async (): Promise<ActionStep> => {
+              const process = options?.process;
+              if (kind === "native") validateNativeInput(key, input);
+              const incarnation = row.consumes.find(
+                (dependency) =>
+                  dependency.kind === "incarnation" &&
+                  canonicalRouteInput(dependency.probe.target) === canonicalRouteInput(row.target),
+              );
+              const exactProcess =
+                process ??
+                (incarnation?.kind === "incarnation" ? incarnation.probe.process : undefined);
+              const step: ActionStep = {
+                // Step ids are their own namespace, never a caller-chosen action id: a native
+                // request id is one step's, and two steps never share one.
+                id: randomUUID(),
+                kind,
+                key,
+                input: structuredClone(input),
+                ...(kind === "native" && exactProcess
+                  ? { process: structuredClone(exactProcess) }
+                  : {}),
+                state: "running",
+              };
+              await save((current) => ({ ...current, steps: [...current.steps, step] }));
+              if (kind === "native")
+                releaseDispatch.push(
+                  bindActionDispatch(step.id, {
+                    refusal: () => journal.dispatchRefusal(step.id),
+                    validate: () => journal.validateDispatch(step.id),
+                    dispatched: (transport) => journal.markDispatched(step.id, transport),
+                    progress: (progress) =>
+                      save((current) =>
+                        current.state === "running" &&
+                        current.steps.some(
+                          (held) => held.id === step.id && held.state === "running",
+                        )
+                          ? { ...current, progress }
+                          : current,
+                      ),
+                    terminal: async (touched, evidenceJson) => {
+                      const parsed = touchedSchema.safeParse(touched);
+                      let nativeEvidence: import("@pe/agent-contracts").Observed | undefined;
+                      try {
+                        nativeEvidence = observedSchema.safeParse(
+                          JSON.parse(evidenceJson ?? "null"),
+                        ).data;
+                      } catch {
+                        /* Malformed evidence cannot establish an observation. */
+                      }
+                      await save((current) => ({
+                        ...current,
+                        steps: current.steps.map((held): ActionStep => {
+                          if (
                             held.id !== step.id ||
                             held.transport !== "bridge" ||
-                            held.bridgeReply === "touched"
-                              ? held
-                              : { ...held, touched: { kind: "unknown", reason } },
-                          ),
-                        })),
-                    }),
-                  );
-                return { step };
-              },
-            );
-            if ("replayed" in begun) return begun.replayed as never;
-            const { step } = begun;
+                            (!parsed.success && held.bridgeReply === "touched")
+                          )
+                            return held;
+                          const base = { ...held };
+                          delete base.touched;
+                          const bridgeReply: typeof held.bridgeReply = parsed.success
+                            ? "touched"
+                            : touched == null
+                              ? "missing-touched"
+                              : "invalid-touched";
+                          return {
+                            ...base,
+                            bridgeReply,
+                            ...(parsed.success ? { touched: parsed.data } : {}),
+                            ...(nativeEvidence ? { nativeEvidence } : {}),
+                          };
+                        }),
+                      }));
+                    },
+                    uncertain: async (reason) =>
+                      save((current) => ({
+                        ...current,
+                        steps: current.steps.map((held) =>
+                          held.id !== step.id ||
+                          held.transport !== "bridge" ||
+                          held.bridgeReply === "touched"
+                            ? held
+                            : { ...held, touched: { kind: "unknown", reason } },
+                        ),
+                      })),
+                  }),
+                );
+              return step;
+            });
             let result: unknown;
             let returned = false;
             let entered = false;
@@ -1899,15 +1733,7 @@ export class ActionJournal implements ReceiptReader {
                     throw refused(`Step input export failed: ${String(error)}`, "step.export");
                   });
                   row = executableActionReceiptSchema.parse(journal.rows.get(row.id) ?? row);
-                  const postcondition =
-                    kind === "publication" &&
-                    key === "work.retire" &&
-                    row.steps.some(
-                      (held) =>
-                        held.state === "succeeded" &&
-                        (held.kind === "file" || (held.kind === "native" && held.dispatchedAt)),
-                    );
-                  await gate(row, "step", postcondition);
+                  await journal.gate(row, "step");
                 });
                 entered = true;
                 result = yield* effect(step.id);
@@ -1969,7 +1795,7 @@ export class ActionJournal implements ReceiptReader {
       // A Stop (or any close but a completed turn) of the command's run cancels it at its next step.
       const releaseRun = subscribeRunChanges(() => {
         try {
-          if (!retirementOnly) commandCheckpoint(originOf(row.caller));
+          commandCheckpoint(originOf(row.caller));
         } catch {
           void this.serial(async () => {
             const current = this.rows.get(row.id);
@@ -1993,24 +1819,21 @@ export class ActionJournal implements ReceiptReader {
         }
       });
       const authorized = async () => {
-        if (!prior)
-          await this.export(row.id, "admission.json", {
-            ...admission,
-            consumes: row.consumes,
-            claims: row.claims,
-            effects: row.effects,
-          });
-        await gate(row, "authorize");
-        if (!retirementOnly) await binding?.preflight?.();
-        await this.waitForTurn(row.id, retirementOnly);
+        await this.export(row.id, "admission.json", {
+          ...admission,
+          consumes: row.consumes,
+          claims: row.claims,
+          effects: row.effects,
+        });
+        await this.gate(row, "authorize");
+        await binding?.preflight?.();
+        await this.waitForTurn(row.id);
         if (row.prepared.state !== "ready") {
           const value = structuredClone(
             executor.prepared.parse(
               // Owner ruling 5: only a Read command's prepare is a read for its caller; a write's own
               // re-read never fences itself.
-              (await (Object.entries(commandCatalogAxes).some(
-                ([key, axes]) => key === row.key && axes.effect === "Read",
-              )
+              (await (catalogAxes[row.key]?.effect === "Read"
                 ? readScope.run(
                     (act) => recordRead(row.caller, act),
                     () => binding?.prepare?.(),
@@ -2022,7 +1845,7 @@ export class ActionJournal implements ReceiptReader {
           await save((current) => ({ ...current, prepared: { state: "ready", value } }));
         }
         validated = true;
-        await gate(row, "prepared");
+        await this.gate(row, "prepared");
       };
       // Rule 2g: settle inside the Exit, so every exit (interruption included) commits once.
       const identity = ownerIdentity(row, crossing.parent);
@@ -2088,6 +1911,17 @@ export class ActionJournal implements ReceiptReader {
             ),
           ).pipe(
             Effect.exit,
+            // Every exit retires what its proven writes declared, a Stop included (K3). A failed
+            // retirement fails an otherwise successful run.
+            Effect.flatMap((exit) =>
+              io(() => this.retireDeclared(row.id, executor, "attempt")).pipe(
+                Effect.exit,
+                Effect.map((retired) => {
+                  row = executableActionReceiptSchema.parse(this.rows.get(row.id) ?? row);
+                  return Exit.isSuccess(exit) && Exit.isFailure(retired) ? retired : exit;
+                }),
+              ),
+            ),
             Effect.flatMap((exit) => io(() => settleExit(exit))),
             Effect.tapCause((cause) =>
               Effect.sync(() =>
@@ -2099,7 +1933,7 @@ export class ActionJournal implements ReceiptReader {
       );
       return structuredClone(row);
     });
-    return admitted ?? this.invoke(raw, crossing, retirementOnly);
+    return admitted ?? this.invoke(raw, crossing);
   }
   /**
    * Signal the running action's in-flight bridge request. `signal` is given the step id, which IS
@@ -2144,6 +1978,154 @@ export class ActionJournal implements ReceiptReader {
     return { receipt: (await this.list(undefined, id))[0] ?? row, signalled };
   }
 
+  /**
+   * Retire what a command declared over its recorded proven outcomes (WorkCommit.tla Retire). The
+   * attempt's exit and recovery share it, so neither re-enters the executor body. Exception to "a
+   * continuation checks live trust": it passes no gate, because it only records a write that already
+   * landed. What holds: each cell retires against the row's frozen `consumes`, so a newer edit
+   * survives, a path already fulfilled is never retired twice, and recovery runs it as the row's
+   * stored caller.
+   */
+  private async retireDeclared(
+    id: string,
+    executor: CommandExecutor,
+    via: "attempt" | "recovery",
+  ): Promise<void> {
+    const row = executableActionReceiptSchema.parse(this.rows.get(id));
+    const steps: ActionStep[] = [];
+    for (const { work, route, paths } of this.owedRetirements(row, executor)) {
+      const result = await this.retireCells(row, work, route, paths);
+      steps.push({
+        id: randomUUID(),
+        kind: "publication",
+        key: "work.retire",
+        input: { work, route, paths },
+        state: "succeeded",
+        result,
+      });
+      emitRuntimeTrace(this, () => ({
+        kind: "work-retire",
+        via,
+        paths: paths.length,
+        retired: result.retired.length,
+      }));
+    }
+    // A declaration that owes nothing still completes: the empty fact keeps the row from owing.
+    if (
+      !steps.length &&
+      executor.retire &&
+      !retirementRecorded(row.steps) &&
+      provenOutcomes(row.steps).length
+    )
+      steps.push({
+        id: randomUUID(),
+        kind: "publication",
+        key: "work.retire",
+        input: { paths: [] },
+        state: "succeeded",
+        result: { retired: [], fulfilled: [] },
+      });
+    // A recovery that declared a retirement says so once, even when nothing was left to retire.
+    const held = this.rows.get(id);
+    const resettle =
+      via === "recovery" &&
+      executor.retire !== undefined &&
+      !(held && "error" in held && held.error === recoveredOnly);
+    if (!steps.length && !resettle) return;
+    await this.serial(async () => {
+      const current = this.rows.get(id)!;
+      const next = actionReceiptSchema.parse({
+        ...(via === "recovery"
+          ? {
+              ...unsettled(current),
+              state: "incomplete",
+              error: recoveredOnly,
+              status: 503,
+              result: null,
+            }
+          : current),
+        steps: [...current.steps, ...steps],
+      });
+      await this.commit([next]);
+      this.notify();
+    });
+  }
+  /**
+   * The declared retirements a row has not yet fulfilled, a pure function of the stored row and its
+   * command's declaration (WorkCommit.tla Owed). Each `work.retire` step is the positive completion
+   * fact for its scope and paths; a crash after the Work commit but before that step records leaves
+   * the path owed, and its replay then reads the retirement's own Work write by identity and
+   * retires nothing twice.
+   */
+  private owedRetirements(row: ExecutableActionReceipt, executor: CommandExecutor) {
+    const outcomes = provenOutcomes(row.steps);
+    const declared =
+      executor.retire && row.prepared.state === "ready" && outcomes.length
+        ? executor.retire(
+            executor.prepared.parse(structuredClone(row.prepared.value)),
+            structuredClone(outcomes),
+            structuredClone(row.input),
+          )
+        : [];
+    const fulfilled = new Set(
+      row.steps.flatMap((step) =>
+        step.state === "succeeded" && step.kind === "publication" && step.key === "work.retire"
+          ? (step.result as { fulfilled: WorkPath[] }).fulfilled.map((path) =>
+              canonicalRouteInput([workKey((step.input as { work: WorkKey }).work), path]),
+            )
+          : [],
+      ),
+    );
+    return declared.flatMap(({ work, route, paths }) => {
+      const owed = paths.filter(
+        (path) => !fulfilled.has(canonicalRouteInput([workKey(work), path])),
+      );
+      return owed.length ? [{ work, route, paths: owed }] : [];
+    });
+  }
+  /** Conditionally retire each consumed edit that still stands in live Work. */
+  private async retireCells(
+    row: ExecutableActionReceipt,
+    key: WorkKey,
+    route: string,
+    paths: readonly WorkPath[],
+  ) {
+    const work = this.environment?.work;
+    // Host-owned reconciliation: the uncaptured view carries the retained write history.
+    const current = await work?.viewUncaptured(key, route);
+    const original = row.consumes.find(
+      (dependency) =>
+        dependency.kind === "work" && workKey(dependency.probe.handle.key) === workKey(key),
+    );
+    if (!work || !current || original?.kind !== "work")
+      throw Error("Consumed Work is unavailable for retirement");
+    const patches: RouteStatePatch[] = [];
+    const retired: WorkPath[] = [];
+    const consumedAt = original.probe.handle.revision;
+    const history = current.history;
+    // The revision that last wrote a cell: its newest retained touching write, else the consumed
+    // revision when history still covers every write since, else unknown.
+    const writtenAt = (path: WorkPath) =>
+      history?.acks.findLast((ack) => ack.patches.some((patch) => overlaps(patch.path, path)))
+        ?.revision ?? (history && history.from <= consumedAt + 1 ? consumedAt : null);
+    for (const path of paths) {
+      const before = valueAt(original.expected, path) as CellLike | undefined;
+      const now = valueAt(current.doc, path) as CellLike | undefined;
+      if (!before?.edit || !now) continue;
+      const next = cellPatches(path.slice(0, -1).map(String), String(path.at(-1)), now, {
+        kind: "retire",
+        consumedAt,
+        writtenAt: writtenAt([...path, "edit"]),
+      });
+      if (next.length) retired.push([...path]);
+      patches.push(...next);
+    }
+    if (!patches.length)
+      return { retired, revision: current.revision, patches, fulfilled: [...paths] };
+    const publication = await work.publish(key, route, patches, current.revision, row.id);
+    if (!publication.ok) throw new ActionIncomplete("Work retirement did not land", publication);
+    return { retired, revision: publication.revision, patches, fulfilled: [...paths] };
+  }
   /** One SDK read per row at a time: a second caller (boot beside a connect) awaits the first. */
   private readonly recovering = new Map<string, Promise<ActionReceipt>>();
   recover(id: string): Promise<ActionReceipt> {
@@ -2166,10 +2148,9 @@ export class ActionJournal implements ReceiptReader {
     if (original.prepared.state !== "ready") return original;
     // An answered row is never asked again; one whose answers all succeeded still finishes below.
     const asked = original.steps.filter(unanswered);
-    // Only this boot's interruption, or an answer this call reads, re-enters; then never again.
+    // This boot's interruption, an answer this call reads, or a retirement the row still owes.
     const interrupted = this.interrupted.delete(id);
-    if (!asked.length && !interrupted) return original;
-    let answered = false;
+    if (!asked.length && !interrupted && !this.owesRetirement(original)) return original;
     const updates: {
       step: ActionStep;
       evidence: unknown;
@@ -2246,7 +2227,7 @@ export class ActionJournal implements ReceiptReader {
         ],
       };
       // Every step answered but the executor never finished: known effects, not an unknown outcome
-      // (b3b3c878). A re-entry, where it can still run, upgrades it.
+      // (b3b3c878). Its declared retirement below then runs from the stored data.
       // Only an answer read now (or this boot's interruption) settles it: a row the live path left
       // unknown for unproven native reads keeps that verdict.
       const finished =
@@ -2255,14 +2236,12 @@ export class ActionJournal implements ReceiptReader {
         nextRow.steps.length > 0 &&
         !nextRow.steps.some(unanswered);
       if (!changed && !finished) return structuredClone(current);
-      answered = changed;
       const settled =
         settle(true, nextRow.steps, { kind: "recovered" }) ??
         (finished
           ? {
               state: "incomplete" as const,
-              error:
-                "Revit answered every step in that session, and each step's report says what it did there; the host restarted before this action's follow-up (such as retiring its Work) ran, and nothing here says whether that session's changes were saved",
+              error: retirementPending,
               status: 503,
               result: null,
             }
@@ -2295,46 +2274,43 @@ export class ActionJournal implements ReceiptReader {
       this.notify();
       return structuredClone(nextRow);
     });
-    // Re-enter only after every effect has a confirmed answer. Step replay reuses results;
-    // conditional retirement compares the frozen edit and preserves newer Work edits.
-    if (
-      (interrupted || answered) &&
-      (recovered.state === "unknown" || recovered.state === "incomplete") &&
-      recovered.steps.length > 0 &&
-      recovered.target.kind !== "unavailable-original" &&
-      recovered.steps.every((step) => step.state === "succeeded")
-    ) {
-      const executable = executableActionReceiptSchema.safeParse(recovered);
-      if (!executable.success) return recovered;
+    // Retire only after every effect has a confirmed answer, from the row's stored data.
+    if (this.owesRetirement(recovered)) {
       // Boot and connect run outside any request, so Work would read an anonymous author. The
-      // re-entry carries the row's own caller, as the live request did (drive 3 case 1).
+      // retirement carries the row's own caller, as the live request did (drive 3 case 1).
       // effect-edge: als-crossing
+      // A failure leaves the row owing it, so the next boot or connect drains it again.
       await withInvocationContext({ caller: recovered.caller }, () =>
-        this.invoke(
-          {
-            id: recovered.id,
-            key: recovered.key,
-            target: recovered.target,
-            input: recovered.input,
-          },
-          { caller: recovered.caller, basis: executable.data.basis },
-          true,
-        ),
-      ).catch((error) => {
-        // Refused before it ran (no attachment yet, a claim, a stopping host): try again later.
-        this.interrupted.add(id);
-        throw error;
-      });
-      return this.wait(id);
+        this.retireDeclared(id, executor, "recovery"),
+      );
+      return (await this.list(undefined, id))[0] ?? recovered;
     }
     return recovered;
   }
   /**
    * K1b's automatic caller of `recover`. At boot (no session) it asks about every unknown row,
-   * whatever its target, and re-enters each row this load interrupted once; on a bridge connect it
+   * whatever its target, and retires each row this load interrupted once; on a bridge connect it
    * asks once about each unknown row on that session with an unanswered step, and retries a pending
-   * re-entry. A row the SDK cannot settle waits for the next connect.
+   * retirement. A row the SDK cannot settle waits for the next connect.
    */
+  /**
+   * Owed retirement: proven effect success and no completion fact, whoever settled the row (never a
+   * verdict string), so an attempt whose own retirement threw drains at the next boot, connect or
+   * recover like any other. Draining is idempotent: fulfilled paths are skipped, and a replay after
+   * the Work commit reads that commit by identity.
+   */
+  private owesRetirement(row: ActionReceipt): boolean {
+    const executor = this.environment?.resolve(row.key);
+    return (
+      executor?.retire !== undefined &&
+      (row.state === "unknown" || row.state === "incomplete") &&
+      row.prepared.state === "ready" &&
+      row.target.kind !== "unavailable-original" &&
+      !row.steps.some((step) => step.state === "unknown" || step.state === "running") &&
+      provenOutcomes(row.steps).length > 0 &&
+      !retirementRecorded(row.steps)
+    );
+  }
   async reconcile(session?: string): Promise<void> {
     // This boot's interrupted rows first, so old rows the SDK cannot settle never queue ahead.
     const rows = (await this.list()).sort(
@@ -2343,9 +2319,10 @@ export class ActionJournal implements ReceiptReader {
     for (const row of rows)
       if (
         session === undefined
-          ? row.state === "unknown" || this.interrupted.has(row.id)
+          ? row.state === "unknown" || this.interrupted.has(row.id) || this.owesRetirement(row)
           : targetSession(row.target) === session &&
             (this.interrupted.has(row.id) ||
+              this.owesRetirement(row) ||
               (row.state === "unknown" && row.steps.some(unanswered)))
       )
         await this.recover(row.id).catch((error) =>

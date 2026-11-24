@@ -56,7 +56,7 @@ export const shellActReads = {
   "write-fields": ["Inventory", "Places"],
   "select-thread": ["Threads"],
   "dispose-notice": ["Attention"],
-  native: ["Inventory", "Places"],
+  native: ["Inventory"],
 } as const satisfies Record<ShellAct["kind"] | "native", readonly ShellDomain[]>;
 
 export const shellActResultSchema = z.discriminatedUnion("kind", [

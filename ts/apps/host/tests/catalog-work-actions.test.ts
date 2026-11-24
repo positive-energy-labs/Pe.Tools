@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -88,6 +89,7 @@ test.each(["current", "moved", "unreadable"] as const)(
       publicationAuthor: () => "human",
       registrations: [{ spec: catalogWorkSpecs["parameter-links"] }],
       store: {
+        ...memoryLanding(),
         moveState: async () => {
           throw new Error("Unexpected Work move in this fixture");
         },
@@ -197,6 +199,7 @@ test("data-table governor refuses the real plan before any native request", asyn
     publicationAuthor: () => "human",
     registrations: [{ spec: catalogWorkSpecs["data-tables"] }],
     store: {
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

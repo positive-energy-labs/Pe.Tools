@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { expect, test } from "vite-plus/test";
 import { ductsDesign, stagedDucts } from "@pe/duct-systems-contract/ducts";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
@@ -16,6 +17,7 @@ test("demo caller seed fields publish with the host's caller stamp", async () =>
     registrations: [{ spec: settingsRouteState }],
     store: {
       getState: async () => saved,
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
@@ -25,7 +26,8 @@ import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterAll, afterEach, expect, test } from "vite-plus/test";
+import { captureWorkTrace } from "./work-trace.ts";
 import { z } from "zod";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
 import type { HostBridgeEvent, BridgeSessionView } from "@pe/host-internal/bridge";
@@ -42,6 +44,8 @@ import { createShellState } from "../src/shell-state.ts";
 import { lineageWorkMoves, shellRoster } from "../src/session-inventory.ts";
 import { human, pea, actAs } from "./callers.ts";
 import { detachedBridge, registryService, sessionView, settle } from "./effect-test.ts";
+
+afterAll(captureWorkTrace());
 
 afterEach(() =>
   bindControl({
@@ -385,7 +389,7 @@ test("HTTP unsaved Work survives workspace recreation under its SDK key", async 
     await shell.ingest(save, (applications, finish) =>
       app.workspace.applyDocumentLineage(lineageWorkMoves(applications), () => {
         expect(deliveries).toEqual([]);
-        finish();
+        finish([]);
       }),
     );
     expect(deliveries).toEqual([["Inventory"]]);
@@ -582,6 +586,7 @@ test("HTTP authored writes enforce short local revision checks", async () => {
     store: (() => {
       const state = new Map<string, unknown>();
       return {
+        ...memoryLanding(),
         moveState: async () => {
           throw new Error("Unexpected Work move in this fixture");
         },

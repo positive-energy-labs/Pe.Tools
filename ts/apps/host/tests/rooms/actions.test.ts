@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { recordRead } from "../../src/read-fences.ts";
 import { selectedAct } from "../bridge-fixture.ts";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
@@ -37,6 +38,7 @@ test.each([null, unreadableRooms])(
         publicationAuthor: () => "human",
         registrations: [{ spec: roomsWork }],
         store: {
+          ...memoryLanding(),
           moveState: async () => {
             throw new Error("Unexpected Work move in this fixture");
           },
@@ -126,6 +128,7 @@ test.each(["adopt", "partition"] as const)(
       publicationAuthor: () => "human",
       registrations: [{ spec: takeoffsWork }],
       store: {
+        ...memoryLanding(),
         moveState: async () => {
           throw new Error("Unexpected Work move in this fixture");
         },
@@ -245,6 +248,7 @@ test.each([
         publicationAuthor: () => "human",
         registrations: [{ spec: roomsWork }],
         store: {
+          ...memoryLanding(),
           moveState: async () => {
             throw new Error("Unexpected Work move in this fixture");
           },
@@ -403,8 +407,15 @@ test.each([
       if (changed === "none") {
         // Owner ruling 5 falsifier: Pea last read open 1; the document reopened as open 2 (live).
         recordRead(thread, { ...selectedAct, fence: { ...selectedAct.fence, openId: "open-1" } });
-        const stale = await submit("stale-write", "sheet.apply", revision, { ...thread, run, root: run });
-        expect(stale, JSON.stringify(stale)).toMatchObject({ state: "failed", notDispatched: true });
+        const stale = await submit("stale-write", "sheet.apply", revision, {
+          ...thread,
+          run,
+          root: run,
+        });
+        expect(stale, JSON.stringify(stale)).toMatchObject({
+          state: "failed",
+          notDispatched: true,
+        });
         expect(JSON.stringify(stale)).toContain("stale-fence");
         expect(native.calls).toEqual([]);
       }
@@ -471,6 +482,7 @@ test("a room field under a key that is no region is refused by Work before any n
       publicationAuthor: () => "human",
       registrations: [{ spec: roomsWork }],
       store: {
+        ...memoryLanding(),
         moveState: async () => {
           throw new Error("Unexpected Work move in this fixture");
         },
@@ -516,6 +528,7 @@ test("foreign Rooms Work is refused by real action admission before native prepa
       publicationAuthor: () => "human",
       registrations: [{ spec: roomsWork }],
       store: {
+        ...memoryLanding(),
         moveState: async () => {
           throw new Error("Unexpected Work move in this fixture");
         },

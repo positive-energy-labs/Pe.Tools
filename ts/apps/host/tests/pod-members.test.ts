@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { ObservationFiles } from "@pe/host-internal/observation-files";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { detachedBridge, captureStore, journalAt, testOffer } from "./effect-test.ts";
@@ -206,6 +207,7 @@ function settingsDoor() {
     publicationAuthor: () => "human",
     registrations: [{ spec: settingsRouteState }],
     store: {
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

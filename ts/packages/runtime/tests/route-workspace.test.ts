@@ -1,3 +1,4 @@
+import { memoryLanding } from "../src/route-workspace.ts";
 import { bindWork } from "@pe/agent-contracts";
 import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import {
@@ -45,15 +46,28 @@ function registration(): RouteWorkspaceRegistration {
 function memoryStore() {
   const state = new Map<string, unknown>();
   const key = (targetKey: string, route: string) => `${targetKey}\0${route}`;
+  const landing = memoryLanding();
   const store: RouteDocumentStore = {
     getState: async ({ targetKey, route }) => structuredClone(state.get(key(targetKey, route))),
-    moveState: async ({ fromTargetKey, toTargetKey, route, expectedSource }) => {
-      const from = key(fromTargetKey, route);
-      const to = key(toTargetKey, route);
-      if (state.get(to) != null || !isDeepStrictEqual(state.get(from), expectedSource))
+    ...landing,
+    moveState: async ({ lineages, moves }) => {
+      const pairs = moves.map((move) => ({
+        ...move,
+        from: key(move.fromTargetKey, move.route),
+        to: key(move.toTargetKey, move.route),
+      }));
+      if (
+        pairs.some(
+          ({ from, to, expectedSource }) =>
+            state.get(to) != null || !isDeepStrictEqual(state.get(from), expectedSource),
+        )
+      )
         return false;
-      state.set(to, state.get(from));
-      state.delete(from);
+      for (const { from, to } of pairs) {
+        state.set(to, state.get(from));
+        state.delete(from);
+      }
+      landing.land(lineages);
       return true;
     },
     setState: async ({ targetKey, route, value }) => {
@@ -399,7 +413,7 @@ const draftKey = fixtureDocumentKey("project:unsaved:draft-1");
 const savedKey = fixtureDocumentKey("project:file:c:/models/saved.rvt");
 const unsaved = bindWork("test-route", draftKey);
 const savedAs = bindWork("test-route", savedKey);
-const lineageMove = { from: draftKey, to: savedKey };
+const lineageMove = { id: "save-as#1", from: draftKey, to: savedKey };
 
 test("an unsaved document's Work keys by its SDK identity and never by the empty target", async () => {
   const { store, state } = memoryStore();

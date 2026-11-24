@@ -69,7 +69,16 @@ Set `PE_RUNTIME_TRACE` to `1` when launching the dev host to emit `pe-runtime-tr
   full two-entry config retains the wider scope that exceeded the round-4
   budget. The traversal mutant uses two entries to reach Back and Forward.
 - `ShellReadings` builds on the F6 Neon model's cut and act checks, with ordered atomic deltas,
-  gap recovery, and the cold review's convergence property.
+  gap recovery, and the cold review's convergence property. Its native send reads Inventory only and
+  checks the published and the live open fence; a pending Save As refuses acts and sends. `TraceShellReadings` replays
+  the capture that `PE_SHELL_TRACE=<file>` writes from `apps/host/tests/shell-state.test.ts`:
+  `PE_TLA_LOG=<log> node tools/kernel-tla/models/TraceShellReadingsReplay.ts <file>`.
+- `WorkCommit` checks the two Work seams a host crash splits: one Save As record moves every
+  route's Work or none, and a Work command retires its consumed edit from the row's stored data
+  after a crash, without re-running the executor, while Work stays editable during the Revit write.
+  `TraceWorkCommit` replays the `work-move` and `work-retire` events that `PE_WORK_TRACE=<file>`
+  appends from `route-document-store`, `journal-recovery-continuation` and `work-lifetime` tests:
+  `PE_TLA_LOG=<log> node tools/kernel-tla/models/TraceWorkCommitReplay.ts <file>`.
 - `ShellReadingsColdChain` retired. [Save As preserves the same two-hop postimage](../../apps/host/tests/thread-readings.test.ts#L126) witnesses `ColdLineageAtomic`. `ShellReadings` retains the inherited laws.
 - `Churn` retired. `TypeOK`, `PromotesAvailableCut`, `PromotesForever`, and `HostChurns` have no production counterpart. The web consumes [sequenced shell transfers](../../apps/web/src/host/resource-stream.ts#L607).
 

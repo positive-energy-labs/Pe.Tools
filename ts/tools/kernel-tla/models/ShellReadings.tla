@@ -7,16 +7,18 @@ Domains == {"Machine", "Inventory", "Places", "Attention", "Threads"}
 FromKey == "fromKey"
 ToKey == "toKey"
 DocumentKeys == {FromKey, ToKey}
-EmptyField == [rev |-> 0, text |-> ""]
+\* `stamp` is shell-state.ts fieldOrder: the newest write stamp of the slot's field.
+EmptyField == [rev |-> 0, text |-> "", stamp |-> 0]
 InitValues ==
     [Machine   |-> "success",
-     Inventory |-> [roster |-> {FromKey}, lineage |-> "none", sample |-> FALSE],
-     Places    |-> [tabs   |-> {FromKey},
+     Inventory |-> [roster |-> {FromKey}, lineage |-> "none", sample |-> FALSE, open |-> 0],
+     \* One Place (one tab id and route); "" is an empty tab list.
+     Places    |-> [tabs   |-> FromKey,
                     fields |-> [k \in DocumentKeys |-> IF k = FromKey
-                                 THEN [rev |-> 1, text |-> "parked"] ELSE EmptyField],
+                                 THEN [rev |-> 1, text |-> "parked", stamp |-> 1] ELSE EmptyField],
                     work   |-> [k \in DocumentKeys |-> IF k = FromKey THEN "old" ELSE ""]],
-     Attention |-> [held |-> TRUE, disposition |-> "open"],
-     Threads   |-> [target |-> FromKey, archived |-> FALSE]]
+     Attention |-> [disposition |-> "open"],
+     Threads   |-> [target |-> FromKey]]
 
 Snapshot(values, bases) == [values |-> values, bases |-> bases]
 Frame(s, d) == [value |-> s.values[d], basis |-> s.bases[d], vector |-> s.bases]
@@ -28,8 +30,9 @@ Finished(result) == [phase |-> result]
 
 \* The journal is the authority for the current postimage and for cut provenance.
 \* The installed frames retain their mint snapshot even across later commits.
-VARIABLES journal, frames, browser, act, nativeOpen
-vars == <<journal, frames, browser, act, nativeOpen>>
+\* `applying` is shell-state.ts applyingLineage: a Save As store move is in flight.
+VARIABLES journal, frames, browser, act, nativeOpen, applying
+vars == <<journal, frames, browser, act, nativeOpen, applying>>
 Host == journal[Len(journal)]
 OpenKeys == Host.values.Inventory.roster
 InventoryMoved(i) ==
@@ -39,6 +42,7 @@ InventoryMoved(i) ==
         newBasis == after.bases.Inventory
     IN \/ before.values.Inventory.roster # after.values.Inventory.roster
        \/ before.values.Inventory.lineage # after.values.Inventory.lineage
+       \/ before.values.Inventory.open # after.values.Inventory.open
        \/ oldBasis.inc # newBasis.inc
        \/ oldBasis.epoch # newBasis.epoch
 
@@ -54,10 +58,10 @@ Init ==
     /\ journal = <<InitSnapshot>>
     /\ frames = InitCut
     /\ browser = [shown |-> InitCut, sync |-> "bootstrap", queue |-> EmptyQueue,
-                  sequence |-> 0, capture |-> InitCut,
-                  secondaryDisposition |-> "open"]
+                  sequence |-> 0, capture |-> InitCut]
     /\ act = Idle
     /\ nativeOpen = 0
+    /\ applying = FALSE
 
 ------------------------------------------------------------------------
 (* Host commit boundary *)
@@ -80,7 +84,7 @@ Publish(cut, changed, reason) ==
 Install(s, changed) ==
     [d \in Domains |->
         IF d \notin changed THEN frames[d]
-        ELSE IF Mutant = "torn_stamp" /\ d = "Inventory"
+        ELSE IF Mutant = "torn_stamp" /\ d = "Inventory" /\ Len(journal) > 1
              THEN [Frame(s, d) EXCEPT !.vector = [Host.bases EXCEPT ![d] = s.bases[d]]]
              ELSE Frame(s, d)]
 
@@ -95,67 +99,99 @@ Commit(values, reason) ==
        IN /\ changed # {}
           /\ journal' = Append(journal, post)
           /\ frames' = cut
-          /\ browser' = [Publish(cut, changed, reason) EXCEPT
-                            !.secondaryDisposition = values.Attention.disposition]
+          /\ browser' = Publish(cut, changed, reason)
 
 Update(values) == Commit(values, "delta")
-NoCommit == UNCHANGED <<journal, frames, browser, nativeOpen>>
+NoCommit == UNCHANGED <<journal, frames, browser, nativeOpen, applying>>
 
+\* update() and project() commit even while a Save As move is pending.
 PollMachine ==
     Update([Host.values EXCEPT !.Machine = IF @ = "success" THEN "failure" ELSE "success"])
 
 SampleInventory == Update([Host.values EXCEPT !.Inventory.sample = ~@])
 
-ArchiveThread ==
-    /\ ~Host.values.Threads.archived
-    /\ Update([Host.values EXCEPT !.Threads.archived = TRUE,
-                    !.Attention.held = (Mutant = "stale_projection")])
+\* A reopen reaches the published roster on the next Inventory commit.
+PublishOpen ==
+    /\ ~applying
+    /\ Host.values.Inventory.open # nativeOpen
+    /\ Update([Host.values EXCEPT !.Inventory.open = nativeOpen])
 
 SetAside ==
+    /\ ~applying
     /\ Ready
-    /\ Host.values.Attention.held
     /\ browser.shown.Attention.basis = Host.bases.Attention
     /\ Host.values.Attention.disposition = "open"
-    /\ IF Mutant = "local_disposition"
-       THEN /\ browser.secondaryDisposition = "open"
-            /\ browser' = [browser EXCEPT !.secondaryDisposition = "set-aside"]
-            /\ UNCHANGED <<journal, frames>>
-       ELSE Update([Host.values EXCEPT !.Attention.disposition = "set-aside"])
+    /\ Update([Host.values EXCEPT !.Attention.disposition = "set-aside"])
 
-Rollover(reason) == Commit(Host.values, reason)
+Rollover(reason) == ~applying /\ Commit(Host.values, reason)
 
 ------------------------------------------------------------------------
 (* Document lineage and field memory *)
 
+Newest(fields) ==
+    LET stamps == {fields[k].stamp : k \in DOMAIN fields}
+    IN CHOOSE n \in stamps : \A m \in stamps : m <= n
+
+\* shell-state.ts moveFields: a vacant destination takes the source slot; an occupied one keeps
+\* the field with the newer write stamp. The source slot is deleted either way.
+MergeField(source, destination) ==
+    IF destination = EmptyField THEN source
+    ELSE [rev |-> destination.rev + 1,
+          text |-> IF source.stamp > destination.stamp \/ Mutant = "clobber_fields"
+                   THEN source.text ELSE destination.text,
+          stamp |-> IF source.stamp > destination.stamp THEN source.stamp ELSE destination.stamp]
+
 MoveSaveAs(values, from, to) ==
-    [values EXCEPT !.Places.tabs = IF from \in @ THEN (@ \ {from}) \cup {to} ELSE @,
+    [values EXCEPT !.Places.tabs = IF @ = from THEN to ELSE @,
                    !.Places.fields[to] =
-                       IF @ = EmptyField \/ Mutant = "clobber_fields"
-                       THEN values.Places.fields[from] ELSE @,
-                   !.Places.fields[from] =
-                       IF values.Places.fields[to] = EmptyField THEN EmptyField ELSE @,
+                       IF values.Places.fields[from] = EmptyField THEN @
+                       ELSE MergeField(values.Places.fields[from], @),
+                   !.Places.fields[from] = EmptyField,
                    !.Places.work[to] = values.Places.work[from],
                    !.Places.work[from] = "",
-                   !.Threads.target = IF @ = from THEN to ELSE @]
+                   !.Threads.target =
+                       IF @ = from /\ Mutant # "finish_without_heads" THEN to ELSE @]
 
-IngestLineage(kind) ==
+\* ingest() with a Save As: the store move runs, then one commit publishes the move.
+BeginLineage ==
+    /\ ~applying /\ Room
     /\ Host.values.Inventory.lineage = "none"
-    /\ LET roster == IF kind = "save-as" THEN {ToKey} ELSE OpenKeys \cup {ToKey}
-           values == [Host.values EXCEPT !.Inventory.roster = roster, !.Inventory.lineage = kind]
-       IN Update(IF kind = "save-as" /\ Mutant # "split_lineage"
-                 THEN MoveSaveAs(values, FromKey, ToKey) ELSE values)
+    /\ applying' = TRUE
+    /\ UNCHANGED <<journal, frames, browser, nativeOpen>>
 
-\* A second writer advances a live field, or parks fields as its document closes.
+\* The store move refuses or throws: nothing commits and Work stays where it was.
+AbortLineage ==
+    /\ applying
+    /\ applying' = FALSE
+    /\ UNCHANGED <<journal, frames, browser, nativeOpen>>
+
+InstallLineage ==
+    /\ applying
+    /\ LET values == [Host.values EXCEPT !.Inventory.roster = {ToKey},
+                                          !.Inventory.lineage = "save-as"]
+       IN Update(IF Mutant = "split_lineage" THEN values ELSE MoveSaveAs(values, FromKey, ToKey))
+    /\ applying' = FALSE
+
+Detach ==
+    /\ ~applying
+    /\ Host.values.Inventory.lineage = "none"
+    /\ Update([Host.values EXCEPT !.Inventory.roster = OpenKeys \cup {ToKey},
+                                  !.Inventory.lineage = "detach"])
+
+\* A second writer (another browser, or a document parking its fields as it closes).
 EditFields(key) ==
+    /\ ~applying
     /\ Host.values.Inventory.lineage = "none"
     /\ Host.values.Places.fields[key].text # "second"
-    /\ Update([Host.values EXCEPT !.Places.fields[key] = [rev |-> @.rev + 1, text |-> "second"]])
+    /\ Update([Host.values EXCEPT !.Places.fields[key] =
+           [rev |-> @.rev + 1, text |-> "second", stamp |-> Newest(Host.values.Places.fields) + 1]])
 
 HostStep ==
-    /\ \/ PollMachine \/ SampleInventory \/ ArchiveThread \/ SetAside
-       \/ \E reason \in {"incarnation", "epoch"} : Rollover(reason)
-       \/ \E kind \in {"save-as", "detach"} : IngestLineage(kind)
-       \/ \E key \in DocumentKeys : EditFields(key)
+    /\ \/ /\ \/ PollMachine \/ SampleInventory \/ PublishOpen \/ SetAside \/ Detach
+             \/ \E reason \in {"incarnation", "epoch"} : Rollover(reason)
+             \/ \E key \in DocumentKeys : EditFields(key)
+          /\ UNCHANGED applying
+       \/ BeginLineage \/ AbortLineage \/ InstallLineage
     /\ UNCHANGED <<act, nativeOpen>>
 
 ------------------------------------------------------------------------
@@ -188,12 +224,12 @@ Receive ==
 Deliver ==
     /\ CanDeliver
     /\ browser' = Receive
-    /\ UNCHANGED <<journal, frames, act, nativeOpen>>
+    /\ UNCHANGED <<journal, frames, act, nativeOpen, applying>>
 
 LoseHead ==
     /\ CanDeliver
     /\ browser' = [browser EXCEPT !.queue = Tail(@)]
-    /\ UNCHANGED <<journal, frames, act, nativeOpen>>
+    /\ UNCHANGED <<journal, frames, act, nativeOpen, applying>>
 
 \* A periodic host checkpoint also detects tail loss without a subsequent delta.
 Probe ==
@@ -202,63 +238,72 @@ Probe ==
     /\ Len(browser.queue) = 0
     /\ Bases(browser.shown) # Host.bases
     /\ browser' = NeedSync(browser, "gap")
-    /\ UNCHANGED <<journal, frames, act, nativeOpen>>
+    /\ UNCHANGED <<journal, frames, act, nativeOpen, applying>>
 
 BeginSync ==
     /\ ~Ready /\ browser.sync # "in-flight"
     /\ ~(Mutant = "stuck_resync" /\ browser.sync = "gap")
     /\ browser' = [browser EXCEPT !.sync = "in-flight", !.capture = frames]
-    /\ UNCHANGED <<journal, frames, act, nativeOpen>>
+    /\ UNCHANGED <<journal, frames, act, nativeOpen, applying>>
 
 FinishSync ==
     /\ browser.sync = "in-flight"
-    /\ LET captured == browser.capture
-           cut == CASE Mutant = "fabricated_resync" ->
-                          [captured EXCEPT !.Machine.value = "fabricated"]
-                    [] OTHER -> captured
-       IN browser' =
-           IF Mutant # "stale_resync" /\ Bases(captured) # Host.bases
+    /\ browser' =
+           IF Bases(browser.capture) # Host.bases
            THEN [browser EXCEPT !.capture = frames]
-           ELSE [NeedSync(browser, "ready") EXCEPT !.shown = cut, !.sequence = Len(journal) - 1]
-    /\ UNCHANGED <<journal, frames, act, nativeOpen>>
+           ELSE [NeedSync(browser, "ready") EXCEPT !.shown = browser.capture,
+                                                   !.sequence = Len(journal) - 1]
+    /\ UNCHANGED <<journal, frames, act, nativeOpen, applying>>
 
 ------------------------------------------------------------------------
 (* Act admission and dispatch *)
 
-ReadDomains == {"Inventory", "Places"}
-Declarations ==
-    \* Exercise every omission and each otherwise valid declaration with one extra domain.
-    (SUBSET ReadDomains) \cup {ReadDomains \cup {d} : d \in Domains \ ReadDomains}
+\* packages/agent-contracts/src/shell-state.ts shellActReads. A native send reads Inventory only.
+Required(kind) ==
+    CASE kind = "native" -> {"Inventory"}
+      [] kind = "tabs" -> {"Places"}
+      [] OTHER -> {"Inventory", "Places"}
 
 \* Exact ambiguity and DocumentKey resolution belong to DocumentIdentityConsumer.
-\* Reopen may reach the native boundary before its next Inventory publication.
-NativeFence == [incarnation |-> Host.bases.Inventory.inc, openId |-> nativeOpen,
-                keyEpoch |-> IF Host.values.Inventory.lineage = "save-as" THEN 1 ELSE 0]
+\* The live open (dispatch.ts beforeWrite) can lead the roster the shell has published.
+LiveFence == [incarnation |-> Host.bases.Inventory.inc, openId |-> nativeOpen,
+              keyEpoch |-> IF Host.values.Inventory.lineage = "save-as" THEN 1 ELSE 0]
+PublishedFence == [LiveFence EXCEPT !.openId = Host.values.Inventory.open]
 
+\* Revit reopens the document once, before or after a native send is captured.
 Reopen ==
     /\ nativeOpen = 0
-    /\ act.phase = "admitted"
     /\ nativeOpen' = 1
-    /\ UNCHANGED <<journal, frames, browser, act>>
+    /\ UNCHANGED <<journal, frames, browser, act, applying>>
 
-Submit(kind, declared, key, expected) ==
+\* A browser act carries the reads it was shown.
+Submit(kind, key, expected, park) ==
     /\ Ready
     /\ act.phase = "idle"
     /\ act' = [phase |-> "submitted", kind |-> kind, key |-> key, expected |-> expected,
-               reads |-> [d \in declared |-> browser.shown[d].basis],
-               fence |-> IF kind = "native" THEN NativeFence ELSE [openId |-> 0],
+               park |-> park, reads |-> [d \in Required(kind) |-> browser.shown[d].basis],
+               fence |-> [openId |-> 0],
                observed |-> [d \in IF Mutant = "overcheck" /\ kind # "field" THEN {"Machine"} ELSE {} |->
                                       browser.shown[d].basis]]
+    /\ NoCommit
+
+\* captureDispatch: a native send captures the host's own bases and the live fence.
+Capture(key) ==
+    /\ act.phase = "idle"
+    /\ act' = [phase |-> "admitted", kind |-> "native", key |-> key, expected |-> 0,
+               park |-> FALSE, reads |-> [d \in Required("native") |-> Host.bases[d]],
+               fence |-> LiveFence, observed |-> [d \in {} |-> d]]
     /\ NoCommit
 
 Declared == DOMAIN act.reads
 \* Check each identity move independently of the guard's last-move floor.
 ExactReads ==
-    /\ Declared = ReadDomains
-    /\ act.reads.Places = Host.bases.Places
-    /\ BasisLeq(act.reads.Inventory, Host.bases.Inventory)
-    /\ \A i \in 2..Len(journal) :
-           InventoryMoved(i) => BasisLeq(journal[i].bases.Inventory, act.reads.Inventory)
+    /\ Declared = Required(act.kind)
+    /\ "Places" \in Declared => act.reads.Places = Host.bases.Places
+    /\ "Inventory" \in Declared =>
+           /\ BasisLeq(act.reads.Inventory, Host.bases.Inventory)
+           /\ \A i \in 2..Len(journal) :
+                  InventoryMoved(i) => BasisLeq(journal[i].bases.Inventory, act.reads.Inventory)
 
 CheckBasis(a, b) ==
     CASE Mutant = "ignore_epoch" -> a.inc = b.inc /\ a.rev = b.rev
@@ -266,11 +311,8 @@ CheckBasis(a, b) ==
       [] OTHER -> BasisAdmitted(a, b)
 
 Guard ==
-    /\ \/ Declared = ReadDomains
-       \/ Mutant = "allow_missing_read" /\ Declared \subseteq ReadDomains
-       \/ Mutant = "allow_extra_read" /\ ReadDomains \subseteq Declared
-    /\ \A d \in IF Mutant = "single_rev" THEN {"Inventory"}
-                ELSE Declared \cap ReadDomains :
+    /\ Declared = Required(act.kind)
+    /\ \A d \in IF Mutant = "single_rev" THEN Declared \cap {"Inventory"} ELSE Declared :
            IF d = "Inventory" /\ Mutant \notin {"ignore_epoch", "ignore_incarnation"}
            THEN LET current == Host.bases.Inventory
                     floor == IF Mutant = "ignore_inventory_floor"
@@ -281,42 +323,71 @@ Guard ==
                 ELSE CheckBasis(act.reads[d], Host.bases[d])
     /\ \A d \in DOMAIN act.observed : act.observed[d] = Host.bases[d]
 
+\* keepSavedTargets: a tab write whose URL still names the retired key keeps the committed one,
+\* but only where the same Place (id and route) already holds the successor.
+KeepSaved(tab) ==
+    IF /\ Mutant # "no_keep_saved"
+       /\ Host.values.Inventory.lineage = "save-as"
+       /\ tab = FromKey /\ FromKey \notin OpenKeys
+       /\ Host.values.Places.tabs = ToKey
+    THEN ToKey ELSE tab
+
+\* A pending Save As refuses every act (shell-state.ts apply). A park skips the open check.
 Handle ==
     /\ act.phase = "submitted"
-    /\ IF (act.key \in OpenKeys \/ (Mutant = "ignore_closed" /\ act.kind # "field")) /\ Guard /\
-          (act.kind # "field" \/ Mutant = "blind_cas" \/
-             act.expected = Host.values.Places.fields[act.key].rev)
-       THEN CASE act.kind = "native" ->
-                   /\ act' = [act EXCEPT !.phase = "admitted"]
-                   /\ NoCommit
-              [] act.kind = "stage" ->
+    /\ IF /\ \/ ~applying
+             \/ Mutant = "act_during_lineage" /\ act.kind \notin {"field", "tabs"}
+             \/ Mutant = "tabs_during_lineage" /\ act.kind = "tabs"
+          /\ \/ act.kind = "tabs"
+             \/ act.key \in OpenKeys
+             \/ Mutant = "ignore_closed" /\ act.kind # "field"
+             \/ act.kind = "field" /\ act.park
+          /\ Guard
+          /\ act.kind # "field" \/ Mutant = "blind_cas" \/
+                 act.expected = Host.values.Places.fields[act.key].rev
+       THEN CASE act.kind = "stage" ->
                    /\ Update([Host.values EXCEPT !.Places.work[act.key] = "staged"])
                    /\ act' = Finished("committed")
-                   /\ UNCHANGED nativeOpen
+                   /\ UNCHANGED <<nativeOpen, applying>>
+              [] act.kind = "tabs" ->
+                   /\ Update([Host.values EXCEPT !.Places.tabs = KeepSaved(act.expected)])
+                   /\ act' = Finished("committed")
+                   /\ UNCHANGED <<nativeOpen, applying>>
               [] OTHER ->
                    /\ Update([Host.values EXCEPT !.Places.fields[act.key] =
-                       [rev |-> @.rev + 1, text |-> "edited"]])
+                       [rev |-> @.rev + 1, text |-> "edited",
+                        stamp |-> Newest(Host.values.Places.fields) + 1]])
                    /\ act' = Finished("committed")
-                   /\ UNCHANGED nativeOpen
+                   /\ UNCHANGED <<nativeOpen, applying>>
        ELSE /\ act' = Finished("refused")
             /\ NoCommit
 
+\* shell-state.ts dispatch checks the published fence; dispatch.ts beforeWrite the live one.
 Dispatch ==
     /\ act.phase = "admitted"
-    /\ act' = IF act.key \in OpenKeys /\ (Mutant = "skip_dispatch_check" \/ Guard) /\
-                 (Mutant = "ignore_fence" \/ act.fence = NativeFence)
+    /\ act' = IF /\ act.key \in OpenKeys
+                 /\ Mutant = "skip_dispatch_check" \/ Guard
+                 /\ ~applying \/ Mutant = "dispatch_during_lineage"
+                 /\ Mutant = "ignore_fence" \/ act.fence = PublishedFence
+                 /\ Mutant = "skip_live_fence" \/ act.fence = LiveFence
               THEN Finished("dispatched") ELSE Finished("dispatch-refused")
     /\ NoCommit
+
+SubmitTabs ==
+    \* The tab list may come from a URL that has not adopted the Save As yet.
+    \E tabs \in {browser.shown.Places.value.tabs, FromKey, ""} :
+        Submit("tabs", FromKey, tabs, FALSE)
 
 Next ==
     \/ HostStep
     \/ Deliver \/ LoseHead
     \/ BeginSync \/ FinishSync \/ Probe \/ Reopen
-    \/ (\E declared \in Declarations, k \in DocumentKeys : Submit("native", declared, k, 0))
-    \/ (\E k \in DocumentKeys : Submit("stage", ReadDomains, k, 0))
-    \/ (\E k \in DocumentKeys :
+    \/ \E k \in DocumentKeys : Capture(k)
+    \/ \E k \in DocumentKeys : Submit("stage", k, 0, FALSE)
+    \/ \E k \in DocumentKeys, park \in BOOLEAN :
           \E expected \in {0, browser.shown.Places.value.fields[k].rev} :
-              Submit("field", ReadDomains, k, expected))
+              Submit("field", k, expected, park)
+    \/ SubmitTabs
     \/ Handle \/ Dispatch
     \/ UNCHANGED vars
 
@@ -330,7 +401,7 @@ ViewCompact ==
     <<Host, Len(journal), InventoryFloor, frames,
       [browser EXCEPT !.sync = IF @ \in {"ready", "in-flight"} THEN @ ELSE "resync",
                       !.capture = IF browser.sync = "in-flight" THEN @ ELSE InitCut],
-      nativeOpen,
+      nativeOpen, applying,
       IF act.phase \in {"committed", "refused", "dispatched", "dispatch-refused"}
       THEN Finished("done") ELSE act>>
 
@@ -348,15 +419,17 @@ HostCommitStamped ==
 
 DisplayClosed == CutReady(browser.shown)
 
+\* Browser acts commit only on exact reads of an open key, never during a pending Save As.
 ExactActAdmission ==
-    [][(act.phase = "submitted" /\ act.kind # "field" /\ act'.phase # "submitted") =>
-       ((act'.phase \in {"admitted", "committed"}) <=>
-        (act.key \in OpenKeys /\ ExactReads))]_vars
+    [][(act.phase = "submitted" /\ act.kind \notin {"field", "tabs"} /\ act'.phase # "submitted") =>
+       ((act'.phase = "committed") <=> (~applying /\ act.key \in OpenKeys /\ ExactReads))]_vars
 
+\* A native send leaves only on exact host reads, the live open, and the published roster.
 FenceAtDispatch ==
     [][(act.phase = "admitted" /\ act'.phase # "admitted") =>
         ((act'.phase = "dispatched") <=>
-            (act.key \in OpenKeys /\ ExactReads /\ act.fence = NativeFence))]_vars
+            (/\ ~applying /\ act.key \in OpenKeys /\ ExactReads
+             /\ act.fence = LiveFence /\ act.fence = PublishedFence))]_vars
 
 DisplayExisted ==
     Ready =>
@@ -364,35 +437,33 @@ DisplayExisted ==
             /\ journal[i].bases = Bases(browser.shown)
             /\ journal[i].values = Values(browser.shown)
 
-ResyncFresh ==
-    [][(~Ready /\ Ready') =>
-        /\ browser.shown' = frames
-        /\ Bases(browser.shown') = Host.bases
-        /\ Values(browser.shown') = Host.values
-        /\ browser.queue' = EmptyQueue]_vars
-
 ResyncConverges == <>[](Ready /\ Bases(browser.shown) = Host.bases)
-
-ProjectionConsistent ==
-    Host.values.Threads.archived => ~Host.values.Attention.held
 
 LineageAtomic ==
     [][(Host.values.Inventory.lineage = "none" /\ Host'.values.Inventory.lineage = "save-as") =>
-        /\ Host'.values.Inventory.roster = {ToKey}
-        /\ Host'.values.Places.tabs = (Host.values.Places.tabs \ {FromKey}) \cup {ToKey}
-        /\ IF Host.values.Places.fields[ToKey] = EmptyField
-           THEN /\ Host'.values.Places.fields[ToKey] = Host.values.Places.fields[FromKey]
-                /\ Host'.values.Places.fields[FromKey] = EmptyField
-           ELSE Host'.values.Places.fields = Host.values.Places.fields
-        /\ Host'.values.Places.work[ToKey] = Host.values.Places.work[FromKey]
-        /\ Host'.values.Places.work[FromKey] = ""
-        /\ Host'.values.Threads.target = ToKey]_vars
+        LET before == Host.values.Places.fields
+            after == Host'.values.Places.fields
+        IN /\ Host'.values.Inventory.roster = {ToKey}
+           /\ Host'.values.Places.tabs =
+                  IF Host.values.Places.tabs = FromKey THEN ToKey ELSE Host.values.Places.tabs
+           /\ after[FromKey] = EmptyField
+           /\ after[ToKey] =
+                  IF before[FromKey] = EmptyField THEN before[ToKey]
+                  ELSE IF before[ToKey] = EmptyField THEN before[FromKey]
+                  ELSE IF before[FromKey].stamp > before[ToKey].stamp
+                       THEN [rev |-> before[ToKey].rev + 1, text |-> before[FromKey].text,
+                             stamp |-> before[FromKey].stamp]
+                       ELSE [before[ToKey] EXCEPT !.rev = @ + 1]
+           /\ Host'.values.Places.work[ToKey] = Host.values.Places.work[FromKey]
+           /\ Host'.values.Places.work[FromKey] = ""
+           /\ Host'.values.Threads.target = ToKey]_vars
 
 FieldCAS ==
     [][(act.phase = "submitted" /\ act.kind = "field" /\ act'.phase # "submitted") =>
        LET before == Host.values.Places.fields[act.key]
            after == Host'.values.Places.fields[act.key]
-           valid == ExactReads /\ act.key \in OpenKeys /\ act.expected = before.rev
+           valid == /\ ~applying /\ ExactReads /\ (act.key \in OpenKeys \/ act.park)
+                    /\ act.expected = before.rev
        IN /\ ((act'.phase = "committed") <=> valid)
           /\ IF valid
              THEN /\ after.rev = before.rev + 1
@@ -401,7 +472,14 @@ FieldCAS ==
                          Host'.values.Places.fields[other] = Host.values.Places.fields[other]
              ELSE journal' = journal]_vars
 
-HostOwnsDisposition ==
-    browser.secondaryDisposition = Host.values.Attention.disposition
+\* A Place that holds the Save As successor never goes back to the retired key, whatever URL the
+\* browser wrote from. A Place with no saved successor keeps what the browser wrote.
+NoRetiredTab ==
+    [][(Host.values.Inventory.lineage = "save-as" /\ Host.values.Places.tabs = ToKey) =>
+         Host'.values.Places.tabs # FromKey]_vars
+
+\* A pending Save As refuses a tab write like any other act.
+TabsBlocked ==
+    [][(act.phase = "submitted" /\ act.kind = "tabs" /\ act'.phase = "committed") => ~applying]_vars
 
 ====

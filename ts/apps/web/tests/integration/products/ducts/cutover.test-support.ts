@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { FIRM_SEED } from "@pe/ducts-domain/input-layers";
 import {
   fixtureDocumentKey,
@@ -75,6 +76,7 @@ export function witnessFactory(dependencies: FixtureDependencies) {
       registrations: [],
       store: {
         getState: async ({ route }) => saved.get(route),
+        ...memoryLanding(),
         moveState: async () => {
           throw new Error("Unexpected Work move in this fixture");
         },

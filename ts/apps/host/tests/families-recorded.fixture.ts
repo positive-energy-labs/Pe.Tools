@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
@@ -25,6 +26,7 @@ export async function familiesRecorded() {
     publicationAuthor: () => "human",
     registrations: [{ spec: tools.families.work }],
     store: {
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

@@ -186,7 +186,8 @@ function parameterExecutor(
         "native",
         APPLY_LEAF,
         request,
-        (id) => nativeStep(bridge, { ...target, act: actFor(ctx, APPLY_LEAF) }, APPLY_LEAF, request, id),
+        (id) =>
+          nativeStep(bridge, { ...target, act: actFor(ctx, APPLY_LEAF) }, APPLY_LEAF, request, id),
         { process: execution.prepared.process },
       );
     },
@@ -244,6 +245,11 @@ export function sheetExecutors(
         run: (ctx, execution) => {
           const { executor, value } = inner(execution.prepared);
           return executor.run(ctx, { ...execution, prepared: value });
+        },
+        // The routed product declares what its own write retires.
+        retire: (prepared, outcomes, input) => {
+          const { executor, value } = inner(prepared);
+          return executor.retire?.(value, outcomes, input) ?? [];
         },
       };
       return [key, executor];

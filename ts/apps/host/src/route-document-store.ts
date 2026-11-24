@@ -11,6 +11,7 @@ import {
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import type { RouteDocumentStore } from "@pe/runtime";
+import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 
 const recordSchema = z.object({
   format: z.literal("route-state-record-v2"),
@@ -27,6 +28,12 @@ const moveSchema = z
     ({ fromTargetKey, to }) => fromTargetKey !== to.targetKey && to.value != null,
     "Invalid Work move",
   );
+/** One Save As commits every route's move in this one record (WorkCommit.tla NoSplit). */
+const movesSchema = z.object({
+  lineages: z.string().array().min(1),
+  moves: moveSchema.array().min(1),
+});
+const landedSchema = z.object({ lineage: z.string() });
 type StateRecord = z.infer<typeof recordSchema>;
 
 const isMissing = (error: unknown) =>
@@ -57,6 +64,7 @@ const MISPLACED = "Stored Work identity does not match its address";
  */
 export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore {
   const dir = root.path;
+  const trace = {};
   const work = (targetKey: string, route: string) =>
     stateKind({
       schema: recordSchema.refine((r) => r.targetKey === targetKey && r.route === route, MISPLACED),
@@ -64,10 +72,18 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       segments: () => [filename(targetKey, route)],
     }).in(root);
   const pendingMove = stateKind({
-    schema: moveSchema,
     place: () => "Committed Work move",
-    segments: () => ["pending-work-move.json"],
+    schema: movesSchema,
+    segments: () => ["pending-work-moves.json"],
   }).in(root);
+  // One record per drained lineage event its shell install has not settled (WorkCommit.tla landed).
+  const landedFile = /^landed-[a-f0-9]{64}\.json$/;
+  const landedMove = (lineage: string) =>
+    stateKind({
+      place: () => `Landed Work move ${lineage}`,
+      schema: landedSchema,
+      segments: () => [`landed-${createHash("sha256").update(lineage).digest("hex")}.json`],
+    }).in(root);
   const record = (targetKey: string, route: string, value: unknown): StateRecord => ({
     format: "route-state-record-v2",
     targetKey,
@@ -91,20 +107,26 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
   const recoverMove = () => {
     const raw = readJson(pendingMove.path);
     if (raw === undefined) return;
-    const { fromTargetKey, to } = moveSchema.parse(raw);
-    const source = work(fromTargetKey, to.route);
-    const destination = work(to.targetKey, to.route);
-    const before = readJson(source.path);
-    const after = readJson(destination.path);
-    if (
-      (before !== undefined &&
-        !isDeepStrictEqual(before, record(fromTargetKey, to.route, to.value))) ||
-      (after !== undefined && !isDeepStrictEqual(after, to))
-    )
-      throw new Error("Stored Work disagrees with a committed move.");
-    if (before !== undefined) removeWorkFile(source.path);
-    if (after === undefined) writeState(destination, JSON.stringify(to));
+    const { lineages, moves } = movesSchema.parse(raw);
+    for (const { fromTargetKey, to } of moves) {
+      const source = work(fromTargetKey, to.route);
+      const destination = work(to.targetKey, to.route);
+      const before = readJson(source.path);
+      const after = readJson(destination.path);
+      if (
+        (before !== undefined &&
+          !isDeepStrictEqual(before, record(fromTargetKey, to.route, to.value))) ||
+        (after !== undefined && !isDeepStrictEqual(after, to))
+      )
+        throw new Error("Stored Work disagrees with a committed move.");
+      if (before !== undefined) removeWorkFile(source.path);
+      if (after === undefined) writeState(destination, JSON.stringify(to));
+      emitRuntimeTrace(trace, () => ({ kind: "work-move", phase: "replay", route: to.route }));
+    }
+    // The landed marker is durable before the record goes, so no crash forgets the move landed.
+    for (const lineage of lineages) writeState(landedMove(lineage), JSON.stringify({ lineage }));
     removeWorkFile(pendingMove.path);
+    emitRuntimeTrace(trace, () => ({ kind: "work-move", phase: "drained" }));
   };
   return {
     retireRoutes: async (routes) => {
@@ -134,25 +156,55 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       const read = readStoredFile(work(targetKey, route));
       return read.kind === "ok" ? read.value.value : null;
     },
-    moveState: async ({ route, fromTargetKey, toTargetKey, expectedSource }) => {
+    landedMoves: async () => {
       recoverMove();
-      if (expectedSource == null || fromTargetKey === toTargetKey) return false;
-      const source = work(fromTargetKey, route);
-      const destination = work(toTargetKey, route);
+      let names: string[];
+      try {
+        names = readdirSync(dir).filter((name) => landedFile.test(name));
+      } catch (error) {
+        if (isMissing(error)) return [];
+        throw error;
+      }
+      return names.map((name) => landedSchema.parse(readJson(join(dir, name))).lineage);
+    },
+    settleMove: async (lineage) => {
+      const file = landedMove(lineage);
+      if (readJson(file.path) !== undefined) removeWorkFile(file.path);
+    },
+    moveState: async ({ lineages, moves }) => {
+      recoverMove();
       if (
-        readJson(destination.path) !== undefined ||
-        !isDeepStrictEqual(readJson(source.path), record(fromTargetKey, route, expectedSource))
+        !moves.length ||
+        moves.some(
+          ({ route, fromTargetKey, toTargetKey, expectedSource }) =>
+            expectedSource == null ||
+            fromTargetKey === toTargetKey ||
+            readJson(work(toTargetKey, route).path) !== undefined ||
+            !isDeepStrictEqual(
+              readJson(work(fromTargetKey, route).path),
+              record(fromTargetKey, route, expectedSource),
+            ),
+        )
       )
         return false;
-      // This rename is the commit point. A move is custody transfer, so source removal emits no
-      // set-aside notice. Recovery runs before any API can expose the intermediate files.
+      // This rename is the commit point for every route at once. A move is custody transfer, so
+      // source removal emits no set-aside notice. Recovery runs before any API can expose the
+      // intermediate files, so no reader sees one route moved and another not.
       writeState(
         pendingMove,
         JSON.stringify({
-          fromTargetKey,
-          to: record(toTargetKey, route, expectedSource),
+          lineages,
+          moves: moves.map(({ route, fromTargetKey, toTargetKey, expectedSource }) => ({
+            fromTargetKey,
+            to: record(toTargetKey, route, expectedSource),
+          })),
         }),
       );
+      emitRuntimeTrace(trace, () => ({
+        kind: "work-move",
+        phase: "commit",
+        routes: moves.map(({ route }) => route),
+      }));
       recoverMove();
       return true;
     },

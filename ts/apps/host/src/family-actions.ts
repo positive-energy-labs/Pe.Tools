@@ -31,6 +31,7 @@ import {
   canonicalRouteInput,
   documentRefSchema,
   workKeySchema,
+  workHandleSchema,
   workKey,
   bindWork,
   documentKeySchema,
@@ -268,6 +269,11 @@ type Retirement = z.infer<typeof retirementSchema>;
  * The consumed Work paths a native apply result confirms. Only a successful receipt confirms intent:
  * a cancelled or refused run retires nothing, so the edits stay staged. Each cell needs its family's receipt.
  */
+const appliedReceipts = z.object({
+  receipts: z.array(
+    z.object({ familyName: z.string(), success: z.boolean(), converged: z.boolean() }),
+  ),
+});
 export const confirmedRetirement = (
   consumed: Retirement,
   patchNames: readonly string[] | null | undefined,
@@ -541,7 +547,8 @@ export function familyExecutors(
       "native",
       key,
       prepared.input,
-      (id) => nativeStep(bridge, { ...targetOf(ctx), act: actFor(ctx, key) }, key, prepared.input, id),
+      (id) =>
+        nativeStep(bridge, { ...targetOf(ctx), act: actFor(ctx, key) }, key, prepared.input, id),
       { process: prepared.process, ...(check ? { check } : {}) },
     );
   const planFamilies = async (
@@ -808,20 +815,12 @@ export function familyExecutors(
       const results = [];
       for (const prepared of leaves<Apply>(execution.prepared as z.infer<typeof appliesSchema>)) {
         const result = (yield* native(
-            ctx,
-            execution,
-            "families.apply",
-            prepared,
-            appliedSomething,
-          )) as FamiliesApply.Res.Response,
-          consumed = prepared.retire;
-        let retired: unknown;
-        if (consumed)
-          retired = yield* execution.retireWork(
-            consumed.key,
-            consumed.route,
-            confirmedRetirement(consumed, prepared.retirePatchNames, result.receipts),
-          );
+          ctx,
+          execution,
+          "families.apply",
+          prepared,
+          appliedSomething,
+        )) as FamiliesApply.Res.Response;
         const readback: Record<string, unknown> = {},
           names = [...new Set(result.receipts.filter((x) => x.success).map((x) => x.familyName))];
         if (names.length)
@@ -859,7 +858,6 @@ export function familyExecutors(
         results.push({
           executionContext: targetOf(ctx),
           native: result,
-          ...(retired ? { retired } : {}),
           ...readback,
         });
       }
@@ -976,6 +974,25 @@ export function familyExecutors(
     run: (ctx, execution) => runPreview(ctx, execution, runFamiliesPlan),
   });
   const familiesApply = command(commands["families.apply"], familiesAppliesSchema, {
+    // Each applied leaf retires the cells its own recorded receipts confirm.
+    retire: (prepared, outcomes) =>
+      leaves<Apply>(prepared).flatMap((leaf) => {
+        const answer = outcomes.find(
+          (o) =>
+            o.kind === "native" &&
+            o.key === "families.apply" &&
+            canonicalRouteInput(o.input) === canonicalRouteInput(leaf.input),
+        );
+        if (!leaf.retire || !answer) return [];
+        const { receipts } = appliedReceipts.parse(answer.result);
+        return [
+          {
+            work: leaf.retire.key,
+            route: leaf.retire.route,
+            paths: confirmedRetirement(leaf.retire, leaf.retirePatchNames, receipts),
+          },
+        ];
+      }),
     seal: (p) => ({ request: p.kind === "batch" ? p.items.map(({ input }) => input) : p.input }),
     bind: async (ctx) =>
       applyBinding(
@@ -1132,6 +1149,15 @@ export function familyExecutors(
       }),
   });
   const settingsWrite = command(commands["settings.write"], settingsWriteSchema, {
+    // The saved member consumed every staged field edit; a write to a new destination consumes none.
+    retire: (p, _outcomes, input) => {
+      if (p.destination) return [];
+      const { key } = workHandleSchema.parse(input.work);
+      const paths = Object.entries(p.document.fields).flatMap(([field, cell]) =>
+        cell.edit ? [["fields", field]] : [],
+      );
+      return [{ work: key, route: "pods", paths }];
+    },
     bind: async (ctx) => {
       const handle = handleOf(ctx),
         doc = await ctx.selectWork(tools.pods.work, handle, (doc) => ({
@@ -1173,14 +1199,7 @@ export function familyExecutors(
             () => io(async () => writeMemberOnce(deps, p.request, await podsFor(ctx))),
           );
         if (p.destination) return { file: written };
-        const handle = handleOf(ctx),
-          retired = yield* execution.retireWork(
-            handle.key,
-            "pods",
-            Object.entries(p.document.fields).flatMap(([key, cell]) =>
-              cell.edit ? [["fields", key]] : [],
-            ),
-          );
+        const handle = handleOf(ctx);
         const publication = yield* execution.publishWork(handle.key, "pods", [
           {
             path: ["basis"],
@@ -1191,7 +1210,7 @@ export function familyExecutors(
             },
           },
         ]);
-        return { file: written, publication, retired };
+        return { file: written, publication };
       }),
   });
   const saveDraft = command(commands["families.save-draft"], draftsSchema, {

@@ -1,3 +1,4 @@
+import { memoryLanding } from "../src/route-workspace.ts";
 import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 /** ADR 0030 rule 9: one stored Work, one handle, however the caller spelled its key. */
 import { expect, test } from "vite-plus/test";
@@ -14,6 +15,7 @@ import { RouteWorkspace } from "../src/route-workspace.ts";
 
 test("a Page-less catalog owner returns its one canonical handle after the store moves Work", async () => {
   const state = new Map<string, unknown>();
+  const landing = memoryLanding();
   const makeWorkspace = () =>
     new RouteWorkspace({
       registrations: [
@@ -22,14 +24,19 @@ test("a Page-less catalog owner returns its one canonical handle after the store
       store: {
         getState: async ({ targetKey, route }) =>
           structuredClone(state.get(`${targetKey}\0${route}`)),
-        moveState: async ({ fromTargetKey, toTargetKey, route, expectedSource }) => {
-          const from = `${fromTargetKey}\0${route}`;
-          const to = `${toTargetKey}\0${route}`;
-          if (state.get(to) != null || !isDeepStrictEqual(state.get(from), expectedSource))
-            return false;
-          state.set(to, state.get(from));
-          state.delete(from);
-          return true;
+        ...landing,
+        moveState: async ({ lineages, moves }) => {
+          const ready = moves.every(
+            ({ fromTargetKey, toTargetKey, route, expectedSource }) =>
+              state.get(`${toTargetKey}\0${route}`) == null &&
+              isDeepStrictEqual(state.get(`${fromTargetKey}\0${route}`), expectedSource),
+          );
+          for (const { fromTargetKey, toTargetKey, route } of ready ? moves : []) {
+            state.set(`${toTargetKey}\0${route}`, state.get(`${fromTargetKey}\0${route}`));
+            state.delete(`${fromTargetKey}\0${route}`);
+          }
+          if (ready) landing.land(lineages);
+          return ready;
         },
         setState: async ({ targetKey, route, value }) =>
           void state.set(`${targetKey}\0${route}`, value),
@@ -50,7 +57,13 @@ test("a Page-less catalog owner returns its one canonical handle after the store
   const saved = bindWork("parameter-links", fixtureDocumentKey(address("C:/Jobs/A.rvt")));
   expect(await module.read(saved, "parameter-links")).toBeNull();
   await module.applyDocumentLineage(
-    [{ from: fixtureDocumentKey(open), to: fixtureDocumentKey(address("C:/Jobs/A.rvt")) }],
+    [
+      {
+        id: "save-as#1",
+        from: fixtureDocumentKey(open),
+        to: fixtureDocumentKey(address("C:/Jobs/A.rvt")),
+      },
+    ],
     () => {},
   );
   const reloaded = makeWorkspace();

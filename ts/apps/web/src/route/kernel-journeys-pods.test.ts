@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
@@ -280,7 +281,12 @@ async function sendFeedbackWhileDeliveryWaits() {
   });
   const routes = createPeRoutes({
     registrations: [],
-    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
+    store: {
+      getState: async () => null,
+      ...memoryLanding(),
+      moveState: async () => false,
+      setState: async () => {},
+    },
     heads: { observe: () => () => {} },
     telemetry,
   });

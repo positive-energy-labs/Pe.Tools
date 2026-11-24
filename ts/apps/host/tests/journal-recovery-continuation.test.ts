@@ -3,6 +3,7 @@ import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { Effect } from "effect";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
+import { captureWorkTrace } from "./work-trace.ts";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,15 +20,21 @@ import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { captureStore, settle, testRegistry, journalAt, testOffer } from "./effect-test.ts";
 
 test.each([
-  { later: null, pea: false, crash: true },
-  { later: "human", pea: false, crash: true },
-  { later: null, pea: true, crash: true },
-  { later: "pea", pea: true, crash: true },
-  { later: null, pea: false, crash: false },
+  { later: null, pea: false, crash: true, cut: null },
+  { later: "human", pea: false, crash: true, cut: null },
+  { later: null, pea: true, crash: true, cut: null },
+  { later: "pea", pea: true, crash: true, cut: null },
+  { later: null, pea: false, crash: false, cut: null },
+  // A first boot dies at its Work retirement: before the commit, or after it, before the row records it.
+  { later: null, pea: false, crash: true, cut: "before" },
+  { later: null, pea: false, crash: true, cut: "after" },
+  // The attempt's own retirement throws once: no crash, and a healthy boot still drains it.
+  { later: null, pea: false, crash: false, cut: "attempt" },
 ] as const)(
   "registered settings.write retires its Work at boot after a crash: %j",
-  async ({ later, pea, crash }) => {
+  async ({ later, pea, crash, cut }) => {
     const directory = await mkdtemp(join(tmpdir(), "pe-member-retirement-"));
+    const finishTrace = captureWorkTrace();
     const bridgeScope = Scope.makeUnsafe();
     const services = await settle(Layer.buildWithScope(RevitBridgeLive, bridgeScope));
     const bridge = Context.get(services, RevitBridge);
@@ -117,10 +124,19 @@ test.each([
         target: { kind: "host" as const },
         input: { work: { key, revision: staged.revision } },
       };
+      const publish = work.publish.bind(work);
+      const refuse = vi.spyOn(work, "publish").mockImplementation(async (...args) => {
+        if (cut === "attempt" && args[2].some((patch) => patch.path[0] === "fields"))
+          throw Error("one-shot retirement write failure");
+        return publish(...args);
+      });
       await owner.invoke(admission, { caller, basis: null });
-      expect((await owner.wait("once")).state).toBe("succeeded");
+      const attempt = await owner.wait("once");
+      refuse.mockRestore();
+      expect(attempt.state).toBe(cut === "attempt" ? "incomplete" : "succeeded");
       unsubscribe();
-      const originalSnapshot = (await owner.list(undefined, "once"))[0]!.snapshots![0]!;
+      // A settled-incomplete attempt carries no success snapshot.
+      const originalSnapshot = (await owner.list(undefined, "once"))[0]!.snapshots?.[0];
       await owner.close();
       expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ width: 13, height: 14 });
       const landed = await stat(file, { bigint: true });
@@ -150,7 +166,42 @@ test.each([
         if (!edited.ok) throw Error(JSON.stringify(edited));
       }
       runs.closeAll();
+      if (cut === "before" || cut === "after") {
+        const publish = restoredWork.publish.bind(restoredWork);
+        const died = vi.spyOn(restoredWork, "publish").mockImplementationOnce(async (...args) => {
+          if (cut === "after") await publish(...args);
+          throw Error("host died at Work retirement");
+        });
+        const first = journalAt(path, Date.now);
+        bindCommandRuntime(
+          first,
+          bridge,
+          testOffer(captures),
+          { workspace: restoredWork, podsRoot: directory },
+          () => Effect.fail(Error("settings.write owns its writer")),
+        );
+        await vi.waitFor(() => expect(died).toHaveBeenCalled(), { timeout: 10_000 });
+        await first.close();
+        died.mockRestore();
+        // The same value re-staged after a committed retirement is a new edit, which survives.
+        const current = await restoredWork.read(key, "pods");
+        if (
+          cut === "after" &&
+          !(
+            await restoredWork.apply(
+              key,
+              "pods",
+              "human",
+              [{ path: ["fields", "/width"], value: { edit: { value: 13 } } }],
+              current!.revision,
+            )
+          ).ok
+        )
+          throw Error("re-stage refused");
+      }
       restarted = journalAt(path, Date.now);
+      // Recovery retires from the row's stored data: it never re-enters the command (WorkCommit NoReentry).
+      const reentries = vi.spyOn(restarted, "invoke");
       bindCommandRuntime(
         restarted,
         bridge,
@@ -160,7 +211,9 @@ test.each([
       );
       // Boot finishes the interrupted row by itself: its steps all answered and succeeded, so it
       // retires its Work with no SDK read and no person pressing anything (K1b).
-      const recovered = crash
+      // Owed is proven success without a completion fact, whoever settled the row.
+      const drains = crash || cut === "attempt";
+      const recovered = drains
         ? await vi.waitFor(
             async () => {
               const row = (await restarted!.list(undefined, "once"))[0]!;
@@ -175,21 +228,24 @@ test.each([
             { timeout: 10_000 },
           )
         : (await restarted.list(undefined, "once"))[0]!;
-      expect(recovered.state).toBe(crash ? "incomplete" : "succeeded");
-      if (crash) {
+      expect(recovered.state).toBe(drains ? "incomplete" : "succeeded");
+      expect(reentries).not.toHaveBeenCalled();
+      if (drains) {
         if (recovered.state !== "incomplete") throw Error(JSON.stringify(recovered));
         expect(recovered.error).toContain("only retires its Work");
       }
       const retired = settingsRouteState.schema.parse((await restoredWork.read(key, "pods"))!.doc);
       expect(retired.fields["/height"]?.edit).toBeNull();
       if (later) expect(retired.fields["/width"]?.edit).toMatchObject({ value: 21, by: later });
+      else if (cut === "after") expect(retired.fields["/width"]?.edit).toMatchObject({ value: 13 });
       else expect(retired.fields["/width"]?.edit).toBeNull();
       // The file was written once, before the crash; finishing never writes it again.
       expect(recovered.steps.filter((step) => step.key === "pod.member.save")).toHaveLength(1);
       expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ width: 13, height: 14 });
       expect((await stat(file, { bigint: true })).mtimeNs).toBe(landed.mtimeNs);
-      expect(originalSnapshot).toMatchObject({ address: key, workRevision: staged.revision });
-      // Its one re-entry is spent: two further boots neither re-enter it nor add a revision.
+      if (cut !== "attempt")
+        expect(originalSnapshot).toMatchObject({ address: key, workRevision: staged.revision });
+      // Its one retirement is spent: two further boots neither retire it again nor add a revision.
       await restarted.reconcile();
       await restarted.close();
       const settledBytes = await readFile(path);
@@ -204,13 +260,14 @@ test.each([
         );
         await restarted.reconcile();
         expect((await restarted.list(undefined, "once"))[0]!.state).toBe(
-          crash ? "incomplete" : "succeeded",
+          drains ? "incomplete" : "succeeded",
         );
         await restarted.close();
         expect(await readFile(path)).toEqual(settledBytes);
       }
       restarted = undefined;
     } finally {
+      finishTrace();
       runs.closeAll();
       if (restarted) await restarted.close();
       await settle(Scope.close(bridgeScope, Exit.void));

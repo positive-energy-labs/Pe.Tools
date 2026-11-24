@@ -392,23 +392,30 @@ function ductActionExecutor(
               .join("; "),
           };
       }
-      // D9: an apply retires only the cells its own route owns, under the route that executed it.
-      const owned = owner.work.editable;
-      const paths = (
-        phase === "apply" ? entry.retires(p.input, value, p.subjects, p.cells) : []
-      ).filter((path) => owned.some((pattern) => pattern[0] === path[0]));
-      const retired = paths.length
-        ? yield* execution.retireWork(asked, asked.route, paths)
-        : undefined;
       return {
         value,
         derivedRequest: p.input,
         ...(p.claim ? { claim: p.claim } : {}),
         target: { session: target.session, document: null },
-        ...(retired ? { retired } : {}),
       };
     });
   return command(ductCommands[key], prepared, {
+    // D9: an apply retires only the cells its own route owns, under the route that executed it.
+    retire:
+      phase === "apply"
+        ? (p, outcomes, input) => {
+            const value = outcomes.findLast(
+              (o) => o.kind === "native" && o.key === action.entry.key,
+            )?.result;
+            if (value === undefined || p.nothingToWrite) return [];
+            const { key: asked } = workHandleSchema.parse(input.work);
+            const owned = owner.work.editable;
+            const paths = action.entry
+              .retires(p.input, value, p.subjects, p.cells)
+              .filter((path) => owned.some((pattern) => pattern[0] === path[0]));
+            return [{ work: asked, route: asked.route, paths }];
+          }
+        : undefined,
     sealOnly: mode === "seal" ? true : undefined,
     seal: (p) => ({ request: p.input, evidence: p.dependencies }),
     bind: (ctx) => bind(ctx, kind, phase),

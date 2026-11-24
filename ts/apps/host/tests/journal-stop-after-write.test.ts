@@ -110,22 +110,21 @@ async function fixture(shape: Shape) {
                   return { ok: true };
                 }),
               );
-              // The shape of workWriteBoundary's retirement after a families.apply write.
-              if (shape.retire)
-                yield* execution.step("publication", "work.retire", {}, () =>
-                  shape.retire === "throws"
-                    ? // retireWork's own typed refusal (action-journal.ts); an untyped Error settles `unknown` instead.
-                      Effect.fail(
-                        new StepFailure(
-                          "Retirement requires a proven external outcome",
-                          409,
-                          "refused",
-                        ),
-                      )
-                    : Effect.sync(() => (ran.push("work.retire"), { retired: [] })),
-                );
               return null;
             }),
+          // The journal evaluates the declaration at the attempt's exit, a Stop included (K3).
+          retire: shape.retire
+            ? () => {
+                ran.push("work.retire");
+                if (shape.retire === "throws")
+                  throw new StepFailure(
+                    "Retirement requires a proven external outcome",
+                    409,
+                    "refused",
+                  );
+                return [];
+              }
+            : undefined,
           cancel: registryCancel(shape.nativeBridge),
         },
       ),
@@ -289,9 +288,10 @@ test("a Stop after the write, then a retirement that fails on its own, settles i
       cancellationRequested: true,
       error: "Retirement requires a proven external outcome",
     });
+    // A declaration that throws records no retirement step; the landed write keeps the row incomplete.
+    expect(f.ran).toEqual(["work.retire"]);
     expect(settled.steps.map((each) => `${each.key}:${each.state}`)).toEqual([
       "test.write:succeeded",
-      "work.retire:failed",
     ]);
   } finally {
     await f.dispose();

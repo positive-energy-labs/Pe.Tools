@@ -15,7 +15,6 @@ import {
   type FfPlanEntry,
 } from "./families.ts";
 import { parameterLinksReadingSchema } from "./parameter-links.ts";
-import { workPathSchema } from "./command.ts";
 
 /** Native evidence is preserved; semantic callers consume the command result, never its steps. */
 export const familyNativeApplyResultSchema = z.looseObject({
@@ -27,9 +26,6 @@ export const familyNativeApplyResultSchema = z.looseObject({
 const familyApplyOutcomeSchema = z.object({
   executionContext: documentRefSchema,
   native: familyNativeApplyResultSchema,
-  retired: z
-    .object({ retired: z.array(workPathSchema), revision: z.number().int().nonnegative() })
-    .optional(),
   readback: z.object({ id: z.string() }).optional(),
   readbackError: z.string().optional(),
 });

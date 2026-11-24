@@ -78,7 +78,8 @@ export function lineageWorkMoves(
       event.fromFence.keyEpoch >= event.toFence.keyEpoch
     )
       throw Error("Save As lineage lacks an attested destination lifetime");
-    return { from: event.fromKey, to: event.toKey };
+    // The event's own identity, so a later event naming the same pair is never mistaken for it.
+    return { id: `${event.lineageId}#${event.seq}`, from: event.fromKey, to: event.toKey };
   });
 }
 

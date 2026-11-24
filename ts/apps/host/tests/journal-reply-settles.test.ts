@@ -23,6 +23,15 @@ import { sdkSessions } from "./native-receipt-fixture.ts";
 const human = { kind: "human" as const, via: "cli" as const };
 const uuid = (n: number) => `30000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const wrote = { kind: "wrote", transactions: [], added: 0, modified: 1, deleted: 0 };
+// The completion fact an attempt records once its own retirement ran.
+const retired = {
+  id: "s2",
+  key: "work.retire",
+  kind: "publication",
+  input: { paths: [] },
+  state: "succeeded",
+  result: { retired: [], fulfilled: [] },
+};
 const step = (over: Record<string, unknown>) => ({
   id: "s1",
   key: "test.write",
@@ -68,7 +77,7 @@ const lost = (over: Record<string, unknown> = {}) =>
 async function journalWith(
   value: object,
   answer: (step: ActionStep) => object,
-  options: { dir?: string; executor?: CommandExecutor } = {},
+  options: { dir?: string; executor?: CommandExecutor; cut?: () => void } = {},
 ) {
   const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "pe-reply-settles-")));
   const path = join(dir, "partition-operations.json");
@@ -123,14 +132,13 @@ async function journalWith(
           run: (_ctx, execution) =>
             execution
               .step("native", "test.write", {}, () => Effect.die("never redispatched"))
-              .pipe(
-                Effect.andThen(
-                  execution.step("publication", "work.retire", {}, () =>
-                    Effect.sync(() => (ran.push("work.retire"), { retired: [] })),
-                  ),
-                ),
-                Effect.as(null),
-              ),
+              .pipe(Effect.as(null)),
+          // Evaluated from the stored row; recovery never runs the body above.
+          retire: () => {
+            options.cut?.();
+            ran.push("work.retire");
+            return [];
+          },
         }),
         // The first re-entry's definition read commits the row, so admission takes its retry path.
         definition: async () => {
@@ -168,6 +176,29 @@ const succeeded = (asked: ActionStep) => {
     touched: wrote,
   };
 };
+
+test("a crash between the answer commit and retirement retires at the next boot, never re-asking", async () => {
+  const first = await journalWith(lost(), succeeded, {
+    cut: () => {
+      throw Error("cut before Work retirement");
+    },
+  });
+  await expect(first.journal.recover("a1")).rejects.toThrow("cut before Work retirement");
+  expect((await first.journal.list(undefined, "a1"))[0]).toMatchObject({
+    state: "incomplete",
+    steps: [{ state: "succeeded" }],
+  });
+  await first.close();
+  const second = await journalWith(lost(), succeeded, { dir: first.dir });
+  try {
+    await second.journal.reconcile();
+    await second.journal.recover("a1");
+    expect(second.recover).not.toHaveBeenCalled();
+    expect(second.ran).toEqual(["work.retire"]);
+  } finally {
+    await second.dispose();
+  }
+});
 
 test("A: a failed step with a touched reply is never re-asked, by a resend or by recover", async () => {
   const f = await journalWith(fieldIncomplete, succeeded);
@@ -225,26 +256,31 @@ test.each([
   },
 );
 
-test("C: a lost reply observed as succeeded retires its Work in retirement-only mode, retry included", async () => {
+test("C: a lost reply observed as succeeded retires its Work from the stored row, never re-entering", async () => {
   const f = await journalWith(lost(), succeeded);
   try {
     await f.journal.recover("a1");
     const settled = await f.journal.wait("a1");
-    expect(settled, JSON.stringify(settled)).toMatchObject({ state: "succeeded" });
+    // The body never ran again, so its result is unknown: incomplete, its retirement done.
+    expect(settled, JSON.stringify(settled)).toMatchObject({
+      state: "incomplete",
+      error: "A recovered action only retires its Work; submit a new action for the rest",
+    });
+    // The empty declaration still records its completion fact.
     expect(settled.steps.map((each) => `${each.key}:${each.state}`)).toEqual([
       "test.write:succeeded",
       "work.retire:succeeded",
     ]);
     expect(f.ran).toEqual(["work.retire"]);
     expect(f.recover).toHaveBeenCalledTimes(1);
-    // The retry re-admission stays retirement-only: it never re-checks the live target.
+    // No re-admission: the live target is never re-checked.
     expect(f.target).not.toHaveBeenCalled();
   } finally {
     await f.dispose();
   }
 });
 
-test("P0-15: a restored fenced human write resumes with its exact act, never refused missing", async () => {
+test("P0-15: a restored fenced human write never re-enters, so it is never refused missing", async () => {
   const document = {
     kind: "document",
     ref: { session: "S", openId: "selected-open" },
@@ -276,10 +312,12 @@ test("P0-15: a restored fenced human write resumes with its exact act, never ref
     await f.journal.recover("a1");
     const settled = await f.journal.wait("a1");
     expect(settled, JSON.stringify(settled)).toMatchObject({
-      state: "succeeded",
+      state: "incomplete",
       target: document,
     });
-    expect(acts).toEqual([selectedAct]);
+    expect(JSON.stringify(settled)).not.toContain("missing");
+    // Recovery read the stored row only; the body that asks for the act never ran.
+    expect(acts).toEqual([]);
   } finally {
     await f.dispose();
   }
@@ -302,6 +340,7 @@ const fieldRow = row(
       bridgeReply: "touched",
       touched: wrote,
     }),
+    retired,
   ],
 );
 
@@ -337,7 +376,7 @@ test("F: a row this boot interrupted, whose steps all succeeded, retires its Wor
   try {
     await f.journal.reconcile();
     const settled = await f.journal.wait("a1");
-    expect(settled, JSON.stringify(settled)).toMatchObject({ state: "succeeded" });
+    expect(settled, JSON.stringify(settled)).toMatchObject({ state: "incomplete" });
     expect(f.ran).toEqual(["work.retire"]);
     expect(f.recover).not.toHaveBeenCalled();
   } finally {
@@ -416,7 +455,7 @@ test("G: the recovery adapter applies the live script check: an ok op whose scri
   }
 });
 
-test("H: a lost-reply script answered at boot with no attachment waits, and the connect finishes it", async () => {
+test("H: a lost-reply script answered at boot settles incomplete once; a connect neither re-runs nor re-reads it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-reply-boot-"));
   const recordings = ["retained-script-Succeeded", "retained-host-ops-catalog"] as const;
   const before = await fixtureNative(dir, ...recordings);
@@ -454,28 +493,19 @@ test("H: a lost-reply script answered at boot with no attachment waits, and the 
   const after = await fixtureNative(dir, ...recordings);
   try {
     after.actions({ sdk });
-    // Boot answers the step, then its re-entry is refused for want of the attachment.
-    await vi.waitFor(
-      () =>
-        expect(
-          failed.mock.calls.some(([message]) =>
-            String(message).includes("reconcile script failed"),
-          ),
-        ).toBe(true),
-      { timeout: 10_000 },
-    );
-    const pending = (await after.journal.list(undefined, "script"))[0]!;
-    // Every step answered: incomplete, never a false "succeeded" (b3b3c878); the connect upgrades it.
-    expect(pending.state).toBe("incomplete");
-    expect(pending.steps.at(-1)).toMatchObject({ state: "succeeded", bridgeReply: "touched" });
-    await after.connect();
+    // Boot answers the step. Every step answered: incomplete, never a false "succeeded" (b3b3c878).
     await vi.waitFor(
       async () =>
         expect((await after.journal.list(undefined, "script"))[0]).toMatchObject({
-          state: "succeeded",
+          state: "incomplete",
         }),
       { timeout: 10_000 },
     );
+    const pending = (await after.journal.list(undefined, "script"))[0]!;
+    expect(pending.steps.at(-1)).toMatchObject({ state: "succeeded", bridgeReply: "touched" });
+    const back = await after.connect();
+    await after.journal.reconcile(back.target.session);
+    expect((await after.journal.list(undefined, "script"))[0]).toEqual(pending);
     expect(reads).toHaveLength(1);
     expect(after.calls.filter((call) => call.key === "scripting.execute")).toEqual([]);
   } finally {
@@ -555,7 +585,10 @@ test("K: a row the live path left unknown for unproven native reads keeps unknow
       status: 503,
       target: { kind: "session", session: "S" },
     },
-    [step({ state: "succeeded", result: { ok: true }, bridgeReply: "touched", touched: wrote })],
+    [
+      step({ state: "succeeded", result: { ok: true }, bridgeReply: "touched", touched: wrote }),
+      retired,
+    ],
   );
   const f = await journalWith(unproven, succeeded);
   try {
