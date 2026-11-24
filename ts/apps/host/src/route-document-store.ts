@@ -29,7 +29,10 @@ const moveSchema = z
     "Invalid Work move",
   );
 /** One Save As commits every route's move in this one record (WorkCommit.tla NoSplit). */
-const movesSchema = z.object({ lineage: z.string(), moves: moveSchema.array().min(1) });
+const movesSchema = z.object({
+  lineages: z.string().array().min(1),
+  moves: moveSchema.array().min(1),
+});
 const landedSchema = z.object({ lineage: z.string() });
 type StateRecord = z.infer<typeof recordSchema>;
 
@@ -73,12 +76,14 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
     schema: movesSchema,
     segments: () => ["pending-work-moves.json"],
   }).in(root);
-  // A drained move whose shell install has not yet settled it (WorkCommit.tla landed).
-  const landedMove = stateKind({
-    place: () => "Landed Work move",
-    schema: landedSchema,
-    segments: () => ["landed-work-moves.json"],
-  }).in(root);
+  // One record per drained lineage event its shell install has not settled (WorkCommit.tla landed).
+  const landedFile = /^landed-[a-f0-9]{64}\.json$/;
+  const landedMove = (lineage: string) =>
+    stateKind({
+      place: () => `Landed Work move ${lineage}`,
+      schema: landedSchema,
+      segments: () => [`landed-${createHash("sha256").update(lineage).digest("hex")}.json`],
+    }).in(root);
   const record = (targetKey: string, route: string, value: unknown): StateRecord => ({
     format: "route-state-record-v2",
     targetKey,
@@ -102,7 +107,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
   const recoverMove = () => {
     const raw = readJson(pendingMove.path);
     if (raw === undefined) return;
-    const { lineage, moves } = movesSchema.parse(raw);
+    const { lineages, moves } = movesSchema.parse(raw);
     for (const { fromTargetKey, to } of moves) {
       const source = work(fromTargetKey, to.route);
       const destination = work(to.targetKey, to.route);
@@ -119,7 +124,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       emitRuntimeTrace(trace, () => ({ kind: "work-move", phase: "replay", route: to.route }));
     }
     // The landed marker is durable before the record goes, so no crash forgets the move landed.
-    writeState(landedMove, JSON.stringify({ lineage }));
+    for (const lineage of lineages) writeState(landedMove(lineage), JSON.stringify({ lineage }));
     removeWorkFile(pendingMove.path);
     emitRuntimeTrace(trace, () => ({ kind: "work-move", phase: "drained" }));
   };
@@ -151,17 +156,22 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       const read = readStoredFile(work(targetKey, route));
       return read.kind === "ok" ? read.value.value : null;
     },
-    landedMove: async () => {
+    landedMoves: async () => {
       recoverMove();
-      const raw = readJson(landedMove.path);
-      return raw === undefined ? null : landedSchema.parse(raw).lineage;
+      let names: string[];
+      try {
+        names = readdirSync(dir).filter((name) => landedFile.test(name));
+      } catch (error) {
+        if (isMissing(error)) return [];
+        throw error;
+      }
+      return names.map((name) => landedSchema.parse(readJson(join(dir, name))).lineage);
     },
     settleMove: async (lineage) => {
-      const raw = readJson(landedMove.path);
-      if (raw !== undefined && landedSchema.parse(raw).lineage === lineage)
-        removeWorkFile(landedMove.path);
+      const file = landedMove(lineage);
+      if (readJson(file.path) !== undefined) removeWorkFile(file.path);
     },
-    moveState: async ({ lineage, moves }) => {
+    moveState: async ({ lineages, moves }) => {
       recoverMove();
       if (
         !moves.length ||
@@ -183,7 +193,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       writeState(
         pendingMove,
         JSON.stringify({
-          lineage,
+          lineages,
           moves: moves.map(({ route, fromTargetKey, toTargetKey, expectedSource }) => ({
             fromTargetKey,
             to: record(toTargetKey, route, expectedSource),

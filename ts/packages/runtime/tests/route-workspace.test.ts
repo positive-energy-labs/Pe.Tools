@@ -50,7 +50,7 @@ function memoryStore() {
   const store: RouteDocumentStore = {
     getState: async ({ targetKey, route }) => structuredClone(state.get(key(targetKey, route))),
     ...landing,
-    moveState: async ({ lineage, moves }) => {
+    moveState: async ({ lineages, moves }) => {
       const pairs = moves.map((move) => ({
         ...move,
         from: key(move.fromTargetKey, move.route),
@@ -67,7 +67,7 @@ function memoryStore() {
         state.set(to, state.get(from));
         state.delete(from);
       }
-      landing.land(lineage);
+      landing.land(lineages);
       return true;
     },
     setState: async ({ targetKey, route, value }) => {
@@ -413,7 +413,7 @@ const draftKey = fixtureDocumentKey("project:unsaved:draft-1");
 const savedKey = fixtureDocumentKey("project:file:c:/models/saved.rvt");
 const unsaved = bindWork("test-route", draftKey);
 const savedAs = bindWork("test-route", savedKey);
-const lineageMove = { from: draftKey, to: savedKey };
+const lineageMove = { id: "save-as#1", from: draftKey, to: savedKey };
 
 test("an unsaved document's Work keys by its SDK identity and never by the empty target", async () => {
   const { store, state } = memoryStore();

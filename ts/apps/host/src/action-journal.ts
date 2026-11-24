@@ -2135,7 +2135,6 @@ export class ActionJournal implements ReceiptReader {
     // This boot's interruption, an answer this call reads, or a retirement the row still owes.
     const interrupted = this.interrupted.delete(id);
     if (!asked.length && !interrupted && !this.owesRetirement(original)) return original;
-    let answered = false;
     const updates: {
       step: ActionStep;
       evidence: unknown;
@@ -2221,7 +2220,6 @@ export class ActionJournal implements ReceiptReader {
         nextRow.steps.length > 0 &&
         !nextRow.steps.some(unanswered);
       if (!changed && !finished) return structuredClone(current);
-      answered = changed;
       const settled =
         settle(true, nextRow.steps, { kind: "recovered" }) ??
         (finished

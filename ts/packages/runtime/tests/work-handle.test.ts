@@ -25,7 +25,7 @@ test("a Page-less catalog owner returns its one canonical handle after the store
         getState: async ({ targetKey, route }) =>
           structuredClone(state.get(`${targetKey}\0${route}`)),
         ...landing,
-        moveState: async ({ lineage, moves }) => {
+        moveState: async ({ lineages, moves }) => {
           const ready = moves.every(
             ({ fromTargetKey, toTargetKey, route, expectedSource }) =>
               state.get(`${toTargetKey}\0${route}`) == null &&
@@ -35,7 +35,7 @@ test("a Page-less catalog owner returns its one canonical handle after the store
             state.set(`${toTargetKey}\0${route}`, state.get(`${fromTargetKey}\0${route}`));
             state.delete(`${fromTargetKey}\0${route}`);
           }
-          if (ready) landing.land(lineage);
+          if (ready) landing.land(lineages);
           return ready;
         },
         setState: async ({ targetKey, route, value }) =>
@@ -57,7 +57,13 @@ test("a Page-less catalog owner returns its one canonical handle after the store
   const saved = bindWork("parameter-links", fixtureDocumentKey(address("C:/Jobs/A.rvt")));
   expect(await module.read(saved, "parameter-links")).toBeNull();
   await module.applyDocumentLineage(
-    [{ from: fixtureDocumentKey(open), to: fixtureDocumentKey(address("C:/Jobs/A.rvt")) }],
+    [
+      {
+        id: "save-as#1",
+        from: fixtureDocumentKey(open),
+        to: fixtureDocumentKey(address("C:/Jobs/A.rvt")),
+      },
+    ],
     () => {},
   );
   const reloaded = makeWorkspace();

@@ -51,7 +51,9 @@ export interface RouteWorkspaceRegistration extends HostWorkRegistration {
   readonly historyDetail?: z.ZodType;
 }
 
+/** One native Save As event: `id` is its lineage identity (lineageId#seq), never the key pair. */
 export type LineageWorkMove = Readonly<{
+  id: string;
   from: DocumentKey;
   to: DocumentKey;
 }>;
@@ -76,8 +78,8 @@ export interface RouteDocumentStore {
    * a crash leaves every route moved or none (WorkCommit.tla NoSplit).
    */
   moveState(input: {
-    /** The Save As this commit belongs to; drain keeps it as the landed marker. */
-    lineage: string;
+    /** The lineage events this commit carries; drain keeps one landed record per event. */
+    lineages: readonly string[];
     moves: readonly {
       route: string;
       fromTargetKey: string;
@@ -96,10 +98,10 @@ export interface RouteDocumentStore {
     reason?: string;
   }): Promise<void>;
   /**
-   * The lineage whose move drained but whose shell install has not settled it; a retry of that
-   * lineage only installs. An in-memory store keeps it in memory, beside its Work.
+   * The lineage events whose move drained but whose shell install has not settled them, one record
+   * each: a retry skips them. An in-memory store keeps them in memory, beside its Work.
    */
-  landedMove(): Promise<string | null>;
+  landedMoves(): Promise<readonly string[]>;
   settleMove(lineage: string): Promise<void>;
   /** Enumerates canonical persisted records without materializing absent Work. */
   listState?(): Promise<{
@@ -206,11 +208,11 @@ const OPEN_REGISTER = { targetKey: "open-work", route: "register" };
 /** Store, order, crash barrier, and publication shell around the pure route-document machine. */
 /** The landed marker of a store that keeps Work in memory; its `moveState` calls `land`. */
 export function memoryLanding() {
-  let landed: string | null = null;
+  const landed = new Set<string>();
   return {
-    land: (lineage: string) => void (landed = lineage),
-    landedMove: async () => landed,
-    settleMove: async (lineage: string) => void (landed === lineage && (landed = null)),
+    land: (lineages: readonly string[]) => lineages.forEach((id) => landed.add(id)),
+    landedMoves: async () => [...landed],
+    settleMove: async (lineage: string) => void landed.delete(lineage),
   };
 }
 
@@ -1530,48 +1532,44 @@ export class RouteWorkspace {
         ...this.#registry.keys(),
         ...(saved?.records.map((row) => row.route) ?? []),
       ]);
-      const planned: {
+      // An event this store already landed (its install threw, the host may have restarted) is
+      // done; a different event naming the same pair is its own move (WorkCommit.tla landed).
+      const landed = new Set(await store.landedMoves());
+      const pending = moves.filter(({ id }) => !landed.has(id));
+      const moving: {
         route: string;
         fromTargetKey: string;
         toTargetKey: string;
         expectedSource: NonNullable<Awaited<ReturnType<RouteDocumentStore["getState"]>>>;
-        occupied: boolean;
       }[] = [];
-      for (const { from, to } of moves) {
-        if (from === to) continue;
-        for (const route of routes) {
-          const fromTargetKey = workKey(bindWork(route, from));
-          const toTargetKey = workKey(bindWork(route, to));
-          // One batch may carry a chain (a→b, b→c): a later hop continues the earlier move, so the
-          // one record moves a straight to c, and a key the batch vacates is no destination clash.
-          const chained = planned.find(
-            (move) => move.route === route && move.toTargetKey === fromTargetKey,
-          );
-          const vacated = planned.some(
-            (move) => move.route === route && move.fromTargetKey === toTargetKey,
-          );
-          const occupied =
-            !vacated && (await store.getState({ route, targetKey: toTargetKey })) != null;
-          if (chained) {
-            chained.toTargetKey = toTargetKey;
-            chained.occupied ||= occupied;
-            continue;
-          }
-          const expectedSource = await store.getState({ route, targetKey: fromTargetKey });
-          if (expectedSource == null) continue;
-          planned.push({ route, fromTargetKey, toTargetKey, expectedSource, occupied });
+      const conflicts: string[] = [];
+      for (const route of routes) {
+        // Each route walks its own Work through the hops against the store as it stands: a hop
+        // into a key holding other Work of this route conflicts, even if a later hop returns.
+        const at = (key: DocumentKey) => workKey(bindWork(route, key));
+        const read = (targetKey: string) => store.getState({ route, targetKey });
+        const walkers = new Map<string, string>(); // where each walker stands -> its source
+        const left = new Set<string>(); // sources a walker has vacated
+        for (const { from, to } of pending) {
+          let source = walkers.get(at(from));
+          if (source !== undefined) walkers.delete(at(from));
+          else if (!left.has(at(from)) && (await read(at(from))) != null) source = at(from);
+          else continue;
+          left.add(source);
+          const taken = walkers.has(at(to)) || (!left.has(at(to)) && (await read(at(to))) != null);
+          if (taken) conflicts.push(route);
+          walkers.set(at(to), source);
         }
+        for (const [toTargetKey, fromTargetKey] of walkers)
+          if (toTargetKey !== fromTargetKey)
+            moving.push({
+              route,
+              fromTargetKey,
+              toTargetKey,
+              expectedSource: (await read(fromTargetKey))!,
+            });
       }
-      // A round trip (a→b, b→a) folds to a→a: nothing moves, and the shell still installs.
-      const moving = planned.filter((move) => move.fromTargetKey !== move.toTargetKey);
-      const occupied = moving.filter((move) => move.occupied).map(({ route }) => route);
-      // A retry of this lineage's own drained move (its install threw, the host may have restarted)
-      // only installs: the occupied destination is its own moved Work (WorkCommit.tla landed).
-      if (occupied.length && (await store.landedMove()) === held) {
-        publish();
-        await store.settleMove(held);
-        return;
-      }
+      const occupied = [...new Set(conflicts)];
       if (occupied.length) {
         const error = new SaveAsOccupied(occupied);
         this.#heldLineage.set(held, error);
@@ -1579,7 +1577,8 @@ export class RouteWorkspace {
       }
       this.#lineageBlocked = true;
       try {
-        if (moving.length && !(await store.moveState({ lineage: held, moves: moving }))) {
+        const lineages = pending.map(({ id }) => id);
+        if (moving.length && !(await store.moveState({ lineages, moves: moving }))) {
           const raced = [];
           for (const { route, toTargetKey } of moving)
             if ((await store.getState({ route, targetKey: toTargetKey })) != null)
@@ -1595,7 +1594,7 @@ export class RouteWorkspace {
           this.#inverses.delete(toTargetKey);
         }
         publish();
-        await store.settleMove(held);
+        for (const { id } of moves) await store.settleMove(id);
       } finally {
         this.#lineageBlocked = false;
       }

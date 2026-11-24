@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
+import { lineageWorkMoves } from "../src/session-inventory.ts";
 import { captureWorkTrace } from "./work-trace.ts";
 import { product as ductSystems } from "@pe/duct-systems-contract/product";
 import { Effect, Layer } from "effect";
@@ -68,6 +69,7 @@ async function saveAsFixture(dir: string) {
   const source = bindWork(route, fixtureDocumentKey(open));
   const destination = bindWork(route, fixtureDocumentKey(address("C:\\Models\\Saved.rvt")));
   const move = {
+    id: "save-as#1",
     from: fixtureDocumentKey(open),
     to: fixtureDocumentKey(address("C:\\Models\\Saved.rvt")),
   };
@@ -138,7 +140,10 @@ test.each(["before", "after"] as const)(
       expect(readdirSync(dir).toSorted()).toEqual(
         point === "before"
           ? [expect.stringMatching(/^[a-f0-9]{64}\.json$/)]
-          : [expect.stringMatching(/^[a-f0-9]{64}\.json$/), "landed-work-moves.json"],
+          : [
+              expect.stringMatching(/^[a-f0-9]{64}\.json$/),
+              expect.stringMatching(/^landed-[a-f0-9]{64}\.json$/),
+            ],
       );
     } finally {
       interleave.failPublish = null;
@@ -261,7 +266,10 @@ test("a round-trip Save As (a→b→a) moves nothing and still installs the shel
   try {
     const { store, workspace, from, to, move } = await saveAsFixture(dir);
     const install = vi.fn();
-    await workspace.applyDocumentLineage([move, { from: move.to, to: move.from }], install);
+    await workspace.applyDocumentLineage(
+      [move, { id: "save-as#2", from: move.to, to: move.from }],
+      install,
+    );
     expect(install).toHaveBeenCalledTimes(1);
     expect(await store.getState(from)).toMatchObject({ revision: 1 });
     expect(await store.getState(to)).toBeNull();
@@ -276,7 +284,10 @@ test("two forward hops send a's Work straight to c", async () => {
     const { store, workspace, from, to, move } = await saveAsFixture(dir);
     const successor = fixtureDocumentKey(address("C:\\Models\\Third.rvt"));
     const install = vi.fn();
-    await workspace.applyDocumentLineage([move, { from: move.to, to: successor }], install);
+    await workspace.applyDocumentLineage(
+      [move, { id: "save-as#2", from: move.to, to: successor }],
+      install,
+    );
     expect(install).toHaveBeenCalledTimes(1);
     expect(await store.getState(from)).toBeNull();
     expect(await store.getState(to)).toBeNull();
@@ -338,7 +349,126 @@ test("a restart between drain and install keeps the landed move, a later write a
     await rebooted.applyDocumentLineage([move], install);
     expect(install).toHaveBeenCalledTimes(1);
     expect(await store.getState(to)).toMatchObject({ doc: { count: 7 } });
-    expect(await store.landedMove!()).toBeNull();
+    expect(await store.landedMoves()).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const cutInstall = () => {
+  throw Error("cut before shell install");
+};
+const third = fixtureDocumentKey(address("C:\\Models\\Third.rvt"));
+
+test("a distinct native lineage naming the same pair never consumes another event's landed record", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-save-as-distinct-"));
+  try {
+    const { store, workspace, from, to, move, registrations } = await saveAsFixture(dir);
+    const event = (id: string) => ({
+      kind: "save-as" as const,
+      lineageId: id,
+      seq: 1,
+      incarnationId: id,
+      fromKey: move.from,
+      toKey: move.to,
+      fromFence: { incarnationId: id, openId: id, keyEpoch: 0 },
+      toFence: { incarnationId: id, openId: id, keyEpoch: 1 },
+    });
+    await expect(
+      workspace.applyDocumentLineage(lineageWorkMoves([event("first")]), cutInstall),
+    ).rejects.toThrow("cut");
+    const rebooted = new RouteWorkspace({
+      registrations,
+      store: fileRouteDocumentStore(stateFixture(dir)),
+    });
+    await rebooted.apply(
+      bindWork(from.route, move.from),
+      from.route,
+      "human",
+      [{ path: ["count"], value: 99 }],
+      0,
+    );
+    const install = vi.fn();
+    await expect(
+      rebooted.applyDocumentLineage(lineageWorkMoves([event("second")]), install),
+    ).rejects.toBeInstanceOf(SaveAsOccupied);
+    expect(install).not.toHaveBeenCalled();
+    expect(await store.getState(from)).toMatchObject({ doc: { count: 99 } });
+    expect(await store.getState(to)).toMatchObject({ doc: { count: 7 } });
+    expect(await store.landedMoves()).toEqual(["first#1"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an extended retry skips its landed hop and moves the next one against the store as it stands", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-save-as-extended-"));
+  try {
+    const { store, workspace, from, to, move } = await saveAsFixture(dir);
+    await expect(workspace.applyDocumentLineage([move], cutInstall)).rejects.toThrow("cut");
+    await workspace.apply(
+      bindWork(from.route, move.from),
+      from.route,
+      "human",
+      [{ path: ["count"], value: 99 }],
+      0,
+    );
+    const install = vi.fn();
+    await workspace.applyDocumentLineage(
+      [move, { id: "save-as#2", from: move.to, to: third }],
+      install,
+    );
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(await store.getState(from)).toMatchObject({ doc: { count: 99 } });
+    expect(await store.getState(to)).toBeNull();
+    expect(
+      await store.getState({ route: from.route, targetKey: workKey(bindWork(from.route, third)) }),
+    ).toMatchObject({ doc: { count: 7 } });
+    expect(await store.landedMoves()).toEqual([]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a mixed-route round trip keeps each route's own conflict and moves nothing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-save-as-mixed-"));
+  try {
+    const { store, workspace, from, to, move } = await saveAsFixture(dir);
+    await store.setState({ ...to, value: { revision: 1, doc: { count: 99 } } });
+    const other = "other-witness";
+    const otherTo = { route: other, targetKey: workKey(bindWork(other, move.to)) };
+    await store.setState({ ...otherTo, value: { revision: 1, doc: { count: 14 } } });
+    const install = vi.fn();
+    await expect(
+      workspace.applyDocumentLineage(
+        [move, { id: "save-as#2", from: move.to, to: move.from }],
+        install,
+      ),
+    ).rejects.toMatchObject({ code: "save-as.occupied", routes: [from.route] });
+    expect(install).not.toHaveBeenCalled();
+    expect(await store.getState(from)).toMatchObject({ doc: { count: 7 } });
+    expect(await store.getState(otherTo)).toMatchObject({ doc: { count: 14 } });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a B→C event during an unsettled A→B keeps both landed records", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-save-as-two-records-"));
+  try {
+    const { store, workspace, from, to, move } = await saveAsFixture(dir);
+    await expect(workspace.applyDocumentLineage([move], cutInstall)).rejects.toThrow("cut");
+    const next = { id: "save-as#2", from: move.to, to: third };
+    await expect(workspace.applyDocumentLineage([next], cutInstall)).rejects.toThrow("cut");
+    expect([...(await store.landedMoves())].toSorted()).toEqual(["save-as#1", "save-as#2"]);
+    const install = vi.fn();
+    await workspace.applyDocumentLineage([move], install);
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(await store.getState(to)).toBeNull();
+    expect(
+      await store.getState({ route: from.route, targetKey: workKey(bindWork(from.route, third)) }),
+    ).toMatchObject({ doc: { count: 7 } });
+    expect(await store.landedMoves()).toEqual(["save-as#2"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -353,7 +483,7 @@ test("a Work move compares the source again before committing", async () => {
     await fileRouteDocumentStore(stateFixture(dir)).setState({ ...from, value: competing });
     expect(
       await store.moveState({
-        lineage: "source-race",
+        lineages: ["source-race"],
         moves: [
           {
             route: to.route,
