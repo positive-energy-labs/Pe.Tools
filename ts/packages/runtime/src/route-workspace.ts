@@ -610,8 +610,8 @@ export class RouteWorkspace {
   }
 
   /**
-   * The current stored Work without a capture, for host-owned reconciliation (the action journal's
-   * retirement and Families readback). Semantic command and graph inputs use read with their context.
+   * The current stored Work without a capture, for host-owned retirement and post-write readback.
+   * Semantic command and graph inputs use read with their context.
    */
   async readUncaptured(scope: WorkKey, route: string) {
     if (this.options.recorded) throw Error("Uncaptured Work inspection cannot serve a recording");
