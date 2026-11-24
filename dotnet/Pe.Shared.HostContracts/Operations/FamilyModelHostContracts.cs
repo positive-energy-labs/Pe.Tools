@@ -21,13 +21,14 @@ public sealed record FamilyCaptureData(
 );
 
 /// <summary>
-///     Build a new family from a saved family model spec on its header's template; nested models resolve
-///     from `modelDirectory`. There is no output path: every build lands in a fresh run folder in the source
-///     pod beside its receipt (user verdict, 2026-09-17), so nothing overwrites and nothing escapes the pod.
+///     Build a new family from a family model spec file on its header's template. There is no output path:
+///     every build lands in a fresh run folder beside its receipt (user verdict, 2026-09-17), so nothing overwrites.
 /// </summary>
 public sealed record FamilyBuildRequest(
-    string SpecJson,
-    PodComposedSource Source,
+    /// <summary>Absolute path of the family spec JSON file (a `FamilyFoundry/models` settings document).</summary>
+    string SpecPath,
+
+    /// <summary>Folder holding the nested families the spec names, each a sibling `.json` spec or `.rfa`. Defaults to the spec's own folder.</summary>
     string? ModelDirectory = null
 );
 

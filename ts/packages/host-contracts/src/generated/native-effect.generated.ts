@@ -1255,20 +1255,14 @@ export type Value = typeof decoder.Type;
 export namespace Op18request {
 namespace Decoded {
 
-const PodRunOrigin = Schema.Literals(["SavedMember", "SuppliedDraft", "Operation"]).annotate({ "description": "What a run's source was: a saved member's bytes, a supplied draft, or operation input with no member.", "identifier": "PodRunOrigin" });
-const PodConsumedSourceData = Schema.Struct({ "id": Schema.String, "path": Schema.String, "sha256": Schema.String, "bytesBase64": Schema.String }).annotate({ "identifier": "PodConsumedSourceData" });
-const PodCapturedSourceData = Schema.Struct({ "id": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "path": Schema.String, "sha256": Schema.String, "bytesBase64": Schema.String, "origin": PodRunOrigin }).annotate({ "identifier": "PodCapturedSourceData" });
-const PodComposedSource = Schema.Struct({ "root": PodCapturedSourceData, "dependencies": Schema.Array(PodConsumedSourceData) }).annotate({ "description": "The exact bytes one composition consumed, captured at its one read: the root (a saved member or a supplied\ndraft, with a pod id only when composition has actual pod context) and its ordered dependencies. A run stores these bytes; it never rereads them.\n            ", "identifier": "PodComposedSource" });
-const codec = Schema.Struct({ "specJson": Schema.String, "source": PodComposedSource, "modelDirectory": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "FamilyBuildRequest", "description": "Build a new family from a saved family model spec on its header's template; nested models resolve\nfrom `modelDirectory`. There is no output path: every build lands in a fresh run folder in the source\npod beside its receipt (user verdict, 2026-09-17), so nothing overwrites and nothing escapes the pod.\n            " });
+
+const codec = Schema.Struct({ "specPath": Schema.String, "modelDirectory": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "FamilyBuildRequest", "description": "Build a new family from a family model spec file on its header's template. There is no output path:\nevery build lands in a fresh run folder beside its receipt (user verdict, 2026-09-17), so nothing overwrites.\n            " });
 export const decoder = strictDecoder(codec);
 }
 export const decoder = Decoded.decoder;
 namespace WireTypes {
-type PodRunOrigin = "SavedMember" | "SuppliedDraft" | "Operation";
-type PodConsumedSourceData = { readonly "id": string, readonly "path": string, readonly "sha256": string, readonly "bytesBase64": string };
-type PodCapturedSourceData = { readonly "id"?: null | string, readonly "path": string, readonly "sha256": string, readonly "bytesBase64": string, readonly "origin": PodRunOrigin };
-type PodComposedSource = { readonly "root": PodCapturedSourceData, readonly "dependencies": ReadonlyArray<PodConsumedSourceData> };
-export type Root = { readonly "specJson": string, readonly "source": PodComposedSource, readonly "modelDirectory"?: null | string };
+
+export type Root = { readonly "specPath": string, readonly "modelDirectory"?: null | string };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
