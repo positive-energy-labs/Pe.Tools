@@ -64,7 +64,6 @@ Set `PE_RUNTIME_TRACE` to `1` when launching the dev host to emit `pe-runtime-tr
 
 ## Imported checks
 
-- `KernelAdmission` retains checks for hidden admission and draw suppression, which `TransitionAdmission` does not model.
 - `TransitionAdmission` keeps the round-4 one-entry, epoch-3 liveness
   scope. `TransitionMonitor` checks exactness at that scope. The optional
   full two-entry config retains the wider scope that exceeded the round-4
