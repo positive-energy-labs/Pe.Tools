@@ -1548,26 +1548,25 @@ export class RouteWorkspace {
         // into a key holding other Work of this route conflicts, even if a later hop returns.
         const at = (key: DocumentKey) => workKey(bindWork(route, key));
         const read = (targetKey: string) => store.getState({ route, targetKey });
-        const walkers = new Map<string, string>(); // where each walker stands -> its source
+        // Where each walker stands -> the source it left and the Work it carries.
+        const walkers = new Map<string, { source: string; value: {} }>();
         const left = new Set<string>(); // sources a walker has vacated
         for (const { from, to } of pending) {
-          let source = walkers.get(at(from));
-          if (source !== undefined) walkers.delete(at(from));
-          else if (!left.has(at(from)) && (await read(at(from))) != null) source = at(from);
-          else continue;
-          left.add(source);
+          let walker = walkers.get(at(from));
+          if (walker) walkers.delete(at(from));
+          else if (!left.has(at(from))) {
+            const value = await read(at(from));
+            if (value == null) continue;
+            walker = { source: at(from), value };
+          } else continue;
+          left.add(walker.source);
           const taken = walkers.has(at(to)) || (!left.has(at(to)) && (await read(at(to))) != null);
           if (taken) conflicts.push(route);
-          walkers.set(at(to), source);
+          walkers.set(at(to), walker);
         }
-        for (const [toTargetKey, fromTargetKey] of walkers)
-          if (toTargetKey !== fromTargetKey)
-            moving.push({
-              route,
-              fromTargetKey,
-              toTargetKey,
-              expectedSource: (await read(fromTargetKey))!,
-            });
+        for (const [toTargetKey, { source, value }] of walkers)
+          if (toTargetKey !== source)
+            moving.push({ route, fromTargetKey: source, toTargetKey, expectedSource: value });
       }
       const occupied = [...new Set(conflicts)];
       if (occupied.length) {
