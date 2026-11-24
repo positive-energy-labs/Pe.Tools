@@ -215,7 +215,7 @@ Editing a spec. Read the README beside it first when there is one. Edit the file
 - Every Duct and Pipe connector the engine creates gets a stub solid on its own. stub only overrides the depth, a literal or param: (default 2 in). An Electrical connector has no stub.
 - A connector may ride a reference line's end: "on": "line:line-1.end", with no at and no stub, because the line is its stub. A reference line pinned at both ends (from and to, two planes each) points wherever its four planes put it, which is how one connector moves between faces by formula.
 - Patching a captured family: a connector it already holds, left exactly as written, is left alone (no stub, no refusal). Any authored change to it makes the engine recreate it with a stub. To keep an old stubless connector, do not restate it.
-- The schema: pe_read op:settings.schema, input { "schemaUrl": "/schemas/settings/FamilyFoundry/models.json" }. It answers only while a Revit document is open.
+- The schema: pe_read op:settings.schema, input { "schemaUrl": "/schemas/settings/FamilyFoundry/models.json" }, with an open Revit document as its target; it refuses without one. It is about 190 KB, so search it for the section you need.
 
 The smallest spec that builds, two types and one pipe connector:
 
