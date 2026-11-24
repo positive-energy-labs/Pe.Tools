@@ -1,10 +1,7 @@
-import { writeFileSync } from "node:fs";
 import { expect, test, vi } from "vite-plus/test";
 import {
   basis,
   createBasisRatchet,
-  createSetAside,
-  derivedNotices,
   setRuntimeTraceSink,
   settleOnce,
   type RuntimeTraceEvent,
@@ -20,7 +17,7 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-test("runtime laws retain newer failure, settle once, and project only opted-in notices", async () => {
+test("runtime laws retain newer failure and settle once", async () => {
   const events: RuntimeTraceEvent[] = [];
   const restore = setRuntimeTraceSink((event) => events.push(event));
   vi.useFakeTimers();
@@ -75,20 +72,6 @@ test("runtime laws retain newer failure, settle once, and project only opted-in 
     const terminalEvents = events.filter((event) => event.kind === "obligation" && event.emitted);
     expect(terminalEvents).toHaveLength(5);
     expect(new Set(terminalEvents.map(({ source }) => source)).size).toBe(5);
-
-    const incident = createSetAside<string>();
-    expect(incident.notices(true)).toEqual([]);
-    const first = incident.record("held");
-    expect(incident.notices()).toEqual([]);
-    expect(incident.record("failed")).toBe(first);
-    expect(incident.read()).toBe(first);
-    expect(incident.notices(true)).toEqual([{ reason: "held" }]);
-    expect(derivedNotices("independent failure")).toEqual([]);
-    expect(derivedNotices("independent failure", true)).toEqual(["independent failure"]);
-    expect(derivedNotices(null, true)).toEqual([]);
-    expect(incident.notices(true)).toEqual([{ reason: "held" }]);
-    if (process.env.PE_TLA_CAPTURE)
-      writeFileSync(process.env.PE_TLA_CAPTURE, JSON.stringify(events));
   } finally {
     vi.useRealTimers();
     restore();

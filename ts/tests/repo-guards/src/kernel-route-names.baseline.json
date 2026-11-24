@@ -38,7 +38,6 @@
     "ts/packages/runtime/src/analytics.ts",
     "ts/packages/runtime/src/basis.ts",
     "ts/packages/runtime/src/capabilities.ts",
-    "ts/packages/runtime/src/derived-notices.ts",
     "ts/packages/runtime/src/index.ts",
     "ts/packages/runtime/src/invocation-context.browser.ts",
     "ts/packages/runtime/src/invocation-context.ts",

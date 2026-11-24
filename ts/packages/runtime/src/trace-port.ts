@@ -82,17 +82,10 @@ type RuntimeTraceInput =
       readonly emitted: boolean;
     }
   | {
-      readonly kind: "set-aside";
-      readonly attempt: number;
-      readonly retained: number;
-      readonly wrote: boolean;
-    }
-  | {
       readonly kind: "contribution-lease";
       readonly action:
         | "acquire"
         | "complete-load"
-        | "fail-load"
         | "attach"
         | "detach"
         | "publish"
@@ -101,14 +94,6 @@ type RuntimeTraceInput =
         | "finish-unload";
       readonly contribution: number;
       readonly generation: number;
-    }
-  | {
-      readonly kind: "notices";
-      readonly recorded: boolean;
-      readonly retained: number | null;
-      readonly expose: boolean;
-      readonly count: number;
-      readonly shown: number | null;
     };
 
 export type RuntimeTraceEvent = RuntimeTraceInput & { readonly source: number };

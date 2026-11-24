@@ -89,7 +89,7 @@ test("a detached child is not collapsed by a later retire", () => {
   expect(cleaned).not.toHaveBeenCalled();
 });
 
-test("retire and load failure collapse children recursively; late attach is refused", async () => {
+test("retire collapses children recursively; late attach is refused", async () => {
   const registry = createContributionRegistry();
   const lease = registry.acquire("tool", declaration());
   const cleaned = vi.fn();
@@ -100,17 +100,6 @@ test("retire and load failure collapse children recursively; late attach is refu
   expect(cleaned).toHaveBeenCalledTimes(1);
   expect(lease.attachChild("late")).toBe(false);
   await lease.whenDisposed;
-
-  const failed = registry.acquire("tool", declaration());
-  const failedCleaned = vi.fn();
-  expect(failed.attachChild("options", failedCleaned)).toBe(true);
-  failed.fail();
-  expect(failed.state()).toBe("failed");
-  expect(failed.verdict()).toBe("failed");
-  expect(failedCleaned).toHaveBeenCalledTimes(1);
-  failed.retire();
-  expect(failed.verdict()).toBe("failed");
-  await failed.whenDisposed;
 });
 
 test("a late load completion after retire cannot publish or resurrect the lease", async () => {

@@ -2,7 +2,6 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { z } from "zod";
 import { historyListSchema, type DocumentKey, type Reading } from "@pe/agent-contracts";
 import { createBasisRatchet, revisionBasis, type ReadingOutcome } from "@pe/runtime/basis";
-import { derivedNotices } from "@pe/runtime/derived-notices";
 import { Button } from "@pe/kit/lang/button";
 import { ListView } from "@pe/kit/lang/list-view";
 import { listOf, useList } from "@pe/kit/lang/collection";
@@ -88,12 +87,9 @@ export function RecordedPoints({
   } | null>(null);
   const reading = loaded?.document === document ? loaded : null;
   const captureProblem = captureFailure?.document === document ? captureFailure.error : undefined;
-  const problem = derivedNotices(
+  const problem =
     captureProblem ??
-      (reading?.state === "failed" ? reading.message : reading?.observation.problem) ??
-      null,
-    true,
-  )[0];
+    (reading?.state === "failed" ? reading.message : reading?.observation.problem);
   useEffect(() => {
     if (!document) return;
     const deliveries = createBasisRatchet<HistoryList, string>();

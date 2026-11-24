@@ -100,6 +100,15 @@ TraceNext ==
                          /\ valid' = (/\ (delta => previous.ready /\
                                             transfer.sequence = previous.sequence + 1)
                                       /\ CutReady(cut)
+                                      /\ (previous.ready => \A d \in Domains :
+                                           BasisLeq(previous.cut[d].basis, cut[d].basis))
+                                      /\ IF delta THEN
+                                           /\ CommitFrames(transfer, cut)
+                                           /\ \A i \in 1..Len(transfer.frames) :
+                                                LET d == transfer.frames[i].domain IN
+                                                cut[d].basis = Advance(previous.cut[d].basis, "delta")
+                                         ELSE Cardinality({transfer.frames[i].domain :
+                                               i \in 1..Len(transfer.frames)}) = Cardinality(Domains)
                                       /\ \E i \in 1..Len(seen) : cut = seen[i])
                [] event.kind = "shell-act" ->
                    /\ UNCHANGED <<host, seen, subscribers>>

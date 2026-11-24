@@ -58,7 +58,15 @@ jobs:
           cache: pnpm
           cache-dependency-path: ts/pnpm-lock.yaml
 
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21.0.10+7"
+
       - name: verify
+        env:
+          PE_TLA_USE_JAVA_HOME: "1"
         working-directory: ts
         run: |
           pnpm install --frozen-lockfile

@@ -22,8 +22,7 @@ Snapshot(values, bases) == [values |-> values, bases |-> bases]
 Frame(s, d) == [value |-> s.values[d], basis |-> s.bases[d], vector |-> s.bases]
 InitSnapshot == Snapshot(InitValues, [d \in Domains |-> ZeroBasis])
 InitCut == [d \in Domains |-> Frame(InitSnapshot, d)]
-EmptyQueues == [d \in Domains |-> <<>>]
-EmptyBuffer == [d \in Domains |-> {}]
+EmptyQueue == <<>>
 Idle == [phase |-> "idle"]
 Finished(result) == [phase |-> result]
 
@@ -34,14 +33,13 @@ vars == <<journal, frames, browser, act, nativeOpen>>
 Host == journal[Len(journal)]
 OpenKeys == Host.values.Inventory.roster
 Room == Len(journal) <= MaxCommits
-InitialWatermark == InitSnapshot.bases
 Ready == browser.sync = "ready"
 
 Init ==
     /\ journal = <<InitSnapshot>>
     /\ frames = InitCut
-    /\ browser = [shown |-> InitCut, sync |-> "bootstrap", queues |-> EmptyQueues,
-                  pending |-> EmptyBuffer, delivered |-> InitialWatermark, capture |-> InitCut,
+    /\ browser = [shown |-> InitCut, sync |-> "bootstrap", queue |-> EmptyQueue,
+                  sequence |-> 0, capture |-> InitCut,
                   secondaryDisposition |-> "open"]
     /\ act = Idle
     /\ nativeOpen = 0
@@ -55,16 +53,14 @@ Advance(b, reason) ==
       [] OTHER                  -> MkBasis(b.inc, b.epoch, b.rev + 1)
 
 NeedSync(b, reason) ==
-    [b EXCEPT !.sync = reason, !.queues = EmptyQueues, !.pending = EmptyBuffer]
+    [b EXCEPT !.sync = reason, !.queue = EmptyQueue]
 
 Publish(cut, changed, reason) ==
     CASE ~Ready -> browser
       [] reason # "delta" -> NeedSync(browser, reason)
-      [] \E d \in changed : Len(browser.queues[d]) = Cap ->
-          NeedSync(browser, "overflow")
-      [] OTHER ->
-          [browser EXCEPT !.queues = [d \in Domains |->
-              IF d \in changed THEN Append(@[d], cut[d]) ELSE @[d]]]
+      [] Len(browser.queue) = Cap -> NeedSync(browser, "overflow")
+      [] OTHER -> [browser EXCEPT !.queue =
+          Append(@, [cut |-> cut, changed |-> changed, sequence |-> Len(journal)])]
 
 Install(s, changed) ==
     [d \in Domains |->
@@ -146,7 +142,7 @@ HostStep ==
     /\ UNCHANGED <<act, nativeOpen>>
 
 ------------------------------------------------------------------------
-(* Independent FIFO deliveries and full-cut recovery *)
+(* Ordered commit deliveries and full-cut recovery *)
 
 Bases(cut) == [d \in Domains |-> cut[d].basis]
 Values(cut) == [d \in Domains |-> cut[d].value]
@@ -155,65 +151,38 @@ CutReady(cut) ==
         /\ cut[d].basis = cut[d].vector[d]
         /\ \A k \in Domains : BasisLeq(cut[d].vector[k], cut[k].basis)
 
-Dominates(cut, other) == \A d \in Domains : BasisLeq(other[d].basis, cut[d].basis)
+CanDeliver == Ready /\ Len(browser.queue) > 0
+Incoming == Head(browser.queue)
 
-Choices(pending) == [d \in Domains |-> pending[d] \cup {browser.shown[d]}]
-AvailableCuts(choices) ==
-    {[Machine |-> m, Inventory |-> i, Places |-> p, Attention |-> a, Threads |-> t] :
-        m \in choices["Machine"], i \in choices["Inventory"], p \in choices["Places"],
-        a \in choices["Attention"], t \in choices["Threads"]}
+Receive ==
+    LET supplied == IF Mutant = "partial_cut" /\ Cardinality(Incoming.changed) > 1
+                    THEN {CHOOSE d \in Incoming.changed : TRUE}
+                    ELSE Incoming.changed
+        cut == [d \in Domains |-> IF d \in supplied THEN Incoming.cut[d] ELSE browser.shown[d]]
+        valid == /\ Incoming.sequence = browser.sequence + 1
+                 /\ CutReady(cut)
+                 /\ \A d \in supplied :
+                      /\ cut[d].basis = Advance(browser.shown[d].basis, "delta")
+                      /\ cut[d].vector = Bases(cut)
+    IN IF valid \/ (Mutant = "partial_cut" /\ Incoming.sequence = browser.sequence + 1)
+       THEN [browser EXCEPT !.queue = Tail(@), !.shown = cut, !.sequence = Incoming.sequence]
+       ELSE NeedSync(browser, "gap")
 
-Newest(candidates) ==
-    CHOOSE f \in candidates : \A other \in candidates : BasisLeq(other.basis, f.basis)
-
-SelectCut(pending) ==
-    LET choices == Choices(pending)
-        closed == {cut \in AvailableCuts(choices) :
-                     CutReady(cut) /\
-                     (Mutant = "equal_vectors" => \A d \in Domains : cut[d].vector = Bases(cut))}
-        latest == [d \in Domains |-> Newest(choices[d])]
-    IN CASE Mutant = "partial_cut" -> latest
-         [] Mutant = "latest_only" -> IF CutReady(latest) THEN latest ELSE browser.shown
-         [] closed = {} -> browser.shown
-         [] OTHER -> CHOOSE cut \in closed : \A other \in closed : Dominates(cut, other)
-
-CanDeliver(d) == Ready /\ Len(browser.queues[d]) > 0
-Incoming(d) == Head(browser.queues[d])
-AddFrame(d) == [browser.pending EXCEPT ![d] = @ \cup {Incoming(d)}]
-
-Gap(d) ==
-    LET prev == Newest(Choices(browser.pending)[d]).basis
-        next == Incoming(d).basis
-    IN next # Advance(prev, "delta")
-
-Receive(d) ==
-    IF Gap(d) THEN NeedSync(browser, "gap")
-    ELSE LET pending == IF Mutant = "drop_pending"
-                        THEN [browser.pending EXCEPT ![d] = {Incoming(d)}]
-                        ELSE AddFrame(d)
-         IN IF Cardinality(pending[d]) > Cap THEN NeedSync(browser, "overflow")
-            ELSE LET cut == SelectCut(pending)
-                 IN [browser EXCEPT !.queues[d] = Tail(@), !.shown = cut,
-                      !.delivered[d] = Incoming(d).basis,
-                      !.pending = [k \in Domains |->
-                          {f \in pending[k] : BasisLt(cut[k].basis, f.basis)}]]
-
-Deliver(d) ==
-    /\ CanDeliver(d)
-    /\ browser' = Receive(d)
+Deliver ==
+    /\ CanDeliver
+    /\ browser' = Receive
     /\ UNCHANGED <<journal, frames, act, nativeOpen>>
 
-LoseHead(d) ==
-    /\ Ready
-    /\ Len(browser.queues[d]) > 0
-    /\ browser' = [browser EXCEPT !.queues[d] = Tail(@)]
+LoseHead ==
+    /\ CanDeliver
+    /\ browser' = [browser EXCEPT !.queue = Tail(@)]
     /\ UNCHANGED <<journal, frames, act, nativeOpen>>
 
 \* A periodic host checkpoint also detects tail loss without a subsequent delta.
 Probe ==
     /\ Ready
     /\ Mutant # "skip_checkpoint"
-    /\ \A d \in Domains : Len(browser.queues[d]) = 0
+    /\ Len(browser.queue) = 0
     /\ Bases(browser.shown) # Host.bases
     /\ browser' = NeedSync(browser, "gap")
     /\ UNCHANGED <<journal, frames, act, nativeOpen>>
@@ -233,7 +202,7 @@ FinishSync ==
        IN browser' =
            IF Mutant # "stale_resync" /\ Bases(captured) # Host.bases
            THEN [browser EXCEPT !.capture = frames]
-           ELSE [NeedSync(browser, "ready") EXCEPT !.shown = cut, !.delivered = Bases(cut)]
+           ELSE [NeedSync(browser, "ready") EXCEPT !.shown = cut, !.sequence = Len(journal) - 1]
     /\ UNCHANGED <<journal, frames, act, nativeOpen>>
 
 ------------------------------------------------------------------------
@@ -314,7 +283,7 @@ Dispatch ==
 
 Next ==
     \/ HostStep
-    \/ (\E d \in Domains : Deliver(d) \/ LoseHead(d))
+    \/ Deliver \/ LoseHead
     \/ BeginSync \/ FinishSync \/ Probe \/ Reopen
     \/ (\E declared \in Declarations, k \in DocumentKeys : Submit("native", declared, k, 0))
     \/ (\E k \in DocumentKeys : Submit("stage", ReadDomains, k, 0))
@@ -325,7 +294,7 @@ Next ==
     \/ UNCHANGED vars
 
 Spec == Init /\ [][Next]_vars
-Drain == BeginSync \/ FinishSync \/ Probe \/ (\E d \in Domains : Deliver(d))
+Drain == BeginSync \/ FinishSync \/ Probe \/ Deliver
 SpecLive == Spec /\ WF_vars(Drain)
 
 \* Old journal postimages are observational evidence. Retain them in the
@@ -352,11 +321,6 @@ HostCommitStamped ==
 
 DisplayClosed == CutReady(browser.shown)
 
-PromotesNewestAvailable ==
-    Ready => \A i \in 1..Len(journal) :
-        (\A d \in Domains : BasisLeq(journal[i].bases[d], browser.delivered[d])) =>
-            \A d \in Domains : BasisLeq(journal[i].bases[d], browser.shown[d].basis)
-
 ExactActAdmission ==
     [][(act.phase = "submitted" /\ act.kind # "field" /\ act'.phase # "submitted") =>
        ((act'.phase \in {"admitted", "committed"}) <=>
@@ -378,8 +342,7 @@ ResyncFresh ==
         /\ browser.shown' = frames
         /\ Bases(browser.shown') = Host.bases
         /\ Values(browser.shown') = Host.values
-        /\ browser.queues' = EmptyQueues
-        /\ browser.pending' = EmptyBuffer]_vars
+        /\ browser.queue' = EmptyQueue]_vars
 
 ResyncConverges == <>[](Ready /\ Bases(browser.shown) = Host.bases)
 

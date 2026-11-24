@@ -21,6 +21,8 @@ SHA-256 digests. All worktrees share this cache. Set `PE_TLA_TOOLCHAIN`
 to use another directory. Extraction uses the system's `tar`.
 TLC's fingerprint-set RMI listener binds only to loopback.
 
+CI uses the pinned Temurin JDK from `JAVA_HOME` when `PE_TLA_USE_JAVA_HOME=1`.
+
 The default caps TLC at 24 workers. On the 24-thread
 development machine, the Admission, Composition, and ViewLease checks took
 55 s with one worker, 17 s with eight, and 15 s with 24. Set
@@ -59,15 +61,17 @@ before and after distinct counts and the drop. Check that the quotient
 preserves enabled actions and the verdicts it claims, and run liveness
 separately when a reduction would hide progress.
 
+Set `PE_RUNTIME_TRACE` to `1` when launching the dev host to emit `pe-runtime-trace` JSON lines in its service log.
+
 ## Imported checks
 
+- `KernelAdmission` retains checks for hidden admission and draw suppression, which `TransitionAdmission` does not model.
 - `TransitionAdmission` keeps the round-4 one-entry, epoch-3 liveness
   scope. `TransitionMonitor` checks exactness at that scope. The optional
   full two-entry config retains the wider scope that exceeded the round-4
   budget. The traversal mutant uses two entries to reach Back and Forward.
-- `ShellReadings` builds on the F6 Neon model's four-domain cut and act
-  checks, with buffered selection and the cold review's stronger
-  convergence property. `Churn` checks continuous progress with two
+- `ShellReadings` builds on the F6 Neon model's cut and act checks, with ordered atomic deltas,
+  gap recovery, and the cold review's convergence property. `Churn` checks continuous progress with two
   independently delivered domains.
 
 The experiment at `b919f122` records nine false-green trace-driver holes
