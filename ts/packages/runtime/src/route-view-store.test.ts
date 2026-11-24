@@ -47,6 +47,18 @@ const publish = (store: ViewDeliveryBroker, mount: Mounted, updates: Partial<Rou
 };
 
 describe("mounted route view custody", () => {
+  it("refuses a second set while the same mount has a pending command", async () => {
+    const broker = new ViewDeliveryBroker();
+    const mount = broker.mount(view(id1));
+    const patch = { readId: wire("next") };
+    const first = set(broker, mount.route, mount, patch);
+    const second = set(broker, mount.route, mount, patch);
+    const outcome = await Promise.race([second, Promise.resolve("still pending")]);
+    broker.remove(mount.route, mount.instance, mount.mountEpoch);
+    expect(outcome).toEqual({ ok: false, error: "view command already pending" });
+    await expect(first).resolves.toMatchObject({ outcome: "stale" });
+  });
+
   it.each([1, 42, 314159])("refuses traffic from previous mounts (seed %i)", async (seed) => {
     const broker = new ViewDeliveryBroker();
     const base = view(id1);

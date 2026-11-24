@@ -12,6 +12,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { emptyThreadHead, workFingerprintSchema } from "@pe/agent-contracts";
+import { routeViewMountSchema, routeViewSchema } from "@pe/agent-contracts";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture";
 import { ViewDeliveryBroker } from "@pe/runtime";
 import { route, namesOf, type TypedRoute } from "@pe/web-kernel/route/typed-route";
@@ -36,6 +37,71 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+test.each(["intent", "render"] as const)("the browser fences an old mount at %s", async (gate) => {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const broker = new ViewDeliveryBroker();
+  const ack = vi.fn();
+  const transport: typeof fetch = async (_url, init) => {
+    const body = JSON.parse(typeof init?.body === "string" ? init.body : "null");
+    if (init?.method === "DELETE") return Response.json({ ok: true });
+    if (init?.method === "PUT") return Response.json(broker.publish(routeViewSchema.parse(body)));
+    const mount = routeViewMountSchema.safeParse(body);
+    if (mount.success) return Response.json(broker.mount(mount.data));
+    ack(body);
+    return Response.json({ ok: true });
+  };
+  vi.spyOn(peClient, "call").mockImplementation(createPeClient("", transport).call);
+  let deliver: Parameters<typeof peReadings.subscribe>[1] = () => {};
+  vi.spyOn(peReadings, "subscribe").mockImplementation((_request, listener) => {
+    deliver = listener;
+    return () => {};
+  });
+  const page = { query: "same" };
+  const view = { route: "home", thread: "t", page, context: {}, facts: {} };
+  const codec = { read: () => page, write: () => page };
+  const rendered = vi.fn(() => false);
+  const apply = vi.fn(() => ({
+    ok: true as const,
+    moved: false,
+    receipt: { current: () => true, rendered },
+  }));
+  function Surface({ visible }: { visible: boolean }) {
+    useRouteViewBridge({ ...view, surface: "chat", visible, apply, codec });
+    return null;
+  }
+  const readMount = () => {
+    const mount = broker.mounts.select("t", "home");
+    if (!mount || "ok" in mount) throw Error("Expected a published mount");
+    return mount;
+  };
+  const send = (mount: ReturnType<typeof readMount>) =>
+    act(async () => {
+      const value = {
+        ...mount,
+        type: "route-view-intent",
+        commandId: crypto.randomUUID(),
+        patch: page,
+      };
+      deliver({ kind: "event", key: "world", value });
+    });
+  const screen = render(<Surface visible />);
+  const previous = await waitFor(readMount);
+  if (gate === "render") await send(previous);
+  await act(async () => screen.rerender(<Surface visible={false} />));
+  rendered.mockReturnValue(true);
+  await act(async () => screen.rerender(<Surface visible />));
+  const next = readMount();
+  expect(next).toMatchObject({ instance: previous.instance, revision: previous.revision });
+  expect(next.mountEpoch).not.toBe(previous.mountEpoch);
+  if (gate === "intent") await send(previous);
+  expect(apply).toHaveBeenCalledTimes(gate === "intent" ? 0 : 1);
+  expect(ack).not.toHaveBeenCalled();
+  await send(next);
+  expect(ack).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ mountEpoch: next.mountEpoch }),
+  );
 });
 
 // A plan and a room by Revit UniqueId: the keys the address and the roster carry.
