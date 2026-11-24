@@ -24,11 +24,13 @@ CommitFrames(transfer, cut) ==
     /\ \A i \in 1..Len(transfer.frames) :
         LET frame == NormalizeFrame(transfer.frames[i])
         IN frame.vector = Vector(cut)
-Documents(cut) ==
+InventoryIdentity(cut) ==
     LET outcome == cut.Inventory.outcome
     IN IF outcome.kind = "success"
-       THEN {outcome.value.documents[i].key : i \in 1..Len(outcome.value.documents)}
-       ELSE {}
+       THEN <<outcome.value.documents, outcome.value.saveAs>>
+       ELSE <<>>
+Roster(cut) == IF InventoryIdentity(cut) = <<>> THEN <<>> ELSE InventoryIdentity(cut)[1]
+Documents(cut) == {Roster(cut)[i].key : i \in 1..Len(Roster(cut))}
 FieldMemory(cut) == cut.Places.outcome.value.fields
 Clients == {Trace[i].subscriber : i \in {j \in 1..Len(Trace) : Trace[j].kind = "shell-delivery"}}
 Display(ready, sequence, cut) == [ready |-> ready, sequence |-> sequence, cut |-> cut]
@@ -73,9 +75,90 @@ TraceInit ==
     /\ valid = CutReady(host)
 
 BasisMap(raw) == [d \in DOMAIN raw |-> BasisOf(raw[d])]
-Exact(reads, required, vector) ==
-    /\ DOMAIN reads = required
-    /\ \A d \in required : reads[d] = vector[d]
+InventoryIdentityChanged(i) ==
+    LET old == seen[i - 1].Inventory.basis
+        new == seen[i].Inventory.basis
+    IN old.inc # new.inc \/ old.epoch # new.epoch \/
+       InventoryIdentity(seen[i - 1]) # InventoryIdentity(seen[i])
+InventoryLow(i) ==
+    seen[CHOOSE j \in 1..i :
+        /\ (j = 1 \/ InventoryIdentityChanged(j))
+        /\ ~\E k \in (j + 1)..i : InventoryIdentityChanged(k)].Inventory.basis
+Required(kind) ==
+    CASE kind = "replace-tabs" -> {"Places"}
+      [] kind = "select-thread" -> {"Threads"}
+      [] kind = "dispose-notice" -> {"Attention"}
+      [] OTHER -> {"Inventory", "Places"}
+ReadRefusal(raw, kind, i) ==
+    LET reads == BasisMap(raw)
+        current == Vector(seen[i])
+    IN IF DOMAIN reads # Required(kind) THEN "read-set"
+       ELSE IF \E d \in Required(kind) :
+              IF d = "Inventory"
+              THEN ~ (BasisLeq(InventoryLow(i), reads[d]) /\ BasisLeq(reads[d], current[d]))
+              ELSE reads[d] # current[d]
+            THEN "stale-basis" ELSE ""
+TargetRefusal(cut, key, fence) ==
+    LET docs == Roster(cut)
+        matches == {i \in 1..Len(docs) : docs[i].key = key}
+    IN IF matches = {} THEN "closed" ELSE IF Cardinality(matches) > 1 THEN "ambiguous"
+       ELSE IF Len(fence) > 0 /\ \E i \in matches : ToString(docs[i].fence) # ToString(fence[1])
+            THEN "stale-fence" ELSE ""
+RECURSIVE NoticeRefusal(_, _, _, _)
+NoticeRefusal(items, rows, prior, disposition) ==
+    IF Len(items) = 0 THEN ""
+    ELSE LET item == Head(items)
+         IN IF ~\E i \in 1..Len(rows) : rows[i].key = item.id /\ rows[i].revision = item.revision
+            THEN "missing"
+            ELSE IF /\ item.id \in DOMAIN prior
+                    /\ prior[item.id].kind = "ack" /\ prior[item.id].revision >= item.revision
+                 THEN "stale-revision"
+                 ELSE NoticeRefusal(Tail(items), rows,
+                     (item.id :> [kind |-> disposition, revision |-> item.revision]) @@ prior, disposition)
+ActRefusal(input, cut) ==
+    CASE input.kind = "write-fields" ->
+           LET target == IF "park" \in DOMAIN input THEN "" ELSE TargetRefusal(cut, input.key, <<>>)
+               stored == FieldMemory(cut)
+               rev == IF input.key \in DOMAIN stored THEN stored[input.key].revision ELSE 0
+           IN IF target # "" THEN target ELSE IF rev # input.expected THEN "stale-revision" ELSE ""
+      [] input.kind = "select-thread" ->
+           LET heads == cut.Threads.outcome.value.heads
+           IN IF input.thread # "null" /\ ~\E i \in 1..Len(heads) : heads[i].id = input.thread
+              THEN "missing" ELSE ""
+      [] input.kind = "dispose-notice" ->
+           LET attention == cut.Attention.outcome.value
+           IN NoticeRefusal(input.items, attention.rows, attention.disposition, input.disposition)
+      [] OTHER -> ""
+ActMatches(event, i) ==
+    LET input == event.act
+        old == seen[i]
+        read == ReadRefusal(input.reads, input.kind, i)
+        reason == IF read # "" THEN read ELSE ActRefusal(input, old)
+        \* A pending lineage move can refuse an otherwise current read, but has no trace event.
+        target == IF input.kind = "write-fields" THEN TargetRefusal(old, input.key, <<>>) ELSE ""
+        pending == IF target # "" THEN target ELSE "stale-basis"
+    IN IF event.result.kind = "refused"
+       THEN event.result.reason \in (IF read # "" THEN {read} ELSE {reason, pending} \ {""})
+       ELSE /\ event.result.kind = "committed" /\ reason = ""
+            /\ \E j \in i..Len(seen) :
+                LET after == seen[j]
+                    fields == FieldMemory(after)
+                IN /\ Vector(after) = BasisMap(event.result.bases)
+                   /\ CASE input.kind = "write-fields" ->
+                             /\ input.key \in DOMAIN fields
+                             /\ fields[input.key].revision = input.expected + 1
+                             /\ fields[input.key].value = input.fields
+                        [] input.kind = "select-thread" -> after.Threads.outcome.value.selected = input.thread
+                        [] OTHER -> TRUE
+
+DispatchMatches(event) ==
+    LET target == event.fence.target
+        read == ReadRefusal(event.fence.reads, "native", Len(seen))
+        reason == IF read # "" THEN read ELSE TargetRefusal(host, target.key, <<target.fence>>)
+    IN /\ BasisMap(event.bases) = Vector(host)
+       /\ IF event.outcome.kind = "dispatched" THEN reason = ""
+          ELSE /\ event.outcome.kind = "refused"
+               /\ event.outcome.reason = IF reason = "" THEN "stale-basis" ELSE reason
 
 TraceNext ==
     \/ cursor = Len(Trace) /\ UNCHANGED traceVars
@@ -112,30 +195,11 @@ TraceNext ==
                                       /\ \E i \in 1..Len(seen) : cut = seen[i])
                [] event.kind = "shell-act" ->
                    /\ UNCHANGED <<host, seen, subscribers>>
-                   /\ LET before == BasisMap(event.before)
-                          old == CHOOSE cut \in {seen[i] : i \in 1..Len(seen)} : Vector(cut) = before
-                          input == event.act
-                      IN valid' =
-                          /\ input.kind = "write-fields"
-                          /\ Exact(BasisMap(input.reads), {"Inventory", "Places"}, before)
-                          /\ IF event.result.kind = "committed"
-                             THEN LET result == BasisMap(event.result.bases)
-                                      after == CHOOSE cut \in {seen[i] : i \in 1..Len(seen)} :
-                                                    Vector(cut) = result
-                                      stored == FieldMemory(old)
-                                  IN /\ input.key \in Documents(old)
-                                     /\ input.expected = IF input.key \in DOMAIN stored
-                                                         THEN stored[input.key].revision ELSE 0
-                                     /\ input.key \in DOMAIN FieldMemory(after)
-                                     /\ FieldMemory(after)[input.key].revision = input.expected + 1
-                                     /\ FieldMemory(after)[input.key].value = input.fields
-                             ELSE /\ event.result.reason = "closed"
-                                  /\ input.key \notin Documents(old)
+                   /\ valid' = (\E i \in 1..Len(seen) : Vector(seen[i]) = BasisMap(event.before)
+                                                      /\ ActMatches(event, i))
                [] event.kind = "shell-dispatch" ->
                    /\ UNCHANGED <<host, seen, subscribers>>
-                   /\ valid' = ((event.outcome.kind = "dispatched") <=>
-                       (Exact(BasisMap(event.fence.reads), {"Inventory", "Places"}, Vector(host)) /\
-                        event.fence.target.key \in Documents(host)))
+                   /\ valid' = DispatchMatches(event)
                [] OTHER -> /\ UNCHANGED <<host, seen, subscribers>> /\ valid' = FALSE
 
 TraceConforms == valid

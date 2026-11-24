@@ -43,6 +43,10 @@ const firstFull = shellEvents.findIndex(
 );
 if (firstFull < 0) throw Error("Shell capture did not reach a full delivery");
 const events = shellEvents.slice(firstFull);
+const act = events.findIndex((event) => event.kind === "shell-act");
+const dispatch = events.findIndex((event) => event.kind === "shell-dispatch");
+if (act < 0 || dispatch < 0)
+  throw Error("Shell capture needs both a shell-act and a shell-dispatch");
 const index = events.findIndex((event) => event.kind === "shell-commit" && event.lineage?.length);
 if (index < 0) throw Error("Shell capture did not reach the lineage commit");
 const chain = (events[index]?.lineage?.length ?? 0) > 1;
@@ -59,6 +63,9 @@ const model = [
   "---- MODULE " + name + " ----",
   "EXTENDS TraceShellReadings",
   "Events == " + tla(events),
+  `BadAct == [Events EXCEPT ![${act + 1}].result = ("kind" :> "refused" @@ "reason" :> "stale-fence")]`,
+  `BadDispatch == [Events EXCEPT ![${dispatch + 1}].outcome = ("kind" :> "refused" @@ "reason" :> "missing")]`,
+  "ExactInventory(i) == seen[i].Inventory.basis",
   "SplitLineage == [Events EXCEPT ![" +
     (index + 1) +
     "].transfer.frames[" +
@@ -73,6 +80,10 @@ const cfg = (trace: string) =>
 const files = {
   [name + ".tla"]: model,
   [name + ".cfg"]: cfg("Events"),
+  [name + "__Mutant_UncheckedAct.cfg"]: "\\* target: TraceConforms\n" + cfg("BadAct"),
+  [name + "__Mutant_UncheckedDispatch.cfg"]: "\\* target: TraceConforms\n" + cfg("BadDispatch"),
+  [name + "__Mutant_ExactInventory.cfg"]:
+    "\\* target: TraceConforms\n" + cfg("Events") + "CONSTANT InventoryLow <- ExactInventory\n",
   [name + "__Mutant_SplitLineage.cfg"]: "\\* target: TraceConforms\n" + cfg("SplitLineage"),
   ...(delta >= 0
     ? { [name + "__Mutant_SkippedDelta.cfg"]: "\\* target: TraceConforms\n" + cfg("SkippedDelta") }
