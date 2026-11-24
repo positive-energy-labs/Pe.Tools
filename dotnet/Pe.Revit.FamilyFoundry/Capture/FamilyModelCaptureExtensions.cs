@@ -225,6 +225,10 @@ internal sealed class FamilyModelCapturer {
                 .Where(a => a.Refs.Any(r => r.ElementId == line.Id && StableOf(r).EndsWith("/0", StringComparison.Ordinal)))
                 .SelectMany(a => a.Refs.Where(r => r.ElementId != line.Id).Select(r => this.NameOf(r)))
                 .OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+            var to = this._alignments
+                .Where(a => a.Refs.Any(r => r.ElementId == line.Id && StableOf(r).EndsWith("/1", StringComparison.Ordinal)))
+                .SelectMany(a => a.Refs.Where(r => r.ElementId != line.Id).Select(r => this.NameOf(r)))
+                .OfType<string>().Distinct(StringComparer.Ordinal).ToList();
             var angular = this._dimensions
                 .Where(x => x.DimensionShape == DimensionShape.Angular && x.References.Cast<Reference>().Any(r => r.ElementId == line.Id))
                 .Select(x => (Label: SafeLabel(x), Other: x.References.Cast<Reference>().Where(r => r.ElementId != line.Id).Select(r => this.NameOf(r)).FirstOrDefault()))
@@ -235,7 +239,9 @@ internal sealed class FamilyModelCapturer {
             result[name] = new FamilyModelRefLine {
                 On = on,
                 From = from,
-                Length = lengthLabel is null ? PortableLength.FromFeet(line.GeometryCurve.Length) : PortableLength.Parse($"param:{lengthLabel}"),
+                // An end pinned to two planes has no length of its own.
+                To = to.Count == 2 ? to : null,
+                Length = to.Count == 2 ? null : lengthLabel is null ? PortableLength.FromFeet(line.GeometryCurve.Length) : PortableLength.Parse($"param:{lengthLabel}"),
                 AngleFrom = angular.Other,
                 Angle = angular.Label == null ? null : PortableAngle.Parse($"param:{angular.Label}")
             };

@@ -151,7 +151,14 @@ public static class FamilyModelValidator {
             if (rl.From.Count == 2 && Parallel(normals, rl.From[0], rl.From[1])) d.Add(new(FamilyModelDiagnosticCodes.RefLineFromParallel, $"{path}.from", "The two planes are parallel and do not meet."));
             if ((rl.Angle == null) != (rl.AngleFrom == null)) d.Add(new(FamilyModelDiagnosticCodes.AngleNeedsAngleFrom, path, "angle and angleFrom go together."));
             if (rl.AngleFrom is { } af) Plane(af, $"{path}.angleFrom", planes, d);
-            Length(rl.Length, $"{path}.length", m, d);
+            if ((rl.Length is null) == (rl.To is null)) d.Add(new(FamilyModelDiagnosticCodes.Required, path, "A reference line takes exactly one of length (from its start) and to (two planes that pin its end)."));
+            if (rl.Length is { } length) Length(length, $"{path}.length", m, d);
+            if (rl.To is { } to) {
+                if (to.Count != 2) d.Add(new(FamilyModelDiagnosticCodes.RefLineFromTwoPlanes, $"{path}.to", "Exactly two plane names."));
+                foreach (var (t, i) in to.Select((t, i) => (t, i))) Plane(t, $"{path}.to[{i}]", planes, d);
+                if (to.Count == 2 && Parallel(normals, to[0], to[1])) d.Add(new(FamilyModelDiagnosticCodes.RefLineFromParallel, $"{path}.to", "The two planes are parallel and do not meet."));
+                if (rl.Angle is not null) d.Add(new(FamilyModelDiagnosticCodes.SlotNotLegalForKind, $"{path}.angle", "A line pinned by to has no angle; its two ends give its direction."));
+            }
             if (rl.Angle is { IsParameter: true } ang) Param(ang.Text, $"{path}.angle", m, DataType.Angle, d);
         }
         var labels = new Dictionary<string, string>(StringComparer.Ordinal);

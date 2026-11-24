@@ -432,8 +432,18 @@ public sealed class FamilyModelRefLine {
     [JsonProperty("from", Required = Required.Always)]
     public List<string> From { get; init; } = [];
 
-    [JsonProperty("length", Required = Required.Always)]
-    public PortableLength Length { get; init; }
+    /// <summary>The line's length from its start, a literal or `param:`. Exactly one of this and <see cref="To" />.</summary>
+    [JsonProperty("length", NullValueHandling = NullValueHandling.Ignore)]
+    public PortableLength? Length { get; init; }
+
+    /// <summary>
+    ///     Two planes that cross <see cref="On" /> at the line's END, the way <see cref="From" /> fixes its start: the line
+    ///     is pinned at both ends, so it points wherever those four planes put it, through every direction in
+    ///     <see cref="On" /> (an angular dimension only reaches 0 to 180 degrees). Takes no <see cref="Length" /> and no
+    ///     <see cref="Angle" />. The two ends must not meet on any type.
+    /// </summary>
+    [JsonProperty("to", NullValueHandling = NullValueHandling.Ignore)]
+    public List<string>? To { get; init; }
 
     [JsonProperty("angleFrom", NullValueHandling = NullValueHandling.Ignore)]
     public string? AngleFrom { get; init; }
