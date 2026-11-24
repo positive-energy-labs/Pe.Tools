@@ -1188,32 +1188,29 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         terminal: handle.terminal,
         nativeRequestId: handle.nativeRequestId,
         answer: Effect.map(handle.answer, (result) => {
+          const document = state.openDocuments.find((row) => row.openId === result.openDocumentId);
           const act =
-            ranOn(state.openDocuments.find((row) => row.openId === result.openDocumentId)) ?? null;
+            documentActTargetSchema.safeParse({ key: document?.key, fence: document?.fence })
+              .data ?? null;
           if (reader && act) reader(act);
           return {
-          value: result.value,
-          target: {
-            session: session.sessionId,
-            // The native reply confirms the execution lifetime. Never fill it from a selector or census.
-            ...(result.openDocumentId
-              ? { documentRef: { session: session.sessionId, openId: result.openDocumentId } }
-              : {}),
-            document:
-              state.openDocuments.find((document) => document.openId === result.openDocumentId)
-                ?.address ?? null,
-            documentKey: result.openDocumentId ? targetDocumentKey : undefined,
-            // The open the reply confirmed, as this dispatch's own cut saw it: a reopen mints a new
-            // openId, so the act names exactly the lifetime the op ran on (owner ruling 5).
-            ranOn: act,
-          },
+            value: result.value,
+            target: {
+              session: session.sessionId,
+              // The native reply confirms the execution lifetime. Never fill it from a selector or census.
+              ...(result.openDocumentId
+                ? { documentRef: { session: session.sessionId, openId: result.openDocumentId } }
+                : {}),
+              document: document?.address ?? null,
+              documentKey: result.openDocumentId ? targetDocumentKey : undefined,
+              // The open the reply confirmed, as this dispatch's own cut saw it: a reopen mints a new
+              // openId, so the act names exactly the lifetime the op ran on (owner ruling 5).
+              ranOn: act,
+            },
           };
         }),
       };
     });
-
-    const ranOn = (row?: { key?: string | null; fence?: unknown }) =>
-      documentActTargetSchema.safeParse({ key: row?.key, fence: row?.fence }).data;
 
     /** Cancel uses invoke(op.cancel), which bypasses the line and never becomes a queued job. */
     const invokeHandle = Effect.fn("Dispatcher.invokeHandle")(function* (

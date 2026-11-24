@@ -320,7 +320,10 @@ const makeHarness = (holdCancel = false) =>
   Effect.gen(function* () {
     const jobs: {
       id: string;
-      answer: Deferred.Deferred<NativeAnswer<unknown, "unavailable"> & { ranOn: null }, DoorFailure>;
+      answer: Deferred.Deferred<
+        NativeAnswer<unknown, "unavailable"> & { ranOn: null },
+        DoorFailure
+      >;
       terminal: Deferred.Deferred<NativeOutcome>;
     }[] = [];
     const cancels: string[] = [];
@@ -336,7 +339,10 @@ const makeHarness = (holdCancel = false) =>
         Effect.gen(function* () {
           const job = {
             id: id!,
-            answer: yield* Deferred.make<NativeAnswer<unknown, "unavailable"> & { ranOn: null }, DoorFailure>(),
+            answer: yield* Deferred.make<
+              NativeAnswer<unknown, "unavailable"> & { ranOn: null },
+              DoorFailure
+            >(),
             terminal: yield* Deferred.make<NativeOutcome>(),
           };
           jobs.push(job);
@@ -654,7 +660,10 @@ effectTest(
         id: string;
         openId: string;
         start: number;
-        answer: Deferred.Deferred<NativeAnswer<unknown, "unavailable"> & { ranOn: null }, DoorFailure>;
+        answer: Deferred.Deferred<
+          NativeAnswer<unknown, "unavailable"> & { ranOn: null },
+          DoorFailure
+        >;
         terminal: Deferred.Deferred<NativeOutcome>;
       }[] = [];
       const bridge = detachedBridge({
@@ -664,7 +673,10 @@ effectTest(
               id: id!,
               openId: openId!,
               start: processStart,
-              answer: yield* Deferred.make<NativeAnswer<unknown, "unavailable"> & { ranOn: null }, DoorFailure>(),
+              answer: yield* Deferred.make<
+                NativeAnswer<unknown, "unavailable"> & { ranOn: null },
+                DoorFailure
+              >(),
               terminal: yield* Deferred.make<NativeOutcome>(),
             };
             jobs.push(job);

@@ -31,7 +31,9 @@ test("a write with no read by that caller is refused read-set; a human acts on i
     expect.objectContaining({ refusal: expect.objectContaining({ code: "read-set" }) }),
   );
   expect(writeAct(pea("t3"), target("open-1"), true)).toEqual(open("open-1"));
-  expect(writeAct({ kind: "human", via: "local" }, target("open-9"), false)).toEqual(open("open-9"));
+  expect(writeAct({ kind: "human", via: "local" }, target("open-9"), false)).toEqual(
+    open("open-9"),
+  );
 });
 
 test("PU-8: a read-only agent action is the read; that agent's later write needs no /call read", () => {

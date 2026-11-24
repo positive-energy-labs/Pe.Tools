@@ -276,7 +276,8 @@ export class NativeReads extends Context.Service<
               // arrived while the flight retired, or one with no identity, reads nothing here.
               Effect.tap(() =>
                 Effect.sync(() => {
-                  if (owner && joined.ranOn && !joined.retiring) recordRead(owner.caller, joined.ranOn);
+                  if (owner && joined.ranOn && !joined.retiring)
+                    recordRead(owner.caller, joined.ranOn);
                 }),
               ),
               Effect.onExit((exit) =>
@@ -291,7 +292,12 @@ export class NativeReads extends Context.Service<
                     Effect.flatMap((acquired) =>
                       acquired && !joined.terminal
                         ? bridge
-                            .invoke(CANCEL_OPERATION_KEY, { requestId: joined.requestId }, null, session)
+                            .invoke(
+                              CANCEL_OPERATION_KEY,
+                              { requestId: joined.requestId },
+                              null,
+                              session,
+                            )
                             .pipe(
                               Effect.tap(() =>
                                 Effect.logInfo(
