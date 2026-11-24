@@ -24,6 +24,7 @@ import {
   refused,
   type CommandContext,
   type CommandExecutor,
+  type RetirementDeclaration,
 } from "@pe/host-internal/command-executor";
 
 const hash = (value: unknown) =>
@@ -180,18 +181,24 @@ export function workIntentBoundary(
       return executor.run(withInput(ctx, p.input), { ...execution, prepared: p.value });
     },
     // The wrapped executor declares over its own prepared value and the derived input.
-    retire: executor.retire
-      ? (prepared, outcomes) => {
-          const p = intentPrepared.parse(prepared);
-          return executor.retire!(p.value, outcomes, p.input);
-        }
-      : undefined,
+    retire: retireWith(executor.retire, (prepared) => intentPrepared.parse(prepared)),
     recover: executor.recover
       ? (step, prepared, target) =>
           executor.recover!(step, intentPrepared.parse(prepared).value, target)
       : undefined,
   };
 }
+
+/** Forward a wrapped declaration over the boundary's own prepared value and derived input. */
+const retireWith = (
+  retire: RetirementDeclaration | undefined,
+  unwrap: (prepared: unknown) => { value: unknown; input: Record<string, unknown> } | undefined,
+): RetirementDeclaration | undefined =>
+  retire &&
+  ((prepared, outcomes) => {
+    const p = unwrap(prepared);
+    return p ? retire(p.value, outcomes, p.input) : [];
+  });
 
 // TODO: docs/features/routes/LEDGER.md#s3-native-seal Prove plan/refetch/apply in browser against a controlled Revit session.
 /** Keep native derivation/recovery in its owner; admit only authored, revisioned Work. */
@@ -374,12 +381,10 @@ export function workWriteBoundary(
         };
       }),
     // A preview writes nothing; an apply retires what the wrapped executor declares.
-    retire: executor.retire
-      ? (prepared, outcomes) => {
-          const p = preparedSchema.parse(prepared);
-          return p.previewOnly ? [] : executor.retire!(p.value, outcomes, p.input);
-        }
-      : undefined,
+    retire: retireWith(executor.retire, (prepared) => {
+      const p = preparedSchema.parse(prepared);
+      return p.previewOnly ? undefined : p;
+    }),
     recover: executor.recover
       ? (step, prepared, target) =>
           executor.recover!(step, preparedSchema.parse(prepared).value, target)

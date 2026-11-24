@@ -269,6 +269,11 @@ type Retirement = z.infer<typeof retirementSchema>;
  * The consumed Work paths a native apply result confirms. Only a successful receipt confirms intent:
  * a cancelled or refused run retires nothing, so the edits stay staged. Each cell needs its family's receipt.
  */
+const appliedReceipts = z.object({
+  receipts: z.array(
+    z.object({ familyName: z.string(), success: z.boolean(), converged: z.boolean() }),
+  ),
+});
 export const confirmedRetirement = (
   consumed: Retirement,
   patchNames: readonly string[] | null | undefined,
@@ -979,7 +984,7 @@ export function familyExecutors(
             canonicalRouteInput(o.input) === canonicalRouteInput(leaf.input),
         );
         if (!leaf.retire || !answer) return [];
-        const { receipts } = answer.result as FamiliesApply.Res.Response;
+        const { receipts } = appliedReceipts.parse(answer.result);
         return [
           {
             work: leaf.retire.key,

@@ -66,7 +66,7 @@ const step = (window: Window, event: (typeof shellEvents)[number]): Window =>
     : window === "installing"
       ? "none"
       : window;
-const initialWindow = shellEvents.slice(0, firstFull).reduce(step, "none" as Window);
+const initialWindow = shellEvents.slice(0, firstFull).reduce<Window>(step, "none");
 const windows: Window[] = [];
 events.reduce((window, event) => {
   windows.push(window);
