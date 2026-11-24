@@ -1,4 +1,12 @@
+import { isPeRouteId, linkedCatalog, peRoutes } from "@pe/mcps/product-catalog";
+import type { HostRouteModule } from "@pe/agent-contracts";
+import { usesOf } from "@pe/agent-contracts/handle";
+import { bodyOf } from "@pe/host-internal/reads/evaluator";
 import { hostOffer } from "./host-ownership.ts";
+import { ScriptReadRecorder } from "@pe/host-internal/dispatch";
+import { openAct, recordRead } from "./read-fences.ts";
+import { readsOnly } from "./control.ts";
+import { sameOpenFence } from "@pe/agent-contracts/target";
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
 import type { ActionJournal } from "./action-journal.ts";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
@@ -13,6 +21,7 @@ import { isAnyOperationKey } from "@pe/mcps/product-operations";
 import { workIntentBoundary, workWriteBoundary } from "./work-write-boundary.ts";
 import { CatalogCommand, catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import type { CommandExecutor, CommandRegistry } from "@pe/host-internal/command-executor";
+import { refused } from "@pe/host-internal/command-executor";
 import type { GatewayLocal } from "./gateway-actions.ts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { familyExecutors, runPods, type FamilyActionDependencies } from "./family-actions.ts";
@@ -35,6 +44,82 @@ import { catalogWorkSpecs, type WriteBoundaryBinding } from "@pe/agent-contracts
 import { commands } from "@pe/mcps/product-actions";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 
+/** Resolve a mount against the generated contract before the router can serve it. */
+export function hostDoor(id: string, kind: "Reading" | "Act" | "Command") {
+  if (!isPeRouteId(id)) throw Error(`Undeclared host route '${id}'`);
+  const route = peRoutes[id];
+  const isRead = route.catalog.effect === "Read" || route.catalog.effect === "TransactRead";
+  if ((kind === "Reading") !== isRead)
+    throw Error(`Host route '${id}' declares ${route.catalog.effect} for a ${kind}`);
+  return { id, ...route };
+}
+
+export const operationDeclaration = (key: string) => linkedCatalog().entries.get(key)?.call;
+
+export interface HostReadRegistry {
+  readonly reads: Map<string, NonNullable<HostRouteModule["reads"]>[string]>;
+  readonly leaves: Record<string, NonNullable<HostRouteModule["leaves"]>[string]>;
+  register(definitions?: HostRouteModule["reads"], inputs?: HostRouteModule["leaves"]): () => void;
+}
+/** Trusted host modules extend the graph without an endpoint or port branch. */
+export function readRegistry(
+  modules: readonly Pick<HostRouteModule, "reads" | "leaves">[],
+): HostReadRegistry {
+  const reads: HostReadRegistry["reads"] = new Map();
+  const leaves: Record<string, NonNullable<HostRouteModule["leaves"]>[string]> =
+    Object.create(null);
+  const serviceInputs = new Set([
+    "native",
+    "resource",
+    "work",
+    "work-scope",
+    "work-timeline",
+    "document-mark",
+  ]);
+  const register = (
+    definitions: HostRouteModule["reads"] = {},
+    inputs: HostRouteModule["leaves"] = {},
+  ) => {
+    const incoming = Object.values(definitions),
+      names = new Set<string>();
+    for (const definition of incoming) {
+      // Two routes of one product share one host module, so the same definition arrives twice.
+      const held = reads.get(definition.name);
+      if ((held && held !== definition) || names.has(definition.name))
+        throw Error(`Duplicate host read ${definition.name}`);
+      names.add(definition.name);
+      // A composition joins here, not at its first read: every key its contract uses has a body
+      // (a route's, registered when its module loaded, or the native door's), or it does not register.
+      for (const key of definition.contract ? usesOf(definition.contract) : [])
+        try {
+          bodyOf({ key });
+        } catch {
+          throw Error(`Host read ${definition.name} uses '${key}', which has no body on this host`);
+        }
+    }
+    for (const name of Object.keys(inputs))
+      if (
+        Object.hasOwn(leaves, name) ||
+        serviceInputs.has(name) ||
+        name.startsWith("file:") ||
+        name.startsWith("local:")
+      )
+        throw Error(`Duplicate host leaf ${name}`);
+    for (const definition of incoming) reads.set(definition.name, definition);
+    Object.assign(leaves, inputs);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      for (const definition of incoming)
+        if (reads.get(definition.name) === definition) reads.delete(definition.name);
+      for (const [name, take] of Object.entries(inputs))
+        if (leaves[name] === take) delete leaves[name];
+    };
+  };
+  for (const module of modules) register(module.reads, module.leaves);
+  return { reads, leaves, register };
+}
 type CommandDependencies = FamilyActionDependencies &
   Pick<HostOffers, "projectLifetime" | "runPods"> &
   InstancesActionDependencies & {
@@ -81,12 +166,7 @@ export function commandRegistry(
     findingsExecutors(deps.workspace, bridge),
   ]) {
     for (const [key, factory] of Object.entries(group)) {
-      if (implementations[key]) throw Error(`Command '${key}' has two executors`);
-      if (
-        commandCatalogAxes[key as keyof typeof commandCatalogAxes]?.effect === "ModelWrite" &&
-        !factory.seal
-      )
-        throw Error(`ModelWrite ${key} requires a producer-owned seal projection`);
+      if (Object.hasOwn(implementations, key)) throw Error(`Command '${key}' has two executors`);
       implementations[key] = factory;
     }
   }
@@ -110,10 +190,40 @@ export function commandRegistry(
           : definition,
       bind: (context) =>
         key ? catalogCommandContext.run(key, () => entry.bind(context)) : entry.bind(context),
-      run: (context, execution) =>
-        key
-          ? entry.run(context, execution).pipe(Effect.provideService(CatalogCommand, key))
-          : entry.run(context, execution),
+      run: (context, execution) => {
+        const { target, input } = context.admission;
+        const run =
+          key && readsOnly(key, input) && target.kind === "document"
+            ? Effect.gen(function* () {
+                const session = yield* bridge.snapshot(target.ref.session);
+                const act = openAct(session.state?.openDocuments, target.ref.openId);
+                if (!session.connected || !act)
+                  return yield* Effect.fail(
+                    refused("The document target lacks an exact key and fence", "missing"),
+                  );
+                if (
+                  (target.key && target.key !== act.key) ||
+                  (target.fence && !sameOpenFence(target.fence, act.fence))
+                )
+                  return yield* Effect.fail(
+                    refused("The document execution fence is stale", "stale-fence"),
+                  );
+                // The receipt retains the submitted intent for resend. Only the native step takes this resolved act.
+                const admitted = new Proxy(context, {
+                  get: (owned, property, receiver) =>
+                    property === "act" ? () => act : Reflect.get(owned, property, receiver),
+                });
+                return yield* entry
+                  .run(admitted, execution)
+                  .pipe(
+                    Effect.provideService(ScriptReadRecorder, (confirmed) =>
+                      recordRead(context.caller, confirmed),
+                    ),
+                  );
+              })
+            : entry.run(context, execution);
+        return key ? run.pipe(Effect.provideService(CatalogCommand, key)) : run;
+      },
       recover: entry.recover ?? recover,
       cancel: entry.cancel ?? cancel,
     };
@@ -132,8 +242,12 @@ export function commandRegistry(
   // definition carries no typed apply-phase `writeBoundary` is refused at boot instead of running unsealed.
   // Plans (Read or rolled-back TransactRead) carry the preview phase and are wrapped too; every other command is untouched.
   for (const [key, entry] of Object.entries(implementations)) {
+    if (!Object.hasOwn(commands, key) && !isPeRouteId(key) && !isAnyOperationKey(key))
+      throw Error(`Undeclared host command '${key}'`);
     const modelWrite =
       commandCatalogAxes[key as keyof typeof commandCatalogAxes]?.effect === "ModelWrite";
+    if (modelWrite && !entry.seal)
+      throw Error(`ModelWrite ${key} requires a producer-owned seal projection`);
     const boundary =
       typeof entry.definition !== "function" && "writeBoundary" in entry.definition
         ? (entry.definition.writeBoundary as WriteBoundaryBinding)
@@ -166,9 +280,10 @@ export function commandRegistry(
   for (const key of Object.keys(commands))
     if (!implementations[key]) throw Error(`Semantic command '${key}' has no executor`);
   return (key) => {
-    if (key.startsWith("pod.") && !isAnyOperationKey(key))
-      throw Error(`Pod command unavailable: ${key}`);
-    return (implementations[key] ??= complete(
+    const declared = Object.hasOwn(implementations, key) ? implementations[key] : undefined;
+    if (declared) return declared;
+    if (!isAnyOperationKey(key)) throw Error(`Undeclared host command '${key}'`);
+    return (implementations[key] = complete(
       gatewayExecutor(key, bridge, local, deps.pictures!, deps.sdk),
       key,
     ));

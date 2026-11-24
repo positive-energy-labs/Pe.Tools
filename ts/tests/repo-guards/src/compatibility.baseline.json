@@ -8,7 +8,6 @@
   "W2-host-program": [
     "ts/apps/host/src/bridge.ts | /** Document homes for legacy Promise-based host adapters. */",
     "ts/apps/host/src/bridge.ts | // Transitional legacy failure projection; B/C/I retire this with existing consumers.",
-    "ts/apps/host/src/call-route.ts | readonly retainedBasis?: ReturnType<typeof createRetainedBasis>;",
     "ts/apps/host/src/call-route.ts | documentKey?: string;",
     "ts/apps/host/src/call-route.ts | basis?: ReturnType<typeof createRetainedBasis>;",
     "ts/apps/host/src/call-route.ts | // The legacy retained owner uses statusCode; the typed HTTP mapper consumes status.",

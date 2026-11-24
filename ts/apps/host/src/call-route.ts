@@ -1,5 +1,6 @@
-import { documentActTargetSchema, documentKeySchema } from "@pe/agent-contracts";
-import { recordRead } from "./read-fences.ts";
+import { documentKeySchema } from "@pe/agent-contracts";
+import { openAct, recordRead } from "./read-fences.ts";
+import { ScriptReadRecorder } from "@pe/host-internal/dispatch";
 import { hostOffer } from "./host-ownership.ts";
 import type { HostOffers } from "@pe/host-internal/product";
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
@@ -29,7 +30,7 @@ import { addressSchema, documentRefSchema, actionStatusSchema } from "@pe/agent-
 
 import { peRoutes, linkedCatalog } from "@pe/mcps/product-catalog";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import type { BridgeStateSnapshot, HostErrorKind } from "@pe/host-contracts/contracts";
+import type { HostErrorKind } from "@pe/host-contracts/contracts";
 import { isAnyOperationKey } from "@pe/mcps/product-operations";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
@@ -59,7 +60,12 @@ import { apsAuthLogin, apsAuthLogout, apsAuthStatus, apsAuthToken } from "./aps-
 import { RevitBridge, BridgeError, NoRevitSession } from "@pe/host-internal/bridge";
 import { PictureCaptureStore, PictureStoreFull } from "./captures-route.ts";
 import { CommandRejected, StepFailure } from "@pe/host-internal/command-executor";
-import { bindCommandRuntime, type Offer } from "./command-registry.ts";
+import {
+  bindCommandRuntime,
+  hostDoor,
+  operationDeclaration,
+  type Offer,
+} from "./command-registry.ts";
 import { ActionJournalService } from "./receipt-services.ts";
 import type { AttemptHost } from "@pe/host-internal/action-execution";
 import type { GatewayLocal, GatewayLocalContext } from "./gateway-actions.ts";
@@ -116,15 +122,6 @@ import { CaptureStore } from "./observation-store.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 
 /** A door refusal: 403, named, and never dispatched. */
-/** The exact act of the open a read ran on, taken from the session cut that admitted it. */
-const openAct = (
-  documents: BridgeStateSnapshot["openDocuments"] | undefined,
-  openId: string | null | undefined,
-) => {
-  const document = openId ? documents?.find((doc) => doc.openId === openId) : undefined;
-  return documentActTargetSchema.safeParse({ key: document?.key, fence: document?.fence }).data;
-};
-
 const refusedResponse = (error: Refused) =>
   Response.jsonUnsafe(
     { error: error.message, message: error.message, refusal: error.refusal, notDispatched: true },
@@ -178,7 +175,6 @@ function callRoutes(
     readonly families?: FamiliesReader["Service"];
     /** Thread meta's pointer surface; pointer ops refuse without it. */
     readonly pointers?: ThreadPointers;
-    readonly retainedBasis?: ReturnType<typeof createRetainedBasis>;
     readonly retainedRead?: (
       input: NativeReadInput,
       options: { version?: string; refresh?: string },
@@ -216,22 +212,6 @@ function callRoutes(
     return offer;
   };
   const owner = () => operations;
-  const admit = async (
-    raw: unknown,
-    caller: Caller,
-    parent: string,
-    sentAt: string | undefined,
-  ) => {
-    const input = actionAdmissionSchema.parse(raw);
-    const crossing = {
-      caller,
-      parent,
-      resent: sentAt !== undefined,
-      sentAt,
-      basis: admitCrossing(caller, input.target, "/actions", readsOnly(input.key, input.input)),
-    };
-    return owner().invoke(input, crossing);
-  };
   // ADR 0029 read admission resolves implicit targets before sharing. The command
   // gateway still requires an exact id; no unresolved selector reaches dispatch.
   const admittedOpenId = (session: SdkSession | undefined, explicit: string | null | undefined) => {
@@ -239,15 +219,7 @@ function callRoutes(
     const active = session?.state?.openDocuments.filter((document) => document.isActive) ?? [];
     return active.length === 1 ? active[0]!.openId : undefined;
   };
-  const callDoor = peRoutes["operation.call"];
-  const post = HttpRouter.add(callDoor.method, callDoor.path, (req) => {
-    if (req.headers["x-pe-history-point"])
-      return Effect.succeed(
-        Response.jsonUnsafe(
-          { error: { code: "history.read-only", message: "needs live Revit" } },
-          { status: 409 },
-        ),
-      );
+  const post = operationCallRoute((req) => {
     let captureId: string | undefined;
     let admissionRequestId: string = randomUUID();
     // Set once dispatch begins so the catch below can attribute failures to the op.
@@ -281,11 +253,6 @@ function callRoutes(
                 : "system";
       const body = yield* nativeCallBody(req);
       const key = body.key;
-      const inputs = yield* Effect.serviceOption(HostInputContext);
-      if (inputs._tag === "Some") {
-        const refusal = inputs.value.check({ kind: "native", key });
-        if (refusal) return yield* refusal;
-      }
       if (key.startsWith("pod.") && !isAnyOperationKey(key))
         return yield* Effect.fail(
           new Refused({
@@ -294,7 +261,7 @@ function callRoutes(
             reason: `Pod query has no admitted route: ${key}`,
           }),
         );
-      const entry = linkedCatalog().entries.get(key)?.call ?? {};
+      const entry = operationDeclaration(key) ?? {};
       yield* Effect.try({ try: () => admitAnonymousCall(caller, key), catch: (error) => error });
       const request = "request" in body ? body.request : undefined;
       let scope: HostSessionScope = identity.scope;
@@ -330,8 +297,6 @@ function callRoutes(
           { key, input: request ?? {}, scope: retainedScope },
           readingBasisHeaders(req.headers),
         );
-        const read = openAct(retained?.state?.openDocuments, retained?.openDocumentId);
-        if (read) recordRead(caller, read);
         recordOperation(
           { key, tsOnly: false, startedAt: Date.now(), origin, originClass, requestId },
           { ok: true },
@@ -435,7 +400,6 @@ function callRoutes(
           },
           readingBasisHeaders(req.headers),
           {
-            basis: composition?.retainedBasis,
             document: (ref) =>
               Effect.suspend(() => {
                 const document = resolvedSession?.state?.openDocuments.find(
@@ -457,8 +421,6 @@ function callRoutes(
               }),
           },
         );
-        const read = openAct(resolvedSession?.state?.openDocuments, openDocumentId);
-        if (read) recordRead(caller, read);
         recordOperation(op, { ok: true });
         return response;
       }
@@ -584,6 +546,8 @@ function callRoutes(
                         ),
                     }),
                     requestId,
+                  ).pipe(
+                    Effect.provideService(ScriptReadRecorder, (act) => recordRead(caller, act)),
                   ),
                 }
               : yield* bridge.invoke(
@@ -596,12 +560,6 @@ function callRoutes(
                   requestId,
                   openDocumentId === null ? undefined : scope.documentKey,
                 );
-      // Every result above is a read; remember the exact open it ran on (owner ruling 5).
-      const read = openAct(
-        resolvedSession?.state?.openDocuments,
-        result.target?.documentRef?.openId ?? openDocumentId,
-      );
-      if (read) recordRead(caller, read);
       // A joined Read names the dispatch that actually ran, never this caller's unsent id.
       const nativeRequestId =
         "nativeRequestId" in result && typeof result.nativeRequestId === "string"
@@ -747,7 +705,7 @@ function callRoutes(
       ),
     ),
   );
-  const admitDoor = peRoutes["actions.admit"];
+  const admitDoor = hostDoor("actions.admit", "Command");
   const actions = HttpRouter.add(admitDoor.method, admitDoor.path, (req) =>
     Effect.gen(function* () {
       if (req.headers["x-pe-history-point"])
@@ -755,14 +713,26 @@ function callRoutes(
           { error: { code: "history.read-only", message: "needs live Revit" } },
           { status: 409 },
         );
-      // The caller lives in AsyncLocalStorage; the Node body read resumes outside it. Read first.
-      const caller = currentCaller();
       const sentAt = req.headers[ADMISSION_RESEND_HEADER];
       const body = yield* req.json;
       // The submitting request is the command's causal parent; the journal owns the attempt.
-      const { requestId } = yield* RequestIdentity;
+      const { caller, requestId } = yield* RequestIdentity;
       const row = yield* Effect.tryPromise({
-        try: () => admit(body, caller, requestId, sentAt),
+        try: () => {
+          const input = actionAdmissionSchema.parse(body);
+          return owner().invoke(input, {
+            caller,
+            parent: requestId,
+            resent: sentAt !== undefined,
+            sentAt,
+            basis: admitCrossing(
+              caller,
+              input.target,
+              "/actions",
+              readsOnly(input.key, input.input),
+            ),
+          });
+        },
         catch: (error) => error,
       });
       return Response.jsonUnsafe(row, {
@@ -793,7 +763,7 @@ function callRoutes(
       ),
     ),
   );
-  const readDoor = peRoutes["actions.read"];
+  const readDoor = hostDoor("actions.read", "Reading");
   const actionReads = HttpRouter.add(readDoor.method, readDoor.path, (req) => {
     const caller = currentCaller();
     return Effect.tryPromise({
@@ -1345,7 +1315,9 @@ const podContext = Effect.fnUntraced(function* (
   return {
     invokeBridge: (key, payload) =>
       // Pod composition reads only (`pod.member.compose`, `settings.*`): no act.
-      bridge.invoke(key, payload, null, session.sessionId).pipe(Effect.map((result) => result.value)),
+      bridge
+        .invoke(key, payload, null, session.sessionId)
+        .pipe(Effect.map((result) => result.value)),
   } satisfies PodContext;
 });
 
@@ -1644,43 +1616,40 @@ const retainedReadFailure = (error: unknown) =>
         problem: "read.retained",
       });
 
-/** The same native door without live target/cache acquisition. Unsupported sources refuse first. */
-export const nativeCallRouteFor = (
-  retained?: (
+const operationCallRoute = <E, R>(
+  handle: (
+    request: HttpServerRequest.HttpServerRequest,
+  ) => Effect.Effect<Response.HttpServerResponse, E, R>,
+) => {
+  const door = hostDoor("operation.call", "Command");
+  return HttpRouter.add(door.method, door.path, (req) =>
+    req.headers["x-pe-history-point"]
+      ? Effect.succeed(
+          Response.jsonUnsafe(
+            { error: { code: "history.read-only", message: "needs live Revit" } },
+            { status: 409 },
+          ),
+        )
+      : handle(req),
+  );
+};
+
+/** Native replay uses the same route without the live host's command and target services. */
+export const replayOperationCall = (
+  retained: (
     input: NativeReadInput,
     options: { version?: string; refresh?: string },
   ) => ReturnType<typeof retainedNativeRead>,
-  normal?: (input: NativeReadInput) => ReturnType<typeof retainedNativeRead>,
+  normal: (input: NativeReadInput) => ReturnType<typeof retainedNativeRead>,
 ) =>
-  HttpRouter.add("POST", peRoutes["operation.call"].path, (req) =>
+  operationCallRoute((req) =>
     Effect.gen(function* () {
-      if (req.headers["x-pe-history-point"])
-        return yield* new InvalidRead({
-          message: "needs live Revit",
-          status: 409,
-          problem: "history.read-only",
-        });
       const identity = yield* RequestIdentity;
       const body = yield* nativeCallBody(req);
-      const inputs = yield* HostInputContext;
-      const refusal = inputs.check({ kind: "native", key: body.key });
-      if (refusal) return yield* refusal;
-      // Retained HTTP bodies also need source metadata and version ownership, not just a native taking.
-      if (linkedCatalog().entries.get(body.key)?.call?.reading) {
-        if (retained)
-          return yield* retained(
-            { key: body.key, input: body.request ?? {}, scope: identity.scope },
-            readingBasisHeaders(req.headers),
-          );
-        const missing = inputs.check({ kind: "input", input: "document" });
-        if (missing) return yield* missing;
-      }
-      if (normal)
-        return yield* normal({ key: body.key, input: body.request ?? {}, scope: identity.scope });
-      const answer = yield* readNativeCall(body.key, body.request ?? {}, identity.scope);
-      return Response.jsonUnsafe(answer.value, {
-        headers: { "x-pe-native-request-id": answer.nativeRequestId },
-      });
+      const input = { key: body.key, input: body.request ?? {}, scope: identity.scope };
+      return operationDeclaration(body.key)?.reading
+        ? yield* retained(input, readingBasisHeaders(req.headers))
+        : yield* normal(input);
     }).pipe(
       Effect.catch((error) => {
         if (isDoorFailure(error)) return Effect.fail(error);
@@ -1708,5 +1677,8 @@ const nativeCallBody = (req: HttpServerRequest.HttpServerRequest) =>
         try: () => validateNativeInput(key, body.request ?? {}),
         catch: (error) => new InvalidHostRequest(key, said(error)),
       });
+    const inputs = Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext));
+    const refusal = inputs?.check({ kind: "native", key });
+    if (refusal) return yield* refusal;
     return { key: body.key, request: body.request };
   });

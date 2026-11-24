@@ -5,6 +5,8 @@ import type {
   ExecutionTarget,
   OpenFence,
 } from "@pe/agent-contracts";
+import { documentActTargetSchema } from "@pe/agent-contracts";
+import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import { refused } from "@pe/host-internal/command-executor";
 
 /**
@@ -30,11 +32,19 @@ export function recordRead(caller: Caller, read: DocumentActTarget): void {
   if (agent) lastRead.set(slot(agent, read), read.fence);
 }
 
+export function openAct(
+  documents: BridgeStateSnapshot["openDocuments"] | undefined,
+  openId: string | null | undefined,
+) {
+  const document = openId ? documents?.find((doc) => doc.openId === openId) : undefined;
+  return documentActTargetSchema.safeParse({ key: document?.key, fence: document?.fence }).data;
+}
+
 /**
  * The act a native action carries. A human's is the admission's exact key and fence (the cut they
  * act on). An agent's write takes only the key from its target; the fence is its own last read of
  * that document, held here, so a fence a client happens to send never admits a write. A read-only
- * action is itself the read: it pins its open (the remembered one, else the target's) and records it.
+ * action pins the selected open. Dispatch records the fence when a successful reply confirms it.
  */
 export function writeAct(
   caller: Caller,
@@ -47,13 +57,11 @@ export function writeAct(
   const agent = agentOf(caller);
   const key = target.key ?? (agent ? located : undefined);
   if (!key) throw missing();
-  if (!agent) {
+  if (!agent || readOnly) {
     if (!target.fence) throw missing();
     return { key, fence: target.fence };
   }
-  const read = lastRead.get(slot(agent, { key }));
-  const fence = readOnly ? (read ?? target.fence) : read;
+  const fence = lastRead.get(slot(agent, { key }));
   if (!fence) throw refused("Read this document before writing it", "read-set");
-  if (readOnly) lastRead.set(slot(agent, { key }), fence);
   return { key, fence };
 }

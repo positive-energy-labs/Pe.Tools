@@ -1413,8 +1413,8 @@ const storedProfile = (detail: unknown): ParameterLinkProfile | null =>
 export async function projectReader(
   bridge: RevitBridge["Service"],
   target: DocumentRef,
-  deps: FamilyActionDependencies = {},
-  key?: DocumentKey,
+  deps: FamilyActionDependencies,
+  key: DocumentKey,
 ) {
   const { session: original, process } = await lifetime(bridge, target, "project", deps);
   const marks = deps.marks!;
@@ -1426,10 +1426,7 @@ export async function projectReader(
       next.processStartUtcUnixMs !== original.processStartUtcUnixMs
     )
       throw refused("Reading process changed");
-    if (
-      key &&
-      !next.state?.openDocuments.some((row) => row.openId === target.openId && row.key === key)
-    )
+    if (!next.state?.openDocuments.some((row) => row.openId === target.openId && row.key === key))
       throw refused("The reading document key changed", "document-closed");
     assertFresh(marks, target, capturedAt);
   };

@@ -108,7 +108,14 @@ for (const stale of s3Cases)
         },
       });
       const pending = yield* Effect.forkScoped(
-        dispatcher.invoke("test.native", {}, { key, fence }, "s3", fence.openId, "s3-write"),
+        dispatcher.invoke(
+          "revit.apply.parameter-links",
+          {},
+          { key, fence },
+          "s3",
+          fence.openId,
+          "s3-write",
+        ),
       );
       yield* Deferred.await(atWrite);
       // The shell alone has seen the lifetime move; every other case moves live bridge state only.

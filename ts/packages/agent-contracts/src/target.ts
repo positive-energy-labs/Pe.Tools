@@ -1,40 +1,44 @@
 import { sdkSessionSelectionSchema } from "./sdk-session.ts";
 import { z } from "zod";
 import { capabilityNeedsSchema } from "./capability-needs.ts";
+import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import {
   documentKeySchema,
   openFenceSchema,
-  sameDocumentKey,
   type DocumentActTarget,
   type DocumentKey,
   type DocumentResolution,
-  type LiveDocument,
+  type OpenFence,
 } from "./document-key.ts";
 
+export const sameOpenFence = (a: OpenFence, b: OpenFence): boolean =>
+  a.incarnationId === b.incarnationId && a.openId === b.openId && a.keyEpoch === b.keyEpoch;
+
+type RosterIdentity = Pick<BridgeStateSnapshot["openDocuments"][number], "key" | "fence">;
+type Resolution<T> =
+  | { readonly kind: "resolved"; readonly document: T }
+  | Exclude<DocumentResolution, { kind: "resolved" }>;
+
 /** Resolve an address against a complete roster cut. */
-export function resolveDocumentKey(
+export function resolveDocumentKey<T extends RosterIdentity>(
   key: DocumentKey,
-  roster: readonly LiveDocument[],
-): DocumentResolution {
-  const [document, duplicate] = roster.filter((row) => sameDocumentKey(row.key, key));
+  roster: readonly T[],
+): Resolution<T> {
+  const [document, duplicate] = roster.filter((row) => row.key === key);
   if (!document) return { kind: "document-closed" };
   if (duplicate) return { kind: "ambiguous" };
   return { kind: "resolved", document };
 }
 
 /** Resolve an act against the same cut and require its exact lifetime and key epoch. */
-export function resolveDocumentAct(
+export function resolveDocumentAct<T extends RosterIdentity>(
   target: DocumentActTarget,
-  roster: readonly LiveDocument[],
-): DocumentResolution {
+  roster: readonly T[],
+): Resolution<T> {
   const result = resolveDocumentKey(target.key, roster);
   if (result.kind !== "resolved") return result;
   const { fence } = result.document;
-  return fence.incarnationId === target.fence.incarnationId &&
-    fence.openId === target.fence.openId &&
-    fence.keyEpoch === target.fence.keyEpoch
-    ? result
-    : { kind: "stale-fence" };
+  return fence && sameOpenFence(fence, target.fence) ? result : { kind: "stale-fence" };
 }
 
 const documentAddressPattern =

@@ -87,7 +87,14 @@ const harness = Effect.gen(function* () {
   const first = yield* socket;
   const call = (key: string, payload: unknown = {}, requestId?: string) =>
     Effect.forkScoped(
-      first.bridge.invoke(key, payload, null, first.target.session, first.target.openId, requestId),
+      first.bridge.invoke(
+        key,
+        payload,
+        null,
+        first.target.session,
+        key.startsWith("test.") ? null : first.target.openId,
+        requestId,
+      ),
     );
   return { life, bridgeScope, socket, socketOf, call, ...first };
 });
@@ -165,7 +172,7 @@ for (const change of ["unpin", "same-session repin"] as const)
         dispatched: async () => {},
       });
       yield* Effect.addFinalizer(() => Effect.sync(release));
-      const pending = yield* h.call("test.pin", {}, "pin-race");
+      const pending = yield* h.call("revit.detail.elements", {}, "pin-race");
       yield* Effect.promise(() => reading);
       // The pin read holds its old consent while the binding write fences dispatch.
       expect(
@@ -201,7 +208,7 @@ effectTest("interrupting a waiter never lets the one behind it overtake the runn
     expect(runningA.operationKey).toBe("test.a");
     const other = yield* socketOf({ processId: 43 });
     const independent = yield* Effect.forkScoped(
-      other.bridge.invoke("test.independent", {}, null, other.target.session),
+      other.bridge.invoke("test.independent", {}, null, other.target.session, null),
     );
     const independentRequest = yield* other.sent;
     yield* other.answer(independentRequest.requestId);
@@ -466,7 +473,7 @@ effectTest("retire an empty line, reconnect the same process, and the next op di
     const again = yield* socket; // same pid + start: same broker id, a fresh session
     expect(again.target.session).toBe(target.session);
     const op = yield* Effect.forkScoped(
-      again.bridge.invoke("test.a", {}, null, again.target.session, again.target.openId),
+      again.bridge.invoke("test.a", {}, null, again.target.session, null),
     );
     const frame = yield* again.sent;
     expect(frame.operationKey).toBe("test.a");
@@ -555,7 +562,7 @@ for (const mode of [
               run: (_ctx, execution) =>
                 execution.step("native", "test.bridge-unknown", {}, (id) =>
                   bridge
-                    .invoke("test.bridge-unknown", {}, null, target.session, target.openId, id)
+                    .invoke("test.bridge-unknown", {}, null, target.session, null, id)
                     .pipe(Effect.map(({ value }) => value)),
                 ),
             },

@@ -8,12 +8,13 @@ import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
+import { Effect, Queue } from "effect";
 import { RouteWorkspace } from "@pe/runtime";
 import { address, bindWork, catalogWorkSpecs } from "@pe/agent-contracts";
 import { fixtureNative } from "./fixture-native.ts";
 import { nativeRecordings } from "./native-recordings.ts";
-import { testDocumentMarks } from "./effect-test.ts";
+import { settle, testDocumentMarks } from "./effect-test.ts";
 import { selectedAct } from "./bridge-fixture.ts";
 
 test("the HTTP act door refuses a Save As epoch, a same-central sibling fence, and an ambiguous key before dispatch", async () => {
@@ -74,7 +75,7 @@ test("the HTTP act door refuses a Save As epoch, a same-central sibling fence, a
   }
 });
 
-test.each(["current", "moved", "unreadable"] as const)(
+test.each(["current", "moved", "unreadable", "save-as-during-read"] as const)(
   "recorded parameter-links %s base runs real plan/apply admission and preserves unstaged stored ids",
   async (mode) => {
     const dir = await mkdtemp(join(tmpdir(), "pe-catalog-recorded-"));
@@ -128,6 +129,34 @@ test.each(["current", "moved", "unreadable"] as const)(
     }
     const { id: _id, ...definition } = body.profile.definitions[0];
     const post = native.actions({ workspace, marks: testDocumentMarks(native.bridge) });
+    if (mode === "save-as-during-read") {
+      const newKey = fixtureDocumentKey("C:/renamed.rvt");
+      native.onRequest(async (operation) => {
+        if (operation !== "revit.detail.parameter-links") return;
+        const state = (await settle(native.bridge.snapshot(socket.target.session))).state;
+        if (!state) throw Error("Expected an open roster");
+        const openDocuments = state.openDocuments.map((row) =>
+          row.openId === socket.target.openId
+            ? { ...row, key: newKey, fence: { ...selectedAct.fence, keyEpoch: 1 } }
+            : row,
+        );
+        await settle(
+          Queue.offer(
+            socket.incoming,
+            JSON.stringify({
+              kind: "StateSync",
+              stateSync: { state: { ...state, openDocuments } },
+            }),
+          ).pipe(Effect.asVoid),
+        );
+        await vi.waitFor(async () => {
+          const next = await settle(native.bridge.snapshot(socket.target.session));
+          expect(
+            next.state?.openDocuments.find((row) => row.openId === socket.target.openId)?.key,
+          ).toBe(newKey);
+        });
+      });
+    }
     const execute = async (id: string, command: string) => {
       const response = await post({
         id,
@@ -148,6 +177,11 @@ test.each(["current", "moved", "unreadable"] as const)(
         0,
       );
       const plan = await execute("plan", "parameter-links.apply.plan");
+      if (mode === "save-as-during-read") {
+        expect(plan).toMatchObject({ state: "failed", notDispatched: true });
+        expect(JSON.stringify(plan)).toContain("The reading document key changed");
+        return;
+      }
       expect(plan, JSON.stringify(plan)).toMatchObject({ state: "succeeded" });
       expect(native.calls.map((call) => call.key)).toEqual(["revit.detail.parameter-links"]);
       if (mode === "moved") native.select("sdk-earlier-parameter-links");

@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import type { ActionReceipt } from "@pe/agent-contracts";
+import { sameOpenFence } from "@pe/agent-contracts/target";
 import { refused } from "@pe/host-internal/command-executor";
 import { readBootstrapIdle, readBootstrapInstallation } from "./bootstrap.ts";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
@@ -144,9 +145,7 @@ export function commandResources(
         (!fence ||
           !liveFence ||
           match?.session !== target.ref.session ||
-          fence.incarnationId !== liveFence.incarnationId ||
-          fence.openId !== liveFence.openId ||
-          fence.keyEpoch !== liveFence.keyEpoch ||
+          !sameOpenFence(fence, liveFence) ||
           fence.openId !== target.ref.openId)
       )
         throw refused("The document execution fence is stale", "stale-fence");

@@ -16,6 +16,7 @@ import type {
   ShellDispatchFence,
 } from "@pe/agent-contracts";
 import { documentActTargetSchema } from "@pe/agent-contracts";
+import { resolveDocumentAct } from "@pe/agent-contracts/target";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import type { ReadingDemand } from "./native-read.ts";
@@ -34,7 +35,12 @@ type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };
  * Owner ruling 5: who remembers a catalogued read's confirmed open. The journal sets it around an
  * action's prepare, so a plan's read (any reader, not only shared flights) fences its caller's write.
  */
+// effect-edge: als-crossing
 export const readScope = new AsyncLocalStorage<(act: DocumentActTarget) => void>();
+export const ScriptReadRecorder = Context.Reference<((act: DocumentActTarget) => void) | undefined>(
+  "ScriptReadRecorder",
+  { defaultValue: () => undefined },
+);
 
 export type ShellDispatchPort = {
   capture(target: DocumentActTarget): ShellDispatchFence;
@@ -126,7 +132,7 @@ type Job = {
   readonly bytes: number;
   readonly openDocumentId: string | undefined;
   readonly targetDocumentKey: string | undefined;
-  readonly targetDocumentFence: BridgeStateSnapshot["openDocuments"][number]["fence"];
+  readonly act: DocumentActTarget | null;
   readonly shellFence: { owner: ShellDispatchPort; fence: ShellDispatchFence } | undefined;
   readonly requestId: string;
   readonly demand?: ReadingDemand;
@@ -697,18 +703,12 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             (refusedAtSend = new BridgeError(message, 409, { notDispatched: true }));
           if (Ref.getUnsafe(session.connection) !== dispatchedOn)
             return refuse("The Revit connection moved before dispatch");
-          if (job?.targetDocumentFence) {
-            const rows = Ref.getUnsafe(session.state).openDocuments.filter(
-              (doc) => doc.key === job.targetDocumentKey,
+          if (job?.act) {
+            const resolved = resolveDocumentAct(
+              job.act,
+              Ref.getUnsafe(session.state).openDocuments,
             );
-            const live = rows.length === 1 ? rows[0]?.fence : undefined;
-            const expected = job.targetDocumentFence;
-            if (
-              !live ||
-              live.incarnationId !== expected.incarnationId ||
-              live.openId !== expected.openId ||
-              live.keyEpoch !== expected.keyEpoch
-            )
+            if (resolved.kind !== "resolved" || resolved.document.openId !== job.openDocumentId)
               return refuse("stale-fence: the document key or open fence moved before dispatch");
           }
           if (job?.shellFence) {
@@ -730,7 +730,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
                 openDocumentId,
                 derivedCommand: command,
                 targetDocumentKey: job?.targetDocumentKey,
-                targetDocumentFence: job?.targetDocumentFence,
+                targetDocumentFence: job?.act?.fence,
               },
             },
             beforeWrite,
@@ -1067,14 +1067,23 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const targetDocumentKey = documentAct?.key ?? readDocumentKey ?? document?.key ?? undefined;
       const definition = hostOpCatalog.find((op) => op.key === operationKey);
       const writes = !definition || !isReadEffect(definition.effect);
-      // A catalogued write on a document carries its caller's exact act; the live open's fence is
-      // never borrowed. An uncatalogued key declares no effect (tests' `test.*` leaves): it travels
-      // with whatever act it names and Revit owns the refusal.
-      if (definition && writes && document && definition.needs !== "nothing" && !documentAct)
+      if (!definition && (selectedDocument !== undefined || targetDocumentKey !== undefined))
         return yield* Effect.fail(
-          new BridgeError(`'${operationKey}' writes a document but names no exact act`, 409, {
-            notDispatched: true,
-          }),
+          new BridgeError(
+            `'${operationKey}' has no catalog declaration for document dispatch`,
+            409,
+            {
+              notDispatched: true,
+            },
+          ),
+        );
+      if (writes && definition && definition.needs !== "nothing" && (!documentAct || !document))
+        return yield* Effect.fail(
+          new BridgeError(
+            `'${operationKey}' writes a document but names no ${documentAct ? "resolved open" : "exact act"}`,
+            409,
+            { notDispatched: true },
+          ),
         );
       const targetDocumentFence = writes ? documentAct?.fence : undefined;
       const owner = shellDispatch;
@@ -1094,6 +1103,14 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       // `leave` is installed to retire it, and the waiter is interruptible only while it waits.
       const command = ports.command();
       const reader = writes ? undefined : readScope.getStore();
+      const script =
+        operationKey === "scripting.execute" && payload && typeof payload === "object"
+          ? payload
+          : null;
+      const mode = script && "permissionMode" in script ? script.permissionMode : undefined;
+      const inline = !script || !("sourcePath" in script) || script.sourcePath == null;
+      const scriptRead = mode === "ReadOnly" || (inline && mode == null);
+      const scriptReader = script && scriptRead ? yield* ScriptReadRecorder : undefined;
       const wireId = requestId ?? randomUUID();
       const handle = yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -1134,7 +1151,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             bytes,
             openDocumentId: selectedDocument,
             targetDocumentKey,
-            targetDocumentFence,
+            act: target?.data ?? null,
             shellFence,
             requestId: wireId,
             demand,
@@ -1193,6 +1210,15 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             documentActTargetSchema.safeParse({ key: document?.key, fence: document?.fence })
               .data ?? null;
           if (reader && act) reader(act);
+          if (
+            scriptReader &&
+            act &&
+            result.value &&
+            typeof result.value === "object" &&
+            "status" in result.value &&
+            result.value.status === "Succeeded"
+          )
+            scriptReader(act);
           return {
             value: result.value,
             target: {
