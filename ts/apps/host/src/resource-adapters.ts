@@ -18,6 +18,7 @@ import {
 } from "@pe/agent-contracts";
 import { commandTool } from "@pe/mcps/product-actions";
 import {
+  Demand,
   resourceSnapshot,
   type ResourceObserver,
   type DemandValue,
@@ -41,7 +42,7 @@ import {
  * The host's own HTTP surface, read by the host on the host's clock. A one-shot Reading gets one
  * snapshot; `host-status` gets one every 5s. The browser never opens a second connection for these.
  */
-const ONE_SHOT: Record<string, (r: never) => readonly [string, RequestInit?]> = {
+const HTTP_READ: Record<string, (r: never) => readonly [string, RequestInit?]> = {
   "host-status": () => ["/host/status"],
   capabilities: (r: { doc?: string }) => [
     peRouteUrl("capabilities.find", { query: { doc: r.doc } }),
@@ -240,58 +241,41 @@ export function hostResourceObserver(
     const headers = invocationContext()?.headers;
     const key = readingKey(request);
     const accept = (result: DemandValue<unknown>) => publish(resourceSnapshot(key, result));
-    /** Read the host's own HTTP surface once, or on the host's own timer. Never the client's. */
-    const oneShot = (
-      paths: ReadonlyArray<readonly [string, RequestInit?]>,
+    // Forwarded identity belongs to this observer. Demand owns its acquisition and timer.
+    const observeHttp = (
+      [path, init]: readonly [string, RequestInit?],
       periodMs?: number,
-      project: (value: unknown, replyHeaders?: Headers) => unknown = (value) => value,
-    ) => {
-      const controller = new AbortController();
-      const pump = () =>
-        Promise.all(
-          paths.map(async ([path, init]) => {
-            const response = await read(new URL(path, origin), {
-              ...init,
-              // The self-read carries the browser's forwarded origin; admission refuses a browser
-              // request without its runtime owner (runtime.owner-missing), so name this host.
-              headers: {
-                ...headers,
-                ...Object.fromEntries(new Headers(init?.headers)),
-                [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
-              },
-              signal: controller.signal,
-            });
-            const value: unknown = await response.json().catch((error) => {
-              console.error("resource-adapters: asynchronous operation failed", error);
-              return null;
-            });
-            if (!response.ok)
-              throw Error(
-                (value as { error?: string } | null)?.error ??
-                  `${path} failed (${response.status})`,
-              );
-            return { value, headers: response.headers };
-          }),
-        ).then(
-          (bodies) => {
-            if (controller.signal.aborted) return;
-            try {
-              accept({ value: project(bodies[0]?.value, bodies[0]?.headers) });
-            } catch (error) {
-              accept({ error: String(error) });
-            }
-          },
-          (error: unknown) => {
-            if (!controller.signal.aborted) accept({ error: String(error) });
-          },
-        );
-      void pump();
-      const timer = periodMs ? setInterval(() => void pump(), periodMs) : undefined;
-      return () => {
-        clearInterval(timer);
-        controller.abort();
-      };
-    };
+      project: (value: unknown, replyHeaders: Headers) => unknown = (value) => value,
+    ) =>
+      new Demand().observe(
+        key,
+        async (signal) => {
+          const response = await read(new URL(path, origin), {
+            ...init,
+            headers: {
+              ...headers,
+              ...Object.fromEntries(new Headers(init?.headers)),
+              [HOST_RUNTIME_SERVICE_HEADER]: hostOwnership.serviceName,
+            },
+            signal,
+          });
+          const value: unknown = await response.json().catch((error) => {
+            console.error("resource-adapters: asynchronous operation failed", error);
+            return null;
+          });
+          if (!response.ok)
+            throw Error(
+              (value as { error?: string } | null)?.error ?? `${path} failed (${response.status})`,
+            );
+          return project(value, response.headers);
+        },
+        (invalidate) => {
+          if (!periodMs) return () => {};
+          const timer = setInterval(invalidate, periodMs);
+          return () => clearInterval(timer);
+        },
+        accept,
+      );
     return observe();
 
     function observe(): () => void {
@@ -352,7 +336,7 @@ export function hostResourceObserver(
         case "capabilities":
         case "ops-catalog":
         case "schedule-reading":
-          return oneShot([ONE_SHOT[request.kind]!(request as never)], POLL_MS[request.kind]);
+          return observeHttp(HTTP_READ[request.kind]!(request as never), POLL_MS[request.kind]);
         case "receipts":
           if (!journal) throw Error("Receipt readings require ActionJournalService.");
           if (request.scope)
@@ -380,22 +364,20 @@ export function hostResourceObserver(
         case "field-options": {
           const { target, key: domain, context } = request;
           // The ordinary operation door owns admission and recording, including replay misses.
-          return oneShot(
+          return observeHttp(
             [
-              [
-                peRouteUrl("operation.call", {}),
-                {
-                  method: "POST",
-                  headers: {
-                    "content-type": "application/json",
-                    [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(target),
-                  },
-                  body: JSON.stringify({
-                    key: "revit.catalog.field-options",
-                    request: { key: domain, context },
-                  }),
+              peRouteUrl("operation.call", {}),
+              {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(target),
                 },
-              ],
+                body: JSON.stringify({
+                  key: "revit.catalog.field-options",
+                  request: { key: domain, context },
+                }),
+              },
             ],
             undefined,
             (value, headers) => {

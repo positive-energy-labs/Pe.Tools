@@ -526,3 +526,30 @@ test("inventory HTTP version ignores a new equal bridge observation, but fences 
     await http.close();
   }
 }, 60_000);
+
+test("host-status drops the result of a poll invalidated by the next tick", async () => {
+  vi.useFakeTimers();
+  const slow = Promise.withResolvers<Response>();
+  const read = vi
+    .fn()
+    .mockReturnValueOnce(slow.promise)
+    .mockImplementation(async () => Response.json({ generation: 2 }));
+  const publish = vi.fn();
+  const stop = hostResourceObserver(
+    undefined,
+    undefined,
+    undefined,
+    "http://host",
+    read,
+  )(readingRequestSchema.parse({ kind: "host-status" }), publish);
+  try {
+    await vi.advanceTimersByTimeAsync(5_000);
+    slow.resolve(Response.json({ generation: 1 }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(publish.mock.calls.map(([frame]) => frame.value)).toEqual([{ generation: 2 }]);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});

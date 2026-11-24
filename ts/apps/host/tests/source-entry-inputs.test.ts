@@ -23,8 +23,8 @@ import {
 const sandbox = vi.hoisted(() => ({ root: "", installed: false, sea: false }));
 vi.mock("node:sea", () => ({ isSea: () => sandbox.sea }));
 // Synthetic SEA identity must not ask runtime-owner to treat this test's Node process as installed.
-vi.mock("@pe/runtime", async (original) => ({
-  ...(await original<typeof import("@pe/runtime")>()),
+vi.mock("@pe/runtime/analytics", async (original) => ({
+  ...(await original<typeof import("@pe/runtime/analytics")>()),
   readOrCreateInstallId: () => "7f183ae6-a157-4eb4-838a-931b950a0bdf",
 }));
 vi.mock("../src/host-ownership.ts", async (original) => {

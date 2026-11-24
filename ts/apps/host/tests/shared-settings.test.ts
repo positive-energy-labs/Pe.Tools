@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PostHog } from "posthog-node";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { analyticsConfig } from "@pe/runtime";
+import { analyticsConfig } from "@pe/runtime/analytics";
 import { receiptGoldenEnvelope } from "../../../packages/agent-contracts/tests/receipt-fixture.ts";
 import { Effect } from "effect";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";

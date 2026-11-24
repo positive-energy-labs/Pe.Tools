@@ -21,6 +21,7 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./analytics": "./src/analytics.ts",
     "./basis": "./src/basis.ts",
     "./obligation": "./src/obligation.ts",
     "./trace-port": "./src/trace-port.ts",

@@ -1,3 +1,8 @@
+import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
+import { memoryLanding } from "@pe/runtime";
+import { HttpRouter } from "effect/http";
+import { httpRoutes } from "@pe/agent-contracts/pe-api";
+import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
@@ -6,7 +11,7 @@ import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Deferred, Effect, Layer } from "effect";
+import { Context, Deferred, Effect, Layer } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { HOST_RPC_BRIDGE_SESSION_HEADER } from "@pe/host-contracts/operation-types";
 import { makeHttpLive } from "../src/app.ts";
@@ -196,3 +201,36 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     rmSync(webDir, { recursive: true, force: true });
   }
 }, 30_000);
+
+test("the recording HTTP layer refuses to boot a door without a policy declaration", async () => {
+  const added = "test.unsealed";
+  Object.defineProperty(httpRoutes, added, {
+    configurable: true,
+    enumerable: true,
+    value: { ...httpRoutes["work.list"], path: "/pe/test-unsealed" },
+  });
+  const routes = peCoreRoutes(
+    createPeRoutes({
+      registrations: [],
+      store: {
+        ...memoryLanding(),
+        getState: async () => null,
+        moveState: async () => false,
+        setState: async () => {},
+      },
+    }),
+    async () => ({}),
+  );
+  const web = HttpRouter.toWebHandler(routes);
+  try {
+    await expect(
+      web.handler(
+        new Request("http://host/absent"),
+        Context.make(RequestIdentity, admittedRequestIdentity({ kind: "anonymous" }, {})),
+      ),
+    ).rejects.toThrow(/test.unsealed/);
+  } finally {
+    await web.dispose();
+    Reflect.deleteProperty(httpRoutes, added);
+  }
+});
