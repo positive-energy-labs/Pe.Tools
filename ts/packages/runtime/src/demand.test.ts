@@ -141,3 +141,37 @@ test("an input clock moves its revision only on actionable change and its sample
     expect(last.revision).toBe(revisions + 1);
   }
 });
+
+test("one callback attached twice keeps its other attachment after one release", async () => {
+  const demand = new Demand();
+  let notify = () => {};
+  let reads = 0;
+  const seen: unknown[] = [];
+  const listener = (value: unknown) => seen.push(value);
+  const observe = () =>
+    demand.observe(
+      "key",
+      async () => ++reads,
+      (changed) => {
+        notify = changed;
+        return () => {};
+      },
+      listener,
+    );
+  const first = observe();
+  const second = observe();
+  await tick();
+  first();
+  // Releasing the same handle again is a no-op: it cannot take the other attachment down.
+  first();
+  seen.length = 0;
+  notify();
+  await tick();
+  expect(seen).toEqual([{ value: reads }]);
+  second();
+  second();
+  seen.length = 0;
+  notify();
+  await tick();
+  expect(seen).toEqual([]);
+});

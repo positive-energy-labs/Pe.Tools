@@ -1,7 +1,7 @@
 ---- MODULE KernelObligation ----
 \* Shared Platonic Law 2 (Round 4 — Extracted from Suite-Wide Cold Audit A2/D-A1).
 \*
-\* Unifies the six partial obligation lifecycles across Pe.Tools (OwnerReads, startFlight,
+\* Unifies the six partial obligation lifecycles across Pe.Tools (Demand cells and flights,
 \* Publications, RouteViewStore.pending, ActionJournal, BridgeDispatcher):
 \*   1. Join/release refcount lease: abort occurs iff last consumer releases.
 \*   2. Settle-once terminal lattice: terminal record (with honest label) is retained

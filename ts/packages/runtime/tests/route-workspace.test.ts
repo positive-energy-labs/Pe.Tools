@@ -486,7 +486,7 @@ test("reads leave Work under its SDK key until the roster commits a Save As move
 
 function feedSnapshot(module: RouteWorkspace) {
   return new Promise<
-    import("../src/owner-read.ts").OwnerValue<Awaited<ReturnType<RouteWorkspace["read"]>>>
+    import("../src/demand.ts").DemandValue<Awaited<ReturnType<RouteWorkspace["read"]>>>
   >((resolve) => {
     const stop = module.observe(
       documentA,

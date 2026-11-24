@@ -36,7 +36,7 @@ import type {
   WorkAdmission,
   WorkFeedFailure,
 } from "../../agent-contracts/src/work-journal-door.ts";
-import { OwnerReads, type OwnerValue } from "./owner-read.ts";
+import { Demand, type DemandValue } from "./demand.ts";
 import {
   projectWorks,
   sameStep,
@@ -249,7 +249,7 @@ export class RouteWorkspace {
   /** An occupied-destination refusal, held until a Work write changes the store. */
   readonly #heldLineage = new Map<string, SaveAsOccupied>();
   readonly #listeners = new Set<(event: RouteWorkspaceEvent) => void>();
-  readonly #reads = new OwnerReads();
+  readonly #reads = new Demand();
   readonly #acceptedListeners = new Map<string, Set<(ack: WorkWriteAck) => void>>();
   readonly #inverses = new Map<string, { write: WorkWriteAck; after: unknown }[]>();
 
@@ -1123,7 +1123,7 @@ export class RouteWorkspace {
     scope: WorkKey,
     route: string,
     listener: (
-      value: OwnerValue<Awaited<ReturnType<RouteWorkspace["read"]>>>,
+      value: DemandValue<Awaited<ReturnType<RouteWorkspace["read"]>>>,
       carriage?: WorkCarriage,
     ) => void,
     orEmpty = false,
@@ -1138,7 +1138,7 @@ export class RouteWorkspace {
       });
     if (!context || withHistory) return this.#reads.observe(key, read, subscribe, listener);
     // A consumer's acquisition carries its own attempt through capture and mark publication.
-    return new OwnerReads().observe(
+    return new Demand().observe(
       key,
       () => this.#captured(scope, orEmpty ? "view" : "read", context, read),
       subscribe,
@@ -1288,7 +1288,7 @@ export class RouteWorkspace {
     admission: WorkAdmission,
     shape: WorkFeedShape,
     /** Each delivery carries the exact token its acquisition began with; none once uncaptured. */
-    deliver: (value: OwnerValue<unknown>, carriage?: WorkCarriage) => void,
+    deliver: (value: DemandValue<unknown>, carriage?: WorkCarriage) => void,
     ack: (ack: WorkWriteAck) => void,
     failed: (error: unknown) => void,
     context?: WorkReadContext,

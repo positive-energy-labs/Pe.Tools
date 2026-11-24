@@ -87,7 +87,7 @@ const bundleHash = (bundle: unknown) =>
 const COMPACT_BYTES = 1 << 20;
 import { dirname, join, relative, win32 } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
-import { OwnerReads, type OwnerValue } from "@pe/runtime";
+import { Demand, type DemandValue } from "@pe/runtime";
 import { withInvocationContext } from "@pe/runtime/context";
 import { Cause, Effect, Exit, FiberMap, type Fiber } from "effect";
 import type { CausalParentId } from "../../../packages/agent-contracts/src/route-kernel-page.ts";
@@ -633,7 +633,7 @@ export class ActionJournal implements ReceiptReader {
     this.inputContext = inputs;
   }
   private readonly listeners = new Set<() => void>();
-  private readonly reads = new OwnerReads();
+  private readonly reads = new Demand();
   constructor(
     private readonly file: StoredFile<unknown, "state">,
     /** The host runtime's clock: every event time this journal produces reads it. */
@@ -889,7 +889,7 @@ export class ActionJournal implements ReceiptReader {
   observe(
     target: DocumentRef | undefined,
     id: string | undefined,
-    listener: (value: OwnerValue<ActionReceipt[]>) => void,
+    listener: (value: DemandValue<ActionReceipt[]>) => void,
   ): () => void {
     return this.reads.observe(
       canonicalRouteInput([target ?? null, id ?? null]),

@@ -66,7 +66,7 @@ export class Demand {
     subscribe: (notify: () => void) => () => void,
     listener: (value: DemandValue<A>) => void,
   ): () => void {
-    // The one erasure (moved from owner-read.ts): a key names one reader, so one value type.
+    // The one erasure: a key names one reader, so one value type.
     const cell = (this.cells.get(key) as Cell<A> | undefined) ?? this.open(key, read, subscribe);
     return cell.attach(listener);
   }
@@ -77,7 +77,8 @@ export class Demand {
     subscribe: (notify: () => void) => () => void,
   ): Cell<A> {
     const lifetime = new AbortController();
-    const listeners = new Set<(value: DemandValue<A>) => void>();
+    // One entry per attach, so one callback attached twice is held twice.
+    const listeners = new Map<object, (value: DemandValue<A>) => void>();
     let running = false;
     let dirty = false;
     const refresh = () => {
@@ -96,7 +97,7 @@ export class Demand {
             }
             // A notification during the read invalidates that acquisition, including failures.
             if (dirty || lifetime.signal.aborted) continue;
-            for (const accept of listeners) accept(result);
+            for (const accept of listeners.values()) accept(result);
           }
         } finally {
           running = false;
@@ -107,11 +108,13 @@ export class Demand {
     const unsubscribe = subscribe(refresh);
     const cell: Cell<A> = {
       attach: (listener) => {
-        listeners.add(listener);
+        const token = {};
+        listeners.set(token, listener);
         // Every attach reacquires, including reconnects that join another active observer.
         refresh();
         return () => {
-          listeners.delete(listener);
+          // Idempotent: a handle released twice releases only its own attachment.
+          if (!listeners.delete(token)) return;
           if (listeners.size === 0 && this.cells.get(key) === cell) {
             this.cells.delete(key);
             lifetime.abort();

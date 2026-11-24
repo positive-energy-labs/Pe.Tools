@@ -44,7 +44,6 @@
     "ts/packages/runtime/src/invocation-context.browser.ts",
     "ts/packages/runtime/src/invocation-context.ts",
     "ts/packages/runtime/src/obligation.ts",
-    "ts/packages/runtime/src/owner-read.ts",
     "ts/packages/runtime/src/recording-diff.ts",
     "ts/packages/runtime/src/resource-stream.ts",
     "ts/packages/runtime/src/route-scope-gate.ts",
