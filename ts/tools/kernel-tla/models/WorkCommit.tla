@@ -1,0 +1,286 @@
+---- MODULE WorkCommit ----
+\* Two Work seams where a host crash interleaves with other Work writers. One host, one crash.
+\*
+\* Part S, Save As. Revit renames the document; the host then moves every route's Work from the
+\* retired key to its successor (route-workspace.ts applyDocumentLineage, route-document-store.ts
+\* moveState/recoverMove) and the shell publishes the successor only after the store commits
+\* (shell-state.ts ingest -> install). The commit point is one durable record naming every
+\* route's move; replay finishes it before any store operation reads Work.
+\*
+\* Part C, a Work command. It consumes a staged cell, dispatches one Revit write, and retires the
+\* cell conditionally (action-journal.ts retireWork). The retirement is plain data stored with
+\* the native answer, so recovery applies it from the row and never runs the executor body.
+\* Other writers keep editing Work while Revit runs; the Timeline barrier (work-journal.ts
+\* receiptBarrier) only refuses undoing the step the command consumed.
+EXTENDS Naturals, FiniteSets
+
+CONSTANTS Mutant, MaxCrashes, MaxGen
+
+Routes == {"r1", "r2"}
+NONE == "none"
+
+VARIABLES
+    store,     \* durable: per route, the Work file at the retired key and at its successor
+    pending,   \* durable: routes of the committed move record not yet replayed
+    revitKey,  \* Revit's open key for the document ("from" until the Save As lands in Revit)
+    shell,     \* durable: the key the shell has published for the document
+    lineage,   \* volatile: idle | applying | committed | refused (#lineageBlocked while moving)
+    cursor,    \* volatile: routes the per-route loop finished (mutant per_route only)
+    crashes,
+    doc,       \* durable: the Work cell [v: edit generation, retired]
+    undo,      \* durable: the person's last step [open, back, after]
+    gen,       \* newest edit generation minted
+    row,       \* durable: the command's action row
+    held,      \* volatile: a Work hold a command took (mutant lock_work only)
+    body,      \* volatile: the executor fiber
+    revit      \* Revit writes this command made
+vars == <<store, pending, revitKey, shell, lineage, cursor, crashes,
+          doc, undo, gen, row, body, revit, held>>
+saveVars == <<store, pending, revitKey, shell, lineage, cursor>>
+commandVars == <<doc, undo, gen, row, body, revit, held>>
+
+Init ==
+    /\ \E occupied \in BOOLEAN :
+           store = [r \in Routes |-> [from |-> "w",
+                                      to |-> IF occupied /\ r = "r2" THEN "x" ELSE NONE]]
+    /\ pending = {}
+    /\ revitKey = "from"
+    /\ shell = "from"
+    /\ lineage = "idle"
+    /\ cursor = {}
+    /\ crashes = 0
+    /\ doc = [v |-> 1, retired |-> FALSE]
+    /\ undo = [open |-> TRUE, back |-> 0, after |-> 1]
+    /\ gen = 1
+    /\ row = [phase |-> "none", consumed |-> 0, native |-> "none", retire |-> 0]
+    /\ body = "idle"
+    /\ revit = 0
+    /\ held = FALSE
+
+------------------------------------------------------------------------
+(* Part S: Save As *)
+
+\* recoverMove runs first in every store operation, so Work waits for a committed record.
+StoreQuiet == lineage \in {"idle", "refused"} /\ pending = {}
+
+SaveAsInRevit ==
+    /\ revitKey = "from"
+    /\ revitKey' = "to"
+    /\ UNCHANGED <<store, pending, shell, lineage, cursor>>
+
+BeginLineage ==
+    /\ revitKey = "to" /\ shell = "from" /\ lineage = "idle" /\ pending = {}
+    /\ lineage' = "applying"
+    /\ cursor' = {}
+    /\ UNCHANGED <<store, pending, revitKey, shell>>
+
+\* Ideal: compare every route first, then publish one record naming every move.
+CommitAll ==
+    /\ Mutant \notin {"per_route", "publish_first"}
+    /\ lineage = "applying" /\ pending = {}
+    /\ LET sources == {r \in Routes : store[r].from # NONE}
+           occupied == {r \in sources : store[r].to # NONE}
+       IN IF occupied # {} /\ Mutant # "partial_occupied"
+          THEN /\ lineage' = "refused"   \* refused whole: nothing moves
+               /\ UNCHANGED pending
+          ELSE /\ pending' = sources \ occupied
+               /\ lineage' = "committed"
+    /\ UNCHANGED <<store, revitKey, shell, cursor>>
+
+\* Mutant per_route: the f40f66ae loop, one record and one replay per route.
+CommitRoute(r) ==
+    /\ Mutant = "per_route"
+    /\ lineage = "applying" /\ pending = {} /\ r \notin cursor
+    /\ CASE store[r].from = NONE ->
+              /\ cursor' = cursor \cup {r}
+              /\ UNCHANGED <<pending, lineage>>
+         [] store[r].to # NONE ->
+              /\ lineage' = "refused"    \* throws mid-loop; earlier routes stay moved
+              /\ UNCHANGED <<pending, cursor>>
+         [] OTHER ->
+              /\ pending' = {r}
+              /\ cursor' = cursor \cup {r}
+              /\ UNCHANGED lineage
+    /\ UNCHANGED <<store, revitKey, shell>>
+
+LoopDone ==
+    /\ Mutant = "per_route"
+    /\ lineage = "applying" /\ pending = {} /\ cursor = Routes
+    /\ lineage' = "committed"
+    /\ UNCHANGED <<store, pending, revitKey, shell, cursor>>
+
+ReplayRoute(r) ==
+    /\ r \in pending
+    /\ store' = [store EXCEPT ![r] = [from |-> NONE, to |-> @.from]]
+    /\ pending' = pending \ {r}
+    /\ UNCHANGED <<revitKey, shell, lineage, cursor>>
+
+Install ==
+    /\ \/ lineage = "committed" /\ pending = {}
+       \/ Mutant = "publish_first" /\ lineage = "applying"
+    /\ shell' = "to"
+    /\ lineage' = "idle"
+    /\ UNCHANGED <<store, pending, revitKey, cursor>>
+
+\* A person starts Work on the document Revit now has open, before or after the host ingests.
+StartWork(r) ==
+    /\ revitKey = "to" /\ StoreQuiet /\ store[r].to = NONE
+    /\ store' = [store EXCEPT ![r].to = "new"]
+    /\ UNCHANGED <<pending, revitKey, shell, lineage, cursor>>
+
+SaveStep ==
+    \/ SaveAsInRevit \/ BeginLineage \/ CommitAll \/ LoopDone \/ Install
+    \/ \E r \in Routes : CommitRoute(r) \/ ReplayRoute(r) \/ StartWork(r)
+
+------------------------------------------------------------------------
+(* Part C: the Work command commit boundary *)
+
+\* A running or landed write holds the step it consumed; only a refusal lets go.
+Barrier == row.phase \in {"armed", "dispatched", "answered", "retired"}
+
+\* Another writer edits the cell; Work is never held for Revit.
+Edit ==
+    /\ gen < MaxGen /\ StoreQuiet /\ ~held
+    /\ gen' = gen + 1
+    /\ doc' = [v |-> gen + 1, retired |-> FALSE]
+    /\ undo' = [open |-> TRUE, back |-> doc.v, after |-> gen + 1]
+    /\ UNCHANGED <<row, body, revit, held>>
+
+\* The person undoes their last step, unless it is the one a running command consumed.
+Undo ==
+    /\ undo.open /\ StoreQuiet /\ ~held
+    /\ doc.v = undo.after
+    /\ Mutant = "skip_barrier" \/ ~(Barrier /\ undo.after = row.consumed)
+    /\ doc' = [v |-> undo.back, retired |-> FALSE]
+    /\ undo' = [undo EXCEPT !.open = FALSE]
+    /\ UNCHANGED <<gen, row, body, revit, held>>
+
+Admit ==
+    /\ row.phase = "none" /\ ~doc.retired /\ doc.v > 0
+    /\ row' = [row EXCEPT !.phase = "armed", !.consumed = doc.v]
+    /\ body' = "running"
+    /\ UNCHANGED <<doc, undo, gen, revit, held>>
+
+\* The dispatch gate re-reads the consumed Work: a newer edit refuses the write as stale.
+Dispatch ==
+    /\ body = "running" /\ row.phase = "armed"
+    /\ IF Mutant = "skip_gate" \/ (doc.v = row.consumed /\ ~doc.retired)
+       THEN /\ row' = [row EXCEPT !.phase = "dispatched", !.native = "running"]
+            /\ revit' = revit + 1
+            /\ held' = (Mutant = "lock_work")
+            /\ UNCHANGED body
+       ELSE /\ row' = [row EXCEPT !.phase = "refused"]
+            /\ body' = "idle"
+            /\ UNCHANGED <<revit, held>>
+    /\ UNCHANGED <<doc, undo, gen>>
+
+\* The answer and its retirement data land in one row save (live or SDK recovery).
+Answered == [row EXCEPT !.phase = "answered", !.native = "succeeded", !.retire = row.consumed]
+
+NativeAnswer ==
+    /\ body = "running" /\ row.native = "running"
+    /\ row' = Answered
+    /\ held' = FALSE
+    /\ UNCHANGED <<doc, undo, gen, body, revit>>
+
+SdkAnswer ==
+    /\ body = "idle" /\ row.native = "running"
+    /\ row' = Answered
+    /\ UNCHANGED <<doc, undo, gen, body, revit, held>>
+
+\* Conditional retirement: only the consumed edit retires; a newer edit stays staged.
+Retire(stored) ==
+    /\ StoreQuiet
+    /\ doc' = IF doc.v = stored \/ Mutant = "blind_retire" THEN [doc EXCEPT !.retired = TRUE] ELSE doc
+    /\ row' = [row EXCEPT !.phase = "retired"]
+    /\ body' = "idle"
+    /\ UNCHANGED <<undo, gen, revit, held>>
+
+LiveRetire ==
+    /\ body = "running" /\ row.phase = "answered"
+    /\ Retire(row.retire)
+
+\* Recovery reads the row. It never re-enters the executor body.
+Recover ==
+    /\ body = "idle"
+    /\ Mutant # "no_recover"
+    /\ \/ /\ row.phase = "answered"
+          /\ IF Mutant = "reenter"
+             THEN /\ row' = [row EXCEPT !.phase = "armed"]   \* the body runs again from the top
+                  /\ body' = "running"
+                  /\ UNCHANGED <<doc, undo, gen, revit, held>>
+             ELSE Retire(row.retire)
+       \/ /\ Mutant = "retire_unanswered"
+          /\ row.native = "running"
+          /\ Retire(row.consumed)
+
+CommandStep ==
+    \/ Edit \/ Undo \/ Admit \/ Dispatch \/ NativeAnswer \/ SdkAnswer \/ LiveRetire \/ Recover
+
+------------------------------------------------------------------------
+
+Crash ==
+    /\ crashes < MaxCrashes
+    /\ crashes' = crashes + 1
+    /\ lineage' = "idle"
+    /\ cursor' = {}
+    /\ body' = "idle"
+    /\ held' = FALSE
+    /\ UNCHANGED <<store, pending, revitKey, shell, doc, undo, gen, row, revit>>
+
+SaveFrame == UNCHANGED <<crashes, doc, undo, gen, row, body, revit, held>>
+CommandFrame == UNCHANGED <<crashes, store, pending, revitKey, shell, lineage, cursor>>
+
+Next ==
+    \/ SaveStep /\ SaveFrame
+    \/ CommandStep /\ CommandFrame
+    \/ Crash
+    \/ UNCHANGED vars
+
+Progress ==
+    \/ ((\E r \in Routes : ReplayRoute(r)) \/ CommitAll \/ LoopDone \/ Install) /\ SaveFrame
+    \/ (NativeAnswer \/ SdkAnswer \/ LiveRetire \/ Recover) /\ CommandFrame
+Spec == Init /\ [][Next]_vars /\ WF_vars(Progress)
+
+------------------------------------------------------------------------
+(* Laws *)
+
+\* No reader ever sees one route moved and another still at the retired key.
+NoSplit ==
+    pending = {} =>
+        ~\E r, q \in Routes : store[r].to = "w" /\ store[q].from = "w"
+
+\* The shell publishes the successor only over a store that already moved every route.
+ShellFollowsStore == shell = "to" => \A r \in Routes : store[r].from = NONE
+
+\* Revit writes once; a recovered command never dispatches again.
+NoRedispatch == revit <= 1
+
+\* Retirement needs proof the write landed.
+RetireOnProof == doc.retired => row.native = "succeeded"
+
+\* While Revit holds the consumed edit, Work never reverts below it.
+NoRevertUnderRevit ==
+    row.native # "none" => doc.v >= row.consumed
+
+\* Only the consumed edit retires; a newer edit stays staged.
+RetireConditional ==
+    [][row.phase # "retired" /\ row'.phase = "retired" =>
+         (doc'.retired <=> (doc.v = row.retire \/ doc.retired))]_vars
+
+\* The write applies the Work the dispatch gate read.
+DispatchFresh ==
+    [][row.phase = "armed" /\ row'.phase = "dispatched" => doc.v = row.consumed]_vars
+
+\* Work stays editable while Revit runs.
+WorkNotLocked == row.native = "running" /\ gen < MaxGen /\ StoreQuiet =>
+    ENABLED (Edit /\ CommandFrame)
+
+\* A landed write's retirement completes after any crash.
+RetiresAfterCrash == row.native = "succeeded" ~> row.phase = "retired"
+
+\* A committed Save As record always drains.
+MoveDrains == pending # {} ~> pending = {}
+
+ViewAll == vars
+====
