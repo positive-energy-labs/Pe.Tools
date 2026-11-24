@@ -86,12 +86,7 @@ import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
 
 import { InvalidRead } from "@pe/host-internal/read-errors";
-import {
-  readNavigation,
-  readThreadWork,
-  resumeWork,
-  type NavigationSources,
-} from "./navigation.ts";
+import { readThreadWork, resumeWork, type NavigationSources } from "./navigation.ts";
 import type { ActionJournal } from "./action-journal.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import type { TimelineReceipts } from "@pe/runtime";
@@ -496,13 +491,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
           );
     }
 
-    if (method === "GET" && declared.id === "navigation.get") {
-      try {
-        return json(await readNavigation(work, options.navigation));
-      } catch (error) {
-        return json({ error: message(error) }, 502);
-      }
-    }
     if (method === "GET" && declared.id === "thread-work.get") {
       try {
         return json(await readThreadWork(work, options.navigation));

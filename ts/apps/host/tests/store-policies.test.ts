@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
 import { sha256Hex } from "@pe/host-contracts/kinds";
 import { hostInputs } from "../src/host-program.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
-import { noticeRows } from "../src/notice-feed.ts";
+import { buildRuns } from "../src/runs.ts";
 import { createPackageLifecycle } from "../src/package-lifecycle.ts";
 import { listPackages } from "../src/packages.ts";
 import { createDevices, devicesKind } from "../src/remote-device.ts";
@@ -257,7 +257,7 @@ describe("keep: a person's file is listed \"can't read, kept\", its bytes never 
       const notices = posted(path);
       expect(notices).toMatchObject([{ class: "keep", place: name }]);
       // The feed lists it, once, in those words.
-      const rows = noticeRows(
+      const rows = buildRuns(
         { threads: [], receipts: [], works: [], machine: null, stored: notices },
         Date.now(),
       );
@@ -350,7 +350,7 @@ test("a discard is a feed row for a week, and its card can raise only once", () 
     at: "2026-11-11T00:00:00.000Z",
   };
   const rows = (now: string) =>
-    noticeRows(
+    buildRuns(
       { threads: [], receipts: [], works: [], machine: null, stored: [notice] },
       Date.parse(now),
     );

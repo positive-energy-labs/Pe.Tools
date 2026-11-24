@@ -1,3 +1,4 @@
+import { seedMountedWork } from "#/shell/mounted-journey.test-support";
 /// <reference lib="es2024.collection" />
 import { hostState } from "../../../host/src/host-ownership.ts";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
@@ -121,7 +122,6 @@ async function journey(module: TypedRoute = fans) {
     journal,
     registrations: [],
     navigation: {
-      threads: async () => [],
       documents: async () => [{ ...ref, key: documentKey, address: path }],
     },
   });
@@ -354,7 +354,7 @@ async function journey(module: TypedRoute = fans) {
       await vi.waitFor(() => expect(m.owner()?.absent).toBe(true));
       // Ruling 2026-11-10: /fans owns only its own Work; /ducts' is never staged from here.
       expect(m.owner("duct-systems")).toBeUndefined();
-      await m.startAction()!.run();
+      await seedMountedWork(m, host.workspace);
       await vi.waitFor(() => expect(m.owner()?.ready).toBe(true));
       await ready();
     },
@@ -371,6 +371,35 @@ async function journey(module: TypedRoute = fans) {
     },
   };
 }
+
+test("the first edit refuses without Place admission or with a stale captured shell basis", async () => {
+  const j = await journey();
+  try {
+    let current = true;
+    const stale = j.mount(false, {
+      admission: { ...testAdmission, capture: () => () => current },
+    });
+    const detached = j.mount(false, { admission: null });
+    const draw = (mount: typeof stale) =>
+      mount.draw("calc-inputs", (ctx) => ctx.cells) as ReturnType<typeof j.cells>;
+    for (const mount of [stale, detached]) await mount.whenReady();
+    await vi.waitFor(() => expect(stale.owner()?.absent).toBe(true));
+    const cell = draw(stale).at(["flows", terminalA]);
+    expect(cell.refusal).toBeNull();
+    current = false;
+    expect(await cell.stage(270)).toMatchObject({
+      code: "refused",
+      message: "Stale accepted Work basis",
+    });
+    expect(await draw(detached).at(["flows", terminalA]).stage(270)).toMatchObject({
+      code: "unavailable",
+      message: "This route has no active Place",
+    });
+    expect(j.submits).not.toContain("work.start");
+  } finally {
+    await j.close();
+  }
+});
 
 test("JZ release reads preserves Work edits until departure or disposal", async () => {
   const j = await journey();
@@ -1128,7 +1157,7 @@ test.each(["accepted", "refused"] as const)(
       });
       const m = j.mount(false, {}, {}, module);
       await vi.waitFor(() => expect(m.owner()?.absent).toBe(true));
-      await m.startAction()!.run();
+      await seedMountedWork(m, j.host.workspace);
       await vi.waitFor(() => expect(m.owner()?.ready).toBe(true));
       const keyA = m.owner()!.handle!.key,
         revisionA = m.owner()!.handle!.revision;
@@ -1143,7 +1172,7 @@ test.each(["accepted", "refused"] as const)(
       await held.entered.promise;
       m.page.query({ member: "b" });
       await vi.waitFor(() => expect(m.owner()?.absent).toBe(true));
-      await m.startAction()!.run();
+      await seedMountedWork(m, j.host.workspace);
       await vi.waitFor(() => expect(m.owner()?.ready).toBe(true));
       expect(
         await cells().at(["flows", terminalA]).stage(520, { label: "Member B edit" }),
@@ -1271,15 +1300,14 @@ test("JZ audit validation readiness and per-action busy admission prevent dispat
   const calls = () => j.submits.filter((key) => key === "findings.list").length;
   try {
     await j.ready();
-    expect(await j.cells().at(["flows", terminalA]).stage(220)).toMatchObject({
-      code: "unavailable",
-    });
     expect(j.writes).toHaveLength(0);
     expect(
       j.m.verb("audit").refusal,
       "A verb that carries the Work handle refuses before the Work exists",
-    ).toBe("Start this Work to edit");
-    await expect(direct(j.m.verb("audit")).run({})).rejects.toThrow("Start this Work to edit");
+    ).toBe("Work begins with the first edit");
+    await expect(direct(j.m.verb("audit")).run({})).rejects.toThrow(
+      "Work begins with the first edit",
+    );
     expect(calls(), "A refused press dispatches nothing").toBe(0);
     await j.start();
     j.answer("findings.list", { findings: [] });

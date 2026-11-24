@@ -1,6 +1,6 @@
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { noticeRows } from "../src/notice-feed.ts";
+import { buildRuns } from "../src/runs.ts";
 import { testHostInputs, journalAt, callRouteOver, testOffer } from "./effect-test.ts";
 import { Layer, Effect } from "effect";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -1665,7 +1665,7 @@ test("a quarantined launch refused through /actions reads refused in the feed an
   ).json();
   expect(receipt, JSON.stringify(receipt)).toMatchObject({ state: "incomplete" });
   expect(receipt.steps.at(-1)).toMatchObject({ state: "failed", notDispatched: true });
-  const rows = noticeRows(
+  const rows = buildRuns(
     {
       threads: [],
       works: [],
@@ -1681,7 +1681,7 @@ test("a quarantined launch refused through /actions reads refused in the feed an
   ]);
   // The cleanup line rides on the refused tail itself, not on the receipt carrying an error.
   const { error: _error, ...bare } = receipt;
-  const bareRows = noticeRows(
+  const bareRows = buildRuns(
     {
       threads: [],
       works: [],
@@ -1762,7 +1762,7 @@ test.each([false, true])(
       expect(await readFile(extra, "utf8")).toBe("keep me");
       expect(result.kept).toContain(extra);
       for (const step of receipt.steps) expect(step).not.toHaveProperty("touched");
-      const rows = noticeRows(
+      const rows = buildRuns(
         {
           threads: [],
           works: [],

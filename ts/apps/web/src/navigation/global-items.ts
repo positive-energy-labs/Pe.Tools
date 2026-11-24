@@ -1,5 +1,5 @@
 import { ROUTE_DIRECTORY } from "@pe/agent-contracts";
-import type { NavigationSnapshot } from "./navigation-client";
+import type { NavigationSnapshot } from "@pe/agent-contracts";
 
 export type ResultKind = "All" | "Tools" | "Works" | "Pea threads";
 export type Destination = {

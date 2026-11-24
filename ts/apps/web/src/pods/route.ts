@@ -107,7 +107,7 @@ export const module = route({
       const ref = member(page);
       return ref ? memberWork(ref) : null;
     },
-    // Start opens empty Work; "Open saved bytes" then adopts the verified basis (settings.observe).
+    // Open saved bytes seeds Work before adopting the verified member (settings.observe).
     seed: () => settingsRouteState.schema.parse({}),
     value: "work",
     owners: {},

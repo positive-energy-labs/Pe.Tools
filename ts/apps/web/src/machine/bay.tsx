@@ -790,15 +790,7 @@ function Socket({
       session={session}
       facts={facts}
       anchor={keyOf(session)}
-      verbs={
-        !administration ? (
-          <a href={`/session-admin?session=${encodeURIComponent(keyOf(session))}`}>
-            Manage session
-          </a>
-        ) : (
-          verbs
-        )
-      }
+      verbs={administration ? verbs : undefined}
       strip={
         <>
           {administration && lifecycle}

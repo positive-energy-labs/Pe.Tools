@@ -326,7 +326,7 @@ test("before the Work is started, the row's Write is refused with the Work's rea
         throw Error("no host call expected");
       },
     );
-    await waitFor(() => expect(f.typed.owner()?.problem).toBe("Start this Work to edit"));
+    await waitFor(() => expect(f.typed.owner()?.problem).toBe("Work begins with the first edit"));
     render(<Notes mount={f.typed} />);
     fireEvent(
       document,
@@ -340,7 +340,7 @@ test("before the Work is started, the row's Write is refused with the Work's rea
     });
     const write = within(pop).getByRole("button", { name: "Write finding" });
     expect(write.getAttribute("aria-disabled")).toBe("true");
-    expect(write.getAttribute("aria-description")).toBe("Start this Work to edit");
+    expect(write.getAttribute("aria-description")).toBe("Work begins with the first edit");
     fireEvent.click(write);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(submitted).toEqual([]);

@@ -16,7 +16,7 @@ import { z } from "zod";
 import { projectHome, homes } from "@pe/host-contracts/product-paths";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { note, sha256Hex } from "@pe/host-contracts/kinds";
-import { SETTING_WRITE_PLACE } from "./notice-feed.ts";
+import { SETTING_WRITE_PLACE } from "./stored-notice-facts.ts";
 import { firmOwner } from "@pe/host-internal/read-graph";
 import {
   appendLine,

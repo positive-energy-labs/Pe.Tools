@@ -681,7 +681,7 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
   };
   try {
     render(<RouterProvider router={router} />);
-    await vi.waitFor(() => expect(mount.startAction()).toBeTruthy(), { timeout: 20000 });
+    await vi.waitFor(() => expect(mount.owner()?.absent).toBe(true), { timeout: 20000 });
     await vi.waitFor(
       () =>
         expect(mount.owner()?.scope.key).toMatchObject({

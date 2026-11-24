@@ -16,7 +16,7 @@ import { GraphLayoutView, reduceLayout } from "@pe/kit";
 import { Button } from "@pe/kit/lang/button";
 import { PreviewAction } from "@pe/kit/lang/write-action";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
-import { routeOf, routeAddress, canonicalRouteInput, type LayoutNode } from "@pe/agent-contracts";
+import { canonicalRouteInput, type LayoutNode } from "@pe/agent-contracts";
 import { RouteVisibility } from "@pe/web-kernel/route/activity";
 import { SituationBand, TimelineHead } from "#/shell/situation-band";
 import { CatalogWorkReviews } from "#/shell/catalog-work-reviews";
@@ -219,24 +219,13 @@ function BandAlerts({ mount }: { mount: TypedMount }) {
           {problem}
         </span>
       ) : null}
-      {mount.absentOwners().map((owner) => {
-        const route = routeOf(owner);
-        return (
-          <span key={owner}>
-            Work is absent: {route ? <a href={routeAddress(route).link()}>Start {owner}</a> : owner}
-          </span>
-        );
-      })}
       <CatalogWorkReviews mount={mount} />
     </>
   );
 }
 /** Band verbs: Start, then the band's verbs. A list, not a component: the band ranks its first entry as primary. */
 function bandVerbs(mount: TypedMount): ReactNode[] {
-  return [
-    ...(mount.startAction() ? [<TypedStart key="start" mount={mount} />] : []),
-    ...mount.placement().band.map((id) => <TypedWrite key={id} mount={mount} id={id} />),
-  ];
+  return [...mount.placement().band.map((id) => <TypedWrite key={id} mount={mount} id={id} />)];
 }
 /** Band timeline: the Timeline head over the recorded points and the Work history. */
 function BandTimeline({ mount, recorded }: { mount: TypedMount; recorded?: ReactNode }) {
@@ -369,25 +358,6 @@ export function TypedPane({
         </NativeObservationScope>
       </AttentionScope>
     </ValueScope>
-  );
-}
-
-function TypedStart({ mount }: { mount: TypedMount }) {
-  const action = mount.startAction();
-  if (!action) return null;
-  return (
-    <>
-      <Button
-        label="Start"
-        refusal={action.refusal}
-        busy={action.pending}
-        onClick={() => void action.run().catch(() => {})}
-      >
-        Start
-      </Button>
-      {action.refusal ? <span role="status">Start unavailable: {action.refusal}</span> : null}
-      {action.failure ? <span role="alert">{action.failure}</span> : null}
-    </>
   );
 }
 

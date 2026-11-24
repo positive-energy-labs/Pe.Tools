@@ -1,36 +1,58 @@
-/**
- * The browser's door onto the one notice feed (ADR 0035 rule 7): the host's `notices` Reading,
- * read as `NoticeFeed`. Home Activity, tray Activity and the Mod+Shift+K overlay draw it here;
- * the tray card and the OS notification follow it in `machine/notice-follow.ts`. None joins
- * threads, receipts and Works itself.
- */
-import type { NoticeFeed, NoticeGroup, Reading, ReadingRequest } from "@pe/agent-contracts";
-import { NOTICE_GROUPS, noticeRows } from "@pe/agent-contracts";
-import { pushes } from "#/machine/notice-follow";
+import { useSyncExternalStore } from "react";
+import { NOTICE_GROUPS, type NoticeRow, type NoticeGroup } from "@pe/agent-contracts";
+import {
+  shellRunsSchema,
+  type ShellCut,
+  type ShellRuns,
+} from "../../../../packages/agent-contracts/src/shell-state.ts";
+import type { RegisterRow } from "@pe/agent-contracts";
+import { shellReadings } from "#/host/resource-stream";
 import { GROUP_NAME } from "./ledger-model";
-import { useReading } from "#/host/resource-state";
 
-const NOTICE_FEED: ReadingRequest = { kind: "notices" };
-
-export function useNoticeFeed(): Reading<NoticeFeed> {
-  return useReading<NoticeFeed>(NOTICE_FEED);
+export function currentRegister(cut: ShellCut | null) {
+  const frame = cut?.Runs;
+  if (frame?.outcome.kind !== "success") return undefined;
+  const parsed = shellRunsSchema.safeParse(frame.outcome.value);
+  return parsed.success ? { ...parsed.data, basis: frame.basis } : undefined;
 }
 
-/**
- * The top bar's count: the rows that ask for a person, by the rule that raises a card (`pushes`),
- * so the count and the card never disagree. Null when nothing asks: the bar then draws no count,
- * and the overlay it opens says "Nothing open" in its own words.
- */
-export const openNotices = (feed: NoticeFeed | undefined) => {
-  const rows = feed?.rows.filter(pushes) ?? [];
+export const isUnseen = (runs: Pick<ShellRuns, "seen">, row: RegisterRow) =>
+  row.delivery !== "quiet" &&
+  (!Object.hasOwn(runs.seen, row.key) || (runs.seen[row.key] ?? -1) < row.revision);
+
+export function useShellCut() {
+  const readings = shellReadings();
+  return useSyncExternalStore(readings.subscribe, readings.latest, () => null);
+}
+
+export function useNoticeFeed() {
+  const cut = useShellCut();
+  const register = currentRegister(cut);
+  if (register) return { state: "ready", observation: register } as const;
+  const outcome = cut?.Runs?.outcome;
+  return outcome?.kind === "failure"
+    ? ({ state: "failed", message: outcome.error } as const)
+    : ({ state: "absent" } as const);
+}
+
+export const openNotices = (feed: ShellRuns | undefined) => {
+  const rows = feed?.rows.filter((row) => isUnseen(feed, row)) ?? [];
   if (!rows.length) return null;
   const groups = NOTICE_GROUPS.flatMap((group) => {
     const count = rows.filter((row) => row.group === group).length;
-    return count ? [`${count} ${GROUP_NAME[group]}`] : [];
+    return count ? [String(count) + " " + GROUP_NAME[group]] : [];
   });
   return { count: rows.length, says: groups.join(", ") };
 };
 
-/** The rows a presentation draws, in feed order; every presentation draws every group. */
-export const feedRows = (feed: NoticeFeed | undefined, groups: readonly NoticeGroup[]) =>
-  feed ? groups.flatMap((group) => noticeRows(feed, group)) : [];
+export const feedRows = (
+  feed: { rows: readonly NoticeRow[] } | undefined,
+  groups: readonly NoticeGroup[],
+) =>
+  feed
+    ? groups.flatMap((group) =>
+        feed.rows
+          .filter((row) => row.group === group)
+          .sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")),
+      )
+    : [];

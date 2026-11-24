@@ -9,7 +9,7 @@ import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { TASKS, routeKey, friendlyObservation, resumeRefusal } from "./model";
 import { useDestination, useNavigation } from "./state";
 import { Information } from "./popover";
-import type { NavigationWork } from "./navigation-client";
+import type { NavigationWork } from "@pe/agent-contracts";
 import { PrimaryRouteControls } from "./route-controls";
 import { RouteHelpButton } from "#/route/help";
 

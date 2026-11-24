@@ -1,53 +1,37 @@
-import { createContext, use, useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback } from "react";
 import { useRouter } from "@tanstack/react-router";
 import { commitAddress, rawQuery } from "#/route/address-transport";
-import { navigationClient, type NavigationSnapshot } from "./navigation-client";
+import { navigationSnapshotSchema } from "@pe/agent-contracts";
+import { shellWorkSchema } from "../../../../packages/agent-contracts/src/shell-state.ts";
+import { useShellCut } from "./notice-feed";
+import { peReadings } from "#/host/resource-stream";
 import { admittedDestination } from "./model";
-import { resolveWorkbenchConfig } from "#/workbench/config";
 import { useSurfaceHost } from "./surface-host";
 
-type NavigationState = {
-  snapshot: NavigationSnapshot | null;
-  loading: boolean;
-  error: string | null;
-  refresh: () => void;
-};
-const Context = createContext<NavigationState | null>(null);
-export function NavigationProvider({ children }: { children: ReactNode }) {
-  const [snapshot, setSnapshot] = useState<NavigationSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [version, setVersion] = useState(0);
-  const refresh = useCallback(() => setVersion((prior) => prior + 1), []);
-  useEffect(() => {
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, [refresh]);
-  useEffect(() => {
-    const controller = new AbortController();
-    void navigationClient(resolveWorkbenchConfig().origin)
-      .read(controller.signal)
-      .then((next) => {
-        if (!controller.signal.aborted) {
-          setSnapshot(next);
-          setError(null);
-        }
-      })
-      .catch((cause: unknown) => {
-        if (!controller.signal.aborted)
-          setError(cause instanceof Error ? cause.message : String(cause));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [version]);
-  return <Context value={{ snapshot, loading, error, refresh }}>{children}</Context>;
-}
 export function useNavigation() {
-  const value = use(Context);
-  if (!value) throw new Error("NavigationProvider is required");
-  return value;
+  const cut = useShellCut();
+  const work = cut?.Work.outcome;
+  const threads = cut?.Threads.outcome;
+  const census = work?.kind === "success" ? shellWorkSchema.parse(work.value) : null;
+  const directory =
+    threads?.kind === "success" &&
+    threads.value &&
+    typeof threads.value === "object" &&
+    "directory" in threads.value
+      ? threads.value.directory
+      : [];
+  const snapshot = census
+    ? {
+        ...census,
+        threads: navigationSnapshotSchema.shape.threads.parse(directory),
+      }
+    : null;
+  return {
+    snapshot,
+    loading: !cut,
+    error: work?.kind === "failure" ? work.error : null,
+    refresh: () => peReadings.dirty({ kind: "shell" }, "subject"),
+  };
 }
 export function useDestination() {
   const router = useRouter();

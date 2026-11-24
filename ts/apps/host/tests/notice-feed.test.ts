@@ -9,12 +9,11 @@ import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
  * frame is a `NoticeFeed` snapshot with every group present, built from the host's own stores.
  */
 import { expect, test } from "vite-plus/test";
-import { NOTICE_GROUPS, noticeFeedSchema, type ReadingFrame } from "@pe/agent-contracts";
-import { createNoticeFeed } from "../src/notice-feed.ts";
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { noteEarlierWork, noticeRows } from "../src/notice-feed.ts";
+import { buildRuns } from "../src/runs.ts";
+import { noteEarlierWork, noteNoFirmHome } from "../src/stored-notice-facts.ts";
 
 test("start census notices earlier Work once per folder without changing files", async () => {
   const user = mkdtempSync(join(tmpdir(), "pe-earlier-work-"));
@@ -32,7 +31,7 @@ test("start census notices earlier Work once per folder without changing files",
     expect(stored[0]).toMatchObject({ class: "keep", path: work });
     const text = `Work saved by an earlier version is at ${work}. This version no longer reads it. Nothing was changed or deleted. You may delete the folder.`;
     expect(stored[0]!.reason).toBe(text);
-    const rows = noticeRows(
+    const rows = buildRuns(
       { threads: [], receipts: [], works: [], machine: null, stored },
       Date.parse(stored[0]!.at),
     );
@@ -72,36 +71,11 @@ test("start census is silent for a missing or empty earlier Work folder", async 
   }
 });
 
-test("red (slice 6 seam c): the notices Reading serves one grouped feed snapshot", () => {
-  const frames: ReadingFrame[] = [];
-  let feed: ReturnType<typeof createNoticeFeed>;
-  try {
-    feed = createNoticeFeed({
-      build: () => ({ id: 0, tray: false, rows: [] }),
-      commit: (built) => built,
-      subscribe: () => () => {},
-    });
-  } catch (error) {
-    throw new Error(`slice 6 gap: ${String(error)}`);
-  }
-  const release = feed.observe({ kind: "notices" }, (frame) => frames.push(frame), null);
-  expect(release, "the feed must own { kind: 'notices' }").toBeTypeOf("function");
-  const first = frames[0];
-  expect(first?.kind).toBe("snapshot");
-  const parsed = noticeFeedSchema.parse((first as { value: unknown }).value);
-  for (const group of NOTICE_GROUPS)
-    expect(parsed.rows.filter((row) => row.group === group)).toEqual([]);
-  release!();
-  feed.close();
-});
-
-// Mutant, run red once (2026-11-11): `noteNoFirmHome` returns before its `noteStored` call.
 test("no firm home posts one Settings notice, and it draws as one row", async () => {
   const { mkdtempSync } = await import("../../../tests/isolated-home/storage.ts");
   const { rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const { noteNoFirmHome, noticeRows } = await import("../src/notice-feed.ts");
   const dir = mkdtempSync(join(tmpdir(), "pe-firm-notice-"));
   const notices = join(dir, "stored-notices.jsonl");
   const firm = join("04 PE Software Files", "Pe.Tools");
@@ -116,7 +90,7 @@ test("no firm home posts one Settings notice, and it draws as one row", async ()
     noteNoFirmHome({ root: null, looked }, stateMachine(notices));
     const stored = storedNotices(stateMachine(storedParent(notices)));
     expect(stored).toHaveLength(1);
-    const rows = noticeRows(
+    const rows = buildRuns(
       { threads: [], receipts: [], works: [], machine: null, stored },
       Date.parse(stored[0]!.at),
     );
@@ -138,7 +112,6 @@ test("outbox and host writers post to the notice feed's contract path", async ()
   const { readOutbox, writeOutbox } = await import("@pe/runtime/context");
   const { runtimeRoot, resolveLaneAndRoot } = await import("@pe/runtime/runtime-owner");
   const { hostOwnership } = await import("../src/host-ownership.ts");
-  const { noteNoFirmHome } = await import("../src/notice-feed.ts");
   const { createHash } = await import("node:crypto");
   const { dirname } = await import("node:path");
   const slot = `notice-path-${crypto.randomUUID()}`;
@@ -191,7 +164,7 @@ test("model recovery shows one notice per document for a shared backup", () => {
         )
         .join("\n"),
     );
-    const rows = noticeRows(
+    const rows = buildRuns(
       { threads: [], receipts: [], works: [], machine: null, stored: storedNotices(machine) },
       Date.parse(at),
     );

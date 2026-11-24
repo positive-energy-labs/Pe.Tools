@@ -217,6 +217,22 @@ export async function hosted(
   };
 }
 
+export async function seedMountedWork(
+  mount: TypedMount,
+  workspace: Awaited<ReturnType<typeof hosted>>["host"]["workspace"],
+) {
+  const edits = mount.spec.edits!;
+  for (const id of Object.keys(edits.owners)) {
+    const owner = mount.owner(id);
+    if (!owner?.absent) continue;
+    const seed =
+      owner === mount.owner()
+        ? edits.seed!(mount.page.read(), mount.target())
+        : owner.config.state.schema.parse({});
+    expect(await workspace.start(owner.scope.key, seed, "human")).toMatchObject({ ok: true });
+  }
+}
+
 export async function mounted(
   module: { spec: { key: string } },
   reads: string[],
@@ -253,8 +269,8 @@ export async function mounted(
     ports,
   ) as TypedMount;
   const stop = mount.subscribe(() => {});
-  await waitFor(() => expect(mount.startAction()).not.toBeNull());
-  if (start) await mount.startAction()!.run();
+  await waitFor(() => expect(mount.owner()?.absent).toBe(true));
+  if (start) await seedMountedWork(mount, host.workspace);
   return {
     host,
     mount,

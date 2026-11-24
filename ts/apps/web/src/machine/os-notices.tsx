@@ -1,13 +1,4 @@
-/**
- * The OS notification fallback: a web surface (browser tab or installed PWA) that is open while the
- * tray is not following raises the notice feed's moved rows as operating-system notifications. It
- * follows the same `notices` Reading from its own persisted record and applies the card's policy:
- * quiet for the thread the person is looking at, a revision once acknowledged, and a snoozed item. With
- * the tray following, the tray's card speaks and this stays silent. It is opt-in, because the browser
- * grants notifications only on a person's gesture.
- */
 import { useEffect, useSyncExternalStore } from "react";
-import type { MachineNotice } from "@pe/agent-contracts";
 
 import { SwitchRow } from "@pe/kit/lang/switch-row";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -69,19 +60,7 @@ export function useThreadPresence(thread: string | null) {
 }
 
 import { cardOf, followNotices } from "./notice-follow";
-import {
-  admit,
-  currentView,
-  dispose,
-  loadSeen,
-  saveSeen,
-  watchDisposition,
-  watchWake,
-} from "./notice-policy";
-
 const ENABLED = "pe.notices.os";
-const SEEN = "pe.notices.os-seen";
-const WAKE_MS = 30_000;
 const BODY = 240;
 
 const listeners = new Set<() => void>();
@@ -113,19 +92,8 @@ export function OsNotices() {
   const follows = on && host.surface !== "tray" && !host.native;
   useEffect(() => {
     if (!follows) return;
-    let tray = false;
-    const waiting = new Map<string, MachineNotice>();
-    const deliver = async (notice: MachineNotice) => {
-      if (tray) return;
-      const verdict = admit(notice, currentView(), Date.now());
-      if (verdict === "unavailable") {
-        waiting.set(notice.id, notice);
-        const oldest = waiting.keys().next().value;
-        if (waiting.size > 200 && oldest !== undefined) waiting.delete(oldest);
-        return;
-      }
-      if (verdict !== "looking" && verdict !== "show") return;
-      if (!(await dispose([notice], "ack")) || verdict === "looking") return;
+    return followNotices("browser", (row) => {
+      const notice = cardOf(row);
       const os = new Notification(notice.title, {
         body: notice.body.slice(0, BODY),
         tag: notice.id,
@@ -135,25 +103,7 @@ export function OsNotices() {
         if (notice.href) window.location.assign(notice.href);
         os.close();
       };
-    };
-    const raise = (notice: MachineNotice) => void deliver(notice).catch(console.error);
-    const stopDisposition = watchDisposition(() => {
-      const retry = [...waiting.values()];
-      waiting.clear();
-      retry.forEach(raise);
     });
-    const stop = followNotices({
-      seen: loadSeen(window.localStorage, SEEN),
-      onRow: (row) => raise(cardOf(row)),
-      onSeen: (seen) => saveSeen(window.localStorage, SEEN, seen),
-      onTray: (present) => (tray = present),
-    });
-    const stopWake = watchWake((row) => raise(cardOf(row)), WAKE_MS);
-    return () => {
-      stop();
-      stopDisposition();
-      stopWake();
-    };
   }, [follows]);
   return null;
 }

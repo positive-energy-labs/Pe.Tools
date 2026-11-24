@@ -15,7 +15,7 @@ import { settleOnce } from "@pe/runtime/obligation";
 import type { Receipt } from "@pe/agent-contracts";
 import { addressSchema, discoveryMachine, documentKeySchema } from "@pe/agent-contracts";
 
-import { peRouteUrl } from "@pe/agent-contracts/pe-api";
+import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe-api";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
 import {
   createCapabilityCatalogSource,
@@ -46,8 +46,8 @@ import { importShippedPods } from "./installed-pods.ts";
 import type { MachineShareAdapter } from "./machine.ts";
 import { hostMachineFace, machineForRead, type MachineOptions, machineSources } from "./machine.ts";
 
-import { readNavigation, type NavigationSources } from "./navigation.ts";
-import { createNoticeFeed, noticeRows, type NoticeSources } from "./notice-feed.ts";
+import { readWorkCensus, threadDirectory, type NavigationSources } from "./navigation.ts";
+import { buildRuns, type NoticeSources } from "./runs.ts";
 import { observePageTarget } from "./pages-route.ts";
 import { bindPackageLifecycle } from "./package-lifecycle.ts";
 import { bindPackageScanLogger, packageScanLog } from "./packages.ts";
@@ -222,13 +222,6 @@ function* hostPeRoutes(
         releaseBridge?.();
       };
     },
-    threads: async () => {
-      const response = await threads.fetch(
-        new Request(peRouteUrl("threads.list", {}, hostBaseUrl)),
-      );
-      if (!response.ok) throw new Error(`Thread summaries unavailable (${response.status})`);
-      return response.json();
-    },
     documents: async () => {
       if (!bridge) throw new Error("No Revit bridge metadata is available");
       const sessions = await runCallback(bridge.list);
@@ -245,7 +238,6 @@ function* hostPeRoutes(
       );
     },
   };
-  // Attention follows the host's inputs even when no presentation is mounted.
   const shell = openShellState();
   const inventoryInput: { current?: object; committed?: object } = {};
   let headInput = {};
@@ -256,65 +248,87 @@ function* hostPeRoutes(
     value: NonNullable<NoticeSources["machine"]>;
   };
   let committedMachine: Census | undefined;
-  /** A finished census waiting for the feed's commit, which lands its frame with its rows. */
+  /** A finished census awaiting the commit that lands its frame with its rows. */
   let pendingMachine: Census | undefined;
   // A census still describes the shell when nothing it read moved since.
   const holds = (census: Census) =>
     shell.matches(census.inputs) &&
     census.roster === inventoryInput.current &&
     census.heads === headInput;
-  const workInputs = () => {
+  const censusInputs = () => {
     const current = shell.read();
     return { Inventory: current.Inventory.basis, Threads: current.Threads.basis };
   };
-  const noticeCache: {
-    receipts: Map<string, NoticeSources["receipts"][number]>;
-    works?: { inputs: Partial<ShellVector>; value: NoticeSources["works"] };
-  } = { receipts: new Map() };
-  /** Pure: the notice rows from the host's own stores and the census they commit with. */
-  const noticeDrafts = () => {
-    const works = noticeCache.works;
-    const pending = pendingMachine && holds(pendingMachine) ? pendingMachine : undefined;
-    return noticeRows(
+  const receipts = new Map<string, NoticeSources["receipts"][number]>();
+  let works:
+    | {
+        inputs: Partial<ShellVector>;
+        value: Awaited<ReturnType<typeof readWorkCensus>> & { observedAt: string };
+      }
+    | undefined;
+  const beats = new Map<string, ThreadPresence & { at: number }>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let following = false;
+
+  function commitRegister() {
+    const now = Date.now();
+    for (const [caller, beat] of beats) if (now - beat.at >= 10_000) beats.delete(caller);
+    const snapshot = threads.historySnapshot();
+    const census = pendingMachine && holds(pendingMachine) ? pendingMachine : undefined;
+    pendingMachine = undefined;
+    const work = works && shell.matches(works.inputs) ? works.value : undefined;
+    const rows = buildRuns(
       {
-        threads: threads.historySnapshot(),
-        receipts: [...noticeCache.receipts.values()],
-        works: works && shell.matches(works.inputs) ? works.value : [],
+        threads: snapshot,
+        receipts: [...receipts.values()],
+        works: work?.works ?? [],
         machine:
-          pending?.value ??
+          census?.value ??
           (committedMachine &&
-          shell.read().Machine.outcome.kind === "success" &&
-          shell.matches(committedMachine.inputs)
+          holds(committedMachine) &&
+          shell.read().Machine.outcome.kind === "success"
             ? committedMachine.value
             : null),
         stored: storedNotices(hostState()),
         firmHomeUnavailable: contentRootsUnavailable(),
       },
-      Date.now(),
+      now,
     );
-  };
-  const notices = createNoticeFeed({
-    build: () => ({ id: hostLog.last, rows: noticeDrafts() }),
-    // The sole shell.project: one atomic commit of the rows and, after a census, its Machine frame.
-    commit: ({ id, rows }) => {
-      const census = pendingMachine && holds(pendingMachine) ? pendingMachine : undefined;
-      pendingMachine = undefined;
-      const committed = shell.project(
-        threads.shellSnapshot(),
-        [...rows],
-        census && { kind: "success", value: discoveryMachine(census.value) },
-      );
-      if (census) committedMachine = census;
-      return { id, rows: committed };
-    },
-    subscribe: (changed) => {
+    shell.project(threads.shellSnapshot(), {
+      rows,
+      directory: threadDirectory(snapshot),
+      delivery: {
+        tray: [...beats.values()].some((beat) => beat.thread === null),
+        looking: [...new Set([...beats.values()].flatMap((beat) => beat.thread ?? []))].sort(),
+      },
+      Work: work
+        ? { kind: "success", value: work }
+        : { kind: "failure", error: "Work census is awaiting current sources" },
+      Machine: census && { kind: "success", value: discoveryMachine(census.value) },
+    });
+    if (census) committedMachine = census;
+  }
+
+  function changed() {
+    if (!following) return;
+    timer ??= setTimeout(() => {
+      timer = undefined;
+      commitRegister();
+    }, 50);
+  }
+
+  const register = {
+    start() {
+      following = true;
       const receipt = (r: Receipt) => {
-        if (r.body.kind !== "action") return;
-        noticeCache.receipts.set(r.body.value.id, { revision: r.revision, action: r.body.value });
+        if (!following || r.body.kind !== "action") return;
+        const previous = receipts.get(r.body.value.id);
+        if (previous && previous.revision >= r.revision) return;
+        receipts.set(r.body.value.id, { revision: r.revision, action: r.body.value });
         changed();
       };
       let work:
-        | ReturnType<typeof settleOnce<Awaited<ReturnType<typeof readNavigation>>>>
+        | ReturnType<typeof settleOnce<Awaited<ReturnType<typeof readWorkCensus>>>>
         | undefined;
       let workDirty = false;
       const readWorks = () => {
@@ -322,12 +336,9 @@ function* hostPeRoutes(
           workDirty = true;
           return;
         }
-        const inputs = workInputs();
+        const inputs = { Inventory: shell.read().Inventory.basis };
         const roster = inventoryInput.committed;
-        const request = settleOnce(
-          () => readNavigation(routes.workspace, navigationSources),
-          30_000,
-        );
+        const request = settleOnce(() => readWorkCensus(routes.workspace), 30_000);
         work = request;
         void request.result.then((result) => {
           if (work !== request) return;
@@ -340,8 +351,10 @@ function* hostPeRoutes(
             workDirty = false;
             return readWorks();
           }
-          noticeCache.works =
-            result.kind === "resolve" ? { inputs, value: result.value.works } : undefined;
+          works =
+            result.kind === "resolve"
+              ? { inputs, value: { ...result.value, observedAt: new Date().toISOString() } }
+              : undefined;
           changed();
         });
       };
@@ -354,6 +367,8 @@ function* hostPeRoutes(
           changed();
         }),
         routes.workspace.subscribeUncaptured(readWorks),
+        // Keep the Machine owner observing its inputs even when no surface is mounted.
+        hostMachineFace.observe(() => {}),
         shell.subscribe(({ frames }) => {
           if (frames.some(({ domain }) => domain === "Inventory")) readWorks();
         }),
@@ -361,37 +376,56 @@ function* hostPeRoutes(
         () => unwatchFile(hostState().notices, changed),
       ];
       watchFile(hostState().notices, { interval: 2_000 }, changed);
-      try {
-        releases.push(hostMachineFace.observe(() => changed()));
-      } catch {
-        // The Machine owner is built after these routes; a follower before it sees no machine rows.
-      }
       void journal
         .read({ kinds: ["action"] })
         .then((rows) => rows.forEach(receipt))
-        .catch((error) => console.warn("Notice feed: receipts unread", error));
+        .catch((error) => console.warn("Register: receipts unread", error));
+      changed();
       return () => {
+        following = false;
+        clearTimeout(timer);
+        timer = undefined;
         work?.retire();
         work = undefined;
         releases.forEach((release) => release());
-        noticeCache.receipts.clear();
+        receipts.clear();
+        beats.clear();
       };
     },
-  });
+    beat(caller: string, value: ThreadPresence) {
+      const now = Date.now();
+      const previous = beats.get(caller);
+      const hadExpired = [...beats.values()].some((beat) => now - beat.at >= 10_000);
+      const present = value.thread === null ? value.visible : value.visible && value.focused;
+      if (present) {
+        beats.delete(caller);
+        beats.set(caller, { ...value, at: now });
+        const oldest = beats.keys().next().value;
+        if (beats.size > 200 && oldest !== undefined) beats.delete(oldest);
+      } else beats.delete(caller);
+      if (
+        hadExpired ||
+        Boolean(previous) !== present ||
+        (present && previous?.thread !== value.thread)
+      )
+        changed();
+    },
+  };
   // The owner itself is built by the caller's scope (`MachineOwner.layer`); routes reach it late-bound.
   const machineSpec = {
     sources: machineSources(journal, bridge, providers, update, share, threads.heads),
     options: {
       yearsState: hostState().directory("host", hostOwnership.serviceName),
       shellPublication: () => {
-        const inputs = workInputs();
+        const inputs = censusInputs();
         const roster = inventoryInput.committed;
         const heads = headInput;
         return (value) => {
           if (!shell.matches(inputs) || roster !== inventoryInput.current || heads !== headInput)
             return;
-          // The census commits nothing itself: the feed's one Machine trigger commits it with its rows.
+          // The Register publisher commits Machine and its rows together.
           pendingMachine = { inputs: { Inventory: inputs.Inventory }, roster, heads, value };
+          changed();
         };
       },
       fault: (fault) =>
@@ -455,11 +489,8 @@ function* hostPeRoutes(
       await content.read();
       return content.member(key, hash);
     },
-    // Thread Readings (the list, and one thread's log) are the thread store's, notices are the
-    // notice projection's; the rest the host's.
     observeHostResource: (request, publish, after) =>
       threads.observe(request, publish, after) ??
-      notices.observe(request, publish, after) ??
       observePageTarget(request, publish) ??
       hostObserve(request, publish, after),
     markReadings: markReadings(marks, (ref, key, at) =>
@@ -475,7 +506,9 @@ function* hostPeRoutes(
   routes.fetch = async (request, invocation) => {
     const declared = matchPeRoute(request.method, new URL(request.url).pathname);
     if (declared?.id === "notices.presence" && declared.params.caller !== undefined) {
-      notices.beat(declared.params.caller, await request.json());
+      const presence = threadPresenceSchema.safeParse(await request.json().catch(() => null));
+      if (!presence.success) return Response.json({ error: "Invalid presence" }, { status: 400 });
+      register.beat(declared.params.caller, presence.data);
       return Response.json({ ok: true });
     }
     return fetchRoute(request, invocation);
@@ -495,7 +528,7 @@ function* hostPeRoutes(
     routes,
     catalog,
     machineSpec,
-    notices,
+    register,
     plugins,
     tasks,
     shell,

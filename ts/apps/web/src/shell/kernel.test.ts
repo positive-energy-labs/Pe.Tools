@@ -23,7 +23,8 @@ function cut(epoch: number, rev: number, failure?: string): ShellCut {
     Machine: basis,
     Inventory: basis,
     Places: basis,
-    Attention: basis,
+    Work: basis,
+    Runs: basis,
     Threads: basis,
   };
   const frame = (domain: ShellDomain, value: unknown): ShellFrame => ({
@@ -38,7 +39,8 @@ function cut(epoch: number, rev: number, failure?: string): ShellCut {
       ? { domain: "Inventory", basis, vector, outcome: { kind: "failure", error: failure } }
       : frame("Inventory", { documents: [{ key: "project:file:c:/jobs/a.rvt" }] }),
     Places: frame("Places", { places: [], fields: {} }),
-    Attention: frame("Attention", null),
+    Work: frame("Work", null),
+    Runs: frame("Runs", null),
     Threads: frame("Threads", null),
   };
 }

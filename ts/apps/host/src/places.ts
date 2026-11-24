@@ -1,12 +1,20 @@
 import { documentLineageEventSchema, placesFileSchema } from "@pe/agent-contracts";
 import { read, stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
 import { z } from "zod";
-import { noticeDispositionSchema } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { hostState } from "./host-ownership.ts";
 import { createShellState } from "./shell-state.ts";
 
 const storedSchema = placesFileSchema.extend({
-  disposition: z.record(z.string(), noticeDispositionSchema).default({}),
+  seen: z.record(z.string(), z.int().nonnegative()).optional(),
+  disposition: z
+    .record(
+      z.string(),
+      z.object({
+        kind: z.enum(["ack", "snooze"]),
+        revision: z.int().nonnegative(),
+      }),
+    )
+    .default({}),
   selected: z.string().nullable().default(null),
   lineage: z.record(z.string(), z.int().nonnegative()).default({}),
   lineageThrough: z.record(z.string(), z.int().nonnegative()).default({}),
@@ -31,17 +39,31 @@ export function openShellState(root: StateRoot = hostState()) {
   const previous = read(stamp);
   const incarnation = Math.max(Date.now(), previous.kind === "ok" ? previous.value + 1 : 1);
   writeState(stamp, JSON.stringify(incarnation));
-  const { disposition, selected, lineage, lineageThrough, saveAs, fieldOrder, ...places } =
+  const { seen, disposition, selected, lineage, lineageThrough, saveAs, fieldOrder, ...places } =
     saved.kind === "ok" ? saved.value : storedSchema.parse({ places: [] });
   return createShellState({
     incarnation,
-    initial: { places, disposition, selected, lineage, lineageThrough, saveAs, fieldOrder },
+    initial: {
+      places,
+      selected,
+      lineage,
+      lineageThrough,
+      saveAs,
+      fieldOrder,
+      seen:
+        seen ??
+        Object.fromEntries(
+          Object.entries(disposition)
+            .filter(([, record]) => record.kind === "ack")
+            .map(([id, record]) => [id, record.revision]),
+        ),
+    },
     persist: (state) =>
       writeState(
         file,
         JSON.stringify({
           ...state.places,
-          disposition: state.disposition,
+          seen: state.seen,
           selected: state.selected,
           lineage: state.lineage,
           lineageThrough: state.lineageThrough,
@@ -49,6 +71,5 @@ export function openShellState(root: StateRoot = hostState()) {
           fieldOrder: state.fieldOrder,
         }),
       ),
-    now: Date.now,
   });
 }

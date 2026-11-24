@@ -70,7 +70,6 @@ import type {
   VerbContext,
   VerbHandle,
 } from "@pe/web-kernel/route/typed-route";
-import { handle } from "@pe/agent-contracts/handle";
 import type { Command } from "../../../../packages/agent-contracts/src/command.ts";
 import { reasonOf, refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
 import type { ReadingState } from "@pe/agent-contracts";
@@ -583,7 +582,7 @@ export function mountTypedRoute(
               record.problem = record.failure
                 ? workFeedFailureMessage(record.failure)
                 : record.absent
-                  ? "Start this Work to edit"
+                  ? "Work begins with the first edit"
                   : "Reading Work...";
               record.failed = record.failure !== null;
             }
@@ -893,14 +892,16 @@ export function mountTypedRoute(
       )
         ? "Refreshing Value after Work changed"
         : null;
-    const basisRefusal = () => {
+    let beginningWork = false;
+    const basisRefusal = (forEdit = false) => {
+      if (beginningWork) return "Opening Work...";
       if (input.readOnly || input.history) return "needs live Revit";
       if (!input.admission) return "This route has no active Place";
       const admitted = actionable();
       if (typeof admitted === "string") return admitted;
       if (!edits) return "No Work declared";
       if (!key) return "Choose a Work member";
-      const owner = [...owners.values()].find((o) => !o.ready);
+      const owner = [...owners.values()].find((o) => !o.ready && !(forEdit && canBegin(o)));
       if (owner) return owner.problem ?? "Reading Work...";
       const core = spec.core ? reads.get(spec.core)?.snapshot : undefined;
       if (spec.core && core?.state !== "ready") return core ? reasonOf(core) : "Reading Value...";
@@ -912,10 +913,22 @@ export function mountTypedRoute(
       hostActions[key as keyof typeof hostActions];
     /** A command that carries the route's Work handle cannot run before that Work exists (a raw
      *  `work: null` decode error was the 2b drive's /pods "Open saved bytes"); it refuses with the Work's
-     *  own reason ("Start this Work to edit"), as the cells do. */
+     *  own reason. */
+    type Owner = typeof owners extends Map<string, infer R> ? R : never;
+    const canBegin = (owner: Owner | undefined) => !!owner?.absent && !!edits?.seed;
+    const needsBegin = (key: string) => {
+      const command = declared(key);
+      return (
+        command?.autoAdopt === true &&
+        !!command.work &&
+        !command.work.optional &&
+        canBegin(owners.get(own))
+      );
+    };
     const workRefusal = (key: string) => {
       const work = declared(key)?.work;
       if (!work || work.optional || owners.get(own)?.handle) return null;
+      if (needsBegin(key)) return basisRefusal(true);
       return !edits ? "This view keeps no Work" : (owners.get(own)?.problem ?? "Reading Work...");
     };
     const writeRefusal = () =>
@@ -923,6 +936,7 @@ export function mountTypedRoute(
     const readiness = (all = false, showHolder = true): RouteReadiness => {
       if (disposed || released || !input.custody.current())
         return { kind: "blocked", reason: "Place is inactive or retired" };
+      if (beginningWork) return { kind: "pending", reason: "Opening Work..." };
       for (const owner of owners.values()) {
         if (owner.absent) continue;
         if (owner.lease.entry.pending().some((intent) => intent.status === "pending"))
@@ -974,11 +988,71 @@ export function mountTypedRoute(
         };
         inspect();
       });
-    const basis = () => {
-      if (basisRefusal()) return null;
+    const basis = (forEdit = false) => {
+      if (basisRefusal(forEdit)) return null;
       if (renderedBasis && invocationCurrent(renderedBasis)) return renderedBasis;
       const issued = gate.invocation(gate.capture("draw"), dependencies());
       return (renderedBasis = issued.ok ? bindInvocation(issued.value) : null);
+    };
+    const seedFor = (id: string, owner: Owner) =>
+      id === own
+        ? edits!.seed!(projection.admitted, input.target)
+        : owner.config.state.schema.parse({});
+    const beginWork = async (token: InvocationToken) => {
+      const refusal = basisRefusal(true);
+      if (refusal) throw Error(refusal);
+      if (!invocationCurrent(token)) throw Error("Stale accepted Work basis");
+      const requireSamePlace = () => {
+        requireWritable();
+        const current = gate.read();
+        if (
+          !shellCurrent(token) ||
+          current?.scope !== token.token.scope ||
+          current.pageEpoch !== token.pageEpoch ||
+          current.pageRevision !== token.pageRevision
+        )
+          throw Error("Place changed before the edit could be staged");
+      };
+      const requests = [...owners]
+        .filter(([, owner]) => canBegin(owner))
+        .map(([id, owner]) => ({
+          owner,
+          request: commands["work.start"].input.parse({
+            key: owner.scope.key,
+            seed: seedFor(id, owner),
+          }),
+        }));
+      beginningWork = true;
+      notify();
+      try {
+        for (const { owner, request } of requests) {
+          requireSamePlace();
+          if (!owner.absent) throw Error("Owning Work changed before the edit could be staged");
+          const started = z
+            .object({ ok: z.literal(true), handle: workHandleSchema, doc: z.json() })
+            .parse(
+              await settleNative(
+                door.submit({
+                  id: crypto.randomUUID(),
+                  key: "work.start",
+                  target: { kind: "host" },
+                  input: request,
+                }),
+              ),
+            );
+          requireSamePlace();
+          accept(owner, started.handle, started.doc);
+        }
+        if (valueAfterWork()) syncReads(true);
+      } finally {
+        beginningWork = false;
+        notify();
+      }
+      await whenSettled(true);
+      requireSamePlace();
+      const current = basis();
+      if (!current) throw Error("Read the current Value before editing");
+      return current;
     };
     const submit = async (
       record: typeof owners extends Map<string, infer R> ? R : never,
@@ -1171,6 +1245,11 @@ export function mountTypedRoute(
       try {
         const refusal = verbRefusal(verb);
         if (refusal) throw Error(refusal);
+        if (needsBegin(key)) {
+          const token = basis(true);
+          if (!token) throw Error("Read the current Value before editing");
+          await beginWork(token);
+        }
         const work = owners.get(own)?.handle ?? null;
         const proposed = z
           .record(z.string(), z.unknown())
@@ -1417,77 +1496,6 @@ export function mountTypedRoute(
       readiness,
       whenReady: () => whenSettled(false),
       whenWritable: () => whenSettled(true),
-      absentOwners: () =>
-        [...owners].filter(([id, owner]) => id !== own && owner.absent).map(([route]) => route),
-      startAction(): RunVerb | null {
-        if ([...owners.values()].some((record) => !record.ready && !record.absent)) return null;
-        const absent = [...owners].filter(([, record]) => record.absent);
-        if (!absent.length || !edits?.seed || !key || input.readOnly || input.history) return null;
-        const selected = key;
-        const refusal = () =>
-          mounted.available() ? null : "Reveal this Place before starting Work";
-        const run = async () => {
-          if (pending.has("work.start")) throw Error("Start already pending");
-          try {
-            requireWritable();
-            if (canonicalRouteInput(selected) !== canonicalRouteInput(selectedKey()))
-              throw Error("Selected Work changed; Start the current member");
-            pending.add("work.start");
-            problems.delete("work.start");
-            notify();
-            const requests = absent.map(([id, record]) =>
-              commands["work.start"].input.parse({
-                key: record.scope.key,
-                seed:
-                  id === own
-                    ? edits.seed!(projection.admitted, input.target)
-                    : record.config.state.schema.parse({}),
-              }),
-            );
-            for (const request of requests) {
-              requireWritable();
-              const started = z
-                .object({ ok: z.literal(true), handle: workHandleSchema, doc: z.json() })
-                .parse(
-                  await settleNative(
-                    door.submit({
-                      id: crypto.randomUUID(),
-                      key: "work.start",
-                      target: { kind: "host" },
-                      input: request,
-                    }),
-                  ),
-                );
-              requireWritable();
-              const record = owners.get(request.key.route);
-              if (!record) throw Error("Started Work no longer belongs to this route");
-              accept(record, started.handle, started.doc);
-            }
-            if (canonicalRouteInput(selected) !== canonicalRouteInput(selectedKey())) return;
-            syncReads(true);
-          } catch (error) {
-            problems.set("work.start", error instanceof Error ? error.message : String(error));
-            throw error;
-          } finally {
-            pending.delete("work.start");
-            notify();
-          }
-        };
-        return {
-          label: "Start",
-          effect: handle("work.start").effect,
-          get pending() {
-            return pending.has("work.start");
-          },
-          get refusal() {
-            return refusal();
-          },
-          get failure() {
-            return problems.get("work.start") ?? null;
-          },
-          run,
-        };
-      },
       /** Who draws each verb (routes CONTRACTS.md, "Placement on a mount"): the band's ids, the first primary, and each pane's. */
       placement: () => ({
         band: spec.band,
@@ -1664,7 +1672,7 @@ export function mountTypedRoute(
       problem: () => (edits ? basisRefusal() : null),
       writeRefusal,
       /** The basis that failed (a Work feed failure, a thrown read), as distinct
-       *  from a state such as "Start this Work to edit": failures draw as a pane failure line. */
+       *  from absent Work. */
       failure: () => {
         if (!edits) return null;
         const owner = [...owners.values()].find((o) => !o.ready && o.failed);
@@ -1713,16 +1721,20 @@ export function mountTypedRoute(
         const failed = pane.read === spec.core ? mounted.failure() : null;
         if (value && !("value" in value)) return failed ? failureLine(failed) : absentLine(value);
         const core = mounted.value();
-        const token = basis();
+        const token = basis(true);
         const drawnOwners = new Map(owners);
         const handles = new Map([...owners].map(([id, o]) => [id, o.handle]));
-        const docs = new Map([...owners].map(([id, o]) => [id, o.doc]));
         const ready = !!token && (!value || value.state === "ready");
+        const docs = new Map(
+          [...owners].map(([id, o]) => [id, ready && canBegin(o) ? seedFor(id, o) : o.doc]),
+        );
         const why =
-          basisRefusal() ?? (value && refusalOf(value)) ?? "Read the current Value before editing";
+          basisRefusal(true) ??
+          (value && refusalOf(value)) ??
+          "Read the current Value before editing";
         const refusal = ready ? null : why;
-        const doc = owners.get(own)?.doc ?? null;
-        // Work readiness is the same union: absent Work has not run (Start runs it); a held doc that cannot be edited is refreshing or stale.
+        const doc = docs.get(own) ?? null;
+        // A first edit can materialize absent Work using the captured Place basis.
         const state: ReadingState<unknown> = ready
           ? { state: "ready", value: doc }
           : owners.get(own)?.absent
@@ -1769,13 +1781,36 @@ export function mountTypedRoute(
               const id = ownerOf(p.path.map(String), preferred);
               groups.set(id, [...(groups.get(id) ?? []), p]);
             }
-            await Promise.all(
-              [...groups].map(async ([id, patches]) => {
-                const record = drawnOwners.get(id)!,
-                  handle = handles.get(id)!;
+            if (!groups.size) return null;
+            const opening = [...drawnOwners.values()].some(canBegin);
+            if (opening)
+              for (const [id, patches] of groups) {
+                const record = drawnOwners.get(id)!;
+                const revision = handles.get(id)?.revision ?? 0;
                 const applied = applyPatches(
                   record.config.state,
-                  { version: 1, revision: handle.revision, doc: docs.get(id) },
+                  { version: 1, revision, doc: docs.get(id) },
+                  "human",
+                  patches,
+                  revision,
+                );
+                if (!applied.ok) throw Error(applied.error);
+              }
+            const writeToken = opening ? await beginWork(token) : token;
+            await Promise.all(
+              [...groups].map(async ([id, patches]) => {
+                const record = drawnOwners.get(id)!;
+                const captured = handles.get(id);
+                const handle = captured ?? record.handle;
+                if (!handle || (!captured && handle.revision !== 1))
+                  throw Error("Owning Work changed before the edit could be staged");
+                const applied = applyPatches(
+                  record.config.state,
+                  {
+                    version: 1,
+                    revision: handle.revision,
+                    doc: captured ? docs.get(id) : record.doc,
+                  },
                   "human",
                   patches,
                   handle.revision,
@@ -1797,15 +1832,14 @@ export function mountTypedRoute(
                 notify();
                 try {
                   requireWritable();
-                  if (!basis() || !invocationCurrent(token))
-                    throw Error("Stale accepted Work basis");
+                  if (!invocationCurrent(writeToken)) throw Error("Stale accepted Work basis");
                   if (
                     owners.get(id) !== record ||
                     !record.ready ||
                     canonicalRouteInput(record.handle) !== canonicalRouteInput(handle)
                   )
                     throw Error("Owning Work changed since this cell was drawn");
-                  await submit(record, write, token);
+                  await submit(record, write, writeToken);
                   admission.discard(intent);
                 } catch (error) {
                   admission.refuse(intent, error instanceof Error ? error.message : String(error));
@@ -1851,7 +1885,7 @@ export function mountTypedRoute(
               });
             const route = ownerOf(path, preferred),
               address = [...path];
-            const value = address.reduce((doc, key) => doc?.[key], owners.get(route)!.doc) ?? {};
+            const value = address.reduce((doc, key) => doc?.[key], docs.get(route)) ?? {};
             const cellPatch = (patches: readonly RouteStatePatch[], detail?: EditHistory) =>
               facts.readOnly
                 ? Promise.resolve({ code: "read-only", message: "This cell is read-only" })

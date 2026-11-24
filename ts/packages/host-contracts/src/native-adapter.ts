@@ -26,7 +26,6 @@ export const rendererMessageSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("panel-hide"), unpinnedOnly: z.boolean() }),
   z.strictObject({ type: z.literal("navigate-history"), direction: z.enum(["back", "forward"]) }),
   z.strictObject({ type: z.literal("open-window"), url: text }),
-  z.strictObject({ type: z.literal("notice-ready") }),
   z.strictObject({ type: z.literal("notice-card"), height: z.int().min(0).max(2147483647) }),
   z.strictObject({ type: z.literal("notice-hide") }),
   z.strictObject({ type: z.literal("notice-panel"), url: text.optional() }),
@@ -39,23 +38,11 @@ export const nativeMessageSchema = z.discriminatedUnion("type", [
     canGoForward: z.boolean(),
   }),
   z.strictObject({ type: z.literal("navigation-request"), url: text }),
-  z.strictObject({
-    type: z.literal("notice"),
-    notice: machineNoticeSchema.nullable(),
-    view: z
-      .strictObject({
-        visible: z.boolean(),
-        focused: z.boolean(),
-        pathname: z.string(),
-        thread: z.string().nullable(),
-      })
-      .optional(),
-  }),
+  z.strictObject({ type: z.literal("notice"), notice: z.null() }),
 ]);
 export const nativeAdapterSchema = z.strictObject({
   renderer: rendererMessageSchema,
   native: nativeMessageSchema,
-  notice: machineNoticeSchema.nullable(),
 });
 export type RendererMessage = z.infer<typeof rendererMessageSchema>;
 export type NativeMessage = z.infer<typeof nativeMessageSchema>;

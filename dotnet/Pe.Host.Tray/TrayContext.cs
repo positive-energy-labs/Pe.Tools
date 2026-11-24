@@ -39,11 +39,9 @@ internal sealed class TrayContext : ApplicationContext {
     private readonly WebView2 _noticeWeb = new() { Dock = DockStyle.Fill };
     private bool _noticeHasPage;
     private bool _noticeNavigating;
-    private readonly NoticeInbox _inbox;
 
     public TrayContext(TrayLaunch launch, ServiceRecord service, Process parent) {
         _launch = launch;
-        _inbox = new NoticeInbox(NoticeCursor.Load(NoticeCursorPath(launch)), id => NoticeCursor.Save(NoticeCursorPath(launch), id));
         _service = service;
         _parent = parent;
         // No route asked for: a predecessor tray that went away with its host left where the person was.
@@ -90,7 +88,6 @@ internal sealed class TrayContext : ApplicationContext {
         _window.BeginInvoke(async () => await InitializeWebAsync());
         _ = Task.Run(WatchParentAsync);
         _ = Task.Run(WatchDisposalAsync);
-        _ = Task.Run(ReadNoticesAsync);
     }
 
     /** Under the product's one machine-local root, which `PE_TOOLS_PRODUCT_HOME` moves. */
@@ -144,40 +141,6 @@ internal sealed class TrayContext : ApplicationContext {
             PostNoticeMessage(new { type = "notice", notice = (object?)null });
     }
 
-    private static string NoticeCursorPath(TrayLaunch launch) => Path.Combine(ProductRuntimeLayout.Current.RootPath, $"tray-notices-{launch.ProfileKey}.cursor");
-
-    /** The host's `notices` Reading (SSE) from the saved cursor: each `data:` line is one frame of the log. */
-    private async Task ReadNoticesAsync() {
-        using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        while (!_stop.IsCancellationRequested && !_retired) {
-            try {
-                var service = _service;
-                using var request = new HttpRequestMessage(HttpMethod.Get, service.Origin + "/pe/resources?" + NoticeInbox.StreamQuery(_inbox.Received));
-                request.Headers.Add(TokenHeader, service.Token);
-                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, _stop.Token);
-                if (response.IsSuccessStatusCode)
-                    await NoticeInbox.ReadFeedAsync(await response.Content.ReadAsStreamAsync(_stop.Token),
-                        json => ShowNotices(_inbox.Receive(json)), _stop.Token);
-            } catch (OperationCanceledException) { return; }
-            catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException) { }
-            try { await Task.Delay(2_000, _stop.Token); } catch (OperationCanceledException) { return; }
-        }
-    }
-
-    private void ShowNotices(IReadOnlyList<string> notices) {
-        if (notices.Count == 0) return;
-        try {
-            _window.BeginInvoke(() => {
-                try {
-                    foreach (var notice in notices) {
-                        using var value = JsonDocument.Parse(notice);
-                        PostNoticeMessage(new { type = "notice", notice = value.RootElement });
-                    }
-                } catch (Exception error) when (error is InvalidOperationException or COMException or JsonException) { }
-            });
-        } catch (InvalidOperationException) { }
-    }
-
     private void PostNativeMessage<T>(T message) {
         if (_closing || !_ready) return;
         try { _web.CoreWebView2.PostWebMessageAsJson(NativeAdapterContract.SerializeNative(message)); }
@@ -195,9 +158,6 @@ internal sealed class TrayContext : ApplicationContext {
         if (!NativeAdapterContract.Accepts("renderer", payload)) return false;
         var type = payload.GetProperty("type");
         switch (type.GetString()) {
-            case "notice-ready":
-                ShowNotices(_inbox.PageReady());
-                return true;
             case "notice-card":
                 var css = (int)payload.GetProperty("height").GetDouble();
                 _noticeWindow.PositionCard(css);
@@ -241,7 +201,7 @@ internal sealed class TrayContext : ApplicationContext {
                         if (_ready && _web.Source is { } source && IsViewUrl(source.AbsoluteUri))
                             _pendingPath = source.PathAndQuery;
                         _service = current; _hasPage = false; _rendererReady = false;
-                        _noticeHasPage = false; _inbox.PageGone(); HideCard();
+                        _noticeHasPage = false; HideCard();
                     }
                     return true;
                 }
@@ -371,7 +331,7 @@ internal sealed class TrayContext : ApplicationContext {
         core.NavigationStarting += (_, e) => {
             if (!IsOriginalService() || e.Uri != NoticeUrl) { e.Cancel = true; return; }
             _noticeNavigating = true;
-            _inbox.PageGone();
+
         };
         core.NewWindowRequested += (_, e) => {
             e.Handled = true;

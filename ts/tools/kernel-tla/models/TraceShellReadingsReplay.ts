@@ -81,6 +81,18 @@ const windowDispatch = inWindow("shell-dispatch", (event) => event.outcome?.kind
 const abort = events.findIndex(
   (event) => event.kind === "shell-lineage" && event.outcome?.kind === "abort",
 );
+const see = events.findIndex(
+  (event) =>
+    event.kind === "shell-act" && event.act?.kind === "see" && event.result?.kind === "committed",
+);
+const runsCommit = events.findLastIndex(
+  (event, index) =>
+    index < see &&
+    event.kind === "shell-commit" &&
+    event.transfer?.frames.some((frame) => frame.domain === "Runs"),
+);
+const runsFrame =
+  events[runsCommit]?.transfer?.frames.findIndex((frame) => frame.domain === "Runs") ?? -1;
 const tabsCommitted = events.flatMap((event, i) =>
   event.kind === "shell-act" &&
   event.act?.kind === "replace-tabs" &&
@@ -91,6 +103,7 @@ const tabsCommitted = events.flatMap((event, i) =>
 const emptyTabs = tabsCommitted.find((i) => events[i]?.act?.places?.length === 0);
 const fullTabs = tabsCommitted.find((i) => (events[i]?.act?.places?.length ?? 0) > 0);
 if (
+  runsFrame < 0 ||
   windowAct < 0 ||
   windowDispatch < 0 ||
   abort < 0 ||
@@ -98,7 +111,7 @@ if (
   fullTabs === undefined
 )
   throw Error(
-    "Shell capture needs a refused act and dispatch inside a Save As window, an aborted window, and committed empty and non-empty tab lists",
+    "Shell capture needs a refused act and dispatch inside a Save As window, an aborted window, committed empty and non-empty tab lists, and a committed see",
   );
 // The unchecked mutants flip a success to a refusal the code can give, but only inside a
 // pending Save As: a model that accepts it anywhere is the P0-12 false green.
@@ -147,6 +160,11 @@ const model = [
   `AbortAsCommit == [Events EXCEPT ![${abort + 1}].outcome = ("kind" :> "commit")]`,
   `UnbumpedMerge == [Events EXCEPT ![${index + 1}].transfer.frames[${places + 1}].outcome.value.fields[${JSON.stringify(merged)}].revision = @ - 1]`,
   `OpenWindow == Append(Events, Events[${opening + 1}])`,
+  "UnwrittenSee == [Events EXCEPT ![" +
+    (runsCommit + 1) +
+    "].transfer.frames[" +
+    (runsFrame + 1) +
+    "].outcome.value.seen = [k \\in {} |-> k]]",
   `UnwrittenTabs == [Events EXCEPT ![${emptyTabs + 1}].act.places = Events[${fullTabs + 1}].act.places]`,
   ...(chain ? [`MissingIntermediate == [Events EXCEPT ![${index + 1}].lineage = Tail(@)]`] : []),
   ...(delta >= 0 ? [gap] : []),
@@ -183,6 +201,7 @@ const files = {
       "AbortAsCommit",
       "UnbumpedMerge",
       "UnwrittenTabs",
+      "UnwrittenSee",
       "OpenWindow",
     ].map((mutant) => [
       name + "__Mutant_" + mutant + ".cfg",

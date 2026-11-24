@@ -16,7 +16,7 @@ import {
 import { keptStateKind, note, read, sha256Hex, writeState } from "@pe/host-contracts/kinds";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
-import { noteNoFirmHome, noteEarlierWork } from "./notice-feed.ts";
+import { noteNoFirmHome, noteEarlierWork } from "./stored-notice-facts.ts";
 
 export const contentRootsRefreshMs = 30_000;
 export const contentRootsResolveTimeoutMs = 5_000;

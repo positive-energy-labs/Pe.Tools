@@ -14,14 +14,14 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import type { NoticeFeed } from "@pe/agent-contracts";
+import type { NoticeGroup } from "@pe/agent-contracts";
 import { AppBar } from "./app-bar";
 import { RouteControlsProvider, usePalette } from "./route-controls";
 import { ShellKernelRoot } from "#/shell/kernel-root";
 import { shellTestPorts } from "#/shell/kernel-places.test-support";
 import { SurfaceHostProvider } from "./surface-host";
 
-const row = (key: string, group: NoticeFeed["rows"][number]["group"], verb: string) => ({
+const row = (key: string, group: NoticeGroup, verb: string) => ({
   key,
   group,
   revision: 0,
@@ -32,14 +32,32 @@ const row = (key: string, group: NoticeFeed["rows"][number]["group"], verb: stri
   at: "2026-11-12T03:15:00.000Z",
   url: null,
   refusal: "Nothing to open: the file is gone",
+  act: null,
+  author: null,
+  basis: null,
+  target: null,
+  threadId: null,
+  delivery: group === "working" || verb === "review" ? "quiet" : "ask",
 });
-const state = vi.hoisted(() => ({ feed: { id: 1, tray: false, rows: [] as unknown[] } }));
-
-vi.mock("#/host/resource-state", async (actual) => ({
-  ...(await actual<typeof import("#/host/resource-state")>()),
-  useReading: (request: { kind: string } | null) =>
-    request?.kind === "notices" ? { state: "ready", observation: state.feed } : { state: "absent" },
+const state = vi.hoisted(() => ({
+  feed: { seen: {}, delivery: { tray: false, looking: [] }, rows: [] as unknown[] },
 }));
+
+vi.mock("#/host/resource-stream", async (actual) => ({
+  ...(await actual<typeof import("#/host/resource-stream")>()),
+  shellReadings: () => ({ latest: () => cut, subscribe: () => () => {} }),
+}));
+const cut = {
+  Runs: {
+    basis: { incarnation: 1, epoch: 0, rev: 0 },
+    outcome: {
+      kind: "success",
+      get value() {
+        return state.feed;
+      },
+    },
+  },
+};
 vi.mock("#/workbench/provider/harness-client", () => ({
   harnessClient: () => ({ summaries: () => () => {} }),
 }));
@@ -99,8 +117,8 @@ async function bar(path: string) {
 
 test("/pods says how many feed rows ask for a person, and the count opens the overlay", async () => {
   state.feed = {
-    id: 2,
-    tray: false,
+    seen: {},
+    delivery: { tray: false, looking: [] },
     rows: [
       row("stored:a:1", "failed", "discarded"),
       row("thread:t1", "unread", "done"),
@@ -121,7 +139,11 @@ test("/pods says how many feed rows ask for a person, and the count opens the ov
 });
 
 test("with nothing asking, the bar draws no count", async () => {
-  state.feed = { id: 3, tray: false, rows: [row("thread:t2", "working", "running")] };
+  state.feed = {
+    seen: {},
+    delivery: { tray: false, looking: [] },
+    rows: [row("thread:t2", "working", "running")],
+  };
   const view = await bar("/pods");
   await screen.findByRole("navigation");
   expect(view.container.querySelector("[data-notice-count]")).toBeNull();
@@ -139,9 +161,9 @@ test.each<[string, string | null, string]>([
   const { Ledger } = await import("./ledger");
   const { LEDGER_PRESENTATIONS } = await import("./ledger-model");
   state.feed = {
-    id: 4,
-    tray: false,
-    rows: [{ ...row("detail", "failed", verb), refusal, detail, says: null }],
+    seen: {},
+    delivery: { tray: false, looking: [] },
+    rows: [{ ...row("detail", "failed", verb), refusal: refusal ?? undefined, detail, says: null }],
   };
   const view = render(<Ledger presentation={LEDGER_PRESENTATIONS.overlay} />);
   await waitFor(() => {

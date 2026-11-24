@@ -17,7 +17,8 @@ export function hostList() {
     Machine: basis(1, 0, 0),
     Inventory: basis(1, 0, 0),
     Places: basis(1, 0, sequence),
-    Attention: basis(1, 0, 0),
+    Work: basis(1, 0, 0),
+    Runs: basis(1, 0, 0),
     Threads: basis(1, 0, threadRevision),
   });
   const full = () => {

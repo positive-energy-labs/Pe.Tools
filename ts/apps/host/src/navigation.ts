@@ -6,7 +6,6 @@ import {
   documentKeySchema,
   encodeDocumentKeyForUrl,
   documentRefSchema,
-  harnessThreadSummarySchema,
   routeAt,
   targetsLabel,
   workKey,
@@ -14,7 +13,7 @@ import {
   type ThreadWorkSnapshot,
   type WorkResume,
   type NavigationSnapshot,
-  type NavigationWork,
+  type HarnessThreadSummary,
   type WorkKey,
 } from "@pe/agent-contracts";
 import type { RouteWorkspace } from "@pe/runtime";
@@ -25,7 +24,6 @@ const documentSchema = documentRefSchema.extend({
   address: addressSchema.nullable(),
 });
 export interface NavigationSources {
-  threads(): Promise<unknown>;
   documents(): Promise<unknown>;
   contexts?(): readonly { threadId: string; context: ThreadWorkContext | null }[];
   subscribe?(notify: () => void): () => void;
@@ -169,31 +167,11 @@ function destination(scope: WorkKey, state: string) {
 
 const context = (scope: WorkKey) => scope.target ?? scope.work ?? "Host workspace";
 
-/** Projects the canonical store and existing harness summaries. No Work read may create or migrate state. */
-export async function readNavigation(
-  workspace: RouteWorkspace,
-  sources?: NavigationSources,
-): Promise<NavigationSnapshot> {
-  const observations: string[] = [];
-  const [workResult, threadResult] = await Promise.allSettled([
-    workspace.instances(),
-    sources
-      ? sources.threads().then((value) => z.array(harnessThreadSummarySchema).parse(value))
-      : Promise.resolve(null),
-  ]);
-  const census = workResult.status === "fulfilled" ? workResult.value : null;
-  const threads = threadResult.status === "fulfilled" ? threadResult.value : null;
-  if (!census || !census.available) observations.push("Persisted Work discovery is unavailable.");
-  if (census?.unindexed)
-    observations.push(
-      `${census.unindexed} legacy hash-only files have no discoverable Work identity; exact-key reads remain available.`,
-    );
-  if (census?.unreadable)
-    observations.push(
-      `${census.unreadable} stored files could not be read or verified; they were left unchanged.`,
-    );
-  if (!threads) observations.push("Pea thread summaries are unavailable.");
-  const works: NavigationWork[] = (census?.works ?? []).slice(0, 200).map((work) => ({
+/** Work summaries read the workspace census directly. */
+export async function readWorkCensus(workspace: RouteWorkspace) {
+  const census = await workspace.instances();
+  if (!census.available) throw Error("Persisted Work discovery is unavailable");
+  const works = census.works.slice(0, 200).map((work) => ({
     id: work.id,
     route: work.route,
     label: work.title.slice(0, 300),
@@ -203,27 +181,27 @@ export async function readNavigation(
     staged: work.unfinished,
     ...destination(work.scope, work.state),
   }));
-  const truncated = Boolean(
-    census?.truncated || (census?.works.length ?? 0) > 200 || (threads?.length ?? 0) > 200,
-  );
-  if (truncated)
-    observations.push(
-      "Navigation is a bounded snapshot; additional stored items were not included.",
-    );
   return {
-    observedAt: new Date().toISOString(),
     works,
-    threads: (threads ?? []).slice(0, 200).map((thread) => ({
-      id: thread.id,
-      route: "chat",
-      label: thread.title.slice(0, 300),
-      context: targetsLabel(thread.head.targets) ?? thread.providerName,
-      state: thread.activity.state,
-      revision: thread.head.revision,
-      url: routeAddress("chat").link({}, { thread: thread.id }),
-      reason: null,
-    })),
-    observations,
-    truncated,
+    truncated: census.truncated || census.works.length > 200,
+    observations: [
+      ...(census.unindexed ? ["Some older Work files have no discoverable identity."] : []),
+      ...(census.unreadable ? ["Some Work files could not be read or verified."] : []),
+    ],
   };
+}
+
+export function threadDirectory(
+  threads: readonly HarnessThreadSummary[],
+): NavigationSnapshot["threads"] {
+  return threads.slice(0, 200).map((thread) => ({
+    id: thread.id,
+    route: "chat",
+    label: thread.title.slice(0, 300),
+    context: targetsLabel(thread.head.targets) ?? thread.providerName,
+    state: thread.activity.state,
+    revision: thread.head.revision,
+    url: routeAddress("chat").link({}, { thread: thread.id }),
+    reason: null,
+  }));
 }

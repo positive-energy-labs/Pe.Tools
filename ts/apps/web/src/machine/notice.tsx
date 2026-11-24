@@ -1,16 +1,5 @@
-/**
- * The tray's notice card, mounted only in the card shell. It follows the host's notice feed as the
- * tray (`notice-follow.ts`, ADR 0035 rule 7) and raises each row whose revision moved; saying
- * `notice-card` with its height shows the tray's separate window without taking focus. One card
- * pages every pending item: a new notice appends to the open card, a draining timer walks passive
- * items and ends after the last; hover pauses the queue and typing stops it
- * for good. Card messages ride the tray's string-JSON `type` protocol (`notice-ready`/
- * `notice-card`/`notice-hide`/`notice-panel`; a native `notice: null` ends the card); opening an href is the surface's own
- * `open-window`. The card settles nothing: every answer goes to the thread's own door, which stays
- * the authority, and an item leaves only when that door accepts.
- */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AlarmClockOff, ArrowUp, Square, X } from "lucide-react";
+import { ArrowUp, Square, X } from "lucide-react";
 import type { Machine, MachineNotice, Reading } from "@pe/agent-contracts";
 import {
   nativeMessageSchema,
@@ -30,15 +19,8 @@ import { openFullWindow } from "#/navigation/surface-host";
 import { FailureNote } from "#/components/failure-note";
 import { useAction } from "#/actions/use-action";
 
-import {
-  admit,
-  currentView,
-  dispose,
-  loadSeen,
-  saveSeen,
-  watchDisposition,
-  watchWake,
-} from "./notice-policy";
+import { followBeat } from "#/host/resource-stream";
+import { peClient } from "#/host/pe-client";
 import { cardOf, followNotices } from "./notice-follow";
 import { AutomaticUpdates } from "./update";
 import { NoticePreview } from "./notice-preview";
@@ -56,11 +38,6 @@ const tray = (message: TrayMessage) => postRendererMessage(window.chrome?.webvie
 const NOTICE_DRAIN_MS = 8_000;
 const TICK_MS = 100;
 const FIXTURE = "Fixture: nothing here reaches a host.";
-/** The card's record of the last feed it saw. */
-const SEEN = "pe.notices.card-seen";
-/** How often snoozed items are checked for their hour being up. */
-const WAKE_MS = 30_000;
-
 export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fixture: boolean }) {
   const [items, setItems] = useState<MachineNotice[]>([]);
   const [at, setAt] = useState(0);
@@ -75,8 +52,6 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
   itemsRef.current = items;
 
   const end = () => {
-    // A card that ends has shown what it held: those revisions are acknowledged.
-    if (!fixture) void dispose(itemsRef.current, "ack").catch(console.error);
     itemsRef.current = [];
     setItems([]);
     setAt(0);
@@ -87,21 +62,7 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
   };
   useEffect(() => {
     const webview = window.chrome?.webview;
-    const waiting = new Map<string, MachineNotice>();
     const take = (next: MachineNotice) => {
-      const view = currentView();
-      const verdict = admit(next, view, Date.now());
-      if (verdict === "unavailable") {
-        waiting.set(next.id, next);
-        if (waiting.size > 200) waiting.delete(waiting.keys().next().value!);
-        return;
-      }
-      // Looking at that thread is seeing it: no card, and it will not come back.
-      if (verdict === "looking" && !fixture) void dispose([next], "ack").catch(console.error);
-      if (verdict !== "show") {
-        if (!itemsRef.current.length) tray({ type: "notice-hide" });
-        return;
-      }
       const list = itemsRef.current;
       const same = list.findIndex((item) => item.id === next.id);
       if (same >= 0 && list[same]!.revision >= next.revision) return;
@@ -113,31 +74,25 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
     const receive = ({ data }: NativeMessageEvent) => {
       const parsed = nativeMessageSchema.safeParse(data);
       if (!parsed.success || parsed.data.type !== "notice") return;
-      // The tray hid the card window; the feed, not the tray, is where rows come from.
-      if (!parsed.data.notice) end();
+      end();
     };
     webview?.addEventListener("message", receive);
-    tray({ type: "notice-ready" });
-    const stopDisposition = watchDisposition(() => {
-      const retry = [...waiting.values()];
-      waiting.clear();
-      retry.forEach(take);
-    });
-    const stop = followNotices({
-      as: "tray",
-      seen: loadSeen(window.localStorage, SEEN),
-      onRow: (row) => take(cardOf(row)),
-      onSeen: (seen) => saveSeen(window.localStorage, SEEN, seen),
-    });
-    // A snoozed item whose hour is up comes back through the same door as a new one.
-    const stopWake = watchWake((row) => take(cardOf(row)), WAKE_MS);
+    if (fixture) return () => webview?.removeEventListener("message", receive);
+    const caller = crypto.randomUUID();
+    const send = (visible: boolean) =>
+      peClient.call("notices.presence", {
+        params: { caller },
+        body: { thread: null, visible, focused: false },
+      });
+    const stopBeat = followBeat(() => send(true), 5_000);
+    const stop = followNotices("tray", (row) => take(cardOf(row)));
     return () => {
       stop();
-      stopDisposition();
-      stopWake();
+      stopBeat();
+      void send(false).catch(console.error);
       webview?.removeEventListener("message", receive);
     };
-  }, []);
+  }, [fixture]);
 
   const live = items.length > 0;
   const last = at >= items.length - 1;
@@ -175,22 +130,6 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
   };
   const step = (by: number) => {
     setAt((i) => (i + by + items.length) % items.length);
-    setElapsed(0);
-    setError(null);
-  };
-  /** Take this item off the card for an hour; it returns once, and the others stay. */
-  const snoozeItem = async () => {
-    if (fixture || !(await dispose([item], "snooze").catch(() => false))) {
-      setError("Notice changed before it could be snoozed.");
-      return;
-    }
-    const rest = items.filter((n) => n.id !== item.id);
-    if (rest.length === 0) {
-      setItems([]);
-      return tray({ type: "notice-hide" });
-    }
-    setItems(rest);
-    setAt((i) => Math.min(i, rest.length - 1));
     setElapsed(0);
     setError(null);
   };
@@ -248,7 +187,6 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
           <span className="t-small face-mono text-ink-2">{`${at + 1}/${items.length}`}</span>
           <Button kind="nav" direction="back" label="previous" onClick={() => step(-1)} />
           <Button kind="nav" direction="forward" label="next" onClick={() => step(1)} />
-          <Button icon={AlarmClockOff} label="snooze for an hour" onClick={snoozeItem} />
           <Button icon={X} label="dismiss" onClick={() => close({ type: "notice-hide" })} />
         </div>
         {act?.kind === "reply" ? (

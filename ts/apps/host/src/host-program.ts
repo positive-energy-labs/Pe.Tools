@@ -453,7 +453,7 @@ export const peRoutesLayer = (
         routes,
         catalog,
         machineSpec,
-        notices,
+        register,
         plugins,
         tasks,
         shell,
@@ -474,8 +474,8 @@ export const peRoutesLayer = (
         MachineOwner.layer(machineSpec.sources, machineSpec.options),
       );
       const machine = Context.get(machineContext, MachineOwner);
-      yield* Effect.addFinalizer(() => Effect.sync(() => notices.close()));
-      notices.start();
+      const releaseRegister = register.start();
+      yield* Effect.addFinalizer(() => Effect.sync(releaseRegister));
       if (bridge) {
         const unbindDispatch = bridge.bindShellDispatch?.({
           capture: shell.captureDispatch,

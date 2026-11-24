@@ -326,7 +326,8 @@ test("the real inventory hook feeds picker labels without fabricated pid and ret
     Machine: basis,
     Inventory: basis,
     Places: basis,
-    Attention: basis,
+    Work: basis,
+    Runs: basis,
     Threads: basis,
   };
   const publishInventory = (sessions: unknown, sequence: number) => {

@@ -191,7 +191,6 @@ export async function nativeFixture(
     store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
     heads: { observe: () => () => {} },
     navigation: {
-      threads: async () => [],
       documents: async () => [{ ...target.ref, key: docKey, address }],
     },
     readGraph: async (raw) => {

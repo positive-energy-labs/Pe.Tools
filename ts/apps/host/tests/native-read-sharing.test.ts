@@ -81,10 +81,9 @@ for (const stale of s3Cases)
           places: { places: [], fields: {} },
           lineage: {},
           selected: null,
-          disposition: {},
+          seen: {},
         },
         persist: () => {},
-        now: () => 0,
       });
       const roster = { documents: [{ key, fence }], sessions: [], lineage: [] };
       yield* Effect.promise(() => shell.ingest(roster));

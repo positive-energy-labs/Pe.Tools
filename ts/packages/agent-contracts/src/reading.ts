@@ -168,15 +168,6 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
   }),
   /** One Page's target (`page.target`), served again when a thread head or its binding moves. */
   z.strictObject({ kind: z.literal("page-target"), slug: z.string().min(1).max(200) }),
-  /**
-   * The one notice feed (ADR 0035 rule 7, `notice-feed.ts`): each `snapshot` frame is a
-   * `NoticeFeed`, every row grouped waits, working, interrupted, failed, unread, built at the host
-   * log id it carries. Push (the tray card, the OS notification) raises the rows whose revision
-   * moved past the follower's cursor; pull (home Activity, tray Activity, Mod+Shift+K) draws the
-   * rows as they are. `as: "tray"` marks a follower that is the tray itself: its rows carry
-   * `attended`, and while one follows, every feed says `tray: true`.
-   */
-  z.strictObject({ kind: z.literal("notices"), as: z.literal("tray").optional() }),
   z.strictObject({ kind: z.literal("families-reading"), work: workKeySchema }),
   /**
    * The families matrix of one document over one filter, by ENVELOPE only

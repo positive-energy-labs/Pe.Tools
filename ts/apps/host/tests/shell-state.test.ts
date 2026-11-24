@@ -1,3 +1,4 @@
+import { readingRequestSchema, shellActSchema } from "@pe/agent-contracts";
 import { memoryLanding } from "@pe/runtime";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
@@ -34,9 +35,8 @@ const lineage = documentLineageEventSchema.parse({
 const owner = (persist = () => {}) =>
   createShellState({
     incarnation: 1,
-    initial: { places: { places: [], fields: {} }, lineage: {}, selected: null, disposition: {} },
+    initial: { places: { places: [], fields: {} }, lineage: {}, selected: null, seen: {} },
     persist,
-    now: () => 1000,
   });
 const roster = (key = fromKey, events = [] as (typeof lineage)[]) => ({
   documents: [{ key, fence: key === fromKey ? fromFence : toFence }],
@@ -205,6 +205,39 @@ test("Save As publishes the destination and fields in one commit, once", async (
     expect(tabs(shell, [tab]).kind).toBe("committed");
     expect(tabs(shell, []).kind).toBe("committed");
     expect(places(shell).places).toEqual([]);
+    shell.project([], {
+      rows: [
+        {
+          key: "receipt",
+          revision: 4,
+          group: "failed",
+          verb: "failed",
+          what: "Act",
+          where: "",
+          says: null,
+          at: null,
+          url: null,
+          threadId: null,
+          act: null,
+          author: null,
+          basis: null,
+          target: null,
+          delivery: "terminal",
+        },
+      ],
+      directory: [],
+      delivery: { tray: false, looking: [] },
+    });
+    const see = {
+      kind: "see" as const,
+      reads: { Runs: shell.read().Runs.basis },
+      items: [{ id: "receipt", revision: 4 }],
+    };
+    expect(shell.act(see).kind).toBe("committed");
+    expect(shell.act({ ...see, reads: { Runs: shell.read().Runs.basis } })).toEqual({
+      kind: "refused",
+      reason: "stale-revision",
+    });
     const trace = process.env.PE_SHELL_TRACE;
     if (trace) writeFileSync(trace, JSON.stringify(events));
   } finally {
@@ -432,10 +465,9 @@ test("a lineage watermark without its incarnation cursor is a gap, not a skip", 
       places: { places: [], fields: {} },
       lineage: { [lineage.lineageId]: lineage.seq },
       selected: null,
-      disposition: {},
+      seen: {},
     },
     persist: () => {},
-    now: () => 1000,
   });
   await expect(shell.ingest(roster(toKey, [lineage]))).rejects.toThrow(
     "Document lineage sequence gap or conflict in revit: expected 1, received 1",
@@ -506,19 +538,31 @@ test("inventory moves invalidate derived readings and the prior census input sta
     says: null,
     at: null,
     url: null,
+    act: null,
+    author: null,
+    basis: null,
+    target: null,
+    threadId: null,
+    delivery: "ask" as const,
   };
-  shell.project([], [stale], { kind: "success", value: { dialog: true } });
+  shell.project([], {
+    rows: [stale],
+    directory: [],
+    delivery: { tray: false, looking: [] },
+    Machine: { kind: "success", value: { dialog: true } },
+  });
   shell.ingest(roster(toKey));
   expect(shell.matches(inputs)).toBe(false);
   expect(shell.read().Machine.outcome).toMatchObject({ kind: "failure" });
-  expect(shell.read().Attention.outcome).toMatchObject({ value: { rows: [] } });
+  expect(shell.read().Runs.outcome).toMatchObject({ value: { rows: [] } });
 });
 
-test("notice disposition and selected conversation are host-owned", () => {
+test("Register seen cursor and selected conversation are host-owned", () => {
   const shell = owner();
-  shell.project(
-    [{ id: "thread" }],
-    [
+  shell.project([{ id: "thread" }], {
+    directory: [],
+    delivery: { tray: false, looking: [] },
+    rows: [
       {
         key: "notice",
         revision: 1,
@@ -529,15 +573,20 @@ test("notice disposition and selected conversation are host-owned", () => {
         says: null,
         at: null,
         url: null,
+        act: null,
+        author: null,
+        basis: null,
+        target: null,
+        threadId: null,
+        delivery: "ask",
       },
     ],
-  );
-  const attention = shell.read().Attention.basis;
+  });
+  const attention = shell.read().Runs.basis;
   const ack = {
-    kind: "dispose-notice" as const,
+    kind: "see" as const,
     items: [{ id: "notice", revision: 1 }],
-    disposition: "ack" as const,
-    reads: { Attention: attention },
+    reads: { Runs: attention },
   };
   expect(
     shell.act({
@@ -550,10 +599,22 @@ test("notice disposition and selected conversation are host-owned", () => {
   ).toBe("committed");
   expect(shell.act(ack).kind).toBe("committed");
   expect(shell.act(ack)).toEqual({ kind: "refused", reason: "stale-basis" });
-  expect(shell.read().Attention.outcome).toMatchObject({
-    value: { disposition: { notice: { kind: "ack", revision: 1 } } },
+  expect(shell.read().Runs.outcome).toMatchObject({
+    value: { seen: { notice: 1 } },
   });
   expect(shell.read().Threads.outcome).toMatchObject({ value: { selected: "thread" } });
+});
+
+test("the shell contract retires the independent notices Reading and notice snooze", () => {
+  expect(readingRequestSchema.safeParse({ kind: "notices", as: "tray" }).success).toBe(false);
+  expect(
+    shellActSchema.safeParse({
+      kind: "dispose-notice",
+      disposition: "snooze",
+      reads: {},
+      items: [{ id: "receipt", revision: 1 }],
+    }).success,
+  ).toBe(false);
 });
 
 test("the HTTP door rejects blind tab replacement and returns a typed act result", async () => {

@@ -6,6 +6,7 @@ import type {
   OpenFence,
   PlacesFile,
   ThreadHead,
+  NavigationThread,
 } from "@pe/agent-contracts";
 import {
   shellActReads,
@@ -13,13 +14,15 @@ import {
   type ShellAct,
   type ShellActRefusal,
   type ShellActResult,
-  type ShellAttention,
+  type ShellRuns,
+  shellWorkSchema,
   type ShellDispatchFence,
   type ShellDomain,
   type ShellFrame,
   type ShellTransfer,
   type ShellVector,
 } from "../../../packages/agent-contracts/src/shell-state.ts";
+import type { z } from "zod";
 import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { moveFields, moveTab, placeUrl } from "./shell-lineage.ts";
 import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
@@ -32,10 +35,11 @@ export type ShellRoster = Readonly<{
 type Threads = {
   heads: readonly { readonly id: string; readonly head?: ThreadHead }[];
   selected: string | null;
+  directory?: readonly NavigationThread[];
 };
 type Shared = {
   places: PlacesFile;
-  disposition: ShellAttention["disposition"];
+  seen: ShellRuns["seen"];
   selected: string | null;
   lineage: Readonly<Record<string, number>>;
   lineageThrough?: Readonly<Record<string, number>>;
@@ -49,7 +53,8 @@ type Update = Partial<{
     string
   >;
   Places: ReadingOutcome<PlacesFile, string>;
-  Attention: ReadingOutcome<ShellAttention, string>;
+  Work: ReadingOutcome<z.infer<typeof shellWorkSchema>, string>;
+  Runs: ReadingOutcome<ShellRuns, string>;
   Threads: ReadingOutcome<Threads, string>;
 }>;
 type HostFrame<D extends ShellDomain> = Omit<ShellFrame, "domain" | "outcome"> & {
@@ -61,7 +66,6 @@ type Options = {
   incarnation: number;
   initial: Shared;
   persist: (state: Shared) => void;
-  now: () => number;
 };
 
 type MoveLineage = (
@@ -78,7 +82,8 @@ const entries = <T>(read: (domain: ShellDomain) => T) => ({
   Machine: read("Machine"),
   Inventory: read("Inventory"),
   Places: read("Places"),
-  Attention: read("Attention"),
+  Work: read("Work"),
+  Runs: read("Runs"),
   Threads: read("Threads"),
 });
 
@@ -87,7 +92,8 @@ function cutOf(frame: <D extends ShellDomain>(domain: D) => HostFrame<D>): HostC
     Machine: frame("Machine"),
     Inventory: frame("Inventory"),
     Places: frame("Places"),
-    Attention: frame("Attention"),
+    Work: frame("Work"),
+    Runs: frame("Runs"),
     Threads: frame("Threads"),
   });
 }
@@ -126,7 +132,7 @@ type Subscriber = {
   pending: ShellTransfer[];
 };
 
-export function createShellState({ incarnation, initial, persist, now }: Options) {
+export function createShellState({ incarnation, initial, persist }: Options) {
   let shared = immutable(initial);
   let sequence = 0;
   let applyingLineage = false;
@@ -137,7 +143,8 @@ export function createShellState({ incarnation, initial, persist, now }: Options
     Machine: { kind: "failure", error: "Machine has not published" },
     Inventory: { kind: "failure", error: "Inventory has not published" },
     Places: ok(shared.places),
-    Attention: ok({ rows: [], disposition: shared.disposition }),
+    Work: { kind: "failure", error: "Work census has not published" },
+    Runs: ok({ rows: [], seen: shared.seen, delivery: { tray: false, looking: [] } }),
     Threads: ok({ heads: [], selected: shared.selected }),
   };
   let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain]));
@@ -363,31 +370,19 @@ export function createShellState({ incarnation, initial, persist, now }: Options
           ),
         };
       }
-      case "dispose-notice": {
-        const attention = value(cut.Attention.outcome);
-        const records = new Map(Object.entries(shared.disposition));
-        const until = now() + 3_600_000;
+      case "see": {
+        const runs = value(cut.Runs.outcome);
+        const records = new Map(Object.entries(shared.seen));
         for (const { id, revision } of act.items) {
-          if (!attention.rows.some((row) => row.key === id && row.revision === revision))
+          if (!runs.rows.some((row) => row.key === id && row.revision === revision))
             return refuse("missing");
-          const previous = records.get(id);
-          if (previous?.kind === "ack" && previous.revision >= revision)
-            return refuse("stale-revision");
-          records.delete(id);
-          records.set(
-            id,
-            act.disposition === "ack"
-              ? { kind: "ack", revision }
-              : { kind: "snooze", revision, until },
-          );
+          if ((records.get(id) ?? -1) >= revision) return refuse("stale-revision");
+          records.set(id, revision);
         }
-        const disposition = Object.fromEntries([...records].slice(-200));
+        const seen = Object.fromEntries(records);
         return {
           kind: "committed",
-          bases: commit(
-            { Attention: ok({ ...attention, disposition }) },
-            { ...shared, disposition },
-          ),
+          bases: commit({ Runs: ok({ ...runs, seen }) }, { ...shared, seen }),
         };
       }
     }
@@ -417,25 +412,32 @@ export function createShellState({ incarnation, initial, persist, now }: Options
     update(update: Pick<Update, "Machine" | "Inventory">) {
       commit(update);
     },
-    project(heads: Threads["heads"], rows: ShellAttention["rows"], machine?: Update["Machine"]) {
+    project(
+      heads: Threads["heads"],
+      projection: Pick<Update, "Work" | "Machine"> & {
+        rows: ShellRuns["rows"];
+        delivery: ShellRuns["delivery"];
+        directory: readonly NavigationThread[];
+      },
+    ) {
       const targets = (entries: Threads["heads"]) =>
         entries.map(({ id, head }) => [id, head?.targets]);
       const moved = !isDeepStrictEqual(targets(value(cut.Threads.outcome).heads), targets(heads));
-      const rest = moved
-        ? rows.filter(
-            (row) => !row.key.startsWith("work:") && (machine || !row.key.startsWith("machine:")),
-          )
-        : rows;
+      const { Machine, Work, rows, delivery, directory } = projection;
       commit({
         Machine:
-          machine ??
+          Machine ??
           (moved && cut.Machine.outcome.kind === "success"
             ? { kind: "failure", error: "Machine census is awaiting the current thread targets" }
             : undefined),
-        Threads: ok({ heads, selected: shared.selected }),
-        Attention: ok({ rows: rest, disposition: shared.disposition }),
+        Work,
+        Threads: ok({ heads, selected: shared.selected, directory }),
+        Runs: ok({
+          rows: moved ? rows.filter((row) => Machine || !row.key.startsWith("machine:")) : rows,
+          seen: shared.seen,
+          delivery,
+        }),
       });
-      return rest;
     },
     async ingest(
       { documents, sessions, lineage }: ShellRoster,
@@ -481,16 +483,15 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       const inventory = ok({ documents, sessions, saveAs });
       const install = (heads: Threads["heads"] | undefined) => {
         const inventoryMoved = !isDeepStrictEqual(inventory, cut.Inventory.outcome);
-        const attention = cut.Attention.outcome;
-        const dependent =
-          inventoryMoved && attention.kind === "success"
-            ? ok({
-                ...attention.value,
-                rows: attention.value.rows.filter(
-                  (row) => !row.key.startsWith("work:") && !row.key.startsWith("machine:"),
-                ),
-              })
-            : undefined;
+        const runs = value(cut.Runs.outcome);
+        const dependent = inventoryMoved
+          ? ok({
+              ...runs,
+              rows: runs.rows.filter(
+                (row) => !row.key.startsWith("work:") && !row.key.startsWith("machine:"),
+              ),
+            })
+          : undefined;
         const machine =
           inventoryMoved && cut.Machine.outcome.kind === "success"
             ? {
@@ -513,8 +514,12 @@ export function createShellState({ incarnation, initial, persist, now }: Options
             Machine: machine,
             Inventory: inventory,
             Places: ok(places),
-            Attention: dependent,
-            Threads: heads ? ok({ heads, selected: shared.selected }) : undefined,
+            Runs: dependent,
+            Work:
+              inventoryMoved && cut.Work.outcome.kind === "success"
+                ? { kind: "failure", error: "Work census is awaiting the current inventory" }
+                : undefined,
+            Threads: heads ? ok({ ...value(cut.Threads.outcome), heads }) : undefined,
           },
           next,
           applied,

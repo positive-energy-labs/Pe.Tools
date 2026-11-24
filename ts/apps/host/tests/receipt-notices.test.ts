@@ -8,14 +8,12 @@ import {
   harnessEventSchema,
   actionReceiptSchema,
   held,
-  noticeFeedSchema,
+  registerRowSchema,
   persistedActionReceiptSchema,
   routeAddress,
   type HarnessEvent,
-  type NoticeFeed,
-  type ReadingFrame,
 } from "@pe/agent-contracts";
-import { createNoticeFeed, noticeRows, type NoticeSources } from "../src/notice-feed.ts";
+import { buildRuns, type NoticeSources } from "../src/runs.ts";
 import { Effect } from "effect";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { detachedBridge, testJournal } from "./effect-test.ts";
@@ -92,7 +90,7 @@ test.each(["running", "succeeded", "failed"] as const)(
       boundBy: "human",
       lifetime,
     });
-    const rows = noticeRows({ ...none, receipts: [{ revision: 1, action }] }, NOW);
+    const rows = buildRuns({ ...none, receipts: [{ revision: 1, action }] }, NOW);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       where: "Page page:@pages/todo, as the person who pinned it",
@@ -157,7 +155,7 @@ test.each([false, true])(
     const action = await journal.wait(id);
     expect(action).toMatchObject({ state: "succeeded", result });
     const now = Date.parse(action.startedAt);
-    const rows = noticeRows({ ...none, receipts: [{ revision: 1, action }] }, now);
+    const rows = buildRuns({ ...none, receipts: [{ revision: 1, action }] }, now);
     expect(rows).toMatchObject([
       {
         key: `action:${id}`,
@@ -174,7 +172,7 @@ test.each([false, true])(
     expect(action.refusal).toBeUndefined();
     if (action.state !== "succeeded") throw Error("script did not settle");
     expect(
-      noticeRows(
+      buildRuns(
         { ...none, receipts: [{ revision: 2, action: { ...action, result: { held: null } } }] },
         now,
       ),
@@ -195,7 +193,7 @@ test("a retained guard refusal carries the guard's identity through to its one n
     }),
   );
   expect(action.refusal).toMatchObject({ identity });
-  const rows = noticeRows({ ...none, receipts: [{ revision: 1, action }] }, NOW);
+  const rows = buildRuns({ ...none, receipts: [{ revision: 1, action }] }, NOW);
   expect(rows).toMatchObject([
     { verb: "held", url: routeAddress("chat").link({}, { thread: origin.threadId }) },
   ]);
@@ -221,13 +219,13 @@ test.each(["stale", "invalid"] as const)(
       notDispatched: true,
       refusal: kind === "stale" ? { kind, consumed: [] } : { kind },
     });
-    const [row] = noticeRows({ ...none, receipts: [{ revision: 1, action }] }, NOW);
+    const [row] = buildRuns({ ...none, receipts: [{ revision: 1, action }] }, NOW);
     expect(row).toMatchObject({ group: "failed", verb: kind === "stale" ? "stale" : "refused" });
   },
 );
 
 test("every source speaks in its own words, grouped waits, working, interrupted, failed, unread", () => {
-  const rows = noticeRows(
+  const rows = buildRuns(
     {
       ...none,
       threads: [
@@ -279,13 +277,13 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
     NOW,
   );
   const by = Object.fromEntries(rows.map((row) => [row.key, row]));
-  expect(rows.map((row) => row.group)).toEqual([
+  expect(rows.map((row) => row.group).sort()).toEqual([
+    "failed",
+    "failed",
+    "interrupted",
+    "unread",
     "waits",
     "working",
-    "interrupted",
-    "failed",
-    "failed",
-    "unread",
   ]);
   expect(by["thread:cut"]?.act).toEqual({ kind: "resume", threadId: "cut" });
   // A harness death says one sentence; its stderr is the detail to copy.
@@ -302,7 +300,7 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
   expect(by["action:a2"]).toMatchObject({ group: "waits", verb: "unknown" });
   expect(by["action:a3"]).toBeUndefined();
   // Every row is the contract's.
-  noticeFeedSchema.parse({ id: 0, tray: false, rows });
+  registerRowSchema.array().parse(rows);
 });
 
 test("a held model act is one row that waits on the person, in held words", () => {
@@ -332,7 +330,7 @@ test("a held model act is one row that waits on the person, in held words", () =
       refusal,
     }),
   });
-  const rows = noticeRows(
+  const rows = buildRuns(
     { ...none, receipts: [door("h1", at), door("old", "2026-11-09T11:00:00.000Z")] },
     NOW,
   );
@@ -342,12 +340,12 @@ test("a held model act is one row that waits on the person, in held words", () =
   expect(rows[0]!.says).toMatch(/^Held, not done/);
   // Held is never worded as the person saying no.
   for (const row of rows) expect(row.says).not.toMatch(/refus|reject|declin|denied/i);
-  expect(rows[0]!.act).toBeUndefined();
-  noticeFeedSchema.parse({ id: 0, tray: false, rows });
+  expect(rows[0]!.act).toBeNull();
+  registerRowSchema.array().parse(rows);
 });
 
 test("a direct send is an unread notice naming its file and destination", () => {
-  const rows = noticeRows(
+  const rows = buildRuns(
     {
       ...none,
       stored: [
@@ -366,71 +364,11 @@ test("a direct send is an unread notice naming its file and destination", () => 
   expect(rows).toMatchObject([
     { group: "unread", verb: "sent", what: "spec.pdf", where: "LlamaCloud" },
   ]);
-  expect(rows[0]!.act).toBeUndefined();
-  noticeFeedSchema.parse({ id: 0, tray: false, rows });
+  expect(rows[0]!.act).toBeNull();
+  registerRowSchema.array().parse(rows);
 });
 
 afterEach(() => vi.useRealTimers());
-
-function reading(sources: () => NoticeSources) {
-  let changed: (() => void) | undefined;
-  let subscriptions = 0;
-  const feed = createNoticeFeed({
-    build: () => ({ id: 41, rows: noticeRows(sources(), NOW) }),
-    commit: (built) => built,
-    subscribe: (fire) => {
-      subscriptions++;
-      changed = fire;
-      return () => (changed = undefined);
-    },
-  });
-  const follow = (as?: "tray") => {
-    const frames: ReadingFrame[] = [];
-    const release = feed.observe({ kind: "notices", ...(as ? { as } : {}) }, (f) =>
-      frames.push(f),
-    )!;
-    const feeds = () => frames.map((f) => (f as { value: NoticeFeed }).value);
-    return { frames, feeds, release };
-  };
-  return {
-    feed,
-    follow,
-    change: () => changed?.(),
-    watching: () => changed !== undefined,
-    subscriptions: () => subscriptions,
-  };
-}
-
-test("a burst of source changes is one frame; a rebuild that changes nothing sends none", () => {
-  vi.useFakeTimers();
-  let now = thread("t", { state: "running" }, events({ kind: "prompt", text: "go" }));
-  const h = reading(() => ({ ...none, threads: [now] }));
-  const web = h.follow();
-  expect(web.feeds()).toHaveLength(1);
-  expect(web.feeds()[0]).toMatchObject({
-    id: 41,
-    tray: false,
-    rows: [{ key: "thread:t", group: "working", revision: 1 }],
-  });
-  // The turn ends: its events land, then the summary, then a receipt; one feed comes of them.
-  now = thread(
-    "t",
-    { state: "idle" },
-    events({ kind: "prompt", text: "go" }, { kind: "turn_end", stopReason: "end_turn" }),
-    1,
-  );
-  h.change();
-  h.change();
-  h.change();
-  vi.advanceTimersByTime(100);
-  expect(web.feeds()).toHaveLength(2);
-  expect(web.feeds()[1]?.rows[0]).toMatchObject({ group: "unread", revision: 2 });
-  h.change();
-  vi.advanceTimersByTime(100);
-  expect(web.feeds()).toHaveLength(2);
-  web.release();
-  h.feed.close();
-});
 
 test("revisions are the sources' own: a restarted host builds the same revisions", () => {
   const sources = {
@@ -438,43 +376,39 @@ test("revisions are the sources' own: a restarted host builds the same revisions
     threads: [thread("t", { state: "running" }, events({ kind: "prompt", text: "go" }))],
     receipts: [receipt("a", "failed", 5, "x")],
   };
-  const first = reading(() => sources)
-    .follow()
-    .feeds()[0]!;
-  const again = reading(() => sources)
-    .follow()
-    .feeds()[0]!;
-  expect(again.rows.map((r) => r.revision)).toEqual(first.rows.map((r) => r.revision));
-  expect(first.rows.map((r) => r.revision)).toEqual([1, 5]);
+  const first = buildRuns(sources, NOW);
+  expect(buildRuns(sources, NOW + 1).map((row) => row.revision)).toEqual(
+    first.map((row) => row.revision),
+  );
+  expect(first.map((row) => row.revision)).toEqual([1, 5]);
 });
 
-test("a tray follower says tray to everyone, and only its rows carry attended", () => {
-  const h = reading(() => ({
-    ...none,
-    threads: [thread("t", { state: "running" }, events({ kind: "prompt", text: "go" }))],
-  }));
-  const web = h.follow();
-  const tray = h.follow("tray");
-  expect(web.feeds().at(-1)?.tray).toBe(true);
-  h.feed.beat("tab-1", { thread: "t", visible: true, focused: true });
-  expect(tray.feeds().at(-1)?.rows[0]?.attended).toBe(true);
-  expect(web.feeds().at(-1)?.rows[0]?.attended).toBeUndefined();
-  h.feed.beat("tab-1", { thread: "t", visible: false, focused: false });
-  expect(tray.feeds().at(-1)?.rows[0]?.attended).toBeUndefined();
-  tray.release();
-  expect(web.feeds().at(-1)?.tray).toBe(false);
-  web.release();
-});
-
-test("the sources are watched only while someone follows", () => {
-  const h = reading(() => none);
-  expect(h.watching()).toBe(false);
-  const a = h.follow();
-  const b = h.follow();
-  expect(h.subscriptions()).toBe(1);
-  a.release();
-  expect(h.watching()).toBe(true);
-  b.release();
-  expect(h.watching()).toBe(false);
-  expect(h.feed.observe({ kind: "threads" }, () => {})).toBeUndefined();
+test("Run attribution and thread identity come from the receipt, along with its revision", () => {
+  const action = receipt("misleading", "failed", 37).action;
+  const caller = { kind: "external-mcp", context: "mcp-context", label: "Pea" } as const;
+  const rows = buildRuns(
+    {
+      ...none,
+      receipts: [
+        { revision: 37, action: { ...action, caller } },
+        { revision: 38, action: { ...action, id: "for-thread" } },
+      ],
+    },
+    NOW,
+  );
+  expect(rows).toEqual([
+    expect.objectContaining({
+      key: "action:misleading",
+      where: "Pea",
+      author: caller,
+      threadId: null,
+      revision: 37,
+    }),
+    expect.objectContaining({
+      key: "action:for-thread",
+      author: action.caller,
+      threadId: "t1",
+      revision: 38,
+    }),
+  ]);
 });

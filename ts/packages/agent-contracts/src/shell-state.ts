@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
-import { noticeRowSchema } from "./notice-feed.ts";
+import { registerRowSchema } from "./notice-feed.ts";
+import { navigationSnapshotSchema } from "./navigation.ts";
 import { placesFileSchema } from "./places.ts";
 
-export const shellDomains = ["Machine", "Inventory", "Places", "Attention", "Threads"] as const;
+export const shellDomains = ["Machine", "Inventory", "Places", "Threads", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
 const domain = z.enum(shellDomains);
 const counter = z.int().nonnegative();
@@ -17,15 +18,13 @@ export const shellVectorSchema = z.record(domain, shellBasisSchema);
 export type ShellVector = z.infer<typeof shellVectorSchema>;
 const reads = z.partialRecord(domain, shellBasisSchema);
 
-export const noticeDispositionSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("ack"), revision: counter }),
-  z.strictObject({ kind: z.literal("snooze"), revision: counter, until: counter }),
-]);
-export const shellAttentionSchema = z.strictObject({
-  rows: z.array(noticeRowSchema),
-  disposition: z.record(z.string(), noticeDispositionSchema),
+export const shellRunsSchema = z.strictObject({
+  rows: z.array(registerRowSchema),
+  seen: z.record(z.string(), counter),
+  delivery: z.strictObject({ tray: z.boolean(), looking: z.array(z.string()) }),
 });
-export type ShellAttention = z.infer<typeof shellAttentionSchema>;
+export type ShellRuns = z.infer<typeof shellRunsSchema>;
+export const shellWorkSchema = navigationSnapshotSchema.omit({ threads: true });
 
 export const shellActSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("replace-tabs"), reads, places: placesFileSchema.shape.places }),
@@ -40,13 +39,12 @@ export const shellActSchema = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("select-thread"), reads, thread: z.string().min(1).nullable() }),
   z.strictObject({
-    kind: z.literal("dispose-notice"),
+    kind: z.literal("see"),
     reads,
     items: z
       .array(z.strictObject({ id: z.string().min(1), revision: counter }))
       .min(1)
       .max(200),
-    disposition: z.enum(["ack", "snooze"]),
   }),
 ]);
 export type ShellAct = z.infer<typeof shellActSchema>;
@@ -55,7 +53,7 @@ export const shellActReads = {
   "replace-tabs": ["Places"],
   "write-fields": ["Inventory", "Places"],
   "select-thread": ["Threads"],
-  "dispose-notice": ["Attention"],
+  see: ["Runs"],
   native: ["Inventory"],
 } as const satisfies Record<ShellAct["kind"] | "native", readonly ShellDomain[]>;
 

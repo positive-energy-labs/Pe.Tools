@@ -5,7 +5,7 @@ import type { OpenContext } from "./open-fields";
 import type { RunVerb } from "@pe/web-kernel/route/typed-route";
 type OpenVerb = "start" | "open" | "close" | "stop" | "restart";
 /** What the owner reads: a pane's draw context, or the mount itself where no pane is drawn (the companion
- *  controls), so the reading may be value-less. `/sessions` passes the three verbs it declares. */
+ *  controls), so the reading may be value-less. */
 export type OpenSource<V extends OpenVerb = OpenVerb> = {
   verb(id: NoInfer<V>): RunVerb;
   readonly value: ReadingState<OpenContext["value"]["value"]>;

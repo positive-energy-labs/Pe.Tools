@@ -9,17 +9,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { z } from "zod";
-import {
-  address,
-  bindWork,
-  emptyThreadLifecycle,
-  navigationSnapshotSchema,
-  workKey,
-} from "@pe/agent-contracts";
+import { address, bindWork, emptyThreadLifecycle, workKey } from "@pe/agent-contracts";
 import { RouteWorkspace, type RouteWorkspaceRegistration } from "@pe/runtime";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
-import { readNavigation } from "../src/navigation.ts";
+import { readWorkCensus, threadDirectory as directoryThreads } from "../src/navigation.ts";
 import type { HarnessThreadsOptions } from "../src/harness/threads.ts";
 
 const directories: string[] = [];
@@ -61,12 +55,10 @@ test("HTTP navigation preserves the Work address across open, ambiguous and clos
     registrations: [registration()],
     store,
     heads: { observe: () => () => {} },
-    navigation: { threads: async () => [], documents: async () => documents },
+    navigation: { documents: async () => documents },
   });
-  const read = async () =>
-    navigationSnapshotSchema.parse(
-      await (await app.fetch(new Request("http://host/pe/navigation"))).json(),
-    );
+  const read = () => readWorkCensus(app.workspace);
+  expect((await app.fetch(new Request("http://host/pe/navigation"))).status).toBe(404);
   const linked = (await read()).works[0]!;
   const url = new URL(linked.url!, "http://host");
   expect(url.pathname).toBe("/families");
@@ -138,16 +130,9 @@ test("Pea navigation reads real persisted harness summaries and preserves thread
   const threads = await harnessThreads({ ...options, runs: registryService() });
   const before = await bytes(threadDirectory);
   try {
-    const workspace = new RouteWorkspace({
-      registrations: [],
-      store: fileRouteDocumentStore(stateFixture(join(directory, "work"))),
-    });
-    const snapshot = await readNavigation(workspace, {
-      threads: async () => (await threads.fetch(new Request("http://host/pe/threads"))).json(),
-      documents: async () => [],
-    });
-    expect(snapshot.threads).toHaveLength(1);
-    expect(snapshot.threads[0]).toMatchObject({
+    const views = directoryThreads(threads.historySnapshot());
+    expect(views).toHaveLength(1);
+    expect(views[0]).toMatchObject({
       id,
       route: "chat",
       label: "Actual saved conversation",

@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { actionReceiptSchema, actionStepSchema, type Touched } from "@pe/agent-contracts";
 import { readNativeReceipt } from "../src/native-receipts.ts";
-import { noticeRows } from "../src/notice-feed.ts";
+import { buildRuns } from "../src/runs.ts";
 import { originalProcess, sdkEnvelope } from "./native-receipt-fixture.ts";
 
 const lost = {
@@ -74,7 +74,7 @@ test.each(
       recovery: [],
       startedAt: "2026-11-12T00:00:00Z",
     });
-    const rows = noticeRows({ ...sources, receipts: [{ revision: 1, action: receipt }] }, 0);
+    const rows = buildRuns({ ...sources, receipts: [{ revision: 1, action: receipt }] }, 0);
     expect(rows.filter((row) => row.key === "native:capture-step")).toMatchObject([
       { verb: touched.kind },
     ]);
@@ -82,7 +82,7 @@ test.each(
     if (unauthorized) expect(rows[0]).toMatchObject({ key: "action:capture", verb: "failed" });
     // src/action-journal.ts ActionJournal.invoke mints step.id with randomUUID() for the SDK requestId; resumes keep
     // those steps under the same receipt id. Thus native:${step.id} identifies one terminal.
-    const next = noticeRows({ ...sources, receipts: [{ revision: 2, action: receipt }] }, 1);
+    const next = buildRuns({ ...sources, receipts: [{ revision: 2, action: receipt }] }, 1);
     expect(next.filter((row) => row.key === "native:capture-step")).toEqual(
       rows.filter((row) => row.key === "native:capture-step"),
     );
@@ -131,7 +131,7 @@ test.each(["failed", "incomplete"])("native unknown appends to the %s parent not
     recovery: [],
     startedAt: "2026-11-12T00:00:00Z",
   });
-  const rows = noticeRows({ ...sources, receipts: [{ revision: 3, action: receipt }] }, 0);
+  const rows = buildRuns({ ...sources, receipts: [{ revision: 3, action: receipt }] }, 0);
   expect(rows.find((row) => row.key === "native:capture-step")).toMatchObject({
     revision: 0,
     verb: "unknown",
@@ -140,7 +140,7 @@ test.each(["failed", "incomplete"])("native unknown appends to the %s parent not
   if (state === "incomplete") expect(parent?.says).toContain("clean up before running it again");
   expect(parent).toMatchObject({ revision: 3, url: "/settings?section=%22revit%22#align-addins" });
   expect(rows).toHaveLength(2);
-  const next = noticeRows({ ...sources, receipts: [{ revision: 4, action: receipt }] }, 1);
+  const next = buildRuns({ ...sources, receipts: [{ revision: 4, action: receipt }] }, 1);
   expect(next.find((row) => row.key === "action:parent")?.revision).toBe(4);
   expect(next.find((row) => row.key === "native:capture-step")).toEqual(
     rows.find((row) => row.key === "native:capture-step"),

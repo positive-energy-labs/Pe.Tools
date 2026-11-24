@@ -1,20 +1,20 @@
 // @vitest-environment jsdom
-/**
- * Slice 6 falsifier, one notice feed (ADR 0035 rule 7): home Activity, tray Activity and the
- * Mod+Shift+K overlay draw the host's `notices` Reading as it is, with no browser join of thread
- * summaries, `actions.read` and Works. Every other source is dead here: a row can only come from
- * the feed.
- */
-import { type NoticeFeed } from "@pe/agent-contracts";
+import type { ShellRuns } from "@pe/agent-contracts";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
-const feed: NoticeFeed = {
-  id: 7,
-  tray: false,
+const feed: ShellRuns = {
+  seen: {},
+  delivery: { tray: false, looking: [] },
   rows: [
     {
       key: "thread:t1",
+      act: null,
+      author: null,
+      basis: null,
+      target: null,
+      threadId: "t1",
+      delivery: "ask",
       group: "waits",
       revision: 1,
       verb: "held",
@@ -26,6 +26,12 @@ const feed: NoticeFeed = {
     },
     {
       key: "action:a1",
+      act: null,
+      author: null,
+      basis: null,
+      target: null,
+      threadId: null,
+      delivery: "terminal",
       group: "failed",
       revision: 1,
       verb: "failed",
@@ -39,11 +45,15 @@ const feed: NoticeFeed = {
   ],
 };
 
-vi.mock("#/host/resource-state", async (actual) => ({
-  ...(await actual<typeof import("#/host/resource-state")>()),
-  useReading: (request: { kind: string } | null) =>
-    request?.kind === "notices" ? { state: "ready", observation: feed } : { state: "absent" },
+vi.mock("#/host/resource-stream", () => ({
+  shellReadings: () => ({
+    latest: () => cut,
+    subscribe: () => () => {},
+  }),
 }));
+const cut = {
+  Runs: { basis: { incarnation: 1, epoch: 0, rev: 0 }, outcome: { kind: "success", value: feed } },
+};
 // Dead sources: the join that the feed replaces finds nothing here.
 vi.mock("#/workbench/provider/harness-client", () => ({
   harnessClient: () => ({ summaries: () => () => {} }),
@@ -57,9 +67,9 @@ vi.mock("#/navigation/state", () => ({
 }));
 afterEach(cleanup);
 
-const GAP = "Activity must read the host notice feed";
+const GAP = "Activity must read the host Register";
 
-test("red (slice 6 seam c): home Activity reads the notice feed", async () => {
+test("red (slice 6 seam c): home Activity reads the Register", async () => {
   const { Ledger } = await import("./ledger");
   const { LEDGER_PRESENTATIONS } = await import("./ledger-model");
   render(<Ledger presentation={LEDGER_PRESENTATIONS.home} />);
@@ -68,14 +78,14 @@ test("red (slice 6 seam c): home Activity reads the notice feed", async () => {
   expect(screen.queryByRole("button", { name: /Confirm: send/ })).toBeNull();
 });
 
-test("red (slice 6 seam c): tray Activity reads the notice feed", async () => {
+test("red (slice 6 seam c): tray Activity reads the Register", async () => {
   const { Ledger } = await import("./ledger");
   const { LEDGER_PRESENTATIONS } = await import("./ledger-model");
   render(<Ledger presentation={LEDGER_PRESENTATIONS.tray} />);
   expect(screen.queryByText("Wiring"), GAP).not.toBeNull();
 });
 
-test("red (slice 6 seam c): the Mod+Shift+K overlay and its empty state read the notice feed", async () => {
+test("red (slice 6 seam c): the Mod+Shift+K overlay and its empty state read the Register", async () => {
   const { useLedgerList } = await import("./ledger");
   const { LEDGER_PRESENTATIONS } = await import("./ledger-model");
   let seen: { status: string; labels: string[] } | null = null;
@@ -94,13 +104,14 @@ test("red (slice 6 seam c): the Mod+Shift+K overlay and its empty state read the
 });
 
 test("a tier-save feed row exposes its stored receipt in the overlay DOM", async () => {
-  const { noticeRows, SETTING_WRITE_PLACE } = await import("../../../host/src/notice-feed.ts");
+  const { buildRuns } = await import("../../../host/src/runs.ts");
+  const { SETTING_WRITE_PLACE } = await import("../../../host/src/stored-notice-facts.ts");
   const { Ledger } = await import("./ledger");
   const { LEDGER_PRESENTATIONS } = await import("./ledger-model");
   const receipt = "165c9d43-0e40-457b-b4fa-53d2477964e9";
   const reason = `kaitp set 800 at pipes criteria.velocityLimitFpm.supply in the project home. Receipt ${receipt}.`;
   const before = feed.rows;
-  feed.rows = noticeRows(
+  feed.rows = buildRuns(
     {
       threads: [],
       receipts: [],
@@ -135,7 +146,7 @@ test("a tier-save feed row exposes its stored receipt in the overlay DOM", async
   }
 });
 test("discard paths and harness stderr stay behind the overlay row tooltip", async () => {
-  const { noticeRows } = await import("../../../host/src/notice-feed.ts");
+  const { buildRuns } = await import("../../../host/src/runs.ts");
   const { Ledger } = await import("./ledger");
   const { LEDGER_PRESENTATIONS } = await import("./ledger-model");
   const now = Date.now();
@@ -145,7 +156,7 @@ test("discard paths and harness stderr stay behind the overlay row tooltip", asy
   const writeText = vi.fn(async () => {});
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   const before = feed.rows;
-  feed.rows = noticeRows(
+  feed.rows = buildRuns(
     {
       threads: [
         {
@@ -176,7 +187,7 @@ test("discard paths and harness stderr stay behind the overlay row tooltip", asy
             },
           ],
         },
-      ] as unknown as Parameters<typeof noticeRows>[0]["threads"],
+      ] as unknown as Parameters<typeof buildRuns>[0]["threads"],
       receipts: [],
       works: [],
       machine: null,

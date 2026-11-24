@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { noticeFeedSchema, readingFrameSchema, type NoticeRow } from "@pe/agent-contracts";
+import type { RegisterRow } from "@pe/agent-contracts";
 import type { NativeMessageEvent } from "@pe/host-contracts/native-adapter";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -15,31 +15,19 @@ vi.mock("#/workbench/provider/harness-client", async (actual) => ({
   harnessClient: () => ({ prompt, cancel }),
 }));
 
-// The feed is a key on the tab's one Readings stream. Each follower is stood in as the key it
-// asked for (`url` carries it) and the door its frames arrive through.
-vi.mock("#/host/resource-stream", async (actual) => ({
-  ...(await actual<typeof import("#/host/resource-stream")>()),
-  shellReadings: () => ({
-    read: () => ({
-      Attention: {
-        basis: { incarnation: 1, epoch: 0, rev: 1 },
-        outcome: { kind: "success", value: { rows: attentionRows, disposition: {} } },
-      },
-    }),
-    subscribe: () => () => {},
-  }),
-  peReadings: {
-    subscribe: (request: unknown, listener: (frame: unknown) => void) => {
-      streams.push({
-        url: `/pe/resources?keys=${encodeURIComponent(JSON.stringify([request]))}`,
-        onmessage: (message) => listener(JSON.parse(message.data)),
-      });
-      return () => {};
-    },
-    onResync: () => () => {},
-    dirty: () => {},
+let take: ((row: RegisterRow) => void) | undefined;
+vi.mock("./notice-follow", async (actual) => ({
+  ...(await actual<typeof import("./notice-follow")>()),
+  followNotices: (surface: string, use: (row: RegisterRow) => void) => {
+    expect(surface).toBe("tray");
+    take = use;
+    return () => {
+      take = undefined;
+    };
   },
 }));
+vi.mock("#/host/pe-client", () => ({ peClient: { call: vi.fn(async () => ({ ok: true })) } }));
+vi.mock("#/host/resource-stream", () => ({ followBeat: () => () => {} }));
 
 const base = {
   group: "waits",
@@ -47,8 +35,13 @@ const base = {
   where: "Claude",
   at: null,
   url: "/pea?thread=t1",
+  author: null,
+  basis: null,
+  target: null,
+  threadId: "t1",
+  delivery: "terminal",
 } as const;
-const finished: NoticeRow = {
+const finished: RegisterRow = {
   ...base,
   key: "thread:t2",
   group: "unread",
@@ -57,8 +50,9 @@ const finished: NoticeRow = {
   says: "Resized **41 of 43** pipes.",
   act: { kind: "reply", threadId: "t1" },
 };
-const revit: NoticeRow = {
+const revit: RegisterRow = {
   ...base,
+  act: null,
   key: "action:a3",
   group: "failed",
   verb: "failed",
@@ -70,18 +64,7 @@ const revit: NoticeRow = {
 
 let postMessage: ReturnType<typeof vi.fn<(message: string) => void>>;
 let listeners: Set<(event: NativeMessageEvent) => void>;
-/** The host's notice feed as the card's follower sees it: each frame is the whole feed. */
-let streams: { url: string; onmessage: ((m: MessageEvent<string>) => void) | null }[];
-let attentionRows: NoticeRow[];
-const feed = (value: unknown) => {
-  attentionRows = noticeFeedSchema.safeParse(value).data?.rows ?? attentionRows;
-  act(() =>
-    streams.at(-1)!.onmessage?.({
-      data: JSON.stringify(readingFrameSchema.parse({ kind: "snapshot", key: "k", value })),
-    } as MessageEvent<string>),
-  );
-};
-const show = (...rows: NoticeRow[]) => feed({ id: 1, tray: true, rows });
+const show = (...rows: RegisterRow[]) => act(() => rows.forEach((row) => take?.(row)));
 const card = () => screen.queryByRole("status", { name: "notice" });
 beforeEach(() => {
   vi.stubGlobal(
@@ -91,8 +74,6 @@ beforeEach(() => {
       disconnect() {}
     },
   );
-  streams = [];
-  attentionRows = [];
   postMessage = vi.fn<(message: string) => void>();
   listeners = new Set();
   window.chrome = {
@@ -103,15 +84,6 @@ beforeEach(() => {
     },
   };
   for (const door of [prompt, cancel]) door.mockReset();
-  // A card that followed before: its first feed raises what moved, not a baseline.
-  const store = new Map<string, string>([["pe.notices.card-seen", "{}"]]);
-  Object.defineProperty(window, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => void store.set(key, value),
-    },
-  });
 });
 afterEach(() => {
   cleanup();
@@ -120,56 +92,25 @@ afterEach(() => {
   delete window.chrome;
 });
 
-test("the card tells the tray it can take notices only once it listens", () => {
+test("the mounted card listens for the native hide message", () => {
   expect(listeners.size).toBe(0);
   render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture />);
   expect(listeners.size).toBe(1);
-  expect(postMessage).toHaveBeenCalledWith(JSON.stringify({ type: "notice-ready" }));
+  expect(postMessage).not.toHaveBeenCalled();
 });
 
-test("the card follows the feed as the tray, and a malformed feed never enters it", () => {
-  render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture />);
-  expect(new URL(streams[0]!.url, "http://host").searchParams.get("keys")).toBe(
-    JSON.stringify([{ kind: "notices", as: "tray" }]),
-  );
-  feed({ id: 1, tray: true, rows: [{ key: "bad", revision: 1 }] });
-  expect(card()).toBeNull();
+test("the tray draws a committed Register row and hands size and hide to its native window", () => {
+  render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />);
   show(revit);
   expect(screen.getByText("1/1")).toBeTruthy();
-});
-
-test("a fixture card refuses to reply for Pea", () => {
-  render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture />);
-  show(finished);
-  fireEvent.change(screen.getByRole("textbox", { name: "reply to Pea" }), {
-    target: { value: "go" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  expect(prompt).not.toHaveBeenCalled();
-});
-
-test("a row someone is looking at (attended) raises no card", () => {
-  render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture />);
-  show({ ...finished, attended: true });
-  expect(card()).toBeNull();
-});
-
-test("a first follow records the feed and raises nothing earlier", () => {
-  window.localStorage.setItem("pe.notices.card-seen", "null");
-  render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture />);
-  show(revit);
-  expect(card()).toBeNull();
-  show(revit, finished);
-  expect(screen.getByText("1/1")).toBeTruthy();
-});
-
-test("a dismissed card does not come back from a replay of the same revision", () => {
-  render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture />);
-  show(revit);
+  expect(postMessage).toHaveBeenCalledWith(expect.stringContaining('"type":"notice-card"'));
   fireEvent.click(screen.getByRole("button", { name: "dismiss" }));
   expect(card()).toBeNull();
-  show(revit);
-  expect(card()).toBeNull();
-  show({ ...revit, revision: 2 });
-  expect(card()).not.toBeNull();
+  expect(postMessage).toHaveBeenCalledWith(JSON.stringify({ type: "notice-hide" }));
+});
+
+test("the card replies through the typed thread action", () => {
+  render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />);
+  show(finished);
+  expect(screen.getByRole("textbox", { name: "reply to Pea" })).toBeTruthy();
 });

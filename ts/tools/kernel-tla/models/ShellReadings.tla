@@ -3,7 +3,7 @@ EXTENDS KernelBasis, Sequences, FiniteSets
 
 CONSTANTS Mutant, MaxCommits, Cap
 
-Domains == {"Machine", "Inventory", "Places", "Attention", "Threads"}
+Domains == {"Machine", "Inventory", "Places", "Threads", "Work", "Runs"}
 FromKey == "fromKey"
 ToKey == "toKey"
 DocumentKeys == {FromKey, ToKey}
@@ -17,7 +17,8 @@ InitValues ==
                     fields |-> [k \in DocumentKeys |-> IF k = FromKey
                                  THEN [rev |-> 1, text |-> "parked", stamp |-> 1] ELSE EmptyField],
                     work   |-> [k \in DocumentKeys |-> IF k = FromKey THEN "old" ELSE ""]],
-     Attention |-> [disposition |-> "open"],
+     Work |-> [revision |-> 0],
+     Runs |-> [seen |-> FALSE],
      Threads   |-> [target |-> FromKey]]
 
 Snapshot(values, bases) == [values |-> values, bases |-> bases]
@@ -116,12 +117,12 @@ PublishOpen ==
     /\ Host.values.Inventory.open # nativeOpen
     /\ Update([Host.values EXCEPT !.Inventory.open = nativeOpen])
 
-SetAside ==
+See ==
     /\ ~applying
     /\ Ready
-    /\ browser.shown.Attention.basis = Host.bases.Attention
-    /\ Host.values.Attention.disposition = "open"
-    /\ Update([Host.values EXCEPT !.Attention.disposition = "set-aside"])
+    /\ browser.shown.Runs.basis = Host.bases.Runs
+    /\ ~Host.values.Runs.seen
+    /\ Update([Host.values EXCEPT !.Runs.seen = TRUE])
 
 Rollover(reason) == ~applying /\ Commit(Host.values, reason)
 
@@ -187,7 +188,7 @@ EditFields(key) ==
            [rev |-> @.rev + 1, text |-> "second", stamp |-> Newest(Host.values.Places.fields) + 1]])
 
 HostStep ==
-    /\ \/ /\ \/ PollMachine \/ SampleInventory \/ PublishOpen \/ SetAside \/ Detach
+    /\ \/ /\ \/ PollMachine \/ SampleInventory \/ PublishOpen \/ See \/ Detach
              \/ \E reason \in {"incarnation", "epoch"} : Rollover(reason)
              \/ \E key \in DocumentKeys : EditFields(key)
           /\ UNCHANGED applying

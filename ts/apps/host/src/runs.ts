@@ -1,22 +1,6 @@
-/**
- * The one notice feed (ADR 0035 rule 7): the host's `notices` Reading serves a `NoticeFeed`, every
- * row that needs a person or tells one what happened, grouped waits, working, interrupted, failed,
- * unread. Push (the tray card, the OS notification) and pull (home and tray Activity, Mod+Shift+K)
- * read these rows; nothing else projects receipts into cards or joins threads in the browser.
- * Sources, all host-owned: thread summaries and each waiting thread's open ask, action receipts,
- * Works with staged edits, the Machine's attention lines, and the machine's stored-file notices
- * (ADR 0039: one durable line per stored file that did not decode).
- *
- * Plain functions, not Effect: this sits beside the thread store's Readings in the
- * `observeHostResource` island (ADR 0029 phase 5 converts them together).
- */
-import { opendir } from "node:fs/promises";
-import { join } from "node:path";
 import {
   attention,
   invocationOutcome,
-  NOTICE_GROUPS,
-  readingKey,
   routeAddress,
   scriptHoldResultSchema,
   type ActionReceipt,
@@ -24,76 +8,19 @@ import {
   type HarnessThreadSummary,
   type Machine,
   type NavigationWork,
-  type NoticeFeed,
   type NoticeRow,
-  type ReadingFrame,
-  type ReadingRequest,
+  type RegisterRow,
 } from "@pe/agent-contracts";
 import { HOST_RESTARTED } from "@pe/agent-contracts/chat-state";
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
-import type { ThreadPresence } from "@pe/host-contracts/pe-api";
-import { noFirmHomeText, type FirmHome } from "@pe/host-contracts/product-paths";
-import { note, sha256Hex, type StoredNotice, type StateRoot } from "@pe/host-contracts/kinds";
-import { hostState } from "./host-ownership.ts";
-
-/** The Place a no-firm-home notice is filed under; its row is a finding, not a file that did not decode. */
-const FIRM_HOME_PLACE = "Firm home";
-const EARLIER_WORK_PLACE = "Work saved by an earlier version";
-/** A setting saved at a home tier (homes MAP slice 6b): the row says what happened; nothing was refused. */
-export const SETTING_WRITE_PLACE = "Setting saved";
-
-async function holdsFileAsync(path: string): Promise<boolean> {
-  for await (const entry of await opendir(path))
-    if (entry.isFile() || (entry.isDirectory() && (await holdsFileAsync(join(path, entry.name)))))
-      return true;
-  return false;
-}
-
-/** Run after the async home census; old Work is noticed without blocking requests. */
-export async function noteEarlierWork(
-  user: string,
-  machine: StateRoot = hostState(),
-): Promise<void> {
-  const path = join(user, "Work");
-  try {
-    if (await holdsFileAsync(path)) noteEarlierWorkFinding(path, machine);
-  } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
-      console.warn(`Could not check earlier Work at '${path}': ${String(error)}`);
-  }
-}
-
-function noteEarlierWorkFinding(path: string, machine: StateRoot) {
-  note(machine, {
-    class: "keep",
-    place: EARLIER_WORK_PLACE,
-    path,
-    sha256: sha256Hex("earlier-version-work-folder"),
-    reason: `Work saved by an earlier version is at ${path}. This version no longer reads it. Nothing was changed or deleted. You may delete the folder.`,
-  });
-}
-
-/**
- * Tell a person once to set their firm home in Settings. Repeated starts de-duplicate the notice.
- */
-export function noteNoFirmHome(firm: FirmHome, machine: StateRoot = hostState()): void {
-  const places = firm.looked;
-  if (firm.root || !places.length) return;
-  const reason = noFirmHomeText(firm);
-  note(machine, {
-    class: "keep",
-    place: FIRM_HOME_PLACE,
-    path: places[0]!,
-    sha256: sha256Hex(reason),
-    reason,
-  });
-}
+import type { StoredNotice } from "@pe/host-contracts/kinds";
+import { EARLIER_WORK_PLACE, FIRM_HOME_PLACE, SETTING_WRITE_PLACE } from "./stored-notice-facts.ts";
 
 /**
  * A row as built. Its revision is its source's own durable counter (a thread's last seq, a
  * receipt's revision, a Work's revision), so a host restart moves no revision and raises no card.
  */
-export type NoticeDraft = Omit<NoticeRow, "attended">;
+type NoticeDraft = Omit<NoticeRow, "act"> & Partial<Pick<NoticeRow, "act">>;
 
 export interface NoticeSources {
   readonly threads: readonly (HarnessThreadSummary & {
@@ -120,10 +47,19 @@ function lastSaid(events: readonly HarnessEvent[]): string | null {
   const text = events
     .flatMap((e) =>
       e.kind === "update" && e.turnId === turn && e.update.sessionUpdate === "agent_message_chunk"
-        ? [(e.update as { content?: { type?: string; text?: string } }).content]
+        ? ["content" in e.update ? e.update.content : null]
         : [],
     )
-    .map((content) => (content?.type === "text" ? (content.text ?? "") : ""))
+    .map((content) =>
+      content &&
+      typeof content === "object" &&
+      "type" in content &&
+      content.type === "text" &&
+      "text" in content &&
+      typeof content.text === "string"
+        ? content.text
+        : "",
+    )
     .join("")
     .trim();
   return text || null;
@@ -143,6 +79,7 @@ function threadRow(thread: NoticeSources["threads"][number], now: number): Notic
     url: routeAddress("chat").link({}, { thread: thread.id }),
   });
   if (state === "running") return row("working", "running", null);
+  if (state === "waiting") return row("waits", "asks", message);
   if (state === "failed" && message === HOST_RESTARTED)
     return now - Date.parse(thread.updatedAt) > INTERRUPTED_FOR_MS
       ? null
@@ -284,14 +221,7 @@ const RECEIPT_GROUP: Partial<Record<ActionReceipt["state"], NoticeDraft["group"]
   failed: "failed",
 };
 
-function receiptRow(
-  { revision, action: receipt }: NoticeSources["receipts"][number],
-  now: number,
-): NoticeDraft | null {
-  const pin = receipt.basis?.kind === "person-pin" ? receipt.basis : null;
-  const who = pin ? `Page ${pin.page}, as the person who pinned it` : callerWord(receipt.caller);
-  // A held act (ADR 0038) is one row that waits on the person, in its own words, never a failure.
-  // A held send's one row is its `held` source, which carries Confirm; its receipt adds no second.
+function receiptHold(receipt: ActionReceipt) {
   const scriptResult =
     "result" in receipt
       ? receipt.result
@@ -304,6 +234,19 @@ function receiptRow(
       : undefined;
   const heldRefusal = receipt.refusal?.kind === "held" ? receipt.refusal : null;
   const origin = heldRefusal?.identity.origin ?? resultHeld?.heldDetails?.origin;
+  return { heldRefusal, resultHeld, origin };
+}
+
+function receiptRow(
+  { revision, action: receipt }: NoticeSources["receipts"][number],
+  now: number,
+  hold: ReturnType<typeof receiptHold>,
+): NoticeDraft | null {
+  const pin = receipt.basis?.kind === "person-pin" ? receipt.basis : null;
+  const who = pin ? `Page ${pin.page}, as the person who pinned it` : callerWord(receipt.caller);
+  // A held act (ADR 0038) is one row that waits on the person, in its own words, never a failure.
+  // A held send's one row is its `held` source, which carries Confirm; its receipt adds no second.
+  const { heldRefusal, resultHeld, origin } = hold;
   if (heldRefusal || resultHeld)
     return now - Date.parse(receipt.startedAt) > HELD_FOR_MS
       ? null
@@ -314,7 +257,7 @@ function receiptRow(
           verb: "held",
           what: receipt.key,
           where: who,
-          says: resultHeld?.held ?? heldRefusal!.message,
+          says: resultHeld?.held ?? heldRefusal?.message ?? null,
           at: receipt.startedAt,
           url: origin ? routeAddress("chat").link({}, { thread: origin.threadId }) : null,
           ...(origin
@@ -431,187 +374,81 @@ function nativeTouchedRows(receipt: ActionReceipt): NoticeDraft[] {
   });
 }
 
-/** Every row, group order first (waits and working lead), newest first inside a group. */
-export function noticeRows(sources: NoticeSources, now: number): NoticeDraft[] {
-  const rows: NoticeDraft[] = [
-    ...(sources.machine ? attention(sources.machine) : []).map((line) => ({
-      key: `machine:${line}`,
-      group: "waits" as const,
-      // The line is the key: a line that clears and returns is a new row.
-      revision: 0,
-      verb: "machine",
-      what: line,
-      where: "this computer",
-      says: null,
-      at: null,
-      url: routeAddress("settings").link(),
-    })),
+/** Project current Register items from the owner snapshots and the publication clock. */
+function identify(
+  row: NoticeDraft,
+  source?: NoticeSources["receipts"][number],
+  threadId: string | null = null,
+): RegisterRow {
+  const action = source?.action;
+  return {
+    ...row,
+    act: row.act ?? null,
+    threadId,
+    author: action?.caller ?? null,
+    basis: action?.basis ?? null,
+    target: action?.target ?? null,
+    delivery:
+      row.group === "working" || row.verb === "review"
+        ? "quiet"
+        : row.group === "waits"
+          ? "ask"
+          : "terminal",
+  };
+}
+
+export function buildRuns(sources: NoticeSources, now: number): RegisterRow[] {
+  const rows: RegisterRow[] = [
+    ...(sources.machine ? attention(sources.machine) : []).map((line) =>
+      identify({
+        key: `machine:${line}`,
+        group: "waits" as const,
+        revision: 0,
+        verb: "machine",
+        what: line,
+        where: "this computer",
+        says: null,
+        at: null,
+        url: routeAddress("settings").link(),
+      }),
+    ),
     ...sources.threads
       .filter((thread) => thread.lifecycle.status === "active")
-      .flatMap((thread) => threadRow(thread, now) ?? []),
+      .flatMap((thread) => {
+        const row = threadRow(thread, now);
+        return row ? [identify(row, undefined, thread.id)] : [];
+      }),
     ...sources.receipts.flatMap((receipt) => {
-      const parent = receiptRow(receipt, now);
-      return [...(parent ? [parent] : []), ...nativeTouchedRows(receipt.action)];
+      const hold = receiptHold(receipt.action);
+      const caller = receipt.action.caller;
+      const threadId = hold.origin?.threadId ?? (caller.kind === "pea" ? caller.thread : null);
+      const parent = receiptRow(receipt, now, hold);
+      return [
+        ...(parent ? [identify(parent, receipt, threadId)] : []),
+        ...nativeTouchedRows(receipt.action).map((row) => identify(row, receipt, threadId)),
+      ];
     }),
-    ...sources.stored.flatMap(
-      (notice) => storedRow(notice, now, sources.firmHomeUnavailable) ?? [],
-    ),
+    ...sources.stored.flatMap((notice) => {
+      const row = storedRow(notice, now, sources.firmHomeUnavailable);
+      return row ? [identify(row)] : [];
+    }),
     // Staged Work includes human edits and scope choices; it carries no proposal-actor count.
     ...sources.works
       .filter((work) => work.staged > 0)
-      .map((work) => ({
-        key: `work:${work.id}`,
-        group: "waits" as const,
-        revision: work.revision ?? 0,
-        verb: "review",
-        what: work.label,
-        where: work.context,
-        says: `${work.staged} staged change${work.staged === 1 ? "" : "s"} to review`,
-        at: null,
-        url: work.url,
-        ...(work.url ? {} : { refusal: work.reason ?? "No resumable destination" }),
-      })),
-  ];
-  return rows.sort(
-    (a, b) =>
-      NOTICE_GROUPS.indexOf(a.group) - NOTICE_GROUPS.indexOf(b.group) ||
-      (b.at ?? "").localeCompare(a.at ?? ""),
-  );
-}
-
-export interface NoticeFeedBuild {
-  readonly id: number;
-  readonly rows: readonly NoticeDraft[];
-}
-export interface NoticeFeedDeps {
-  /** Pure: the rows now, from the host's own stores, and the host log id they were read at. */
-  readonly build: () => NoticeFeedBuild;
-  /** The feed's one commit step: the rows the host holds (the shell's Attention) once committed. */
-  readonly commit: (built: NoticeFeedBuild) => NoticeFeedBuild;
-  /** Fires whenever any source moved; the feed is rebuilt and published once per change. */
-  readonly subscribe: (changed: () => void) => () => void;
-}
-
-export interface NoticeFeedReading {
-  start(): void;
-  /** Serves `{ kind: "notices" }`; any other request is not this Reading's (undefined). */
-  observe(
-    request: ReadingRequest,
-    publish: (frame: ReadingFrame) => void,
-    after?: number | null,
-  ): (() => void) | undefined;
-  /** A surface's presence on a thread: a row for a thread someone is looking at is `attended`. */
-  beat(caller: string, value: ThreadPresence): void;
-  close(): void;
-}
-
-/** A presence beat lapses after this long without another. */
-const BEAT_MS = 10_000;
-/** Source changes inside this window build one feed. */
-const SETTLE_MS = 50;
-
-const threadOf = (row: NoticeRow) =>
-  row.act && "threadId" in row.act
-    ? row.act.threadId
-    : row.key.startsWith("thread:")
-      ? row.key.slice(7)
-      : undefined;
-
-export function createNoticeFeed(deps: NoticeFeedDeps): NoticeFeedReading {
-  const followers = new Set<{ tray: boolean; send: (feed: NoticeFeed) => void }>();
-  const beats = new Map<string, ThreadPresence & { at: number }>();
-  let feed: NoticeFeedBuild | undefined;
-  // Every feed the followers see is the committed one: build (pure), then the one commit.
-  const rebuild = () => (feed = deps.commit(deps.build()));
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  /** The sources are watched only while someone follows; the last to leave lets them go. */
-  let unsubscribe: (() => void) | undefined;
-  let started = false;
-  const trays = () => [...followers].filter((follower) => follower.tray).length;
-  /** Threads someone is looking at; a beat older than BEAT_MS is gone (expired on read). */
-  const looking = () => {
-    const now = Date.now();
-    for (const [caller, beat] of beats) if (now - beat.at >= BEAT_MS) beats.delete(caller);
-    return new Set([...beats.values()].map((beat) => beat.thread));
-  };
-  function publish(only?: "tray") {
-    if (!followers.size) return;
-    feed ??= rebuild();
-    const { id, rows } = feed;
-    const attended = looking();
-    const tray = trays() > 0;
-    for (const follower of followers) {
-      if (only && !follower.tray) continue;
-      follower.send({
-        id,
-        rows: rows.map((row) => {
-          const thread = follower.tray ? threadOf(row) : undefined;
-          return thread && attended.has(thread) ? { ...row, attended: true as const } : row;
+      .map((work) =>
+        identify({
+          key: `work:${work.id}`,
+          group: "waits" as const,
+          revision: work.revision ?? 0,
+          verb: "review",
+          what: work.label,
+          where: work.context,
+          says: `${work.staged} staged change${work.staged === 1 ? "" : "s"} to review`,
+          at: null,
+          url: work.url,
+          ...(work.url ? {} : { refusal: work.reason ?? "No resumable destination" }),
         }),
-        tray,
-      });
-    }
-  }
-  const changed = () => {
-    // ponytail: a 50 ms settle, so a turn's end (its events, then its receipts) builds one feed.
-    timer ??= setTimeout(() => {
-      timer = undefined;
-      rebuild();
-      publish();
-    }, SETTLE_MS);
-  };
-  const release = () => {
-    unsubscribe?.();
-    unsubscribe = undefined;
-    clearTimeout(timer);
-    timer = undefined;
-    feed = undefined;
-  };
-
-  return {
-    start() {
-      started = true;
-      unsubscribe ??= deps.subscribe(changed);
-      feed ??= rebuild();
-    },
-    observe(request, publish_, _after) {
-      // A snapshot is the whole feed: there is nothing to replay from a cursor.
-      if (request.kind !== "notices") return undefined;
-      const key = readingKey(request);
-      let last = "";
-      const follower = {
-        tray: request.as === "tray",
-        send: (value: NoticeFeed) => {
-          // Beats and rebuilds that change nothing this follower sees send nothing.
-          const frame = JSON.stringify(value);
-          if (frame === last) return;
-          last = frame;
-          publish_({ kind: "snapshot", key, value });
-        },
-      };
-      followers.add(follower);
-      unsubscribe ??= deps.subscribe(changed);
-      // A tray arriving changes every follower's `tray`; anyone else gets only its own first frame.
-      if (follower.tray) publish();
-      else {
-        feed ??= rebuild();
-        follower.send({ id: feed.id, rows: [...feed.rows], tray: trays() > 0 });
-      }
-      return () => {
-        followers.delete(follower);
-        if (!followers.size && !started) release();
-        else if (follower.tray) publish();
-      };
-    },
-    beat(caller, value) {
-      if (value.visible && value.focused) beats.set(caller, { ...value, at: Date.now() });
-      else beats.delete(caller);
-      publish("tray");
-    },
-    close() {
-      started = false;
-      release();
-      followers.clear();
-    },
-  };
+      ),
+  ];
+  return rows;
 }

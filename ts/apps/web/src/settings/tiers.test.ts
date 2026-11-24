@@ -28,7 +28,7 @@ import { nodeOf, snapshotOf } from "@pe/ducts-domain/test-snapshot";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { firmLayer } from "@pe/ducts-host/ducts-inputs";
 import { hostState } from "../../../host/src/host-ownership.ts";
-import { SETTING_WRITE_PLACE } from "../../../host/src/notice-feed.ts";
+import { SETTING_WRITE_PLACE } from "../../../host/src/stored-notice-facts.ts";
 import { resolveFirm } from "@pe/host-internal/read-graph";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { writeSettingTier, watchSettingTiers } from "../../../host/src/tiered-settings.ts";

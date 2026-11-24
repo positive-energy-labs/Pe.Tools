@@ -26,7 +26,6 @@ import { inspectAtomRegistry } from "../state/atom-inspect";
 import { appAtomRegistry, routeSearch } from "#/shell/owner";
 import { AppUtilities } from "../route/app-chrome";
 import { NoticeShell } from "#/machine/notice-shell";
-import { NavigationProvider } from "#/navigation/state";
 import { RouteControlsProvider } from "#/navigation/route-controls";
 import { SurfaceHostProvider } from "#/navigation/surface-host";
 import { SettingsProvider } from "../navigation/options";
@@ -99,7 +98,7 @@ export function RootComponent() {
   const shell = useRouterState({ select: (state) => state.location.search.shell });
   if (shell === "card") return <NoticeShell />;
   return (
-    <NavigationProvider>
+    <>
       <ShellNavigation>
         <RouteControlsProvider>
           <SettingsProvider>
@@ -112,7 +111,7 @@ export function RootComponent() {
           </SettingsProvider>
         </RouteControlsProvider>
       </ShellNavigation>
-    </NavigationProvider>
+    </>
   );
 }
 

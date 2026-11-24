@@ -35,7 +35,7 @@ import { ActionJournalService } from "../src/receipt-services.ts";
 import { getHostStatus } from "../src/local-ops.ts";
 import { productPodsRootPath } from "../src/product-paths.ts";
 import { exportPod } from "../src/pod-transfer.ts";
-import { noticeRows } from "../src/notice-feed.ts";
+import { buildRuns } from "../src/runs.ts";
 
 vi.mock("node:fs", async (original) => ({ ...(await original<typeof import("node:fs")>()) }));
 vi.mock("node:fs/promises", async (original) => ({
@@ -251,7 +251,7 @@ test("a firm home arriving late clears its unavailable warning and notifies the 
     changed = vi.fn(),
     stop = observeContentRoots(changed);
   const rows = () =>
-    noticeRows(
+    buildRuns(
       {
         threads: [],
         receipts: [],

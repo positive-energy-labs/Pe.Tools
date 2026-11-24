@@ -12,7 +12,9 @@
               "const": "chrome-ready"
             }
           },
-          "required": ["type"],
+          "required": [
+            "type"
+          ],
           "additionalProperties": false
         },
         {
@@ -26,7 +28,10 @@
               "type": "boolean"
             }
           },
-          "required": ["type", "pinned"],
+          "required": [
+            "type",
+            "pinned"
+          ],
           "additionalProperties": false
         },
         {
@@ -40,7 +45,10 @@
               "type": "boolean"
             }
           },
-          "required": ["type", "unpinnedOnly"],
+          "required": [
+            "type",
+            "unpinnedOnly"
+          ],
           "additionalProperties": false
         },
         {
@@ -52,10 +60,16 @@
             },
             "direction": {
               "type": "string",
-              "enum": ["back", "forward"]
+              "enum": [
+                "back",
+                "forward"
+              ]
             }
           },
-          "required": ["type", "direction"],
+          "required": [
+            "type",
+            "direction"
+          ],
           "additionalProperties": false
         },
         {
@@ -69,18 +83,10 @@
               "$ref": "#/$defs/__schema0"
             }
           },
-          "required": ["type", "url"],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "type": {
-              "type": "string",
-              "const": "notice-ready"
-            }
-          },
-          "required": ["type"],
+          "required": [
+            "type",
+            "url"
+          ],
           "additionalProperties": false
         },
         {
@@ -96,7 +102,10 @@
               "maximum": 2147483647
             }
           },
-          "required": ["type", "height"],
+          "required": [
+            "type",
+            "height"
+          ],
           "additionalProperties": false
         },
         {
@@ -107,7 +116,9 @@
               "const": "notice-hide"
             }
           },
-          "required": ["type"],
+          "required": [
+            "type"
+          ],
           "additionalProperties": false
         },
         {
@@ -121,7 +132,9 @@
               "$ref": "#/$defs/__schema0"
             }
           },
-          "required": ["type"],
+          "required": [
+            "type"
+          ],
           "additionalProperties": false
         }
       ]
@@ -139,7 +152,10 @@
               "type": "boolean"
             }
           },
-          "required": ["type", "pinned"],
+          "required": [
+            "type",
+            "pinned"
+          ],
           "additionalProperties": false
         },
         {
@@ -156,7 +172,11 @@
               "type": "boolean"
             }
           },
-          "required": ["type", "canGoBack", "canGoForward"],
+          "required": [
+            "type",
+            "canGoBack",
+            "canGoForward"
+          ],
           "additionalProperties": false
         },
         {
@@ -170,7 +190,10 @@
               "$ref": "#/$defs/__schema0"
             }
           },
-          "required": ["type", "url"],
+          "required": [
+            "type",
+            "url"
+          ],
           "additionalProperties": false
         },
         {
@@ -181,120 +204,27 @@
               "const": "notice"
             },
             "notice": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/__schema1"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "view": {
-              "type": "object",
-              "properties": {
-                "visible": {
-                  "type": "boolean"
-                },
-                "focused": {
-                  "type": "boolean"
-                },
-                "pathname": {
-                  "type": "string"
-                },
-                "thread": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": ["visible", "focused", "pathname", "thread"],
-              "additionalProperties": false
+              "type": "null"
             }
           },
-          "required": ["type", "notice"],
+          "required": [
+            "type",
+            "notice"
+          ],
           "additionalProperties": false
-        }
-      ]
-    },
-    "notice": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/__schema1"
-        },
-        {
-          "type": "null"
         }
       ]
     }
   },
-  "required": ["renderer", "native", "notice"],
+  "required": [
+    "renderer",
+    "native"
+  ],
   "additionalProperties": false,
   "$defs": {
     "__schema0": {
       "type": "string",
       "minLength": 1
-    },
-    "__schema1": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/__schema0"
-        },
-        "revision": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 9007199254740991
-        },
-        "title": {
-          "type": "string"
-        },
-        "body": {
-          "type": "string"
-        },
-        "href": {
-          "$ref": "#/$defs/__schema0"
-        },
-        "attended": {
-          "type": "boolean"
-        },
-        "act": {
-          "oneOf": [
-            {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "const": "reply"
-                },
-                "threadId": {
-                  "$ref": "#/$defs/__schema0"
-                }
-              },
-              "required": ["kind", "threadId"],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "const": "automatic-updates"
-                }
-              },
-              "required": ["kind"],
-              "additionalProperties": false
-            }
-          ]
-        }
-      },
-      "required": ["id", "revision", "title", "body"],
-      "additionalProperties": false
     }
   }
 }

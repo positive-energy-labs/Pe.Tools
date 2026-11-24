@@ -35,10 +35,11 @@ export function applyShellTransfer(
   const Machine = frameOf("Machine");
   const Inventory = frameOf("Inventory");
   const Places = frameOf("Places");
-  const Attention = frameOf("Attention");
+  const Work = frameOf("Work");
+  const Runs = frameOf("Runs");
   const Threads = frameOf("Threads");
-  if (!Machine || !Inventory || !Places || !Attention || !Threads) return null;
-  const cut: ShellCut = { Machine, Inventory, Places, Attention, Threads };
+  if (!Machine || !Inventory || !Places || !Work || !Runs || !Threads) return null;
+  const cut: ShellCut = { Machine, Inventory, Places, Threads, Work, Runs };
   if (
     !shellDomains.every((domain) => {
       const frame = cut[domain];

@@ -32,7 +32,12 @@ import {
 } from "./kernel-root";
 import { hostList } from "#/shell/kernel-places.test-support";
 import { searchCodec } from "../route/address-transport";
-import { hosted, type JourneyDocument, type Native } from "./mounted-journey.test-support";
+import {
+  hosted,
+  seedMountedWork,
+  type JourneyDocument,
+  type Native,
+} from "./mounted-journey.test-support";
 import { StandaloneBand } from "./band.test-support";
 import { appAtomRegistry } from "./owner";
 import type { TypedMount } from "./typed-mount";
@@ -278,11 +283,11 @@ export async function targetJourney(
       // was started on the first visit.
       if (!work) return live;
       // A document whose Work an earlier visit started has nothing to start.
-      await waitFor(() => expect(live.startAction() ?? live.workBasis()).toBeTruthy(), {
+      await waitFor(() => expect(live.owner()?.absent || live.owner()?.ready).toBeTruthy(), {
         timeout: 20000,
       });
-      started = !!live.startAction();
-      await act(async () => void (await live.startAction()?.run()));
+      started = live.owner()?.absent === true;
+      if (started) await act(() => seedMountedWork(live, hosts[doc].host.workspace));
       return live;
     },
     open: (docs: JourneyDoc[]) => act(() => open(docs)),

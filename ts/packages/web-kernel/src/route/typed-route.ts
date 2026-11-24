@@ -145,7 +145,7 @@ export const reasonOf = (state: ReadingState<unknown>): string =>
   "reason" in state && state.reason
     ? state.reason
     : state.state === "not-yet-run"
-      ? "Start this Work to edit"
+      ? "Work begins with the first edit"
       : "Reading...";
 /** Why a reading or Work state is not ready; null when it is. */
 export const refusalOf = (state: ReadingState<unknown>): string | null =>

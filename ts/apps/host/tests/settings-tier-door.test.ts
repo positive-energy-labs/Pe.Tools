@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { sha256Hex } from "@pe/host-contracts/kinds";
-import { noticeRows } from "../src/notice-feed.ts";
+import { buildRuns } from "../src/runs.ts";
 import { bootHost } from "./real-server.ts";
 import {
   BRIDGE_CONTRACT_VERSION,
@@ -194,7 +194,7 @@ test.each(["firm", "project"] as const)(
       });
       expect(invalid.outcome.recovery).toBeUndefined();
       expect(readFileSync(path)).toEqual(beforeRefusal);
-      const rows = noticeRows(
+      const rows = buildRuns(
         {
           threads: [],
           works: [],

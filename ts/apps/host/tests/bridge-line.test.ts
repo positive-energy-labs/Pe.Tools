@@ -15,7 +15,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { actionReceiptSchema } from "@pe/agent-contracts";
-import { noticeRows } from "../src/notice-feed.ts";
+import { buildRuns } from "../src/runs.ts";
 import { readNativeReceipt } from "../src/native-receipts.ts";
 import { originalProcess, sdkEnvelope } from "./native-receipt-fixture.ts";
 import { command } from "@pe/host-internal/command-executor";
@@ -599,7 +599,7 @@ for (const mode of [
         yield* deliver(JSON.stringify(reply));
       }
       const action = yield* Effect.promise(() => journal.wait("bridge-unknown"));
-      const rows = noticeRows(
+      const rows = buildRuns(
         { threads: [], receipts: [{ revision: 1, action }], works: [], machine: null, stored: [] },
         0,
       );
@@ -711,7 +711,7 @@ effectTest("socket killed during focused capture recovers restoreFailed and one 
       startedAt: "2026-11-12T00:00:00Z",
     });
     expect(
-      noticeRows(
+      buildRuns(
         { threads: [], works: [], machine: null, stored: [], receipts: [{ revision: 1, action }] },
         0,
       ),

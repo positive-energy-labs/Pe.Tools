@@ -407,9 +407,6 @@ function hostRouteAxes(
     "thread.trait": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "scope.get": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "scope.set": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
-    "navigation.get": axes("Session", "One", ["Metadata"], "Read", "Bounded", [
-      "route:threads.list",
-    ]),
     "thread-work.get": axes("Session", "One", ["Metadata"], "Read", "Bounded", [
       "route:threads.list",
     ]),

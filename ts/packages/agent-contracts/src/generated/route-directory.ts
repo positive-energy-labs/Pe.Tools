@@ -331,30 +331,6 @@ export const routeDirectory: readonly {key: string; product?: string; directory:
     }
   },
   {
-    "key": "session-admin",
-    "directory": {
-      "label": "Sessions",
-      "icon": "Server",
-      "exposure": "Main",
-      "surfaces": {
-        "web": "full",
-        "pwa": "full",
-        "tray": "compact"
-      },
-      "aliases": [
-        "session",
-        "administration"
-      ],
-      "runtimeNeed": "Host document discovery and Revit lifecycle",
-      "listed": true,
-      "satellites": [],
-      "path": "/session-admin",
-      "title": "Sessions",
-      "category": "Start / open work",
-      "blurb": "Start, stop or restart one Revit session."
-    }
-  },
-  {
     "key": "settings",
     "directory": {
       "label": "Settings",

@@ -273,7 +273,7 @@ test.each([
       registrations: [],
       workspace,
       heads: { observe: () => () => {} },
-      navigation: { documents: async () => [document], threads: async () => [] },
+      navigation: { documents: async () => [document] },
     });
     const captured = JSON.parse(
       await readFile(

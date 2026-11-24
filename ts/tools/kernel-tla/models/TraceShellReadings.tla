@@ -116,7 +116,7 @@ InventoryLow(i) ==
 ActReads(kind) ==
     CASE kind = "replace-tabs" -> {"Places"}
       [] kind = "select-thread" -> {"Threads"}
-      [] kind = "dispose-notice" -> {"Attention"}
+      [] kind = "see" -> {"Runs"}
       [] kind = "native" -> {"Inventory"}
       [] OTHER -> {"Inventory", "Places"}
 ReadRefusal(raw, kind, i) ==
@@ -134,17 +134,16 @@ TargetRefusal(cut, key, fence) ==
     IN IF matches = {} THEN "closed" ELSE IF Cardinality(matches) > 1 THEN "ambiguous"
        ELSE IF Len(fence) > 0 /\ \E i \in matches : ToString(docs[i].fence) # ToString(fence[1])
             THEN "stale-fence" ELSE ""
-RECURSIVE NoticeRefusal(_, _, _, _)
-NoticeRefusal(items, rows, prior, disposition) ==
+RECURSIVE SeeRefusal(_, _, _)
+SeeRefusal(items, rows, prior) ==
     IF Len(items) = 0 THEN ""
     ELSE LET item == Head(items)
          IN IF ~\E i \in 1..Len(rows) : rows[i].key = item.id /\ rows[i].revision = item.revision
             THEN "missing"
             ELSE IF /\ item.id \in DOMAIN prior
-                    /\ prior[item.id].kind = "ack" /\ prior[item.id].revision >= item.revision
+                    /\ prior[item.id] >= item.revision
                  THEN "stale-revision"
-                 ELSE NoticeRefusal(Tail(items), rows,
-                     (item.id :> [kind |-> disposition, revision |-> item.revision]) @@ prior, disposition)
+                 ELSE SeeRefusal(Tail(items), rows, (item.id :> item.revision) @@ prior)
 ActRefusal(input, cut) ==
     CASE input.kind = "write-fields" ->
            LET target == IF "park" \in DOMAIN input THEN "" ELSE TargetRefusal(cut, input.key, <<>>)
@@ -155,9 +154,9 @@ ActRefusal(input, cut) ==
            LET heads == cut.Threads.outcome.value.heads
            IN IF input.thread # JsonNull /\ ~\E i \in 1..Len(heads) : heads[i].id = input.thread
               THEN "missing" ELSE ""
-      [] input.kind = "dispose-notice" ->
-           LET attention == cut.Attention.outcome.value
-           IN NoticeRefusal(input.items, attention.rows, attention.disposition, input.disposition)
+      [] input.kind = "see" ->
+           LET runs == cut.Runs.outcome.value
+           IN SeeRefusal(input.items, runs.rows, runs.seen)
       [] OTHER -> ""
 ActMatches(event, i) ==
     LET input == event.act
@@ -187,6 +186,9 @@ ActMatches(event, i) ==
                              IN /\ Len(tabs) = Len(input.places)
                                 /\ \A k \in 1..Len(tabs) : /\ tabs[k].id = input.places[k].id
                                                           /\ tabs[k].route = input.places[k].route
+                        [] input.kind = "see" ->
+                             LET seenItems == after.Runs.outcome.value.seen
+                             IN \A k \in 1..Len(input.items) : seenItems[input.items[k].id] = input.items[k].revision
                         [] OTHER -> TRUE
 
 DispatchMatches(event) ==

@@ -41,11 +41,6 @@ export function OpenBody({ ctx }: { ctx: OpenContext }) {
       data-testid="open-route"
       aria-busy={!reading.current && reading.status !== "failed"}
     >
-      <a
-        href={`/session-admin?session=${encodeURIComponent(owner.view.read().page.draft.target ?? "")}`}
-      >
-        Manage destination session
-      </a>
       <p className="m-0 text-ink-2">
         {layout === "stack"
           ? "Choose a document and a Revit below."

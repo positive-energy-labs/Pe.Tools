@@ -598,6 +598,7 @@ function createShellSubscription(source: Readings) {
   };
   return {
     read: () => (fresh ? (current?.cut ?? null) : null),
+    latest: () => current?.cut ?? null,
     subscribe(accept: (cut: ShellCut | null, fresh: boolean) => void) {
       listeners.add(accept);
       if (release) accept(current?.cut ?? null, fresh);

@@ -13,7 +13,7 @@ import { HostDocumentMarks } from "../src/document-marks.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { Spawner } from "../src/harness/spawner.ts";
 import { MachineOwner, unavailableShare } from "../src/machine.ts";
-import { noticeRows, type NoticeFeedDeps } from "../src/notice-feed.ts";
+import { buildRuns } from "../src/runs.ts";
 import { makeHostPeRoutes } from "../src/pe-services.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
@@ -27,17 +27,9 @@ import {
   type PromiseMachineSources,
 } from "./effect-test.ts";
 
-const feedDeps: NoticeFeedDeps[] = [];
-vi.mock("../src/notice-feed.ts", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/notice-feed.ts")>();
-  return {
-    ...actual,
-    noticeRows: vi.fn(actual.noticeRows),
-    createNoticeFeed: (deps: NoticeFeedDeps) => {
-      feedDeps.push(deps);
-      return actual.createNoticeFeed(deps);
-    },
-  };
+vi.mock("../src/runs.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/runs.ts")>();
+  return { ...actual, buildRuns: vi.fn(actual.buildRuns) };
 });
 
 const update = {
@@ -128,7 +120,7 @@ effectTest(
               stamps: { host: null, web: null },
             });
             yield* Effect.addFinalizer(() => Effect.promise(() => telemetry.close()));
-            const { notices, machineSpec, shell } = yield* makeHostPeRoutes(
+            const { register, machineSpec, shell } = yield* makeHostPeRoutes(
               "http://127.0.0.1:0",
               bridge,
               registryService(),
@@ -153,23 +145,22 @@ effectTest(
               ),
               MachineOwner,
             );
-            const deps = feedDeps.at(-1)!;
             const project = vi.spyOn(shell, "project");
-            yield* Effect.addFinalizer(() => Effect.sync(notices.close));
             vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
             try {
-              notices.start();
+              const release = register.start();
+              yield* Effect.addFinalizer(() => Effect.sync(release));
               yield* live.refresh;
               vi.advanceTimersByTime(60);
             } finally {
               vi.useRealTimers();
             }
-            // The builder is pure: building the feed touches no shell state.
+            // Projecting Register rows is pure.
             project.mockClear();
-            deps.build();
+            buildRuns({ threads: [], works: [], receipts: [], machine: null, stored: [] }, 0);
             expect(project).not.toHaveBeenCalled();
             const before = shell.read();
-            vi.mocked(noticeRows).mockClear();
+            vi.mocked(buildRuns).mockClear();
             census.failing = true;
             vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
             try {
@@ -177,17 +168,17 @@ effectTest(
               // Inside the 50 ms settle the census has committed nothing: frame and rows are both old.
               expect(project).not.toHaveBeenCalled();
               expect(shell.read().Machine).toBe(before.Machine);
-              expect(shell.read().Attention).toBe(before.Attention);
+              expect(shell.read().Runs).toBe(before.Runs);
               vi.advanceTimersByTime(60);
             } finally {
               vi.useRealTimers();
             }
-            expect(vi.mocked(noticeRows)).toHaveBeenCalledTimes(1);
+            expect(vi.mocked(buildRuns)).toHaveBeenCalledTimes(1);
             // One commit carries the new frame and the rows built for it.
             expect(project).toHaveBeenCalledTimes(1);
-            const [, rows, frame] = project.mock.calls[0]!;
+            const [, { rows, Machine: frame }] = project.mock.calls[0]!;
             expect(frame?.kind).toBe("success");
-            expect(rows).toEqual(vi.mocked(noticeRows).mock.results[0]!.value);
+            expect(rows).toEqual(vi.mocked(buildRuns).mock.results[0]!.value);
             const after = shell.read();
             expect(after.Machine).not.toBe(before.Machine);
             expect(after.Machine.outcome).toMatchObject({

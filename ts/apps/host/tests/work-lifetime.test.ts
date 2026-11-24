@@ -109,7 +109,7 @@ test("HTTP Work shares edits by document key independently of thread targets", a
     registrations: [{ spec: tools.ducts.work }],
     store,
     heads: { observe: () => () => {} },
-    navigation: { documents: async () => documents, threads: async () => [] },
+    navigation: { documents: async () => documents },
   });
   // Real HTTP transport; this fixture supplies the trusted caller that production middleware mints.
   const server = createServer(async (incoming, outgoing) => {
@@ -305,16 +305,15 @@ test("HTTP unsaved Work survives workspace recreation under its SDK key", async 
     const store = fileRouteDocumentStore(stateFixture(join(directory, "work")));
     const shell = createShellState({
       incarnation: 1,
-      initial: { places: { places: [], fields: {} }, lineage: {}, selected: null, disposition: {} },
+      initial: { places: { places: [], fields: {} }, lineage: {}, selected: null, seen: {} },
       persist: () => {},
-      now: () => 0,
     });
     const app = createPeRoutes({
       registrations,
       store,
       shell,
       heads: { observe: () => () => {} },
-      navigation: { documents: async () => [], threads: async () => [] },
+      navigation: { documents: async () => [] },
     });
     const written = await asHuman(app)(
       new Request(`${path.replace("?", "/apply?")}`, {
@@ -610,7 +609,6 @@ test("HTTP authored writes enforce short local revision checks", async () => {
     capabilityCatalog: { read: catalogRead },
     navigation: {
       documents: async () => [{ session: "session", openId: "a", address: "C:/Models/A.rvt" }],
-      threads: async () => [],
     },
   });
   const queryA = `target=${encodeURIComponent(address(String.raw`C:\Models\A.rvt`))}`;

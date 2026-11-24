@@ -52,12 +52,13 @@ test("an existing tab-only file opens and the new state survives restart", () =>
   });
 });
 
-test("attention reads the same notice disposition after host restart", () => {
+test("attention reads the same Register seen cursor after host restart", () => {
   const root = machine();
   const shell = openShellState(root);
-  shell.project(
-    [],
-    [
+  shell.project([], {
+    directory: [],
+    delivery: { tray: false, looking: [] },
+    rows: [
       {
         key: "notice",
         revision: 1,
@@ -68,20 +69,44 @@ test("attention reads the same notice disposition after host restart", () => {
         says: null,
         at: null,
         url: null,
+        act: null,
+        author: null,
+        basis: null,
+        target: null,
+        threadId: null,
+        delivery: "ask",
       },
     ],
-  );
+  });
   expect(
     shell.act({
-      kind: "dispose-notice",
-      reads: { Attention: shell.read().Attention.basis },
+      kind: "see",
+      reads: { Runs: shell.read().Runs.basis },
       items: [{ id: "notice", revision: 1 }],
-      disposition: "snooze",
     }).kind,
   ).toBe("committed");
-  expect(openShellState(root).read().Attention.outcome).toMatchObject({
-    value: { disposition: { notice: { kind: "snooze", revision: 1 } } },
+  expect(openShellState(root).read().Runs.outcome).toMatchObject({
+    value: { seen: { notice: 1 } },
   });
+});
+
+test("a retained acknowledgement survives migration from the notice disposition store", () => {
+  const root = machine();
+  openShellState(root);
+  writeFileSync(
+    placesKind.in(root).path,
+    JSON.stringify({
+      places,
+      disposition: {
+        confirmed: { kind: "ack", revision: 4 },
+        postponed: { kind: "snooze", revision: 5, until: 100 },
+      },
+    }),
+  );
+  const shell = openShellState(root);
+  expect(shell.read().Runs.outcome).toMatchObject({ value: { seen: { confirmed: 4 } } });
+  expect(shell.read().Places.outcome).toMatchObject({ value: { places } });
+  expect(shell.read().Runs.outcome).not.toMatchObject({ value: { seen: { postponed: 5 } } });
 });
 
 test("undecodable Places bytes are kept once", () => {

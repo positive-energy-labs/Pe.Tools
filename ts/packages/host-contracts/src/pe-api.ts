@@ -53,7 +53,7 @@ export const peErrorSchema = z.object({
 });
 const none = z.undefined();
 export const threadPresenceSchema = z.strictObject({
-  thread: z.string().min(1),
+  thread: z.string().min(1).nullable(),
   visible: z.boolean(),
   focused: z.boolean(),
 });
@@ -152,7 +152,6 @@ export type PeApiSchemas = Record<
   | "putTargetSchema"
   | "putTargetResultSchema"
   | "capabilityCatalogSchema"
-  | "navigationSnapshotSchema"
   | "threadWorkSnapshotSchema"
   | "workResumeSchema"
   | "turnElementNamesRequestSchema"
@@ -210,8 +209,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
   const putTargetSchema = schemas.putTargetSchema as S["putTargetSchema"];
   const putTargetResultSchema = schemas.putTargetResultSchema as S["putTargetResultSchema"];
   const capabilityCatalogSchema = schemas.capabilityCatalogSchema as S["capabilityCatalogSchema"];
-  const navigationSnapshotSchema =
-    schemas.navigationSnapshotSchema as S["navigationSnapshotSchema"];
   const routeViewSchema = schemas.routeViewSchema as S["routeViewSchema"];
   const routeViewSetSchema = schemas.routeViewSetSchema as S["routeViewSetSchema"];
   const routeViewAckSchema = schemas.routeViewAckSchema as S["routeViewAckSchema"];
@@ -640,15 +637,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "human-or-pea",
       "threads",
       "grant",
-    ),
-    "navigation.get": route(
-      "GET",
-      "/pe/navigation",
-      none,
-      navigationSnapshotSchema,
-      "read",
-      "pe",
-      "read",
     ),
     "thread-work.get": route(
       "GET",

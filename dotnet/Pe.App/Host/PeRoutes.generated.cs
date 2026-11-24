@@ -202,17 +202,6 @@ internal static class PeRoutes {
         }
     }
 
-    /// <summary>Sessions: <c>/session-admin</c>.</summary>
-    internal static class SessionAdmin {
-        public const string Path = "/session-admin";
-        /// <summary>The URL keys a link may carry.</summary>
-        internal static class Keys {
-            public const string ThreadSearch = "threadSearch";
-            public const string ThreadSort = "threadSort";
-            public const string Session = "session";
-        }
-    }
-
     /// <summary>Settings: <c>/settings</c>.</summary>
     internal static class Settings {
         public const string Path = "/settings";

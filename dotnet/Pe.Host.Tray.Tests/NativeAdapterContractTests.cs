@@ -10,7 +10,6 @@ public class NativeAdapterContractTests {
     [TestCase("""{"type":"panel-hide","unpinnedOnly":false}""")]
     [TestCase("""{"type":"navigate-history","direction":"back"}""")]
     [TestCase("""{"type":"open-window","url":"http://127.0.0.1/open"}""")]
-    [TestCase("""{"type":"notice-ready"}""")]
     [TestCase("""{"type":"notice-card","height":400}""")]
     [TestCase("""{"type":"notice-hide"}""")]
     [TestCase("""{"type":"notice-panel"}""")]
@@ -28,12 +27,11 @@ public class NativeAdapterContractTests {
         Assert.That(NativeAdapterContract.Accepts("renderer", value.RootElement), Is.False);
     }
 
-    [Test]
-    public void NativeNoticesAndNestedQuestionSchemasUseTheSameProjection() {
-        using var value = JsonDocument.Parse("""{"type":"notice","notice":{"id":"n","revision":1,"title":"Question","body":"","act":{"kind":"question","threadId":"t","requestId":"r","message":"Which?","requestedSchema":{"type":"object","properties":{"x":{"type":"string"}}}}}}""");
-        Assert.That(NativeAdapterContract.Accepts("native", value.RootElement), Is.True);
-        using var malformed = JsonDocument.Parse("""{"id":"n","revision":1}""");
-        Assert.That(NativeAdapterContract.Accepts("notice", malformed.RootElement), Is.False);
+    [TestCase("""{"type":"notice","notice":null}""", true)]
+    [TestCase("""{"type":"notice","notice":{"id":"n","revision":1,"title":"Notice","body":""}}""", false)]
+    public void TheNativeAdapterOnlyTellsTheNoticeWebViewWhenItHides(string json, bool accepted) {
+        using var value = JsonDocument.Parse(json);
+        Assert.That(NativeAdapterContract.Accepts("native", value.RootElement), Is.EqualTo(accepted));
     }
 
     [Test]
