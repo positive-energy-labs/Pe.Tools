@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { pane, placeCarry, split, type ThreadTab } from "@pe/agent-contracts";
-import { GraphLayoutView, type PaneRailFrame } from "@pe/kit";
+import { GraphLayoutView } from "@pe/kit";
 import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { paneFrame } from "@pe/web-kernel/route/body";
@@ -48,25 +48,6 @@ const DESK_PANES = {
   end: { label: "tool", purpose: "Retained tool routes", draws: [], verbs: [] },
   start: { label: "pea", purpose: "Conversation", draws: [], verbs: [] },
 };
-/** Every fold on the desk, a route's own included, leaves a turned corner in the head of the pane
- * still open, never a rail. The corner names the leaf it unfolds (`data-expands`), so focus finds
- * the reopened pane by identity whatever the corner says. */
-const sentence = (title: string) => title.charAt(0).toUpperCase() + title.slice(1);
-const CORNER: PaneRailFrame = {
-  place: "corner",
-  render: ({ title, expands, refusal, expand }) => (
-    <Button
-      kind="quiet"
-      label={`Unfold ${sentence(title)}`}
-      data-desk-corner={expands}
-      data-expands={expands}
-      refusal={refusal}
-      onClick={expand}
-    >
-      {sentence(title)}
-    </Button>
-  ),
-};
 
 export function DeskFrame(props: FrameProps) {
   const frame = useFrameSolve(DESK, "frame:desk");
@@ -107,7 +88,7 @@ export function DeskFrame(props: FrameProps) {
                 layout={DESK}
                 panes={DESK_PANES}
                 active={() => true}
-                frame={{ ...frame, rail: CORNER, ground: "desk" }}
+                frame={{ ...frame, ground: "desk" }}
                 bodies={{
                   places: (body) =>
                     body(

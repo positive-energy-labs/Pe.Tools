@@ -9,7 +9,6 @@ import {
   type GraphLayoutState,
   type PaneApi,
 } from "../src/components/lang/graph-layout";
-import type { PaneRailFrame } from "../src/components/lang/pane-resize";
 import { SPLIT_FLOOR } from "../src/components/lang/layout-graph";
 import { readTeaching } from "@pe/kit/lang/teach";
 import { TeachPage } from "@pe/kit/lang/use-teach";
@@ -400,19 +399,13 @@ test("a frame's corner rail folds its own splits and its routes' splits into a h
     inbox: (pane: PaneApi) => pane("inbox body", { ground: "sheet", head: false }),
     regions: (pane: PaneApi) => pane(<Route />, { ground: "sheet" }),
   };
-  const corner = {
-    place: "corner",
-    render: ({ title, expands, expand }) => (
-      <button aria-label={`Unfold ${title}`} data-expands={expands} onClick={expand} />
-    ),
-  } satisfies PaneRailFrame;
   const view = render(
     <GraphLayoutView
       layout={layout}
       panes={panes}
       active={() => true}
       bodies={sheets}
-      frame={{ ...frame, rail: corner, ground: "desk" }}
+      frame={{ ...frame, ground: "desk" }}
     />,
   );
   // No rail strip: every fold is a corner.
@@ -441,14 +434,13 @@ test("a frame's corner rail folds its own splits and its routes' splits into a h
   expect(inbox.dataset.surface).toBe("sheet");
   expect(inbox.getAttribute("aria-label")).toBe("Review inbox");
   expect(inbox.querySelector('[data-slot="pane-title"]')).toBeNull();
-  expect(inbox.querySelector('[data-slot="pane-header"] [aria-label="Unfold Plan"]')).toBeTruthy();
+  expect(inbox.querySelector('[data-slot="pane-header"] [aria-label="Expand Plan"]')).toBeTruthy();
   // A route's split folds to a corner too, in its own open pane's head, never the sheet's.
   const work = view.container.querySelector<HTMLElement>('[data-pane-id="work"]')!;
   expect(
-    work.querySelector('[data-slot="pane-header"] [aria-label="Unfold Rulings"]'),
+    work.querySelector('[data-slot="pane-header"] [aria-label="Expand Rulings"]'),
   ).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Expand Rulings" })).toBeNull();
-  expect(screen.getAllByRole("button", { name: /^Unfold / })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: /^Expand / })).toHaveLength(2);
 });
 
 // S7b J4 (protoui frames-h4): a corner owed to a folded side moved with it and vanished, and a
@@ -461,12 +453,6 @@ test("corners go to the pane still open, and a corner press reaches no pane", ()
       folded: ["plan", "inbox"],
     },
     dispatch,
-    rail: {
-      place: "corner",
-      render: ({ title, expands, expand }) => (
-        <button aria-label={`Unfold ${title}`} data-expands={expands} onClick={expand} />
-      ),
-    } satisfies PaneRailFrame,
   } as const;
   const view = render(
     <GraphLayoutView
@@ -479,9 +465,10 @@ test("corners go to the pane still open, and a corner press reaches no pane", ()
   );
   const regions = view.container.querySelector<HTMLElement>('[data-pane-id="regions"]')!;
   const head = regions.querySelector('[data-slot="pane-header"]')!;
-  expect(head.querySelector('[aria-label="Unfold Plan"]')).toBeTruthy();
-  expect(head.querySelector('[aria-label="Unfold Review inbox"]')).toBeTruthy();
-  const corner = screen.getByRole("button", { name: "Unfold Plan" });
+  expect(head.querySelector('[aria-label="Expand Plan"]')).toBeTruthy();
+  const inbox = screen.getByRole("button", { name: "Expand Review inbox" });
+  expect(inbox.closest('[data-slot="pane-rail"]')).not.toBeNull();
+  const corner = screen.getByRole("button", { name: "Expand Plan" });
   fireEvent.pointerDown(corner);
   fireEvent.focus(corner);
   fireEvent.click(corner);

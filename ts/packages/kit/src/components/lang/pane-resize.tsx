@@ -18,6 +18,7 @@ import {
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
 
 import { Button } from "./button";
+import { PaneEar } from "./pane-ear";
 import { tv } from "../../lib/tv";
 import { TooltipHint } from "./tooltip";
 
@@ -57,16 +58,14 @@ export interface PaneRail {
   expands?: string;
 }
 
-/** A folded side as a frame draws it. */
-export type PaneRailRender = (
-  rail: PaneRail & { side: PaneSide; axis: "horizontal" | "vertical"; expand: () => void },
-) => ReactNode;
-/** How a frame folds every split under it, its routes' included: `track` draws the rail in the
- * folded side's own strip; `corner` takes no strip and hands the rail to the head of the pane
- * still open on that edge (a desk's turned corner). */
-export type PaneRailFrame = Readonly<{ render: PaneRailRender; place: "track" | "corner" }>;
-
-const kitRail: PaneRailRender = ({ side, axis, title, refusal, expands, expand }) => (
+const kitRail = ({
+  side,
+  axis,
+  title,
+  refusal,
+  expands,
+  expand,
+}: PaneRail & { side: PaneSide; axis: "horizontal" | "vertical"; expand: () => void }) => (
   <>
     <Button
       label={`Expand ${title}`}
@@ -91,13 +90,11 @@ const kitRail: PaneRailRender = ({ side, axis, title, refusal, expands, expand }
   </>
 );
 
-export const PaneRailContext = createContext<PaneRailFrame>({ render: kitRail, place: "track" });
 type Corners = Readonly<{ start: readonly ReactNode[]; end: readonly ReactNode[] }>;
 export const NO_CORNERS: Corners = { start: [], end: [] };
-/** A press or focus on a rail (a strip or a corner in another pane's head) reopens a side; it is
- * not the person reaching the pane the corner sits in, so no split or frame counts it as focus. */
+/** Fold controls operate the seam without reaching the pane underneath. */
 export const reaches = (event: { target: EventTarget | null }) =>
-  !(event.target instanceof Element && event.target.closest('[data-slot="pane-rail"]'));
+  !(event.target instanceof Element && event.target.closest('[data-slot="pane-rail"], [data-ear]'));
 /** Corners owed to the first pane head on each edge. A Pane draws them and gives its body none. */
 export const PaneCorners = createContext<Corners>(NO_CORNERS);
 
@@ -386,6 +383,8 @@ interface PaneSplitProps {
   resize?: PaneSizeSpec & { target: PaneSide };
   grow?: boolean;
   solved?: PaneSolved;
+  /** Horizontal folds attach to the pane head when the children are kit Panes. */
+  corners?: boolean;
   /** The frame's ground for this split; given, no side recedes to the support plane. */
   ground?: Ground;
 }
@@ -432,7 +431,17 @@ export const paneSplitRecipe = tv({
 });
 
 /** Binary compositional escape hatch. Null sides retain their wrappers but consume no track. */
-export function PaneSplit({ id, axis, start, end, resize, grow, solved, ground }: PaneSplitProps) {
+export function PaneSplit({
+  id,
+  axis,
+  start,
+  end,
+  resize,
+  grow,
+  solved,
+  ground,
+  corners,
+}: PaneSplitProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const parentMinimum = useContext(PaneMinimum);
   const minimumId = useRef(Symbol());
@@ -477,7 +486,7 @@ export function PaneSplit({ id, axis, start, end, resize, grow, solved, ground }
     !bothSides || axis !== "horizontal"
       ? minimumWidth
       : fallback
-        ? survivorMinimum + gutter + railSize
+        ? survivorMinimum + (corners ? 0 : gutter + railSize)
         : Math.max(ownCompact, otherCompact);
   const openWidth = !bothSides
     ? start != null
@@ -515,57 +524,49 @@ export function PaneSplit({ id, axis, start, end, resize, grow, solved, ground }
       setStacked(true);
     }
   };
-  const railFrame = useContext(PaneRailContext);
   const railSpec = folded && resize?.collapse?.[folded];
+  const cornered = !!(horizontal && corners && railSpec);
   const railNode =
-    folded && railSpec && (folded === "start" ? start : end) != null
-      ? railFrame.render({
+    folded && railSpec && !cornered
+      ? kitRail({
           ...railSpec,
           side: folded,
           axis: horizontal ? "horizontal" : "vertical",
           expand: () => expand(folded),
         })
       : undefined;
-  // A corner fold takes no strip and no gutter: the open side's head holds the rail.
-  const cornered = railNode !== undefined && railFrame.place === "corner";
   const railTrack = cornered ? "0px" : RAIL;
   const seam = cornered ? "0px" : "var(--gutter)";
   // A horizontal split passes each edge's corners to that side; a vertical one, both to its top.
   const inherited = useContext(PaneCorners);
-  // A folded side is hidden, so the side still open takes every corner owed to this split.
-  const hidden = railNode !== undefined ? folded : null;
+  const hidden = railSpec ? folded : null;
   const cornersOf = (side: PaneSide): Corners => {
     if (side === hidden) return NO_CORNERS;
-    const own = cornered
-      ? [
-          <span
-            key={`${id}:${folded}`}
-            data-slot="pane-rail"
-            data-pane-rail-place="corner"
-            data-pane-rail-side={folded}
-            className="contents"
-          >
-            {railNode}
-          </span>,
-        ]
-      : [];
     const survivor = !bothSides || hidden !== null;
     const top = side === "start" || survivor;
     const passed = {
       start: top ? inherited.start : NO_CORNERS.start,
       end: (horizontal ? side === "end" || survivor : top) ? inherited.end : NO_CORNERS.end,
     };
-    // Unchanged corners keep their identity, so an unfolded split re-renders no Pane.
-    if (!own.length)
+    const edge = hidden ?? side;
+    const spec = corners && horizontal && bothSides ? resize?.collapse?.[edge] : undefined;
+    if (!spec)
       return passed.start === inherited.start && passed.end === inherited.end
         ? inherited
         : passed.start === NO_CORNERS.start && passed.end === NO_CORNERS.end
           ? NO_CORNERS
           : passed;
-    // The corner sits on the folded side's edge of the open pane.
-    return horizontal && folded === "end"
-      ? { start: passed.start, end: [...passed.end, ...own] }
-      : { start: [...passed.start, ...own], end: passed.end };
+    const ear = (
+      <PaneEar
+        key={`${id}:${edge}`}
+        {...spec}
+        side={edge}
+        split={id}
+        folded={hidden !== null}
+        onPress={() => (hidden ? expand(edge) : state.fold(edge))}
+      />
+    );
+    return { ...passed, [edge]: [...passed[edge], ear] };
   };
   const sized =
     folded == null ? "var(--pane-size)" : folded === target ? railTrack : "minmax(0, 1fr)";
@@ -628,7 +629,7 @@ export function PaneSplit({ id, axis, start, end, resize, grow, solved, ground }
   );
 
   const renderSide = (side: PaneSide, child: ReactNode) => {
-    const rail = railNode !== undefined && folded === side;
+    const rail = hidden === side;
     const strip = rail && !cornered && railNode != null;
     const style = horizontal
       ? { gridColumn: bothSides ? (side === "start" ? 1 : 3) : 1, gridRow: 1 }
@@ -639,6 +640,7 @@ export function PaneSplit({ id, axis, start, end, resize, grow, solved, ground }
           <div
             data-slot="pane-rail"
             data-pane-rail-side={side}
+            data-pane-rail-split={id}
             className={
               horizontal
                 ? "flex min-h-0 flex-col items-center gap-2 py-2"

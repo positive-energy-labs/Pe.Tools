@@ -1,9 +1,7 @@
 /* The transcript and input share one cell; the rail lives in the lens's lane, over the composer.
-   ONE READING MEASURE, owned here so the transcript and composer inherit it: 76ch of the prose
-   face (Open Sans's "0" advances 0.577em, measured), plus both gutters. That is 586px in comfort
-   and 542px in dense; a line runs about twelve words. It shrinks only below that. */
+   The transcript and composer share one reading measure, 76 characters plus both gutters. */
 .chat-column {
-  --chat-measure: calc(var(--type-prose-size) * 0.577 * 76 + var(--gutter) * 2);
+  --chat-measure: calc(var(--type-prose-size) * 0.6 * 76 + var(--gutter) * 2);
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   position: relative;

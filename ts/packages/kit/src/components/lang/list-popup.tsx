@@ -214,7 +214,6 @@ export function List<T>(props: ListProps<T>) {
   };
   return (
     <div
-      // An inline list fills a flex rail; in a popup the frame is a block and this is inert.
       className="flex min-h-0 flex-1 flex-col"
       data-list=""
       aria-busy={collection.listProps["aria-busy"]}
@@ -377,7 +376,12 @@ export function PopupFrame({
       finalFocus={owned ? false : undefined}
       data-list-popup=""
       data-purpose={purpose}
-      className={`block w-auto overflow-hidden p-1 ${PURPOSE_SIZE[purpose]}`}
+      className={`flex w-auto flex-col overflow-hidden p-1 ${PURPOSE_SIZE[purpose]}`}
+      style={
+        purpose === "picker"
+          ? { maxHeight: "min(16rem, 50dvh, var(--available-height, 100dvh))" }
+          : undefined
+      }
     >
       {children}
     </PopoverContent>
@@ -462,7 +466,7 @@ export function ListPopup<T>({
   onOpenChange,
   caret,
   side,
-  purpose,
+  purpose = anchor === "caret" ? "autocomplete" : "picker",
   ...list
 }: ListProps<T> & {
   anchor: "trigger" | "caret";
@@ -515,10 +519,14 @@ export function ListPopup<T>({
           side={side}
           label={list["aria-label"]}
           owned={list.owner !== undefined}
-          purpose={purpose ?? (anchor === "caret" ? "autocomplete" : "picker")}
+          purpose={purpose}
         >
           <List
             {...list}
+            filter={list.filter ?? (purpose === "picker" ? "words" : "none")}
+            searchAbove={
+              list.searchAbove ?? (list.filter === undefined && purpose === "picker" ? 7 : 0)
+            }
             onPick={(item, path, context) => {
               list.onPick?.(item, path, context);
               if (list.select !== "multi") setOpen(false);

@@ -1,5 +1,5 @@
 /* The Desk frame (desk.tsx). Kit tokens and kit planes only: the desk is the kit `desk` plane, a sheet is the
-   kit's `sheet` plane. Marks drawn here are the turned corner and the title block's rule. */
+   kit's `sheet` plane. This frame draws the title block's rule. */
 
 /* -- the top bar: the name plate leads the AppBar's caption row ------------------------------- */
 /* The plate: the document's name in the display face, its facts after it, quieter. */
@@ -75,37 +75,6 @@
   font-size: var(--type-title-size);
 }
 
-/* -- the turned corner: a folded sheet's top corner, with its name beside it ------------------- */
-[data-desk-corner] {
-  flex-shrink: 0;
-  gap: 0.375rem;
-  padding-inline: 0 var(--control-pad-x);
-  color: var(--pe-ink-2);
-}
-[data-desk-corner]::before {
-  content: "";
-  flex: none;
-  width: 18px;
-  height: 18px;
-  /* Past the fold the desk shows through; the flap is the paper's underside. */
-  background: linear-gradient(
-    to bottom right,
-    var(--pe-desk) 0 calc(50% - 0.5px),
-    var(--pe-line-2) calc(50% - 0.5px) calc(50% + 0.5px),
-    color-mix(in oklab, var(--pe-ink) 18%, var(--pe-page)) calc(50% + 0.5px)
-  );
-  transition:
-    width var(--motion-control, 120ms),
-    height var(--motion-control, 120ms);
-}
-[data-desk-corner]:is(:hover, :focus-visible) {
-  color: var(--pe-ink);
-}
-[data-desk-corner]:is(:hover, :focus-visible)::before {
-  width: 24px;
-  height: 24px;
-}
-
 /* -- stepping back: every open document is its own desk, its Places small sheets on it --------- */
 [data-desk-boxes] {
   display: grid;
@@ -165,8 +134,6 @@
   height: 5.5rem;
   padding: 0.5rem;
   background: var(--pe-page);
-  box-shadow:
-    0 0 0 1px var(--pe-line-2),
-    var(--shadow-float);
+  box-shadow: var(--shadow-float);
   cursor: grab;
 }

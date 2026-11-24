@@ -125,7 +125,7 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
           ].find(
             (node) =>
               node.dataset.paneRailSide === first.side &&
-              node.closest("[data-layout-split]") === splits.get(first.split),
+              node.dataset.paneRailSplit === first.split,
           );
         const railBox = rail && teachingBox(rail);
         return {
@@ -235,6 +235,7 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
         key={node.id}
         id={node.id}
         axis={node.axis}
+        corners
         resize={{
           target: node.target,
           defaultSize: node.size,

@@ -355,26 +355,30 @@ export function Pane({
                       data-fit={fit}
                       className="shrink-0"
                     >
-                      <Rail
-                        fit={fit}
-                        lead={
-                          <>
-                            {corners.start}
-                            {leadingActions}
-                            {head && titleAlign === "start" ? heading : null}
-                          </>
-                        }
-                        center={head && titleAlign === "center" ? heading : undefined}
-                        trail={
-                          hasContent(actions) || strip != null || corners.end.length ? (
-                            <div data-slot="pane-actions" className="flex min-w-0 items-center">
-                              {hasContent(actions) && <ButtonGroup>{actions}</ButtonGroup>}
-                              {strip}
-                              {corners.end}
-                            </div>
-                          ) : undefined
-                        }
-                      />
+                      {corners.start.length > 0 && (
+                        <div data-pane-corners="start">{corners.start}</div>
+                      )}
+                      {head && (
+                        <Rail
+                          fit={fit}
+                          lead={
+                            <>
+                              {leadingActions}
+                              {titleAlign === "start" ? heading : null}
+                            </>
+                          }
+                          center={titleAlign === "center" ? heading : undefined}
+                          trail={
+                            hasContent(actions) || strip != null ? (
+                              <div data-slot="pane-actions" className="flex min-w-0 items-center">
+                                {hasContent(actions) && <ButtonGroup>{actions}</ButtonGroup>}
+                                {strip}
+                              </div>
+                            ) : undefined
+                          }
+                        />
+                      )}
+                      {corners.end.length > 0 && <div data-pane-corners="end">{corners.end}</div>}
                     </div>
                   )}
                   <PaneOverlayContext value={field}>

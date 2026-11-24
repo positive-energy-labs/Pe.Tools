@@ -1,35 +1,74 @@
 /* PE's portable design foundation. The app imports this file; standalone artifacts may link it. */
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("./fonts/ibmplexsans-normal-400-700.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("./fonts/ibmplexsans-italic-400.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./fonts/ibmplexmono-normal-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("./fonts/ibmplexmono-normal-500.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("./fonts/newsreader-normal-500-600.woff2") format("woff2");
+  font-weight: 500 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Newsreader";
+  src: url("./fonts/newsreader-italic-500.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 500;
+  font-display: swap;
+}
+
 :root {
   /* Ground */
-  --pe-page: light-dark(#f7f3ea, #16140f);
-  --pe-artifact: light-dark(#efeadf, #1c1915);
-  --pe-recess: light-dark(#e4ded0, #262219);
-  /* The ground sheets lie on: below the page in both themes (dark recess is above it). */
-  --pe-desk: light-dark(#e4ded0, #0d0c09);
-  --pe-select: light-dark(#d6c5a3, #635133);
-  --pe-hover: color-mix(in srgb, var(--pe-select) 65%, var(--pe-page));
-  --pe-indirect: color-mix(in srgb, var(--pe-select) 30%, var(--pe-page));
+  --pe-page: light-dark(#fbf8f1, #191713);
+  --pe-artifact: light-dark(#f2ede1, #1e1b16);
+  --pe-recess: light-dark(#eae4d7, #14120e);
+  --pe-desk: light-dark(#d5cdbd, #090806);
+  --pe-select: color-mix(in srgb, var(--pe-ink) 11%, transparent);
+  --pe-hover: color-mix(in srgb, var(--pe-ink) 7.5%, transparent);
+  --pe-indirect: color-mix(in srgb, var(--pe-ink) 4.5%, transparent);
+  --pe-press: color-mix(in srgb, var(--pe-ink) 15%, transparent);
   --pe-document: #fff;
   --pe-scrim: rgb(0 0 0 / 80%);
-  /* What a lifted plane casts, and the lit top edge it wears. A dark ground swallows a 14% shade,
-     so dark casts near-black at 60% and adds the edge; light needs neither. */
-  --pe-shade: light-dark(rgb(56 53 45 / 14%), rgb(0 0 0 / 70%));
-  --pe-lift: light-dark(transparent, rgb(255 255 255 / 10%));
+  --pe-shade: light-dark(rgb(33 29 24 / 16%), rgb(0 0 0 / 68%));
+  --pe-lift: light-dark(rgb(255 255 255 / 82%), rgb(255 255 255 / 9%));
+  --pe-cast-near: light-dark(rgb(33 29 24 / 24%), rgb(0 0 0 / 62%));
+  --pe-cast-far: light-dark(rgb(33 29 24 / 30%), rgb(0 0 0 / 78%));
+  --pe-contact: light-dark(rgb(33 29 24 / 15%), rgb(0 0 0 / 56%));
+  --pe-inset: light-dark(rgb(33 29 24 / 20%), rgb(0 0 0 / 68%));
 
   /* Ink */
-  --pe-ink: light-dark(#2b2721, #e6dfd2);
-  --pe-ink-2: light-dark(#625a4e, #a59b8b);
-  --pe-ink-mute: light-dark(#8e8679, #6e665a);
-  --pe-line: light-dark(
-    #d3caba,
-    #353028
-  ); /* kaitpw 2026-11-11 (default 10): one step up, the midpoint to --pe-line-2 (was #e0d9ca, #2a2620) */
-  --pe-line-2: light-dark(#c5bbaa, #403a30);
+  --pe-ink: light-dark(#211d18, #ede6d9);
+  --pe-ink-2: light-dark(#564e42, #ada393);
+  --pe-ink-mute: light-dark(#7c7365, #797063);
+  --pe-edge: light-dark(#b0a693, #3f392f);
+  --pe-line: light-dark(#d3cab8, #2e2922);
+  --pe-line-2: light-dark(#bdb39f, #433d33);
   /* The same two hairlines one step up the ramp, for a dimmed ground (the side pane, the list bar):
      --pe-line is tuned for --pe-page and vanishes on --pe-recess (1.05:1). A dimmed scope remaps
      --pe-line/--pe-line-2 to these, so every border and rule inside follows with no per-part edit. */
-  --pe-line-dim: var(--pe-line-2);
-  --pe-line-2-dim: light-dark(#a89e8c, #4f493c);
+  --pe-line-dim: light-dark(#c5bba8, #373129);
+  --pe-line-2-dim: light-dark(#a69c89, #4e473c);
 
   /* Meaning */
   --pe-pea: light-dark(#4f7d55, #93ad86);
@@ -44,7 +83,7 @@
   /* Plumbing and parallel data-viz palette */
   --pe-on: var(--pe-page);
   /* Controls and subject rows share the same attention ladder. */
-  --pe-veil: color-mix(in srgb, var(--pe-select) 65%, transparent);
+  --pe-veil: var(--pe-hover);
   --viz-1: light-dark(oklch(0.47 0.085 249.5), oklch(0.795 0.085 249.5));
   --viz-2: light-dark(oklch(0.47 0.085 155), oklch(0.795 0.085 155));
   --viz-3: light-dark(oklch(0.47 0.045 230), oklch(0.795 0.045 230));
@@ -53,8 +92,8 @@
   --viz-6: light-dark(oklch(0.47 0.055 85), oklch(0.795 0.055 85));
 
   /* Radii: a surface takes --radius, a freestanding control --control-radius; nothing else rounds. */
-  --radius: 0.125rem;
-  --control-radius: 3px;
+  --radius: 2px;
+  --control-radius: 2px;
   --space-unit: 0.25rem;
   /* Geometry: every list row is --item-h, every freestanding control --control-h. */
   --item-h: 24px;
@@ -68,19 +107,17 @@
   --chat-measure: 944px;
   /* The chat's right lane, kept clear beside the transcript and the composer for the lens rail. */
   --side-lane: calc(var(--control-h) + var(--gutter) * 2);
-  --font-body: "Open Sans", "Segoe UI", system-ui, sans-serif;
-  --font-display: "Spectral", Georgia, "Times New Roman", serif;
-  --font-mono: "Cascadia Code", Consolas, monospace;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Newsreader", Georgia, "Times New Roman", serif;
+  --font-mono: "IBM Plex Mono", Consolas, monospace;
   --case-upper: uppercase;
   /* Chrome wears regular and strong only; medium and bold are for prose. */
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-strong: 600;
   --weight-bold: 700;
-  /* Mono sits under the sans: equal x-height still read a size large (Cascadia is ~23% wider
-     per word) and heavier, so every mono site pins 0.5 and the lighter weight. */
-  --weight-mono: 350;
-  --sans-adjust: 0.54;
+  --weight-mono: 400;
+  --sans-adjust: 0.516;
   --mono-adjust: 0.5;
   /* Type: small is the one chrome rung, prose is reading text, then title, head, display. */
   --type-small-size: 12px;
@@ -98,7 +135,10 @@
   --dash-seam: 3 2;
   --dash-reference: 12 3 2 3;
   --dash-void: 4 3;
-  --motion-control: 120ms;
+  --motion-control: 110ms;
+  --motion-release: 150ms;
+  --ease-settle: cubic-bezier(0.22, 0.84, 0.24, 1);
+  --press-travel: 1.5px;
   /* Ambient loops in the chat lens: the streaming caret, the running sheen, the waiting bud. */
   --motion-blink: 1.1s;
   --motion-sheen: 2.4s;
@@ -111,12 +151,21 @@
     transparent 2px 4px
   );
   --fill-veil: linear-gradient(var(--pe-veil), var(--pe-veil));
-  --fill-press: var(--fill-veil), var(--fill-veil);
-  --shadow-float:
-    inset 0 1px 0 var(--pe-lift), 0 0 0 1px var(--pe-lift), 0 8px 24px var(--pe-shade);
-  --shadow-modal: 0 4px 24px color-mix(in srgb, var(--pe-scrim) 50%, transparent);
+  --fill-press: linear-gradient(var(--pe-press), var(--pe-press));
+  /* Match shadow layers from lift to press so the release can interpolate. */
+  --elevation-0: inset 0 1px 2px var(--pe-inset), 0 0 0 transparent, 0 0 0 0 transparent;
+  --elevation-1:
+    inset 0 1px 0 var(--pe-lift), 0 1.5px 0 var(--pe-cast-near), 0 2px 4px -2px var(--pe-contact);
+  --elevation-2:
+    inset 0 1px 0 var(--pe-lift), 0 2px 0 var(--pe-cast-near), 0 10px 20px -7px var(--pe-cast-far);
+  --elevation-3:
+    inset 0 1px 0 var(--pe-lift), 0 3px 0 -1px var(--pe-cast-near),
+    0 20px 38px -10px var(--pe-cast-far);
+  --shadow-float: 0 0 0 1px var(--pe-edge), var(--elevation-2);
+  --shadow-modal:
+    0 0 0 1px var(--pe-ink-2), 0 4px 10px -4px var(--pe-cast-near), var(--elevation-3);
   /* A field sunk into its surface: where typing goes. */
-  --shadow-well: inset 0 1px 2px var(--pe-shade);
+  --shadow-well: inset 0 1px 2px var(--pe-shade), inset 0 0 0 1px var(--pe-hover);
   --z-raised: 10;
   --z-sticky: 20;
   --z-popup: 40;
@@ -258,7 +307,7 @@
     font-family: var(--font-body);
     font-size: var(--type-small-size);
     line-height: var(--type-small-line-height);
-    /* One apparent size across faces: pin every face to Open Sans's 0.54 x-height. */
+    /* One apparent size across faces: use the body face's x-height. */
     font-size-adjust: var(--sans-adjust);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;

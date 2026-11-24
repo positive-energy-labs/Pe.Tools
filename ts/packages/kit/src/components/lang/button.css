@@ -50,8 +50,47 @@
   color: var(--pe-on-commit);
 }
 
-.dl-button:active:not(:disabled, [aria-disabled="true"]) {
+.dl-button:active:not(:disabled, [aria-disabled="true"], [data-ear]) {
   background-image: var(--fill-press);
+}
+.dl-button:is(.dl-control, [data-tone="commit"][data-fill="solid"]):not(
+    :disabled,
+    [aria-disabled="true"],
+    [aria-pressed="true"],
+    [data-colhead-trigger]
+  ) {
+  box-shadow: var(--elevation-1);
+  transition:
+    box-shadow var(--motion-release) var(--ease-settle),
+    translate var(--motion-release) var(--ease-settle),
+    border-color var(--motion-control);
+}
+.dl-button.dl-control:not(
+    [data-tone],
+    [aria-pressed="true"],
+    [data-colhead-trigger],
+    :disabled,
+    [aria-disabled="true"]
+  ) {
+  background-color: var(--pe-artifact);
+}
+.dl-button:is(.dl-control, [data-tone="commit"][data-fill="solid"]):active:not(
+    :disabled,
+    [aria-disabled="true"],
+    [aria-pressed="true"],
+    [data-colhead-trigger]
+  ) {
+  box-shadow: var(--elevation-0);
+  translate: 0 var(--press-travel);
+  transition-duration: 0s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dl-button:is(.dl-control, [data-tone="commit"][data-fill="solid"]) {
+    transition: none;
+  }
+  .dl-button:is(.dl-control, [data-tone="commit"][data-fill="solid"]):active {
+    --press-travel: 0px;
+  }
 }
 .dl-button:is(:disabled, [aria-disabled="true"]) {
   cursor: not-allowed;

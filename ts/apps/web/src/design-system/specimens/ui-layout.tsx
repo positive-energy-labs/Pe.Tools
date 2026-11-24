@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { Pane, PaneSplit, paneRecipe } from "@pe/kit/lang/pane";
-import { paneSplitRecipe } from "@pe/kit/lang/pane-resize";
+import { paneSplitRecipe, type PaneSide } from "@pe/kit/lang/pane-resize";
 import { Switch, switchRecipe } from "@pe/kit/lang/switch";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@pe/kit/lang/tooltip";
 import { Surface } from "@pe/kit/lang/surface";
@@ -7,6 +8,7 @@ import { Button } from "@pe/kit/lang/button";
 import { RecipeGrid, SpecimenFrame } from "./recipe-grid";
 
 export function UiLayoutSpecimens() {
+  const [collapsed, onCollapsedChange] = useState<PaneSide | null>("end");
   return (
     <>
       <SpecimenFrame name="Surface" importPath="@pe/kit/lang/surface">
@@ -57,13 +59,24 @@ export function UiLayoutSpecimens() {
           </div>
         )}
       />
-      <SpecimenFrame name="Pane resize corners" importPath="@pe/kit/lang/pane-resize">
+      <SpecimenFrame name="Pane fold corners" importPath="@pe/kit/lang/pane-ear">
         <div className="h-32 w-80">
           <PaneSplit
             axis="horizontal"
-            start={<Pane>subject</Pane>}
-            end={<Pane>resize from either corner</Pane>}
-            resize={{ target: "end", defaultSize: 160, minSize: 80 }}
+            corners
+            start={<Pane title="Subject">Drag the seam or press its corner</Pane>}
+            end={<Pane title="Notes">Both panes can fold</Pane>}
+            resize={{
+              target: "end",
+              defaultSize: 160,
+              minSize: 80,
+              collapse: {
+                collapsed,
+                onCollapsedChange,
+                start: { title: "Subject" },
+                end: { title: "Notes" },
+              },
+            }}
           />
         </div>
       </SpecimenFrame>

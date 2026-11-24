@@ -253,7 +253,7 @@
 [data-surface="support"],
 [data-surface="support"] [data-slot="pane"],
 [data-surface="support"] [data-slot="pane-split"] {
-  --pe-surface: light-dark(var(--pe-recess), var(--pe-page));
+  --pe-surface: var(--pe-recess);
   --pe-line: var(--pe-line-dim);
   --pe-line-2: var(--pe-line-2-dim);
   --pe-on: var(--pe-surface);
@@ -273,9 +273,7 @@
 [data-surface="support"] [data-slot="pane"][data-surface="sheet"] {
   --pe-surface: var(--pe-page);
   --pe-on: var(--pe-surface);
-  box-shadow:
-    0 0 0 1px var(--pe-line-2),
-    var(--shadow-float);
+  box-shadow: var(--shadow-float);
   background: var(--pe-surface);
 }
 
@@ -1362,8 +1360,11 @@ tr.dl-row[data-active] {
   text-decoration: underline 2px;
   text-underline-offset: 3px;
 }
-.dl-button:hover:not(:disabled, [aria-disabled="true"]) {
+.dl-button:hover:not(:disabled, [aria-disabled="true"], [data-ear], [data-kind="nav"]) {
   background-image: var(--fill-veil);
+}
+[data-ear]:hover:not([aria-disabled="true"]) [data-ear-mark] {
+  box-shadow: var(--elevation-1);
 }
 .dl-cell:hover > .dl-acts,
 .dl-cell:focus-within > .dl-acts,
@@ -1439,7 +1440,7 @@ tr.dl-row[data-active] {
 [data-reach][aria-label="What is this?"]:is(:hover, [data-reach="hover"]) {
   color: var(--pe-ink);
 }
-[data-reach]:active:not(:disabled, [aria-disabled="true"], .subject-ref),
+[data-reach]:active:not(:disabled, [aria-disabled="true"], [data-ear], .subject-ref),
 [data-pe] .veil:active {
   background-image: var(--fill-press);
 }

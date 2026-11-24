@@ -106,18 +106,14 @@
   --composer-mark: 18px;
   --composer-glyph: 15px;
   --composer-lines: 7;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-areas:
-    "work work work"
-    "text text text"
-    "lead . side";
+  display: flex;
+  flex-wrap: wrap;
   padding: var(--composer-pad) calc(var(--gutter) * 1.5);
-  row-gap: var(--composer-pad);
+  gap: var(--composer-pad);
 }
 .dl-composer-box > [data-composer-work] {
-  grid-area: work;
   display: flex;
+  flex-basis: 100%;
   min-width: 0;
   flex-direction: column;
   gap: var(--composer-pad);
@@ -130,7 +126,6 @@
   display: none;
 }
 .dl-composer-box > textarea {
-  grid-area: text;
   inline-size: 100%;
   field-sizing: content;
   min-block-size: var(--type-prose-line-height);
@@ -145,10 +140,11 @@
   gap: var(--composer-pad);
 }
 .dl-composer-box > [data-composer-lead] {
-  grid-area: lead;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
 }
 .dl-composer-box > [data-composer-cluster] {
-  grid-area: side;
+  margin-inline-start: auto;
 }
 /* Every left control is a mark, not a framed button: one square, one glyph size, one centre line. */
 .dl-composer-box > [data-composer-lead] .dl-button {

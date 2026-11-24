@@ -69,6 +69,17 @@
 /* Pane furniture needs one control and its gutter; route rails retain their own height. */
 [data-slot="pane-header"] {
   --rail-h: calc(var(--control-h) + var(--gutter));
+  display: flex;
+}
+[data-slot="pane-header"] > [data-slot="rail-container"] {
+  flex: 1 1 0;
+}
+[data-pane-corners] {
+  display: flex;
+}
+[data-pane-corners="end"] {
+  flex-direction: row-reverse;
+  margin-inline-start: auto;
 }
 /* Side-by-side pane heads share one baseline whatever the title's size or face: each lead sets its
    trimmed baseline a fixed distance above the rail's foot (centring each measured 1.6px apart). */
