@@ -303,7 +303,7 @@ function receiptRow(
       ? scriptHoldResultSchema.safeParse(scriptResult).data
       : undefined;
   const heldRefusal = receipt.refusal?.kind === "held" ? receipt.refusal : null;
-  const origin = heldRefusal?.identity?.origin ?? resultHeld?.heldDetails?.origin;
+  const origin = heldRefusal?.identity.origin ?? resultHeld?.heldDetails?.origin;
   if (heldRefusal || resultHeld)
     return now - Date.parse(receipt.startedAt) > HELD_FOR_MS
       ? null
