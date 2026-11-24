@@ -320,7 +320,7 @@ const makeHarness = (holdCancel = false) =>
   Effect.gen(function* () {
     const jobs: {
       id: string;
-      answer: Deferred.Deferred<NativeAnswer<unknown, "unavailable">, DoorFailure>;
+      answer: Deferred.Deferred<NativeAnswer<unknown, "unavailable"> & { ranOn: null }, DoorFailure>;
       terminal: Deferred.Deferred<NativeOutcome>;
     }[] = [];
     const cancels: string[] = [];
@@ -336,7 +336,7 @@ const makeHarness = (holdCancel = false) =>
         Effect.gen(function* () {
           const job = {
             id: id!,
-            answer: yield* Deferred.make<NativeAnswer<unknown, "unavailable">, DoorFailure>(),
+            answer: yield* Deferred.make<NativeAnswer<unknown, "unavailable"> & { ranOn: null }, DoorFailure>(),
             terminal: yield* Deferred.make<NativeOutcome>(),
           };
           jobs.push(job);
@@ -355,7 +355,7 @@ const makeHarness = (holdCancel = false) =>
               ),
             );
           }
-          return { value: {}, target: { session: "session", document: null } };
+          return { value: {}, target: { ranOn: null, session: "session", document: null } };
         }),
     });
     const services = yield* Layer.build(
@@ -373,6 +373,7 @@ const makeHarness = (holdCancel = false) =>
         freshness: { freshnessGeneration: null, freshnessEvidence: "unavailable" },
         cost: {},
         outcome: "native-acknowledged",
+        ranOn: null,
       });
     return { reads, jobs, cancels, answer, cancelWaiters: () => cancelWaiters };
   });
@@ -653,7 +654,7 @@ effectTest(
         id: string;
         openId: string;
         start: number;
-        answer: Deferred.Deferred<NativeAnswer<unknown, "unavailable">, DoorFailure>;
+        answer: Deferred.Deferred<NativeAnswer<unknown, "unavailable"> & { ranOn: null }, DoorFailure>;
         terminal: Deferred.Deferred<NativeOutcome>;
       }[] = [];
       const bridge = detachedBridge({
@@ -663,7 +664,7 @@ effectTest(
               id: id!,
               openId: openId!,
               start: processStart,
-              answer: yield* Deferred.make<NativeAnswer<unknown, "unavailable">, DoorFailure>(),
+              answer: yield* Deferred.make<NativeAnswer<unknown, "unavailable"> & { ranOn: null }, DoorFailure>(),
               terminal: yield* Deferred.make<NativeOutcome>(),
             };
             jobs.push(job);
@@ -825,6 +826,7 @@ effectTest(
           freshness: { freshnessGeneration: null, freshnessEvidence: "unavailable" },
           cost: {},
           outcome: "native-acknowledged",
+          ranOn: null,
         });
         yield* Deferred.succeed(job.terminal, "native-acknowledged");
       }
@@ -942,6 +944,7 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
               freshness: { freshnessGeneration: null, freshnessEvidence: "unavailable" as const },
               cost: {},
               outcome: "native-acknowledged" as const,
+              ranOn: null,
             };
           }),
         );
@@ -1120,6 +1123,7 @@ test.each([false, true])(
                 freshness: { freshnessGeneration: null, freshnessEvidence: "unavailable" as const },
                 cost: {},
                 outcome: "native-acknowledged" as const,
+                ranOn: null,
               }),
             ),
             terminal: Deferred.await(gate).pipe(Effect.as("native-acknowledged" as const)),
@@ -1129,7 +1133,7 @@ test.each([false, true])(
         Effect.sync(() => {
           expect(key).toBe(CANCEL_OPERATION_KEY);
           cancels++;
-          return { value: {}, target: { session: "session", document: null } };
+          return { value: {}, target: { ranOn: null, session: "session", document: null } };
         }),
     });
     const decorated = Layer.effect(

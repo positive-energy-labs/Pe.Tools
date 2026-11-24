@@ -1,3 +1,5 @@
+import type { DocumentActTarget } from "@pe/agent-contracts";
+import { recordRead } from "./read-fences.ts";
 import { randomUUID } from "node:crypto";
 import { Context, Deferred, Effect, Exit, Layer, Schema } from "effect";
 import type {
@@ -43,6 +45,8 @@ type Flight = {
   retiring: boolean;
   terminal: boolean;
   outcome?: NativeOutcome;
+  /** The exact act of the open the reply confirmed; each joined caller remembers it as read. */
+  ranOn: DocumentActTarget | null;
 };
 
 export class NativeReads extends Context.Service<
@@ -139,6 +143,7 @@ export class NativeReads extends Context.Service<
                 callers: 0,
                 retiring: false,
                 terminal: false,
+                ranOn: null,
               };
               flights.set(identity, created);
               flight = created;
@@ -210,8 +215,10 @@ export class NativeReads extends Context.Service<
                       );
                       if (Buffer.byteLength(JSON.stringify(json)) > limits.resultBytes)
                         return yield* busy("Native read result exceeds its byte bound");
+                      created.ranOn = answer.ranOn;
+                      const { ranOn: _, ...shared } = answer;
                       return {
-                        ...answer,
+                        ...shared,
                         freshness: { freshnessGeneration: descriptor.freshnessGeneration },
                       };
                     }),
@@ -264,6 +271,13 @@ export class NativeReads extends Context.Service<
                   ),
                   Effect.map((value) => ({ ...answer, value })),
                 ),
+              ),
+              // Owner ruling 5: this caller read exactly the open the reply confirmed. A join that
+              // arrived while the flight retired, or one with no identity, reads nothing here.
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (owner && joined.ranOn && !joined.retiring) recordRead(owner.caller, joined.ranOn);
+                }),
               ),
               Effect.onExit((exit) =>
                 Effect.gen(function* () {

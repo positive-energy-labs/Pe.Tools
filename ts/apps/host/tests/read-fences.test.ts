@@ -34,6 +34,11 @@ test("a write with no read by that caller is refused read-set; a human acts on i
   expect(writeAct({ kind: "human", via: "local" }, target("open-9"), false)).toEqual(open("open-9"));
 });
 
+test("PU-8: a read-only agent action is the read; that agent's later write needs no /call read", () => {
+  expect(writeAct(pea("t4"), target("open-1"), true)).toEqual(open("open-1"));
+  expect(writeAct(pea("t4"), target("open-1"), false)).toEqual(open("open-1"));
+});
+
 effectTest("a document write with no act fails at dispatch, never borrowing the live fence", () =>
   Effect.gen(function* () {
     const scope = yield* Scope.make();
@@ -41,9 +46,11 @@ effectTest("a document write with no act fails at dispatch, never borrowing the 
     const context = yield* Layer.buildWithScope(RevitBridgeLive, scope).pipe(
       Effect.provideService(RevitProcessAlive, () => true),
     );
-    const { bridge, outgoing, target } = yield* connectTestBridge(42, {}).pipe(
+    const { bridge, outgoing, target, openDocuments } = yield* connectTestBridge(42, {}).pipe(
       Effect.provide(context),
     );
+    // PU-7: the live open has a fence; a catalogued write still never borrows it.
+    expect(openDocuments.find((row) => row.openId === target.openId)?.fence).toBeTruthy();
     const exit = yield* Effect.exit(
       bridge.invoke("scripting.execute", {}, null, target.session, target.openId, "unfenced"),
     );
