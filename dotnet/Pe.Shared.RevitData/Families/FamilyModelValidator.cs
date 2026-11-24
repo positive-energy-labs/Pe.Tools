@@ -201,8 +201,11 @@ public static class FamilyModelValidator {
         var positions = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (slug, c) in m.Connectors) {
             var path = $"$.connectors.{slug}";
-            Plane(c.On, $"{path}.on", planes, d);
-            if (c.At.Count != 2) d.Add(new(FamilyModelDiagnosticCodes.CenterTwoPlanes, $"{path}.at", "Two positioning planes that cross on the connector plane."));
+            // A connector on a reference line's end rides that line: the line end is its position and facing, so it takes no `at`.
+            var onLine = c.On.StartsWith("line:", StringComparison.Ordinal);
+            Host(c.On, $"{path}.on", planes, lines, d);
+            if (onLine && c.At.Count != 0) d.Add(new(FamilyModelDiagnosticCodes.CenterTwoPlanes, $"{path}.at", "A connector on a reference line end takes no at planes; the line end is its position."));
+            if (!onLine && c.At.Count != 2) d.Add(new(FamilyModelDiagnosticCodes.CenterTwoPlanes, $"{path}.at", "Two positioning planes that cross on the connector plane."));
             foreach (var (p, i) in c.At.Select((p, i) => (p, i))) {
                 if (ConnectorAt.IsMidway(p) && !ConnectorAt.TryMidway(p, out _, out _)) {
                     d.Add(new(FamilyModelDiagnosticCodes.UnknownReference, $"{path}.at[{i}]", $"'{p}' is not 'midway:A|B' with two declared planes."));

@@ -24,6 +24,9 @@ public sealed class MakeRefLines((string Name, FamilyModelRefLine Spec)[] lines,
                 var angleFrom = spec.AngleFrom is { } af ? FamilyRefs.Resolve(doc, af).Plane : a;
                 var along = on.Normal.CrossProduct(angleFrom.Normal).Normalize();
                 var angle = spec.Angle is { Degrees: { } deg } ? deg * Math.PI / 180 : spec.Angle is { Parameter: { } ap } ? AngleOf(doc, ap) : 0;
+                // Revit refuses an angular dimension on a line parallel to its datum, so a parameter angle of 0 or 180 is
+                // drawn at 30 degrees; the label then drives the line to the parameter's value.
+                if (spec.Angle is { Parameter: not null } && Math.Abs(Math.Sin(angle)) < 0.05) angle = Math.PI / 6;
                 var direction = Transform.CreateRotationAtPoint(on.Normal, angle, start).OfVector(along);
                 var sketch = FamilyRefs.SketchPlaneFor(doc, spec.On);
                 var curve = doc.Document.FamilyCreate.NewModelCurve(Line.CreateBound(start, start + (direction * length)), sketch);
@@ -41,13 +44,25 @@ public sealed class MakeRefLines((string Name, FamilyModelRefLine Spec)[] lines,
                     labels.Add((dimension, FamilyRefs.Param(doc, lengthLabel)));
                 }
                 if (spec.Angle is { Parameter: { } label } && spec.AngleFrom is { } fromName) {
-                    var arc = Arc.Create(start, length * 0.5, 0, angle == 0 ? 0.1 : angle, along, on.Normal.CrossProduct(along));
+                    var arc = Arc.Create(start, length * 0.5, 0, angle, along, on.Normal.CrossProduct(along));
                     var dim = doc.Document.FamilyCreate.NewAngularDimension(view, arc, FamilyRefs.Resolve(doc, fromName).Reference, curve.GeometryCurve.Reference);
                     labels.Add((dim, FamilyRefs.Param(doc, label)));
                 }
                 logs.Add(new LogEntry(name).Success($"Created on {spec.On} from {spec.From[0]} × {spec.From[1]}."));
             } catch (Exception ex) { logs.Add(new LogEntry(name).Error(ex)); }
         }
+        // A line cannot be zero long. A length parameter whose formula lands after dimensions, or that a type leaves
+        // blank, reads 0 on that type, and once the label binds Revit cannot hold the type: it silently keeps another
+        // type's whole row (seen on the CAP air handlers 2026-11-23). Every such type takes the drawn length first; the
+        // formula or the type's own value replaces it later.
+        var fm = doc.FamilyManager;
+        var current = fm.CurrentType;
+        foreach (var (dimension, parameter) in labels.Where(l => l.Item1.DimensionShape == DimensionShape.Linear && string.IsNullOrEmpty(l.Item2.Formula)))
+            foreach (var type in fm.Types.Cast<FamilyType>().Where(t => !(t.AsDouble(parameter) > 1e-9)).ToList()) {
+                fm.CurrentType = type;
+                fm.Set(parameter, dimension.Value ?? 1.0);
+            }
+        if (current is not null && fm.CurrentType?.Name != current.Name) fm.CurrentType = current;
         doc.LabelDimensions(labels);
         return new OperationLog(this.Name, logs);
     }

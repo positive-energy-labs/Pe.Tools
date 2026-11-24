@@ -164,6 +164,35 @@ internal static class FamilyRefs {
         throw new InvalidOperationException($"Plane '{name}' is not a level or reference plane in this family; declare it in datums or refPlanes.");
     }
 
+    /// <summary>
+    ///     The work plane at a reference line's end (`line:line-N.end` or `.start`): through that end point, normal along
+    ///     the line and pointing away from it, X along the line's rotation axis. What is hosted on it follows the line's
+    ///     angle and length (proven 2026-11-23, connectors and sketch planes).
+    /// </summary>
+    public static (Reference Reference, Plane Plane) LineEnd(Document doc, string host) {
+        var name = host[5..host.LastIndexOf('.')];
+        var line = FindRefLine(doc, name) ?? throw new InvalidOperationException($"Reference line '{name}' is not in this family.");
+        var curve = (Line)line.GeometryCurve;
+        var end = host.EndsWith(".end", StringComparison.Ordinal);
+        var point = curve.GetEndPoint(end ? 1 : 0);
+        var outward = end ? curve.Direction : -curve.Direction;
+        // Revit exposes a reference line's work planes only as stable-reference indices (12 at the start, 17 at the end
+        // on every line probed). The index is a guess; the plane each one yields is what is checked.
+        foreach (var index in new[] { end ? 17 : 12, 2, 7, 12, 17 }.Distinct()) {
+            try {
+                var reference = Reference.ParseFromStableRepresentation(doc, $"{line.UniqueId}:{index}");
+                var probe = SketchPlane.Create(doc, reference);
+                var plane = probe.GetPlane();
+                _ = doc.Delete(probe.Id);
+                if (Math.Abs(Math.Abs(plane.Normal.DotProduct(curve.Direction)) - 1) < 1e-6 && Math.Abs(plane.Normal.DotProduct(plane.Origin - point)) < 1e-6) {
+                    var axis = line.SketchPlane.GetPlane().Normal;
+                    return (reference, Plane.CreateByOriginAndBasis(point, axis, outward.CrossProduct(axis)));
+                }
+            } catch (Exception ex) when (ex is not InvalidOperationException) { }
+        }
+        throw new InvalidOperationException($"'{host}': Revit exposed no work plane at that end of the reference line.");
+    }
+
     public static SketchPlane SketchPlaneFor(Document doc, string name) {
         if (FindPlane(doc, name) is { } rp) return SketchPlane.Create(doc, rp.Id);
         if (FindLevel(doc, name) is { } level) return SketchPlane.Create(doc, level.Id);

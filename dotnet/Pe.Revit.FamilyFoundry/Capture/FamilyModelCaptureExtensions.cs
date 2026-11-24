@@ -777,10 +777,17 @@ internal sealed class FamilyModelCapturer {
             // Constraints name the planes before geometry does: two planes that coincide on the current type read back under
             // one name otherwise, and the connector never converges. The stub a duct or pipe connector is hosted on names
             // them through its own locks; a plane-hosted connector through its two centre locks and its host plane.
-            var onPlanes = this.NamedPlanesThrough(c.Origin, p => Math.Abs(Math.Abs(p.Normal.DotProduct(normal)) - 1) < Tol);
+            // A connector on a reference line's end is named by that line before any plane that happens to pass through it.
+            // ponytail: read from the line's dependents or from geometry (at the line's far end, facing along it); a
+            // plane-hosted connector that coincides with a line end on the current type would read as line-hosted.
+            var lineHost = this._refLines.Where(line => line.GeometryCurve is Line g &&
+                    (line.GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Contains(c.Id) ||
+                     (g.GetEndPoint(1).DistanceTo(c.Origin) < Tol && g.Direction.DotProduct(normal) > 1 - Tol)))
+                .Select(line => $"line:{this._planeName[line.Id]}.end").FirstOrDefault();
+            var onPlanes = lineHost is not null ? [] : this.NamedPlanesThrough(c.Origin, p => Math.Abs(Math.Abs(p.Normal.DotProduct(normal)) - 1) < Tol);
             var stub = forms.Where(f => this._d.GetElement(this._elements[f.Value][0]).GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Contains(c.Id))
                 .Select(f => f.Value).FirstOrDefault();
-            var on = new[] { stub?.End, stub?.Start }.FirstOrDefault(name => name is not null && onPlanes.Contains(name))
+            var on = lineHost ?? new[] { stub?.End, stub?.Start }.FirstOrDefault(name => name is not null && onPlanes.Contains(name))
                      ?? onPlanes.FirstOrDefault(name => this._refPlanes.Any(p => this._planeName[p.Id] == name && p.GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Contains(c.Id)))
                      ?? onPlanes.FirstOrDefault();
             if (on == null) {
@@ -791,7 +798,7 @@ internal sealed class FamilyModelCapturer {
 
             var locks = this._alignments.Where(a => a.Refs.Any(r => r.ElementId == c.Id))
                 .SelectMany(a => a.Refs.Where(r => r.ElementId != c.Id).Select(this.NameOf)).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
-            var at = (locks.Count == 2 ? locks : null) ?? (stub is null ? null : this.StubCentre(stub))
+            var at = (lineHost is not null ? new List<string>() : null) ?? (locks.Count == 2 ? locks : null) ?? (stub is null ? null : this.StubCentre(stub))
                      ?? this.CrossingPlanesThrough(c.Origin, normal) ?? this.MidwayAt(c.Origin, normal);
             if (at == null) {
                 this.Add(UnmodeledReason.ConnectorCenterNotOnPlanes, "$.connectors", this.CenterFacts(c, domain.Value, system.Value, on, normal));

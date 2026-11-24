@@ -8,6 +8,8 @@ namespace Pe.Revit.FamilyFoundry.Operations;
 
 /// <summary>
 ///     Create connectors at the intersection of the `on` and `at` planes, constrained so they follow a family-type change.
+///     A connector whose `on` is a reference line's end (`line:line-N.end`) is hosted on that end's work plane and follows
+///     the line's angle and length, which is how one connector moves between faces.
 ///     A duct or pipe connector whose position is the centre of a solid form's face on `on` (its stub) is hosted on that
 ///     face and follows the stub (GROUNDING 28). Every other connector is hosted on the `on` plane and its two centre
 ///     references are locked to the two `at` planes.
@@ -20,11 +22,13 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
         var logs = new List<LogEntry>();
         foreach (var (slug, spec) in connectors) {
             try {
-                var (reference, plane) = FamilyRefs.Resolve(doc, spec.On);
+                // A connector on a reference line's end is positioned, faced and constrained by that line alone.
+                var onLine = spec.On.StartsWith("line:", StringComparison.Ordinal);
+                var (reference, plane) = onLine ? FamilyRefs.LineEnd(doc, spec.On) : FamilyRefs.Resolve(doc, spec.On);
                 var normal = plane.Normal.Normalize();
                 var at = spec.At.Select(entry => FamilyRefs.Resolve(doc, entry)).ToList();
-                var center = FamilyRefs.Intersect(plane, at[0].Plane, at[1].Plane);
-                var face = spec.Domain is ConnectorDomain.Duct or ConnectorDomain.Pipe ? StubFace(doc, plane, center) : null;
+                var center = onLine ? plane.Origin : FamilyRefs.Intersect(plane, at[0].Plane, at[1].Plane);
+                var face = !onLine && spec.Domain is ConnectorDomain.Duct or ConnectorDomain.Pipe ? StubFace(doc, plane, center) : null;
                 if (face is not null) reference = face.Reference;
                 var connector = spec.Domain switch {
                     ConnectorDomain.Duct => ConnectorElement.CreateDuctConnector(doc, Revit<ConnectorSystemType, DuctSystemType>(spec.SystemType),
@@ -36,11 +40,13 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
                 };
                 doc.Document.Regenerate();
 
-                if (face is null) ElementTransformUtils.MoveElement(doc, connector.Id, center - connector.Origin);
+                if (face is null && !onLine) ElementTransformUtils.MoveElement(doc, connector.Id, center - connector.Origin);
                 if (connector.CoordinateSystem.BasisZ.DotProduct(normal) < 0) connector.FlipDirection();
                 doc.Document.Regenerate();
-                if (connector.Shape == ConnectorProfileType.Rectangular) Orient(doc, connector, normal);
-                if (face is null) Lock(doc, connector, spec.At, at);
+                if (connector.Shape == ConnectorProfileType.Rectangular) Orient(doc, connector, normal, onLine ? plane.XVec : null);
+                if (onLine && connector.Origin.DistanceTo(center) > 1e-4)
+                    throw new InvalidOperationException($"Connector '{slug}' did not land on the end of its reference line ({spec.On}).");
+                if (face is null && !onLine) Lock(doc, connector, spec.At, at);
 
                 Size(connector, BuiltInParameter.CONNECTOR_DIAMETER, spec.Diameter, doc, slug, logs);
                 Size(connector, BuiltInParameter.CONNECTOR_WIDTH, spec.Width, doc, slug, logs);
@@ -80,7 +86,7 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
                         ?? throw new InvalidOperationException($"Connector has no parameter '{target}'.");
                     FamilyRefs.Associate(doc, p, source, logs, slug);
                 }
-                logs.Add(new LogEntry(slug).Success($"{spec.Domain} {spec.SystemType} on {spec.On} at {spec.At[0]} × {spec.At[1]}."));
+                logs.Add(new LogEntry(slug).Success($"{spec.Domain} {spec.SystemType} on {spec.On} at {string.Join(" × ", spec.At)}."));
             } catch (Exception ex) { logs.Add(new LogEntry(slug).Error(ex)); }
         }
         return new OperationLog(this.Name, logs);
@@ -118,11 +124,12 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
     }
 
     /// <summary>
-    ///     Width runs along X on a horizontal face and horizontally on a vertical one, so height runs along Z there. The
+    ///     Width runs along X on a horizontal face and horizontally on a vertical one, so height runs along Z there. On a
+    ///     reference line's end it runs along the line's rotation axis, the one direction that holds at every angle. The
     ///     host face picks the connector's axes, not the caller (GROUNDING 35); width follows BasisX.
     /// </summary>
-    private static void Orient(FamilyDocument doc, ConnectorElement connector, XYZ normal) {
-        var width = Math.Abs(normal.Z) > 0.95 ? XYZ.BasisX : normal.CrossProduct(XYZ.BasisZ).Normalize();
+    private static void Orient(FamilyDocument doc, ConnectorElement connector, XYZ normal, XYZ? axis) {
+        var width = axis ?? (Math.Abs(normal.Z) > 0.95 ? XYZ.BasisX : normal.CrossProduct(XYZ.BasisZ).Normalize());
         if (Math.Abs(connector.CoordinateSystem.BasisX.DotProduct(width)) > 0.5) return;
         ElementTransformUtils.RotateElement(doc, connector.Id, Line.CreateUnbound(connector.Origin, normal), Math.PI / 2);
         doc.Document.Regenerate();
