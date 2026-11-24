@@ -1,4 +1,4 @@
-import type { RouteWorkspace } from "@pe/runtime";
+import { RouteWorkspace } from "@pe/runtime";
 import { expect, test, vi } from "vite-plus/test";
 import { hostMarks } from "../src/document-marks.ts";
 import { readInvalidations } from "../src/reads/invalidations.ts";
@@ -14,7 +14,15 @@ test("old read inputs stop observing marks and cannot reuse an evicted basis", (
       return () => {};
     },
   });
-  const inputs = readInvalidations({} as RouteWorkspace, marks, false, new Publications());
+  const workspace = new RouteWorkspace({
+    registrations: [],
+    store: {
+      getState: async () => null,
+      moveState: async () => false,
+      setState: async () => {},
+    },
+  });
+  const inputs = readInvalidations(workspace, marks, false, new Publications());
   const ref = { session: "s", openId: "old" };
   try {
     const original = inputs.revision("document-mark", ref);
