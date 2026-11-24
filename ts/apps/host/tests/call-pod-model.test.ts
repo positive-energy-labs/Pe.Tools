@@ -20,6 +20,8 @@ import { RevitBridge } from "@pe/host-internal/bridge";
 import { SdkDriver } from "../src/sdk-session.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { writeAct } from "../src/read-fences.ts";
 
 const manifest = {
   id: "tour",
@@ -98,6 +100,16 @@ test("/call refuses case-twin native keys before read admission or bridge dispat
       message: expect.stringContaining("must NOT have additional properties"),
     });
     expect(calls).toEqual([]);
+  });
+});
+
+test("/call cannot record the requested open when the script reply omits it", async () => {
+  await withCall(async (send) => {
+    const response = await send({ scriptContent: "Result(1);", permissionMode: "ReadOnly" });
+    expect(response.status).toBe(200);
+    const ref = { session: "bridge-a", openId: "open-a" };
+    const target = { kind: "document" as const, ref, key: fixtureDocumentKey(ref) };
+    expect(() => writeAct(pea(), target, false)).toThrow("Read this document before writing it");
   });
 });
 
