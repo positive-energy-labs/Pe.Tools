@@ -548,7 +548,10 @@ def setup(run: str, args: list[str]) -> None:
         process = subprocess.Popen(
             [shutil.which("vp") or "vp", "run", script], cwd=CHECKOUT / "ts" / "apps" / "host", env=env(state),
             stdout=host_log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP,
+            # CREATE_NO_WINDOW, never DETACHED_PROCESS: a detached vp has no console, so every console
+            # child it starts gets a new visible window that steals the user's focus. A hidden console
+            # is inherited by the whole tree, and Popen takes no job, so the host still outlives us.
+            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
         )
     adopt_host(run, state, process.pid, lambda: process.poll() is None)
     if not host_only:

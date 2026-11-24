@@ -1,6 +1,7 @@
 /* eslint-disable no-control-regex -- Windows rejects ASCII control characters in service names. */
 // SDK-owned copy-in primitive. Keep this file byte-identical across consumers.
 // Temporary consumer repair, approved 2026-10-28: upstream the bounded receipt-rename retry before the next SDK copy-in.
+// Temporary consumer repair, 2026-11-23: shell spawnCommand children stay attached with a hidden console (see spawnAndWait).
 // The service file owns discovery: its bound port is authoritative and its per-launch token authorizes shutdown.
 // FOOTGUN: Bind services to 127.0.0.1. A wider bind exposes shutdown to the LAN and prompts Windows Firewall per versioned executable.
 
@@ -729,11 +730,17 @@ async function spawnAndWait(
       [LEASE_PATH_ENV]: lease.path,
       [LEASE_TOKEN_ENV]: lease.token,
     };
+    // Consumer repair (2026-11-23, upstream to the SDK copy-in): a detached child has no console, so
+    // windowsHide does nothing and each console program under it opens a visible window that steals
+    // focus. Through a shell, leave the child attached: windowsHide gives it a hidden console the
+    // tree inherits, and libuv kills only the shell at our exit while its child keeps running.
+    // Without a shell the direct child IS the service, so it must stay detached to outlive us.
+    const viaShell = opts.spawnCommand?.shell ?? false;
     child = opts.spawnCommand
       ? spawn(opts.spawnCommand.command, [...(opts.spawnCommand.args ?? [])], {
           cwd: opts.spawnCommand.cwd,
-          shell: opts.spawnCommand.shell ?? false,
-          detached: true,
+          shell: viaShell,
+          detached: !viaShell,
           windowsHide: true,
           stdio: ["ignore", logFd, logFd],
           env: spawnEnv,
@@ -757,7 +764,7 @@ async function spawnAndWait(
       child!.once("spawn", onSpawn);
       child!.once("error", onError);
     });
-    child.unref(); // detached: we never hold the child — the OS/service owns its lifetime
+    child.unref(); // we never hold the child — the OS/service owns its lifetime
   } catch (error) {
     return { state: "failed", reason: `failed to start '${launchSpelling}': ${describe(error)}` };
   } finally {
