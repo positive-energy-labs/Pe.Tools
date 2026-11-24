@@ -13,6 +13,9 @@ import { captureStore, settle, testRegistry, testDocumentMarks } from "../effect
 import { fixtureNative } from "../fixture-native.ts";
 import { withRoomsSheet } from "@pe/rooms-host/tests/rooms-sheet";
 import { nativeRecordingRequest } from "../native-recordings.ts";
+import { receiptStampSchema } from "@pe/agent-contracts";
+import { randomUUID } from "node:crypto";
+import { journalAt } from "../effect-test.ts";
 import { bindControl } from "../../src/control.ts";
 
 // Owner ruling 5: Pea's own plan read, never a seeded one, fences its write.
@@ -121,16 +124,36 @@ test.each(["live", "reopened"] as const)(
 
 // An apply whose own Work retirement throws once still owes it: the next reconcile drains it from
 // the stored row, so a fresh plan finds nothing staged and Revit is never written twice.
-test("an apply whose retirement threw drains at reconcile and never writes twice", async () => {
+const recoveryScenarios = ["attempt", "sdk", "second-boot", "drift"] as const;
+test.each(recoveryScenarios)("a native write retires at most once after %s", retireAfter);
+async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
   const directory = await mkdtemp(join(tmpdir(), "pe-rooms-attempt-cut-"));
-  const native = await fixtureNative(
-    join(directory, "native"),
-    "fresh-rooms.write",
-    "fresh-rooms.partition",
-  );
+  const path = join(directory, "native");
+  const stamp = receiptStampSchema.parse({
+    component: "host",
+    lane: "dev",
+    version: "dev",
+    build: "original",
+    commit: "a".repeat(40),
+    installId: randomUUID(),
+    processSessionId: randomUUID(),
+  });
+  const native = await fixtureNative({ path, stamp }, "fresh-rooms.write", "fresh-rooms.partition");
+  const binding = vi.spyOn(native.journal, "bindCommands");
+  const restart = (build: string) => {
+    const environment = binding.mock.lastCall?.[0];
+    if (!environment) throw Error("No command environment");
+    const journal = journalAt(join(path, "partition-operations.json"), Date.now, () => ({
+      ...stamp,
+      build,
+      processSessionId: randomUUID(),
+    }));
+    journal.bindCommands(environment);
+    return journal;
+  };
   const runs = testRegistry();
   try {
-    const socket = await native.connect();
+    let socket = await native.connect();
     const key = { binding: "document" as const, target: selectedAct.key, route: "rooms" };
     const regions = nativeRecordingRequest("fresh-rooms.write").regions as {
       uniqueId: string;
@@ -177,20 +200,69 @@ test("an apply whose retirement threw drains at reconcile and never writes twice
     );
     const revision = (await work.read(key, "rooms"))!.revision;
     expect(await submit("plan", "sheet.plan", revision)).toMatchObject({ state: "succeeded" });
-    const cut = vi
-      .spyOn(work, "publish")
-      .mockRejectedValueOnce(Error("one-shot native retirement cut"));
+    const executor = binding.mock.lastCall?.[0].resolve("sheet.apply");
+    if (!executor?.retire) throw Error("No retirement declaration");
+    const declare = vi.spyOn(executor, "retire");
+    const cut = vi.spyOn(work, "publish");
+    const failRetirement = () => cut.mockRejectedValueOnce(Error("one-shot native retirement cut"));
+    if (scenario === "attempt") failRetirement();
+    else {
+      native.reportTouched("rooms.write", {
+        kind: "wrote",
+        transactions: [],
+        modified: 1,
+        added: 0,
+        deleted: 0,
+      });
+      native.loseNextReply("rooms.write");
+    }
     const first = await submit("apply", "sheet.apply", revision);
-    cut.mockRestore();
-    expect(first).toMatchObject({ state: "incomplete" });
-    expect(JSON.stringify(first)).toContain("one-shot native retirement cut");
-    await native.journal.reconcile();
-    const drained = await native.journal.recover("apply");
+    let owner = native.journal;
+    if (scenario === "attempt") {
+      expect(first).toMatchObject({ state: "incomplete", error: "one-shot native retirement cut" });
+    } else {
+      expect(first).toMatchObject({ state: "unknown" });
+      native.makeLostReplyRecoverable();
+      if (scenario !== "sdk") {
+        await native.journal.close();
+        owner = restart(scenario === "drift" ? "changed" : stamp.build);
+      }
+    }
+    if (scenario === "drift") {
+      const receipt = await owner.recover("apply");
+      expect(receipt).toMatchObject({
+        state: "incomplete",
+        retirements: "unrecorded",
+        steps: [{ state: "succeeded" }],
+      });
+      expect(
+        roomsWork.schema.parse((await work.read(key, "rooms"))?.doc).name[a]?.edit,
+      ).toBeTruthy();
+      expect(declare).not.toHaveBeenCalled();
+      await owner.close();
+      return;
+    }
+    if (scenario === "second-boot") {
+      failRetirement();
+      await expect(owner.recover("apply")).rejects.toThrow("one-shot native retirement cut");
+      expect((await owner.list(undefined, "apply"))[0]?.retirements).toEqual([
+        expect.objectContaining({ work: key, route: "rooms" }),
+      ]);
+      await owner.close();
+      owner = restart("changed");
+      declare.mockClear();
+    }
+    const drained = await owner.recover("apply");
     expect(drained.steps.at(-1)).toMatchObject({ key: "work.retire", state: "succeeded" });
     const after = (await work.read(key, "rooms"))!;
-    expect((after.doc as { name: Record<string, { edit: unknown }> }).name[a]!.edit).toBeNull();
-    const again = await submit("plan-2", "sheet.plan", after.revision);
-    if (again.state === "succeeded") await submit("apply-2", "sheet.apply", after.revision);
+    expect(roomsWork.schema.parse(after.doc).name[a]?.edit).toBeNull();
+    expect(declare).toHaveBeenCalledTimes(scenario === "second-boot" ? 0 : 1);
+    if (scenario === "second-boot") await owner.close();
+    else {
+      if (scenario === "sdk") socket = await native.connect();
+      const again = await submit("plan-2", "sheet.plan", after.revision);
+      if (again.state === "succeeded") await submit("apply-2", "sheet.apply", after.revision);
+    }
     expect(native.calls.map((call) => call.key)).toEqual(["rooms.write"]);
   } finally {
     runs.closeAll();
@@ -198,4 +270,4 @@ test("an apply whose retirement threw drains at reconcile and never writes twice
     await native.close();
     await rm(directory, { recursive: true, force: true });
   }
-});
+}

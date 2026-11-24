@@ -31,6 +31,20 @@ const provenOutcomes = (steps: readonly ActionStep[]) =>
       ? [{ kind: step.kind, key: step.key, input: step.input, result: step.result }]
       : [],
   );
+const declareRetirements = (
+  executor: CommandExecutor | undefined,
+  row: Pick<ActionReceipt, "prepared" | "input">,
+  steps: readonly ActionStep[],
+) => {
+  if (!executor?.retire || row.prepared.state !== "ready") throw Error(noRetirementRecord);
+  return actionRetirementsSchema.parse(
+    executor.retire(
+      executor.prepared.parse(structuredClone(row.prepared.value)),
+      structuredClone(provenOutcomes(steps)),
+      structuredClone(row.input),
+    ),
+  );
+};
 /** The positive retirement-completion fact: a recorded `work.retire` step (one per declared scope). */
 const retirementRecorded = (steps: readonly ActionStep[]) =>
   steps.some(
@@ -1796,13 +1810,7 @@ export class ActionJournal implements ReceiptReader {
                 )
                   return { ...current, steps };
                 try {
-                  const retirements = actionRetirementsSchema.parse(
-                    executor.retire(
-                      executor.prepared.parse(structuredClone(current.prepared.value)),
-                      structuredClone(provenOutcomes(steps)),
-                      structuredClone(current.input),
-                    ),
-                  );
+                  const retirements = declareRetirements(executor, current, steps);
                   return { ...current, steps, retirements };
                 } catch (error) {
                   declarationFailure = { error };
@@ -2243,8 +2251,26 @@ export class ActionJournal implements ReceiptReader {
         nextRow.steps.length > 0 &&
         !nextRow.steps.some(unanswered);
       if (!changed && !finished) return structuredClone(current);
+      if (
+        current.retirements !== "none" &&
+        provenOutcomes(updates.map(({ step }) => step)).length
+      ) {
+        // The action envelope already seals the command key and the host build through preparation.
+        const admitted = this.receipts.get(this.actionReceipt.get(id) ?? "")?.stamp;
+        const active = this.stamp();
+        nextRow.retirements = "unrecorded";
+        if (active && admitted?.build === active.build && admitted.commit === active.commit) {
+          try {
+            nextRow.retirements = declareRetirements(executor, current, nextRow.steps);
+          } catch {
+            // Preserve the SDK answer even if its declaration cannot establish retirement authority.
+          }
+        }
+      }
       const settled =
-        settle(true, nextRow.steps, { kind: "recovered" }) ??
+        (nextRow.retirements === "unrecorded"
+          ? { state: "incomplete" as const, error: noRetirementRecord, status: 503, result: null }
+          : settle(true, nextRow.steps, { kind: "recovered" })) ??
         (finished
           ? {
               state: "incomplete" as const,

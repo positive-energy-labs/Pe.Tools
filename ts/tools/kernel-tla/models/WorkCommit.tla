@@ -230,8 +230,11 @@ NativeAnswer ==
 SdkAnswer ==
     /\ Mutant # "lose_answer"
     /\ body = "idle" /\ row.native = "running"
-    /\ row' = [row EXCEPT !.phase = "incomplete", !.native = "succeeded"]
-    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries, drain, retiring>>
+    /\ row' = IF Mutant = "undecided_on_sdk"
+               THEN [row EXCEPT !.phase = "incomplete", !.native = "succeeded"]
+               ELSE Answered
+    /\ drain' = TRUE
+    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries, retiring>>
 
 SdkUnresolved ==
     /\ Mutant # "lose_answer"
@@ -292,7 +295,7 @@ Recover ==
                     /\ body' = "running"
                     /\ entries' = entries + 1
                     /\ UNCHANGED <<doc, undo, gen, revit, held, drain, retiring>>
-               [] OTHER -> Retire(IF Mutant = "recompute_on_recover" THEN doc.v ELSE row.retire)
+               [] OTHER -> Retire(IF Mutant \in {"recompute_on_recover", "reeval_after_record"} THEN doc.v ELSE row.retire)
        \/ /\ Mutant = "retire_unanswered"
           /\ row.native = "running"
           /\ Retire(row.consumed)
@@ -373,7 +376,7 @@ WorkNotLocked == row.native = "running" /\ gen < MaxGen /\ StoreQuiet =>
     ENABLED (Edit /\ CommandFrame)
 
 \* A landed write's retirement completes after any crash.
-RetiresAfterCrash == row.retire > 0 ~> row.phase = "retired"
+RetiresAfterCrash == row.native = "succeeded" ~> row.phase = "retired"
 
 \* A committed Save As record always drains.
 MoveDrains == pending # {} ~> pending = {}
