@@ -1058,10 +1058,15 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const document = state.openDocuments.find((document) => document.openId === selectedDocument);
       const targetDocumentKey = documentAct?.key ?? readDocumentKey ?? document?.key ?? undefined;
       const definition = hostOpCatalog.find((op) => op.key === operationKey);
-      const targetDocumentFence =
-        definition && isReadEffect(definition.effect)
-          ? undefined
-          : (documentAct?.fence ?? document?.fence ?? undefined);
+      const writes = !definition || !isReadEffect(definition.effect);
+      // A write on a document carries its caller's exact act; the live open's fence is never borrowed.
+      if (writes && document && definition?.needs !== "nothing" && !documentAct)
+        return yield* Effect.fail(
+          new BridgeError(`'${operationKey}' writes a document but names no exact act`, 409, {
+            notDispatched: true,
+          }),
+        );
+      const targetDocumentFence = writes ? documentAct?.fence : undefined;
       const owner = shellDispatch;
       const target = targetDocumentFence
         ? documentActTargetSchema.safeParse({ key: targetDocumentKey, fence: targetDocumentFence })

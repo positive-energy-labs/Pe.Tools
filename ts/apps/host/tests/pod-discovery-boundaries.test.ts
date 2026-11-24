@@ -18,6 +18,8 @@ import {
 } from "./effect-test.ts";
 import { serveRoutes } from "./real-server.ts";
 import { actAs, contextHeaders, human, serviceHeaders } from "./callers.ts";
+import { documentActTargetSchema } from "@pe/agent-contracts";
+const act = documentActTargetSchema.parse({ key: "project:unsaved:draft-1", fence: { incarnationId: "i", openId: "o", keyEpoch: 0 } });
 
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
@@ -106,7 +108,7 @@ test("B15: an earlier sealed scripting.execute bundle is refused before bridge d
   const exit = await settleExit(
     runPodScript(
       detachedBridge({ invoke }),
-      { session: "s", openId: "d" },
+      { session: "s", openId: "d", act },
       { sourcePath: "Run.csx", sourceBundle: pod.sealed.sourceBundle },
       "sealed-unavailable",
     ),

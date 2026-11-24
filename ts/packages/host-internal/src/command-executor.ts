@@ -65,7 +65,8 @@ export const nativeStep = <A = unknown>(
   target: {
     session: string;
     openId?: string | null;
-    act?: import("@pe/agent-contracts").DocumentActTarget;
+    /** The write's exact act; undefined only for a target that names no document. */
+    act: import("@pe/agent-contracts").DocumentActTarget | undefined;
   },
   key: string,
   input: unknown,

@@ -31,9 +31,7 @@ const CLAUDE_TOOLS = [
   "TodoWrite",
   "Monitor",
   "SendMessage",
-  // Plan mode is a Pea surface. There is no question tool (S-noask): a genuine block ends the run.
-  "EnterPlanMode",
-  "ExitPlanMode",
+  // No plan mode (owner ruling 6) and no question tool (S-noask): a genuine block ends the run.
   // Pea's own MCP is the only declared server; its resources are read through these.
   "ListMcpResourcesTool",
   "ReadMcpResourceTool",

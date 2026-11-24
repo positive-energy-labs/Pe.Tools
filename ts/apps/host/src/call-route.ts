@@ -1,4 +1,5 @@
-import { documentKeySchema } from "@pe/agent-contracts";
+import { documentActTargetSchema, documentKeySchema } from "@pe/agent-contracts";
+import { recordRead } from "./read-fences.ts";
 import { hostOffer } from "./host-ownership.ts";
 import type { HostOffers } from "@pe/host-internal/product";
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
@@ -115,6 +116,15 @@ import { CaptureStore } from "./observation-store.ts";
 import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 
 /** A door refusal: 403, named, and never dispatched. */
+/** The exact act of the open a read ran on, taken from the session cut that admitted it. */
+const openAct = (
+  documents: readonly { openId: string; key?: unknown; fence?: unknown }[] | undefined,
+  openId: string | null | undefined,
+) => {
+  const document = openId ? documents?.find((doc) => doc.openId === openId) : undefined;
+  return documentActTargetSchema.safeParse({ key: document?.key, fence: document?.fence }).data;
+};
+
 const refusedResponse = (error: Refused) =>
   Response.jsonUnsafe(
     { error: error.message, message: error.message, refusal: error.refusal, notDispatched: true },
@@ -312,18 +322,16 @@ function callRoutes(
       }
 
       if (entry.reading && composition?.retainedRead) {
-        const retainedScope = scope.documentKey
-          ? yield* (yield* SdkSession).resolve(scope).pipe(
-              Effect.map((session) => ({
-                bridgeSessionId: session.sessionId,
-                openDocumentId: session.openDocumentId,
-              })),
-            )
+        const retained = scope.documentKey ? yield* (yield* SdkSession).resolve(scope) : undefined;
+        const retainedScope = retained
+          ? { bridgeSessionId: retained.sessionId, openDocumentId: retained.openDocumentId }
           : scope;
         const response = yield* composition.retainedRead(
           { key, input: request ?? {}, scope: retainedScope },
           readingBasisHeaders(req.headers),
         );
+        const read = openAct(retained?.state?.openDocuments, retained?.openDocumentId);
+        if (read) recordRead(caller, read);
         recordOperation(
           { key, tsOnly: false, startedAt: Date.now(), origin, originClass, requestId },
           { ok: true },
@@ -449,6 +457,8 @@ function callRoutes(
               }),
           },
         );
+        const read = openAct(resolvedSession?.state?.openDocuments, openDocumentId);
+        if (read) recordRead(caller, read);
         recordOperation(op, { ok: true });
         return response;
       }
@@ -553,6 +563,10 @@ function callRoutes(
                     {
                       session: bridgeSessionId ?? (yield* new NoRevitSession()),
                       openId: openDocumentId,
+                      // /call admits only consented read-only scripts; the act pins the open it reads.
+                      act:
+                        openAct(resolvedSession?.state?.openDocuments, openDocumentId) ??
+                        (yield* new BridgeError(scriptNeedsDocument, 409, { notDispatched: true })),
                     },
                     yield* Effect.try({
                       try: () => ({
@@ -578,9 +592,16 @@ function callRoutes(
                   bridgeSessionId,
                   openDocumentId,
                   requestId,
+                  // Only intrinsic leaves (`host.ops.catalog`, `op.cancel`) reach here; they act on no document.
                   undefined,
                   openDocumentId === null ? undefined : scope.documentKey,
                 );
+      // Every result above is a read; remember the exact open it ran on (owner ruling 5).
+      const read = openAct(
+        resolvedSession?.state?.openDocuments,
+        result.target?.documentRef?.openId ?? openDocumentId,
+      );
+      if (read) recordRead(caller, read);
       // A joined Read names the dispatch that actually ran, never this caller's unsent id.
       const nativeRequestId =
         "nativeRequestId" in result && typeof result.nativeRequestId === "string"

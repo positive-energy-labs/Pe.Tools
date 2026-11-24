@@ -33,6 +33,7 @@ import {
   requireScriptSuccess,
   runPodScript,
   scriptMemberFacts,
+  scriptNeedsDocument,
 } from "./operation-script.ts";
 import { validateNativeInput } from "./native-input.ts";
 import { projectNativeOutput } from "./native-output.ts";
@@ -56,6 +57,7 @@ import { checkFailure } from "./action-journal.ts";
 import { type ActionExecution, type AttemptHost } from "@pe/host-internal/action-execution";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { gatewayTarget, operationDefinition, requireEligibleCaller } from "./gateway-catalog.ts";
+import { writeAct } from "./read-fences.ts";
 import {
   readNativeReceipt,
   readOriginalProcess,
@@ -468,21 +470,19 @@ export function gatewayExecutor(
                 );
               }
               const target = admission.target;
-              if (target.kind !== "document" && target.kind !== "session")
-                return Effect.fail(refused("Native target required"));
-              const nativeTarget =
+              const document =
                 target.kind === "document"
-                  ? {
-                      ...target.ref,
-                      ...(target.key && target.fence
-                        ? { act: { key: target.key, fence: target.fence } }
-                        : {}),
-                    }
-                  : { session: target.session };
-              const step =
-                key === "scripting.execute"
-                  ? runPodScript(bridge, nativeTarget, input, requestId)
-                  : nativeStep(bridge, nativeTarget, key, input, requestId);
+                  ? { ...target.ref, act: writeAct(caller, target) }
+                  : undefined;
+              const step = document
+                ? key === "scripting.execute"
+                  ? runPodScript(bridge, document, input, requestId)
+                  : nativeStep(bridge, document, key, input, requestId)
+                : target.kind !== "session"
+                  ? Effect.fail(refused("Native target required"))
+                  : key === "scripting.execute"
+                    ? Effect.fail(refused(scriptNeedsDocument))
+                    : nativeStep(bridge, { session: target.session, act: undefined }, key, input, requestId);
               // A capture command (the focused view image) keeps its picture as the read door does, so
               // its result names the capture and never a path on the host's disk.
               return isViewImage(key)

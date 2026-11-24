@@ -23,6 +23,8 @@ import type { RevitBridge } from "@pe/host-internal/bridge";
 import type { PictureCaptures } from "../src/captures-route.ts";
 import type { Caller } from "@pe/agent-contracts";
 import { invocationOutcome } from "@pe/agent-contracts";
+import { documentActTargetSchema } from "@pe/agent-contracts";
+const act = documentActTargetSchema.parse({ key: "project:unsaved:draft-1", fence: { incarnationId: "i", openId: "o", keyEpoch: 0 } });
 
 it("D38 journals a ReadOnly wrong-model refusal before script dispatch", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-refused-model-"));
@@ -114,7 +116,7 @@ it("refuses a script with no exact lifetime before native dispatch", async () =>
   const result = await settleExit(
     runPodScript(
       detachedBridge({ invoke }),
-      { session: "s" },
+      { session: "s", act },
       { scriptContent: "Result(doc.Title);" },
       "target-proof",
     ),
@@ -388,7 +390,7 @@ it("answers the typed 503 at both script doors when Pod discovery outlasts its w
   };
 
   const exit = await outlast(
-    settleExit(runPodScript(detachedBridge(), { session: "s", openId: "o" }, input, "pending")),
+    settleExit(runPodScript(detachedBridge(), { session: "s", openId: "o", act }, input, "pending")),
   );
   expect(exit._tag === "Failure" && Cause.squash(exit.cause)).toMatchObject(pending);
 
