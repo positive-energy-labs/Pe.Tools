@@ -16,13 +16,30 @@ import { commandCatalogAxes } from "@pe/agent-contracts/command-axes";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 
 const recoveredOnly = "A recovered action only retires its Work; submit a new action for the rest";
-/**
- * The durable retirement-pending marker (WorkCommit.tla Answered): recovery commits it with the
- * answer, and only a committed retirement replaces it with `recoveredOnly`. A boot that finds it
- * drains the retirement again, so a crash between answer and retirement never strands Work.
- */
+/** The load's verdict on a row it found running: its attempt never reached its own exit. */
+const interruptedOutcome = "Host restarted before the executor recorded an outcome";
+/** What a recovered row says once every step is answered and its retirement is still owed. */
 const retirementPending =
   "Revit answered every step in that session, and each step's report says what it did there; the host restarted before this action's follow-up (such as retiring its Work) ran, and nothing here says whether that session's changes were saved";
+/**
+ * Whether a row still owes its Work retirement: a pure function of the persisted row (WorkCommit.tla
+ * Answered), so boot reconciliation, a connect and an explicit recover drain it the same way and no
+ * second flag exists. Every step succeeded, one is a proven outcome (a file step or a dispatched
+ * native step), and the row's verdict is not its attempt's: the attempt retires before it settles,
+ * so only the load's interruption or a recovery answer leaves one owed, until a recovery's
+ * retirement settles it `recoveredOnly`.
+ */
+const retirementDue = (row: ActionReceipt) =>
+  (row.state === "unknown" || row.state === "incomplete") &&
+  row.prepared.state === "ready" &&
+  row.target.kind !== "unavailable-original" &&
+  row.steps.length > 0 &&
+  row.steps.every((step) => step.state === "succeeded") &&
+  row.steps.some(
+    (step) => step.kind === "file" || (step.kind === "native" && step.dispatchedAt !== undefined),
+  ) &&
+  "error" in row &&
+  (row.error === interruptedOutcome || row.error === retirementPending);
 // A row key is any command's: widen the catalog so an uncatalogued key reads undefined.
 const catalogAxes: Readonly<Record<string, { readonly effect: string }>> = commandCatalogAxes;
 import { validateNativeInput } from "./native-input.ts";
@@ -206,6 +223,10 @@ const patchSnapshot = (snapshot: unknown, patch: RouteStatePatch): void => {
   if (patch.value === undefined) delete parent[key];
   else parent[key] = structuredClone(patch.value);
 };
+/** One path writes the other when either is a prefix of the other. */
+const overlaps = (a: readonly (string | number)[], b: readonly (string | number)[]) =>
+  a.slice(0, b.length).every((part, i) => part === b[i]) ||
+  b.slice(0, a.length).every((part, i) => part === a[i]);
 const valueAt = (root: unknown, path: WorkPath): unknown =>
   path.reduce<unknown>(
     (value, segment) =>
@@ -448,9 +469,7 @@ function settle(
   const thrown = cause.kind === "threw" ? failure(cause.error) : undefined;
   const reason =
     thrown ??
-    (cause.kind === "interrupted"
-      ? { error: "Host restarted before the executor recorded an outcome", status: 503 }
-      : undefined);
+    (cause.kind === "interrupted" ? { error: interruptedOutcome, status: 503 } : undefined);
   const uncertain = steps.find((step) => step.state === "unknown" || step.state === "running");
   if (uncertain) {
     if (cause.kind === "recovered")
@@ -590,7 +609,7 @@ export class ActionJournal implements ReceiptReader {
   /** Action id to its receipt id, and step id to its action id. */
   private readonly actionReceipt = new Map<string, string>();
   private readonly stepAction = new Map<string, string>();
-  /** Rows this load found running, or answered with retirement pending: each retires from its stored data once (K1b). */
+  /** Rows this load found running and interrupted: each asks for its answers once (K1b). */
   private readonly interrupted = new Set<string>();
   /** Mapping keys minted since the last append, and since the last compaction. */
   private fresh: string[] = [];
@@ -2056,7 +2075,8 @@ export class ActionJournal implements ReceiptReader {
     paths: readonly WorkPath[],
   ) {
     const work = this.environment?.work;
-    const current = await this.workReads(row)?.view(key, route);
+    // Host-owned reconciliation: the uncaptured view carries the retained write history.
+    const current = await work?.viewUncaptured(key, route);
     const original = row.consumes.find(
       (dependency) =>
         dependency.kind === "work" && workKey(dependency.probe.handle.key) === workKey(key),
@@ -2065,13 +2085,21 @@ export class ActionJournal implements ReceiptReader {
       throw Error("Consumed Work is unavailable for retirement");
     const patches: RouteStatePatch[] = [];
     const retired: WorkPath[] = [];
+    const consumedAt = original.probe.handle.revision;
+    const history = current.history;
+    // The revision that last wrote a cell: its newest retained touching write, else the consumed
+    // revision when history still covers every write since, else unknown.
+    const writtenAt = (path: WorkPath) =>
+      history?.acks.findLast((ack) => ack.patches.some((patch) => overlaps(patch.path, path)))
+        ?.revision ?? (history && history.from <= consumedAt + 1 ? consumedAt : null);
     for (const path of paths) {
       const before = valueAt(original.expected, path) as CellLike | undefined;
       const now = valueAt(current.doc, path) as CellLike | undefined;
       if (!before?.edit || !now) continue;
       const next = cellPatches(path.slice(0, -1).map(String), String(path.at(-1)), now, {
         kind: "retire",
-        consumed: before.edit,
+        consumedAt,
+        writtenAt: writtenAt([...path, "edit"]),
       });
       if (next.length) retired.push([...path]);
       patches.push(...next);
@@ -2104,9 +2132,9 @@ export class ActionJournal implements ReceiptReader {
     if (original.prepared.state !== "ready") return original;
     // An answered row is never asked again; one whose answers all succeeded still finishes below.
     const asked = original.steps.filter(unanswered);
-    // Only this boot's interruption, or an answer this call reads, retires; then never again.
+    // This boot's interruption, an answer this call reads, or a retirement the row still owes.
     const interrupted = this.interrupted.delete(id);
-    if (!asked.length && !interrupted) return original;
+    if (!asked.length && !interrupted && !this.owesRetirement(original)) return original;
     let answered = false;
     const updates: {
       step: ActionStep;
@@ -2233,23 +2261,14 @@ export class ActionJournal implements ReceiptReader {
       return structuredClone(nextRow);
     });
     // Retire only after every effect has a confirmed answer, from the row's stored data.
-    if (
-      (interrupted || answered) &&
-      (recovered.state === "unknown" || recovered.state === "incomplete") &&
-      recovered.steps.length > 0 &&
-      recovered.target.kind !== "unavailable-original" &&
-      recovered.steps.every((step) => step.state === "succeeded")
-    ) {
+    if (this.owesRetirement(recovered)) {
       // Boot and connect run outside any request, so Work would read an anonymous author. The
       // retirement carries the row's own caller, as the live request did (drive 3 case 1).
       // effect-edge: als-crossing
+      // A failure leaves the row owing it, so the next boot or connect drains it again.
       await withInvocationContext({ caller: recovered.caller }, () =>
         this.retireDeclared(id, executor, "recovery"),
-      ).catch((error) => {
-        // Work was unavailable: try again at the next boot or connect.
-        this.interrupted.add(id);
-        throw error;
-      });
+      );
       return (await this.list(undefined, id))[0] ?? recovered;
     }
     return recovered;
@@ -2260,6 +2279,9 @@ export class ActionJournal implements ReceiptReader {
    * asks once about each unknown row on that session with an unanswered step, and retries a pending
    * retirement. A row the SDK cannot settle waits for the next connect.
    */
+  private owesRetirement(row: ActionReceipt): boolean {
+    return retirementDue(row) && this.environment?.resolve(row.key)?.retire !== undefined;
+  }
   async reconcile(session?: string): Promise<void> {
     // This boot's interrupted rows first, so old rows the SDK cannot settle never queue ahead.
     const rows = (await this.list()).sort(
@@ -2268,9 +2290,10 @@ export class ActionJournal implements ReceiptReader {
     for (const row of rows)
       if (
         session === undefined
-          ? row.state === "unknown" || this.interrupted.has(row.id)
+          ? row.state === "unknown" || this.interrupted.has(row.id) || this.owesRetirement(row)
           : targetSession(row.target) === session &&
             (this.interrupted.has(row.id) ||
+              this.owesRetirement(row) ||
               (row.state === "unknown" && row.steps.some(unanswered)))
       )
         await this.recover(row.id).catch((error) =>
@@ -2398,8 +2421,6 @@ export class ActionJournal implements ReceiptReader {
     const changed: ActionReceipt[] = [];
     for (const row of current) {
       let next = row;
-      if (row.state === "incomplete" && row.error === retirementPending)
-        this.interrupted.add(row.id);
       if (row.state === "running") {
         this.interrupted.add(row.id);
         const steps = interruptedSteps(row.steps);

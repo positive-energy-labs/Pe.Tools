@@ -142,7 +142,7 @@ export interface CellLike {
 export type CellWrite =
   | { kind: "set"; rung: Rung; baseline?: Rung }
   | { kind: "clear" }
-  | { kind: "retire"; consumed: Rung };
+  | { kind: "retire"; consumedAt: number; writtenAt: number | null };
 
 /**
  * Whether two rungs write the same thing: canonical JSON of value and delete, never identity, and
@@ -158,7 +158,9 @@ const rungOf = (rung: Rung): Rung =>
 
 /**
  * The only way anything writes a cell: the patch one write makes at `[...cellsPath, key, "edit"]`.
- * `retire` clears only the exact value the plan consumed; a later writer's value survives.
+ * `retire` clears only the exact edit the plan consumed, by identity: the Work revision that last
+ * wrote the cell (`writtenAt`, null when history no longer reaches back) is at or before the one the
+ * plan read (`consumedAt`). A later write survives, an equal value re-staged included.
  */
 export function cellPatches(
   cellsPath: readonly string[],
@@ -175,7 +177,9 @@ export function cellPatches(
     case "clear":
       return edit(null);
     case "retire":
-      return sameValue(cell.edit, write.consumed) ? edit(null) : [];
+      return cell.edit != null && write.writtenAt !== null && write.writtenAt <= write.consumedAt
+        ? edit(null)
+        : [];
   }
 }
 

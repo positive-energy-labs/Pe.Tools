@@ -19,16 +19,18 @@ import { bindControl, currentCaller, workAuthorOf } from "../src/control.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { captureStore, settle, testRegistry, journalAt, testOffer } from "./effect-test.ts";
 
-
 test.each([
-  { later: null, pea: false, crash: true },
-  { later: "human", pea: false, crash: true },
-  { later: null, pea: true, crash: true },
-  { later: "pea", pea: true, crash: true },
-  { later: null, pea: false, crash: false },
+  { later: null, pea: false, crash: true, cut: null },
+  { later: "human", pea: false, crash: true, cut: null },
+  { later: null, pea: true, crash: true, cut: null },
+  { later: "pea", pea: true, crash: true, cut: null },
+  { later: null, pea: false, crash: false, cut: null },
+  // A first boot dies at its Work retirement: before the commit, or after it, before the row records it.
+  { later: null, pea: false, crash: true, cut: "before" },
+  { later: null, pea: false, crash: true, cut: "after" },
 ] as const)(
   "registered settings.write retires its Work at boot after a crash: %j",
-  async ({ later, pea, crash }) => {
+  async ({ later, pea, crash, cut }) => {
     const directory = await mkdtemp(join(tmpdir(), "pe-member-retirement-"));
     const finishTrace = captureWorkTrace();
     const bridgeScope = Scope.makeUnsafe();
@@ -153,6 +155,39 @@ test.each([
         if (!edited.ok) throw Error(JSON.stringify(edited));
       }
       runs.closeAll();
+      if (cut) {
+        const publish = restoredWork.publish.bind(restoredWork);
+        const died = vi.spyOn(restoredWork, "publish").mockImplementationOnce(async (...args) => {
+          if (cut === "after") await publish(...args);
+          throw Error("host died at Work retirement");
+        });
+        const first = journalAt(path, Date.now);
+        bindCommandRuntime(
+          first,
+          bridge,
+          testOffer(captures),
+          { workspace: restoredWork, podsRoot: directory },
+          () => Effect.fail(Error("settings.write owns its writer")),
+        );
+        await vi.waitFor(() => expect(died).toHaveBeenCalled(), { timeout: 10_000 });
+        await first.close();
+        died.mockRestore();
+        // The same value re-staged after a committed retirement is a new edit, which survives.
+        const current = await restoredWork.read(key, "pods");
+        if (
+          cut === "after" &&
+          !(
+            await restoredWork.apply(
+              key,
+              "pods",
+              "human",
+              [{ path: ["fields", "/width"], value: { edit: { value: 13 } } }],
+              current!.revision,
+            )
+          ).ok
+        )
+          throw Error("re-stage refused");
+      }
       restarted = journalAt(path, Date.now);
       // Recovery retires from the row's stored data: it never re-enters the command (WorkCommit NoReentry).
       const reentries = vi.spyOn(restarted, "invoke");
@@ -189,6 +224,7 @@ test.each([
       const retired = settingsRouteState.schema.parse((await restoredWork.read(key, "pods"))!.doc);
       expect(retired.fields["/height"]?.edit).toBeNull();
       if (later) expect(retired.fields["/width"]?.edit).toMatchObject({ value: 21, by: later });
+      else if (cut === "after") expect(retired.fields["/width"]?.edit).toMatchObject({ value: 13 });
       else expect(retired.fields["/width"]?.edit).toBeNull();
       // The file was written once, before the crash; finishing never writes it again.
       expect(recovered.steps.filter((step) => step.key === "pod.member.save")).toHaveLength(1);

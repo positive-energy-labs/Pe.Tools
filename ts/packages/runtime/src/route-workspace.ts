@@ -604,7 +604,7 @@ export class RouteWorkspace {
   /** Internal inspection/reconciliation only: never begins a capture or serves a recording. */
   async viewUncaptured(scope: WorkKey, route: string) {
     if (this.options.recorded) throw Error("Uncaptured Work inspection cannot serve a recording");
-    return this.#read(scope, route, true);
+    return this.#read(scope, route, true, true);
   }
 
   /**

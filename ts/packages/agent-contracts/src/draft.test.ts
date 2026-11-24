@@ -62,14 +62,23 @@ describe("one staged value per cell", () => {
     ).toEqual([{ path: ["cells", "k", "edit"], value: null }]);
   });
 
-  it("retire clears only the consumed value; a later writer's value survives", () => {
-    const consumed = { value: "a" };
-    expect(
-      cellPatches(["cells"], "k", { edit: { value: "a" } }, { kind: "retire", consumed }),
-    ).toEqual([{ path: ["cells", "k", "edit"], value: null }]);
-    expect(
-      cellPatches(["cells"], "k", { edit: { value: "b" } }, { kind: "retire", consumed }),
-    ).toEqual([]);
+  it("retire clears only the consumed edit by identity; a later write survives, an equal value included", () => {
+    const retire = (writtenAt: number | null) =>
+      cellPatches(
+        ["cells"],
+        "k",
+        { edit: { value: "a" } },
+        {
+          kind: "retire",
+          consumedAt: 4,
+          writtenAt,
+        },
+      );
+    expect(retire(4)).toEqual([{ path: ["cells", "k", "edit"], value: null }]);
+    expect(retire(3)).toEqual([{ path: ["cells", "k", "edit"], value: null }]);
+    // Re-staged "a" at revision 6: the same value, a different edit.
+    expect(retire(6)).toEqual([]);
+    expect(retire(null)).toEqual([]);
   });
 });
 
