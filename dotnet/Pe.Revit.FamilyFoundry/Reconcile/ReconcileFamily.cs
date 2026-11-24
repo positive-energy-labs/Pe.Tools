@@ -154,8 +154,14 @@ public sealed class ReconcileFamily : DocOperation<DefaultOperationSettings> {
         this._candidateReceipt = new FamilyReceipt(ctx.FamilyName, plan.PlanHash, applyPlan.PlanHash, outcomes,
             plan.RunEffects.Concat(unitReports).Distinct(StringComparer.Ordinal).ToList(), residue, observed.Unmodeled,
             residue.Count == 0 && logs.All(l => l.PendingCount == 0), this.ObservedParametersDigest, this.ObservedResourceIds);
-        if (!this._candidateReceipt.Converged)
-            throw new InvalidOperationException($"Reconciliation left {residue.Count} differences and {logs.Sum(l => l.PendingCount)} pending entries ({string.Join(", ", logs.SelectMany(l => l.Entries).Where(e => e.HasPendingWork).Select(e => e.Name))}): {string.Join("; ", residue.Select(r => $"{r.Section}:{r.Key} ({r.Kind}), expected {JsonConvert.SerializeObject(r.After)}, observed {JsonConvert.SerializeObject(r.Before)}"))}. Unmodeled: {JsonConvert.SerializeObject(observed.Unmodeled)}");
+        if (!this._candidateReceipt.Converged) {
+            // The operation logs die with this throw, so a residue cell carries what its own per-type write logged:
+            // a write that succeeded means a later operation overwrote the cell (the dimension-label leak, 2026-11-23).
+            string Wrote(FamilyChange r) => r.Cell is not { } cell ? "" :
+                logs.SelectMany(l => l.Entries).LastOrDefault(e => e.Name == cell.Parameter && e.FamilyTypeName == cell.Type) is { } entry
+                    ? $", its write logged {entry.Status}: {entry.Message}" : ", no write logged";
+            throw new InvalidOperationException($"Reconciliation left {residue.Count} differences and {logs.Sum(l => l.PendingCount)} pending entries ({string.Join(", ", logs.SelectMany(l => l.Entries).Where(e => e.HasPendingWork).Select(e => e.Name))}): {string.Join("; ", residue.Select(r => $"{r.Section}:{r.Key} ({r.Kind}), expected {JsonConvert.SerializeObject(r.After)}, observed {JsonConvert.SerializeObject(r.Before)}{Wrote(r)}"))}. Unmodeled: {JsonConvert.SerializeObject(observed.Unmodeled)}");
+        }
 
         return new OperationLog(this.Name, logs.SelectMany(l => l.Entries).ToList());
     }
