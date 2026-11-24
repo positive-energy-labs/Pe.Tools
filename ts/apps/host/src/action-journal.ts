@@ -2481,7 +2481,10 @@ export class ActionJournal implements ReceiptReader {
     const changed: ActionReceipt[] = [];
     for (const row of current) {
       let next = row;
-      if (row.retirements === "unrecorded") {
+      if (
+        row.retirements === "unrecorded" &&
+        (row.state === "running" || row.state === "unknown")
+      ) {
         next = {
           ...unsettled(row),
           state: "incomplete",
