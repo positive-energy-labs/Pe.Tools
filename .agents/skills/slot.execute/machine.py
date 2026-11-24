@@ -17,6 +17,7 @@ kinds: light (one package tsc, touched tests, one C# build, a guard)
        revit-drive (one Revit + host + web + Chrome, all cold; a driver whose Revit is already up asks for browser)
 
 Floors come from the 2026-11-03 machine budget: measured footprint plus about 2 GiB headroom.
+       revit-test 6 and revit-drive 8 are the owner ruling of 2026-11-23 ("10 GiB is enough"), down from 8 and 14.
 `stop` never touches Revit (pe-revit session owns it), the installed product host, T3, Claude, Codex, or Helium.
 `admit` is diagnostic only: a snapshot cannot reserve capacity. Use `run` for a bounded command.
 admit-only: revit-test, revit-drive; pe-revit session owns SDK lifetimes, outside run's kill-on-close job.
@@ -31,7 +32,7 @@ import re
 import subprocess
 import sys
 
-FLOORS_GIB = {"light": 6, "codegen": 8, "suite": 8, "revit-test": 8, "browser": 8, "revit-drive": 14}
+FLOORS_GIB = {"light": 6, "codegen": 8, "suite": 8, "revit-test": 6, "browser": 8, "revit-drive": 8}
 REVIT_CAP = 3  # owner, 2026-11-10: "3 is probably a reasonable limit for normal use"
 STOP_GIB = 4  # below this, finish the in-flight step and start nothing
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
