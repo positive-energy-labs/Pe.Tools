@@ -13,6 +13,7 @@ import { address, bindWork, catalogWorkSpecs } from "@pe/agent-contracts";
 import { fixtureNative } from "./fixture-native.ts";
 import { nativeRecordings } from "./native-recordings.ts";
 import { testDocumentMarks } from "./effect-test.ts";
+import { selectedAct } from "./bridge-fixture.ts";
 
 test("the HTTP act door refuses a Save As epoch, a same-central sibling fence, and an ambiguous key before dispatch", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-act-fence-"));
@@ -129,7 +130,7 @@ test.each(["current", "moved", "unreadable"] as const)(
       const response = await post({
         id,
         key: command,
-        target: { kind: "document", ref: socket.target },
+        target: { kind: "document", ref: socket.target, ...selectedAct },
         input: {
           work: { key, revision: (await workspace.read(key, "parameter-links"))!.revision },
         },
@@ -220,7 +221,7 @@ test("data-table governor refuses the real plan before any native request", asyn
     const response = await native.actions({ workspace, marks: testDocumentMarks(native.bridge) })({
       id: "plan",
       key: "data-table.apply.plan",
-      target: { kind: "document", ref: socket.target },
+      target: { kind: "document", ref: socket.target, ...selectedAct },
       input: { work: { key, revision: 1 } },
     });
     expect(response.status).toBeLessThan(400);

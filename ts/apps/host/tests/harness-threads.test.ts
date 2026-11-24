@@ -1,3 +1,4 @@
+import { recordRead } from "../src/read-fences.ts";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -307,6 +308,7 @@ test.each([
     const invokeFixture = (
       op: string,
       input: unknown,
+      _act: unknown,
       _session?: string,
       _doc?: string | null,
       requestId?: string,
@@ -369,7 +371,7 @@ test.each([
       invokeHandle: (key, input, session, openId, requestId) =>
         Effect.gen(function* () {
           const answer = yield* Effect.cached(
-            invokeFixture(key, input, session, openId, requestId).pipe(
+            invokeFixture(key, input, null, session, openId, requestId).pipe(
               Effect.map(({ value }) => ({
                 value,
                 nativeRequestId: requestId!,
@@ -551,12 +553,14 @@ test.each([
               );
             const phase = path.endsWith("/preview") ? "preview" : "apply";
             const work = located;
+            // This fake stands in for the chain's reads: the thread read open-A (owner ruling 5).
+            recordRead(resolved.caller, { key: documentKey, fence: document.fence });
             await journal.invoke(
               {
                 id: phase,
                 // Slice 7: the sheet pair replaced the ducts losses pair (sheet.plan / sheet.apply).
                 key: `sheet.${phase === "preview" ? "plan" : "apply"}`,
-                target: { kind: "document", ref: target },
+                target: { kind: "document", ref: target, key: documentKey },
                 input: { work },
               },
               { caller: resolved.caller, basis: null },

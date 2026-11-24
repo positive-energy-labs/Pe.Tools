@@ -1,9 +1,14 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { fixtureNative } from "./fixture-native.ts";
+import { selectedAct } from "./bridge-fixture.ts";
 
 test("real native action admission retains one recorded availability catalog and refuses an unknown operation", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-gateway-recorded-"));
@@ -15,7 +20,7 @@ test("real native action admission retains one recorded availability catalog and
       const response = await post({
         id,
         key: "scripting.execute",
-        target: { kind: "document", ref: socket.target },
+        target: { kind: "document", ref: socket.target, ...selectedAct },
         input: { scriptContent: "WriteLine(1);" },
       });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -27,7 +32,7 @@ test("real native action admission retains one recorded availability catalog and
     const response = await post({
       id: "unknown",
       key: "fixture.unknown",
-      target: { kind: "document", ref: socket.target },
+      target: { kind: "document", ref: socket.target, ...selectedAct },
       input: {},
     });
     expect(response.status).toBeLessThan(400);

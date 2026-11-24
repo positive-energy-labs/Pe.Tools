@@ -20,6 +20,7 @@ import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
   command,
   nativeStep,
+  actFor,
   refused,
   type CommandExecutor,
 } from "@pe/host-internal/command-executor";
@@ -108,11 +109,6 @@ export function catalogWorkExecutors(
             };
           },
           run: (ctx, execution) => {
-            const chosen = ctx.admission.target;
-            const act =
-              chosen.kind === "document" && chosen.key && chosen.fence
-                ? { key: chosen.key, fence: chosen.fence }
-                : undefined;
             const { target, request, adoptedReplacement } = execution.prepared;
             const input =
               adoptedReplacement && isRecord(request)
@@ -122,7 +118,7 @@ export function catalogWorkExecutors(
               "native",
               work.op,
               input,
-              (id) => nativeStep(bridge, { ...target, act }, work.op, input, id),
+              (id) => nativeStep(bridge, { ...target, act: actFor(ctx, work.op) }, work.op, input, id),
               { process: execution.prepared.process },
             );
           },

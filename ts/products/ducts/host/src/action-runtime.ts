@@ -20,6 +20,7 @@ import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
   command,
   nativeStep,
+  actFor,
   refused,
   type CommandContext,
 } from "@pe/host-internal/command-executor";
@@ -370,7 +371,7 @@ function ductActionExecutor(
         "native",
         key,
         input,
-        (id) => nativeStep(bridge, target, key, input, id),
+        (id) => nativeStep(bridge, { ...target, act: actFor(ctx, key) }, key, input, id),
         { process: p.process as import("@pe/agent-contracts").NativeProcess },
       );
       // Retain the review and its read evidence. A refusal blocks the whole intent at the write boundary;

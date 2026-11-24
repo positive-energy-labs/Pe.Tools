@@ -1,3 +1,4 @@
+import { selectedAct } from "../bridge-fixture.ts";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 /**
  * The commands of the product over the recorded native boundary. Work, the action registry,
@@ -120,7 +121,7 @@ test("JZ recorded bridge rejects obsolete native DTOs behind actual Adopt admiss
       const response = await post({
         id,
         key: command,
-        target: { kind: "document", ref: socket.target },
+        target: { kind: "document", ref: socket.target, ...selectedAct },
         input,
       });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -241,7 +242,7 @@ test.each([
     const post = native.actions(deps, captures);
     const invoke = async (key: string, input: Record<string, unknown>) => {
       const id = `${key}-${(await journal.list()).length}`;
-      const response = await post({ id, key, target: { kind: "document", ref }, input });
+      const response = await post({ id, key, target: { kind: "document", ref, ...selectedAct }, input });
       expect([200, 202], await response.clone().text()).toContain(response.status);
       const receipt = await journal.wait(id);
       expect(receipt.state, JSON.stringify(receipt)).toBe("succeeded");

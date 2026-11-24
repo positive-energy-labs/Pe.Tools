@@ -15,6 +15,7 @@ import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
   command,
   nativeStep,
+  actFor,
   refused,
   type CommandExecutor,
 } from "@pe/host-internal/command-executor";
@@ -178,11 +179,6 @@ function parameterExecutor(
       };
     },
     run: (ctx, execution) => {
-      const chosen = ctx.admission.target;
-      const act =
-        chosen.kind === "document" && chosen.key && chosen.fence
-          ? { key: chosen.key, fence: chosen.fence }
-          : undefined;
       const { target, request, writes, before } = execution.prepared;
       // The plan read happened in prepare; the review draws each write beside the value Revit holds now.
       if (key === SHEET_COMMANDS.plan) return Effect.succeed({ writes, before });
@@ -190,7 +186,7 @@ function parameterExecutor(
         "native",
         APPLY_LEAF,
         request,
-        (id) => nativeStep(bridge, { ...target, act }, APPLY_LEAF, request, id),
+        (id) => nativeStep(bridge, { ...target, act: actFor(ctx, APPLY_LEAF) }, APPLY_LEAF, request, id),
         { process: execution.prepared.process },
       );
     },

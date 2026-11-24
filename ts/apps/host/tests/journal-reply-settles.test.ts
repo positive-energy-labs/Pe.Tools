@@ -1,3 +1,4 @@
+import { selectedAct } from "./bridge-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -383,7 +384,7 @@ test("H: a lost-reply script answered at boot with no attachment waits, and the 
   const response = await before.actions()({
     id: "script",
     key: "scripting.execute",
-    target: { kind: "document", ref: socket.target },
+    target: { kind: "document", ref: socket.target, ...selectedAct },
     input: { scriptContent: "WriteLine(1);" },
   });
   expect(response.status, await response.clone().text()).toBeLessThan(400);

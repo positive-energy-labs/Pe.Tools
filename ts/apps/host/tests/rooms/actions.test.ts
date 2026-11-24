@@ -1,3 +1,5 @@
+import { recordRead } from "../../src/read-fences.ts";
+import { selectedAct } from "../bridge-fixture.ts";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
@@ -58,7 +60,7 @@ test.each([null, unreadableRooms])(
       const response = await post({
         id,
         key: command,
-        target: { kind: "document", ref: socket.target },
+        target: { kind: "document", ref: socket.target, ...selectedAct },
         input: { work: { key, revision } },
       });
       expect([200, 202], await response.clone().text()).toContain(response.status);
@@ -166,7 +168,7 @@ test.each(["adopt", "partition"] as const)(
         const response = await post({
           id,
           key: command,
-          target: { kind: "document", ref: socket.target },
+          target: { kind: "document", ref: socket.target, ...selectedAct },
           input: { work, ...(id === "unplanned" ? {} : { readWorks: {} }) },
         });
         expect([200, 202], await response.clone().text()).toContain(response.status);
@@ -271,7 +273,7 @@ test.each([
         {
           id,
           key: command,
-          target: { kind: "document", ref: socket.target },
+          target: { kind: "document", ref: socket.target, ...selectedAct },
           input: { work: { key, revision } },
         },
         caller,
@@ -397,6 +399,16 @@ test.each([
           [{ path: ["name", changed === "selected" ? a : b, "edit", "value"], value: "newer" }],
           revision,
         );
+      const thread = { kind: "pea" as const, context: "rooms-recorded", thread: run.thread };
+      if (changed === "none") {
+        // Owner ruling 5 falsifier: Pea last read open 1; the document reopened as open 2 (live).
+        recordRead(thread, { ...selectedAct, fence: { ...selectedAct.fence, openId: "open-1" } });
+        const stale = await submit("stale-write", "sheet.apply", revision, { ...thread, run, root: run });
+        expect(stale, JSON.stringify(stale)).toMatchObject({ state: "failed", notDispatched: true });
+        expect(JSON.stringify(stale)).toContain("stale-fence");
+        expect(native.calls).toEqual([]);
+      }
+      recordRead(thread, selectedAct);
       const receipt = await submit("write", "sheet.apply", revision, {
         kind: "pea",
         context: "rooms-recorded",
@@ -537,7 +549,7 @@ test("foreign Rooms Work is refused by real action admission before native prepa
     const response = await native.actions({ workspace, marks: testDocumentMarks(native.bridge) })({
       id: "foreign",
       key: "sheet.plan",
-      target: { kind: "document", ref: socket.target },
+      target: { kind: "document", ref: socket.target, ...selectedAct },
       input: { work: { key, revision: 1 } },
     });
     expect(response.status).toBeLessThan(400);

@@ -1,3 +1,5 @@
+import { recordRead } from "../src/read-fences.ts";
+import { selectedAct } from "./bridge-fixture.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { regionCode, roomsWork } from "@pe/rooms-contract/product";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
@@ -58,6 +60,8 @@ async function fixture(withPage = false) {
   runs.open(run);
   bindControl({ runs });
   const caller: Caller = { kind: "pea", context: "safety", thread: run.thread, run, root: run };
+  // The thread read the selected open before it writes (owner ruling 5).
+  recordRead(caller, selectedAct);
   const pageRoot = join(dir, "pages");
   if (withPage) {
     await mkdir(join(pageRoot, "probe"), { recursive: true });
@@ -83,7 +87,7 @@ async function fixture(withPage = false) {
       {
         id,
         key: command,
-        target: { kind: "document", ref: socket.target },
+        target: { kind: "document", ref: socket.target, ...selectedAct },
         input: {
           work: { key, revision: (await workspace.read(key, "parameter-links"))!.revision },
         },

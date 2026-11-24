@@ -108,7 +108,7 @@ for (const stale of s3Cases)
         },
       });
       const pending = yield* Effect.forkScoped(
-        dispatcher.invoke("test.native", {}, "s3", fence.openId, "s3-write", { key, fence }),
+        dispatcher.invoke("test.native", {}, { key, fence }, "s3", fence.openId, "s3-write"),
       );
       yield* Deferred.await(atWrite);
       // The shell alone has seen the lifetime move; every other case moves live bridge state only.
@@ -197,7 +197,7 @@ for (const stale of s3Cases)
                       ? "Shell dispatch refused: stale-basis"
                       : stale === "disconnected"
                         ? "The Revit connection moved before dispatch"
-                        : "The document key or open fence moved before dispatch",
+                        : "stale-fence: the document key or open fence moved before dispatch",
                   evidence: { notDispatched: true },
                 },
               },

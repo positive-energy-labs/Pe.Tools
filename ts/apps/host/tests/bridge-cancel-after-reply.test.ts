@@ -36,7 +36,7 @@ const connected = Effect.gen(function* () {
   );
   // One request, sent and answered: the host has read its reply and released it.
   const running = yield* Effect.forkScoped(
-    bridge.invoke("test.write", {}, target.session, target.openId, "write-1"),
+    bridge.invoke("test.write", {}, null, target.session, target.openId, "write-1"),
   );
   const sent: BridgeFrame = yield* Queue.take(outgoing);
   yield* Queue.offer(incoming, response(sent.request!.requestId));
@@ -50,7 +50,7 @@ effectTest(
     Effect.gen(function* () {
       const { bridge, outgoing } = yield* connected;
       const exit = yield* Effect.exit(
-        bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "write-1" }),
+        bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "write-1" }, null),
       );
       expect(Exit.isSuccess(exit) ? undefined : String(Cause.squash(exit.cause))).toBeUndefined();
       expect(Exit.isSuccess(exit) && exit.value.value).toMatchObject({
@@ -66,7 +66,7 @@ effectTest("the same Stop with the bridge gone still says no Revit session is co
   Effect.gen(function* () {
     const { bridge, close } = yield* connected;
     yield* close;
-    const exit = yield* Effect.exit(bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "write-1" }));
+    const exit = yield* Effect.exit(bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "write-1" }, null));
     expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toMatch(
       /No Revit session is connected to the bridge/,
     );

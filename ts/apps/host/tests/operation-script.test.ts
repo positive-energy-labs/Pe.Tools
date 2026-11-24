@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,6 +27,9 @@ import type { RevitBridge } from "@pe/host-internal/bridge";
 import type { PictureCaptures } from "../src/captures-route.ts";
 import type { Caller } from "@pe/agent-contracts";
 import { invocationOutcome } from "@pe/agent-contracts";
+import { documentActTargetSchema } from "@pe/agent-contracts";
+import { selectedAct } from "./bridge-fixture.ts";
+const act = documentActTargetSchema.parse({ key: "project:unsaved:draft-1", fence: { incarnationId: "i", openId: "o", keyEpoch: 0 } });
 
 it("D38 journals a ReadOnly wrong-model refusal before script dispatch", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-refused-model-"));
@@ -83,7 +90,7 @@ it("D38 journals a ReadOnly wrong-model refusal before script dispatch", async (
     {
       id: "wrong-model",
       key: "scripting.execute",
-      target: { kind: "document", ref: { session: "s", openId: "d" } },
+      target: { kind: "document", ref: { session: "s", openId: "d" }, ...act },
       input: { scriptContent: "Result(1);", permissionMode: "ReadOnly", sourceBundle },
     },
     { caller: approvedPea("wrong-model"), basis: null },
@@ -114,7 +121,7 @@ it("refuses a script with no exact lifetime before native dispatch", async () =>
   const result = await settleExit(
     runPodScript(
       detachedBridge({ invoke }),
-      { session: "s" },
+      { session: "s", act },
       { scriptContent: "Result(doc.Title);" },
       "target-proof",
     ),
@@ -132,7 +139,7 @@ it("C3 refuses a Pod script before execution on any missing or mismatched probe,
   ];
   const calls: { key: string; input: unknown; session: unknown; openId: unknown }[] = [];
   const bridge = detachedBridge({
-    invoke: (key, input, session, openId) => {
+    invoke: (key, input, _act, session, openId) => {
       calls.push({ key, input, session, openId });
       return Effect.succeed({
         value:
@@ -181,10 +188,11 @@ it("C3 refuses a Pod script before execution on any missing or mismatched probe,
     };
     const ctx: CommandContext = {
       caller: { kind: "human", via: "local" },
+      act: () => act,
       admission: {
         id: "run",
         key: "scripting.execute",
-        target: { kind: "document", ref: { session: "s", openId: "d" } },
+        target: { kind: "document", ref: { session: "s", openId: "d" }, ...act },
         input: { sourcePath: "src/Run.cs" },
       },
       basis: null,
@@ -293,7 +301,7 @@ it.each([
       const response = await native.actions()({
         id: "script",
         key: "scripting.execute",
-        target: { kind: "document", ref: socket.target },
+        target: { kind: "document", ref: socket.target, ...selectedAct },
         input: { scriptContent: "WriteLine(1);" },
       });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -388,7 +396,7 @@ it("answers the typed 503 at both script doors when Pod discovery outlasts its w
   };
 
   const exit = await outlast(
-    settleExit(runPodScript(detachedBridge(), { session: "s", openId: "o" }, input, "pending")),
+    settleExit(runPodScript(detachedBridge(), { session: "s", openId: "o", act }, input, "pending")),
   );
   expect(exit._tag === "Failure" && Cause.squash(exit.cause)).toMatchObject(pending);
 

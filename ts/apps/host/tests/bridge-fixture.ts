@@ -11,6 +11,11 @@ import {
   type BridgeStateSnapshot,
 } from "@pe/host-contracts/contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
+/** The selected fixture open's exact act: a write on it names this key and fence. */
+export const selectedAct = {
+  key: fixtureDocumentKey("C:/model.rvt"),
+  fence: fixtureFence({ openId: "selected-open" }),
+};
 export const connectTestBridge = (
   processId = 42,
   ownership: Record<string, unknown> = {},

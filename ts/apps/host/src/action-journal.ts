@@ -9,6 +9,7 @@ import type {
 import { claimRejected, type CommandEnvironment } from "./command-executor.ts";
 import { CommandRejected, StepFailure, io, refused } from "@pe/host-internal/command-executor";
 import { readJournalSnapshot } from "./journal-snapshot.ts";
+import { writeAct } from "./read-fences.ts";
 import { validateNativeInput } from "./native-input.ts";
 import type { ReadOwner } from "./reads/read-ownership.ts";
 import { bindActionDispatch, type DispatchRefusal } from "./action-dispatch.ts";
@@ -120,6 +121,7 @@ import {
   subscribeRunChanges,
   validateFootprintCaller,
   retainActionCaller,
+  readsOnly,
 } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
 
@@ -1081,9 +1083,22 @@ export class ActionJournal implements ReceiptReader {
     const workspace = this.workReads(admission),
       owner = this.environment?.work;
     const cached = new Map<string, { doc: unknown; revision: number }>();
+    // Owner ruling 5: every native step of this action carries one act, fenced here once, at its
+    // first step, against this caller's read memory; executors never pick a fence themselves.
+    let act: ReturnType<CommandContext["act"]> | undefined;
     const context: CommandContext = {
       admission,
       ...crossing,
+      act: () => {
+        if (admission.target.kind !== "document")
+          throw refused("A native document step needs an exact document target", "missing");
+        return (act ??= writeAct(
+          crossing.caller,
+          admission.target,
+          readsOnly(admission.key, admission.input),
+          documentKeySchema.safeParse(located.documentKey).data,
+        ));
+      },
       get work() {
         if (!workspace || !owner) throw refused("Work is unavailable", "work.unavailable");
         return {

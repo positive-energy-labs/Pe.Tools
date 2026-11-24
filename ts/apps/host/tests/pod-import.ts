@@ -17,6 +17,9 @@ export async function prepareImport(request: { archivePath: string; folder?: str
   const bound = await executor.bind({
     admission: { id: "import-test", key: "pod.import", target: { kind: "host" }, input: request },
     caller: human,
+    act: () => {
+      throw Error("import dispatches no document write");
+    },
     basis: null,
     consumed: [],
     get work(): never {

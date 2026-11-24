@@ -39,7 +39,7 @@ export function runPodScript(
   target: {
     session: string;
     openId?: string | null;
-    act?: import("@pe/agent-contracts").DocumentActTarget;
+    act: import("@pe/agent-contracts").DocumentActTarget;
   },
   input: Record<string, unknown>,
   requestId: string,
