@@ -1,6 +1,6 @@
 import { documentKeySchema } from "@pe/agent-contracts";
 import { openAct, recordRead } from "./read-fences.ts";
-import { ScriptReadRecorder } from "@pe/host-internal/dispatch";
+import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { hostOffer } from "./host-ownership.ts";
 import type { HostOffers } from "@pe/host-internal/product";
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
@@ -13,6 +13,7 @@ import {
   retainedCallSubject,
   retainedReadings,
   type RetainedReadings,
+  type NativeResult,
 } from "@pe/host-internal/retained-readings";
 import { blobUploadSchema } from "@pe/agent-contracts";
 import { put as putBlob } from "./action-blobs.ts";
@@ -73,7 +74,6 @@ import {
   admitCrossing,
   admitScript,
   consentedRead,
-  currentCaller,
   readsOnly,
   refusalHeaders,
   admitAnonymousCall,
@@ -166,7 +166,6 @@ function callRoutes(
       launchShell?: (path: string) => Promise<void>;
     } = {},
   composition?: {
-    readonly forwardBase?: string | null;
     readonly dispatch?: CallRouteDispatch;
     readonly origin?: () => string;
     readonly captureHostOp?: typeof recordHostOp;
@@ -191,8 +190,7 @@ function callRoutes(
     >;
   },
 ) {
-  const CALL_FORWARD_BASE = process.env.PE_TOOLS_CALL_FORWARD?.trim().replace(/\/$/, "");
-  if (CALL_FORWARD_BASE || composition?.forwardBase)
+  if (process.env.PE_TOOLS_CALL_FORWARD?.trim().replace(/\/$/, ""))
     throw Error(
       "Host forwarding is disabled: execution requires this runtime's own host and Revit.",
     );
@@ -400,6 +398,7 @@ function callRoutes(
           },
           readingBasisHeaders(req.headers),
           {
+            basis: undefined,
             document: (ref) =>
               Effect.suspend(() => {
                 const document = resolvedSession?.state?.openDocuments.find(
@@ -547,7 +546,7 @@ function callRoutes(
                     }),
                     requestId,
                   ).pipe(
-                    Effect.provideService(ScriptReadRecorder, (act) => recordRead(caller, act)),
+                    Effect.provideService(NativeReadRecorder, (act) => recordRead(caller, act)),
                   ),
                 }
               : yield* bridge.invoke(
@@ -683,7 +682,7 @@ function callRoutes(
   );
   const uploads = HttpRouter.add(peRoutes["blobs.put"].method, peRoutes["blobs.put"].path, (req) =>
     Effect.gen(function* () {
-      const caller = currentCaller();
+      const { caller } = yield* RequestIdentity;
       if (caller.kind !== "human" && caller.kind !== "pea")
         return Response.jsonUnsafe(
           { error: "Upload requires a human or Pea caller" },
@@ -764,9 +763,11 @@ function callRoutes(
     ),
   );
   const readDoor = hostDoor("actions.read", "Reading");
-  const actionReads = HttpRouter.add(readDoor.method, readDoor.path, (req) => {
-    const caller = currentCaller();
-    return Effect.tryPromise({
+  const readActions = Effect.fn("Actions.read")(function* (
+    req: HttpServerRequest.HttpServerRequest,
+  ) {
+    const { caller } = yield* RequestIdentity;
+    return yield* Effect.tryPromise({
       try: async () => {
         const query = new URL(req.url, "http://host").searchParams;
         // Exported inputs by original action ID; the receipt, not this, says how the action settled.
@@ -813,6 +814,7 @@ function callRoutes(
       ),
     );
   });
+  const actionReads = HttpRouter.add(readDoor.method, readDoor.path, readActions);
   // action.read is GET /actions; Stop is the one write control (K1b deleted Recover and Resume).
   const cancelControl = HttpRouter.add(
     peRoutes["action.cancel"].method,
@@ -825,8 +827,7 @@ function callRoutes(
             { status: 409 },
           ),
         );
-      const caller = currentCaller();
-      return RevitBridge.use((_bridge) =>
+      return RequestIdentity.use(({ caller }) =>
         Effect.flatMap(req.json, (body) =>
           Effect.tryPromise({
             try: async () => {
@@ -1082,11 +1083,10 @@ function resolvedTargetHeaders({
   session,
   documentRef,
   documentKey,
-}: {
-  session: string;
-  documentRef?: { session: string; openId: string };
-  documentKey?: string;
-}): Record<string, string> {
+}: Pick<NativeResult["target"], "session" | "documentRef" | "documentKey">): Record<
+  string,
+  string
+> {
   const headers: Record<string, string> = {};
   headers[RESOLVED_SESSION_HEADER] = session;
   if (documentKey) headers["x-pe-resolved-document-key"] = encodeURIComponent(documentKey);
@@ -1513,7 +1513,7 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
   options: { version?: string; refresh?: string },
   source: {
     document: HostSessionInventory["Service"]["document"];
-    basis?: ReturnType<typeof createRetainedBasis>;
+    basis: ReturnType<typeof createRetainedBasis> | undefined;
   },
 ) {
   const native = yield* HostNativeRead;
@@ -1606,7 +1606,7 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
   });
 });
 
-// The legacy retained owner uses statusCode; the typed HTTP mapper consumes status.
+// Translate the bridge status code to the HTTP problem status.
 const retainedReadFailure = (error: unknown) =>
   isDoorFailure(error)
     ? error

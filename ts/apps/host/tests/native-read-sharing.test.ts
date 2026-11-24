@@ -1192,6 +1192,7 @@ test.each([false, true])(
           },
           {},
           {
+            basis: undefined,
             document: () =>
               Effect.succeed({
                 session: "session",

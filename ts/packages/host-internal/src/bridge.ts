@@ -1,6 +1,7 @@
 import { Context, type Effect, type PubSub, Schema } from "effect";
 import type { HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { BridgeStateSnapshot, Lane, ValidationIssue } from "@pe/host-contracts/contracts";
+import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { DocumentActTarget, DocumentRef } from "@pe/agent-contracts";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import type { NativeDispatchHandle, ShellDispatchPort } from "./dispatch.ts";
@@ -146,7 +147,7 @@ export class RevitBridge extends Context.Service<
       bridgeSessionId?: string,
       openDocumentId?: string | null,
       requestId?: string,
-      readDocumentKey?: string,
+      readKey?: HostSessionScope["documentKey"],
     ) => Effect.Effect<
       {
         value: unknown;
@@ -154,8 +155,7 @@ export class RevitBridge extends Context.Service<
           session: string;
           document: string | null;
           documentRef?: DocumentRef;
-          documentKey?: string;
-        };
+        } & Pick<HostSessionScope, "documentKey">;
       },
       BridgeError | NoRevitSession
     >;
@@ -168,7 +168,7 @@ export class RevitBridge extends Context.Service<
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
-      readDocumentKey?: string,
+      readKey?: HostSessionScope["documentKey"],
     ) => Effect.Effect<NativeDispatchHandle, DoorFailure>;
     readonly observeHolder: (session: string, notify: (holder: QueueHolder) => void) => () => void;
     readonly bindShellDispatch?: (owner: ShellDispatchPort) => () => void;

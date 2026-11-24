@@ -158,11 +158,11 @@ export interface CommandContext {
   readonly clock: { /** ISO time. */ now(): string };
   readonly ids: { mint(): string };
 }
-export interface CommandBinding {
+/** A binding can refine the crossing basis or inherit the one already admitted by the journal. */
+export interface CommandBinding extends Partial<Pick<CommandContext, "basis">> {
   consumes?: Consumed[];
   claims?: Claim[];
   effects: Footprint;
-  basis?: Basis | null;
   /** Read-only eligibility check before preparation; preparation still rechecks it. */
   preflight?(): Promise<void>;
   /** Closes over already bound source facts. It runs after admission and never on resume. */

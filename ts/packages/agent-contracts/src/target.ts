@@ -4,6 +4,7 @@ import { capabilityNeedsSchema } from "./capability-needs.ts";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import {
   documentKeySchema,
+  documentActTargetSchema,
   openFenceSchema,
   type DocumentActTarget,
   type DocumentKey,
@@ -109,6 +110,13 @@ export const callTargetSchema = z.discriminatedUnion("needs", [
 ]);
 export type CallTarget = z.infer<typeof callTargetSchema>;
 
+// A roster observation may arrive before the bridge has published its document identity.
+const rosterIdentity = z
+  .object({ key: documentKeySchema.nullable(), fence: openFenceSchema.nullable() })
+  .partial();
+// A request can select an open for reading. Only the complete DocumentActTarget can authorize a write.
+const requestedIdentity = documentActTargetSchema.unwrap().partial();
+
 export const targetInventorySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("checking") }),
   z.strictObject({ kind: z.literal("failed"), message: z.string() }),
@@ -127,8 +135,7 @@ export const targetInventorySchema = z.discriminatedUnion("kind", [
           values: z.array(
             z.strictObject({
               openId: z.string().min(1),
-              key: documentKeySchema.nullable().optional(),
-              fence: openFenceSchema.nullable().optional(),
+              ...rosterIdentity.shape,
               address: addressSchema.nullable(),
               kind: z.enum(["project", "family"]),
             }),
@@ -147,8 +154,7 @@ export const executionTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("document"),
     ref: documentRefSchema,
-    key: documentKeySchema.optional(),
-    fence: openFenceSchema.optional(),
+    ...requestedIdentity.shape,
   }),
 ]);
 export type ExecutionTarget = z.infer<typeof executionTargetSchema>;

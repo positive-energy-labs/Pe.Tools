@@ -1,7 +1,6 @@
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { createHash } from "node:crypto";
 import { ResourceConnectionOwner } from "./request-services.ts";
-import { isTsOnlyOperationKey } from "@pe/mcps/product-operations";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { readSessionScope } from "./sdk-session.ts";
 import { Deferred, Effect, Option } from "effect";
@@ -431,17 +430,13 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           return HttpServerResponse.jsonUnsafe({ message: admission.failure }, { status: 400 });
         const admitted = admission.success;
         const path = request.url.split("?")[0];
-        const call =
-          path === "/call" ? yield* request.json.pipe(Effect.orElseSucceed(() => null)) : null;
-        const native =
+        const door = matchPeRoute(request.method, path)?.id;
+        const fiberOwned =
           path === nativeReadResolveEndpoint.path ||
-          (path === "/call" &&
-            call !== null &&
-            typeof call === "object" &&
-            "key" in call &&
-            typeof call.key === "string" &&
-            !isTsOnlyOperationKey(call.key));
-        const services = yield* Effect.context<never>();
+          door === "operation.call" ||
+          door === "action.cancel" ||
+          door === "blobs.put" ||
+          door === "actions.read";
         const run = Effect.provideService(handler, RequestIdentity, admitted).pipe(
           Effect.provideService(
             ResourceConnectionOwner,
@@ -457,24 +452,24 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
               : null,
           ),
         );
-        const exit = native
-          ? yield* Effect.exit(run)
-          : yield* Effect.promise((signal) =>
-              withInvocationContext(
-                {
-                  hostBaseUrl: `http://127.0.0.1:${options.port()}`,
-                  principal: identity.principal,
-                  caller: identity.caller,
-                  device: identity.device,
-                  headers: identity.headers,
-                },
-                // I removes this legacy crossing after non-/call consumers migrate. /call receives
-                // immutable RequestIdentity once and never reads ambient authority.
-                // effect-edge: als-crossing
-                () => Effect.runPromiseExitWith(services)(run, { signal }),
-              ),
+        const response = fiberOwned
+          ? yield* run
+          : yield* Effect.flatMap(Effect.context<never>(), (services) =>
+              Effect.promise((signal) =>
+                withInvocationContext(
+                  {
+                    hostBaseUrl: `http://127.0.0.1:${options.port()}`,
+                    principal: identity.principal,
+                    caller: identity.caller,
+                    device: identity.device,
+                    headers: identity.headers,
+                  },
+                  // Promise adapters still use the caller headers and principal from this carrier.
+                  // effect-edge: als-crossing
+                  () => Effect.runPromiseExitWith(services)(run, { signal }),
+                ),
+              ).pipe(Effect.flatMap((exit) => exit)),
             );
-        const response = yield* exit;
         const refused = response.headers[REFUSAL_HEADER];
         if (response.status === 403 && refused) countRefusal(options.telemetry, refused);
         // No other site frames a host page; a response that names its own policy keeps it.
@@ -489,8 +484,7 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           ? HttpServerResponse.setHeader(framed, "set-cookie", identity.setCookie)
           : framed;
       }).pipe(
-        // Effect 4.0.2 HttpEffect enters uninterruptibly; route interruptibility begins
-        // inside the legacy ALS child. The Node close must interrupt this outer wait too.
+        // Node socket closure must interrupt the handler or its Promise adapter.
         Effect.interruptible,
       ),
     { global: true },

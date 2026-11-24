@@ -35,13 +35,8 @@ import { actionResult, submitAction, controlAction, recoverAction } from "./acti
 import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { contextFetch as fetch } from "@pe/runtime/context";
 
-export interface AdmissionContext {
+export interface AdmissionContext extends HostSessionScope {
   hostBaseUrl: string;
-  bridgeSessionId?: string;
-  session?: HostSessionScope["session"];
-  openDocumentId?: string;
-  documentKey?: string;
-  documentFence?: HostSessionScope["documentFence"];
   actionId?: string;
   timeoutMs?: number;
   receipt?: boolean;

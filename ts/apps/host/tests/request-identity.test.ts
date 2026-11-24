@@ -6,6 +6,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import { expect } from "vite-plus/test";
 import { effectTest } from "./effect-test.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
+import { invocationContext } from "@pe/runtime/context";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { mintContext, retireContext } from "../src/control.ts";
 import { admitNativeCaller } from "../src/native-read-policy.ts";
@@ -164,15 +165,26 @@ const turns = () =>
     for (let i = 0; i < 30; i++) await new Promise<void>((resolve) => setImmediate(resolve));
   });
 
+const fiberRequests = [
+  ...["{}", '{"key":"host.status"}', '{"key":"revit.detail.space-scene"}'].map((body) => ({
+    path: "/call" as const,
+    method: "POST" as const,
+    body,
+  })),
+  { path: "/actions", method: "GET" as const, body: undefined },
+  { path: "/actions/cancel", method: "POST" as const, body: "{}" },
+  { path: "/actions/blobs", method: "POST" as const, body: "{}" },
+] as const;
 effectTest(
-  "real POST socket close interrupts native and transitional requests after their bodies completed",
+  "a real socket close interrupts each fiber-owned request handler after the body has completed",
   () =>
-    Effect.forEach(["{}", '{"key":"revit.detail.space-scene"}'], (body) =>
+    Effect.forEach(fiberRequests, ({ path, method, body }) =>
       Effect.gen(function* () {
         const server = createServer();
         const entered = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         let interrupted = false;
+        let inheritedCarrier = false;
         const token = mintContext({ kind: "human", via: "cli" });
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
@@ -197,11 +209,12 @@ effectTest(
             observe: () => {},
           },
         });
-        const route = HttpRouter.add("POST", "/call", (req) =>
+        const route = HttpRouter.add(method, path, (req) =>
           Effect.gen(function* () {
-            yield* req.json;
+            if (body !== undefined) yield* req.json;
             const admitted = yield* RequestIdentity;
             expect(admitted.caller.kind).toBe("human");
+            inheritedCarrier = invocationContext() !== undefined;
             yield* Deferred.succeed(entered, undefined);
             yield* Deferred.await(release).pipe(
               Effect.onInterrupt(() =>
@@ -224,8 +237,8 @@ effectTest(
             ),
           ),
         );
-        const outgoing = request(`http://127.0.0.1:${port()}/call`, {
-          method: "POST",
+        const outgoing = request(`http://127.0.0.1:${port()}${path}`, {
+          method,
           headers: {
             "content-type": "application/json",
             [HOST_CONTEXT_HEADER]: token,
@@ -241,6 +254,7 @@ effectTest(
         yield* turns();
         yield* Deferred.succeed(release, undefined); // Also cleans up the deliberately broken baseline.
         expect(interrupted).toBe(true);
+        expect(inheritedCarrier).toBe(false);
       }),
     ),
 );

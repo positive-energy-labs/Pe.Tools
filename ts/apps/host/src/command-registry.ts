@@ -3,7 +3,7 @@ import type { HostRouteModule } from "@pe/agent-contracts";
 import { usesOf } from "@pe/agent-contracts/handle";
 import { bodyOf } from "@pe/host-internal/reads/evaluator";
 import { hostOffer } from "./host-ownership.ts";
-import { ScriptReadRecorder } from "@pe/host-internal/dispatch";
+import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { openAct, recordRead } from "./read-fences.ts";
 import { readsOnly } from "./control.ts";
 import { sameOpenFence } from "@pe/agent-contracts/target";
@@ -216,7 +216,7 @@ export function commandRegistry(
                 return yield* entry
                   .run(admitted, execution)
                   .pipe(
-                    Effect.provideService(ScriptReadRecorder, (confirmed) =>
+                    Effect.provideService(NativeReadRecorder, (confirmed) =>
                       recordRead(context.caller, confirmed),
                     ),
                   );
