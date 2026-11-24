@@ -176,21 +176,36 @@ internal static class FamilyRefs {
         var end = host.EndsWith(".end", StringComparison.Ordinal);
         var point = curve.GetEndPoint(end ? 1 : 0);
         var outward = end ? curve.Direction : -curve.Direction;
-        // Revit exposes a reference line's work planes only as stable-reference indices (12 at the start, 17 at the end
-        // on every line probed). The index is a guess; the plane each one yields is what is checked.
-        foreach (var index in new[] { end ? 17 : 12, 2, 7, 12, 17 }.Distinct()) {
+        var reference = LinePlane(doc, line, end ? 17 : 12, plane =>
+                            Math.Abs(Math.Abs(plane.Normal.DotProduct(curve.Direction)) - 1) < 1e-6 && Math.Abs(plane.Normal.DotProduct(plane.Origin - point)) < 1e-6)
+                        ?? throw new InvalidOperationException($"'{host}': Revit exposed no work plane at that end of the reference line.");
+        var axis = line.SketchPlane.GetPlane().Normal;
+        return (reference, Plane.CreateByOriginAndBasis(point, axis, outward.CrossProduct(axis)));
+    }
+
+    /// <summary>
+    ///     A reference line's own work plane: the plane it was drawn on, which holds the line at every angle. A sketch on
+    ///     it turns with the line (proven 2026-11-23: a rectangle sketched here followed the line through four directions).
+    /// </summary>
+    public static Reference LineOwnPlane(Document doc, ModelCurve line) {
+        var drawn = line.SketchPlane.GetPlane();
+        return LinePlane(doc, line, 2, plane => Math.Abs(Math.Abs(plane.Normal.DotProduct(drawn.Normal)) - 1) < 1e-6 && Math.Abs(drawn.Normal.DotProduct(plane.Origin - drawn.Origin)) < 1e-6)
+               ?? throw new InvalidOperationException("Revit exposed no work plane along the reference line.");
+    }
+
+    // Revit exposes a reference line's work planes only as stable-reference indices (2 its own plane, 12 at the start,
+    // 17 at the end on every line probed). The index is a guess; the plane each one yields is what is checked.
+    private static Reference? LinePlane(Document doc, ModelCurve line, int first, Func<Plane, bool> wanted) {
+        foreach (var index in new[] { first, 2, 7, 12, 17 }.Distinct()) {
             try {
                 var reference = Reference.ParseFromStableRepresentation(doc, $"{line.UniqueId}:{index}");
                 var probe = SketchPlane.Create(doc, reference);
                 var plane = probe.GetPlane();
                 _ = doc.Delete(probe.Id);
-                if (Math.Abs(Math.Abs(plane.Normal.DotProduct(curve.Direction)) - 1) < 1e-6 && Math.Abs(plane.Normal.DotProduct(plane.Origin - point)) < 1e-6) {
-                    var axis = line.SketchPlane.GetPlane().Normal;
-                    return (reference, Plane.CreateByOriginAndBasis(point, axis, outward.CrossProduct(axis)));
-                }
+                if (wanted(plane)) return reference;
             } catch (Exception ex) when (ex is not InvalidOperationException) { }
         }
-        throw new InvalidOperationException($"'{host}': Revit exposed no work plane at that end of the reference line.");
+        return null;
     }
 
     public static SketchPlane SketchPlaneFor(Document doc, string name) {

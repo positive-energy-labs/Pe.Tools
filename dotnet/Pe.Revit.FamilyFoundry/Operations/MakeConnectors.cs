@@ -8,11 +8,12 @@ namespace Pe.Revit.FamilyFoundry.Operations;
 
 /// <summary>
 ///     Create connectors at the intersection of the `on` and `at` planes, constrained so they follow a family-type change.
-///     A connector whose `on` is a reference line's end (`line:line-N.end`) is hosted on that end's work plane and follows
-///     the line's angle and length, which is how one connector moves between faces.
-///     A duct or pipe connector whose position is the centre of a solid form's face on `on` (its stub) is hosted on that
-///     face and follows the stub (GROUNDING 28). Every other connector is hosted on the `on` plane and its two centre
-///     references are locked to the two `at` planes.
+///     A duct or pipe connector always sits on its stub (RULING kaitpw 2026-11-23): the solid form whose face on `on` is
+///     centred on the connector's position, which the parse-time macro guarantees, hosts it, and the connector follows
+///     the stub (GROUNDING 28). A connector whose `on` is a reference line's end (`line:line-N.end`) follows the line,
+///     which is how one connector moves between faces; a duct one sits on the stub this operation builds along the line.
+///     Every other connector is hosted on the `on` plane (or the line end's work plane) and a plane-hosted one has its
+///     two centre references locked to the two `at` planes.
 /// </summary>
 public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] connectors, FamilyModel model) : DocOperation<DefaultOperationSettings>(new DefaultOperationSettings()) {
 
@@ -28,7 +29,9 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
                 var normal = plane.Normal.Normalize();
                 var at = spec.At.Select(entry => FamilyRefs.Resolve(doc, entry)).ToList();
                 var center = onLine ? plane.Origin : FamilyRefs.Intersect(plane, at[0].Plane, at[1].Plane);
-                var face = !onLine && spec.Domain is ConnectorDomain.Duct or ConnectorDomain.Pipe ? StubFace(doc, plane, center) : null;
+                var face = spec.Domain is not (ConnectorDomain.Duct or ConnectorDomain.Pipe) ? null
+                    : onLine ? LineStub(doc, spec)
+                    : StubFace(doc, plane, center) ?? throw new InvalidOperationException($"Connector '{slug}' has no stub: no solid form has a face on {spec.On} centred on {string.Join(" × ", spec.At)}.");
                 if (face is not null) reference = face.Reference;
                 var connector = spec.Domain switch {
                     ConnectorDomain.Duct => ConnectorElement.CreateDuctConnector(doc, Revit<ConnectorSystemType, DuctSystemType>(spec.SystemType),
@@ -101,6 +104,62 @@ public sealed class MakeConnectors((string Slug, FamilyModelConnector Spec)[] co
         new FilteredElementCollector(doc).OfClass(typeof(Extrusion)).Cast<Extrusion>().Where(e => e.IsSolid)
             .Select(e => MakeForms.FaceOn(doc, e, on))
             .FirstOrDefault(f => f is not null && f.Evaluate((f.GetBoundingBox().Min + f.GetBoundingBox().Max) * 0.5).DistanceTo(center) < 1e-4);
+
+    /// <summary>
+    ///     The stub of a duct connector on a reference line's end, and its outer face. The solid is sketched on the line's
+    ///     own work plane, so it turns with the line: the profile's far side is locked to the line's end plane and its
+    ///     near side to the start plane (the stub is as deep as the line is long), the other two sides are held EQ about
+    ///     the line and `height` apart, and the two caps are locked to the planes `line-N.w1`/`.w2` the macro declared
+    ///     (`width` apart about the line's plane). Proven on a probe family 2026-11-23: up, down and both ways along,
+    ///     resized, every flex a committed transaction.
+    /// </summary>
+    private static PlanarFace LineStub(FamilyDocument doc, FamilyModelConnector spec) {
+        var name = spec.On[5..spec.On.LastIndexOf('.')];
+        var line = FamilyRefs.FindRefLine(doc, name) ?? throw new InvalidOperationException($"Reference line '{name}' is not in this family.");
+        var curve = (Line)line.GeometryCurve;
+        var (start, end, along) = (curve.GetEndPoint(0), curve.GetEndPoint(1), curve.Direction);
+        var axis = line.SketchPlane.GetPlane().Normal.Normalize();
+        var across = axis.CrossProduct(along).Normalize();
+        var half = FamilyRefs.Feet(doc, spec.Height!.Value) / 2;
+        var widthPlanes = new[] { ".w1", ".w2" }.Select(suffix => FamilyRefs.Resolve(doc, name + suffix)).ToList();
+
+        var corners = new[] { start + (across * half), end + (across * half), end - (across * half), start - (across * half) };
+        var loop = new CurveArray();
+        for (var i = 0; i < 4; i++) loop.Append(Line.CreateBound(corners[i], corners[(i + 1) % 4]));
+        var profile = new CurveArrArray();
+        profile.Append(loop);
+        var sketch = SketchPlane.Create(doc, FamilyRefs.LineOwnPlane(doc, line));
+        var support = sketch.GetPlane();
+        var caps = widthPlanes.Select(p => support.Normal.DotProduct(p.Plane.Origin - support.Origin)).OrderBy(offset => offset).ToList();
+        var stub = doc.Document.FamilyCreate.NewExtrusion(true, profile, sketch, caps[1] - caps[0]);
+        stub.StartOffset = caps[0];
+        stub.EndOffset = caps[1];
+        doc.Document.Regenerate();
+
+        var sides = stub.Sketch.GetAllElements().Select(id => doc.Document.GetElement(id)).OfType<ModelCurve>().ToList();
+        Reference Side(int i) => sides.OrderBy(side => side.GeometryCurve.Evaluate(0.5, true).DistanceTo((corners[i] + corners[(i + 1) % 4]) / 2)).First().GeometryCurve.Reference;
+        var view = FamilyRefs.ViewFor(doc, null, axis);
+        FamilyRefs.Align(doc, view, FamilyRefs.LineEnd(doc, $"line:{name}.end").Reference, Side(1));
+        FamilyRefs.Align(doc, view, FamilyRefs.LineEnd(doc, $"line:{name}.start").Reference, Side(3));
+        Dimension Across(params Reference[] references) {
+            var array = new ReferenceArray();
+            foreach (var reference in references) array.Append(reference);
+            return doc.Document.FamilyCreate.NewLinearDimension(view, Line.CreateBound(start - across, start + across), array);
+        }
+        Across(Side(0), curve.Reference, Side(2)).AreSegmentsEqual = true;
+        var height = Across(Side(0), Side(2));
+        doc.Document.Regenerate();
+        if (spec.Height.Value.Parameter is { } label) doc.LabelDimensions([(height, FamilyRefs.Param(doc, label))]);
+        else height.IsLocked = true;
+        doc.Document.Regenerate();
+
+        IEnumerable<PlanarFace> Faces() => stub.get_Geometry(new Options { ComputeReferences = true }).OfType<Solid>().SelectMany(solid => solid.Faces.OfType<PlanarFace>());
+        var capView = FamilyRefs.ViewFor(doc, null, Math.Abs(axis.Z) > 0.95 ? XYZ.BasisX : XYZ.BasisZ);
+        foreach (var (reference, plane) in widthPlanes)
+            FamilyRefs.Align(doc, capView, reference, Faces().First(f => Math.Abs(Math.Abs(f.FaceNormal.DotProduct(axis)) - 1) < 1e-6 && Math.Abs(axis.DotProduct(f.Origin - plane.Origin)) < 1e-6).Reference);
+        doc.Document.Regenerate();
+        return Faces().First(f => f.FaceNormal.DotProduct(((Line)line.GeometryCurve).Direction) > 1 - 1e-6);
+    }
 
     /// <summary>
     ///     Lock a plane-hosted connector's two centre references (stable references `:1` and `:2`, proven on the CAP air

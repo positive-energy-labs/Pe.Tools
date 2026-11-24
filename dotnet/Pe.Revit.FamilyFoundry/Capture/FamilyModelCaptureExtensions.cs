@@ -262,6 +262,8 @@ internal sealed class FamilyModelCapturer {
             var label = SafeLabel(dim);
             if (refs.Any(r => this._refLines.Any(line => line.Id == r.ElementId)) &&
                 (dim.DimensionShape == DimensionShape.Angular || refs.Select(r => r.ElementId).Distinct().Count() == 1)) continue;
+            // A dimension from a reference line to sketch curves sits inside the stub sketched on that line; its connector owns it.
+            if (refs.Any(r => this._refLines.Any(line => line.Id == r.ElementId)) && refs.All(r => this._d.GetElement(r.ElementId) is CurveElement)) continue;
             var eq = dim.NumberOfSegments > 1 && dim.AreSegmentsEqual;
             var locked = dim.NumberOfSegments <= 1 && Try(() => dim.IsLocked);
             if (label == null && !eq && !locked) continue; // annotation only; not authored truth
@@ -322,6 +324,10 @@ internal sealed class FamilyModelCapturer {
 
             var sketchPlane = ext.Sketch?.SketchPlane?.Name ?? string.Empty;
             if (!known.Contains(sketchPlane)) {
+                // The solid sketched on a reference line that carries a connector is that connector's stub (MakeConnectors);
+                // the connector entry owns it, so it is no form and no gap.
+                if (ext.IsSolid && this._refLines.Any(line => line.SketchPlane is { } host && Coplanar(host.GetPlane(), ext.Sketch!.SketchPlane.GetPlane())) &&
+                    ext.GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Count > 0) continue;
                 this.Add(sketchPlane == "Reference Lines" ? UnmodeledReason.FormSketchPlaneOnReferenceLine : UnmodeledReason.PlaneNotNamed,
                     "$.forms", ("name", ext.Name ?? ""), ("sketchPlane", sketchPlane));
                 continue;
@@ -850,11 +856,17 @@ internal sealed class FamilyModelCapturer {
                 LossMethod = isDuct ? EnumOf<DuctLossMethodType, LossMethod>(loss) : isPipe ? EnumOf<PipeLossMethodType, LossMethod>(loss) : null,
                 Associate = associate.Count == 0 ? null : associate
             };
-            this._elements.Add(result[slug], [c.Id]);
+            // A line-hosted connector owns the stub sketched on its line, so deleting the entry deletes both.
+            var lineStub = lineHost is null ? null : Collect<Extrusion>().FirstOrDefault(e => !this._formSlug.ContainsKey(e.Id) &&
+                e.GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Contains(c.Id));
+            this._elements.Add(result[slug], lineStub is null ? [c.Id] : [c.Id, lineStub.Id]);
         }
 
         return result;
     }
+
+    private static bool Coplanar(Plane a, Plane b) =>
+        Math.Abs(Math.Abs(a.Normal.DotProduct(b.Normal)) - 1) < Tol && Math.Abs(a.Normal.DotProduct(b.Origin - a.Origin)) < Tol;
 
     /// <summary>
     ///     The two planes a stub is centred on, read from its constraints: a circle's centre planes, or for a four-line

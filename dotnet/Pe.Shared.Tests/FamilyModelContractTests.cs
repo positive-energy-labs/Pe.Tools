@@ -241,7 +241,7 @@ public sealed class FamilyModelContractTests {
     [TestCase(17, """{"connectors":{"c":{"domain":"Duct","systemType":"NotAnActualSystemType","on":"Ref. Level","at":["Center (Left/Right)","Center (Front/Back)"]}}}""", "invalid-json")]
     [TestCase(18, """{"connectors":{"c":{"domain":"Duct","systemType":"SupplyAir","on":"Ref. Level","at":["Center (Left/Right)","Center (Front/Back)"],"flowDirection":"Sideways"}}}""", "invalid-json")]
     [TestCase(19, """{"forms":{"b":{"kind":"Prism","center":["Center (Left/Right)","Center (Front/Back)"],"bottom":"Ref. Level","width":"-9in","depth":"1in","height":"1in"}}}""", "length-not-positive")]
-    [TestCase(20, """{"connectors":{"c":{"domain":"Duct","systemType":"SupplyAir","on":"Ref. Level","at":["Center (Left/Right)","Center (Front/Back)"]},"d":{"domain":"Duct","systemType":"ReturnAir","on":"Ref. Level","at":["Center (Front/Back)","Center (Left/Right)"]}}}""", "connector-position-duplicate")]
+    [TestCase(20, """{"connectors":{"c":{"domain":"Duct","systemType":"SupplyAir","on":"Ref. Level","at":["Center (Left/Right)","Center (Front/Back)"],"diameter":"6in"},"d":{"domain":"Duct","systemType":"ReturnAir","on":"Ref. Level","at":["Center (Front/Back)","Center (Left/Right)"],"diameter":"6in"}}}""", "connector-position-duplicate")]
     [TestCase(21, """{"lookupTables":{"t":{"csv":"a,b\n1,2"}}}""", "lookup-table-header")]
     [TestCase(23, """{"forms":{"b":{"kind":"Prism","center":["Center (Left/Right)","Center (Front/Back)"],"bottom":"Ref. Level","width":"6","depth":"1in","height":"1in"}}}""", "invalid-json")]
     [TestCase(24, """{"parameters":{"W":{"dataType":"Length","value":"1in"},"W":{"dataType":"Length"}}}""", "invalid-json")]
@@ -395,7 +395,7 @@ public sealed class FamilyModelContractTests {
 
     [Test]
     public void Connector_stub_expands_once_and_a_connector_may_ride_a_reference_line_end() {
-        var doc = Doc("""{"parameters":{"A":{"dataType":"Angle","value":"0deg","isInstance":true}},"refPlanes":{"Face":{"normal":"PlusY","at":"1ft"},"Level":{"normal":"PlusZ","at":"1ft"}},"refLines":{"line-1":{"on":"Center (Left/Right)","from":["Center (Front/Back)","Level"],"length":"6in","angleFrom":"Level","angle":"param:A"}},"connectors":{"pipe":{"domain":"Pipe","systemType":"HydronicSupply","on":"Face","at":["Center (Left/Right)","Level"],"shape":"Round","diameter":"1in","stub":"2in"},"duct":{"domain":"Duct","systemType":"SupplyAir","on":"line:line-1.end","at":[],"shape":"Rectangular","width":"6in","height":"4in"}}}""");
+        var doc = Doc("""{"parameters":{"A":{"dataType":"Angle","value":"0deg","isInstance":true}},"refPlanes":{"Face":{"normal":"PlusY","at":"1ft"},"Level":{"normal":"PlusZ","at":"1ft"}},"refLines":{"line-1":{"on":"Center (Left/Right)","from":["Center (Front/Back)","Level"],"length":"6in","angleFrom":"Level","angle":"param:A"}},"connectors":{"pipe":{"domain":"Pipe","systemType":"HydronicSupply","on":"Face","at":["Center (Left/Right)","Level"],"shape":"Round","diameter":"1in","stub":"3in"},"bare":{"domain":"Pipe","systemType":"HydronicReturn","on":"Level","at":["Center (Left/Right)","Center (Front/Back)"],"diameter":"1in"},"power":{"domain":"Electrical","systemType":"PowerBalanced","on":"Face","at":["Center (Left/Right)","Level"]},"duct":{"domain":"Duct","systemType":"SupplyAir","on":"line:line-1.end","at":[],"shape":"Rectangular","width":"6in","height":"4in"}}}""");
         var parsed = FamilyModelJson.Parse(doc);
         Assert.That(parsed.Diagnostics.Select(d => $"{d.Code} {d.Path}: {d.Message}"), Is.Empty);
         var model = parsed.Value!;
@@ -404,7 +404,27 @@ public sealed class FamilyModelContractTests {
             Assert.That(model.Forms["pipe.stub"].End, Is.EqualTo("Face"), "The stub ends on the connector's plane.");
             Assert.That(model.RefPlanes.ContainsKey("pipe.stub"), Is.True);
             Assert.That(model.Connectors["duct"].At, Is.Empty);
+            // RULING (kaitpw, 2026-11-23): every Duct and Pipe connector has a stub; `stub` only overrides its depth.
+            Assert.That(model.Dimensions["pipe.stub.depth"].Locked!.Value.Feet, Is.EqualTo(0.25).Within(1e-9));
+            Assert.That(model.Dimensions["bare.stub.depth"].Locked, Is.EqualTo(FamilyModelMacros.DefaultStubDepth), "A connector that names no depth still gets a stub.");
+            Assert.That(model.Forms.ContainsKey("power.stub"), Is.False, "An electrical connector has no stub.");
+            Assert.That(model.Forms.ContainsKey("duct.stub"), Is.False, "A line-hosted connector's stub is the line; MakeConnectors builds it.");
+            Assert.That(model.Dimensions["line-1.eq-w"].Between, Is.EqualTo(new[] { "line-1.w1", "Center (Left/Right)", "line-1.w2" }), "Its width is held about the line's plane.");
         });
+        // A parsed model serialized and parsed again is the same model: nothing expands twice.
+        var again = FamilyModelJson.Parse(FamilyModelJson.Serialize(model));
+        Assert.That(again.Diagnostics.Select(d => $"{d.Code} {d.Path}: {d.Message}"), Is.Empty);
+        Assert.That(FamilyModelJson.Serialize(again.Value!), Is.EqualTo(FamilyModelJson.Serialize(model)));
+        // A captured family carries capture's form names; its stub is recognised by what it is centred on.
+        var captured = FamilyModelJson.Parse(FamilyModelJson.Serialize(model).Replace("\"pipe.stub\":{\"kind\"", "\"extrusion-9\":{\"kind\"").Replace("\"bare.stub\":{\"kind\"", "\"extrusion-8\":{\"kind\""));
+        Assert.That(captured.Diagnostics.Select(d => $"{d.Code} {d.Path}: {d.Message}"), Is.Empty);
+        Assert.That(captured.Value!.Forms.Count, Is.EqualTo(model.Forms.Count), "A connector already on its stub gets no second one.");
+        // A reference line pinned at both ends takes `to` in place of length and angle.
+        var pinned = FamilyModelJson.Parse(doc.Replace("\"length\":\"6in\",\"angleFrom\":\"Level\",\"angle\":\"param:A\"", "\"to\":[\"Face\",\"Level\"]"));
+        Assert.That(pinned.Diagnostics.Select(d => $"{d.Code} {d.Path}: {d.Message}"), Is.Empty);
+        Assert.That(pinned.Value!.RefLines["line-1"].Length, Is.Null);
+        Assert.That(FamilyModelJson.Parse(doc.Replace("\"length\":\"6in\",", "\"length\":\"6in\",\"to\":[\"Face\",\"Level\"],")).Diagnostics.Select(d => d.Code), Does.Contain(FamilyModelDiagnosticCodes.Required), "length and to exclude each other.");
+        Assert.That(FamilyModelJson.Parse(doc.Replace("\"shape\":\"Rectangular\",\"width\":\"6in\",\"height\":\"4in\"", "\"shape\":\"Round\",\"diameter\":\"6in\"")).Diagnostics.Select(d => d.Code), Does.Contain(FamilyModelDiagnosticCodes.SlotNotLegalForKind), "A round duct on a line end has no stub recipe, so it is refused.");
         var withAt = FamilyModelJson.Parse(doc.Replace("\"at\":[],", "\"at\":[\"Center (Left/Right)\",\"Level\"],"));
         Assert.That(withAt.Diagnostics.Select(d => d.Code), Does.Contain(FamilyModelDiagnosticCodes.CenterTwoPlanes), "A line end is the position; at planes are refused.");
     }
