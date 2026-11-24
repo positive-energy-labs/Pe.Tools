@@ -689,6 +689,10 @@ public sealed class FamilyModelConnector {
     ///     A connector whose face lies on no named plane is `unmodeled` with reason
     ///     <see cref="UnmodeledReason.ConnectorFaceNotOnPlane" />. The author declares the missing plane and
     ///     the connector becomes addressable.
+    ///     <see cref="On" /> may instead be a reference line's end, `line:line-N.end`: the connector is hosted on that
+    ///     end's work plane, faces along the line, and follows the line's angle and length, so one connector moves
+    ///     between faces under one angle parameter. Such a connector takes no <see cref="At" /> and no
+    ///     <see cref="Stub" />; a rectangular one keeps its width along the line's rotation axis.
     /// </summary>
     [JsonProperty("on", Required = Required.Always)]
     public string On { get; init; } = string.Empty;

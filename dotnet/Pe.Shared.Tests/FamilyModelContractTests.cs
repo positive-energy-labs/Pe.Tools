@@ -394,6 +394,22 @@ public sealed class FamilyModelContractTests {
     }
 
     [Test]
+    public void Connector_stub_expands_once_and_a_connector_may_ride_a_reference_line_end() {
+        var doc = Doc("""{"parameters":{"A":{"dataType":"Angle","value":"0deg","isInstance":true}},"refPlanes":{"Face":{"normal":"PlusY","at":"1ft"},"Level":{"normal":"PlusZ","at":"1ft"}},"refLines":{"line-1":{"on":"Center (Left/Right)","from":["Center (Front/Back)","Level"],"length":"6in","angleFrom":"Level","angle":"param:A"}},"connectors":{"pipe":{"domain":"Pipe","systemType":"HydronicSupply","on":"Face","at":["Center (Left/Right)","Level"],"shape":"Round","diameter":"1in","stub":"2in"},"duct":{"domain":"Duct","systemType":"SupplyAir","on":"line:line-1.end","at":[],"shape":"Rectangular","width":"6in","height":"4in"}}}""");
+        var parsed = FamilyModelJson.Parse(doc);
+        Assert.That(parsed.Diagnostics.Select(d => $"{d.Code} {d.Path}: {d.Message}"), Is.Empty);
+        var model = parsed.Value!;
+        Assert.Multiple(() => {
+            Assert.That(model.Connectors["pipe"].Stub, Is.Null, "The stub slot is spent by expansion, so a re-parse cannot expand it twice.");
+            Assert.That(model.Forms["pipe.stub"].End, Is.EqualTo("Face"), "The stub ends on the connector's plane.");
+            Assert.That(model.RefPlanes.ContainsKey("pipe.stub"), Is.True);
+            Assert.That(model.Connectors["duct"].At, Is.Empty);
+        });
+        var withAt = FamilyModelJson.Parse(doc.Replace("\"at\":[],", "\"at\":[\"Center (Left/Right)\",\"Level\"],"));
+        Assert.That(withAt.Diagnostics.Select(d => d.Code), Does.Contain(FamilyModelDiagnosticCodes.CenterTwoPlanes), "A line end is the position; at planes are refused.");
+    }
+
+    [Test]
     public void Connector_rule_creates_only_when_the_patch_asks_for_it() {
         var silent = FamilyPatch.Parse("""{"patch":{},"run":{"electricalConnectorParameters":{"voltage":"V","numberOfPoles":"P","apparentPower":"A","minimumCircuitAmpacity":"M"}}}""");
         var explicitly = FamilyPatch.Parse("""{"patch":{},"run":{"electricalConnectorParameters":{"voltage":"V","numberOfPoles":"P","apparentPower":"A","minimumCircuitAmpacity":"M","createIfAbsent":true}}}""");
