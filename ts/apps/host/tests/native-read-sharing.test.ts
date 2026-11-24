@@ -34,8 +34,19 @@ import {
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { createShellState } from "../src/shell-state.ts";
 
-for (const stale of ["basis", "open-fence", "closed", "reopened", "disconnected"] as const)
-  effectTest(`S3 refuses a stale ${stale} at the native write after queue admission`, () =>
+// PU-4: a noted Save As the shell has not ingested is not shell state. The saved document's own
+// act is refused by the live fence; an act on a sibling whose key and fence held is dispatched.
+const s3Cases = [
+  "basis",
+  "open-fence",
+  "closed",
+  "reopened",
+  "disconnected",
+  "uningested-save-as",
+  "uningested-sibling-save-as",
+] as const;
+for (const stale of s3Cases)
+  effectTest(`S3 settles a stale ${stale} at the native write after queue admission`, () =>
     Effect.gen(function* () {
       const atWrite = yield* Deferred.make<void>();
       const resume = yield* Deferred.make<void>();
@@ -109,8 +120,58 @@ for (const stale of ["basis", "open-fence", "closed", "reopened", "disconnected"
       else if (stale === "disconnected") yield* Ref.set(session.connection, null);
       else if (stale === "closed") yield* Ref.set(session.state, state());
       else if (stale === "reopened") yield* Ref.set(session.state, state(reopened));
-      else yield* Ref.set(session.state, state({ ...fence, keyEpoch: fence.keyEpoch + 1 }));
+      else if (stale === "uningested-save-as" || stale === "uningested-sibling-save-as") {
+        // Live bridge state carries the Save As and its lineage event; shell.ingest never runs.
+        const sibling = stale === "uningested-sibling-save-as";
+        const fromKey = sibling ? fixtureDocumentKey("project:file:s3-sibling") : key;
+        const fromFence = sibling ? fixtureFence({ openId: "s3-sibling" }) : fence;
+        const toKey = fixtureDocumentKey("project:file:s3-saved");
+        const toFence = { ...fromFence, keyEpoch: fromFence.keyEpoch + 1 };
+        yield* Ref.set(session.state, {
+          ...state(fence),
+          openDocuments: [
+            ...(sibling ? state(fence).openDocuments : []),
+            { key: toKey, fence: toFence, openId: toFence.openId },
+          ],
+          documentLineage: [
+            {
+              lineageId: "s3-save",
+              seq: 1,
+              incarnationId: fromFence.incarnationId,
+              kind: "save-as",
+              fromKey,
+              toKey,
+              fromFence,
+              toFence,
+            },
+          ],
+        });
+      } else yield* Ref.set(session.state, state({ ...fence, keyEpoch: fence.keyEpoch + 1 }));
       yield* Deferred.succeed(resume, undefined);
+      if (stale === "uningested-sibling-save-as") {
+        const { requestId } = (yield* Queue.take(sent)).request!;
+        yield* completeBridgeRequest(
+          session.requests,
+          {
+            requestId,
+            ok: true,
+            payloadJson: "{}",
+            errorMessage: null,
+            evidenceJson: null,
+            openDocumentId: null,
+            metrics: {
+              requestBytes: 0,
+              responseBytes: 0,
+              revitExecutionMs: 0,
+              roundTripMs: 0,
+              serializationMs: 0,
+            },
+          },
+          1,
+        );
+        expect((yield* Fiber.await(pending))._tag).toBe("Success");
+        return;
+      }
       const result = yield* Effect.raceFirst(
         Fiber.await(pending).pipe(Effect.map((exit) => ({ kind: "answer" as const, exit }))),
         Queue.take(sent).pipe(Effect.as({ kind: "sent" as const })),
