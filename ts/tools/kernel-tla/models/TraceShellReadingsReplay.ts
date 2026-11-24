@@ -28,6 +28,8 @@ const shellEvents = z
     z.looseObject({
       kind: z.string(),
       lineage: z.array(z.unknown()).optional(),
+      result: z.looseObject({ kind: z.string() }).optional(),
+      outcome: z.looseObject({ kind: z.string() }).optional(),
       transfer: z
         .looseObject({
           kind: z.string(),
@@ -37,7 +39,7 @@ const shellEvents = z
     }),
   )
   .parse(rows)
-  .filter((event) => /^shell-(?:commit|delivery|act|dispatch)$/.test(event.kind));
+  .filter((event) => /^shell-(?:commit|delivery|act|dispatch|lineage)$/.test(event.kind));
 const firstFull = shellEvents.findIndex(
   (event) => event.kind === "shell-delivery" && event.transfer?.kind === "full",
 );
@@ -48,10 +50,16 @@ const inventoryPrefix = shellEvents
   .filter((event) => event.kind === "shell-commit")
   .flatMap((event) => event.transfer?.frames.filter((frame) => frame.domain === "Inventory") ?? []);
 const events = shellEvents.slice(firstFull);
-const act = events.findIndex((event) => event.kind === "shell-act");
-const dispatch = events.findIndex((event) => event.kind === "shell-dispatch");
+// The unchecked mutants flip a success to a refusal the code can give, but only inside a
+// pending Save As: a model that accepts it anywhere is the P0-12 false green.
+const act = events.findIndex(
+  (event) => event.kind === "shell-act" && event.result?.kind === "committed",
+);
+const dispatch = events.findIndex(
+  (event) => event.kind === "shell-dispatch" && event.outcome?.kind === "dispatched",
+);
 if (act < 0 || dispatch < 0)
-  throw Error("Shell capture needs both a shell-act and a shell-dispatch");
+  throw Error("Shell capture needs a committed shell-act and a dispatched shell-dispatch");
 const index = events.findIndex((event) => event.kind === "shell-commit" && event.lineage?.length);
 if (index < 0) throw Error("Shell capture did not reach the lineage commit");
 const chain = (events[index]?.lineage?.length ?? 0) > 1;
@@ -71,8 +79,8 @@ const model = [
   "PriorInventory == <<" +
     inventoryPrefix.map((frame) => "NormalizeFrame(" + tla(frame) + ")").join(", ") +
     ">>",
-  `BadAct == [Events EXCEPT ![${act + 1}].result = ("kind" :> "refused" @@ "reason" :> "stale-fence")]`,
-  `BadDispatch == [Events EXCEPT ![${dispatch + 1}].outcome = ("kind" :> "refused" @@ "reason" :> "missing")]`,
+  `BadAct == [Events EXCEPT ![${act + 1}].result = ("kind" :> "refused" @@ "reason" :> "stale-basis")]`,
+  `BadDispatch == [Events EXCEPT ![${dispatch + 1}].outcome = ("kind" :> "refused" @@ "reason" :> "stale-basis")]`,
   "ExactInventory(i) == seen[i].Inventory.basis",
   "FirstDeliveryFloor(i) == seen[1].Inventory.basis",
   "FirstInventoryFloor(i) == InventoryPrefix[1].basis",

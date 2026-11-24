@@ -2,12 +2,15 @@
 EXTENDS KernelBasis, Sequences, FiniteSets, TLC
 
 CONSTANTS Trace, InventoryPrefix, JsonNull
-VARIABLES cursor, host, seen, subscribers, valid
-traceVars == <<cursor, host, seen, subscribers, valid>>
+\* `window` follows shell-state.ts applyingLineage from its shell-lineage events: "applying"
+\* while a Save As store move is pending, "installing" just after it clears.
+VARIABLES cursor, host, seen, subscribers, valid, window
+traceVars == <<cursor, host, seen, subscribers, valid, window>>
 
 LOCAL INSTANCE ShellReadings WITH
     Mutant <- "none", MaxCommits <- 3, Cap <- 2,
-    journal <- <<>>, frames <- <<>>, browser <- <<>>, act <- <<>>, nativeOpen <- 0
+    journal <- <<>>, frames <- <<>>, browser <- <<>>, act <- <<>>, nativeOpen <- 0,
+    applying <- FALSE
 
 BasisOf(stamp) == MkBasis(stamp.incarnation, stamp.epoch, stamp.rev)
 NormalizeFrame(frame) ==
@@ -75,6 +78,7 @@ TraceInit ==
          IF id = Trace[1].subscriber THEN Display(TRUE, Trace[1].transfer.sequence, host)
          ELSE Display(FALSE, 0, host)]
     /\ valid = CutReady(host)
+    /\ window = "none"
 
 BasisMap(raw) == [d \in DOMAIN raw |-> BasisOf(raw[d])]
 InventoryIdentityChanged(old, new) ==
@@ -86,16 +90,17 @@ InventoryLow(i) ==
         changed == {j \in 2..Len(history) : InventoryIdentityChanged(history[j - 1], history[j])}
         last == CHOOSE j \in changed \cup {1} : \A k \in changed : k <= j
     IN history[last].basis
-Required(kind) ==
+ActReads(kind) ==
     CASE kind = "replace-tabs" -> {"Places"}
       [] kind = "select-thread" -> {"Threads"}
       [] kind = "dispose-notice" -> {"Attention"}
+      [] kind = "native" -> {"Inventory"}
       [] OTHER -> {"Inventory", "Places"}
 ReadRefusal(raw, kind, i) ==
     LET reads == BasisMap(raw)
         current == Vector(seen[i])
-    IN IF DOMAIN reads # Required(kind) THEN "read-set"
-       ELSE IF \E d \in Required(kind) :
+    IN IF DOMAIN reads # ActReads(kind) THEN "read-set"
+       ELSE IF \E d \in ActReads(kind) :
               IF d = "Inventory"
               THEN ~ (BasisLeq(InventoryLow(i), reads[d]) /\ BasisLeq(reads[d], current[d]))
               ELSE reads[d] # current[d]
@@ -135,12 +140,14 @@ ActMatches(event, i) ==
     LET input == event.act
         old == seen[i]
         read == ReadRefusal(input.reads, input.kind, i)
-        reason == IF read # "" THEN read ELSE ActRefusal(input, old)
-        \* A pending lineage move can refuse an otherwise current read, but has no trace event.
+        \* A pending lineage move refuses an otherwise current read.
         target == IF input.kind = "write-fields" THEN TargetRefusal(old, input.key, <<>>) ELSE ""
         pending == IF target # "" THEN target ELSE "stale-basis"
+        reason == CASE read # "" -> read
+                    [] window = "applying" -> pending
+                    [] OTHER -> ActRefusal(input, old)
     IN IF event.result.kind = "refused"
-       THEN event.result.reason \in (IF read # "" THEN {read} ELSE {reason, pending} \ {""})
+       THEN reason # "" /\ event.result.reason = reason
        ELSE /\ event.result.kind = "committed" /\ reason = ""
             /\ \E j \in i..Len(seen) :
                 LET after == seen[j]
@@ -156,23 +163,38 @@ ActMatches(event, i) ==
 DispatchMatches(event) ==
     LET target == event.fence.target
         read == ReadRefusal(event.fence.reads, "native", Len(seen))
-        reason == IF read # "" THEN read ELSE TargetRefusal(host, target.key, <<target.fence>>)
+        found == IF read # "" THEN read ELSE TargetRefusal(host, target.key, <<target.fence>>)
+        reason == IF found = "" /\ window = "applying" THEN "stale-basis" ELSE found
     IN /\ BasisMap(event.bases) = Vector(host)
        /\ IF event.outcome.kind = "dispatched" THEN reason = ""
           ELSE /\ event.outcome.kind = "refused"
-               /\ event.outcome.reason = IF reason = "" THEN "stale-basis" ELSE reason
+               /\ reason # ""
+               /\ event.outcome.reason = reason
+
+Moves(events) == \E i \in 1..Len(events) : events[i].kind = "save-as"
+\* The window advances on its own events; "installing" lasts for one following event.
+NextWindow(event) ==
+    CASE event.kind = "shell-lineage" /\ event.applying -> "applying"
+      [] event.kind = "shell-lineage" -> "installing"
+      [] OTHER -> "none"
 
 TraceNext ==
     \/ cursor = Len(Trace) /\ UNCHANGED traceVars
     \/ /\ cursor < Len(Trace)
        /\ cursor' = cursor + 1
        /\ LET event == Trace[cursor + 1]
-          IN CASE event.kind = "shell-commit" ->
+          IN /\ window' = IF window = "applying" /\ event.kind # "shell-lineage"
+                          THEN "applying" ELSE NextWindow(event)
+             /\ CASE event.kind = "shell-lineage" ->
+                   /\ UNCHANGED <<host, seen, subscribers>>
+                   /\ valid' = (event.applying = (window # "applying"))
+               [] event.kind = "shell-commit" ->
                    /\ host' = Merge(host, event.transfer)
                    /\ seen' = Append(seen, host')
                    /\ UNCHANGED subscribers
                    /\ valid' = (CutReady(host') /\ CommitFrames(event.transfer, host') /\
                         Vector(host') = BasisMap(event.bases) /\
+                        (Moves(event.lineage) => window = "installing") /\
                         LineageMatches(event.lineage, host, host'))
                [] event.kind = "shell-delivery" ->
                    /\ UNCHANGED <<host, seen>>
