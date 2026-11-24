@@ -6,6 +6,7 @@ import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/d
  * consent, the journal and the executors are production; only native replies are recordings.
  */
 import { rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
@@ -154,10 +155,11 @@ test.each([
   ["sheet.apply", {}],
   ["rooms.merge", mergeIntent],
   ["takeoffs.sync", {}],
-  ["takeoffs.sync", {}, true],
+  ["takeoffs.sync", {}, "failed"],
+  ["takeoffs.sync", {}, "PU-33 lost"],
 ] as const)(
   "JZ record commands run real declarations and guarded native dispatch: %s",
-  async (commandKey, intent, failedLink?: true) => {
+  async (commandKey, intent, link?: "failed" | "PU-33 lost") => {
     const dir = await mkdtemp(join(tmpdir(), "jz-takeoffs-leaf-"));
     const route = commandKey.startsWith("takeoffs.") ? "takeoffs" : "rooms";
     const key = {
@@ -183,7 +185,18 @@ test.each([
       }),
     );
     const native = await fixtureNative(
-      join(dir, "native"),
+      {
+        path: join(dir, "native"),
+        stamp: {
+          component: "host",
+          lane: "dev",
+          version: "dev",
+          build: "test",
+          commit: "a".repeat(40),
+          installId: randomUUID(),
+          processSessionId: randomUUID(),
+        },
+      },
       "fresh-takeoffs.adopt",
       "fresh-takeoffs.partition",
       "fresh-rooms.partition",
@@ -331,29 +344,56 @@ test.each([
         expect(plan).toMatchObject({ result: { previewOnly: true } });
         expect(calls, "A plan never dispatches a record mutation").toEqual([]);
       }
-      if (failedLink) {
+      if (link === "failed") {
         native.reportTouched("takeoffs.rhvac-links", { kind: "rolledBack" });
         native.refuseNextDeliveredReply("takeoffs.rhvac-links");
       }
-      const applied = await invoke(commandKey, { work }, failedLink ? "incomplete" : "succeeded");
-      if (failedLink) {
+      if (link === "PU-33 lost") {
+        native.reportTouched("takeoffs.rhvac-links", {
+          kind: "wrote",
+          transactions: [],
+          added: 0,
+          modified: 1,
+          deleted: 0,
+        });
+        native.loseNextReply("takeoffs.rhvac-links");
+      }
+      const applied = await invoke(
+        commandKey,
+        { work },
+        link === "failed" ? "incomplete" : link ? "unknown" : "succeeded",
+      );
+      const staged = async () =>
+        stagedTakeoffEdits(takeoffsWork.schema.parse((await workspace.read(key, route))?.doc));
+      if (link)
+        expect(Object.values(await staged())).toContainEqual(
+          expect.objectContaining({ next: { name: "Reviewed room" } }),
+        );
+      if (link === "PU-33 lost") {
+        expect(applied.retirements).toEqual([]);
+        expect(applied.steps.at(-1)).toMatchObject({ key: "work.retire", input: { paths: [] } });
+        native.makeLostReplyRecoverable();
+        const recovered = await journal.recover(applied.id);
+        expect(recovered.steps.at(-1)).toMatchObject({
+          key: "work.retire",
+          result: { retired: [["edits", editKey]] },
+        });
+        expect(await staged()).toEqual({});
+        return;
+      }
+      if (link === "failed") {
         expect(applied.steps).toEqual(
           expect.arrayContaining([
             expect.objectContaining({ key: "rhvac.sync", state: "succeeded" }),
             expect.objectContaining({ key: "takeoffs.rhvac-links", state: "failed" }),
           ]),
         );
-        const current = takeoffsWork.schema.parse((await workspace.read(key, route))!.doc);
-        expect(Object.values(stagedTakeoffEdits(current))).toContainEqual(
-          expect.objectContaining({ next: { name: "Reviewed room" } }),
-        );
         return;
       }
       if (commandKey === "takeoffs.sync") {
         expect(synced).toBe(true);
         expect(landings(product).edits).toBe("r10");
-        const current = takeoffsWork.schema.parse((await workspace.read(key, route))!.doc);
-        expect(stagedTakeoffEdits(current)).toEqual({});
+        expect(await staged()).toEqual({});
         const write = (link: object) => ({
           action: commandKey,
           input: {

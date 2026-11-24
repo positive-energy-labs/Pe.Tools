@@ -2,7 +2,7 @@ import { memoryLanding } from "@pe/runtime";
 import { selectedAct } from "../bridge-fixture.ts";
 import { fixtureFence } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
-import { rm } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Queue } from "effect";
@@ -124,11 +124,19 @@ test.each(["live", "reopened"] as const)(
 
 // An apply whose own Work retirement throws once still owes it: the next reconcile drains it from
 // the stored row, so a fresh plan finds nothing staged and Revit is never written twice.
-const recoveryScenarios = ["attempt", "sdk", "second-boot", "drift"] as const;
+const recoveryScenarios = [
+  "attempt",
+  "sdk",
+  "second-boot",
+  "drift",
+  "PU-31 crash",
+  "PU-34 declaration",
+] as const;
 test.each(recoveryScenarios)("a native write retires at most once after %s", retireAfter);
 async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
   const directory = await mkdtemp(join(tmpdir(), "pe-rooms-attempt-cut-"));
   const path = join(directory, "native");
+  const journalPath = join(path, "partition-operations.json");
   const stamp = receiptStampSchema.parse({
     component: "host",
     lane: "dev",
@@ -143,7 +151,7 @@ async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
   const restart = (build: string) => {
     const environment = binding.mock.lastCall?.[0];
     if (!environment) throw Error("No command environment");
-    const journal = journalAt(join(path, "partition-operations.json"), Date.now, () => ({
+    const journal = journalAt(journalPath, Date.now, () => ({
       ...stamp,
       build,
       processSessionId: randomUUID(),
@@ -205,8 +213,22 @@ async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
     const declare = vi.spyOn(executor, "retire");
     const cut = vi.spyOn(work, "publish");
     const failRetirement = () => cut.mockRejectedValueOnce(Error("one-shot native retirement cut"));
+    const declarationFails = scenario === "PU-34 declaration";
+    const crashes = scenario === "PU-31 crash";
+    let crashBytes: Buffer | undefined;
+    if (crashes) {
+      const markDispatched = native.journal.markDispatched.bind(native.journal);
+      vi.spyOn(native.journal, "markDispatched").mockImplementation(async (...args) => {
+        await markDispatched(...args);
+        crashBytes = await readFile(journalPath);
+      });
+    }
     if (scenario === "attempt") failRetirement();
     else {
+      if (declarationFails)
+        declare.mockImplementationOnce(() => {
+          throw Error("retirement declaration failed");
+        });
       native.reportTouched("rooms.write", {
         kind: "wrote",
         transactions: [],
@@ -214,17 +236,40 @@ async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
         added: 0,
         deleted: 0,
       });
-      native.loseNextReply("rooms.write");
+      if (!declarationFails) native.loseNextReply("rooms.write");
     }
     const first = await submit("apply", "sheet.apply", revision);
     let owner = native.journal;
     if (scenario === "attempt") {
       expect(first).toMatchObject({ state: "incomplete", error: "one-shot native retirement cut" });
+    } else if (declarationFails) {
+      await owner.close();
+      owner = restart(stamp.build);
+      try {
+        const recovered = await owner.recover("apply");
+        expect(recovered).toMatchObject({
+          state: "incomplete",
+          retirements: "unrecorded",
+          error: "retirement declaration failed",
+          steps: [{ state: "succeeded" }],
+        });
+        expect(declare).toHaveBeenCalledTimes(1);
+        expect(
+          roomsWork.schema.parse((await work.read(key, "rooms"))?.doc).name[a]?.edit,
+        ).toBeTruthy();
+      } finally {
+        await owner.close();
+      }
+      return;
     } else {
       expect(first).toMatchObject({ state: "unknown" });
       native.makeLostReplyRecoverable();
       if (scenario !== "sdk") {
         await native.journal.close();
+        if (crashes) {
+          if (!crashBytes) throw Error("No journal checkpoint before the first answer");
+          await writeFile(journalPath, crashBytes);
+        }
         owner = restart(scenario === "drift" ? "changed" : stamp.build);
       }
     }
@@ -257,7 +302,7 @@ async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
     const after = (await work.read(key, "rooms"))!;
     expect(roomsWork.schema.parse(after.doc).name[a]?.edit).toBeNull();
     expect(declare).toHaveBeenCalledTimes(scenario === "second-boot" ? 0 : 1);
-    if (scenario === "second-boot") await owner.close();
+    if (scenario === "second-boot" || crashes) await owner.close();
     else {
       if (scenario === "sdk") socket = await native.connect();
       const again = await submit("plan-2", "sheet.plan", after.revision);
