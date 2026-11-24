@@ -20,6 +20,8 @@ import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { captureStore, settle, testRegistry, journalAt, testOffer } from "./effect-test.ts";
 
 test.each([
+  { later: null, pea: false, crash: true, cut: "legacy" },
+  { later: null, pea: false, crash: true, cut: "declaration" },
   { later: null, pea: false, crash: true, cut: null },
   { later: "human", pea: false, crash: true, cut: null },
   { later: null, pea: true, crash: true, cut: null },
@@ -144,7 +146,22 @@ test.each([
         expect(crashBytes).toBeDefined();
         expect(workBytes.length).toBeGreaterThan(0);
         // Exact producer bytes at the file commit, before either retirement or basis publication.
-        await writeFile(path, crashBytes!);
+        const bytes =
+          cut === "legacy"
+            ? crashBytes
+                ?.toString()
+                .split("\n")
+                .map((line) => {
+                  if (!line) return line;
+                  const entry = JSON.parse(line);
+                  if (entry.receipt?.body?.kind === "action")
+                    delete entry.receipt.body.value.retirements;
+                  return JSON.stringify(entry);
+                })
+                .join("\n")
+            : crashBytes;
+        if (!bytes) throw Error("Missing crash journal");
+        await writeFile(path, bytes);
         for (const [name, bytes] of workBytes) await writeFile(join(workDir, name), bytes);
       }
       // The production author, as pe-routes builds it: the retirement must carry a real caller,
@@ -202,6 +219,26 @@ test.each([
       restarted = journalAt(path, Date.now);
       // Recovery retires from the row's stored data: it never re-enters the command (WorkCommit NoReentry).
       const reentries = vi.spyOn(restarted, "invoke");
+      const retire = vi.fn();
+      if (crash) {
+        const bind = restarted.bindCommands.bind(restarted);
+        vi.spyOn(restarted, "bindCommands").mockImplementation((environment) =>
+          bind({
+            ...environment,
+            resolve: (key) => {
+              const executor = environment.resolve(key);
+              if (key !== "settings.write" || !executor.retire) return executor;
+              return {
+                ...executor,
+                retire: (...args) => {
+                  retire();
+                  return cut === "declaration" ? [] : (executor.retire?.(...args) ?? []);
+                },
+              };
+            },
+          }),
+        );
+      }
       bindCommandRuntime(
         restarted,
         bridge,
@@ -212,6 +249,19 @@ test.each([
       // Boot finishes the interrupted row by itself: its steps all answered and succeeded, so it
       // retires its Work with no SDK read and no person pressing anything (K1b).
       // Owed is proven success without a completion fact, whoever settled the row.
+      if (cut === "legacy") {
+        expect(await restarted.recover("once")).toMatchObject({
+          state: "incomplete",
+          error: expect.stringContaining("Work retirement was not recorded"),
+          steps: [{ key: "pod.member.save", state: "succeeded" }],
+        });
+        expect(retire).not.toHaveBeenCalled();
+        const current = await restoredWork.read(key, "pods");
+        expect(settingsRouteState.schema.parse(current?.doc).fields["/width"]?.edit).toMatchObject({
+          value: 13,
+        });
+        return;
+      }
       const drains = crash || cut === "attempt";
       const recovered = drains
         ? await vi.waitFor(
@@ -230,6 +280,7 @@ test.each([
         : (await restarted.list(undefined, "once"))[0]!;
       expect(recovered.state).toBe(drains ? "incomplete" : "succeeded");
       expect(reentries).not.toHaveBeenCalled();
+      if (cut !== "declaration") expect(retire).not.toHaveBeenCalled();
       if (drains) {
         if (recovered.state !== "incomplete") throw Error(JSON.stringify(recovered));
         expect(recovered.error).toContain("only retires its Work");

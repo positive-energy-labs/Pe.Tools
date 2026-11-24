@@ -179,6 +179,7 @@ async function fixture() {
         steps: [],
         prepared: { state: "unprepared" },
         recovery: [],
+        retirements: "none",
         startedAt: new Date().toISOString(),
         state: "succeeded",
         result: writePreviewSchema.parse(result),

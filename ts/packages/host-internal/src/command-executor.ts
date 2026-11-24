@@ -193,8 +193,7 @@ export type Retirement = {
 };
 /**
  * A pure function of recorded data (WorkCommit.tla RetiresAfterCrash). The journal evaluates it
- * after the attempt exits and again on recovery against the SDK's answers; it never runs the
- * executor body to learn what to retire.
+ * when the live answer commits and stores its output. Recovery reads that output.
  */
 export type RetirementDeclaration<P = unknown> = (
   prepared: P,

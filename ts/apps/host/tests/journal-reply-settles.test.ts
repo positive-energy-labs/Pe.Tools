@@ -50,6 +50,7 @@ const row = (state: Record<string, unknown>, steps: object[]) => ({
   basis: null,
   prepared: { state: "ready", value: {} },
   recovery: [],
+  retirements: "none",
   startedAt: "2026-11-17T22:56:00Z",
   effects: [],
   claims: [],
@@ -69,7 +70,7 @@ const fieldIncomplete = row(
   ],
 );
 const lost = (over: Record<string, unknown> = {}) =>
-  row({ state: "unknown", error: "lost", status: 503 }, [
+  row({ state: "unknown", error: "lost", status: 503, retirements: "undecided" }, [
     step({ state: "unknown", error: "lost", status: 503, ...over }),
   ]);
 
@@ -77,7 +78,7 @@ const lost = (over: Record<string, unknown> = {}) =>
 async function journalWith(
   value: object,
   answer: (step: ActionStep) => object,
-  options: { dir?: string; executor?: CommandExecutor; cut?: () => void } = {},
+  options: { dir?: string; executor?: CommandExecutor } = {},
 ) {
   const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "pe-reply-settles-")));
   const path = join(dir, "partition-operations.json");
@@ -133,9 +134,7 @@ async function journalWith(
             execution
               .step("native", "test.write", {}, () => Effect.die("never redispatched"))
               .pipe(Effect.as(null)),
-          // Evaluated from the stored row; recovery never runs the body above.
           retire: () => {
-            options.cut?.();
             ran.push("work.retire");
             return [];
           },
@@ -176,29 +175,6 @@ const succeeded = (asked: ActionStep) => {
     touched: wrote,
   };
 };
-
-test("a crash between the answer commit and retirement retires at the next boot, never re-asking", async () => {
-  const first = await journalWith(lost(), succeeded, {
-    cut: () => {
-      throw Error("cut before Work retirement");
-    },
-  });
-  await expect(first.journal.recover("a1")).rejects.toThrow("cut before Work retirement");
-  expect((await first.journal.list(undefined, "a1"))[0]).toMatchObject({
-    state: "incomplete",
-    steps: [{ state: "succeeded" }],
-  });
-  await first.close();
-  const second = await journalWith(lost(), succeeded, { dir: first.dir });
-  try {
-    await second.journal.reconcile();
-    await second.journal.recover("a1");
-    expect(second.recover).not.toHaveBeenCalled();
-    expect(second.ran).toEqual(["work.retire"]);
-  } finally {
-    await second.dispose();
-  }
-});
 
 test("A: a failed step with a touched reply is never re-asked, by a resend or by recover", async () => {
   const f = await journalWith(fieldIncomplete, succeeded);
@@ -256,22 +232,20 @@ test.each([
   },
 );
 
-test("C: a lost reply observed as succeeded retires its Work from the stored row, never re-entering", async () => {
+test("C: an SDK answer without a recorded retirement decision preserves staged Work", async () => {
   const f = await journalWith(lost(), succeeded);
   try {
     await f.journal.recover("a1");
     const settled = await f.journal.wait("a1");
-    // The body never ran again, so its result is unknown: incomplete, its retirement done.
+    // The answer survives even though the attempt did not record a retirement decision.
     expect(settled, JSON.stringify(settled)).toMatchObject({
       state: "incomplete",
-      error: "A recovered action only retires its Work; submit a new action for the rest",
+      error: expect.stringContaining("Work retirement was not recorded"),
     });
-    // The empty declaration still records its completion fact.
     expect(settled.steps.map((each) => `${each.key}:${each.state}`)).toEqual([
       "test.write:succeeded",
-      "work.retire:succeeded",
     ]);
-    expect(f.ran).toEqual(["work.retire"]);
+    expect(f.ran).toEqual([]);
     expect(f.recover).toHaveBeenCalledTimes(1);
     // No re-admission: the live target is never re-checked.
     expect(f.target).not.toHaveBeenCalled();
@@ -369,7 +343,7 @@ test("E: across three boots and a connect the field row gets no SDK read, no exe
 });
 
 test("F: a row this boot interrupted, whose steps all succeeded, retires its Work without an SDK read", async () => {
-  const interrupted = row({ state: "running" }, [
+  const interrupted = row({ state: "running", retirements: [] }, [
     step({ state: "succeeded", result: { ok: true }, bridgeReply: "touched", touched: wrote }),
   ]);
   const f = await journalWith(interrupted, succeeded);
@@ -377,7 +351,8 @@ test("F: a row this boot interrupted, whose steps all succeeded, retires its Wor
     await f.journal.reconcile();
     const settled = await f.journal.wait("a1");
     expect(settled, JSON.stringify(settled)).toMatchObject({ state: "incomplete" });
-    expect(f.ran).toEqual(["work.retire"]);
+    expect(f.ran).toEqual([]);
+    expect(settled.steps.at(-1)).toMatchObject({ key: "work.retire", state: "succeeded" });
     expect(f.recover).not.toHaveBeenCalled();
   } finally {
     await f.dispose();

@@ -38,6 +38,7 @@ test("INT-RECEIPT original-ID controls retain evidence: read answers and Stop re
       steps: [],
       prepared: { state: "unprepared" },
       recovery: [],
+      retirements: "none",
       startedAt: "2026-11-16T18:00:00Z",
       state: "succeeded",
       result: { original: true },

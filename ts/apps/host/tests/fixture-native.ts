@@ -21,7 +21,7 @@ import { SdkDriver } from "../src/sdk-session.ts";
 import { serveRoutes } from "./real-server.ts";
 import { mintContext, retireContext } from "../src/control.ts";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
-import type { Caller, Touched } from "@pe/agent-contracts";
+import type { Caller, ReceiptStamp, Touched } from "@pe/agent-contracts";
 import { sdkSessions } from "./native-receipt-fixture.ts";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
@@ -31,7 +31,12 @@ import { peApiErrorsLayer } from "../src/pe-routes.ts";
 const fetchRecorded = globalThis.fetch;
 
 /** Socket adaptation only: all native replies and checks belong to the one fixture transport. */
-export async function fixtureNative(directory: string, ...recordings: string[]) {
+export async function fixtureNative(
+  location: string | { path: string; stamp: ReceiptStamp },
+  ...recordings: string[]
+) {
+  const directory = typeof location === "string" ? location : location.path;
+  const stamp = typeof location === "string" ? null : location.stamp;
   let selected = nativeRecordings(...recordings);
   let trackedRegionIds: readonly string[] | undefined;
   let roomsUnreadable: string | undefined;
@@ -66,7 +71,7 @@ export async function fixtureNative(directory: string, ...recordings: string[]) 
   const context = await settle(
     Layer.buildWithScope(
       RevitBridgeLive.pipe(
-        Layer.provideMerge(ActionJournalService.live(null, stateFixture(directory))),
+        Layer.provideMerge(ActionJournalService.live(stamp, stateFixture(directory))),
       ),
       scope,
     ),
@@ -396,16 +401,19 @@ export async function fixtureNative(directory: string, ...recordings: string[]) 
                           statusCode: 409,
                           payloadJson: null,
                           errorMessage: "Injected late transport refusal",
-                          issues: [
-                            {
-                              code: "RefusedQueueDisposed",
-                              instancePath: "$",
-                              message: "Injected late transport refusal",
-                              schemaPath: null,
-                              severity: "error",
-                              suggestion: null,
-                            },
-                          ],
+                          touched: touched.get(req.operationKey),
+                          issues: touched.has(req.operationKey)
+                            ? []
+                            : [
+                                {
+                                  code: "RefusedQueueDisposed",
+                                  instancePath: "$",
+                                  message: "Injected late transport refusal",
+                                  schemaPath: null,
+                                  severity: "error",
+                                  suggestion: null,
+                                },
+                              ],
                           metrics: {
                             requestBytes: 0,
                             responseBytes: 0,

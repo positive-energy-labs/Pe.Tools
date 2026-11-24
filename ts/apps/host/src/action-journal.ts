@@ -15,6 +15,8 @@ import { readScope } from "@pe/host-internal/dispatch";
 import { commandCatalogAxes } from "@pe/agent-contracts/command-axes";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 
+const noRetirementRecord =
+  "Work retirement was not recorded with the action answer; staged Work was preserved";
 const recoveredOnly = "A recovered action only retires its Work; submit a new action for the rest";
 /** The load's verdict on a row it found running: its attempt never reached its own exit. */
 const interruptedOutcome = "Host restarted before the executor recorded an outcome";
@@ -29,6 +31,20 @@ const provenOutcomes = (steps: readonly ActionStep[]) =>
       ? [{ kind: step.kind, key: step.key, input: step.input, result: step.result }]
       : [],
   );
+const declareRetirements = (
+  executor: CommandExecutor | undefined,
+  row: Pick<ActionReceipt, "prepared" | "input">,
+  steps: readonly ActionStep[],
+) => {
+  if (!executor?.retire || row.prepared.state !== "ready") throw Error(noRetirementRecord);
+  return actionRetirementsSchema.parse(
+    executor.retire(
+      executor.prepared.parse(structuredClone(row.prepared.value)),
+      structuredClone(provenOutcomes(steps)),
+      structuredClone(row.input),
+    ),
+  );
+};
 /** The positive retirement-completion fact: a recorded `work.retire` step (one per declared scope). */
 const retirementRecorded = (steps: readonly ActionStep[]) =>
   steps.some(
@@ -99,6 +115,7 @@ import {
   sameCaller,
   actionReceiptSchema,
   executableActionReceiptSchema,
+  actionRetirementsSchema,
   persistActionReceipt,
   persistReceipt,
   actionStepSchema,
@@ -1418,6 +1435,7 @@ export class ActionJournal implements ReceiptReader {
       claims: [],
       effects: [],
       steps: [],
+      retirements: "none",
       prepared: { state: "unprepared" },
       recovery: [],
       startedAt: new Date(this.now()).toISOString(),
@@ -1579,6 +1597,7 @@ export class ActionJournal implements ReceiptReader {
       row = executableActionReceiptSchema.parse(
         actionReceiptSchema.parse({
           ...row,
+          retirements: executor.retire ? "undecided" : "none",
           state: "running",
         }),
       );
@@ -1775,18 +1794,30 @@ export class ActionJournal implements ReceiptReader {
             }
             yield* io(async () => {
               // Persistence is outside the effect catch: a missing receipt never proves no dispatch.
-              await save((current) => ({
-                ...current,
-                steps: current.steps.map((held) =>
-                  held.id === step.id
-                    ? {
-                        ...held,
-                        state: "succeeded",
-                        result: structuredClone(result ?? null),
-                      }
-                    : held,
-                ),
-              }));
+              let declarationFailure: { error: unknown } | undefined;
+              await save((current) => {
+                const steps = current.steps.map(
+                  (held): ActionStep =>
+                    held.id === step.id
+                      ? { ...held, state: "succeeded", result: structuredClone(result ?? null) }
+                      : held,
+                );
+                const answered = steps.filter((held) => held.id === step.id);
+                if (
+                  !executor.retire ||
+                  current.prepared.state !== "ready" ||
+                  !provenOutcomes(answered).length
+                )
+                  return { ...current, steps };
+                try {
+                  const retirements = declareRetirements(executor, current, steps);
+                  return { ...current, steps, retirements };
+                } catch (error) {
+                  declarationFailure = { error };
+                  return { ...current, steps, retirements: "undecided" };
+                }
+              });
+              if (declarationFailure) throw declarationFailure.error;
             });
             return result as never;
           }),
@@ -1914,7 +1945,7 @@ export class ActionJournal implements ReceiptReader {
             // Every exit retires what its proven writes declared, a Stop included (K3). A failed
             // retirement fails an otherwise successful run.
             Effect.flatMap((exit) =>
-              io(() => this.retireDeclared(row.id, executor, "attempt")).pipe(
+              io(() => this.retireDeclared(row.id, "attempt")).pipe(
                 Effect.exit,
                 Effect.map((retired) => {
                   row = executableActionReceiptSchema.parse(this.rows.get(row.id) ?? row);
@@ -1986,14 +2017,10 @@ export class ActionJournal implements ReceiptReader {
    * survives, a path already fulfilled is never retired twice, and recovery runs it as the row's
    * stored caller.
    */
-  private async retireDeclared(
-    id: string,
-    executor: CommandExecutor,
-    via: "attempt" | "recovery",
-  ): Promise<void> {
+  private async retireDeclared(id: string, via: "attempt" | "recovery"): Promise<void> {
     const row = executableActionReceiptSchema.parse(this.rows.get(id));
     const steps: ActionStep[] = [];
-    for (const { work, route, paths } of this.owedRetirements(row, executor)) {
+    for (const { work, route, paths } of this.owedRetirements(row)) {
       const result = await this.retireCells(row, work, route, paths);
       steps.push({
         id: randomUUID(),
@@ -2011,12 +2038,7 @@ export class ActionJournal implements ReceiptReader {
       }));
     }
     // A declaration that owes nothing still completes: the empty fact keeps the row from owing.
-    if (
-      !steps.length &&
-      executor.retire &&
-      !retirementRecorded(row.steps) &&
-      provenOutcomes(row.steps).length
-    )
+    if (!steps.length && Array.isArray(row.retirements) && !retirementRecorded(row.steps))
       steps.push({
         id: randomUUID(),
         kind: "publication",
@@ -2029,7 +2051,7 @@ export class ActionJournal implements ReceiptReader {
     const held = this.rows.get(id);
     const resettle =
       via === "recovery" &&
-      executor.retire !== undefined &&
+      Array.isArray(row.retirements) &&
       !(held && "error" in held && held.error === recoveredOnly);
     if (!steps.length && !resettle) return;
     await this.serial(async () => {
@@ -2051,22 +2073,14 @@ export class ActionJournal implements ReceiptReader {
     });
   }
   /**
-   * The declared retirements a row has not yet fulfilled, a pure function of the stored row and its
-   * command's declaration (WorkCommit.tla Owed). Each `work.retire` step is the positive completion
+   * The stored retirements a row has not yet fulfilled (WorkCommit.tla Owed).
+   * Each `work.retire` step is the positive completion
    * fact for its scope and paths; a crash after the Work commit but before that step records leaves
    * the path owed, and its replay then reads the retirement's own Work write by identity and
    * retires nothing twice.
    */
-  private owedRetirements(row: ExecutableActionReceipt, executor: CommandExecutor) {
-    const outcomes = provenOutcomes(row.steps);
-    const declared =
-      executor.retire && row.prepared.state === "ready" && outcomes.length
-        ? executor.retire(
-            executor.prepared.parse(structuredClone(row.prepared.value)),
-            structuredClone(outcomes),
-            structuredClone(row.input),
-          )
-        : [];
+  private owedRetirements(row: ExecutableActionReceipt) {
+    if (!Array.isArray(row.retirements)) return [];
     const fulfilled = new Set(
       row.steps.flatMap((step) =>
         step.state === "succeeded" && step.kind === "publication" && step.key === "work.retire"
@@ -2076,7 +2090,7 @@ export class ActionJournal implements ReceiptReader {
           : [],
       ),
     );
-    return declared.flatMap(({ work, route, paths }) => {
+    return row.retirements.flatMap(({ work, route, paths }) => {
       const owed = paths.filter(
         (path) => !fulfilled.has(canonicalRouteInput([workKey(work), path])),
       );
@@ -2141,13 +2155,13 @@ export class ActionJournal implements ReceiptReader {
     if (original.refusal?.kind === "domain" && original.refusal.code === "historical-schema")
       return original;
     if (original.state !== "unknown" && original.state !== "incomplete") return original;
-    const executor = this.environment?.resolve(original.key);
-    if (!executor?.recover) throw Error("This command has no recovery adapter");
-    if (original.prepared.state === "ready") executor.prepared.parse(original.prepared.value);
-    const recover = executor.recover;
-    if (original.prepared.state !== "ready") return original;
-    // An answered row is never asked again; one whose answers all succeeded still finishes below.
+    if (original.retirements === "unrecorded") return original;
     const asked = original.steps.filter(unanswered);
+    const executor = asked.length ? this.environment?.resolve(original.key) : undefined;
+    if (original.prepared.state !== "ready") return original;
+    const recover = executor?.recover;
+    if (asked.length && !recover) throw Error("This command has no recovery adapter");
+    executor?.prepared.parse(original.prepared.value);
     // This boot's interruption, an answer this call reads, or a retirement the row still owes.
     const interrupted = this.interrupted.delete(id);
     if (!asked.length && !interrupted && !this.owesRetirement(original)) return original;
@@ -2158,11 +2172,12 @@ export class ActionJournal implements ReceiptReader {
     }[] = [];
     for (const step of asked)
       try {
-        const update = await recover(
+        const update = await recover?.(
           structuredClone(step),
           structuredClone(original.prepared.value),
           structuredClone(original.target),
         );
+        if (!update) continue;
         if (
           update.step.id !== step.id ||
           update.step.key !== step.key ||
@@ -2236,12 +2251,30 @@ export class ActionJournal implements ReceiptReader {
         nextRow.steps.length > 0 &&
         !nextRow.steps.some(unanswered);
       if (!changed && !finished) return structuredClone(current);
+      if (
+        current.retirements !== "none" &&
+        provenOutcomes(updates.map(({ step }) => step)).length
+      ) {
+        // The action envelope already seals the command key and the host build through preparation.
+        const admitted = this.receipts.get(this.actionReceipt.get(id) ?? "")?.stamp;
+        const active = this.stamp();
+        nextRow.retirements = "unrecorded";
+        if (active && admitted?.build === active.build && admitted.commit === active.commit) {
+          try {
+            nextRow.retirements = declareRetirements(executor, current, nextRow.steps);
+          } catch {
+            // Preserve the SDK answer even if its declaration cannot establish retirement authority.
+          }
+        }
+      }
       const settled =
-        settle(true, nextRow.steps, { kind: "recovered" }) ??
+        (nextRow.retirements === "unrecorded"
+          ? { state: "incomplete" as const, error: noRetirementRecord, status: 503, result: null }
+          : settle(true, nextRow.steps, { kind: "recovered" })) ??
         (finished
           ? {
               state: "incomplete" as const,
-              error: retirementPending,
+              error: nextRow.retirements === "undecided" ? noRetirementRecord : retirementPending,
               status: 503,
               result: null,
             }
@@ -2281,7 +2314,7 @@ export class ActionJournal implements ReceiptReader {
       // effect-edge: als-crossing
       // A failure leaves the row owing it, so the next boot or connect drains it again.
       await withInvocationContext({ caller: recovered.caller }, () =>
-        this.retireDeclared(id, executor, "recovery"),
+        this.retireDeclared(id, "recovery"),
       );
       return (await this.list(undefined, id))[0] ?? recovered;
     }
@@ -2300,14 +2333,12 @@ export class ActionJournal implements ReceiptReader {
    * the Work commit reads that commit by identity.
    */
   private owesRetirement(row: ActionReceipt): boolean {
-    const executor = this.environment?.resolve(row.key);
     return (
-      executor?.retire !== undefined &&
+      Array.isArray(row.retirements) &&
       (row.state === "unknown" || row.state === "incomplete") &&
       row.prepared.state === "ready" &&
       row.target.kind !== "unavailable-original" &&
       !row.steps.some((step) => step.state === "unknown" || step.state === "running") &&
-      provenOutcomes(row.steps).length > 0 &&
       !retirementRecorded(row.steps)
     );
   }
@@ -2450,7 +2481,15 @@ export class ActionJournal implements ReceiptReader {
     const changed: ActionReceipt[] = [];
     for (const row of current) {
       let next = row;
-      if (row.state === "running") {
+      if (row.retirements === "unrecorded") {
+        next = {
+          ...unsettled(row),
+          state: "incomplete",
+          error: noRetirementRecord,
+          status: 503,
+          result: null,
+        };
+      } else if (row.state === "running") {
         this.interrupted.add(row.id);
         const steps = interruptedSteps(row.steps);
         next = {

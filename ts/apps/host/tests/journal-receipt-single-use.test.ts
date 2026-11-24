@@ -77,6 +77,7 @@ async function journalAfter(first: object) {
     basis: null,
     prepared: { state: "unprepared" },
     recovery: [],
+    retirements: "none",
     startedAt: "2026-11-18T08:00:30Z",
     effects: [document],
     consumes: [unmovedMark],

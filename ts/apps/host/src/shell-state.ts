@@ -224,6 +224,10 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       persist(next);
       shared = next;
     }
+    if (applyingLineage && events.length) {
+      applyingLineage = false;
+      lineageTrace({ kind: "commit" });
+    }
     if (!changed.length) return bases;
     if (roll || !isDeepStrictEqual(inventoryIdentity(nextCut), inventoryIdentity(cut)))
       inventoryFloor = committedBases.Inventory;
@@ -504,8 +508,6 @@ export function createShellState({ incarnation, initial, persist, now }: Options
               fieldOrder,
             }
           : shared;
-        if (applyingLineage) lineageTrace({ kind: "commit" });
-        applyingLineage = false;
         commit(
           {
             Machine: machine,

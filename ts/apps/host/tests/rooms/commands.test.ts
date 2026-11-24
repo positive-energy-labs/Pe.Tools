@@ -154,9 +154,10 @@ test.each([
   ["sheet.apply", {}],
   ["rooms.merge", mergeIntent],
   ["takeoffs.sync", {}],
+  ["takeoffs.sync", {}, true],
 ] as const)(
   "JZ record commands run real declarations and guarded native dispatch: %s",
-  async (commandKey, intent) => {
+  async (commandKey, intent, failedLink?: true) => {
     const dir = await mkdtemp(join(tmpdir(), "jz-takeoffs-leaf-"));
     const route = commandKey.startsWith("takeoffs.") ? "takeoffs" : "rooms";
     const key = {
@@ -243,7 +244,7 @@ test.each([
       },
     };
     const post = native.actions(deps, captures);
-    const invoke = async (key: string, input: Record<string, unknown>) => {
+    const invoke = async (key: string, input: Record<string, unknown>, state = "succeeded") => {
       const id = `${key}-${(await journal.list()).length}`;
       const response = await post({
         id,
@@ -253,7 +254,7 @@ test.each([
       });
       expect([200, 202], await response.clone().text()).toContain(response.status);
       const receipt = await journal.wait(id);
-      expect(receipt.state, JSON.stringify(receipt)).toBe("succeeded");
+      expect(receipt.state, JSON.stringify(receipt)).toBe(state);
       return receipt;
     };
     try {
@@ -330,7 +331,24 @@ test.each([
         expect(plan).toMatchObject({ result: { previewOnly: true } });
         expect(calls, "A plan never dispatches a record mutation").toEqual([]);
       }
-      await invoke(commandKey, { work });
+      if (failedLink) {
+        native.reportTouched("takeoffs.rhvac-links", { kind: "rolledBack" });
+        native.refuseNextDeliveredReply("takeoffs.rhvac-links");
+      }
+      const applied = await invoke(commandKey, { work }, failedLink ? "incomplete" : "succeeded");
+      if (failedLink) {
+        expect(applied.steps).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ key: "rhvac.sync", state: "succeeded" }),
+            expect.objectContaining({ key: "takeoffs.rhvac-links", state: "failed" }),
+          ]),
+        );
+        const current = takeoffsWork.schema.parse((await workspace.read(key, route))!.doc);
+        expect(Object.values(stagedTakeoffEdits(current))).toContainEqual(
+          expect.objectContaining({ next: { name: "Reviewed room" } }),
+        );
+        return;
+      }
       if (commandKey === "takeoffs.sync") {
         expect(synced).toBe(true);
         expect(landings(product).edits).toBe("r10");
