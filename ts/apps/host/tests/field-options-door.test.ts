@@ -73,6 +73,7 @@ test("a recorded miss stays a failure and never falls back to a live bridge", as
 
 test("leaving aborts the read and fences an already queued answer", async () => {
   const answer = Promise.withResolvers<Response>();
+  const entered = Promise.withResolvers<void>();
   let signal: AbortSignal | null | undefined;
   const observe = hostResourceObserver(
     undefined,
@@ -81,11 +82,13 @@ test("leaving aborts the read and fences an already queued answer", async () => 
     "http://localhost",
     async (_url, init) => {
       signal = init?.signal;
+      entered.resolve();
       return answer.promise;
     },
   );
   const publish = vi.fn();
   const stop = observe(request, publish);
+  await entered.promise;
   stop();
   expect(signal?.aborted).toBe(true);
   answer.resolve(Response.json({ descriptor: { requiredRuntimeMode: "LiveDocument" }, items: [] }));
