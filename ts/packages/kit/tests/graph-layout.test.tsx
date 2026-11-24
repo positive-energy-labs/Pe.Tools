@@ -415,7 +415,10 @@ test("a frame's corner rail folds its own splits and its routes' splits into a h
       frame={{ ...frame, rail: corner, ground: "desk" }}
     />,
   );
-  expect(view.container.querySelector('[data-slot="pane-rail"]')).toBeNull();
+  // No rail strip: every fold is a corner.
+  expect(
+    view.container.querySelector('[data-slot="pane-rail"]:not([data-pane-rail-place="corner"])'),
+  ).toBeNull();
   const working = view.container.querySelector<HTMLElement>('[data-slot="pane-split"]')!;
   expect(working.dataset.surface).toBe("desk");
   // A corner fold takes no strip and no gutter.
@@ -446,4 +449,41 @@ test("a frame's corner rail folds its own splits and its routes' splits into a h
   ).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Expand Rulings" })).toBeNull();
   expect(screen.getAllByRole("button", { name: /^Unfold / })).toHaveLength(2);
+});
+
+// S7b J4 (protoui frames-h4): a corner owed to a folded side moved with it and vanished, and a
+// corner press counted as reaching the pane it sits in, so a frame solve kept that pane open.
+test("corners go to the pane still open, and a corner press reaches no pane", () => {
+  const dispatch = vi.fn();
+  const frame = {
+    solution: {
+      splits: { working: { mode: "rail", sizes: [320] }, review: { mode: "rail", sizes: [8] } },
+      folded: ["plan", "inbox"],
+    },
+    dispatch,
+    rail: {
+      place: "corner",
+      render: ({ title, expands, expand }) => (
+        <button aria-label={`Unfold ${title}`} data-expands={expands} onClick={expand} />
+      ),
+    } satisfies PaneRailFrame,
+  } as const;
+  const view = render(
+    <GraphLayoutView
+      layout={layout}
+      panes={panes}
+      active={() => true}
+      bodies={bodies}
+      frame={frame}
+    />,
+  );
+  const regions = view.container.querySelector<HTMLElement>('[data-pane-id="regions"]')!;
+  const head = regions.querySelector('[data-slot="pane-header"]')!;
+  expect(head.querySelector('[aria-label="Unfold Plan"]')).toBeTruthy();
+  expect(head.querySelector('[aria-label="Unfold Review inbox"]')).toBeTruthy();
+  const corner = screen.getByRole("button", { name: "Unfold Plan" });
+  fireEvent.pointerDown(corner);
+  fireEvent.focus(corner);
+  fireEvent.click(corner);
+  expect(dispatch.mock.calls.map(([act]) => act)).toEqual([{ kind: "expand", leaf: "plan" }]);
 });

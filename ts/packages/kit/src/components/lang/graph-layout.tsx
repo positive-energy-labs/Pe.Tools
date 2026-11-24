@@ -5,7 +5,13 @@ import { PaneReveal } from "./pane-reveal";
 import { declaredTeaching, type TeachingLayout } from "./teach";
 import { TeachingLayoutView, type TeachingPaneRender } from "./teaching-layout";
 import { TeachReference } from "./use-teach";
-import { PaneRailContext, type Ground, type PaneRailFrame, type PaneSide } from "./pane-resize";
+import {
+  PaneRailContext,
+  reaches,
+  type Ground,
+  type PaneRailFrame,
+  type PaneSide,
+} from "./pane-resize";
 
 export type PaneApi = TeachingPaneRender;
 export type GraphPaneState = {
@@ -249,8 +255,10 @@ export function GraphLayoutView({
           (api: PaneApi) => (
             <div
               className="contents"
-              onFocusCapture={() => frame.dispatch({ kind: "focus", leaf })}
-              onPointerDownCapture={() => frame.dispatch({ kind: "focus", leaf })}
+              onFocusCapture={(event) => reaches(event) && frame.dispatch({ kind: "focus", leaf })}
+              onPointerDownCapture={(event) =>
+                reaches(event) && frame.dispatch({ kind: "focus", leaf })
+              }
             >
               {frame.leaf ? frame.leaf(leaf, body(api)) : body(api)}
             </div>
