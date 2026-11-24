@@ -69,10 +69,15 @@ vi.mock("#/host/resource-stream", async (actual) => ({
   ...(await actual<typeof import("#/host/resource-stream")>()),
   useHostEvents: () => {},
 }));
-vi.mock("#/host/resource-state", () => {
+vi.mock("#/host/resource-state", async (actual) => {
   const host = { known: true };
+  // The route target reads inventory and machine atoms; both stay absent like every reading here,
+  // and its pure helpers (targetInventory, retainTargetInventory) stay real.
+  const absent = (await import("effect/reactivity/Atom")).make({ state: "absent" });
   return {
+    ...(await actual<typeof import("#/host/resource-state")>()),
     previousOf: () => undefined,
+    readingAtom: () => absent,
     useReading: () => ({ state: "absent" }),
     useReadingSlice: (_request: unknown, select: (reading: unknown) => unknown) =>
       select({ state: "absent" }),
