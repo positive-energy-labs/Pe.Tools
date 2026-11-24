@@ -971,7 +971,8 @@ async function closeDocumentLifetime() {
 test("JX4 Families apply readback cannot overwrite a newer manual read or certify an unread family", async () => {
   const dir = await mkdtemp(join(tmpdir(), "jx-families-"));
   const target = { session: "session-a", openId: "open-a" };
-  const key = bindWork("families", fixtureDocumentKey(path));
+  const act = { key: fixtureDocumentKey(path), fence: fixtureFence(target) };
+  const key = bindWork("families", act.key);
   const workspace = new RouteWorkspace({
     publicationAuthor: () => "human",
     registrations: [],
@@ -1026,8 +1027,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
           openDocuments: [
             {
               openId: target.openId,
-              key: fixtureDocumentKey(path),
-              fence: fixtureFence(target),
+              ...act,
               address: path,
               title: "Families.rvt",
               isFamilyDocument: false,
@@ -1167,7 +1167,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
           body: JSON.stringify({
             id,
             key: command,
-            target: { kind: "document", ref: target },
+            target: { kind: "document", ref: target, ...act },
             input: { work, ...extra },
           }),
         }),
@@ -1286,12 +1286,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
     const mounted = mountTypedRoute(
       module,
       {
-        target: {
-          kind: "document",
-          ref: target,
-          key: fixtureDocumentKey(path),
-          fence: fixtureFence(target),
-        },
+        target: { kind: "document", ref: target, ...act },
         fixture: null,
         work: { address: path, open: target },
         address: withTestHistory(),
