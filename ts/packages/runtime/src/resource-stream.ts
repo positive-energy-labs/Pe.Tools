@@ -17,7 +17,7 @@ import {
   workFeedFailureSchema,
 } from "../../agent-contracts/src/work-journal-door.ts";
 import type { RouteWorkspace, WorkReadContext, WorkCarriage } from "./route-workspace.ts";
-import type { OwnerValue } from "./owner-read.ts";
+import type { DemandValue } from "./demand.ts";
 import { compareBasis } from "./basis.ts";
 
 /** Each delta carries one commit's changed domains. A dropped delta requires a new full cut. */
@@ -67,7 +67,7 @@ export function applyShellTransfer(
 
 /** Who answers the `thread-head` Reading: the host's harness thread store. */
 export interface ThreadHeadSource {
-  observe(threadId: string, listener: (value: OwnerValue<ThreadHead>) => void): () => void;
+  observe(threadId: string, listener: (value: DemandValue<ThreadHead>) => void): () => void;
 }
 
 /** `after` is the connection's host log cursor (absent: none); only log-backed Readings read it. */
@@ -76,7 +76,7 @@ export type ResourceObserver = (
   publish: (frame: ReadingFrame, carriage?: WorkCarriage) => void,
   after?: number | null,
 ) => () => void;
-export const resourceSnapshot = (key: string, result: OwnerValue<unknown>): ReadingFrame =>
+export const resourceSnapshot = (key: string, result: DemandValue<unknown>): ReadingFrame =>
   "error" in result
     ? { kind: "failure", key, error: result.error }
     : { kind: "snapshot", key, value: result.value };
@@ -89,7 +89,7 @@ export function observeResources(
 ): ResourceObserver {
   return (request, publish, after) => {
     const key = readingKey(request);
-    const accept = (value: OwnerValue<unknown>, carriage?: WorkCarriage) =>
+    const accept = (value: DemandValue<unknown>, carriage?: WorkCarriage) =>
       publish(resourceSnapshot(key, value), carriage);
     if ((request.kind === "work" || request.kind === "work-acks") && request.admission) {
       let closed = false;

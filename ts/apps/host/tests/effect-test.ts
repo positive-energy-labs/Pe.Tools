@@ -254,7 +254,7 @@ export type PromiseMachineSources = {
 };
 
 /** Lift a Promise fake into the Effect leg Machine reads; its rejection stays the failure value. */
-const liftLegs = (sources: PromiseMachineSources): MachineSources => {
+export const liftLegs = (sources: PromiseMachineSources): MachineSources => {
   const lift =
     <Args extends unknown[], A>(leg: (...args: Args) => Promise<A>) =>
     (...args: Args) =>

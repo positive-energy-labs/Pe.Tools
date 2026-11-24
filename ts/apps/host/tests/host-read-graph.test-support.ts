@@ -71,6 +71,8 @@ export async function fixture(
   capture = false,
   recorded: {
     resourceObserver?: import("@pe/runtime").ResourceObserver;
+    /** The Machine's InputClock a fake machine resource stamps. */
+    machine?: (stamped: (clock: import("@pe/runtime").ClockStamp) => void) => () => void;
     actions?: boolean;
     snapshot?: typeof snapshot;
     roster?: typeof roster;
@@ -184,6 +186,7 @@ export async function fixture(
     );
   const web = HttpRouter.toWebHandler(
     fixtureRoutes({
+      machine: recorded.machine,
       store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
       initialize: async (current) => {
         workspace = current;

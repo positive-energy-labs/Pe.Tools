@@ -51,12 +51,14 @@ export function flight<T>(
   };
 }
 
+/** One key's cell: every observer of a key attaches to the same lifetime. */
+interface Cell<A> {
+  attach(listener: (value: DemandValue<A>) => void): () => void;
+}
+
 /** Active read lifetimes only. Each owner holds its own instance; no persisted or cached truth. */
 export class Demand {
-  private readonly cells = new Map<
-    string,
-    { listeners: Set<(value: DemandValue<unknown>) => void>; refresh(): void; close(): void }
-  >();
+  private readonly cells = new Map<string, Cell<unknown>>();
 
   observe<A>(
     key: string,
@@ -64,58 +66,61 @@ export class Demand {
     subscribe: (notify: () => void) => () => void,
     listener: (value: DemandValue<A>) => void,
   ): () => void {
-    let cell = this.cells.get(key);
-    if (!cell) {
-      const lifetime = new AbortController();
-      const listeners = new Set<(value: DemandValue<unknown>) => void>();
-      let running = false;
-      let dirty = false;
-      const refresh = () => {
-        dirty = true;
-        if (running || lifetime.signal.aborted) return;
-        running = true;
-        void Promise.resolve().then(async () => {
-          try {
-            while (dirty && !lifetime.signal.aborted) {
-              dirty = false;
-              let result: DemandValue<A>;
-              try {
-                result = { value: await read(lifetime.signal) };
-              } catch (error) {
-                result = { error: error instanceof Error ? error.message : String(error) };
-              }
-              // A notification during the read invalidates that acquisition, including failures.
-              if (dirty || lifetime.signal.aborted) continue;
-              for (const accept of listeners) accept(result);
+    // The one erasure (moved from owner-read.ts): a key names one reader, so one value type.
+    const cell = (this.cells.get(key) as Cell<A> | undefined) ?? this.open(key, read, subscribe);
+    return cell.attach(listener);
+  }
+
+  private open<A>(
+    key: string,
+    read: (signal: AbortSignal) => Promise<A>,
+    subscribe: (notify: () => void) => () => void,
+  ): Cell<A> {
+    const lifetime = new AbortController();
+    const listeners = new Set<(value: DemandValue<A>) => void>();
+    let running = false;
+    let dirty = false;
+    const refresh = () => {
+      dirty = true;
+      if (running || lifetime.signal.aborted) return;
+      running = true;
+      void Promise.resolve().then(async () => {
+        try {
+          while (dirty && !lifetime.signal.aborted) {
+            dirty = false;
+            let result: DemandValue<A>;
+            try {
+              result = { value: await read(lifetime.signal) };
+            } catch (error) {
+              result = { error: error instanceof Error ? error.message : String(error) };
             }
-          } finally {
-            running = false;
+            // A notification during the read invalidates that acquisition, including failures.
+            if (dirty || lifetime.signal.aborted) continue;
+            for (const accept of listeners) accept(result);
           }
-        });
-      };
-      // Register first: updates racing initial acquisition use the same ordering point.
-      const unsubscribe = subscribe(refresh);
-      cell = {
-        listeners,
-        refresh,
-        close: () => {
-          lifetime.abort();
-          unsubscribe();
-        },
-      };
-      this.cells.set(key, cell);
-    }
-    const accept = listener as (value: DemandValue<unknown>) => void;
-    const entry = cell;
-    entry.listeners.add(accept);
-    // Every attach reacquires, including reconnects that join another active observer.
-    entry.refresh();
-    return () => {
-      entry.listeners.delete(accept);
-      if (entry.listeners.size === 0 && this.cells.get(key) === entry) {
-        this.cells.delete(key);
-        entry.close();
-      }
+        } finally {
+          running = false;
+        }
+      });
     };
+    // Register first: updates racing initial acquisition use the same ordering point.
+    const unsubscribe = subscribe(refresh);
+    const cell: Cell<A> = {
+      attach: (listener) => {
+        listeners.add(listener);
+        // Every attach reacquires, including reconnects that join another active observer.
+        refresh();
+        return () => {
+          listeners.delete(listener);
+          if (listeners.size === 0 && this.cells.get(key) === cell) {
+            this.cells.delete(key);
+            lifetime.abort();
+            unsubscribe();
+          }
+        };
+      },
+    };
+    this.cells.set(key, cell);
+    return cell;
   }
 }

@@ -42,7 +42,11 @@ import {
 } from "@pe/host-internal/input-occurrence";
 import { HostInputReadSets } from "./input-occurrence.ts";
 import { type ConsumerRecipe } from "@pe/host-internal/input-recording";
-import type { TakingObserver } from "@pe/host-internal/input-recording";
+import type {
+  RecordingReader,
+  RecordingWriter,
+  TakingObserver,
+} from "@pe/host-internal/input-recording";
 import { inputPort, type ReadSources } from "./reads/inputs.ts";
 import { fingerprint, RefreshNeeded } from "@pe/host-internal/reads/evaluator";
 import { Publications, type Publication } from "./reads/publications.ts";
@@ -163,6 +167,19 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     : Option.isSome(pictureService)
       ? pictureService.value
       : yield* PictureCaptureStore.pipe(Effect.provide(PictureCaptureStore.layer()));
+  // Spike (W1-reads-demand): one declaration per service picks its lane. Replay reads the
+  // recording's takings with the lane's own `at` bindings; capture wraps the live service.
+  const onLane = <S>(
+    service: {
+      recorded(reader: RecordingReader, bindings?: ReadonlyMap<string, string>): Layer.Layer<S>;
+      capturing(writer: RecordingWriter, observed?: TakingObserver): Layer.Layer<S, never, S>;
+    },
+    live: Layer.Layer<S> | undefined,
+  ): Layer.Layer<S> => {
+    if (lane.kind === "recording") return service.recorded(lane.recordingStore, lane.bindings);
+    if (!live) throw Error("A live lane needs its live service");
+    return writer ? service.capturing(writer, options.observed).pipe(Layer.provide(live)) : live;
+  };
   const services = yield* Layer.build(
     Layer.mergeAll(
       HostInputReadSets.layer(lane),
@@ -188,13 +205,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         : writer
           ? HostDocumentMarks.capturing(writer, options.observed).pipe(Layer.provide(live!.marks))
           : live!.marks,
-      recorded
-        ? HostSessionInventory.recorded(lane.recordingStore)
-        : writer
-          ? HostSessionInventory.capturing(writer, options.observed).pipe(
-              Layer.provide(live!.inventory),
-            )
-          : live!.inventory,
+      onLane(HostSessionInventory, live?.inventory),
     ),
   );
   const provided = Context.merge(runtime, services);

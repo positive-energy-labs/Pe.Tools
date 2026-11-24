@@ -6,6 +6,7 @@ import { z } from "zod";
 import { read } from "@pe/host-internal/reads/evaluator";
 import { registeredReads } from "../src/reads/routes.ts";
 import { unreadLeg } from "../src/update-reader.ts";
+import { machineClock } from "../src/machine.ts";
 import { fixture, who } from "./host-read-graph.test-support.ts";
 
 // Run the web's launch plan without pulling its JSX project into the host's type check.
@@ -38,6 +39,9 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
     legs: { years: { ...leg, error } },
   };
   const listeners = new Set<() => void>();
+  const stamp = machineClock();
+  let clock = stamp(machine);
+  const clocks = new Set<(clock: ReturnType<typeof stamp>) => void>();
   let machineObservations = 0;
   let sample = 0;
   let beforeRecents: (() => void) | undefined;
@@ -58,7 +62,14 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
     }
     return () => {};
   };
-  const host = await fixture(false, { resourceObserver });
+  const host = await fixture(false, {
+    resourceObserver,
+    machine: (stamped) => {
+      clocks.add(stamped);
+      stamped(clock);
+      return () => clocks.delete(stamped);
+    },
+  });
   const subscription = "open-years";
   const url = new URL("http://host/pe/resources");
   url.searchParams.set(
@@ -131,7 +142,9 @@ async function openYears(years: Machine["revit"]["years"], error: string | null)
           sessions: { ...leg, attemptedAtUtc: now, error: sessionsError },
         },
       };
+      clock = stamp(machine);
       for (const notify of listeners) notify();
+      for (const stamped of clocks) stamped(clock);
     },
     async close() {
       await stream.cancel();
