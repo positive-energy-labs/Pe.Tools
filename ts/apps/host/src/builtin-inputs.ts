@@ -1428,7 +1428,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
         {
           key: `command.work.${method}`,
           input: json({ id: admission.id, command: admission.key, key, route }),
-          scope: canonicalJson(admission.target),
+          scope: canonicalJson(json(admission.target)),
         },
         null,
       ),

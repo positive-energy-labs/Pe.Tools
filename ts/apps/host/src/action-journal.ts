@@ -1153,7 +1153,7 @@ export class ActionJournal implements ReceiptReader {
           crossing.caller,
           admission.target,
           readsOnly(admission.key, admission.input),
-          documentKeySchema.safeParse(located.documentKey).data,
+          documentKeySchema.safeParse(located.documentKey).data ?? null,
         ));
       },
       get work() {
@@ -1536,7 +1536,7 @@ export class ActionJournal implements ReceiptReader {
           consumes: structuredClone([...context.consumed, ...(binding.consumes ?? [])]),
           claims: structuredClone(binding.claims ?? []),
           effects: structuredClone(effects),
-          ...(binding.basis === undefined ? {} : { basis: binding.basis }),
+          ...binding.refinement,
         };
         context.consumed = structuredClone(row.consumes);
         context.basis = row.basis;
@@ -1878,9 +1878,7 @@ export class ActionJournal implements ReceiptReader {
           const value = yield* bindingStep(() => binding?.prepare?.()).pipe(
             Effect.provideService(
               NativeReadRecorder,
-              catalogAxes[row.key]?.effect === "Read"
-                ? (act) => recordRead(caller, act)
-                : undefined,
+              catalogAxes[row.key]?.effect === "Read" ? (act) => recordRead(caller, act) : null,
             ),
             Effect.map((prepared) => structuredClone(executor.prepared.parse(prepared ?? null))),
           );

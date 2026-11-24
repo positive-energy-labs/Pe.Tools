@@ -159,7 +159,8 @@ export interface CommandContext {
   readonly ids: { mint(): string };
 }
 /** A binding can refine the crossing basis or inherit the one already admitted by the journal. */
-export interface CommandBinding extends Partial<Pick<CommandContext, "basis">> {
+export interface CommandBinding {
+  refinement?: { basis: Basis | null };
   consumes?: Consumed[];
   claims?: Claim[];
   effects: Footprint;

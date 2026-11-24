@@ -89,10 +89,9 @@ test("a hosted Place owns its lease and a fixture router address inherits its le
         target: {
           kind: "document",
           ref,
-          key,
-          fence: fenced
-            ? { incarnationId: ref.session, openId: ref.openId, keyEpoch: 0 }
-            : undefined,
+          ...(fenced
+            ? { key, fence: { incarnationId: ref.session, openId: ref.openId, keyEpoch: 0 } }
+            : {}),
         },
       }),
       {

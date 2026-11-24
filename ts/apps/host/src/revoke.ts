@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import type { ActionJournal } from "./action-journal.ts";
+import { BridgeError } from "@pe/host-internal/dispatch";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { onRevoke, onPagePinRevoke } from "./control.ts";
 import type { DocumentRef } from "@pe/agent-contracts";
@@ -8,9 +9,15 @@ import type { DocumentRef } from "@pe/agent-contracts";
 export function bindRevoke(owner: ActionJournal, bridge: RevitBridge["Service"]) {
   let active = true;
   const cancel = (requests: Promise<string[]>) => {
-    void bridge.cancelQueued(requests).catch((error) =>
-      // effect-edge: island, phase 5
-      Effect.runSync(Effect.logError("Target removal queue sweep failed", error)),
+    const ids = Effect.tryPromise({
+      try: () => requests,
+      catch: (error) => new BridgeError(String(error), 503, { notDispatched: true }),
+    });
+    // The control notification is the framework entry for the sweep.
+    Effect.runFork(
+      bridge
+        .cancelQueued(ids)
+        .pipe(Effect.catch((error) => Effect.logError("Target removal queue sweep failed", error))),
     );
   };
   const sweep = (ownerKey: string, lifetime: DocumentRef) => {

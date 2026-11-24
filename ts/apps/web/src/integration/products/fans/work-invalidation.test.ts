@@ -5,7 +5,10 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { createElement, useSyncExternalStore } from "react";
 import { fansRouteState } from "@pe/fans-contract/fans";
 import { workFingerprintSchema, workHandle, workKey, workKeySchema } from "@pe/agent-contracts";
-import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { module as fans } from "../../../../../../products/fans/web/route.ts";
 import { mountTypedRoute } from "../../../shell/typed-mount.ts";
 import { publicationSource } from "../../../host/publication-source.ts";
@@ -100,7 +103,12 @@ test.each(["host-key", "mounted-handle", "canonical-handle", "wire-key"] as cons
         {
           admission: testAdmission,
           fixture: null,
-          target: { kind: "document", ref, key: fixtureDocumentKey(path) },
+          target: {
+            kind: "document",
+            ref,
+            key: fixtureDocumentKey(path),
+            fence: fixtureFence(ref),
+          },
           work: { address: path, open: ref },
           custody: { current: () => true },
           address: withTestHistory({

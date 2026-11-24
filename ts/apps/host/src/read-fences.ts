@@ -51,7 +51,7 @@ export function writeAct(
   target: Extract<ExecutionTarget, { kind: "document" }>,
   readOnly: boolean,
   /** The key the host itself located for this target's open; an agent's client may send none. */
-  located?: DocumentKey | null,
+  located: DocumentKey | null = null,
 ): DocumentActTarget {
   const missing = () => refused("The document target lacks an exact key and fence", "missing");
   const agent = agentOf(caller);

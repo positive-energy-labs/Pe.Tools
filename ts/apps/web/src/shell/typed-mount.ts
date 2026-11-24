@@ -234,23 +234,19 @@ export function mountTypedRoute(
     let page: RequestedPage = freezePage(projection.requested);
     const actionable = (): AdmittedPage | string =>
       projection.pending ? "Resolving model fields..." : projection.admitted;
+    const claimedKey =
+      input.history?.point.document ??
+      (input.target?.kind === "document"
+        ? input.target.key
+        : parseTarget(input.address.read().get("target")));
     const selectedKey = () => {
       if (!edits) return null;
       if (edits.key) {
         const member = edits.key(projection.admitted);
         return member === null ? null : bindWork(own, null, member);
       }
-      return bindWork(
-        own,
-        input.target?.kind === "document"
-          ? (input.target.key ?? null)
-          : parseTarget(input.address.read().get("target")),
-      );
+      return bindWork(own, claimedKey ?? null);
     };
-    const claimedKey =
-      input.target?.kind === "document"
-        ? input.target.key
-        : parseTarget(input.address.read().get("target"));
     let key = selectedKey();
     let timelineState: import("@pe/agent-contracts").WorkTimeline | null = null;
     let timelineProblem: string | null = "Reading Timeline";
@@ -305,8 +301,8 @@ export function mountTypedRoute(
     // The document head has no writable owner. Its host scope is independent of route read membership.
     const timelineDocument = () => {
       if (edits || input.target?.kind !== "document") return undefined;
-      return input.target.key
-        ? { binding: "document" as const, route: spec.key, target: input.target.key }
+      return claimedKey
+        ? { binding: "document" as const, route: spec.key, target: claimedKey }
         : undefined;
     };
     let timelineMembership: string | undefined;

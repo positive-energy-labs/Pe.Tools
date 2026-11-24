@@ -209,7 +209,7 @@ export function machineInventory(machine: Machine | DiscoveryMachine | undefined
                   kind: "ready",
                   values: attachment.documents.map((doc) => ({
                     openId: doc.openId,
-                    key: doc.key,
+                    key: doc.key ?? null,
                     fence: doc.fence,
                     address: addressSchema.safeParse(doc.address).data ?? null,
                     kind: doc.isFamilyDocument ? "family" : "project",

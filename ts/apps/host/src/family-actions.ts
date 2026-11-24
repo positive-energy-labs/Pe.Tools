@@ -82,7 +82,7 @@ import {
   type CommandExecutor,
 } from "@pe/host-internal/command-executor";
 import { z } from "zod";
-import type { Consumed as Dependency, WorkHandle } from "@pe/agent-contracts";
+import { consumedSchema, type Consumed as Dependency, type WorkHandle } from "@pe/agent-contracts";
 import type { NativeProcess } from "./native-receipts.ts";
 import {
   composedSpec,
@@ -724,7 +724,7 @@ export function familyExecutors(
       ...plan.consumes
         .filter((x) => ["work", "incarnation", "document-mark"].includes(x.kind))
         .map((item) => {
-          if (item.kind !== "work") return item;
+          if (item.kind !== "work") return consumedSchema.parse(item);
           if (!base) {
             const key = workKeySchema.safeParse(item.probe.handle.key);
             if (!key.success) throw refused("The plan uses a retired Work identity");

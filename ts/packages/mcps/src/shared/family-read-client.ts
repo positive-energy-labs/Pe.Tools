@@ -10,7 +10,7 @@ export async function readFamilyCapture(
   key: FamilyReadKey,
   input: unknown,
   scope: WorkKey,
-  target?: DocumentKey,
+  target: DocumentKey | undefined,
   base = "",
 ) {
   const response = await fetch(`${base}/family/readings`, {

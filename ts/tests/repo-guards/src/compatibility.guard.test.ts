@@ -58,8 +58,12 @@ test("compatibility comments and optional identity allowances can only shrink", 
   }
   const expected = new Map<string, number>();
   // A slice's merge must remove entries from its bucket as the code disappears.
-  for (const hit of Object.values(allowances).flat())
-    expected.set(hit, (expected.get(hit) ?? 0) + 1);
+  for (const bucket of Object.values(allowances)) {
+    for (const entry of bucket) {
+      const hit = typeof entry === "string" ? entry : entry.hit;
+      expected.set(hit, (expected.get(hit) ?? 0) + 1);
+    }
+  }
   expect(
     [...actual].filter(([hit, count]) => (expected.get(hit) ?? 0) < count),
     "New occurrences",

@@ -103,11 +103,12 @@ export async function nativeFixture(
   const connection = await transport.connect();
   const row = connection.openDocuments.find((doc) => doc.openId === connection.target.openId);
   const docKey = fixtureDocumentKey(row?.key ?? connection.target);
+  if (!row?.fence) throw Error("Fans fixture requires an exact open fence");
   const target = {
     kind: "document" as const,
     ref: connection.target,
     key: docKey,
-    fence: row?.fence ?? undefined,
+    fence: row.fence,
   };
   const key = bindWork("duct-systems", address ? fixtureDocumentKey(address) : docKey);
   const rootReads: { native?: HostNativeRead["Service"]; shared?: NativeReads["Service"] } = {};

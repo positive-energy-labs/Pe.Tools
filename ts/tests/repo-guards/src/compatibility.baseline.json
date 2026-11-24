@@ -9,6 +9,28 @@
     "ts/apps/host/src/bridge.ts | // Transitional legacy failure projection; B/C/I retire this with existing consumers."
   ],
   "W2-shell-edges-docs": [],
+  "Non-document patches": [
+    {
+      "hit": "ts/packages/agent-contracts/src/route-address.ts | .partial()",
+      "reason": "A Page URL patch may set any nonempty subset of encoded view fields."
+    },
+    {
+      "hit": "ts/packages/mcps/src/pea/capability-projections.ts | ...fields.partial().shape,",
+      "reason": "A mounted Page command can patch any subset of its view fields."
+    },
+    {
+      "hit": "ts/packages/mcps/src/pea/capability-projections.ts | ...words?.partial().shape,",
+      "reason": "A mounted Page command can patch any subset of its vocabulary fields."
+    },
+    {
+      "hit": "ts/packages/mcps/src/pea/capability-projections.ts | ...fields.partial().shape,",
+      "reason": "A newly opened Page command can patch any subset of its view fields."
+    },
+    {
+      "hit": "ts/packages/mcps/src/pea/capability-projections.ts | ...words?.partial().shape,",
+      "reason": "A newly opened Page command can patch any subset of its vocabulary fields."
+    }
+  ],
   "Unowned-outside-run": [
     "ts/apps/host/src/control.ts | \"Legacy Full-access approval is historical evidence only; submit a new explicit command under the current run\",",
     "ts/apps/host/src/family-actions.ts | // Legacy inspection is outside graph/command replay; the typed reading owns tracked Work input.",

@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { readFileSync } from "node:fs";
 import { Schema } from "effect";
@@ -63,7 +66,9 @@ test.each([
         sessions: {
           S: {
             kind: "ready",
-            values: [{ key, openId: row.openId, address: null, kind: "project" }],
+            values: [
+              { key, openId: row.openId, address: null, kind: "project", fence: fixtureFence(row) },
+            ],
           },
         },
       },

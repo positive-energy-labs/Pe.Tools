@@ -2,11 +2,12 @@
 import { address, here, superseded } from "../src/reading.ts";
 import {
   callTargetSchema,
+  executionTargetSchema,
   resolveCallTarget,
   targetInventorySchema,
   type DocumentRequest,
 } from "../src/target.ts";
-import { fixtureDocumentKey } from "./document-fixture.ts";
+import { fixtureDocumentKey, fixtureFence } from "./document-fixture.ts";
 
 const project = {
   kind: "document",
@@ -19,10 +20,17 @@ const family = {
 const projectRow = {
   openId: "project-1",
   key: project.key,
+  fence: fixtureFence({ openId: "project-1" }),
   address: null,
   kind: "project",
 } as const;
-const familyRow = { openId: "family-1", key: family.key, address: null, kind: "family" } as const;
+const familyRow = {
+  openId: "family-1",
+  key: family.key,
+  fence: fixtureFence({ openId: "family-1" }),
+  address: null,
+  kind: "family",
+} as const;
 const ready = (
   ...values: (
     | typeof projectRow
@@ -49,7 +57,11 @@ it.each([
 });
 
 it("a saved key remains readable across restart and refuses duplicate live instances", () => {
-  const reopened = ready({ ...projectRow, openId: "reopened" });
+  const reopened = ready({
+    ...projectRow,
+    openId: "reopened",
+    fence: fixtureFence({ openId: "reopened" }),
+  });
   expect(resolveCallTarget(read, [project], fleet)).toMatchObject({
     kind: "resolved",
     target: { key: project.key, ref: { session: "first", openId: "project-1" } },
@@ -146,4 +158,18 @@ it("host work needs no Revit and bootstrap needs a session without a document", 
       },
     }).success,
   ).toBe(false);
+});
+
+it("a document execution target carries a complete act or only an open reference", () => {
+  const ref = { session: "first", openId: "project-1" };
+  const target = { kind: "document", ref };
+  expect(executionTargetSchema.safeParse(target).success).toBe(true);
+  expect(executionTargetSchema.safeParse({ ...target, key: project.key }).success).toBe(false);
+  expect(executionTargetSchema.safeParse({ ...target, fence: projectRow.fence }).success).toBe(
+    false,
+  );
+  expect(
+    executionTargetSchema.safeParse({ ...target, key: project.key, fence: projectRow.fence })
+      .success,
+  ).toBe(true);
 });

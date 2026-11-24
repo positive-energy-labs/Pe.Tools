@@ -512,7 +512,12 @@ async function journey(recorded: Parameters<typeof fixture>[1] = {}) {
   let search = new URLSearchParams();
   const input = {
     admission: testAdmission,
-    target: { kind: "document" as const, ref, key: fixtureDocumentKey(path) },
+    target: {
+      kind: "document" as const,
+      ref,
+      key: fixtureDocumentKey(path),
+      fence: fixtureFence(ref),
+    },
     fixture: null,
     work: { address: path, open: ref },
     address: withTestHistory({
@@ -805,7 +810,7 @@ async function compareSystemAnswers() {
     ducts,
     {
       admission: testAdmission,
-      target: { kind: "document", ref, key: fixtureDocumentKey(path) },
+      target: { kind: "document", ref, key: fixtureDocumentKey(path), fence: fixtureFence(ref) },
       fixture: null,
       work: { address: path, open: ref },
       custody: { current: () => true },
