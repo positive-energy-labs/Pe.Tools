@@ -19,6 +19,24 @@ const target = (openId: string) => ({
   ...open(openId),
 });
 const pea = (thread: string): Caller => ({ kind: "pea", context: "c", thread });
+const reply = (requestId: string, openDocumentId: string) =>
+  JSON.stringify({
+    kind: "Response",
+    response: {
+      requestId,
+      openDocumentId,
+      ok: true,
+      statusCode: 200,
+      payloadJson: JSON.stringify({ status: "Succeeded" }),
+      metrics: {
+        requestBytes: 0,
+        responseBytes: 0,
+        revitExecutionMs: 0,
+        roundTripMs: 0,
+        serializationMs: 0,
+      },
+    },
+  });
 
 test("Pea's write carries the fence of its last read, never the fence its client sent", () => {
   recordRead(pea("t1"), open("open-1"));
@@ -51,21 +69,24 @@ effectTest("a document write with no act fails at dispatch, never borrowing the 
     const context = yield* Layer.buildWithScope(RevitBridgeLive, scope).pipe(
       Effect.provideService(RevitProcessAlive, () => true),
     );
-    const { bridge, outgoing, target, openDocuments } = yield* connectTestBridge(42, {}).pipe(
-      Effect.provide(context),
-    );
+    const { bridge, incoming, outgoing, target, openDocuments } = yield* connectTestBridge(
+      42,
+      {},
+    ).pipe(Effect.provide(context));
     // PU-7: the live open has a fence; a catalogued write still never borrows it.
     expect(openDocuments.find((row) => row.openId === target.openId)?.fence).toBeTruthy();
     const exit = yield* Effect.exit(
       bridge.invoke("scripting.execute", {}, null, target.session, target.openId, "unfenced"),
     );
     expect(exit._tag === "Failure" && JSON.stringify(exit.cause)).toContain("names no exact act");
-    const unknown = yield* Effect.raceFirst(
-      Effect.exit(
-        bridge.invoke("test.undeclared", {}, null, target.session, target.openId, "uncatalogued"),
-      ),
-      Queue.take(outgoing).pipe(Effect.as("sent to Revit")),
+    const pending = yield* Effect.forkScoped(
+      bridge.invoke("test.undeclared", {}, null, target.session, target.openId, "uncatalogued"),
     );
+    const unknown = yield* Effect.raceFirst(Fiber.await(pending), Queue.take(outgoing));
+    if ("kind" in unknown) {
+      yield* Queue.offer(incoming, reply("uncatalogued", target.openId));
+      yield* Fiber.await(pending);
+    }
     expect(JSON.stringify(unknown)).toContain("has no catalog declaration for document dispatch");
     const closed = yield* Effect.exit(
       bridge.invoke(
@@ -112,26 +133,7 @@ effectTest("script dispatch reports ranOn, but a write cannot record it as a rea
       ),
     ).pipe(Effect.forkScoped);
     expect((yield* Queue.take(outgoing)).request?.targetDocumentFence).toEqual(selectedAct.fence);
-    yield* Queue.offer(
-      incoming,
-      JSON.stringify({
-        kind: "Response",
-        response: {
-          requestId: "write-script",
-          ok: true,
-          openDocumentId: target.openId,
-          statusCode: 200,
-          payloadJson: JSON.stringify({ status: "Succeeded" }),
-          metrics: {
-            requestBytes: 0,
-            responseBytes: 0,
-            revitExecutionMs: 0,
-            roundTripMs: 0,
-            serializationMs: 0,
-          },
-        },
-      }),
-    );
+    yield* Queue.offer(incoming, reply("write-script", target.openId));
     expect(yield* Fiber.join(running)).toMatchObject({ target: { ranOn: selectedAct } });
   }),
 );
