@@ -82,7 +82,12 @@ export async function locateToolchain() {
       : process.platform === "win32"
         ? "bin/java.exe"
         : "bin/java";
-  const javaBin = join(jdkDir, javaPath);
+  const javaBin =
+    process.env.PE_TLA_USE_JAVA_HOME === "1"
+      ? join(process.env.JAVA_HOME ?? "", "bin", process.platform === "win32" ? "java.exe" : "java")
+      : join(jdkDir, javaPath);
+  if (process.env.PE_TLA_USE_JAVA_HOME === "1" && !existsSync(javaBin))
+    throw new Error("PE_TLA_USE_JAVA_HOME requires a JDK in JAVA_HOME");
   const javacBin = join(dirname(javaBin), process.platform === "win32" ? "javac.exe" : "javac");
   const tlcJar = join(cache, `tla2tools-${tlcRelease}.jar`);
 

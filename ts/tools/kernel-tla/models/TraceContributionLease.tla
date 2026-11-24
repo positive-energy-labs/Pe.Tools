@@ -22,7 +22,6 @@ Trace == <<
 Step(name, g) ==
   CASE name = "acquire" -> Acquire(g)
     [] name = "complete-load" -> CompleteLoad(g)
-    [] name = "fail-load" -> FailLoad(g)
     [] name = "attach" -> AttachChild(g)
     [] name = "detach" -> DetachChild(g)
     [] name = "publish" -> Publish(g)

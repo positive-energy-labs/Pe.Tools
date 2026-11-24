@@ -25,7 +25,6 @@
         "scripts/*.ts",
         "tests/e2e/*.ts",
         "tools/kernel-tla/models/*-view.mjs",
-        "tools/kernel-tla/models/KernelBasisRatchetReplay.ts",
         "tools/kernel-tla/models/TraceKernelCompositionReplay.ts",
         "tools/kernel-tla/models/TraceShellReadingsReplay.ts"
       ]

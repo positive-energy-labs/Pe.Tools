@@ -22,7 +22,6 @@
       "import": "./src/index.ts"
     },
     "./basis": "./src/basis.ts",
-    "./derived-notices": "./src/derived-notices.ts",
     "./obligation": "./src/obligation.ts",
     "./trace-port": "./src/trace-port.ts",
     "./context": {

@@ -17,19 +17,32 @@ function tla(value: unknown): string {
 
 const input = process.argv[2];
 if (!input || !process.env.PE_TLA_LOG) throw Error("Provide a capture and set PE_TLA_LOG");
-const events = z
+const capture = readFileSync(input, "utf8").trim();
+const prefix = "pe-runtime-trace ";
+const tagged = capture.split(/\r?\n/).filter((line) => line.startsWith(prefix));
+const rows = tagged.length
+  ? tagged.map((line) => JSON.parse(line.slice(prefix.length)))
+  : JSON.parse(capture);
+const shellEvents = z
   .array(
     z.looseObject({
       kind: z.string(),
       lineage: z.array(z.unknown()).optional(),
       transfer: z
         .looseObject({
+          kind: z.string(),
           frames: z.array(z.looseObject({ domain: z.string() })),
         })
         .optional(),
     }),
   )
-  .parse(JSON.parse(readFileSync(input, "utf8")));
+  .parse(rows)
+  .filter((event) => /^shell-(?:commit|delivery|act|dispatch)$/.test(event.kind));
+const firstFull = shellEvents.findIndex(
+  (event) => event.kind === "shell-delivery" && event.transfer?.kind === "full",
+);
+if (firstFull < 0) throw Error("Shell capture did not reach a full delivery");
+const events = shellEvents.slice(firstFull);
 const index = events.findIndex((event) => event.kind === "shell-commit" && event.lineage?.length);
 if (index < 0) throw Error("Shell capture did not reach the lineage commit");
 const chain = (events[index]?.lineage?.length ?? 0) > 1;
@@ -37,6 +50,10 @@ const places =
   events[index]?.transfer?.frames.findIndex((frame) => frame.domain === "Places") ?? -1;
 if (places < 0) throw Error("Lineage commit did not carry the moved Places");
 
+const delta = events.findIndex(
+  (event) => event.kind === "shell-delivery" && event.transfer?.kind === "delta",
+);
+const gap = "SkippedDelta == [Events EXCEPT ![" + (delta + 1) + "].transfer.sequence = @ + 1]";
 const name = "TraceShellReadingsWitness";
 const model = [
   "---- MODULE " + name + " ----",
@@ -48,6 +65,7 @@ const model = [
     (places + 1) +
     "].outcome.value.fields = [k \\in {} |-> k]]",
   ...(chain ? [`MissingIntermediate == [Events EXCEPT ![${index + 1}].lineage = Tail(@)]`] : []),
+  ...(delta >= 0 ? [gap] : []),
   "====",
 ].join("\n");
 const cfg = (trace: string) =>
@@ -56,6 +74,9 @@ const files = {
   [name + ".tla"]: model,
   [name + ".cfg"]: cfg("Events"),
   [name + "__Mutant_SplitLineage.cfg"]: "\\* target: TraceConforms\n" + cfg("SplitLineage"),
+  ...(delta >= 0
+    ? { [name + "__Mutant_SkippedDelta.cfg"]: "\\* target: TraceConforms\n" + cfg("SkippedDelta") }
+    : {}),
   ...(chain
     ? {
         [name + "__Mutant_MissingIntermediate.cfg"]:

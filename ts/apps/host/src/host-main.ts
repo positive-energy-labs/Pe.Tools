@@ -1,4 +1,5 @@
 import { NodeRuntime } from "@effect/platform-node";
+import { setRuntimeTraceSink } from "@pe/runtime/trace-port";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -67,6 +68,11 @@ for (const [event, code] of [
     fatal = true;
     void fatalReceipt(currentReceiptExport(), code, error);
   });
+
+if (hostOwnership.lane === "dev" && process.env.PE_RUNTIME_TRACE === "1")
+  setRuntimeTraceSink((event) =>
+    process.stdout.write("pe-runtime-trace " + JSON.stringify(event) + "\n"),
+  );
 
 // Explicit recording selects replay; source and installed launches otherwise record automatically.
 // effect-edge: process-main

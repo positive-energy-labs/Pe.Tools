@@ -18,7 +18,7 @@ import { emitRuntimeTrace } from "@pe/runtime/trace-port";
  * One contribution key has one shared outlet set: the executable lookup,
  * the slot outlet, the child (portal/option/pane-header) outlets, and the
  * eager discovery entry. A lease generation moves
- * pending -> loading -> active / failed -> unloading -> disposed.
+ * pending -> loading -> active -> unloading -> disposed.
  * Publish is blocked while another generation of the same key is active,
  * but allowed over an unloading predecessor, whose async teardown and
  * late cleanup are generation-fenced. Retire withdraws synchronously,
@@ -29,12 +29,12 @@ import { emitRuntimeTrace } from "@pe/runtime/trace-port";
  * surface.
  */
 
-type LeaseState = "pending" | "loading" | "active" | "failed" | "unloading" | "disposed";
-type LeaseVerdict = "none" | "failed" | "retired";
+type LeaseState = "pending" | "loading" | "active" | "unloading" | "disposed";
+type LeaseVerdict = "none" | "retired";
 type Withdraw = () => void;
 
-// Model actions with no production caller (action refs, dispatch, retire-again, late cleanup,
-// outlet introspection) are checked in ContributionLease.tla only (root ruling, wave 5).
+// Model actions with no production caller (load failure, action refs, dispatch, retire-again,
+// late cleanup, outlet introspection) are checked in ContributionLease.tla only (root ruling, wave 5).
 interface LeaseCore {
   readonly key: string;
   readonly declaration: object;
@@ -65,15 +65,13 @@ export interface ContributionLease {
   verdict(): LeaseVerdict;
   /** In-flight async load completed; fenced off once retired. */
   loaded(): void;
-  /** In-flight async load failed; settles once in loading, ignored after retire. */
-  fail(): void;
   /** Run the registration producer and own its withdrawal. False if refused. */
   publish(produce: () => Withdraw): boolean;
   /** Attach a child lease (portal/option/publisher/header ref). False after retire. */
   attachChild(id: string, cleanup?: () => void): boolean;
   detachChild(id: string): void;
   retire(): void;
-  /** Observe lifecycle transitions (publish, fail, retire, dispose). */
+  /** Observe lifecycle transitions (publish, retire, dispose). */
   subscribe(listener: () => void): () => void;
   readonly whenDisposed: Promise<void>;
 }
@@ -117,11 +115,6 @@ export function createContributionRegistry(): ContributionRegistry {
     if (core.verdict === "none") core.verdict = verdict;
   };
 
-  const collapseKids = (core: LeaseCore) => {
-    for (const cleanup of core.kids.values()) cleanup?.();
-    core.kids.clear();
-  };
-
   const notify = (core: LeaseCore) => {
     for (const listener of [...core.listeners]) listener();
   };
@@ -153,16 +146,6 @@ export function createContributionRegistry(): ContributionRegistry {
         // A completion landing after retire is fenced: it records nothing
         // and can never publish or resurrect the lease.
       },
-      fail() {
-        if (!core.loadPending) return;
-        core.loadPending = false;
-        if (core.state !== "loading") return;
-        core.state = "failed";
-        settle(core, "failed");
-        notify(core);
-        collapseKids(core);
-        trace("fail-load", core);
-      },
       publish(produce) {
         if (core.state !== "loading" || !core.loaded) return false;
         if (outlet.active && outlet.active !== core) return false;
@@ -189,7 +172,7 @@ export function createContributionRegistry(): ContributionRegistry {
         trace("detach", core);
       },
       retire() {
-        if (core.state !== "active" && core.state !== "loading" && core.state !== "failed") return;
+        if (core.state !== "active" && core.state !== "loading") return;
         // Fence FIRST: capture callbacks, leave "active", clear the outlet
         // and settle BEFORE any callback runs. A re-entrant retire from
         // inside a cleanup sees "unloading" and returns, so withdrawal and
