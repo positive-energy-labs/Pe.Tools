@@ -80,13 +80,27 @@ The app shell: everything under `RootComponent` in `ts/apps/web/src/routes/__roo
     - The picture's `overlay` hook (custom drawing beyond the closed marks, used by Fans and Duct Systems) becomes the one overlay slot.
   - **The late first claim.** "ya makes sense". An entry that has never been admitted may seed from the Place exactly once, on its first claim. After that it restores only from its own lineage.
 
-## Open
-- Whether ADR 0035 (two chrome layers) and the 2026-11-02 ruling (Situation band in the app bar) survive the rebuild. Round 1 variants may break both.
+- 2026-11-22, the construction law (every r5 breaker reached it on its own; `.artifacts/runs/shell-muse/SYNTHESIS.md`). An invariant holds only as variant structure inside one value, or behind a sole token-checked constructor that copies its input. It does not hold when it rests on a brand, a comment, two fields that must agree, a fence value the caller supplies, an aliased input, a retained view, or an unversioned id.
+- 2026-11-22, deferred with a trigger (research read of DeepSeek Harness and Cordis): the `chain` and `hoc` slot kinds wait until a third party must wrap or elect itself into another route's pane; runtime-switchable frame variants wait until A/B is wanted in a live installed session.
+- 2026-11-22, document identity: [ADR 0060](../../adr/0060-a-document-is-addressed-by-its-key.md).
+- 2026-11-23, owner via the root: the contribution lease keeps its retire lifecycle (`subscribe`, `whenDisposed` and its model, purge census C9), because Pods will be admitted through it. Root ruling, reopenable: a model action with no production caller is checked in the model only, and no production echo API comes back for it. Evidence in `.artifacts/runs/shell-crusade-20261122/wave/5.md`.
+- 2026-11-23, kaitpw on S7b: the protoui port of H proved that a frame variant costs at most 2 files for slot arrangement and FALSIFIED it for frame chrome. "protoui means nothing without it." Plainly: frame chrome is reached only through frame-owned seams, and a frame-local patch in a variant is a seam defect, fixed in the kit or the frame. H's identity is `frame/desk.tsx` plus `frame/desk.css` (PROVEN by numstat at a68f648e).
+- 2026-11-24, the frame-chrome seams (S7b round 2, on main at 8f12e8a3; `.artifacts/runs/shell-crusade-20261122/wave/6.md`):
+  - rail: `PaneRailFrame {render, place}`, by context to every split under the frame, route splits included. `place: "corner"` takes no strip and hands the rail to the head of the first pane still open on that edge;
+  - ground: the kit's `Ground` and `frame.ground`, with a `desk` plane (`--pe-desk`) below page in both themes;
+  - top chrome: `FrameRoot` `bar`, and `AppBar` `lead`, so the plate leads the caption row with one offset that the fit counts;
+  - Pane `head: false` keeps the title as the accessible name and draws no head row;
+  - `FrameDocument` (`frame/measure.ts`): a frame that provides the document makes the band draw no picker;
+  - `useShellNavigation().retarget(tab, key)` makes the band picker's own push, so it adds no transition to `TransitionAdmission.tla` (`Picker`). Reopen if the act needs any other write;
+  - focus: expanders carry `data-expands=<leaf id>`, and the keeper matches pane identity before labels.
+
+## Tried & rejected
+
+- 2026-11-23, S7b round 1: a frame rail passed by props to the frame's own splits only, with `null` for no rail. The protoui re-port (6fd9ed6f) needed four frame-local patches, rails stayed in route-owned splits (Rulings, Threads), and a null rail that reached a route split would leave its panes unreachable. Replaced by the `PaneRailFrame` context. Evidence in `.artifacts/runs/shell-crusade-20261122/wave/6.md` (Round 2).
 
 ## Owed
 
 - Round 1 verdict table (variants A to E on `protoui/app-shell`, evidence `.artifacts/runs/shell-protoui-r1/`).
-- Shell crusade charter, drafted from Rulings 1–3. It waits on the shapes from the address-targeting muse (main-checkout thread "Address Field Targeting Model", output `.artifacts/runs/address-targeting/`).
 - The next crusade, the Pea seam. It starts from `Pe.Tools/.artifacts/runs/shell-crusade-20261122/plan-check/F-pea-seam.md`:
   - the host folds harness output into one append-only session-event log;
   - `AgentHandle {send, cancel, fork}` becomes host acts with declared read sets;
@@ -98,5 +112,11 @@ The app shell: everything under `RootComponent` in `ts/apps/web/src/routes/__roo
   - freeze a Pod-facing contract, versioned separately from the kernel;
   - spike one Pod that registers one pane and one host read through S6's lease, and measure its friction against a Page doing the same job.
 
-  S6's contract is already required to be decodable from a boundary (MAP.md, S6).
+  S6's contract is already required to be decodable from a boundary (the shell crusade map's S6 row, `docs/features/shell/MAP.md` at 619e9bdd).
 - A TLA+ model of the pe-revit SDK itself. kaitpw: "eventually I want the sdk itself to be modeled". It starts from the SDK document identity work: `DocumentKey`, open instances, and `OpAttempt`.
+- Whether ADR 0035 (two chrome layers) and the 2026-11-02 ruling (Situation band in the app bar) survive the rebuild. Round 1 variants may break both.
+- Corner press, the owner's call (in the protoui thread). Since S7c (`openLeaves`, `frame/solve.ts`), a press opens the leaf it names even when it does not fit, the splits stack past the viewport, and the room it makes can open neighbours (at 620, Unfold Systems also opens Design). Keep that, or open only the named leaf. At 1440 the stack leaves the Systems list showing only its header row. Evidence in `.artifacts/runs/shell-crusade-20261122/OWNER-QUEUE.md` (item 14) and `.artifacts/runs/shell-crusade-20261122/wave/6.md` (Round 6).
+- S7b ceilings, UNPROVEN on main. `useShellNavigation().document` resolves the raw `?target`, not the admission's Save As projection (`projectPin`, in the route lease), so after an in-place Save As the desk plate can name the old key until the address is fitted; read the lease's `projectPin` in the navigation object. `frame/solve.ts` still counts a rail width for a folded side whose rail is in a corner, so the desk folds a few pixels early. Evidence in `.artifacts/runs/shell-crusade-20261122/wave/6.md` (For the next implementor).
+- Diagnose "A Places update is still pending." (`shell/kernel.ts:355`), refused after reloads by a concurrent `replacePlaces`. Cause not found. Evidence in `.artifacts/runs/shell-crusade-20261122/wave/6.md` (Round 2).
+- PURGE-23 (introduced by the shell crusade). `chat/composer.tsx` consumes its arrival latch before its `requestAnimationFrame` fires, so a composer first mounted inside a hidden Activity, or unmounted before the frame, loses its once-per-mount arrival focus. The J4 witness covers visible-then-reshown only. Decide whether a hidden-first mount defers consumption to its first show. Evidence in `.artifacts/runs/shell-crusade-20261122/BACKLOG.md (PURGE-23)`.
+- W5-TARGET-READER-FIXTURES (test setup). Render kernel-journeys-focus, typed-shell-findings, typed-shell-two-documents, dock-chat-reading, route-panes and `chat/scope.test.ts` inside `ShellKernelRoot`, then delete the no-kernel fallbacks `readShellTarget` and `readDraftTarget` (`shell/kernel.ts:78`, `:119`) and their branch in `shell/kernel-root.tsx:111`. Oracles stay the same. Evidence in `.artifacts/runs/shell-crusade-20261122/wave/5.md` (C4).
