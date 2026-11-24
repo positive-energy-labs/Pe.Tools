@@ -1,3 +1,4 @@
+import { memoryLanding } from "../src/route-workspace.ts";
 import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 /** ADR 0030 rule 9: one stored Work, one handle, however the caller spelled its key. */
 import { expect, test } from "vite-plus/test";
@@ -14,6 +15,7 @@ import { RouteWorkspace } from "../src/route-workspace.ts";
 
 test("a Page-less catalog owner returns its one canonical handle after the store moves Work", async () => {
   const state = new Map<string, unknown>();
+  const landing = memoryLanding();
   const makeWorkspace = () =>
     new RouteWorkspace({
       registrations: [
@@ -22,7 +24,8 @@ test("a Page-less catalog owner returns its one canonical handle after the store
       store: {
         getState: async ({ targetKey, route }) =>
           structuredClone(state.get(`${targetKey}\0${route}`)),
-        moveState: async ({ moves }) => {
+        ...landing,
+        moveState: async ({ lineage, moves }) => {
           const ready = moves.every(
             ({ fromTargetKey, toTargetKey, route, expectedSource }) =>
               state.get(`${toTargetKey}\0${route}`) == null &&
@@ -32,6 +35,7 @@ test("a Page-less catalog owner returns its one canonical handle after the store
             state.set(`${toTargetKey}\0${route}`, state.get(`${fromTargetKey}\0${route}`));
             state.delete(`${fromTargetKey}\0${route}`);
           }
+          if (ready) landing.land(lineage);
           return ready;
         },
         setState: async ({ targetKey, route, value }) =>

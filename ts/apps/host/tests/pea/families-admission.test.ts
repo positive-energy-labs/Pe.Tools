@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { settle } from "../effect-test.ts";
 import { Exit, Layer, Scope } from "effect";
@@ -33,6 +34,7 @@ async function admittedWorkspace(
   const work = new RouteWorkspace({
     registrations: [],
     store: {
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

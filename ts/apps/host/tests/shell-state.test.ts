@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
 import { servePeRoute } from "@pe/mcps/product-catalog";
@@ -540,7 +541,12 @@ test("the HTTP door rejects blind tab replacement and returns a typed act result
   const app = createPeRoutes({
     shell,
     registrations: [],
-    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
+    store: {
+      getState: async () => null,
+      ...memoryLanding(),
+      moveState: async () => false,
+      setState: async () => {},
+    },
   });
   const put = (body: unknown) =>
     servePeRoute(

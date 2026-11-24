@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { expect, it } from "vite-plus/test";
 import { bindWork, documentKeySchema } from "@pe/agent-contracts";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
@@ -62,6 +63,7 @@ it.each(["connect", "ignore"] as const)(
       registrations: [{ spec: ductSystems.work }],
       store: {
         getState: async ({ route }) => saved.get(route),
+        ...memoryLanding(),
         moveState: async () => {
           throw Error("Staging this encounter must not rekey Work");
         },

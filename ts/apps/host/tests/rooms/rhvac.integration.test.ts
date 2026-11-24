@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -53,6 +54,7 @@ test.skipIf(process.env.PE_DEMO_JET !== "1")(
         publicationAuthor: () => "human",
         registrations: [{ spec: takeoffsWork }],
         store: {
+          ...memoryLanding(),
           moveState: async () => {
             throw new Error("Unexpected Work move in this fixture");
           },

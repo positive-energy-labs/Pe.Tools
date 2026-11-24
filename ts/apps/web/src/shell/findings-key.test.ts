@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 // @vitest-environment jsdom
 import { withTestHistory } from "#/shell/route-address.test-support";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
@@ -81,6 +82,7 @@ const memory = () => {
     registrations: [{ spec: findingsWork }],
     store: {
       getState: async () => structuredClone(saved),
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

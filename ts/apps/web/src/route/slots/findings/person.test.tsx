@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -46,6 +47,7 @@ test("a person writes a finding from the /fans roster row; the host's findings.s
     registrations: [{ spec: findingsWork }],
     store: {
       getState: async () => structuredClone(saved),
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },
@@ -132,6 +134,7 @@ test("the person undoes their own finding through the host Timeline; Pea's newer
     registrations: [{ spec: findingsWork }],
     store: {
       getState: async () => structuredClone(saved),
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

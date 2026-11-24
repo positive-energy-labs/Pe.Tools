@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import {
@@ -31,6 +32,7 @@ function doors() {
   const workspace = new RouteWorkspace({
     registrations,
     store: {
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

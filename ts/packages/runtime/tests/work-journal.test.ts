@@ -1,3 +1,4 @@
+import { memoryLanding } from "../src/route-workspace.ts";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import {
@@ -28,6 +29,7 @@ function fixture(limits?: { maxCount: number; maxBytes: number }) {
       },
     ],
     store: {
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

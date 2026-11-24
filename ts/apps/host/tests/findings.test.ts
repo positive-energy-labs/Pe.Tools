@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { settle } from "./effect-test.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -49,6 +50,7 @@ const memory = () => {
   const workspace = new RouteWorkspace({
     registrations: [{ spec: findingsWork }],
     store: {
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

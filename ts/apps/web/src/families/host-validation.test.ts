@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { expect, test, vi } from "vite-plus/test";
 import { RouteWorkspace } from "@pe/runtime";
 import { bindWork, familiesRouteState, familyCellKey } from "@pe/agent-contracts";
@@ -35,6 +36,7 @@ test.each(
       registrations: [registration],
       store: {
         getState: async () => saved,
+        ...memoryLanding(),
         moveState: async () => {
           throw new Error("Unexpected Work move in this fixture");
         },

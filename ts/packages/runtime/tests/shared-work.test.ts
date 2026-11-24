@@ -1,3 +1,4 @@
+import { memoryLanding } from "../src/route-workspace.ts";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, draftCellSchema, type RouteStateSpec } from "@pe/agent-contracts";
@@ -19,6 +20,7 @@ test("connected workspace shares edits, stamps either writer and preserves a rev
     publicationAuthor: () => "human",
     registrations: [{ spec }],
     store: {
+      ...memoryLanding(),
       moveState: async () => {
         throw new Error("Unexpected Work move in this fixture");
       },

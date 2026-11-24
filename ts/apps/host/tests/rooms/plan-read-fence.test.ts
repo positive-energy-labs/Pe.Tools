@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { selectedAct } from "../bridge-fixture.ts";
 import { fixtureFence } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
@@ -34,6 +35,7 @@ test.each(["live", "reopened"] as const)(
           publicationAuthor: () => "human",
           registrations: [{ spec: roomsWork }],
           store: {
+            ...memoryLanding(),
             moveState: async () => Promise.reject(Error("no move")),
             getState: async () => state,
             setState: async ({ value }) => void (state = structuredClone(value)),

@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -226,7 +227,12 @@ test("a script key of an unavailable Pod answers typed try-again at the shared b
     await content.read();
     const app = createPeRoutes({
       registrations: [],
-      store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
+      store: {
+        getState: async () => null,
+        ...memoryLanding(),
+        moveState: async () => false,
+        setState: async () => {},
+      },
       heads: { observe: () => () => {} },
       contributionRead: content.member,
     });

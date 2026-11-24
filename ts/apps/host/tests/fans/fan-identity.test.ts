@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { testDuctFiles, settle } from "../effect-test.ts";
 import { expect, test } from "vite-plus/test";
@@ -23,7 +24,12 @@ test("roster composition retains UniqueId for two equipment instances with the s
   const target = { session: "fixture", openId: "doc" };
   const workspace = new RouteWorkspace({
     registrations: [],
-    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
+    store: {
+      getState: async () => null,
+      ...memoryLanding(),
+      moveState: async () => false,
+      setState: async () => {},
+    },
   });
   const roster = (
     await evaluate(
@@ -65,7 +71,12 @@ test("a numeric UniqueId row is refused without hiding the other fan rows", asyn
   ];
   const workspace = new RouteWorkspace({
     registrations: [],
-    store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
+    store: {
+      getState: async () => null,
+      ...memoryLanding(),
+      moveState: async () => false,
+      setState: async () => {},
+    },
   });
   const roster = (
     await evaluate(
@@ -105,7 +116,12 @@ test("a lookup by mark returns only the rows carrying that mark, and no mark ret
   const read = async (args: z.input<typeof ductsRosterRequestSchema>) => {
     const workspace = new RouteWorkspace({
       registrations: [],
-      store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
+      store: {
+        getState: async () => null,
+        ...memoryLanding(),
+        moveState: async () => false,
+        setState: async () => {},
+      },
     });
     return (
       await evaluate(

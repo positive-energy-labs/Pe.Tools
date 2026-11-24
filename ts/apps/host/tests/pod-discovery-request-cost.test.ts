@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { settle } from "./effect-test.ts";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
@@ -481,7 +482,12 @@ test("a named contribution read sees edited script bytes before the inventory ca
     await content.read();
     const app = createPeRoutes({
       registrations: [],
-      store: { getState: async () => null, moveState: async () => false, setState: async () => {} },
+      store: {
+        getState: async () => null,
+        ...memoryLanding(),
+        moveState: async () => false,
+        setState: async () => {},
+      },
       heads: { observe: () => () => {} },
       contributionRead: content.member,
     });

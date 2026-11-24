@@ -96,11 +96,11 @@ export interface RouteDocumentStore {
     reason?: string;
   }): Promise<void>;
   /**
-   * The lineage whose move drained but whose shell install has not settled it. A store without a
-   * durable root omits both: its workspace dies with it, so no retry outlives the move.
+   * The lineage whose move drained but whose shell install has not settled it; a retry of that
+   * lineage only installs. An in-memory store keeps it in memory, beside its Work.
    */
-  landedMove?(): Promise<string | null>;
-  settleMove?(lineage: string): Promise<void>;
+  landedMove(): Promise<string | null>;
+  settleMove(lineage: string): Promise<void>;
   /** Enumerates canonical persisted records without materializing absent Work. */
   listState?(): Promise<{
     records: { targetKey: string; route: string; value: unknown }[];
@@ -204,6 +204,16 @@ const ENVELOPE_VERSION = 1;
 // Retired close-sweep metadata contains no authored Work. Keep it out of the census.
 const OPEN_REGISTER = { targetKey: "open-work", route: "register" };
 /** Store, order, crash barrier, and publication shell around the pure route-document machine. */
+/** The landed marker of a store that keeps Work in memory; its `moveState` calls `land`. */
+export function memoryLanding() {
+  let landed: string | null = null;
+  return {
+    land: (lineage: string) => void (landed = lineage),
+    landedMove: async () => landed,
+    settleMove: async (lineage: string) => void (landed === lineage && (landed = null)),
+  };
+}
+
 /** A Save As refused whole because a successor key already holds Work; typed through to Inventory. */
 export class SaveAsOccupied extends Error {
   readonly code = "save-as.occupied";
@@ -1557,9 +1567,9 @@ export class RouteWorkspace {
       const occupied = moving.filter((move) => move.occupied).map(({ route }) => route);
       // A retry of this lineage's own drained move (its install threw, the host may have restarted)
       // only installs: the occupied destination is its own moved Work (WorkCommit.tla landed).
-      if (occupied.length && (await store.landedMove?.()) === held) {
+      if (occupied.length && (await store.landedMove()) === held) {
         publish();
-        await store.settleMove?.(held);
+        await store.settleMove(held);
         return;
       }
       if (occupied.length) {
@@ -1585,7 +1595,7 @@ export class RouteWorkspace {
           this.#inverses.delete(toTargetKey);
         }
         publish();
-        await store.settleMove?.(held);
+        await store.settleMove(held);
       } finally {
         this.#lineageBlocked = false;
       }

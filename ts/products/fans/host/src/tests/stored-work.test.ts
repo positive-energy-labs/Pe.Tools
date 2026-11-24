@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { bindWork, documentKeySchema, resolveValue } from "@pe/agent-contracts";
@@ -32,6 +33,7 @@ test.each(
     const reasons: string[] = [],
       kept: unknown[] = [];
     const store: RouteDocumentStore = {
+      ...memoryLanding(),
       moveState,
       getState: async () => saved,
       setState: async ({ value, reason }) => {
@@ -70,6 +72,7 @@ test("unknown nested key beside an invalid cell preserves the other cells with o
   const routes = new RouteWorkspace({
     registrations: [{ spec: fansRouteState }],
     store: {
+      ...memoryLanding(),
       moveState,
       getState: async () => saved,
       setState: async ({ value, reason }) => {
@@ -95,6 +98,7 @@ test("whole-record root failures have no empty-path notice prefix", async () => 
   const routes = new RouteWorkspace({
     registrations: [{ spec: { ...fansRouteState, schema: z.strictObject({}) } }],
     store: {
+      ...memoryLanding(),
       moveState,
       getState: async () => ({ ...stored, doc: 12 }),
       setState: async ({ reason }) => {
@@ -120,6 +124,7 @@ test.each(["per-room-share", {}, [], null].map((basis) => ({ basis })))(
     const options = {
       registrations: [{ spec: fansRouteState }],
       store: {
+        ...memoryLanding(),
         moveState,
         getState: async () => saved,
         setState: async ({ value, reason }: Parameters<RouteDocumentStore["setState"]>[0]) => {

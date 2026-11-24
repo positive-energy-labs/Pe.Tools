@@ -1,3 +1,4 @@
+import { memoryLanding } from "../src/route-workspace.ts";
 import { bindWork } from "@pe/agent-contracts";
 import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import {
@@ -45,9 +46,11 @@ function registration(): RouteWorkspaceRegistration {
 function memoryStore() {
   const state = new Map<string, unknown>();
   const key = (targetKey: string, route: string) => `${targetKey}\0${route}`;
+  const landing = memoryLanding();
   const store: RouteDocumentStore = {
     getState: async ({ targetKey, route }) => structuredClone(state.get(key(targetKey, route))),
-    moveState: async ({ moves }) => {
+    ...landing,
+    moveState: async ({ lineage, moves }) => {
       const pairs = moves.map((move) => ({
         ...move,
         from: key(move.fromTargetKey, move.route),
@@ -64,6 +67,7 @@ function memoryStore() {
         state.set(to, state.get(from));
         state.delete(from);
       }
+      landing.land(lineage);
       return true;
     },
     setState: async ({ targetKey, route, value }) => {

@@ -1,3 +1,4 @@
+import { memoryLanding } from "@pe/runtime";
 import { currentCaller, workAuthorOf } from "../../src/control.ts";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { withInvocationContext } from "@pe/runtime/context";
@@ -26,6 +27,7 @@ test("Pea enumerates Pod members and proposes revision-checked Work without rout
         registrations,
         publicationAuthor: () => workAuthorOf(currentCaller()),
         store: {
+          ...memoryLanding(),
           moveState: async () => {
             throw new Error("Unexpected Work move in this fixture");
           },
