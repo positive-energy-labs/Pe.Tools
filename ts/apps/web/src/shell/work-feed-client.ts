@@ -427,7 +427,7 @@ export function createWorkFeedClient(
         subscribe(deliver, end) {
           let closed = false;
           let acquiring = true;
-          let revisions = createBasisRatchet<undefined>();
+          const revisions = createBasisRatchet<undefined>();
           const advance = (revision: number) =>
             revisions.offer(revisionBasis(revision), { kind: "success", value: undefined });
           let stopAcks = () => {};
@@ -502,7 +502,6 @@ export function createWorkFeedClient(
           const receiveSnapshot = (value: unknown) => {
             if (value === null) {
               buffered.length = 0;
-              revisions = createBasisRatchet();
               emit({ kind: "absent" });
               return;
             }

@@ -47,7 +47,7 @@ export function publicationSource<
         held = false,
         observed = false;
       let lastPublication: string | undefined;
-      let status = createBasisRatchet<undefined>();
+      const status = createBasisRatchet<undefined>();
       let holding = false;
       const clearHolder = () => {
         if (!holding) return;
@@ -127,7 +127,6 @@ export function publicationSource<
             if (frame.kind === "stale") {
               observed = false;
               lastPublication = undefined;
-              status = createBasisRatchet();
               clearHolder();
               return;
             }

@@ -1,6 +1,27 @@
 import { receiptGoldenEnvelope } from "./receipt-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { receiptMatches, receiptSchema, receiptProducerSchema } from "../src/receipts.ts";
+import { heldSchema } from "../src/guards.ts";
+
+test("a held act requires explicit identity evidence", () => {
+  const refusal = { kind: "held", act: "synchronize", message: "Held for a person" };
+  expect(heldSchema.safeParse(refusal).success).toBe(false);
+  expect(
+    heldSchema.safeParse({
+      ...refusal,
+      identity: { origin: null, documentKey: null },
+    }).success,
+  ).toBe(true);
+});
+
+test.each(["question", "permission"])("the journal rejects retired %s receipts", (kind) => {
+  expect(
+    receiptSchema.safeParse({
+      ...receiptGoldenEnvelope,
+      body: { kind, phase: "asked", localRef: { threadId: "t", eventId: "e" } },
+    }).success,
+  ).toBe(false);
+});
 
 test("golden envelope survives JSON without losing wire identity", () => {
   expect(receiptSchema.parse(JSON.parse(JSON.stringify(receiptGoldenEnvelope)))).toEqual(

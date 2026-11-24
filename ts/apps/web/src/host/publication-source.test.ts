@@ -70,6 +70,11 @@ test("S6 holder status has its own order and never reacquires the Value", async 
       { kind: "queue-holder", holder: null },
     ]);
     expect(read).toHaveBeenCalledTimes(1);
+    stream.listener!({ kind: "stale", key: "plans" });
+    send({ generation, holder: a, statusVersion: 2 });
+    expect(
+      frames.filter((frame) => (frame as { kind: string }).kind === "queue-holder"),
+    ).toHaveLength(3);
   } finally {
     if (typeof stop === "function") stop();
   }

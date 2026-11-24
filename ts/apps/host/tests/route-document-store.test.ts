@@ -158,7 +158,7 @@ test("Save As preserves the competing destination writer after observing an empt
         },
       },
     });
-    await workspace.applyDocumentLineage([move], () => {});
+    await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow("occupied");
     expect(await workspace.read(destination, to.route)).toMatchObject({ doc: { count: 23 } });
     expect(await store.getState(from)).toEqual(prior);
     expect(await store.getState(to)).toEqual(competing);
@@ -189,7 +189,7 @@ test("a Work move compares the source again before committing", async () => {
   }
 });
 
-test("an interrupted shell publish fences Work until replay completes the ingest", async () => {
+test("an interrupted shell publish releases Work and can replay the ingest", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-lineage-work-fence-"));
   try {
     const { workspace, destination, from, to, store, move } = await saveAsFixture(dir);
@@ -200,15 +200,13 @@ test("an interrupted shell publish fences Work until replay completes the ingest
     ).rejects.toThrow("interrupted roster commit");
     const edit = () =>
       workspace.apply(destination, to.route, "human", [{ path: ["count"], value: 8 }], 1);
-    await expect(edit()).rejects.toThrow("waiting for Save As lineage");
     expect(await store.getState(from)).toBeNull();
     expect(await store.getState(to)).toMatchObject({ revision: 1, doc: { count: 7 } });
+    await expect(edit()).resolves.toMatchObject({ ok: true, revision: 2 });
     const publish = vi.fn();
-    const replay = workspace.applyDocumentLineage([move], publish);
-    const queuedEdit = edit();
-    await replay;
+    await workspace.applyDocumentLineage([move], publish);
     expect(publish).toHaveBeenCalledTimes(1);
-    await expect(queuedEdit).resolves.toMatchObject({ ok: true, revision: 2 });
+    expect(await store.getState(to)).toMatchObject({ revision: 2, doc: { count: 8 } });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

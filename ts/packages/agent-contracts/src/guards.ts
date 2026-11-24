@@ -36,8 +36,7 @@ export const heldSchema = z.strictObject({
   act: guardedActSchema,
   /** Starts with "Held": says what was not done and how the person does it themselves. */
   message: z.string().startsWith("Held"),
-  /** Older receipts omitted identity. New holds carry explicit nulls for unreadable facts. */
-  identity: holdIdentitySchema.optional(),
+  identity: holdIdentitySchema,
 });
 export type Held = z.infer<typeof heldSchema>;
 
@@ -51,10 +50,10 @@ export const held = (
   act: GuardedAct,
   subject: string,
   how: string,
-  identity?: HoldIdentity,
+  identity: HoldIdentity,
 ): Held => ({
   kind: "held",
   act,
   message: `Held, not done: ${WHAT[act]} is the person's act, and ${subject} was not touched. ${how} The person has not been asked and has not said no: carry on with the rest of the work and tell them this is waiting on them.`,
-  ...(identity && { identity }),
+  identity,
 });

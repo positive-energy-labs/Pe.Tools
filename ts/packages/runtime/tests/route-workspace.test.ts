@@ -434,14 +434,28 @@ test("Save As moves Work to the new SDK key once and silently", async () => {
   expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "A", b: "B" } });
 });
 
-test("an SDK document keeps its Work when Save As reaches an occupied destination", async () => {
+test("Save As refuses an occupied destination and keeps both Works accessible", async () => {
   const { store } = memoryStore();
   const module = workspace(store);
   await bind(module, unsaved).apply("human", [{ path: ["values", "a"], value: "unsaved" }], 0);
   await bind(module, savedAs).apply("human", [{ path: ["values", "a"], value: "addressed" }], 0);
-  await module.applyDocumentLineage([lineageMove], () => {});
+  const publish = vi.fn();
+  await expect(module.applyDocumentLineage([lineageMove], publish)).rejects.toThrow("occupied");
+  expect(publish).not.toHaveBeenCalled();
   expect((await bind(module, savedAs).read())?.doc).toMatchObject({ values: { a: "addressed" } });
   expect((await bind(module, unsaved).read())?.doc).toMatchObject({ values: { a: "unsaved" } });
+});
+
+test("a failed Save As publication releases later Work calls", async () => {
+  const module = workspace(memoryStore().store);
+  await expect(
+    module.applyDocumentLineage([lineageMove], () => {
+      throw Error("roster commit failed");
+    }),
+  ).rejects.toThrow("roster commit failed");
+  await expect(
+    bind(module, savedAs).apply("human", [{ path: ["values", "a"], value: "A" }], 0),
+  ).resolves.toMatchObject({ ok: true });
 });
 
 test("reads leave Work under its SDK key until the roster commits a Save As move", async () => {

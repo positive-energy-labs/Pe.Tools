@@ -80,13 +80,13 @@ export function readInvalidations(
   /** Action receipts: a landed Revit write moves the Timeline's barrier without a Work event. */
   subscribeReceipts?: (changed: () => void) => () => void,
 ) {
+  // Keep at most 4096 recently read inputs. A reintroduced key gets a fresh basis.
   const revisions = new Map<string, number>();
-  const revision = (name: string, args: unknown) =>
-    revisions.get(canonicalRouteInput([name, args])) ?? 0;
+  let clock = 0;
   const changed = (matches: (name: string, args: unknown) => boolean) => {
-    for (const [key, value] of revisions) {
+    for (const key of revisions.keys()) {
       const [name, args] = JSON.parse(key);
-      if (matches(name, args)) revisions.set(key, value + 1);
+      if (matches(name, args)) revisions.set(key, ++clock);
     }
     publications.invalidate((trace) => matches(trace.name, trace.args));
   };
@@ -144,7 +144,9 @@ export function readInvalidations(
       stopMarks = marks.subscribe(observeMarks);
     }
     const key = canonicalRouteInput([name, args]);
-    if (!revisions.has(key)) revisions.set(key, 0);
+    const revision = revisions.get(key) ?? ++clock;
+    revisions.delete(key);
+    revisions.set(key, revision);
     if (name === "document-mark" && !recorded) {
       const ref = documentRefSchema.parse(args),
         key = canonicalRouteInput(ref);
@@ -154,7 +156,14 @@ export function readInvalidations(
           canonicalRouteInput([marks.observedSince, marks.changedAt(ref), marks.generation?.(ref)]),
         );
     }
-    return revision(name, args);
+    if (revisions.size > 4096) {
+      const evicted = revisions.keys().next().value!;
+      const [name, args] = JSON.parse(evicted);
+      revisions.delete(evicted);
+      if (name === "document-mark") seenMarks.delete(canonicalRouteInput(args));
+      publications.invalidate((trace) => canonicalRouteInput([trace.name, trace.args]) === evicted);
+    }
+    return revision;
   };
   const stopFiles = recorded
     ? undefined
@@ -227,6 +236,8 @@ export function readInvalidations(
       stopFiles?.();
       stopWork();
       stopMarks();
+      revisions.clear();
+      seenMarks.clear();
     },
   };
 }
