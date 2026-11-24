@@ -9,6 +9,7 @@ const unused = (): never => {
 import { expect, test } from "vite-plus/test";
 import type { CommandExecutor, RecordedOutcome } from "@pe/host-internal/command-executor";
 import { ductActionBody } from "../action-runtime.ts";
+import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
 
 /*
  * Ruling D9 (2026-11-18; field map invariant 8): an apply stays in its route. Whatever the native owner
@@ -34,7 +35,11 @@ const input = {
 };
 
 async function apply(executor: CommandExecutor, route: string) {
-  const key = { binding: "open", route, target: null, open: { session: "A", openId: "doc" } };
+  const key = {
+    binding: "document",
+    route,
+    target: fixtureDocumentKey({ session: "A", openId: "doc" }),
+  };
   const outcomes: RecordedOutcome[] = [];
   const ctx = {
     admission: {

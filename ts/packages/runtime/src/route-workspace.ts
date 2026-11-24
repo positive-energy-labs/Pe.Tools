@@ -1497,20 +1497,42 @@ export class RouteWorkspace {
       const store = this.#store;
       const saved = await store.listState?.();
       if (saved?.truncated || saved?.unreadable)
-        throw Error("Work inventory is incomplete. Retry Save As lineage after repairing the store.");
+        throw Error(
+          "Work inventory is incomplete. Retry Save As lineage after repairing the store.",
+        );
       const routes = new Set([
         ...this.#registry.keys(),
         ...(saved?.records.map((row) => row.route) ?? []),
       ]);
-      const planned = [];
+      const planned: {
+        route: string;
+        fromTargetKey: string;
+        toTargetKey: string;
+        expectedSource: NonNullable<Awaited<ReturnType<RouteDocumentStore["getState"]>>>;
+        occupied: boolean;
+      }[] = [];
       for (const { from, to } of moves) {
         if (from === to) continue;
         for (const route of routes) {
           const fromTargetKey = workKey(bindWork(route, from));
           const toTargetKey = workKey(bindWork(route, to));
+          // One batch may carry a chain (a→b, b→c): a later hop continues the earlier move, so the
+          // one record moves a straight to c, and a key the batch vacates is no destination clash.
+          const chained = planned.find(
+            (move) => move.route === route && move.toTargetKey === fromTargetKey,
+          );
+          const vacated = planned.some(
+            (move) => move.route === route && move.fromTargetKey === toTargetKey,
+          );
+          const occupied =
+            !vacated && (await store.getState({ route, targetKey: toTargetKey })) != null;
+          if (chained) {
+            chained.toTargetKey = toTargetKey;
+            chained.occupied ||= occupied;
+            continue;
+          }
           const expectedSource = await store.getState({ route, targetKey: fromTargetKey });
           if (expectedSource == null) continue;
-          const occupied = (await store.getState({ route, targetKey: toTargetKey })) != null;
           planned.push({ route, fromTargetKey, toTargetKey, expectedSource, occupied });
         }
       }
@@ -1525,7 +1547,8 @@ export class RouteWorkspace {
         if (planned.length && !(await store.moveState({ moves: planned }))) {
           const raced = [];
           for (const { route, toTargetKey } of planned)
-            if ((await store.getState({ route, targetKey: toTargetKey })) != null) raced.push(route);
+            if ((await store.getState({ route, targetKey: toTargetKey })) != null)
+              raced.push(route);
           if (!raced.length)
             throw Error("Work changed during Save As lineage. Retry the roster ingest.");
           const error = Error(`Save As Work destination is occupied for '${raced.join("', '")}'.`);

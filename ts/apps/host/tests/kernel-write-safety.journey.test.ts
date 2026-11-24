@@ -523,10 +523,11 @@ test("E7 recovery reads the original native UUID and never dispatches a second w
     f.native.makeLostReplyRecoverable();
     const connection = await f.native.connect();
     await f.native.deliverLostReply(connection);
-    // The connect itself asks; a second caller of recover would only race it.
+    // The connect itself asks; a second caller of recover would only race it. Recovery never re-runs
+    // the executor, so with its step answered the row is incomplete, not a guessed success.
     await vi.waitFor(
       async () =>
-        expect(await f.native.journal.wait(original.id)).toMatchObject({ state: "succeeded" }),
+        expect(await f.native.journal.wait(original.id)).toMatchObject({ state: "incomplete" }),
       { timeout: 10_000 },
     );
     // The fake pid is already dead, so its late socket reply may be unknown to the mailbox.
@@ -542,7 +543,7 @@ test("E7 recovery reads the original native UUID and never dispatches a second w
         }),
       ]),
     });
-    expect(await f.native.journal.wait(original.id)).toMatchObject({ state: "succeeded" });
+    expect(await f.native.journal.wait(original.id)).toMatchObject({ state: "incomplete" });
     expect(f.native.calls.filter((c) => c.key === "revit.apply.parameter-links")).toHaveLength(1);
   } finally {
     await f.close();
@@ -572,7 +573,7 @@ test("C6 a bridge connect settles a lost reply's row with one SDK read and no se
     await f.native.connect();
     await vi.waitFor(
       async () =>
-        expect(await f.native.journal.wait(original.id)).toMatchObject({ state: "succeeded" }),
+        expect(await f.native.journal.wait(original.id)).toMatchObject({ state: "incomplete" }),
       { timeout: 10_000 },
     );
     const settled = await f.native.journal.wait(original.id);

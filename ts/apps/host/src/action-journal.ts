@@ -15,6 +15,7 @@ import { readScope } from "@pe/host-internal/dispatch";
 import { commandCatalogAxes } from "@pe/agent-contracts/command-axes";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 
+const recoveredOnly = "A recovered action only retires its Work; submit a new action for the rest";
 // A row key is any command's: widen the catalog so an uncatalogued key reads undefined.
 const catalogAxes: Readonly<Record<string, { readonly effect: string }>> = commandCatalogAxes;
 import { validateNativeInput } from "./native-input.ts";
@@ -2015,7 +2016,13 @@ export class ActionJournal implements ReceiptReader {
         retired: result.retired.length,
       }));
     }
-    if (!steps.length) return;
+    // A recovery that declared a retirement says so once, even when nothing was left to retire.
+    const held = this.rows.get(id);
+    const resettle =
+      via === "recovery" &&
+      executor.retire !== undefined &&
+      !(held && "error" in held && held.error === recoveredOnly);
+    if (!steps.length && !resettle) return;
     await this.serial(async () => {
       const current = this.rows.get(id)!;
       const next = actionReceiptSchema.parse({
@@ -2023,7 +2030,7 @@ export class ActionJournal implements ReceiptReader {
           ? {
               ...unsettled(current),
               state: "incomplete",
-              error: "A recovered action only retires its Work; submit a new action for the rest",
+              error: recoveredOnly,
               status: 503,
               result: null,
             }
