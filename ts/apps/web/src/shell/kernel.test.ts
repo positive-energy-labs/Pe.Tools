@@ -252,6 +252,45 @@ test("contributions publish through their own route lease and withdraw on retire
   unsubscribe();
 });
 
+test("a hidden Place cannot publish a drawing and must publish again after reveal", () => {
+  const { root } = kernel();
+  const route = routeViewRoutes[0];
+  if (!route) throw Error("Expected a registered route");
+  let visible = true;
+  root.reach("entry");
+  const place = root.attach(route, { entry: () => "entry", current: () => visible }, () => "place");
+  const apply = vi.fn(() => ({
+    ok: false as const,
+    refusal: { code: "not-ready" as const, message: "probe" },
+  }));
+  const draw = (label: string) =>
+    place.publish({
+      route,
+      surface: "route",
+      visible: true,
+      page: {},
+      context: {},
+      facts: { label },
+      apply,
+    });
+  draw("before");
+  const before = root.publications.read()[0];
+  if (!before) throw Error("Expected a drawing");
+
+  visible = false;
+  draw("hidden");
+  expect(root.publications.read()[0]).toBe(before);
+  expect(before.current()).toBe(false);
+
+  root.reach("other");
+  visible = true;
+  root.reach("entry");
+  before.view.apply({});
+  expect(apply).not.toHaveBeenCalled();
+  draw("after");
+  expect(root.publications.read()[0]?.view.facts).toEqual({ label: "after" });
+});
+
 test("records a real frame admission witness for KernelComposition", () => {
   const events: RuntimeTraceEvent[] = [];
   const stop = setRuntimeTraceSink((event) => events.push(event));

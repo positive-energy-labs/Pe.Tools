@@ -301,6 +301,23 @@ test("A roster receipt from a retired admission instance cannot settle a fresh r
   expect(admissionVisible(load(fresh, fields))).toEqual(fields);
 });
 
+test("A roster receipt cannot settle a later claim with the same token and fence", () => {
+  const fields = { plan: "one" };
+  let state = claim(start(address(a, fields)));
+  let seed = 0x1313;
+  for (let trial = 0; trial < 32; trial++) {
+    if (state.binding.phase !== "loading") throw Error("Expected a roster claim");
+    const read = state.binding.read;
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    state = claim(inventory(state, cut([{ key: a, fence: fence(`other-${seed}`) }])));
+    state = claim(inventory(state, cut()));
+    expect(advanceAdmission(state, { kind: "roster-ready", read, allowed: allowed(fields) })).toBe(
+      state,
+    );
+    expect(admissionVisible(load(state, fields))).toEqual(fields);
+  }
+});
+
 test.each(["detach", "clone"] as const)(
   "%s begins an empty lifetime without moving the source",
   (kind) => {
