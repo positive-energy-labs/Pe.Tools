@@ -377,6 +377,7 @@ function reading(sources: () => NoticeSources) {
   let subscriptions = 0;
   const feed = createNoticeFeed({
     build: () => ({ id: 41, rows: noticeRows(sources(), NOW) }),
+    commit: (built) => built,
     subscribe: (fire) => {
       subscriptions++;
       changed = fire;

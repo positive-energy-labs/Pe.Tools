@@ -1454,9 +1454,20 @@ function* hostPeRoutes(
   const shell = openShellState();
   const inventoryInput: { current?: object; committed?: object } = {};
   let headInput = {};
-  let committedMachine:
-    | { inputs: Partial<ShellVector>; value: NonNullable<NoticeSources["machine"]> }
-    | undefined;
+  type Census = {
+    inputs: Partial<ShellVector>;
+    roster: object | undefined;
+    heads: object;
+    value: NonNullable<NoticeSources["machine"]>;
+  };
+  let committedMachine: Census | undefined;
+  /** A finished census waiting for the feed's commit, which lands its frame with its rows. */
+  let pendingMachine: Census | undefined;
+  // A census still describes the shell when nothing it read moved since.
+  const holds = (census: Census) =>
+    shell.matches(census.inputs) &&
+    census.roster === inventoryInput.current &&
+    census.heads === headInput;
   const workInputs = () => {
     const current = shell.read();
     return { Inventory: current.Inventory.basis, Threads: current.Threads.basis };
@@ -1465,33 +1476,41 @@ function* hostPeRoutes(
     receipts: Map<string, NoticeSources["receipts"][number]>;
     works?: { inputs: Partial<ShellVector>; value: NoticeSources["works"] };
   } = { receipts: new Map() };
-  /** Pure: the notice rows from the host's own stores and the last Machine census committed. */
+  /** Pure: the notice rows from the host's own stores and the census they commit with. */
   const noticeDrafts = () => {
     const works = noticeCache.works;
+    const pending = pendingMachine && holds(pendingMachine) ? pendingMachine : undefined;
     return noticeRows(
       {
         threads: threads.historySnapshot(),
         receipts: [...noticeCache.receipts.values()],
         works: works && shell.matches(works.inputs) ? works.value : [],
         machine:
-          committedMachine &&
+          pending?.value ??
+          (committedMachine &&
           shell.read().Machine.outcome.kind === "success" &&
           shell.matches(committedMachine.inputs)
             ? committedMachine.value
-            : null,
+            : null),
         stored: storedNotices(hostState()),
         firmHomeUnavailable: contentRootsUnavailable(),
       },
       Date.now(),
     );
   };
-  // The rows the shell last committed: a Machine census commits its frame beside them, unbuilt.
-  let committedRows: ReturnType<typeof noticeDrafts> = [];
   const notices = createNoticeFeed({
-    // One build per change: the shell's Attention rows are this projection's, so it commits them.
-    build: () => {
-      committedRows = shell.project(threads.shellSnapshot(), noticeDrafts());
-      return { id: hostLog.last, rows: committedRows };
+    build: () => ({ id: hostLog.last, rows: noticeDrafts() }),
+    // The sole shell.project: one atomic commit of the rows and, after a census, its Machine frame.
+    commit: ({ id, rows }) => {
+      const census = pendingMachine && holds(pendingMachine) ? pendingMachine : undefined;
+      pendingMachine = undefined;
+      const committed = shell.project(
+        threads.shellSnapshot(),
+        [...rows],
+        census && { kind: "success", value: discoveryMachine(census.value) },
+      );
+      if (census) committedMachine = census;
+      return { id, rows: committed };
     },
     subscribe: (changed) => {
       const receipt = (r: Receipt) => {
@@ -1576,12 +1595,8 @@ function* hostPeRoutes(
         return (value) => {
           if (!shell.matches(inputs) || roster !== inventoryInput.current || heads !== headInput)
             return;
-          // The census commits its frame only; the feed's one Machine trigger rebuilds the rows.
-          committedRows = shell.project(threads.shellSnapshot(), committedRows, {
-            kind: "success",
-            value: discoveryMachine(value),
-          });
-          committedMachine = { inputs: { Inventory: inputs.Inventory }, value };
+          // The census commits nothing itself: the feed's one Machine trigger commits it with its rows.
+          pendingMachine = { inputs: { Inventory: inputs.Inventory }, roster, heads, value };
         };
       },
       fault: (fault) =>

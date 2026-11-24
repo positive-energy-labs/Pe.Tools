@@ -78,6 +78,7 @@ test("red (slice 6 seam c): the notices Reading serves one grouped feed snapshot
   try {
     feed = createNoticeFeed({
       build: () => ({ id: 0, tray: false, rows: [] }),
+      commit: (built) => built,
       subscribe: () => () => {},
     });
   } catch (error) {

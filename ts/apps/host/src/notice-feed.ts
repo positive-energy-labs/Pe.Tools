@@ -479,9 +479,15 @@ export function noticeRows(sources: NoticeSources, now: number): NoticeDraft[] {
   );
 }
 
+export interface NoticeFeedBuild {
+  readonly id: number;
+  readonly rows: readonly NoticeDraft[];
+}
 export interface NoticeFeedDeps {
-  /** The rows now, from the host's own stores, and the host log id they were read at. */
-  readonly build: () => { readonly id: number; readonly rows: readonly NoticeDraft[] };
+  /** Pure: the rows now, from the host's own stores, and the host log id they were read at. */
+  readonly build: () => NoticeFeedBuild;
+  /** The feed's one commit step: the rows the host holds (the shell's Attention) once committed. */
+  readonly commit: (built: NoticeFeedBuild) => NoticeFeedBuild;
   /** Fires whenever any source moved; the feed is rebuilt and published once per change. */
   readonly subscribe: (changed: () => void) => () => void;
 }
@@ -514,7 +520,9 @@ const threadOf = (row: NoticeRow) =>
 export function createNoticeFeed(deps: NoticeFeedDeps): NoticeFeedReading {
   const followers = new Set<{ tray: boolean; send: (feed: NoticeFeed) => void }>();
   const beats = new Map<string, ThreadPresence & { at: number }>();
-  let feed: ReturnType<NoticeFeedDeps["build"]> | undefined;
+  let feed: NoticeFeedBuild | undefined;
+  // Every feed the followers see is the committed one: build (pure), then the one commit.
+  const rebuild = () => (feed = deps.commit(deps.build()));
   let timer: ReturnType<typeof setTimeout> | undefined;
   /** The sources are watched only while someone follows; the last to leave lets them go. */
   let unsubscribe: (() => void) | undefined;
@@ -528,7 +536,7 @@ export function createNoticeFeed(deps: NoticeFeedDeps): NoticeFeedReading {
   };
   function publish(only?: "tray") {
     if (!followers.size) return;
-    feed ??= deps.build();
+    feed ??= rebuild();
     const { id, rows } = feed;
     const attended = looking();
     const tray = trays() > 0;
@@ -548,7 +556,7 @@ export function createNoticeFeed(deps: NoticeFeedDeps): NoticeFeedReading {
     // ponytail: a 50 ms settle, so a turn's end (its events, then its receipts) builds one feed.
     timer ??= setTimeout(() => {
       timer = undefined;
-      feed = deps.build();
+      rebuild();
       publish();
     }, SETTLE_MS);
   };
@@ -564,7 +572,7 @@ export function createNoticeFeed(deps: NoticeFeedDeps): NoticeFeedReading {
     start() {
       started = true;
       unsubscribe ??= deps.subscribe(changed);
-      feed ??= deps.build();
+      feed ??= rebuild();
     },
     observe(request, publish_, _after) {
       // A snapshot is the whole feed: there is nothing to replay from a cursor.
@@ -586,7 +594,7 @@ export function createNoticeFeed(deps: NoticeFeedDeps): NoticeFeedReading {
       // A tray arriving changes every follower's `tray`; anyone else gets only its own first frame.
       if (follower.tray) publish();
       else {
-        feed ??= deps.build();
+        feed ??= rebuild();
         follower.send({ id: feed.id, rows: [...feed.rows], tray: trays() > 0 });
       }
       return () => {

@@ -13,7 +13,7 @@ import { HostDocumentMarks } from "../src/document-marks.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { Spawner } from "../src/harness/spawner.ts";
 import { MachineOwner, unavailableShare } from "../src/machine.ts";
-import { noticeRows } from "../src/notice-feed.ts";
+import { noticeRows, type NoticeFeedDeps } from "../src/notice-feed.ts";
 import { makeHostPeRoutes } from "../src/pe-routes.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
@@ -26,9 +26,17 @@ import {
   type PromiseMachineSources,
 } from "./effect-test.ts";
 
+const feedDeps: NoticeFeedDeps[] = [];
 vi.mock("../src/notice-feed.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/notice-feed.ts")>();
-  return { ...actual, noticeRows: vi.fn(actual.noticeRows) };
+  return {
+    ...actual,
+    noticeRows: vi.fn(actual.noticeRows),
+    createNoticeFeed: (deps: NoticeFeedDeps) => {
+      feedDeps.push(deps);
+      return actual.createNoticeFeed(deps);
+    },
+  };
 });
 
 const update = {
@@ -94,7 +102,7 @@ test("a Machine sampling tick moves only the sample; an actionable change moves 
   }
 });
 
-test("one Machine census builds the notice rows exactly once", async () => {
+test("one Machine census builds its rows once, purely, and commits frame and rows atomically", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pe-notice-census-"));
   const previousLocalAppData = process.env.LOCALAPPDATA;
   process.env.LOCALAPPDATA = directory;
@@ -116,7 +124,7 @@ test("one Machine census builds the notice rows exactly once", async () => {
             stamps: { host: null, web: null },
           });
           yield* Effect.addFinalizer(() => Effect.promise(() => telemetry.close()));
-          const { notices, machineSpec } = yield* makeHostPeRoutes(
+          const { notices, machineSpec, shell } = yield* makeHostPeRoutes(
             "http://127.0.0.1:0",
             bridge,
             registryService(),
@@ -141,14 +149,41 @@ test("one Machine census builds the notice rows exactly once", async () => {
             ),
             MachineOwner,
           );
+          const deps = feedDeps.at(-1)!;
+          const project = vi.spyOn(shell, "project");
           notices.start();
           yield* live.refresh;
           yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 120)));
+          // The builder is pure: building the feed touches no shell state.
+          project.mockClear();
+          deps.build();
+          expect(project).not.toHaveBeenCalled();
+          const before = shell.read();
           vi.mocked(noticeRows).mockClear();
           census.failing = true;
-          yield* live.refresh;
-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 120)));
+          vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+          try {
+            yield* live.refresh;
+            // Inside the 50 ms settle the census has committed nothing: frame and rows are both old.
+            expect(project).not.toHaveBeenCalled();
+            expect(shell.read().Machine).toBe(before.Machine);
+            expect(shell.read().Attention).toBe(before.Attention);
+            vi.advanceTimersByTime(60);
+          } finally {
+            vi.useRealTimers();
+          }
           expect(vi.mocked(noticeRows)).toHaveBeenCalledTimes(1);
+          // One commit carries the new frame and the rows built for it.
+          expect(project).toHaveBeenCalledTimes(1);
+          const [, rows, frame] = project.mock.calls[0]!;
+          expect(frame?.kind).toBe("success");
+          expect(rows).toEqual(vi.mocked(noticeRows).mock.results[0]!.value);
+          const after = shell.read();
+          expect(after.Machine).not.toBe(before.Machine);
+          expect(after.Machine.outcome).toMatchObject({
+            kind: "success",
+            value: { legs: { sessions: { error: "Error: census unavailable" } } },
+          });
           notices.close();
         }),
       ).pipe(
