@@ -47,13 +47,23 @@ function memoryStore() {
   const key = (targetKey: string, route: string) => `${targetKey}\0${route}`;
   const store: RouteDocumentStore = {
     getState: async ({ targetKey, route }) => structuredClone(state.get(key(targetKey, route))),
-    moveState: async ({ fromTargetKey, toTargetKey, route, expectedSource }) => {
-      const from = key(fromTargetKey, route);
-      const to = key(toTargetKey, route);
-      if (state.get(to) != null || !isDeepStrictEqual(state.get(from), expectedSource))
+    moveState: async ({ moves }) => {
+      const pairs = moves.map((move) => ({
+        ...move,
+        from: key(move.fromTargetKey, move.route),
+        to: key(move.toTargetKey, move.route),
+      }));
+      if (
+        pairs.some(
+          ({ from, to, expectedSource }) =>
+            state.get(to) != null || !isDeepStrictEqual(state.get(from), expectedSource),
+        )
+      )
         return false;
-      state.set(to, state.get(from));
-      state.delete(from);
+      for (const { from, to } of pairs) {
+        state.set(to, state.get(from));
+        state.delete(from);
+      }
       return true;
     },
     setState: async ({ targetKey, route, value }) => {

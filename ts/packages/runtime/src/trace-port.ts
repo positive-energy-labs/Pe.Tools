@@ -68,6 +68,19 @@ type RuntimeTraceInput =
       readonly bases: ShellVector;
       readonly outcome: ShellActRefusal | { readonly kind: "dispatched" };
     }
+  /** shell-state.ts applyingLineage changed: a Save As store move began or ended. */
+  | { readonly kind: "shell-lineage"; readonly applying: boolean }
+  /** One Save As record committed for these routes, then each route replayed (WorkCommit.tla). */
+  | { readonly kind: "work-move"; readonly phase: "commit"; readonly routes: readonly string[] }
+  | { readonly kind: "work-move"; readonly phase: "replay"; readonly route: string }
+  /** A command's declared retirement ran, from its own attempt or from recovery's stored data. */
+  | {
+      readonly kind: "work-retire";
+      readonly action: number;
+      readonly via: "attempt" | "recovery";
+      readonly paths: number;
+      readonly retired: number;
+    }
   | { readonly kind: "basis"; readonly incoming: ReadingMark; readonly current: ReadingMark }
   | {
       readonly kind: "transition-admission";

@@ -71,12 +71,17 @@ export interface RouteDocumentStore {
   /** Visit retired addresses without decoding their value; unreadable files stay in place. */
   retireRoutes?(routes: ReadonlySet<string>): Promise<void>;
   getState(input: { targetKey: string; route: string }): Promise<unknown>;
-  /** Compare the source and vacant destination, then publish their re-key as one change. */
+  /**
+   * Compare every source and vacant destination, then publish all their re-keys as one change:
+   * a crash leaves every route moved or none (WorkCommit.tla NoSplit).
+   */
   moveState(input: {
-    route: string;
-    fromTargetKey: string;
-    toTargetKey: string;
-    expectedSource: unknown;
+    moves: readonly {
+      route: string;
+      fromTargetKey: string;
+      toTargetKey: string;
+      expectedSource: unknown;
+    }[];
   }): Promise<boolean>;
   /**
    * `value: null` sets the stored Work aside with its bytes kept and one notice. With a `reason`
@@ -213,6 +218,8 @@ export class RouteWorkspace {
   // ponytail: serialize this host workspace; use store transactions if parallel writes become necessary.
   #tail = Promise.resolve();
   #lineageBlocked = false;
+  /** An occupied-destination refusal, held until a Work write changes the store. */
+  readonly #heldLineage = new Map<string, Error>();
   readonly #listeners = new Set<(event: RouteWorkspaceEvent) => void>();
   readonly #reads = new OwnerReads();
   readonly #acceptedListeners = new Map<string, Set<(ack: WorkWriteAck) => void>>();
@@ -574,7 +581,10 @@ export class RouteWorkspace {
     return this.#read(scope, route, true);
   }
 
-  /** Legacy inspection only. Semantic command and graph inputs use read with their context. */
+  /**
+   * The current stored Work without a capture, for host-owned reconciliation (the action journal's
+   * retirement and Families readback). Semantic command and graph inputs use read with their context.
+   */
   async readUncaptured(scope: WorkKey, route: string) {
     if (this.options.recorded) throw Error("Uncaptured Work inspection cannot serve a recording");
     return this.#read(scope, route, false);
@@ -1473,42 +1483,58 @@ export class RouteWorkspace {
     return envelope;
   }
 
-  /** Share the ordinary Work queue through the final shell commit. A retry sees already moved rows. */
+  /**
+   * Move every route's Work in one store commit, then run the shell commit inside the same Work
+   * turn. A retry sees already moved rows. An occupied destination refuses the whole Save As
+   * before any Work is blocked, and the refusal is held until a Work write changes the store.
+   */
   applyDocumentLineage(moves: readonly LineageWorkMove[], publish: () => void): Promise<void> {
+    const held = canonicalRouteInput(moves);
     return this.#serialized(async () => {
+      const refusal = this.#heldLineage.get(held);
+      if (refusal) throw refusal;
+      await this.ready;
+      const store = this.#store;
+      const saved = await store.listState?.();
+      if (saved?.truncated || saved?.unreadable)
+        throw Error("Work inventory is incomplete. Retry Save As lineage after repairing the store.");
+      const routes = new Set([
+        ...this.#registry.keys(),
+        ...(saved?.records.map((row) => row.route) ?? []),
+      ]);
+      const planned = [];
+      for (const { from, to } of moves) {
+        if (from === to) continue;
+        for (const route of routes) {
+          const fromTargetKey = workKey(bindWork(route, from));
+          const toTargetKey = workKey(bindWork(route, to));
+          const expectedSource = await store.getState({ route, targetKey: fromTargetKey });
+          if (expectedSource == null) continue;
+          const occupied = (await store.getState({ route, targetKey: toTargetKey })) != null;
+          planned.push({ route, fromTargetKey, toTargetKey, expectedSource, occupied });
+        }
+      }
+      const occupied = planned.filter((move) => move.occupied).map(({ route }) => route);
+      if (occupied.length) {
+        const error = Error(`Save As Work destination is occupied for '${occupied.join("', '")}'.`);
+        this.#heldLineage.set(held, error);
+        throw error;
+      }
       this.#lineageBlocked = true;
       try {
-        await this.ready;
-        const store = this.#store;
-        const saved = await store.listState?.();
-        if (saved?.truncated || saved?.unreadable)
-          throw Error(
-            "Work inventory is incomplete. Retry Save As lineage after repairing the store.",
-          );
-        const routes = new Set([
-          ...this.#registry.keys(),
-          ...(saved?.records.map((row) => row.route) ?? []),
-        ]);
-        for (const { from, to } of moves) {
-          if (from === to) continue;
-          for (const route of routes) {
-            const toTargetKey = workKey(bindWork(route, to));
-            const fromTargetKey = workKey(bindWork(route, from));
-            const expectedSource = await store.getState({ route, targetKey: fromTargetKey });
-            if (expectedSource == null) continue;
-            const destination = { route, targetKey: toTargetKey };
-            const occupied = (await store.getState(destination)) != null;
-            if (
-              occupied ||
-              !(await store.moveState({ route, fromTargetKey, toTargetKey, expectedSource }))
-            ) {
-              if (occupied || (await store.getState(destination)) != null)
-                throw Error(`Save As Work destination is occupied for '${route}'.`);
-              throw Error("Work changed during Save As lineage. Retry the roster ingest.");
-            }
-            this.#inverses.delete(fromTargetKey);
-            this.#inverses.delete(toTargetKey);
-          }
+        if (planned.length && !(await store.moveState({ moves: planned }))) {
+          const raced = [];
+          for (const { route, toTargetKey } of planned)
+            if ((await store.getState({ route, targetKey: toTargetKey })) != null) raced.push(route);
+          if (!raced.length)
+            throw Error("Work changed during Save As lineage. Retry the roster ingest.");
+          const error = Error(`Save As Work destination is occupied for '${raced.join("', '")}'.`);
+          this.#heldLineage.set(held, error);
+          throw error;
+        }
+        for (const { fromTargetKey, toTargetKey } of planned) {
+          this.#inverses.delete(fromTargetKey);
+          this.#inverses.delete(toTargetKey);
         }
         publish();
       } finally {
@@ -1578,6 +1604,7 @@ export class RouteWorkspace {
   }
 
   async #publish(event: RouteWorkspaceEvent): Promise<void> {
+    this.#heldLineage.clear();
     for (const listener of this.#listeners) {
       try {
         listener(structuredClone(event));

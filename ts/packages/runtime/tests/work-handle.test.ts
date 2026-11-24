@@ -22,14 +22,17 @@ test("a Page-less catalog owner returns its one canonical handle after the store
       store: {
         getState: async ({ targetKey, route }) =>
           structuredClone(state.get(`${targetKey}\0${route}`)),
-        moveState: async ({ fromTargetKey, toTargetKey, route, expectedSource }) => {
-          const from = `${fromTargetKey}\0${route}`;
-          const to = `${toTargetKey}\0${route}`;
-          if (state.get(to) != null || !isDeepStrictEqual(state.get(from), expectedSource))
-            return false;
-          state.set(to, state.get(from));
-          state.delete(from);
-          return true;
+        moveState: async ({ moves }) => {
+          const ready = moves.every(
+            ({ fromTargetKey, toTargetKey, route, expectedSource }) =>
+              state.get(`${toTargetKey}\0${route}`) == null &&
+              isDeepStrictEqual(state.get(`${fromTargetKey}\0${route}`), expectedSource),
+          );
+          for (const { fromTargetKey, toTargetKey, route } of ready ? moves : []) {
+            state.set(`${toTargetKey}\0${route}`, state.get(`${fromTargetKey}\0${route}`));
+            state.delete(`${fromTargetKey}\0${route}`);
+          }
+          return ready;
         },
         setState: async ({ targetKey, route, value }) =>
           void state.set(`${targetKey}\0${route}`, value),

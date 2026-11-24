@@ -114,7 +114,7 @@ test.each(["before", "after"] as const)(
         .update(`${to.route}:${to.targetKey}`)
         .digest("hex");
       interleave.failPublish =
-        point === "before" ? "pending-work-move.json" : `${destinationFile}.json`;
+        point === "before" ? "pending-work-moves.json" : `${destinationFile}.json`;
       await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow(
         "interrupted publication",
       );
@@ -167,6 +167,61 @@ test("Save As preserves the competing destination writer after observing an empt
   }
 });
 
+test("a crash between routes during Save As leaves every route moved or none", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-work-move-routes-"));
+  try {
+    const { store, move, registrations } = await saveAsFixture(dir);
+    const second = "save-as-second";
+    const routes = [registrations[0]!.spec.route, second];
+    const workspace = new RouteWorkspace({
+      registrations: [...registrations, { spec: { ...registrations[0]!.spec, route: second } }],
+      store,
+    });
+    await workspace.apply(bindWork(second, move.from), second, "human", [{ path: ["count"], value: 9 }], 0);
+    const keyOf = (route: string, key: typeof move.from) => ({
+      route,
+      targetKey: workKey(bindWork(route, key)),
+    });
+    const before = await Promise.all(routes.map((route) => store.getState(keyOf(route, move.from))));
+    // The host dies while the second route's destination is being published.
+    const lastFile = createHash("sha256")
+      .update(`${second}:${keyOf(second, move.to).targetKey}`)
+      .digest("hex");
+    interleave.failPublish = `${lastFile}.json`;
+    await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow(
+      "interrupted publication",
+    );
+    const restarted = fileRouteDocumentStore(stateFixture(dir));
+    const moved = await Promise.all(routes.map((route) => restarted.getState(keyOf(route, move.to))));
+    const left = await Promise.all(routes.map((route) => restarted.getState(keyOf(route, move.from))));
+    expect({ moved, left }).toEqual({ moved: before, left: [null, null] });
+  } finally {
+    interleave.failPublish = null;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an occupied Save As is held, never blocks Work, and re-evaluates after a Work write", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-work-move-held-"));
+  try {
+    const { store, workspace, destination, from, to, move } = await saveAsFixture(dir);
+    await workspace.apply(destination, to.route, "human", [{ path: ["count"], value: 3 }], 0);
+    const lists = vi.spyOn(store, "listState");
+    await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow("occupied");
+    await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow("occupied");
+    expect(lists).toHaveBeenCalledTimes(1);
+    // Unrelated Work keeps landing while the refusal is held.
+    await expect(
+      workspace.apply(destination, to.route, "human", [{ path: ["count"], value: 4 }], 1),
+    ).resolves.toMatchObject({ ok: true });
+    await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow("occupied");
+    expect(lists).toHaveBeenCalledTimes(2);
+    expect(await store.getState(from)).toMatchObject({ doc: { count: 7 } });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a Work move compares the source again before committing", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-work-move-source-race-"));
   try {
@@ -176,10 +231,14 @@ test("a Work move compares the source again before committing", async () => {
     await fileRouteDocumentStore(stateFixture(dir)).setState({ ...from, value: competing });
     expect(
       await store.moveState({
-        route: to.route,
-        fromTargetKey: from.targetKey,
-        toTargetKey: to.targetKey,
-        expectedSource,
+        moves: [
+          {
+            route: to.route,
+            fromTargetKey: from.targetKey,
+            toTargetKey: to.targetKey,
+            expectedSource,
+          },
+        ],
       }),
     ).toBe(false);
     expect(await store.getState(from)).toEqual(competing);
