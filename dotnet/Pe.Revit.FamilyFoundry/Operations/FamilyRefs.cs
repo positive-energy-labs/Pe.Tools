@@ -256,6 +256,24 @@ internal static class FamilyRefs {
         return v is > 1e-9 ? v.Value : 1.0; // ponytail: seed only; the labeled dimension owns the truth after regen
     }
 
+    /// <summary>
+    ///     Give every type that reads no value for a label's parameter the drawn dimension, before the label binds. A
+    ///     parameter whose formula lands after dimensions, or that a type leaves blank, reads 0 there; once the label binds
+    ///     Revit cannot hold a type whose geometry that collapses (a zero-long reference line) and silently keeps another
+    ///     type's whole row (seen on the CAP air handlers 2026-11-23). The formula or the type's own value replaces the
+    ///     seed later.
+    /// </summary>
+    public static void SeedLabels(Document doc, IEnumerable<(Dimension Dimension, FamilyParameter Parameter)> labels) {
+        var fm = doc.FamilyManager;
+        var current = fm.CurrentType;
+        foreach (var (dimension, parameter) in labels.Where(l => string.IsNullOrEmpty(l.Parameter.Formula)).ToList())
+            foreach (var type in fm.Types.Cast<FamilyType>().Where(t => !(t.AsDouble(parameter) > 1e-9)).ToList()) {
+                fm.CurrentType = type;
+                fm.Set(parameter, dimension.Value ?? 1.0);
+            }
+        if (current is not null && fm.CurrentType?.Name != current.Name) fm.CurrentType = current;
+    }
+
     public static void Associate(Document doc, Parameter target, string reference, List<LogEntry> logs, string key) {
         var source = Param(doc, reference);
         var fm = doc.FamilyManager;

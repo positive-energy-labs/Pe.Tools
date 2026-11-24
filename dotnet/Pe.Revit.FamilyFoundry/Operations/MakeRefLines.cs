@@ -53,21 +53,11 @@ public sealed class MakeRefLines((string Name, FamilyModelRefLine Spec)[] lines,
                     var dim = doc.Document.FamilyCreate.NewAngularDimension(view, arc, FamilyRefs.Resolve(doc, fromName).Reference, curve.GeometryCurve.Reference);
                     labels.Add((dim, FamilyRefs.Param(doc, label)));
                 }
-                logs.Add(new LogEntry(name).Success($"Created on {spec.On} from {spec.From[0]} × {spec.From[1]}."));
+                logs.Add(new LogEntry(name).Success($"Created on {spec.On} from {spec.From[0]} × {spec.From[1]}{(spec.To is { } pins ? $" to {pins[0]} × {pins[1]}" : "")}."));
             } catch (Exception ex) { logs.Add(new LogEntry(name).Error(ex)); }
         }
-        // A line cannot be zero long. A length parameter whose formula lands after dimensions, or that a type leaves
-        // blank, reads 0 on that type, and once the label binds Revit cannot hold the type: it silently keeps another
-        // type's whole row (seen on the CAP air handlers 2026-11-23). Every such type takes the drawn length first; the
-        // formula or the type's own value replaces it later.
-        var fm = doc.FamilyManager;
-        var current = fm.CurrentType;
-        foreach (var (dimension, parameter) in labels.Where(l => l.Item1.DimensionShape == DimensionShape.Linear && string.IsNullOrEmpty(l.Item2.Formula)))
-            foreach (var type in fm.Types.Cast<FamilyType>().Where(t => !(t.AsDouble(parameter) > 1e-9)).ToList()) {
-                fm.CurrentType = type;
-                fm.Set(parameter, dimension.Value ?? 1.0);
-            }
-        if (current is not null && fm.CurrentType?.Name != current.Name) fm.CurrentType = current;
+        // A line cannot be zero long, so every type that reads no length takes the drawn one before the label binds.
+        FamilyRefs.SeedLabels(doc, labels.Where(l => l.Item1.DimensionShape == DimensionShape.Linear));
         doc.LabelDimensions(labels);
         return new OperationLog(this.Name, logs);
     }
