@@ -1,7 +1,7 @@
 ---- MODULE TraceShellReadings ----
 EXTENDS KernelBasis, Sequences, FiniteSets, TLC
 
-CONSTANT Trace
+CONSTANTS Trace, InventoryPrefix, JsonNull
 VARIABLES cursor, host, seen, subscribers, valid
 traceVars == <<cursor, host, seen, subscribers, valid>>
 
@@ -24,12 +24,14 @@ CommitFrames(transfer, cut) ==
     /\ \A i \in 1..Len(transfer.frames) :
         LET frame == NormalizeFrame(transfer.frames[i])
         IN frame.vector = Vector(cut)
-InventoryIdentity(cut) ==
-    LET outcome == cut.Inventory.outcome
+InventoryIdentity(frame) ==
+    LET outcome == frame.outcome
     IN IF outcome.kind = "success"
        THEN <<outcome.value.documents, outcome.value.saveAs>>
        ELSE <<>>
-Roster(cut) == IF InventoryIdentity(cut) = <<>> THEN <<>> ELSE InventoryIdentity(cut)[1]
+Roster(cut) ==
+    LET identity == InventoryIdentity(cut.Inventory)
+    IN IF identity = <<>> THEN <<>> ELSE identity[1]
 Documents(cut) == {Roster(cut)[i].key : i \in 1..Len(Roster(cut))}
 FieldMemory(cut) == cut.Places.outcome.value.fields
 Clients == {Trace[i].subscriber : i \in {j \in 1..Len(Trace) : Trace[j].kind = "shell-delivery"}}
@@ -75,15 +77,15 @@ TraceInit ==
     /\ valid = CutReady(host)
 
 BasisMap(raw) == [d \in DOMAIN raw |-> BasisOf(raw[d])]
-InventoryIdentityChanged(i) ==
-    LET old == seen[i - 1].Inventory.basis
-        new == seen[i].Inventory.basis
-    IN old.inc # new.inc \/ old.epoch # new.epoch \/
-       InventoryIdentity(seen[i - 1]) # InventoryIdentity(seen[i])
+InventoryIdentityChanged(old, new) ==
+    \/ old.basis.inc # new.basis.inc
+    \/ old.basis.epoch # new.basis.epoch
+    \/ InventoryIdentity(old) # InventoryIdentity(new)
 InventoryLow(i) ==
-    seen[CHOOSE j \in 1..i :
-        /\ (j = 1 \/ InventoryIdentityChanged(j))
-        /\ ~\E k \in (j + 1)..i : InventoryIdentityChanged(k)].Inventory.basis
+    LET history == InventoryPrefix \o [j \in 1..i |-> seen[j].Inventory]
+        changed == {j \in 2..Len(history) : InventoryIdentityChanged(history[j - 1], history[j])}
+        last == CHOOSE j \in changed \cup {1} : \A k \in changed : k <= j
+    IN history[last].basis
 Required(kind) ==
     CASE kind = "replace-tabs" -> {"Places"}
       [] kind = "select-thread" -> {"Threads"}
@@ -123,7 +125,7 @@ ActRefusal(input, cut) ==
            IN IF target # "" THEN target ELSE IF rev # input.expected THEN "stale-revision" ELSE ""
       [] input.kind = "select-thread" ->
            LET heads == cut.Threads.outcome.value.heads
-           IN IF input.thread # "null" /\ ~\E i \in 1..Len(heads) : heads[i].id = input.thread
+           IN IF input.thread # JsonNull /\ ~\E i \in 1..Len(heads) : heads[i].id = input.thread
               THEN "missing" ELSE ""
       [] input.kind = "dispose-notice" ->
            LET attention == cut.Attention.outcome.value

@@ -57,10 +57,10 @@ test("Save As publishes the destination and fields in one commit, once", async (
   try {
     const shell = owner();
     const frames: ShellTransfer[] = [];
-    shell.subscribe((frame) => frames.push(frame));
     await shell.ingest(roster());
     const queued = reads(shell);
     await shell.ingest({ ...roster(), sessions: { sessions: [{ openDocuments: [] }] } });
+    shell.subscribe((frame) => frames.push(frame));
     expect(reads(shell).Inventory).not.toEqual(queued.Inventory);
     expect(
       shell.act({
@@ -103,6 +103,15 @@ test("Save As publishes the destination and fields in one commit, once", async (
     expect(
       shell.act({
         kind: "write-fields",
+        key: fromKey,
+        expected: 1,
+        reads: { ...reads(shell), Inventory: pre.Inventory },
+        fields: {},
+      }),
+    ).toEqual({ kind: "refused", reason: "stale-basis" });
+    expect(
+      shell.act({
+        kind: "write-fields",
         key: toKey,
         expected: 1,
         reads: reads(shell),
@@ -123,6 +132,14 @@ test("Save As publishes the destination and fields in one commit, once", async (
         fields: {},
       }).kind,
     ).toBe("committed");
+    const threadReads = { Threads: shell.read().Threads.basis };
+    expect(shell.act({ kind: "select-thread", thread: null, reads: threadReads }).kind).toBe(
+      "committed",
+    );
+    expect(shell.act({ kind: "select-thread", thread: "null", reads: threadReads })).toEqual({
+      kind: "refused",
+      reason: "missing",
+    });
     const trace = process.env.PE_SHELL_TRACE;
     if (trace) writeFileSync(trace, JSON.stringify(events));
   } finally {

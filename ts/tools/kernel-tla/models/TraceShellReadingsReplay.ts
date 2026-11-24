@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { z } from "zod";
 
 function tla(value: unknown): string {
-  if (value === null) return '"null"';
+  if (value === null) return "JsonNull";
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
   if (typeof value === "number" || typeof value === "string") return JSON.stringify(value);
   if (Array.isArray(value)) return "<<" + value.map(tla).join(", ") + ">>";
@@ -42,6 +42,11 @@ const firstFull = shellEvents.findIndex(
   (event) => event.kind === "shell-delivery" && event.transfer?.kind === "full",
 );
 if (firstFull < 0) throw Error("Shell capture did not reach a full delivery");
+// The first delivery supplies a complete cut. Earlier commits supply its Inventory history.
+const inventoryPrefix = shellEvents
+  .slice(0, firstFull)
+  .filter((event) => event.kind === "shell-commit")
+  .flatMap((event) => event.transfer?.frames.filter((frame) => frame.domain === "Inventory") ?? []);
 const events = shellEvents.slice(firstFull);
 const act = events.findIndex((event) => event.kind === "shell-act");
 const dispatch = events.findIndex((event) => event.kind === "shell-dispatch");
@@ -63,9 +68,14 @@ const model = [
   "---- MODULE " + name + " ----",
   "EXTENDS TraceShellReadings",
   "Events == " + tla(events),
+  "PriorInventory == <<" +
+    inventoryPrefix.map((frame) => "NormalizeFrame(" + tla(frame) + ")").join(", ") +
+    ">>",
   `BadAct == [Events EXCEPT ![${act + 1}].result = ("kind" :> "refused" @@ "reason" :> "stale-fence")]`,
   `BadDispatch == [Events EXCEPT ![${dispatch + 1}].outcome = ("kind" :> "refused" @@ "reason" :> "missing")]`,
   "ExactInventory(i) == seen[i].Inventory.basis",
+  "FirstDeliveryFloor(i) == seen[1].Inventory.basis",
+  "FirstInventoryFloor(i) == InventoryPrefix[1].basis",
   "SplitLineage == [Events EXCEPT ![" +
     (index + 1) +
     "].transfer.frames[" +
@@ -76,14 +86,24 @@ const model = [
   "====",
 ].join("\n");
 const cfg = (trace: string) =>
-  "INIT TraceInit\nNEXT TraceNext\nCONSTANT Trace <- " + trace + "\nINVARIANT TraceConforms\n";
+  "INIT TraceInit\nNEXT TraceNext\nCONSTANT Trace <- " +
+  trace +
+  "\nCONSTANT InventoryPrefix <- PriorInventory\nCONSTANT JsonNull = JsonNull\nINVARIANT TraceConforms\n";
+const floorMutant = (floor: string) =>
+  "\\* target: TraceConforms\n" + cfg("Events") + "CONSTANT InventoryLow <- " + floor + "\n";
 const files = {
   [name + ".tla"]: model,
   [name + ".cfg"]: cfg("Events"),
   [name + "__Mutant_UncheckedAct.cfg"]: "\\* target: TraceConforms\n" + cfg("BadAct"),
   [name + "__Mutant_UncheckedDispatch.cfg"]: "\\* target: TraceConforms\n" + cfg("BadDispatch"),
-  [name + "__Mutant_ExactInventory.cfg"]:
-    "\\* target: TraceConforms\n" + cfg("Events") + "CONSTANT InventoryLow <- ExactInventory\n",
+  [name + "__Mutant_ExactInventory.cfg"]: floorMutant("ExactInventory"),
+  // These mutants need a late subscriber and reads on both sides of an identity change.
+  ...(process.argv.includes("--floor-mutants")
+    ? {
+        [name + "__Mutant_HighInventoryFloor.cfg"]: floorMutant("FirstDeliveryFloor"),
+        [name + "__Mutant_LowInventoryFloor.cfg"]: floorMutant("FirstInventoryFloor"),
+      }
+    : {}),
   [name + "__Mutant_SplitLineage.cfg"]: "\\* target: TraceConforms\n" + cfg("SplitLineage"),
   ...(delta >= 0
     ? { [name + "__Mutant_SkippedDelta.cfg"]: "\\* target: TraceConforms\n" + cfg("SkippedDelta") }
