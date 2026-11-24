@@ -94,6 +94,10 @@ const kitRail: PaneRailRender = ({ side, axis, title, refusal, expands, expand }
 export const PaneRailContext = createContext<PaneRailFrame>({ render: kitRail, place: "track" });
 type Corners = Readonly<{ start: readonly ReactNode[]; end: readonly ReactNode[] }>;
 export const NO_CORNERS: Corners = { start: [], end: [] };
+/** A press or focus on a rail (a strip or a corner in another pane's head) reopens a side; it is
+ * not the person reaching the pane the corner sits in, so no split or frame counts it as focus. */
+export const reaches = (event: { target: EventTarget | null }) =>
+  !(event.target instanceof Element && event.target.closest('[data-slot="pane-rail"]'));
 /** Corners owed to the first pane head on each edge. A Pane draws them and gives its body none. */
 export const PaneCorners = createContext<Corners>(NO_CORNERS);
 
@@ -528,12 +532,28 @@ export function PaneSplit({ id, axis, start, end, resize, grow, solved, ground }
   const seam = cornered ? "0px" : "var(--gutter)";
   // A horizontal split passes each edge's corners to that side; a vertical one, both to its top.
   const inherited = useContext(PaneCorners);
+  // A folded side is hidden, so the side still open takes every corner owed to this split.
+  const hidden = railNode !== undefined ? folded : null;
   const cornersOf = (side: PaneSide): Corners => {
-    const own = cornered && folded !== side ? [railNode] : [];
-    const top = side === "start" || !bothSides;
+    if (side === hidden) return NO_CORNERS;
+    const own = cornered
+      ? [
+          <span
+            key={`${id}:${folded}`}
+            data-slot="pane-rail"
+            data-pane-rail-place="corner"
+            data-pane-rail-side={folded}
+            className="contents"
+          >
+            {railNode}
+          </span>,
+        ]
+      : [];
+    const survivor = !bothSides || hidden !== null;
+    const top = side === "start" || survivor;
     const passed = {
       start: top ? inherited.start : NO_CORNERS.start,
-      end: (horizontal ? side === "end" || !bothSides : top) ? inherited.end : NO_CORNERS.end,
+      end: (horizontal ? side === "end" || survivor : top) ? inherited.end : NO_CORNERS.end,
     };
     // Unchanged corners keep their identity, so an unfolded split re-renders no Pane.
     if (!own.length)
@@ -644,8 +664,8 @@ export function PaneSplit({ id, axis, start, end, resize, grow, solved, ground }
             child == null || rail ? "hidden" : "flex min-h-0 min-w-0 flex-col overflow-visible"
           }
           style={style}
-          onFocusCapture={() => state.focus(side)}
-          onPointerDownCapture={() => state.focus(side)}
+          onFocusCapture={(event) => reaches(event) && state.focus(side)}
+          onPointerDownCapture={(event) => reaches(event) && state.focus(side)}
         >
           {/* Responsive rails keep intrinsic measurements mounted so ancestors cannot oscillate.
               Explicit folds release effects and retain edits until the person expands them. */}
