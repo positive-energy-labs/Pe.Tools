@@ -131,7 +131,15 @@ for (const stale of s3Cases)
           ...state(fence),
           openDocuments: [
             ...(sibling ? state(fence).openDocuments : []),
-            { key: toKey, fence: toFence, openId: toFence.openId },
+            {
+              key: toKey,
+              fence: toFence,
+              openId: toFence.openId,
+              title: "Saved",
+              isFamilyDocument: false,
+              isActive: false,
+              projectHome: null,
+            },
           ],
           documentLineage: [
             {
