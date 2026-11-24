@@ -76,6 +76,7 @@ import {
   updateResourceSubscriptions,
   RouteViewStore,
   RouteWorkspace,
+  SaveAsOccupied,
   type ResourceObserver,
   type RouteDocumentStore,
   type RouteWorkspaceRegistration,
@@ -1860,7 +1861,11 @@ export const peRoutesLayer = (
                       throw error;
                     }
                   },
-                  catch: () => Error("Could not commit document inventory"),
+                  // A Save As refusal stays typed data, so Inventory names the occupied routes.
+                  catch: (error) =>
+                    error instanceof SaveAsOccupied
+                      ? error
+                      : Error("Could not commit document inventory"),
                 }),
               ),
               Effect.match({

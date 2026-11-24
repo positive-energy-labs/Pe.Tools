@@ -1,7 +1,7 @@
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { subjectCode } from "@pe/agent-contracts/subject-ref";
 import { z } from "zod";
-import { RouteWorkspace } from "@pe/runtime";
+import { RouteWorkspace, SaveAsOccupied } from "@pe/runtime";
 import { address, draftCellSchema, bindWork, workKey } from "@pe/agent-contracts";
 import { findingsWork } from "@pe/agent-contracts/slots";
 import { stateFixture, stateMachine } from "../../../tests/isolated-home/storage.ts";
@@ -234,7 +234,9 @@ test("an occupied Save As is held, never blocks Work, and re-evaluates after a W
     const { store, workspace, destination, from, to, move } = await saveAsFixture(dir);
     await workspace.apply(destination, to.route, "human", [{ path: ["count"], value: 3 }], 0);
     const lists = vi.spyOn(store, "listState");
-    await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow("occupied");
+    await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toBeInstanceOf(
+      SaveAsOccupied,
+    );
     await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow("occupied");
     expect(lists).toHaveBeenCalledTimes(1);
     // Unrelated Work keeps landing while the refusal is held.
@@ -244,6 +246,63 @@ test("an occupied Save As is held, never blocks Work, and re-evaluates after a W
     await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow("occupied");
     expect(lists).toHaveBeenCalledTimes(2);
     expect(await store.getState(from)).toMatchObject({ doc: { count: 7 } });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a round-trip Save As (a→b→a) moves nothing and still installs the shell", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-save-as-cycle-"));
+  try {
+    const { store, workspace, from, to, move } = await saveAsFixture(dir);
+    const install = vi.fn();
+    await workspace.applyDocumentLineage([move, { from: move.to, to: move.from }], install);
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(await store.getState(from)).toMatchObject({ revision: 1 });
+    expect(await store.getState(to)).toBeNull();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("two forward hops send a's Work straight to c", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-save-as-chain-"));
+  try {
+    const { store, workspace, from, to, move } = await saveAsFixture(dir);
+    const successor = fixtureDocumentKey(address("C:\\Models\\Third.rvt"));
+    const install = vi.fn();
+    await workspace.applyDocumentLineage([move, { from: move.to, to: successor }], install);
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(await store.getState(from)).toBeNull();
+    expect(await store.getState(to)).toBeNull();
+    expect(
+      await store.getState({
+        route: from.route,
+        targetKey: workKey(bindWork(from.route, successor)),
+      }),
+    ).toMatchObject({ revision: 1 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a retry after a failed install keeps its own moved Work, a later write at the old key included", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-save-as-late-source-"));
+  try {
+    const { store, workspace, from, to, move } = await saveAsFixture(dir);
+    await expect(
+      workspace.applyDocumentLineage([move], () => {
+        throw Error("cut before shell install");
+      }),
+    ).rejects.toThrow("cut before shell install");
+    const source = bindWork(from.route, move.from);
+    await expect(
+      workspace.apply(source, from.route, "human", [{ path: ["count"], value: 99 }], 0),
+    ).resolves.toMatchObject({ ok: true });
+    const install = vi.fn();
+    await workspace.applyDocumentLineage([move], install);
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(await store.getState(to)).toMatchObject({ doc: { count: 7 } });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

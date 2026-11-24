@@ -196,6 +196,14 @@ const ENVELOPE_VERSION = 1;
 // Retired close-sweep metadata contains no authored Work. Keep it out of the census.
 const OPEN_REGISTER = { targetKey: "open-work", route: "register" };
 /** Store, order, crash barrier, and publication shell around the pure route-document machine. */
+/** A Save As refused whole because a successor key already holds Work; typed through to Inventory. */
+export class SaveAsOccupied extends Error {
+  readonly code = "save-as.occupied";
+  constructor(readonly routes: readonly string[]) {
+    super(`Save As Work destination is occupied for '${routes.join("', '")}'.`);
+  }
+}
+
 export class RouteWorkspace {
   readonly #registry = new Map<string, RouteWorkspaceRegistration>();
   readonly #admissionListeners = new Map<string, Set<() => void>>();
@@ -219,7 +227,14 @@ export class RouteWorkspace {
   #tail = Promise.resolve();
   #lineageBlocked = false;
   /** An occupied-destination refusal, held until a Work write changes the store. */
-  readonly #heldLineage = new Map<string, Error>();
+  readonly #heldLineage = new Map<string, SaveAsOccupied>();
+  /**
+   * Lineages whose Work move committed but whose shell install threw: a retry only installs, so
+   * its own moved Work never reads as an occupied destination (WorkCommit.tla Landed).
+   * ponytail: in-process only; a crash between drain and install with a write at the retired key
+   * before the retry still refuses, upgrade to a durable landed record if that write path opens.
+   */
+  readonly #landedLineage = new Set<string>();
   readonly #listeners = new Set<(event: RouteWorkspaceEvent) => void>();
   readonly #reads = new OwnerReads();
   readonly #acceptedListeners = new Map<string, Set<(ack: WorkWriteAck) => void>>();
@@ -1491,6 +1506,11 @@ export class RouteWorkspace {
   applyDocumentLineage(moves: readonly LineageWorkMove[], publish: () => void): Promise<void> {
     const held = canonicalRouteInput(moves);
     return this.#serialized(async () => {
+      if (this.#landedLineage.has(held)) {
+        publish();
+        this.#landedLineage.delete(held);
+        return;
+      }
       const refusal = this.#heldLineage.get(held);
       if (refusal) throw refusal;
       await this.ready;
@@ -1536,30 +1556,34 @@ export class RouteWorkspace {
           planned.push({ route, fromTargetKey, toTargetKey, expectedSource, occupied });
         }
       }
-      const occupied = planned.filter((move) => move.occupied).map(({ route }) => route);
+      // A round trip (a→b, b→a) folds to a→a: nothing moves, and the shell still installs.
+      const moving = planned.filter((move) => move.fromTargetKey !== move.toTargetKey);
+      const occupied = moving.filter((move) => move.occupied).map(({ route }) => route);
       if (occupied.length) {
-        const error = Error(`Save As Work destination is occupied for '${occupied.join("', '")}'.`);
+        const error = new SaveAsOccupied(occupied);
         this.#heldLineage.set(held, error);
         throw error;
       }
       this.#lineageBlocked = true;
       try {
-        if (planned.length && !(await store.moveState({ moves: planned }))) {
+        if (moving.length && !(await store.moveState({ moves: moving }))) {
           const raced = [];
-          for (const { route, toTargetKey } of planned)
+          for (const { route, toTargetKey } of moving)
             if ((await store.getState({ route, targetKey: toTargetKey })) != null)
               raced.push(route);
           if (!raced.length)
             throw Error("Work changed during Save As lineage. Retry the roster ingest.");
-          const error = Error(`Save As Work destination is occupied for '${raced.join("', '")}'.`);
+          const error = new SaveAsOccupied(raced);
           this.#heldLineage.set(held, error);
           throw error;
         }
-        for (const { fromTargetKey, toTargetKey } of planned) {
+        for (const { fromTargetKey, toTargetKey } of moving) {
           this.#inverses.delete(fromTargetKey);
           this.#inverses.delete(toTargetKey);
         }
+        this.#landedLineage.add(held);
         publish();
+        this.#landedLineage.delete(held);
       } finally {
         this.#lineageBlocked = false;
       }

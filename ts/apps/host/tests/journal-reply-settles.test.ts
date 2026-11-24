@@ -68,7 +68,7 @@ const lost = (over: Record<string, unknown> = {}) =>
 async function journalWith(
   value: object,
   answer: (step: ActionStep) => object,
-  options: { dir?: string; executor?: CommandExecutor } = {},
+  options: { dir?: string; executor?: CommandExecutor; cut?: () => void } = {},
 ) {
   const dir = options.dir ?? (await mkdtemp(join(tmpdir(), "pe-reply-settles-")));
   const path = join(dir, "partition-operations.json");
@@ -126,6 +126,7 @@ async function journalWith(
               .pipe(Effect.as(null)),
           // Evaluated from the stored row; recovery never runs the body above.
           retire: () => {
+            options.cut?.();
             ran.push("work.retire");
             return [];
           },
@@ -166,6 +167,29 @@ const succeeded = (asked: ActionStep) => {
     touched: wrote,
   };
 };
+
+test("a crash between the answer commit and retirement retires at the next boot, never re-asking", async () => {
+  const first = await journalWith(lost(), succeeded, {
+    cut: () => {
+      throw Error("cut before Work retirement");
+    },
+  });
+  await expect(first.journal.recover("a1")).rejects.toThrow("cut before Work retirement");
+  expect((await first.journal.list(undefined, "a1"))[0]).toMatchObject({
+    state: "incomplete",
+    steps: [{ state: "succeeded" }],
+  });
+  await first.close();
+  const second = await journalWith(lost(), succeeded, { dir: first.dir });
+  try {
+    await second.journal.reconcile();
+    await second.journal.recover("a1");
+    expect(second.recover).not.toHaveBeenCalled();
+    expect(second.ran).toEqual(["work.retire"]);
+  } finally {
+    await second.dispose();
+  }
+});
 
 test("A: a failed step with a touched reply is never re-asked, by a resend or by recover", async () => {
   const f = await journalWith(fieldIncomplete, succeeded);

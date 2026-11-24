@@ -16,6 +16,13 @@ import { commandCatalogAxes } from "@pe/agent-contracts/command-axes";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 
 const recoveredOnly = "A recovered action only retires its Work; submit a new action for the rest";
+/**
+ * The durable retirement-pending marker (WorkCommit.tla Answered): recovery commits it with the
+ * answer, and only a committed retirement replaces it with `recoveredOnly`. A boot that finds it
+ * drains the retirement again, so a crash between answer and retirement never strands Work.
+ */
+const retirementPending =
+  "Revit answered every step in that session, and each step's report says what it did there; the host restarted before this action's follow-up (such as retiring its Work) ran, and nothing here says whether that session's changes were saved";
 // A row key is any command's: widen the catalog so an uncatalogued key reads undefined.
 const catalogAxes: Readonly<Record<string, { readonly effect: string }>> = commandCatalogAxes;
 import { validateNativeInput } from "./native-input.ts";
@@ -583,7 +590,7 @@ export class ActionJournal implements ReceiptReader {
   /** Action id to its receipt id, and step id to its action id. */
   private readonly actionReceipt = new Map<string, string>();
   private readonly stepAction = new Map<string, string>();
-  /** Rows this load found running and interrupted: each retires from its stored data once (K1b). */
+  /** Rows this load found running, or answered with retirement pending: each retires from its stored data once (K1b). */
   private readonly interrupted = new Set<string>();
   /** Mapping keys minted since the last append, and since the last compaction. */
   private fresh: string[] = [];
@@ -2192,8 +2199,7 @@ export class ActionJournal implements ReceiptReader {
         (finished
           ? {
               state: "incomplete" as const,
-              error:
-                "Revit answered every step in that session, and each step's report says what it did there; the host restarted before this action's follow-up (such as retiring its Work) ran, and nothing here says whether that session's changes were saved",
+              error: retirementPending,
               status: 503,
               result: null,
             }
@@ -2392,6 +2398,8 @@ export class ActionJournal implements ReceiptReader {
     const changed: ActionReceipt[] = [];
     for (const row of current) {
       let next = row;
+      if (row.state === "incomplete" && row.error === retirementPending)
+        this.interrupted.add(row.id);
       if (row.state === "running") {
         this.interrupted.add(row.id);
         const steps = interruptedSteps(row.steps);
