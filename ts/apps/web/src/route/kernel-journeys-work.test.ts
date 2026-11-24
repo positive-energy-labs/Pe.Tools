@@ -376,10 +376,10 @@ test("JZ release reads preserves Work edits until departure or disposal", async 
     const cells = j.cells(),
       token = cells.basis!;
     const detached = j.mount(false, { admission: null });
-    await vi.waitFor(() => {
-      expect(detached.value()).toMatchObject({ state: "ready" });
-      expect(detached.draw("calc-inputs", (ctx) => ctx.cells.basis)).toBeNull();
-    });
+    await detached.whenReady();
+    expect(detached.value()).toMatchObject({ state: "ready" });
+    expect(detached.draw("calc-inputs", (ctx) => ctx.cells.basis)).toBeNull();
+    await expect(detached.whenWritable()).rejects.toThrow("This route has no active Place");
     const revision = j.m.owner()!.handle!.revision;
     j.m.release();
     expect(j.m.current(token)).toBe(true);
