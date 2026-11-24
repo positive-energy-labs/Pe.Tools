@@ -335,7 +335,8 @@ KeepSaved(tab) ==
 \* A pending Save As refuses every act (shell-state.ts apply). A park skips the open check.
 Handle ==
     /\ act.phase = "submitted"
-    /\ IF /\ \/ ~applying \/ Mutant = "act_during_lineage"
+    /\ IF /\ \/ ~applying
+             \/ Mutant = "act_during_lineage" /\ act.kind \notin {"field", "tabs"}
              \/ Mutant = "tabs_during_lineage" /\ act.kind = "tabs"
           /\ \/ act.kind = "tabs"
              \/ act.key \in OpenKeys
