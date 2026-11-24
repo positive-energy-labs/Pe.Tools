@@ -9,7 +9,7 @@ import { RevitBridgeLive, RevitProcessAlive } from "../src/bridge.ts";
 import { recordRead, writeAct } from "../src/read-fences.ts";
 import { connectTestBridge, selectedAct } from "./bridge-fixture.ts";
 import { effectTest, settle } from "./effect-test.ts";
-import { readScope, ScriptReadRecorder } from "@pe/host-internal/dispatch";
+import { readScope, NativeReadRecorder } from "@pe/host-internal/dispatch";
 
 const key = fixtureDocumentKey("C:/a.rvt");
 const open = (openId: string) => ({ key, fence: fixtureFence({ openId }) });
@@ -75,6 +75,23 @@ effectTest("a document write with no act fails at dispatch, never borrowing the 
     ).pipe(Effect.provide(context));
     // PU-7: the live open has a fence; a catalogued write still never borrows it.
     expect(openDocuments.find((row) => row.openId === target.openId)?.fence).toBeTruthy();
+    const mismatched = yield* Effect.forkScoped(
+      bridge.invoke(
+        "revit.detail.elements",
+        {},
+        null,
+        target.session,
+        target.openId,
+        "wrong-read",
+        "C:/other.rvt",
+      ),
+    );
+    const observed = yield* Effect.raceFirst(Fiber.await(mismatched), Queue.take(outgoing));
+    if ("kind" in observed) {
+      yield* Queue.offer(incoming, reply("wrong-read", target.openId));
+      yield* Fiber.await(mismatched);
+    }
+    expect(JSON.stringify(observed)).toContain("The selected open no longer matches the read key");
     const exit = yield* Effect.exit(
       bridge.invoke("scripting.execute", {}, null, target.session, target.openId, "unfenced"),
     );
@@ -128,7 +145,7 @@ effectTest("script dispatch reports ranOn, but a write cannot record it as a rea
               target.openId,
               "write-script",
             )
-            .pipe(Effect.provideService(ScriptReadRecorder, record)),
+            .pipe(Effect.provideService(NativeReadRecorder, record)),
         ),
       ),
     ).pipe(Effect.forkScoped);

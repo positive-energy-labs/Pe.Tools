@@ -19,6 +19,7 @@ import { documentActTargetSchema } from "@pe/agent-contracts";
 import { resolveDocumentAct } from "@pe/agent-contracts/target";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { ReadingDemand } from "./native-read.ts";
 import { isReadEffect } from "@pe/host-contracts/contracts";
 import type {
@@ -37,8 +38,8 @@ type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };
  */
 // effect-edge: als-crossing
 export const readScope = new AsyncLocalStorage<(act: DocumentActTarget) => void>();
-export const ScriptReadRecorder = Context.Reference<((act: DocumentActTarget) => void) | undefined>(
-  "ScriptReadRecorder",
+export const NativeReadRecorder = Context.Reference<((act: DocumentActTarget) => void) | undefined>(
+  "NativeReadRecorder",
   { defaultValue: () => undefined },
 );
 
@@ -76,7 +77,7 @@ export interface DispatchPorts {
 // and the session (its line, its worker, its requests, its occupied slot) survives the transport
 // replacement: only `connection` changes. A new socket never opens the slot for the next op.
 export type Connection = {
-  /** Increments per attachment of one session; a late answer from an older epoch still matches. */
+  /** Increments per attachment of one session; a late answer still matches its original epoch. */
   readonly epoch: number;
   readonly send: (
     frame: BridgeFrame,
@@ -985,7 +986,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       bridgeSessionId?: string,
       openDocumentId?: string | null,
       requestId?: string,
-      readDocumentKey?: string,
+      readKey?: HostSessionScope["documentKey"],
     ) {
       // The SDK adapter supplies one exact attachment. Census goes through `list`.
       // `op.cancel` is the exception in two ways: the request it names picks the session (an
@@ -1031,17 +1032,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
 
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.flatMap(
-          enqueue(
-            session,
-            operationKey,
-            payload,
-            documentAct,
-            openDocumentId,
-            requestId,
-            undefined,
-            undefined,
-            readDocumentKey,
-          ),
+          enqueue(session, operationKey, payload, documentAct, readKey, openDocumentId, requestId),
           (handle) => restore(handle.answer),
         ),
       );
@@ -1052,11 +1043,11 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       operationKey: string,
       payload: unknown,
       documentAct: DocumentActTarget | null,
+      readKey: HostSessionScope["documentKey"],
       openDocumentId?: string | null,
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
-      readDocumentKey?: string,
     ) {
       const state = yield* Ref.get(session.state);
       const selectedDocument =
@@ -1064,7 +1055,13 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           ? undefined
           : (openDocumentId ?? state.openDocuments.find((document) => document.isActive)?.openId);
       const document = state.openDocuments.find((document) => document.openId === selectedDocument);
-      const targetDocumentKey = documentAct?.key ?? readDocumentKey ?? document?.key ?? undefined;
+      if (readKey && readKey !== document?.key)
+        return yield* Effect.fail(
+          new BridgeError("The selected open no longer matches the read key", 409, {
+            notDispatched: true,
+          }),
+        );
+      const targetDocumentKey = documentAct?.key ?? document?.key ?? undefined;
       const definition = hostOpCatalog.find((op) => op.key === operationKey);
       const writes = !definition || !isReadEffect(definition.effect);
       if (!definition && (selectedDocument !== undefined || targetDocumentKey !== undefined))
@@ -1102,7 +1099,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       // Interruption-safe enqueue: nothing below allocates a place (depth, request, job) before
       // `leave` is installed to retire it, and the waiter is interruptible only while it waits.
       const command = ports.command();
-      const reader = writes ? undefined : readScope.getStore();
+      const recorder = yield* NativeReadRecorder;
+      const reader = writes ? undefined : (recorder ?? readScope.getStore());
       const script =
         operationKey === "scripting.execute" && payload && typeof payload === "object"
           ? payload
@@ -1110,7 +1108,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const mode = script && "permissionMode" in script ? script.permissionMode : undefined;
       const inline = !script || !("sourcePath" in script) || script.sourcePath == null;
       const scriptRead = mode === "ReadOnly" || (inline && mode == null);
-      const scriptReader = script && scriptRead ? yield* ScriptReadRecorder : undefined;
+      const scriptReader = script && scriptRead ? recorder : undefined;
       const wireId = requestId ?? randomUUID();
       const handle = yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
@@ -1247,7 +1245,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
-      readDocumentKey?: string,
+      readKey?: HostSessionScope["documentKey"],
     ) {
       if (operationKey === CANCEL_OPERATION_KEY)
         return yield* Effect.fail(
@@ -1261,11 +1259,11 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         payload,
         // A handle is a read's door: it names no act.
         null,
+        readKey,
         openDocumentId,
         requestId,
         demand,
         label,
-        readDocumentKey,
       );
       return {
         terminal: handle.terminal,
