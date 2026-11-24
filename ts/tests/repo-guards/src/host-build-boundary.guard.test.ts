@@ -95,7 +95,7 @@ function closure(
     for (const specifier of runtimeImports(source)) {
       const target = ts.resolveModuleName(specifier, file, compiler, ts.sys).resolvedModule
         ?.resolvedFileName;
-      const resolved = target && slash(target);
+      const resolved = target && slash(ts.sys.realpath?.(target) ?? target);
       if (forbid(specifier, resolved))
         offenders.push(`${slash(file).slice(root.length + 1)}: ${specifier}`);
       else if (
@@ -174,6 +174,7 @@ test(
     const entries = [
       join(root, "apps/web/src/router.tsx"),
       join(root, "apps/web/src/routes/__root.tsx"),
+      join(root, "apps/web/src/shell/fixture-work-door.ts"),
     ];
     const reached = ["apps/web/src/route/registry.ts", "apps/web/src/routes/$route.tsx"];
     const reads = new Set(routeHostReads());

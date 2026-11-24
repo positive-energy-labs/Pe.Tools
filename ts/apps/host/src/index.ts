@@ -1,6 +1,6 @@
 import "./ensure-source-lane.ts"; // MUST be first: sets PE_LANE=dev for source runs before load
 import { dispatchBrowserWorker } from "@pe/browser/worker";
-import { writeFatalEvidence } from "../../../packages/runtime/src/analytics.ts";
+import { writeFatalEvidence } from "@pe/runtime/analytics";
 import { prepareSourceClosures } from "./source-closures.ts";
 
 // `Pe.Host.exe --adapter claude|codex`: the installed host is also its own ACP adapter process, so no

@@ -5,7 +5,7 @@
  * historical identity only: nothing here mints a current session, a bridge or an attachment.
  */
 import { z } from "zod";
-import { Context, Effect, Layer, Schema } from "effect";
+import { Context, Effect, Layer, PubSub, Schema } from "effect";
 import {
   addressSchema,
   documentKeySchema,
@@ -27,8 +27,8 @@ import {
 import { listBridgeSessions } from "./local-ops.ts";
 import type { DoorFailure, RequestIdentity } from "@pe/host-internal/request-contracts";
 import { RevitBridge, type BridgeSessionView } from "@pe/host-internal/bridge";
-import type { ShellRoster } from "./shell-state.ts";
-import type { RouteWorkspace } from "@pe/runtime";
+import type { ShellRoster, ShellState } from "./shell-state.ts";
+import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
   captureInput,
@@ -110,8 +110,24 @@ const documentRow = documentRefSchema.extend({
   projectHome: z.string().nullable().optional(),
 });
 const rowCodec = Schema.declare((u): u is DocumentRow => documentRow.safeParse(u).success);
+type SelectorName = Exclude<keyof Inventory, "subscribe">;
+type Select = <A, I>(
+  name: SelectorName,
+  args: Schema.Json,
+  codec: Schema.Codec<A, I>,
+  read: (live: Inventory) => Read<A>,
+) => Read<A>;
+
+const inventorySelectors = (select: Select, subscribe: Inventory["subscribe"]): Inventory => ({
+  list: () => select("list", null, bridgeSessionsListSchema, (live) => live.list()),
+  subscribe,
+  attachment: (id) => select("attachment", id, sessionCodec, (live) => live.attachment(id)),
+  session: (scope) => select("session", scope, sessionCodec, (live) => live.session(scope)),
+  document: (ref) => select("document", ref, rowCodec, (live) => live.document(ref)),
+});
+
 /** One selector's input and its fence: the selector with its exact arguments. */
-const selector = (name: Exclude<keyof Inventory, "subscribe">, args: Schema.Json) => {
+const selector = (name: SelectorName, args: Schema.Json) => {
   const scope = canonicalJson([name, args]);
   return { input: { kind: "document", scope } satisfies RecordedInput, scope };
 };
@@ -163,53 +179,118 @@ export class HostSessionInventory extends Context.Service<HostSessionInventory, 
   static readonly capturing = (writer: RecordingWriter, observed?: TakingObserver) =>
     Layer.effect(
       HostSessionInventory,
-      Effect.map(Effect.service(HostSessionInventory), (live) => {
-        const keep = <A, I>(
-          name: Exclude<keyof Inventory, "subscribe">,
-          args: Schema.Json,
-          codec: Schema.Codec<A, I>,
-          read: Read<A>,
-        ): Read<A> =>
-          Effect.flatMap(Effect.context<RequestIdentity>(), (context) => {
-            const { input, scope } = selector(name, args);
-            return captureInput(
-              writer,
-              input,
-              scope,
-              codec,
-              Effect.provide(read, context),
-              observed,
-              `inventory.${name}`,
-            );
-          });
-        return {
-          list: () => keep("list", null, bridgeSessionsListSchema, live.list()),
-          subscribe: live.subscribe,
-          attachment: (id) => keep("attachment", id, sessionCodec, live.attachment(id)),
-          session: (scope) => keep("session", scope, sessionCodec, live.session(scope)),
-          document: (ref) => keep("document", ref, rowCodec, live.document(ref)),
-        } satisfies Inventory;
-      }),
+      Effect.map(Effect.service(HostSessionInventory), (live) =>
+        inventorySelectors(
+          (name, args, codec, read) =>
+            Effect.flatMap(Effect.context<RequestIdentity>(), (context) => {
+              const { input, scope } = selector(name, args);
+              return captureInput(
+                writer,
+                input,
+                scope,
+                codec,
+                Effect.provide(read(live), context),
+                observed,
+                `inventory.${name}`,
+              );
+            }),
+          live.subscribe,
+        ),
+      ),
     );
   /** Recorded inventory only: a miss refuses, and no SDK or bridge is built or read. */
   static readonly recorded = (
     reader: RecordingReader,
     bindings: ReadonlyMap<string, string> = new Map(),
-  ) => {
-    const replay = <A, I>(
-      name: Exclude<keyof Inventory, "subscribe">,
-      args: Schema.Json,
-      codec: Schema.Codec<A, I>,
-    ) => {
-      const { input, scope } = selector(name, args);
-      return replayInput(reader, input, scope, codec, bindings.get(inputBindingKey(input, scope)));
-    };
-    return Layer.succeed(HostSessionInventory, {
-      list: () => replay("list", null, bridgeSessionsListSchema),
-      subscribe: () => () => {},
-      attachment: (id) => replay("attachment", id, sessionCodec),
-      session: (scope) => replay("session", scope, sessionCodec),
-      document: (ref) => replay("document", ref, rowCodec),
-    } satisfies Inventory);
-  };
+  ) =>
+    Layer.succeed(
+      HostSessionInventory,
+      inventorySelectors(
+        (name, args, codec) => {
+          const { input, scope } = selector(name, args);
+          return replayInput(
+            reader,
+            input,
+            scope,
+            codec,
+            bindings.get(inputBindingKey(input, scope)),
+          );
+        },
+        () => () => {},
+      ),
+    );
 }
+
+/** Bridge arrivals and document lineage advance the same shell inventory. */
+export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
+  bridge: RevitBridge["Service"],
+  shell: ShellState,
+  inventoryInput: { current?: object; committed?: object },
+  applyLineage: (
+    moves: ReturnType<typeof lineageWorkMoves>,
+    commit: Parameters<NonNullable<Parameters<ShellState["ingest"]>[1]>>[1],
+  ) => ReturnType<RouteWorkspace["applyDocumentLineage"]>,
+) {
+  const release = bridge.subscribe((event) => {
+    if (event.kind !== "event") inventoryInput.current = event;
+  });
+  yield* Effect.addFinalizer(() => Effect.sync(release));
+  let rollover = false;
+  const refresh = (roll: boolean) =>
+    Effect.suspend(() => {
+      rollover ||= roll;
+      const sampled = inventoryInput.current;
+      return bridge.list.pipe(
+        Effect.flatMap(shellRoster),
+        Effect.flatMap((snapshot) =>
+          Effect.tryPromise({
+            try: async () => {
+              if (sampled !== inventoryInput.current) return;
+              const previous = inventoryInput.committed;
+              inventoryInput.committed = sampled;
+              try {
+                await shell.ingest(
+                  snapshot,
+                  (applications, finish) => {
+                    inventoryInput.committed = previous;
+                    const moves = lineageWorkMoves(applications);
+                    return applyLineage(moves, (heads) => {
+                      inventoryInput.committed = sampled;
+                      finish(heads);
+                    });
+                  },
+                  rollover,
+                );
+                rollover = false;
+              } catch (error) {
+                inventoryInput.committed = previous;
+                throw error;
+              }
+            },
+            // A Save As refusal stays typed data, so Inventory names the occupied routes.
+            catch: (error) =>
+              error instanceof SaveAsOccupied
+                ? error
+                : Error("Could not commit document inventory"),
+          }),
+        ),
+        Effect.match({
+          onSuccess: () => {},
+          onFailure: (error) =>
+            shell.update({ Inventory: { kind: "failure", error: String(error) } }),
+        }),
+      );
+    });
+  const events = yield* PubSub.subscribe(bridge.events);
+  yield* refresh(false);
+  yield* Effect.forkScoped(
+    PubSub.take(events).pipe(
+      Effect.flatMap((event) =>
+        event.kind === "event"
+          ? Effect.void
+          : refresh(event.kind === "connected" || event.kind === "disconnected"),
+      ),
+      Effect.forever,
+    ),
+  );
+});

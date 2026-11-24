@@ -16,7 +16,6 @@ import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { documentHomes } from "./bridge.ts";
 import { openShellState } from "./places.ts";
 import type { ShellState } from "./shell-state.ts";
-import { lineageWorkMoves, shellRoster } from "./session-inventory.ts";
 import type {
   ShellDomain,
   ShellVector,
@@ -57,7 +56,7 @@ import {
 import { receiptQuerySchema } from "@pe/agent-contracts";
 
 import { httpRoutes as peRoutes, peRouteUrl } from "@pe/agent-contracts/pe-api";
-import { servePeRoute, matchPeRoute } from "@pe/mcps/product-catalog";
+import { servePeRoute, matchPeRoute, linkedCatalog } from "@pe/mcps/product-catalog";
 import { hostDescriptor } from "@pe/host-contracts/host-descriptor";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { normalizePeError } from "@pe/host-contracts/pe-api";
@@ -76,20 +75,13 @@ import {
   updateResourceSubscriptions,
   ViewDeliveryBroker,
   RouteWorkspace,
-  SaveAsOccupied,
   type ResourceObserver,
   type RouteDocumentStore,
   type RouteWorkspaceRegistration,
   type ThreadHeadSource,
 } from "@pe/runtime";
-import { Context, Effect, Layer, Option, PubSub, Stream } from "effect";
-import {
-  HttpEffect,
-  HttpRouter,
-  HttpServer,
-  HttpServerRequest,
-  HttpServerResponse,
-} from "effect/http";
+import { Context, Effect, Layer } from "effect";
+import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash } from "node:crypto";
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
 import { unwatchFile, watchFile } from "node:fs";
@@ -103,7 +95,6 @@ import { alignBootstrap } from "./bootstrap.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { PictureCaptureStore } from "./captures-route.ts";
 import {
-  bindControl,
   callerThread,
   currentCaller,
   refusalHeaders,
@@ -131,15 +122,7 @@ import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
 import { importShippedPods } from "./installed-pods.ts";
 import type { MachineShareAdapter } from "./machine.ts";
-import {
-  MachineOwner,
-  hostMachineFace,
-  machineForRead,
-  type MachineOptions,
-  machineAcquisition,
-  machineSessionAcquisition,
-  machineSources,
-} from "./machine.ts";
+import { hostMachineFace, machineForRead, type MachineOptions, machineSources } from "./machine.ts";
 
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
@@ -182,19 +165,16 @@ import {
 import { userRoot } from "@pe/host-contracts/product-paths";
 import { graphRouteIds } from "./reads/routes.ts";
 import {
-  ReceiptExport,
   createThreadReceiptAdapter,
   type AgentReportContext,
   type ReceiptExporter,
 } from "./receipt-export.ts";
 import { hostResourceObserver, markReadings } from "./resource-adapters.ts";
-import { bindRevoke } from "./revoke.ts";
 import { fileRouteDocumentStore } from "./route-document-store.ts";
 import { RunRegistry } from "./run-registry.ts";
 import { createScheduledTasks, scheduledTasksKind } from "./scheduled-tasks.ts";
 import { readSessionScope } from "./sdk-session.ts";
 import type { DocumentRow } from "./session-inventory.ts";
-import { CaptureStore } from "./observation-store.ts";
 import { eligibleThreads, threadHistory } from "./thread-history.ts";
 import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
@@ -401,7 +381,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     options.timelineReceipts ??
     (() => timelineReceipts(options.journal ?? telemetryOf(options).journal));
   const writes = {
-    apply: {
+    "work.apply": {
       schema: applyBody,
       hint: "expected { patches, expectedRevision, press, kind? }",
       run: (scope: WorkKey, route: string, by: "pea" | "human", body: unknown) => {
@@ -420,7 +400,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
         );
       },
     },
-    history: {
+    "work.history": {
       schema: historyBody,
       hint: "expected { direction: undo | redo, works, expected }: read work.timeline and send back its undo or redo",
       // Undo is per author on every Work (ADR 0042); the URL's Work is checked like any write and
@@ -553,7 +533,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
           : null;
       return familySpecAsset(url, undefined, document?.projectHome);
     }
-    const parts = url.pathname.split("/").slice(2).map(decodeURIComponent); // drop "", "pe"
     const body = () =>
       request.json().catch((error) => {
         console.error("pe-routes: asynchronous operation failed", error);
@@ -729,8 +708,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
           return json({ error: "Diagnostic receipt persistence failed" }, 503);
         }
       }
-      if (parts[2] === "deliver") {
-        const id = z.uuid().safeParse(parts[1]);
+      if (declared.id === "feedback.deliver") {
+        const id = z.uuid().safeParse(declared.params.id);
         if (!id.success) return json({ error: "invalid feedback id" }, 400);
         const result = await telemetry.deliverFeedback(id.data);
         return result ? json(result) : json({ error: "Feedback receipt unavailable" }, 404);
@@ -796,10 +775,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
     }
 
     // One channel for every route that leases a view (`leasesView`): builtin or registered opt-in.
-    if (parts[0] === "route-view" && parts[1] && views.leasesView(parts[1])) {
-      const route = parts[1];
-      const instance = parts[2];
-      if (method === "POST" && instance === "open") {
+    const { route, instance } = declared.params;
+    if (route && declared.id.startsWith("view.") && views.leasesView(route)) {
+      if (declared.id === "view.open") {
         const parsed = routeViewOpenSchema.safeParse(await body());
         if (!parsed.success)
           return json({ ok: false, error: `invalid ${route} open command` }, 400);
@@ -811,20 +789,20 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const result = views.open(route, parsed.data);
         return json(result, result.ok ? 200 : 400);
       }
-      if (method === "POST" && !instance) {
+      if (declared.id === "view.mount") {
         const parsed = peRoutes["view.mount"].body.safeParse(await body());
         return parsed.success && parsed.data.route === route
           ? json(views.mount(parsed.data))
           : json({ error: `invalid ${route} mount` }, 400);
       }
-      if (method === "PUT" && !instance) {
+      if (declared.id === "view.publish") {
         const parsed = routeViewSchema.safeParse(await body());
         if (!parsed.success || parsed.data.route !== route)
           return json({ error: `invalid ${route} view` }, 400);
         const result = views.publish(parsed.data);
         return json(result, "revision" in result ? 200 : result.expired ? 410 : 409);
       }
-      if (method === "GET" && !instance) {
+      if (declared.id === "view.get") {
         const thread = url.searchParams.get("thread");
         if (!thread) return json({ error: "thread required" }, 400);
         const result = views.mounts.select(
@@ -843,7 +821,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
             : null;
         return json({ ...result, ...(mountedWork ? { work: mountedWork } : {}) });
       }
-      if (method === "POST" && instance === "set") {
+      if (declared.id === "view.set") {
         const parsed = routeViewSetSchema.safeParse(await body());
         if (!parsed.success)
           return json({ ok: false, error: `invalid ${route} view command` }, 400);
@@ -856,24 +834,23 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const result = await views.set(route, parsed.data);
         return json(result, result.ok ? 200 : 409);
       }
-      if (method === "POST" && instance === "ack") {
+      if (declared.id === "view.ack") {
         const parsed = routeViewAckSchema.safeParse(await body());
         if (!parsed.success) return json({ ok: false, error: `invalid ${route} view ack` }, 400);
         const result = views.ack(route, parsed.data);
         return json(result, result.ok ? 200 : 409);
       }
-      if (method === "DELETE" && instance) {
+      if (declared.id === "view.remove" && instance) {
         const ok = views.remove(route, instance, url.searchParams.get("mountEpoch"));
         return json({ ok }, ok ? 200 : 409);
       }
     }
 
     // Discovery is unscoped; every document read or write names one Work key.
-    const [head, route, verb, extra] = parts;
-    if (head === "route-state" && extra === undefined) {
+    if (declared.id.startsWith("work.")) {
       // Door 9: the author is the host-minted caller, never the path. Reads are free.
-      if (method === "GET" && !route) return json(work.list());
-      if (method === "GET" && route && !verb) {
+      if (declared.id === "work.list") return json(work.list());
+      if (declared.id === "work.get" && route) {
         const scope = await routeWorkKey(url, route, "read", caller, invocation.document);
         if (scope instanceof Response) return scope;
         try {
@@ -887,7 +864,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
           return json({ error: message(error) }, 403);
         }
       }
-      const write = method === "POST" && route && verb ? writes[verb] : undefined;
+      const write = writes[declared.id];
       if (write && route && caller.kind !== "human" && caller.kind !== "pea")
         return Response.json(
           {
@@ -1723,8 +1700,17 @@ function* hostPeRoutes(
  */
 export const makeHostPeRoutes = Effect.fn("peRoutes.make")(hostPeRoutes);
 
+/** Resolve the mount against the linked HTTP declaration before the router can serve it. */
+function requirePeRouteSeal(method: string, path: string) {
+  const match = matchPeRoute(method, path);
+  if (match?.route.path !== path) throw Error(`Undeclared host route: ${method} ${path}`);
+  if (!linkedCatalog().entries.has(`route:${match.id}`))
+    throw Error(`Unsealed host route: ${match.id}`);
+  return match.id;
+}
+
 /** Same declared Pe doors, with request-local source ports and no surrounding live services. */
-const addPeHttpRoutes = (
+export const addPeHttpRoutes = (
   router: HttpRouter.HttpRouter,
   handlers: Readonly<
     Record<
@@ -1738,23 +1724,20 @@ const addPeHttpRoutes = (
     for (const route of Object.values(peRoutes)) {
       const handle = handlers[route.owner];
       if (!handle) continue;
+      const id = requirePeRouteSeal(route.method, route.path);
       yield* router.add(route.method, route.path, (request) =>
         Effect.gen(function* () {
           const context = yield* Effect.context<RequestIdentityKey>();
-          const declared = matchPeRoute(
-            request.method,
-            new URL(request.originalUrl, "http://host").pathname,
-          )!;
           if (
             request.headers["x-pe-history-point"] &&
-            ![...graphRouteIds, "features.get", "capabilities.list"].includes(declared.id)
+            ![...graphRouteIds, "features.get", "capabilities.list"].includes(id)
           )
             return yield* new InvalidRead({
               message: "needs live Revit",
               status: 409,
               problem: "history.read-only",
             });
-          const denied = historicalPeRefusal(inputs, request.method, declared.id);
+          const denied = historicalPeRefusal(inputs, request.method, id);
           if (denied) return yield* denied;
           let failure: import("@pe/host-internal/request-contracts").DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
@@ -1778,7 +1761,7 @@ const addPeHttpRoutes = (
     }
   });
 
-const peOwnerHandler =
+export const peOwnerHandler =
   (routes: ReturnType<typeof createPeRoutes>, invocation?: PeInvocationFactory) =>
   async (request: Request, context: Context.Context<RequestIdentityKey>) => {
     const ports = await invocation?.(context, request, routes.observe);
@@ -1800,179 +1783,6 @@ export const peCoreRoutes = (
 ) =>
   HttpRouter.use((router) =>
     addPeHttpRoutes(router, { pe: peOwnerHandler(routes, invocation) }, inputs),
-  ).pipe(Layer.provide(httpProblems));
-
-/** {@link makeHostPeRoutes} on the host's router. Harness children die when the launch scope closes. */
-export const peRoutesLayer = (
-  registrationsFactory?: typeof createRouteRegistrations,
-  share?: MachineShareAdapter,
-  hostWork?: HostWork,
-  invocation?: PeInvocationFactory,
-) =>
-  HttpRouter.use((router) =>
-    Effect.gen(function* () {
-      const { address } = yield* HttpServer.HttpServer;
-      const hostBaseUrl = `http://127.0.0.1:${address._tag === "UnixPathAddress" ? 0 : address.port}`;
-      const bridge = Option.getOrUndefined(yield* Effect.serviceOption(RevitBridge));
-      const update = yield* UpdateReader;
-      const runs = yield* RunRegistry;
-      const captures = Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore));
-      const telemetry = yield* ReceiptExport;
-      const {
-        providers,
-        threads,
-        routes,
-        catalog,
-        machineSpec,
-        notices,
-        plugins,
-        tasks,
-        shell,
-        inventoryInput,
-      } = yield* makeHostPeRoutes(
-        hostBaseUrl,
-        bridge,
-        runs,
-        registrationsFactory,
-        update,
-        share,
-        hostWork,
-        captures,
-        telemetry,
-      );
-      // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
-      const machineContext = yield* Layer.build(
-        MachineOwner.layer(machineSpec.sources, machineSpec.options),
-      );
-      const machine = Context.get(machineContext, MachineOwner);
-      yield* Effect.addFinalizer(() => Effect.sync(() => notices.close()));
-      notices.start();
-      if (bridge) {
-        const unbindDispatch = bridge.bindShellDispatch?.({
-          capture: shell.captureDispatch,
-          refusal: (fence) => shell.dispatch(fence, () => undefined),
-        });
-        if (unbindDispatch) yield* Effect.addFinalizer(() => Effect.sync(unbindDispatch));
-        const release = bridge.subscribe((event) => {
-          if (event.kind !== "event") inventoryInput.current = event;
-        });
-        yield* Effect.addFinalizer(() => Effect.sync(release));
-        let rollover = false;
-        const refresh = (roll: boolean) =>
-          Effect.suspend(() => {
-            rollover ||= roll;
-            const sampled = inventoryInput.current;
-            return bridge.list.pipe(
-              Effect.flatMap(shellRoster),
-              Effect.flatMap((snapshot) =>
-                Effect.tryPromise({
-                  try: async () => {
-                    if (sampled !== inventoryInput.current) return;
-                    const previous = inventoryInput.committed;
-                    inventoryInput.committed = sampled;
-                    try {
-                      await shell.ingest(
-                        snapshot,
-                        (applications, finish) => {
-                          inventoryInput.committed = previous;
-                          const moves = lineageWorkMoves(applications);
-                          return routes.workspace.applyDocumentLineage(moves, () => {
-                            const notify = threads.heads.rekey(moves);
-                            inventoryInput.committed = sampled;
-                            finish(threads.shellSnapshot());
-                            notify();
-                          });
-                        },
-                        rollover,
-                      );
-                      rollover = false;
-                    } catch (error) {
-                      inventoryInput.committed = previous;
-                      throw error;
-                    }
-                  },
-                  // A Save As refusal stays typed data, so Inventory names the occupied routes.
-                  catch: (error) =>
-                    error instanceof SaveAsOccupied
-                      ? error
-                      : Error("Could not commit document inventory"),
-                }),
-              ),
-              Effect.match({
-                onSuccess: () => {},
-                onFailure: (error) =>
-                  shell.update({ Inventory: { kind: "failure", error: String(error) } }),
-              }),
-            );
-          });
-        const events = yield* PubSub.subscribe(bridge.events);
-        yield* refresh(false);
-        yield* Effect.forkScoped(
-          PubSub.take(events).pipe(
-            Effect.flatMap((event) =>
-              event.kind === "event"
-                ? Effect.void
-                : refresh(event.kind === "connected" || event.kind === "disconnected"),
-            ),
-            Effect.forever,
-          ),
-        );
-      } else
-        yield* Effect.promise(() =>
-          shell.ingest({ documents: [], sessions: { sessions: [] }, lineage: [] }),
-        );
-      const stopShellMachine = machine.observe(() => {});
-      bindControl({
-        heads: threads.heads.read,
-        subscribeHeads: threads.heads.subscribe,
-        acquired: machineAcquisition,
-        acquiredSession: machineSessionAcquisition,
-      });
-      const unbindRevoke = bridge ? bindRevoke(yield* ActionJournalService, bridge) : undefined;
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          unbindRevoke?.();
-          stopShellMachine();
-          bindControl({
-            heads: null,
-            subscribeHeads: undefined,
-            acquired: () => null,
-            acquiredSession: () => null,
-          });
-        }),
-      );
-      yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
-      yield* Effect.addFinalizer(() => Effect.promise(() => providers.close()));
-      // With Revit present the op and pod rows describe the connected session, so a session
-      // arriving or leaving drops the 30 s cache; without Revit there is no bridge to watch.
-      if (bridge)
-        yield* Effect.forkScoped(
-          Stream.fromPubSub(bridge.events).pipe(
-            Stream.filter((e) => e.kind === "connected" || e.kind === "disconnected"),
-            Stream.runForEach(() => Effect.sync(() => catalog.invalidate())),
-          ),
-        );
-      tasks.start();
-      yield* Effect.addFinalizer(() =>
-        Effect.promise(async () => {
-          const closing = tasks.close();
-          await threads.close();
-          await closing;
-        }),
-      );
-      const handlers = {
-        tasks: tasks.fetch,
-        threads: threads.fetch,
-        pe: peOwnerHandler(routes, invocation),
-        providers: providers.fetch,
-        plugins: plugins.fetch,
-      };
-      yield* addPeHttpRoutes(
-        router,
-        handlers,
-        Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext)),
-      );
-    }),
   ).pipe(Layer.provide(httpProblems));
 
 /** Outside request admission too: every declared HTTP door has the same refusal envelope. */

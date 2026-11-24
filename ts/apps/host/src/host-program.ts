@@ -1,3 +1,27 @@
+import { Option, Stream } from "effect";
+import { HttpRouter, HttpServer } from "effect/http";
+import { RevitBridge } from "@pe/host-internal/bridge";
+import { CaptureStore } from "./observation-store.ts";
+import { RunRegistry } from "./run-registry.ts";
+import { UpdateReader } from "./update-reader.ts";
+import { bindShellInventory } from "./session-inventory.ts";
+import {
+  MachineOwner,
+  machineAcquisition,
+  machineSessionAcquisition,
+  type MachineShareAdapter,
+} from "./machine.ts";
+import { bindControl } from "./control.ts";
+import { bindRevoke } from "./revoke.ts";
+import { httpProblems } from "./http-problems.ts";
+import {
+  addPeHttpRoutes,
+  makeHostPeRoutes,
+  peOwnerHandler,
+  type HostWork,
+  type PeInvocationFactory,
+} from "./pe-routes.ts";
+
 import { createHash } from "node:crypto";
 import { note, type StateDirectory } from "@pe/host-contracts/kinds";
 import type { ReceiptStamp } from "@pe/agent-contracts";
@@ -406,3 +430,119 @@ async function startInstalledTray(
     }
   };
 }
+
+/** {@link makeHostPeRoutes} on the host's router. Harness children die when the launch scope closes. */
+export const peRoutesLayer = (
+  registrationsFactory?: Parameters<typeof makeHostPeRoutes>[3],
+  share?: MachineShareAdapter,
+  hostWork?: HostWork,
+  invocation?: PeInvocationFactory,
+) =>
+  HttpRouter.use((router) =>
+    Effect.gen(function* () {
+      const { address } = yield* HttpServer.HttpServer;
+      const hostBaseUrl = `http://127.0.0.1:${address._tag === "UnixPathAddress" ? 0 : address.port}`;
+      const bridge = Option.getOrUndefined(yield* Effect.serviceOption(RevitBridge));
+      const update = yield* UpdateReader;
+      const runs = yield* RunRegistry;
+      const captures = Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore));
+      const telemetry = yield* ReceiptExport;
+      const {
+        providers,
+        threads,
+        routes,
+        catalog,
+        machineSpec,
+        notices,
+        plugins,
+        tasks,
+        shell,
+        inventoryInput,
+      } = yield* makeHostPeRoutes(
+        hostBaseUrl,
+        bridge,
+        runs,
+        registrationsFactory,
+        update,
+        share,
+        hostWork,
+        captures,
+        telemetry,
+      );
+      // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
+      const machineContext = yield* Layer.build(
+        MachineOwner.layer(machineSpec.sources, machineSpec.options),
+      );
+      const machine = Context.get(machineContext, MachineOwner);
+      yield* Effect.addFinalizer(() => Effect.sync(() => notices.close()));
+      notices.start();
+      if (bridge) {
+        const unbindDispatch = bridge.bindShellDispatch?.({
+          capture: shell.captureDispatch,
+          refusal: (fence) => shell.dispatch(fence, () => undefined),
+        });
+        if (unbindDispatch) yield* Effect.addFinalizer(() => Effect.sync(unbindDispatch));
+        yield* bindShellInventory(bridge, shell, inventoryInput, (moves, commit) =>
+          routes.workspace.applyDocumentLineage(moves, () => {
+            const notify = threads.heads.rekey(moves);
+            commit(threads.shellSnapshot());
+            notify();
+          }),
+        );
+      } else
+        yield* Effect.promise(() =>
+          shell.ingest({ documents: [], sessions: { sessions: [] }, lineage: [] }),
+        );
+      const stopShellMachine = machine.observe(() => {});
+      bindControl({
+        heads: threads.heads.read,
+        subscribeHeads: threads.heads.subscribe,
+        acquired: machineAcquisition,
+        acquiredSession: machineSessionAcquisition,
+      });
+      const unbindRevoke = bridge ? bindRevoke(yield* ActionJournalService, bridge) : undefined;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          unbindRevoke?.();
+          stopShellMachine();
+          bindControl({
+            heads: null,
+            subscribeHeads: undefined,
+            acquired: () => null,
+            acquiredSession: () => null,
+          });
+        }),
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
+      yield* Effect.addFinalizer(() => Effect.promise(() => providers.close()));
+      // With Revit present the op and pod rows describe the connected session, so a session
+      // arriving or leaving drops the 30 s cache; without Revit there is no bridge to watch.
+      if (bridge)
+        yield* Effect.forkScoped(
+          Stream.fromPubSub(bridge.events).pipe(
+            Stream.filter((e) => e.kind === "connected" || e.kind === "disconnected"),
+            Stream.runForEach(() => Effect.sync(() => catalog.invalidate())),
+          ),
+        );
+      tasks.start();
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          const closing = tasks.close();
+          await threads.close();
+          await closing;
+        }),
+      );
+      const handlers = {
+        tasks: tasks.fetch,
+        threads: threads.fetch,
+        pe: peOwnerHandler(routes, invocation),
+        providers: providers.fetch,
+        plugins: plugins.fetch,
+      };
+      yield* addPeHttpRoutes(
+        router,
+        handlers,
+        Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext)),
+      );
+    }),
+  ).pipe(Layer.provide(httpProblems));

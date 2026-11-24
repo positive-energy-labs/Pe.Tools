@@ -5,7 +5,7 @@ import {
   type RouteStateSpec,
   type WorkHandle,
 } from "@pe/agent-contracts";
-import { memoryLanding, RouteWorkspace } from "../../../../packages/runtime/src/route-workspace";
+import { memoryLanding, mergeTimeline, RouteWorkspace } from "@pe/runtime";
 import type { z } from "zod";
 import type {
   WorkJournalDoor,
@@ -13,7 +13,6 @@ import type {
 } from "../../../../packages/agent-contracts/src/work-journal-door";
 import type { CausalParentId } from "../../../../packages/agent-contracts/src/route-kernel-page";
 import { observeJournalResult, observeWorkWrite, workOutcome } from "./work-door-observation";
-import { mergeTimeline } from "../../../../packages/runtime/src/work-timeline";
 import type { TimelineClient } from "./work-feed-client";
 
 /** Deterministic host fixture: exercise the workspace's real Timeline and step implementation. */
