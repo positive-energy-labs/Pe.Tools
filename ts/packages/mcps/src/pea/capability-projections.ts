@@ -146,7 +146,7 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
       key: `route:${route}.view`,
       kind: "route-command",
       title: `${title} visible view`,
-      description: `Read the ${title} page associated with this conversation in the person's browser: its keys (${keys.join(", ")}; settable: ${sets.join(", ")}) with their current values, the identity of what is shown, and the facts it derives. ${policy} Returns instance and revision for ${`route:${route}.set-view`}. If two panes are open, pass an instance from the ambiguity result. No Revit read.`,
+      description: `Read the ${title} page associated with this conversation in the person's browser: its keys (${keys.join(", ")}; settable: ${sets.join(", ")}) with their current values, the identity of what is shown, and the facts it derives. ${policy} Returns instance, mountEpoch, and revision for ${`route:${route}.set-view`}. If two panes are open, pass an instance from the ambiguity result. No Revit read.`,
       finds: [lower, "visible", "page", ...finds],
       needs: "nothing",
       effect: "query",
@@ -160,7 +160,7 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
       key: `route:${route}.set-view`,
       kind: "route-command",
       title: `Set ${title} visible view`,
-      description: `${policy} For a mounted view, read route:${route}.view first, then pass its instance and revision. To explicitly open this tool in the browser showing this conversation, omit both instance and revision; the call waits for that command's rendered view and uses its revision, or returns applied: false if none mounts. Browser Places and saved Work remain independent of the conversation. Pass a nonempty subset of ${sets.join(", ")}${words ? ` or ${Object.keys(words.shape).join(", ")}` : ""}. The browser acknowledges an applied render before this returns.`,
+      description: `${policy} For a mounted view, read route:${route}.view first, then pass its instance, mountEpoch, and revision. To explicitly open this tool in the browser showing this conversation, omit all three; the call waits for that command's rendered view and uses its revision, or returns applied: false if none mounts. Browser Places and saved Work remain independent of the conversation. Pass a nonempty subset of ${sets.join(", ")}${words ? ` or ${Object.keys(words.shape).join(", ")}` : ""}. The browser acknowledges an applied render before this returns.`,
       finds: [lower, "filter", "visible", "page", ...finds],
       needs: "nothing",
       effect: "command",
@@ -170,12 +170,14 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
         z.union([
           z.object({
             instance: z.uuid(),
+            mountEpoch: z.uuid(),
             revision: z.number().int().nonnegative(),
             ...fields.partial().shape,
             ...words?.partial().shape,
           }),
           z.object({
             instance: z.never().optional(),
+            mountEpoch: z.never().optional(),
             revision: z.never().optional(),
             ...fields.partial().shape,
             ...words?.partial().shape,

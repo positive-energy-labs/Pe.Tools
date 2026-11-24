@@ -162,6 +162,8 @@ export type PeApiSchemas = Record<
   | "workStepRequestSchema"
   | "valueReadRequest"
   | "valueReadResponse"
+  | "routeViewMountSchema"
+  | "routeViewSnapshotSchema"
   | "routeViewSchema"
   | "routeViewOpenSchema"
   | "routeViewSetSchema"
@@ -186,6 +188,7 @@ export type PeApiSchemas = Record<
 
 /** The one route table: every declared door, built from the domain schemas. */
 export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
+  const schema = <Key extends keyof S>(key: Key): S[Key] => schemas[key];
   const pluginStatusSchema = schemas.pluginStatusSchema as S["pluginStatusSchema"];
   const addProviderRequestSchema =
     schemas.addProviderRequestSchema as S["addProviderRequestSchema"];
@@ -797,11 +800,20 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "caller",
     ),
+    "view.mount": route(
+      "POST",
+      "/pe/route-view/:route",
+      schema("routeViewMountSchema"),
+      schema("routeViewSnapshotSchema"),
+      "caller",
+      "pe",
+      "caller",
+    ),
     "view.publish": route(
       "PUT",
       "/pe/route-view/:route",
       routeViewSchema,
-      object,
+      schema("routeViewSnapshotSchema"),
       "caller",
       "pe",
       "caller",

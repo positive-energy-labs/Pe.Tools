@@ -988,7 +988,7 @@ test("seeded real-user route journey", async () => {
         ).length,
       });
       // Initial acquisitions settle before the witness. Identical five-second lease PUTs
-      // renew seen-time without changing revision (RouteViewStore.publish); SSE must stay quiet.
+      // renew seen-time without changing revision (ViewDeliveryBroker.publish); SSE must stay quiet.
       let baseline = counts();
       let stableSince = Date.now();
       await p.until(
@@ -1014,6 +1014,20 @@ test("seeded real-user route journey", async () => {
         "initial world/route acquisition quiescence",
         15_000,
       );
+      await p.until(
+        async () =>
+          receipt.network.some(
+            (e) =>
+              e.requestMethod === "PUT" &&
+              e.leaseThread === thread &&
+              e.status === 200 &&
+              e.requestId &&
+              finishedRequests.has(e.requestId),
+          ),
+        "first lease renewal",
+        15_000,
+      );
+      baseline = counts();
       const latestLease = [...receipt.network]
         .reverse()
         .find(

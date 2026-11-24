@@ -1424,6 +1424,7 @@ test("route:duct-systems.set-view with no mounted view opens only through an exp
   let visible = true;
   let reads = 0;
   const commandId = "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a22";
+  const mountEpoch = "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a33";
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const method = init?.method ?? "GET";
@@ -1438,6 +1439,7 @@ test("route:duct-systems.set-view with no mounted view opens only through an exp
         ? Response.json({
             instance: "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a11",
             revision: 3,
+            mountEpoch,
             openCommandId: reads++ ? commandId : "an-older-command",
             route: "duct-systems",
             thread: "t1",
@@ -1470,6 +1472,7 @@ test("route:duct-systems.set-view with no mounted view opens only through an exp
       thread: "t1",
       instance: "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a11",
       revision: 3,
+      mountEpoch,
       patch: { system: "sa 19" },
     },
   ]);
@@ -1480,7 +1483,12 @@ test("route:duct-systems.set-view with no mounted view opens only through an exp
     await run(peDo, {
       key: "route:duct-systems.set-view",
       timeoutSeconds: 30,
-      input: { instance: "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a11", revision: 1, system: "SA 19" },
+      input: {
+        instance: "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a11",
+        mountEpoch,
+        revision: 1,
+        system: "SA 19",
+      },
     }),
   ).toMatchObject({ ok: true });
   expect(sets).toMatchObject([{ revision: 1 }]); // The host fences the caller's revision, never a refreshed one.
@@ -1491,7 +1499,10 @@ test("route:duct-systems.set-view with no mounted view opens only through an exp
       timeoutSeconds: 30,
       input: { revision: 1, system: "SA 19" },
     }),
-  ).toMatchObject({ ok: false, content: expect.stringContaining("both instance and revision") });
+  ).toMatchObject({
+    ok: false,
+    content: expect.stringContaining("instance, mountEpoch, and revision"),
+  });
   expect(sets).toEqual([]);
 
   // No browser acquired this explicit command: an old or absent lease cannot claim success.

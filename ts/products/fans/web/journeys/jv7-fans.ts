@@ -65,6 +65,7 @@ await journey("J-V7", async (page, step, dir) => {
   const request = {
     thread,
     instance: lease.instance,
+    mountEpoch: lease.mountEpoch,
     revision: lease.revision,
     patch: { fan: JSON.stringify({ kind: "ids", ids: [missing] }) },
   };

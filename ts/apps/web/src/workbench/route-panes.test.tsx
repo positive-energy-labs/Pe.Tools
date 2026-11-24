@@ -118,8 +118,11 @@ vi.mock("#/host/resource-state", async (actual) => ({
   previousOf: () => undefined,
 }));
 vi.mock("#/navigation/surface-host", () => ({ useSurfaceHost: () => ({ surface: "web" }) }));
+const viewReceipt = { revision: 1, mountEpoch: "77777777-7777-4777-8777-777777777777" };
 const call = vi.hoisted(() =>
-  vi.fn(async (door: unknown, ..._: unknown[]) => (door === "view.publish" ? { revision: 1 } : {})),
+  vi.fn(async (door: unknown, ..._: unknown[]) =>
+    door === "view.mount" || door === "view.publish" ? viewReceipt : {},
+  ),
 );
 vi.mock("#/host/pe-client", () => ({ peClient: { call } }));
 
@@ -168,7 +171,9 @@ function DuctsProbe() {
 beforeEach(async () => {
   mounts = 0;
   call.mockReset();
-  call.mockImplementation(async (door) => (door === "view.publish" ? { revision: 1 } : {}));
+  call.mockImplementation(async (door) =>
+    door === "view.mount" || door === "view.publish" ? viewReceipt : {},
+  );
   sessionStorage.clear();
   await seedPlaces([]);
   await seedPlaces(seeded);
@@ -736,13 +741,13 @@ test("after a cross-row Work press the retained body is current again under the 
 });
 
 test("a Pea open of a new tool keeps its first lease instance, and a set against it is acknowledged", async () => {
-  let finishPublish: ((value: { revision: number }) => void) | undefined;
+  let finishPublish: ((value: typeof viewReceipt) => void) | undefined;
   call.mockImplementation(async (door) => {
-    if (door === "view.publish" && !finishPublish)
-      return await new Promise<{ revision: number }>((resolve) => {
+    if (door === "view.mount" && !finishPublish)
+      return await new Promise<typeof viewReceipt>((resolve) => {
         finishPublish = resolve;
       });
-    return door === "view.publish" ? { revision: 1 } : {};
+    return door === "view.mount" || door === "view.publish" ? viewReceipt : {};
   });
   const router = await mount("/pea?thread=T", true);
   await settle();
@@ -756,11 +761,11 @@ test("a Pea open of a new tool keeps its first lease instance, and a set against
     }),
   );
   await waitFor(() => expect(router.state.location.pathname).toBe("/families"));
-  await waitFor(() => expect(hostCalls("view.publish").length).toBeGreaterThan(0));
+  await waitFor(() => expect(hostCalls("view.mount").length).toBeGreaterThan(0));
   await settle();
   const leases = () =>
     new Set(
-      hostCalls("view.publish").map(
+      [...hostCalls("view.mount"), ...hostCalls("view.publish")].map(
         ([, input]) => (input as { body: { instance: string } }).body.instance,
       ),
     );
@@ -771,6 +776,7 @@ test("a Pea open of a new tool keeps its first lease instance, and a set against
       route: "families",
       thread: "T",
       instance,
+      mountEpoch: viewReceipt.mountEpoch,
       commandId: "55555555-5555-4555-8555-555555555555",
       revision: 1,
       patch: {
@@ -780,7 +786,7 @@ test("a Pea open of a new tool keeps its first lease instance, and a set against
     }),
   );
   expect(hostCalls("view.ack")).toEqual([]);
-  await act(async () => finishPublish!({ revision: 1 }));
+  await act(async () => finishPublish!(viewReceipt));
   await waitFor(() => expect(hostCalls("view.ack").length).toBe(1));
   await settle();
   expect((hostCalls("view.ack")[0]![1] as { body: unknown }).body).not.toHaveProperty("refusal");
@@ -813,7 +819,7 @@ test("after first-Send promotion and a chat pick, a Pea open keeps one lease and
       }),
     );
     await waitFor(() => expect(router.state.location.pathname).toBe("/families"));
-    await waitFor(() => expect(hostCalls("view.publish").length).toBeGreaterThan(0));
+    await waitFor(() => expect(hostCalls("view.mount").length).toBeGreaterThan(0));
     await settle();
     await settle();
     expect(hostCalls("view.remove")).toEqual([]);

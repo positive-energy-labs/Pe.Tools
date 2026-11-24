@@ -74,7 +74,7 @@ import {
   resourceSnapshot,
   resourceResponse,
   updateResourceSubscriptions,
-  RouteViewStore,
+  ViewDeliveryBroker,
   RouteWorkspace,
   type ResourceObserver,
   type RouteDocumentStore,
@@ -336,7 +336,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       return refused("Current document bindings are unavailable.");
     }
   }
-  const views = new RouteViewStore(() => work.admittedRoutes());
+  const views = new ViewDeliveryBroker(() => work.admittedRoutes());
   const workReads = new OwnerReads();
   const resources = observeResources(work, options.heads, (request, publish, after) => {
     if (request.kind === "shell" && shell)
@@ -810,16 +810,27 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const result = views.open(route, parsed.data);
         return json(result, result.ok ? 200 : 400);
       }
+      if (method === "POST" && !instance) {
+        const parsed = peRoutes["view.mount"].body.safeParse(await body());
+        return parsed.success && parsed.data.route === route
+          ? json(views.mount(parsed.data))
+          : json({ error: `invalid ${route} mount` }, 400);
+      }
       if (method === "PUT" && !instance) {
         const parsed = routeViewSchema.safeParse(await body());
-        return parsed.success && parsed.data.route === route
-          ? json(views.publish(parsed.data))
-          : json({ error: `invalid ${route} view` }, 400);
+        if (!parsed.success || parsed.data.route !== route)
+          return json({ error: `invalid ${route} view` }, 400);
+        const result = views.publish(parsed.data);
+        return json(result, "revision" in result ? 200 : result.expired ? 410 : 409);
       }
       if (method === "GET" && !instance) {
         const thread = url.searchParams.get("thread");
         if (!thread) return json({ error: "thread required" }, 400);
-        const result = views.select(thread, route, url.searchParams.get("instance") ?? undefined);
+        const result = views.mounts.select(
+          thread,
+          route,
+          url.searchParams.get("instance") ?? undefined,
+        );
         if (!result || "ok" in result)
           return json(result ?? { ok: false, error: "view unavailable" }, 409);
         const mounted = mountedWorkKeySchema.safeParse(result.context.work);
@@ -835,24 +846,24 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const parsed = routeViewSetSchema.safeParse(await body());
         if (!parsed.success)
           return json({ ok: false, error: `invalid ${route} view command` }, 400);
-        const { thread, instance: target, revision, patch } = parsed.data;
+        const { thread } = parsed.data;
         if (caller.kind === "pea" && caller.thread !== thread)
           return json(
             { ok: false, error: "A Pea context may only move a view for its own conversation" },
             403,
           );
-        const result = await views.set(thread, route, target, revision, patch);
-        return json(result, (result as { ok: boolean }).ok ? 200 : 409);
+        const result = await views.set(route, parsed.data);
+        return json(result, result.ok ? 200 : 409);
       }
       if (method === "POST" && instance === "ack") {
         const parsed = routeViewAckSchema.safeParse(await body());
         if (!parsed.success) return json({ ok: false, error: `invalid ${route} view ack` }, 400);
-        const result = views.ack(parsed.data);
+        const result = views.ack(route, parsed.data);
         return json(result, result.ok ? 200 : 409);
       }
       if (method === "DELETE" && instance) {
-        views.remove(instance);
-        return json({ ok: true });
+        const ok = views.remove(route, instance, url.searchParams.get("mountEpoch"));
+        return json({ ok }, ok ? 200 : 409);
       }
     }
 

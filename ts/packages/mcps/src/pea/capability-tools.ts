@@ -122,7 +122,7 @@ async function openToolTab(
   read: (instance: unknown) => Promise<Response>,
   target: Target,
 ): Promise<
-  | { mounted: true; instance: string; revision: number }
+  | { mounted: true; instance: string; mountEpoch: string; revision: number }
   | { mounted: false; outcome: "unmounted"; applied: false; note: string }
 > {
   // The host builds the link from the route's registered identity; this carries only the target.
@@ -138,15 +138,22 @@ async function openToolTab(
     if (response.ok) {
       const view = (await response.json()) as {
         instance?: unknown;
+        mountEpoch?: unknown;
         revision?: unknown;
         openCommandId?: unknown;
       };
       if (
         view.openCommandId === commandId &&
         typeof view.instance === "string" &&
+        typeof view.mountEpoch === "string" &&
         typeof view.revision === "number"
       )
-        return { mounted: true, instance: view.instance, revision: view.revision };
+        return {
+          mounted: true,
+          instance: view.instance,
+          mountEpoch: view.mountEpoch,
+          revision: view.revision,
+        };
     }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
@@ -829,17 +836,18 @@ async function dispatch(
         let response: Response;
         if (view[2] === "view") response = await read(payload.instance);
         else {
-          let { instance, revision, ...rest } = payload;
-          if ((instance === undefined) !== (revision === undefined))
+          let { instance, mountEpoch, revision, ...rest } = payload;
+          const supplied = [instance, mountEpoch, revision].filter((value) => value !== undefined);
+          if (supplied.length !== 0 && supplied.length !== 3)
             throw Error(
-              "Pass both instance and revision for a mounted view, or omit both to open the tool.",
+              "Pass instance, mountEpoch, and revision for a mounted view, or omit all three to open the tool.",
             );
           if (instance === undefined) {
             // An explicit open is delivered only to a browser showing this conversation.
             // Acquisition names that command, so an older mounted document cannot satisfy it.
             const opened = await openToolTab(client, viewThread, route, read, defaultTarget);
             if (!opened.mounted) return { ok: true, target: { session: null }, result: opened };
-            ({ instance, revision } = opened);
+            ({ instance, mountEpoch, revision } = opened);
           }
           const builtin = builtinViewRoute(route);
           const spec = builtin && routeAddress(builtin).agent;
@@ -861,6 +869,7 @@ async function dispatch(
                 body: peRoutes["view.set"].body.parse({
                   thread: viewThread,
                   instance,
+                  mountEpoch,
                   revision,
                   patch,
                 }),

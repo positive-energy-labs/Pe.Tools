@@ -13,7 +13,7 @@ import {
 } from "@tanstack/react-router";
 import { emptyThreadHead, workFingerprintSchema } from "@pe/agent-contracts";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture";
-import { RouteViewStore } from "@pe/runtime";
+import { ViewDeliveryBroker } from "@pe/runtime";
 import { route, namesOf, type TypedRoute } from "@pe/web-kernel/route/typed-route";
 import { scrollBody } from "@pe/web-kernel/route";
 import { module as ducts } from "@pe/duct-systems-web/route";
@@ -198,7 +198,7 @@ test.each([
     address: `/${key}`,
     fields: module.data.fields,
   };
-  const store = new RouteViewStore(() => [registered]);
+  const store = new ViewDeliveryBroker(() => [registered]);
   let sets = 0;
   vi.spyOn(peReadings, "subscribe").mockImplementation((_reading, deliver) =>
     store.subscribe((event) => deliver({ kind: "event", value: event } as never)),
@@ -226,24 +226,19 @@ test.each([
         }),
       });
     const action = url.pathname.split("/").at(-1);
+    if (init?.method === "POST" && action === key) return Response.json(store.mount(body));
     if (init?.method === "PUT") return Response.json(store.publish(body));
-    if (action === "ack") return Response.json(store.ack(body));
+    if (action === "ack") return Response.json(store.ack(key, body));
     if (action === "set") {
       sets++;
-      const result = (await store.set(
-        body.thread,
-        key,
-        body.instance,
-        body.revision,
-        body.patch,
-      )) as { ok: boolean };
+      const result = await store.set(key, body);
       return Response.json(result, { status: result.ok ? 200 : 409 });
     }
     if (init?.method === "DELETE") {
-      store.remove(action!);
+      store.remove(key, action ?? "", url.searchParams.get("mountEpoch"));
       return Response.json({ ok: true });
     }
-    if (action === key) return Response.json(store.select("casing", key));
+    if (action === key) return Response.json(store.mounts.select("casing", key));
     throw Error(`Unexpected transport ${url}`);
   };
   vi.stubGlobal("fetch", transport);
@@ -275,13 +270,19 @@ test.each([
     history: createMemoryHistory({ initialEntries: [`/${key}`] }),
   });
   const call = async (name: string, patch = {}) => {
-    const lease = store.select("casing", key) as any;
+    const lease = store.mounts.select("casing", key) as any;
     let result: any;
     await act(async () => {
       void peDo.execute!(
         {
           key: `route:${key}.set-view`,
-          input: { instance: lease.instance, revision: lease.revision, [field]: name, ...patch },
+          input: {
+            instance: lease.instance,
+            mountEpoch: lease.mountEpoch,
+            revision: lease.revision,
+            [field]: name,
+            ...patch,
+          },
         } as never,
         { agent: { toolCallId: "casing" } } as never,
       ).then((value) => {
@@ -293,7 +294,7 @@ test.each([
   };
   try {
     render(<RouterProvider router={router} />);
-    await waitFor(() => expect(store.select("casing", key)).toHaveProperty("instance"));
+    await waitFor(() => expect(store.mounts.select("casing", key)).toHaveProperty("instance"));
     if (scenario === "move") {
       const id = module.spec.subject!.options(rosterData)[0]!.id;
       deliverRoster = false;

@@ -18,10 +18,7 @@
     "ts/packages/host-internal/src/observation-files.ts | *  restart, or an older revision of a settled run) can never finish, so it reads as failed. */",
     "ts/packages/host-internal/src/reads/door.ts | readonly fence?: boolean;"
   ],
-  "W1-view-broker": [
-    "ts/apps/web/src/route/view-bridge.ts | // route-view-open listener); MCP waits for its own id, so an older lease never satisfies it.",
-    "ts/packages/runtime/src/route-view-store.ts | // Admitted owners decode names into identities; only legacy codecs promise wire equality."
-  ],
+  "W1-view-broker": [],
   "W2-host-program": [
     "ts/apps/host/src/bridge.ts | /** Document homes for legacy Promise-based host adapters. */",
     "ts/apps/host/src/bridge.ts | // Transitional legacy failure projection; B/C/I retire this with existing consumers.",
