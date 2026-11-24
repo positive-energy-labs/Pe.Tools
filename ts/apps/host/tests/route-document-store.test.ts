@@ -26,6 +26,8 @@ const interleave = vi.hoisted(() => ({
   failRename: false,
   failRemove: null as string | null,
   failPublish: null as string | null,
+  // Fail the Nth publish of a Save As record file, counting down at each one.
+  failRecord: 0,
 }));
 vi.mock("node:fs", async (load) => {
   const real = await load<typeof import("node:fs")>();
@@ -38,6 +40,10 @@ vi.mock("node:fs", async (load) => {
       next?.();
     },
     renameSync: (...args: Parameters<typeof real.renameSync>) => {
+      if (/pending-work-moves?\.json$/.test(String(args[1])) && interleave.failRecord > 0) {
+        interleave.failRecord -= 1;
+        if (interleave.failRecord === 0) throw new Error("interrupted publication");
+      }
       if (interleave.failPublish && String(args[1]).endsWith(interleave.failPublish)) {
         interleave.failPublish = null;
         throw new Error("interrupted publication");
@@ -170,51 +176,57 @@ test("Save As preserves the competing destination writer after observing an empt
   }
 });
 
-test("a crash between routes during Save As leaves every route moved or none", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pe-work-move-routes-"));
-  try {
-    const { store, move, registrations } = await saveAsFixture(dir);
-    const second = "save-as-second";
-    const routes = [registrations[0]!.spec.route, second];
-    const workspace = new RouteWorkspace({
-      registrations: [...registrations, { spec: { ...registrations[0]!.spec, route: second } }],
-      store,
-    });
-    await workspace.apply(
-      bindWork(second, move.from),
-      second,
-      "human",
-      [{ path: ["count"], value: 9 }],
-      0,
-    );
-    const keyOf = (route: string, key: typeof move.from) => ({
-      route,
-      targetKey: workKey(bindWork(route, key)),
-    });
-    const before = await Promise.all(
-      routes.map((route) => store.getState(keyOf(route, move.from))),
-    );
-    // The host dies while the second route's destination is being published.
-    const lastFile = createHash("sha256")
-      .update(`${second}:${keyOf(second, move.to).targetKey}`)
-      .digest("hex");
-    interleave.failPublish = `${lastFile}.json`;
-    await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow(
-      "interrupted publication",
-    );
-    const restarted = fileRouteDocumentStore(stateFixture(dir));
-    const moved = await Promise.all(
-      routes.map((route) => restarted.getState(keyOf(route, move.to))),
-    );
-    const left = await Promise.all(
-      routes.map((route) => restarted.getState(keyOf(route, move.from))),
-    );
-    expect({ moved, left }).toEqual({ moved: before, left: [null, null] });
-  } finally {
-    interleave.failPublish = null;
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
+// "destination": the host dies publishing the second route's destination. "second-record": it dies
+// at a second Save As record publish, which only a per-route commit (f40f66ae) ever makes.
+test.each(["destination", "second-record"] as const)(
+  "a crash between routes during Save As leaves every route moved or none (%s)",
+  async (point) => {
+    const dir = mkdtempSync(join(tmpdir(), "pe-work-move-routes-"));
+    try {
+      const { store, move, registrations } = await saveAsFixture(dir);
+      const second = "save-as-second";
+      const routes = [registrations[0]!.spec.route, second];
+      const workspace = new RouteWorkspace({
+        registrations: [...registrations, { spec: { ...registrations[0]!.spec, route: second } }],
+        store,
+      });
+      await workspace.apply(
+        bindWork(second, move.from),
+        second,
+        "human",
+        [{ path: ["count"], value: 9 }],
+        0,
+      );
+      const keyOf = (route: string, key: typeof move.from) => ({
+        route,
+        targetKey: workKey(bindWork(route, key)),
+      });
+      const before = await Promise.all(
+        routes.map((route) => store.getState(keyOf(route, move.from))),
+      );
+      const lastFile = createHash("sha256")
+        .update(`${second}:${keyOf(second, move.to).targetKey}`)
+        .digest("hex");
+      if (point === "destination") interleave.failPublish = `${lastFile}.json`;
+      else interleave.failRecord = 2;
+      const applied = workspace.applyDocumentLineage([move], () => {});
+      if (point === "destination") await expect(applied).rejects.toThrow("interrupted publication");
+      else await applied.catch(() => {});
+      const restarted = fileRouteDocumentStore(stateFixture(dir));
+      const moved = await Promise.all(
+        routes.map((route) => restarted.getState(keyOf(route, move.to))),
+      );
+      const left = await Promise.all(
+        routes.map((route) => restarted.getState(keyOf(route, move.from))),
+      );
+      expect({ moved, left }).toEqual({ moved: before, left: [null, null] });
+    } finally {
+      interleave.failPublish = null;
+      interleave.failRecord = 0;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 test("an occupied Save As is held, never blocks Work, and re-evaluates after a Work write", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-work-move-held-"));
