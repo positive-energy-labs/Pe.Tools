@@ -1,3 +1,4 @@
+import { requireHostMount } from "../command-registry.ts";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { documentKeySchema, historyPoseSchema } from "@pe/agent-contracts";
@@ -31,7 +32,8 @@ export const historyRoutes = (history?: History) =>
           });
         return history;
       };
-      yield* router.add("GET", "/pe/history", (request) =>
+      const reading = requireHostMount("GET", "/pe/history");
+      yield* router.add(reading.method, reading.path, (request) =>
         Effect.andThen(
           local,
           run(async () => {
@@ -45,7 +47,8 @@ export const historyRoutes = (history?: History) =>
           }),
         ).pipe(Effect.map(HttpServerResponse.jsonUnsafe)),
       );
-      yield* router.add("POST", "/pe/history", (request) =>
+      const act = requireHostMount("POST", "/pe/history");
+      yield* router.add(act.method, act.path, (request) =>
         Effect.gen(function* () {
           yield* local;
           if (request.headers["x-pe-history-point"])

@@ -1,3 +1,4 @@
+import { requireHostMount, requirePeMount } from "./command-registry.ts";
 import { stateScope } from "@pe/host-contracts/service-identity";
 import {
   acquireContentRoots,
@@ -7,7 +8,7 @@ import {
 } from "./content-roots.ts";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { readSessionScope } from "./sdk-session.ts";
-import { peRouteUrl } from "@pe/agent-contracts/pe-api";
+import { httpRoutes, peRouteUrl } from "@pe/agent-contracts/pe-api";
 import { servePeRoute, peClientScript, matchPeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
 /** Scratch Pages and admitted Pod Pages share serving, binding and event state. See pe.js for the author API. */
@@ -1410,8 +1411,14 @@ export const pagesRoute = (
         }
       });
       // One registration claims the bare `/pages` too (a second `add` is refused at boot; see captures).
-      yield* router.add("*", "/pages/*", handler);
-      yield* router.add(peRoutes["page.bind"].method, peRoutes["page.bind"].path, handler);
-      yield* router.add(peRoutes["page.publish"].method, peRoutes["page.publish"].path, handler);
+      const files = requireHostMount("*", "/pages/*");
+      yield* router.add(files.method, files.path, handler);
+      const legacyExport = requireHostMount("GET", peRoutes["page.export"].path);
+      yield* router.add(legacyExport.method, legacyExport.path, handler);
+      for (const route of Object.values(httpRoutes)) {
+        if (route.owner !== "pages") continue;
+        const declared = requirePeMount(route.method, route.path);
+        yield* router.add(declared.method, declared.path, handler);
+      }
     }),
   );

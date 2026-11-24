@@ -1,6 +1,10 @@
+import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
 import { memoryLanding } from "@pe/runtime";
-import { HttpRouter } from "effect/http";
+import { HttpRouter, HttpServer } from "effect/http";
+import { NetAddress } from "effect/net";
+import { linkedCatalog, peRoutes } from "@pe/mcps/product-catalog";
+import { pagesRoute } from "../src/pages-route.ts";
 import { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
 import { hostState } from "../src/host-ownership.ts";
@@ -202,14 +206,8 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
   }
 }, 30_000);
 
-test("the recording HTTP layer refuses to boot a door without a policy declaration", async () => {
-  const added = "test.unsealed";
-  Object.defineProperty(httpRoutes, added, {
-    configurable: true,
-    enumerable: true,
-    value: { ...httpRoutes["work.list"], path: "/pe/test-unsealed" },
-  });
-  const routes = peCoreRoutes(
+function peMounts() {
+  return peCoreRoutes(
     createPeRoutes({
       registrations: [],
       store: {
@@ -221,16 +219,97 @@ test("the recording HTTP layer refuses to boot a door without a policy declarati
     }),
     async () => ({}),
   );
-  const web = HttpRouter.toWebHandler(routes);
+}
+
+async function expectBootRefusal(
+  web: {
+    handler: (request: Request, context: Context.Context<RequestIdentityKey>) => Promise<Response>;
+    dispose: () => Promise<void>;
+  },
+  error: string,
+) {
   try {
     await expect(
       web.handler(
         new Request("http://host/absent"),
         Context.make(RequestIdentity, admittedRequestIdentity({ kind: "anonymous" }, {})),
       ),
-    ).rejects.toThrow(/test.unsealed/);
+    ).rejects.toThrow(new Error(error));
   } finally {
     await web.dispose();
+  }
+}
+
+test("boot refuses an undeclared Pe route", async () => {
+  const added = "test.unsealed";
+  Object.defineProperty(httpRoutes, added, {
+    configurable: true,
+    enumerable: true,
+    value: { ...httpRoutes["work.list"], path: "/pe/test-unsealed" },
+  });
+  try {
+    await expectBootRefusal(
+      HttpRouter.toWebHandler(peMounts()),
+      "Undeclared host route: GET /pe/test-unsealed",
+    );
+  } finally {
+    Reflect.deleteProperty(httpRoutes, added);
+  }
+});
+
+test("boot refuses a declared Pe route without a linked policy", async () => {
+  const entries = linkedCatalog().entries;
+  const has = entries.has.bind(entries);
+  const policy = vi.spyOn(entries, "has").mockImplementation((key) =>
+    key === "route:work.list" ? false : has(key),
+  );
+  try {
+    await expectBootRefusal(HttpRouter.toWebHandler(peMounts()), "Unsealed host route: work.list");
+  } finally {
+    policy.mockRestore();
+  }
+});
+
+test("boot refuses a Work Act declared as a Reading", async () => {
+  const route = peRoutes["work.apply"];
+  const effect = route.catalog.effect;
+  Object.defineProperty(route.catalog, "effect", { value: "Read" });
+  try {
+    await expectBootRefusal(
+      HttpRouter.toWebHandler(peMounts()),
+      "Host route 'work.apply' declares Read for an Act",
+    );
+  } finally {
+    Object.defineProperty(route.catalog, "effect", { value: effect });
+  }
+});
+
+test("boot refuses an undeclared Pages route", async () => {
+  const added = "page.unsealed";
+  Object.defineProperty(httpRoutes, added, {
+    configurable: true,
+    enumerable: true,
+    value: { ...httpRoutes["page.bind"], path: "/pe/pages/:slug/unsealed" },
+  });
+  try {
+    await expectBootRefusal(
+      HttpRouter.toWebHandler(
+        pagesRoute().pipe(
+          Layer.provide(ActionJournalService.live(null)),
+          Layer.provide(
+            Layer.succeed(
+              HttpServer.HttpServer,
+              HttpServer.make({
+                address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 0),
+                serve: () => Effect.void,
+              }),
+            ),
+          ),
+        ),
+      ),
+      "Undeclared host route: PUT /pe/pages/:slug/unsealed",
+    );
+  } finally {
     Reflect.deleteProperty(httpRoutes, added);
   }
 });

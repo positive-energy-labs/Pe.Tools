@@ -1,4 +1,4 @@
-import { isPeRouteId, linkedCatalog, peRoutes } from "@pe/mcps/product-catalog";
+import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
 import type { HostRouteModule } from "@pe/agent-contracts";
 import { usesOf } from "@pe/agent-contracts/handle";
 import { bodyOf } from "@pe/host-internal/reads/evaluator";
@@ -42,17 +42,96 @@ import { CANCEL_OPERATION_KEY } from "./bridge.ts";
 import { commandCatalogAxes } from "../../../packages/agent-contracts/src/command-axes.ts";
 import { catalogWorkSpecs, type WriteBoundaryBinding } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
+import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 
-/** Resolve a mount against the generated contract before the router can serve it. */
-export function hostDoor(id: string, kind: "Reading" | "Act" | "Command") {
-  if (!isPeRouteId(id)) throw Error(`Undeclared host route '${id}'`);
+type HostDoorKind = "Reading" | "Act" | "Command" | "File";
+
+// These doors admit durable commands or dispatch a caller's operation. The remaining
+// non-reading Pe routes are caller-authorized acts with request-owned lifetimes.
+const routeKinds: Readonly<Partial<Record<keyof typeof peRoutes, HostDoorKind>>> = {
+  "actions.admit": "Command",
+  "blobs.put": "File",
+  "operation.call": "Command",
+  "page.call": "Command",
+  "page.act": "Command",
+  "page.publish": "Command",
+  "work.apply": "Act",
+  "work.history": "Act",
+  "view.open": "Act",
+  "view.mount": "Act",
+  "view.publish": "Act",
+  "view.set": "Act",
+  "view.ack": "Act",
+  "view.remove": "Act",
+  "notices.presence": "Act",
+  "work.list": "Reading",
+  "work.get": "Reading",
+  "view.get": "Reading",
+  "reads.value": "Reading",
+  "actions.read": "Reading",
+};
+
+const readEffect = (route: (typeof peRoutes)[keyof typeof peRoutes]) =>
+  route.catalog.effect === "Read" || route.catalog.effect === "TransactRead";
+
+function sealPeDoor(id: keyof typeof peRoutes, expected?: HostDoorKind) {
   const route = peRoutes[id];
-  const isRead = route.catalog.effect === "Read" || route.catalog.effect === "TransactRead";
-  if ((kind === "Reading") !== isRead)
-    throw Error(`Host route '${id}' declares ${route.catalog.effect} for a ${kind}`);
-  return { id, ...route };
+  if (!linkedCatalog().entries.has(`route:${id}`))
+    throw Error(`Unsealed host route: ${id}`);
+  const isRead = readEffect(route);
+  const kind = routeKinds[id] ?? (route.format === "asset" ? "File" : isRead ? "Reading" : "Act");
+  // File mounts still require their existing linked policy. They have no v1 Reading/Act/Command admission.
+  if (
+    kind !== "File" &&
+    ((kind === "Reading") !== isRead || (expected && (expected === "Reading") !== isRead))
+  ) {
+    const checked = expected ?? kind;
+    const article = checked === "Act" ? "an" : "a";
+    throw Error(`Host route '${id}' declares ${route.catalog.effect} for ${article} ${checked}`);
+  }
+  if (expected && kind !== expected)
+    throw Error(`Host route '${id}' declares a ${kind}, expected a ${expected}`);
+  return { id, ...route, kind };
 }
+
+/** Resolve a mount against the generated contract before the router can serve it. */
+export function hostDoor(id: string, kind: HostDoorKind) {
+  if (!isPeRouteId(id)) throw Error(`Undeclared host route '${id}'`);
+  return sealPeDoor(id, kind);
+}
+
+// Host-only mounts have no generated Pe policy. File is an explicit exemption from v1.
+const localMounts = [
+  { method: "GET", path: "/pe/history", kind: "Reading" },
+  { method: "POST", path: "/pe/history", kind: "Act" },
+  { method: "GET", path: "/families/readings", kind: "Reading" },
+  { method: "*", path: "/family/readings", kind: "Reading" },
+  { method: "POST", path: "/schedules/readings", kind: "Reading" },
+  { ...nativeReadResolveEndpoint, kind: "Reading" },
+  { method: "GET", path: peRoutes["page.export"].path, kind: "File" },
+  { method: "*", path: "/pages/*", kind: "File" },
+  { method: "GET", path: "/captures/*", kind: "File" },
+  { method: "GET", path: "/captures/:asset", kind: "File" },
+] as const;
+
+export function requirePeMount(method: string, path: string) {
+  const match = matchPeRoute(method, path);
+  if (match?.route.path !== path) throw Error(`Undeclared host route: ${method} ${path}`);
+  return sealPeDoor(match.id);
+}
+
+export function requireHostMount(method: string, path: string) {
+  const local = localMounts.find((route) => route.method === method && route.path === path);
+  if (local) return local;
+  throw Error(`Undeclared host route: ${method} ${path}`);
+}
+
+export const graphRouteIds: readonly string[] = ["reads.value"];
+
+export const nativeDispatchDeclaration = (key: string) =>
+  hostOpCatalog.find((operation) => operation.key === key);
 
 export const operationDeclaration = (key: string) => linkedCatalog().entries.get(key)?.call;
 
