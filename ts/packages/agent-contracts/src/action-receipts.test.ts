@@ -5,6 +5,8 @@ import {
   actionStatusSchema,
   nativeProgressSchema,
 } from "./action-receipts.ts";
+import { documentKeySchema } from "./document-key.ts";
+import { held } from "./guards.ts";
 
 test.each([
   ["running", "running", undefined],
@@ -107,7 +109,10 @@ test("not-dispatched Families receipts retain defaults and outcomes", () => {
 
 // Held acts wait for the person; stale observations must be read again before another attempt.
 test.each([
-  { kind: "held", act: "synchronize", message: "Held for the person" },
+  held("synchronize", "project document 'Office'", "The person synchronizes in Revit.", {
+    documentKey: documentKeySchema.parse("office-project"),
+    origin: null,
+  }),
   { kind: "invalid" },
   { kind: "stale", consumed: [] },
   {
