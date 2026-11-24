@@ -6,13 +6,14 @@ public static class FamilyDocumentLabelDimensions {
     ///     parameter value with the sketch distance, and in that same regeneration Revit writes the current type's WHOLE row
     ///     over the family's first-created type: text, numbers and Yes/No, not only the label (proven 2026-11-23 on fresh
     ///     and on saved, reopened families). So every settable cell is remembered and put back, not only the labels.
+    ///     A reporting parameter is not settable (it reads its dimension), so it is left out.
     /// </summary>
     public static void LabelDimensions(this FamilyDocument document, IEnumerable<(Dimension Dimension, FamilyParameter Parameter)> labels) {
         var assignments = labels.ToList();
         if (assignments.Count == 0) return;
         var manager = document.FamilyManager;
         var parameters = assignments.Select(a => a.Parameter).Concat(manager.GetParameters().Where(p => !p.IsReadOnly))
-            .GroupBy(p => p.Id).Select(group => group.First()).Where(p => p.Formula is null).ToList();
+            .GroupBy(p => p.Id).Select(group => group.First()).Where(p => p.Formula is null && !p.IsReporting).ToList();
         // ponytail: a blank text cell reads as "" so a leaked text can be cleared; a number with no value cannot be
         // un-set through the API and keeps what Revit wrote. Add a HasValue report here if such a cell ever matters.
         object? Read(FamilyType type, FamilyParameter parameter) =>
