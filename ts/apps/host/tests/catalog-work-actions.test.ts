@@ -13,11 +13,7 @@ import { address, bindWork, catalogWorkSpecs } from "@pe/agent-contracts";
 import { fixtureNative } from "./fixture-native.ts";
 import { nativeRecordings } from "./native-recordings.ts";
 import { testDocumentMarks } from "./effect-test.ts";
-// The selected fixture open (bridge-fixture.ts): a write names its exact key and fence.
-const selectedAct = {
-  key: fixtureDocumentKey("C:/model.rvt"),
-  fence: fixtureFence({ openId: "selected-open" }),
-};
+import { selectedAct } from "./bridge-fixture.ts";
 
 test("the HTTP act door refuses a Save As epoch, a same-central sibling fence, and an ambiguous key before dispatch", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-act-fence-"));

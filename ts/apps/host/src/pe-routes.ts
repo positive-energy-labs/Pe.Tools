@@ -1630,7 +1630,7 @@ function* hostPeRoutes(
       threads.readTurnElementNames(request, (operation, input, ref) => {
         if (!bridge) return Promise.reject(new Error("No Revit bridge is available"));
         // effect-edge: island, phase 5
-        return Effect.runPromise(bridge.invoke(operation, input, ref.session, ref.openId));
+        return Effect.runPromise(bridge.invoke(operation, input, null, ref.session, ref.openId));
       }),
     navigation: navigationSources,
     capabilityCatalog: catalog,

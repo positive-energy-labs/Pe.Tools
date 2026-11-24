@@ -94,7 +94,8 @@ export async function invokeBridge<A = unknown>(
   requestId?: string,
 ): Promise<A> {
   const result = await runCompatibility(
-    Effect.result(bridge.invoke(key, input, target.session, target.openId ?? null, requestId)),
+    // A read door: it names no act, so dispatch refuses any catalogued document write sent here.
+    Effect.result(bridge.invoke(key, input, null, target.session, target.openId ?? null, requestId)),
   );
   if (result._tag === "Failure") {
     const error = result.failure;
@@ -204,7 +205,7 @@ export const RevitBridgeLive = Layer.effect(
     const invoke = (...args: Parameters<typeof dispatcher.invoke>) =>
       dispatcher.invoke(...args).pipe(
         Effect.tapError((error) => {
-          const id = args[4];
+          const id = args[5];
           const reason = error._tag === "BridgeError" ? error.evidence.uncertainty : undefined;
           return id && reason
             ? Effect.promise(() => recordNativeUncertainty(id, reason))

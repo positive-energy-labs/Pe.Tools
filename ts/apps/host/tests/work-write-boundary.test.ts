@@ -125,6 +125,7 @@ async function fixture() {
       input: { work },
     },
     caller: { kind: "human", via: "local" },
+    act: () => ({ key: documentKey, fence: fixtureFence(ref) }),
     basis: null,
     consumed: [],
     clock: { now: () => new Date().toISOString() },

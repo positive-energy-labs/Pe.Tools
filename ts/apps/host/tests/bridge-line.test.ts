@@ -87,7 +87,7 @@ const harness = Effect.gen(function* () {
   const first = yield* socket;
   const call = (key: string, payload: unknown = {}, requestId?: string) =>
     Effect.forkScoped(
-      first.bridge.invoke(key, payload, first.target.session, first.target.openId, requestId),
+      first.bridge.invoke(key, payload, null, first.target.session, first.target.openId, requestId),
     );
   return { life, bridgeScope, socket, socketOf, call, ...first };
 });
@@ -201,7 +201,7 @@ effectTest("interrupting a waiter never lets the one behind it overtake the runn
     expect(runningA.operationKey).toBe("test.a");
     const other = yield* socketOf({ processId: 43 });
     const independent = yield* Effect.forkScoped(
-      other.bridge.invoke("test.independent", {}, other.target.session),
+      other.bridge.invoke("test.independent", {}, null, other.target.session),
     );
     const independentRequest = yield* other.sent;
     yield* other.answer(independentRequest.requestId);
@@ -232,7 +232,7 @@ effectTest(
       const b = yield* call("test.b");
       yield* turns();
       const cancel = yield* Effect.forkScoped(
-        bridge.invoke(CANCEL_OPERATION_KEY, { requestId: runningA.requestId }),
+        bridge.invoke(CANCEL_OPERATION_KEY, { requestId: runningA.requestId }, null),
       );
       const cancelFrame = yield* sent;
       expect(cancelFrame.operationKey).toBe(CANCEL_OPERATION_KEY);
@@ -466,7 +466,7 @@ effectTest("retire an empty line, reconnect the same process, and the next op di
     const again = yield* socket; // same pid + start: same broker id, a fresh session
     expect(again.target.session).toBe(target.session);
     const op = yield* Effect.forkScoped(
-      again.bridge.invoke("test.a", {}, again.target.session, again.target.openId),
+      again.bridge.invoke("test.a", {}, null, again.target.session, again.target.openId),
     );
     const frame = yield* again.sent;
     expect(frame.operationKey).toBe("test.a");
@@ -555,7 +555,7 @@ for (const mode of [
               run: (_ctx, execution) =>
                 execution.step("native", "test.bridge-unknown", {}, (id) =>
                   bridge
-                    .invoke("test.bridge-unknown", {}, target.session, target.openId, id)
+                    .invoke("test.bridge-unknown", {}, null, target.session, target.openId, id)
                     .pipe(Effect.map(({ value }) => value)),
                 ),
             },
@@ -883,7 +883,7 @@ effectTest("duplicate ids and oversized encoded items cannot replace or retain a
     const excess = yield* call("test.excess");
     expect(failure(yield* Fiber.await(excess))).toMatchObject({ statusCode: 423 });
     const cancel = yield* Effect.forkScoped(
-      bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "queued-id" }),
+      bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "queued-id" }, null),
     );
     yield* Fiber.join(cancel);
     expect(failure(yield* Fiber.await(b))).toMatchObject({ statusCode: 499 });
@@ -988,7 +988,7 @@ effectTest("a cancelled queued handle settles never-dispatched without an answer
       null,
       "handle-b",
     );
-    yield* h.bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "handle-b" });
+    yield* h.bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "handle-b" }, null);
     expect(yield* b.terminal).toBe("never-dispatched");
     expect(failure(yield* Effect.exit(b.answer))).toMatchObject({
       _tag: "BridgeError",

@@ -28,6 +28,7 @@ import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
   command,
   nativeStep,
+  actFor,
   refused,
   type CommandContext,
 } from "@pe/host-internal/command-executor";
@@ -98,7 +99,7 @@ const nativeFor =
       "native",
       key,
       input,
-      (id) => nativeStep<A>(bridge, modelTarget(ctx), key, input, id),
+      (id) => nativeStep<A>(bridge, { ...modelTarget(ctx), act: actFor(ctx, key) }, key, input, id),
       { process },
     );
 type Native = ReturnType<typeof nativeFor>;
@@ -122,7 +123,7 @@ export const replacementEvidence = (bridge: RevitBridge["Service"], deps: Deps) 
     }
     const { regions, registry: systems } = recordReplacements.parse(
       await Effect.runPromise(
-        nativeStep(bridge, modelTarget(ctx), "takeoffs.record-replacements", {}),
+        nativeStep(bridge, { ...modelTarget(ctx), act: null }, "takeoffs.record-replacements", {}),
       ),
     );
     return { regions: regions ?? null, registry: registry ? (systems ?? null) : null };
@@ -392,7 +393,7 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
           const syncedAt = new Date().toISOString();
           if (inserts.length && !recordedFile) {
             // Jet assigns a signed int and the file identity is the input basename plus a 16-digit hex stamp.
-            yield* nativeStep(bridge, target, "takeoffs.rhvac-links.preflight", {
+            yield* nativeStep(bridge, { ...target, act: null }, "takeoffs.rhvac-links.preflight", {
               writes: inserts.map(({ room }) => ({
                 elementId: room.elementId!,
                 uniqueId: room.guid,

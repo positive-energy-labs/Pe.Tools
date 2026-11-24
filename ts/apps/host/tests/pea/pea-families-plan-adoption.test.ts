@@ -1,4 +1,8 @@
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import { recordRead } from "../../src/read-fences.ts";
 import { expect, onTestFinished, test } from "vite-plus/test";
 import { rm } from "node:fs/promises";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
@@ -67,12 +71,22 @@ async function fixture() {
         lane: hostOwnership.lane,
         sourceRoot: hostOwnership.sourceRoot,
         serviceName: hostOwnership.serviceName,
-        state: { openDocuments: [{ openId: "open-B", isFamilyDocument: false }] },
+        state: {
+          openDocuments: [
+            {
+              openId: "open-B",
+              key: fixtureDocumentKey(ref),
+              fence: fixtureFence(ref),
+              isFamilyDocument: false,
+            },
+          ],
+        },
       }),
     ]),
     invoke: (
       operation: string,
       _input: unknown,
+      _act: unknown,
       _session?: string,
       _openId?: string | null,
       id?: string,
@@ -184,14 +198,20 @@ async function fixture() {
       body: JSON.stringify({
         id,
         key: command,
-        target: { kind: "document", ref },
+        // The MCP sends the live key and fence; a Pea write still carries the host's read memory.
+        target: { kind: "document", ref, key: fixtureDocumentKey(ref), fence: fixtureFence(ref) },
         input: { work, ...extra },
       }),
     });
     expect(response.ok, await response.clone().text()).toBe(true);
     return journal.wait(id);
   };
-  return { ...turns, source, stage, invoke, dispatched, journal };
+  // Each thread read open-B before it writes (owner ruling 5): its write carries that read's fence.
+  const newTurn: typeof turns.newTurn = (thread, root) => {
+    recordRead({ kind: "pea", context: "c", thread }, { key: fixtureDocumentKey(ref), fence: fixtureFence(ref) });
+    return turns.newTurn(thread, root);
+  };
+  return { ...turns, newTurn, source, stage, invoke, dispatched, journal };
 }
 
 test("Families HTTP apply refuses adoption of a foreign Pea thread's plan before dispatch", async () => {

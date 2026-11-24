@@ -1,3 +1,4 @@
+import { selectedAct } from "./bridge-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
 import { rm } from "node:fs/promises";
@@ -18,7 +19,7 @@ test("cold native command admission and its recorded outcome cross the real brid
     const response = await post({
       id: "lens",
       key: "revit.context.lens",
-      target: { kind: "document", ref: socket.target },
+      target: { kind: "document", ref: socket.target, ...selectedAct },
       input,
     });
     expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -35,7 +36,11 @@ test("cold native command admission and its recorded outcome cross the real brid
     await native.journal.close();
     const restored = journalAt(join(dir, "partition-operations.json"), Date.now);
     try {
-      expect(await restored.wait("lens")).toEqual(result);
+      // A restored receipt keeps the retained projection of its target: the exact ref alone.
+      expect(await restored.wait("lens")).toEqual({
+        ...result,
+        target: { kind: "document", ref: socket.target },
+      });
     } finally {
       await restored.close();
     }

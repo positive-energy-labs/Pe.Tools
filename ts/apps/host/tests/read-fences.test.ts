@@ -19,13 +19,10 @@ const target = (openId: string) => ({
 });
 const pea = (thread: string): Caller => ({ kind: "pea", context: "c", thread });
 
-test("Pea's write is refused stale-fence when the document reopened after its last read", () => {
+test("Pea's write carries the fence of its last read, never the fence its client sent", () => {
   recordRead(pea("t1"), open("open-1"));
-  // Doc A closed and reopened: admission resolves the live open, open-2.
-  expect(() => writeAct(pea("t1"), target("open-2"), false)).toThrow(
-    expect.objectContaining({ refusal: expect.objectContaining({ code: "stale-fence" }) }),
-  );
-  expect(writeAct(pea("t1"), target("open-1"), false)).toEqual(open("open-1"));
+  // Doc A closed and reopened; the MCP resolved the live open-2 and sent its fence.
+  expect(writeAct(pea("t1"), target("open-2"), false)).toEqual(open("open-1"));
 });
 
 test("a write with no read by that caller is refused read-set; a human acts on its own cut", () => {
@@ -48,7 +45,7 @@ effectTest("a document write with no act fails at dispatch, never borrowing the 
       Effect.provide(context),
     );
     const exit = yield* Effect.exit(
-      bridge.invoke("scripting.execute", {}, target.session, target.openId, "unfenced"),
+      bridge.invoke("scripting.execute", {}, null, target.session, target.openId, "unfenced"),
     );
     expect(exit._tag === "Failure" && JSON.stringify(exit.cause)).toContain("names no exact act");
     expect(Option.isNone(yield* Queue.poll(outgoing))).toBe(true);

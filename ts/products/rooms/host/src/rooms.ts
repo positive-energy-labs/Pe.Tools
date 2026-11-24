@@ -129,7 +129,7 @@ export const roomsSheet =
             const { target } = ctx.admission;
             if (target.kind !== "document") throw refused("Exact document target required");
             const roster = await Effect.runPromise(
-              nativeStep(bridge, target.ref, "rooms.roster", {}),
+              nativeStep(bridge, { ...target.ref, act: null }, "rooms.roster", {}),
             );
             const { trackedRegionIds, unreadable } =
               nativeResponseSchema("rooms.roster").parse(roster);

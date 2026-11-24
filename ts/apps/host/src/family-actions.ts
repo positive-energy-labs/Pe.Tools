@@ -73,6 +73,7 @@ import {
   command,
   io,
   nativeStep,
+  actFor,
   refused,
   StepFailure,
   type CommandContext,
@@ -540,14 +541,7 @@ export function familyExecutors(
       "native",
       key,
       prepared.input,
-      (id) => {
-        const chosen = ctx.admission.target;
-        const act =
-          chosen.kind === "document" && chosen.key && chosen.fence
-            ? { key: chosen.key, fence: chosen.fence }
-            : undefined;
-        return nativeStep(bridge, { ...targetOf(ctx), act }, key, prepared.input, id);
-      },
+      (id) => nativeStep(bridge, { ...targetOf(ctx), act: actFor(ctx, key) }, key, prepared.input, id),
       { process: prepared.process, ...(check ? { check } : {}) },
     );
   const planFamilies = async (

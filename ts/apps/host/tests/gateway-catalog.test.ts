@@ -8,11 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 import { fixtureNative } from "./fixture-native.ts";
-// The selected fixture open (bridge-fixture.ts): a write names its exact key and fence.
-const selectedAct = {
-  key: fixtureDocumentKey("C:/model.rvt"),
-  fence: fixtureFence({ openId: "selected-open" }),
-};
+import { selectedAct } from "./bridge-fixture.ts";
 
 test("real native action admission retains one recorded availability catalog and refuses an unknown operation", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-gateway-recorded-"));

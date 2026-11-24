@@ -116,7 +116,7 @@ type Job = {
   readonly openDocumentId: string | undefined;
   readonly targetDocumentKey: string | undefined;
   readonly targetDocumentFence: BridgeStateSnapshot["openDocuments"][number]["fence"];
-  readonly shellFence?: { owner: ShellDispatchPort; fence: ShellDispatchFence };
+  readonly shellFence: { owner: ShellDispatchPort; fence: ShellDispatchFence } | undefined;
   readonly requestId: string;
   readonly demand?: ReadingDemand;
   readonly label?: string;
@@ -698,7 +698,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               live.openId !== expected.openId ||
               live.keyEpoch !== expected.keyEpoch
             )
-              return refuse("The document key or open fence moved before dispatch");
+              return refuse("stale-fence: the document key or open fence moved before dispatch");
           }
           if (job?.shellFence) {
             const { owner, fence } = job.shellFence;
@@ -973,10 +973,10 @@ export const makeDispatcher = (ports: DispatchPorts) =>
     const invoke = Effect.fn("Dispatcher.invoke")(function* (
       operationKey: string,
       payload: unknown,
+      documentAct: DocumentActTarget | null,
       bridgeSessionId?: string,
       openDocumentId?: string | null,
       requestId?: string,
-      documentAct?: DocumentActTarget,
       readDocumentKey?: string,
     ) {
       // The SDK adapter supplies one exact attachment. Census goes through `list`.
@@ -1027,11 +1027,11 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             session,
             operationKey,
             payload,
+            documentAct,
             openDocumentId,
             requestId,
             undefined,
             undefined,
-            documentAct,
             readDocumentKey,
           ),
           (handle) => restore(handle.answer),
@@ -1043,11 +1043,11 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       session: Session,
       operationKey: string,
       payload: unknown,
+      documentAct: DocumentActTarget | null,
       openDocumentId?: string | null,
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
-      documentAct?: DocumentActTarget,
       readDocumentKey?: string,
     ) {
       const state = yield* Ref.get(session.state);
@@ -1216,11 +1216,12 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         session,
         operationKey,
         payload,
+        // A handle is a read's door: it names no act.
+        null,
         openDocumentId,
         requestId,
         demand,
         label,
-        undefined,
         readDocumentKey,
       );
       return {

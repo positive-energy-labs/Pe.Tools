@@ -87,14 +87,5 @@
     "ts/packages/web-kernel/src/revit/element-target.ts | act?: import(\"@pe/agent-contracts\").DocumentActTarget;",
     "ts/packages/web-kernel/src/shell/subject.ts | /** Active legacy owners project the same display contract until their production migration. */"
   ],
-  "W0-fencing-pea": [
-    "ts/apps/host/src/gateway-actions.ts | ...(target.key && target.fence",
-    "ts/apps/host/src/operation-script.ts | act?: import(\"@pe/agent-contracts\").DocumentActTarget;",
-    "ts/packages/host-internal/src/bridge.ts | documentAct?: DocumentActTarget,",
-    "ts/packages/host-internal/src/command-executor.ts | act?: import(\"@pe/agent-contracts\").DocumentActTarget;",
-    "ts/packages/host-internal/src/dispatch.ts | readonly shellFence?: { owner: ShellDispatchPort; fence: ShellDispatchFence };",
-    "ts/packages/host-internal/src/dispatch.ts | documentAct?: DocumentActTarget,",
-    "ts/packages/host-internal/src/dispatch.ts | documentAct?: DocumentActTarget,",
-    "ts/packages/host-internal/src/dispatch.ts | : (documentAct?.fence ?? document?.fence ?? undefined);"
-  ]
+  "W0-fencing-pea": []
 }

@@ -277,7 +277,7 @@ export class NativeReads extends Context.Service<
                     Effect.flatMap((acquired) =>
                       acquired && !joined.terminal
                         ? bridge
-                            .invoke(CANCEL_OPERATION_KEY, { requestId: joined.requestId }, session)
+                            .invoke(CANCEL_OPERATION_KEY, { requestId: joined.requestId }, null, session)
                             .pipe(
                               Effect.tap(() =>
                                 Effect.logInfo(

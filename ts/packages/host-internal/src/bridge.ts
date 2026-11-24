@@ -141,10 +141,11 @@ export class RevitBridge extends Context.Service<
     readonly invoke: (
       operationKey: string,
       payload: unknown,
+      /** The exact act a write on a document carries; null for a read or a documentless op. */
+      documentAct: DocumentActTarget | null,
       bridgeSessionId?: string,
       openDocumentId?: string | null,
       requestId?: string,
-      documentAct?: DocumentActTarget,
       readDocumentKey?: string,
     ) => Effect.Effect<
       {

@@ -1,4 +1,10 @@
-import type { Caller, DocumentActTarget, ExecutionTarget, OpenFence } from "@pe/agent-contracts";
+import type {
+  Caller,
+  DocumentActTarget,
+  DocumentKey,
+  ExecutionTarget,
+  OpenFence,
+} from "@pe/agent-contracts";
 import { refused } from "@pe/host-internal/command-executor";
 
 /**
@@ -25,29 +31,25 @@ export function recordRead(caller: Caller, read: DocumentActTarget): void {
 }
 
 /**
- * The act a native action carries: the admission's exact fence, and for an agent's write, the fence
- * of its last read of that document. A read-only action is itself the read; it needs no prior one.
+ * The act a native action carries. A human's is the admission's exact key and fence (the cut they
+ * act on). An agent's write takes only the key from its target; the fence is its own last read of
+ * that document, held here, so a fence a client happens to send never admits a write. A read-only
+ * action is itself the read: it pins its open (the remembered one, else the target's) and records it.
  */
 export function writeAct(
   caller: Caller,
   target: Extract<ExecutionTarget, { kind: "document" }>,
   readOnly: boolean,
+  /** The key the host itself located for this target's open; an agent's client may send none. */
+  located?: DocumentKey | null,
 ): DocumentActTarget {
-  const { key, fence } = target;
-  if (!key || !fence) throw refused("The document target lacks an exact key and fence", "missing");
   const agent = agentOf(caller);
-  if (!agent) return { key, fence };
-  if (readOnly) {
-    lastRead.set(slot(agent, { key }), fence);
-    return { key, fence };
-  }
-  const read = lastRead.get(slot(agent, { key }));
-  if (!read) throw refused("Read this document before writing it", "read-set");
-  if (
-    read.incarnationId !== fence.incarnationId ||
-    read.openId !== fence.openId ||
-    read.keyEpoch !== fence.keyEpoch
-  )
-    throw refused("The document reopened since this caller last read it; read it again", "stale-fence");
-  return { key, fence: read };
+  const key = target.key ?? (agent ? located : undefined);
+  const read = agent && key ? lastRead.get(slot(agent, { key })) : undefined;
+  const fence = agent && !readOnly ? read : (read ?? target.fence);
+  if (!key || (!agent && !target.fence))
+    throw refused("The document target lacks an exact key and fence", "missing");
+  if (!fence) throw refused("Read this document before writing it", "read-set");
+  if (agent && readOnly) lastRead.set(slot(agent, { key }), fence);
+  return { key, fence: agent ? fence : target.fence! };
 }

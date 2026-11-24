@@ -1,3 +1,4 @@
+import { selectedAct } from "./bridge-fixture.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { bindWork } from "@pe/agent-contracts";
@@ -61,6 +62,7 @@ effectTest(
           input: {},
           target: { kind: "document", ref: target },
         },
+        act: () => selectedAct,
         caller,
         basis: null,
         consumed: [],

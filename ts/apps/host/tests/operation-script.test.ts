@@ -28,11 +28,7 @@ import type { PictureCaptures } from "../src/captures-route.ts";
 import type { Caller } from "@pe/agent-contracts";
 import { invocationOutcome } from "@pe/agent-contracts";
 import { documentActTargetSchema } from "@pe/agent-contracts";
-// The selected fixture open (bridge-fixture.ts): a write names its exact key and fence.
-const selectedAct = {
-  key: fixtureDocumentKey("C:/model.rvt"),
-  fence: fixtureFence({ openId: "selected-open" }),
-};
+import { selectedAct } from "./bridge-fixture.ts";
 const act = documentActTargetSchema.parse({ key: "project:unsaved:draft-1", fence: { incarnationId: "i", openId: "o", keyEpoch: 0 } });
 
 it("D38 journals a ReadOnly wrong-model refusal before script dispatch", async () => {
@@ -143,7 +139,7 @@ it("C3 refuses a Pod script before execution on any missing or mismatched probe,
   ];
   const calls: { key: string; input: unknown; session: unknown; openId: unknown }[] = [];
   const bridge = detachedBridge({
-    invoke: (key, input, session, openId) => {
+    invoke: (key, input, _act, session, openId) => {
       calls.push({ key, input, session, openId });
       return Effect.succeed({
         value:
@@ -192,6 +188,7 @@ it("C3 refuses a Pod script before execution on any missing or mismatched probe,
     };
     const ctx: CommandContext = {
       caller: { kind: "human", via: "local" },
+      act: () => act,
       admission: {
         id: "run",
         key: "scripting.execute",

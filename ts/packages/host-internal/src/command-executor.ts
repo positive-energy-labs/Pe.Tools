@@ -1,3 +1,5 @@
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { isReadEffect } from "@pe/host-contracts/contracts";
 import type { z } from "zod";
 import type { RouteWorkspace } from "@pe/runtime";
 import type {
@@ -59,20 +61,24 @@ export const io = <A>(work: () => Promise<A>): Effect.Effect<A, unknown> =>
     catch: (error) => error,
   });
 
+/** A native step's act: none for a catalogued read, else the action's one fenced act. */
+export const actFor = (ctx: Pick<CommandContext, "act">, key: string) =>
+  hostOpCatalog.some((op) => op.key === key && isReadEffect(op.effect)) ? null : ctx.act();
+
 /** One native step on the attempt fiber: the bridge's typed failures become the step's outcome. */
 export const nativeStep = <A = unknown>(
   bridge: RevitBridge["Service"],
   target: {
     session: string;
     openId?: string | null;
-    /** The write's exact act; undefined only for a target that names no document. */
-    act: import("@pe/agent-contracts").DocumentActTarget | undefined;
+    /** The step's exact act; null only for a read or a target that names no document. */
+    act: import("@pe/agent-contracts").DocumentActTarget | null;
   },
   key: string,
   input: unknown,
   requestId?: string,
 ): Effect.Effect<A, StepFailure> =>
-  bridge.invoke(key, input, target.session, target.openId ?? null, requestId, target.act).pipe(
+  bridge.invoke(key, input, target.act, target.session, target.openId ?? null, requestId).pipe(
     Effect.map(({ value }) => value as A),
     Effect.mapError((error) =>
       error._tag === "BridgeError"
@@ -124,6 +130,11 @@ export interface CommandWorkReads {
 export interface CommandContext {
   admission: ActionAdmission;
   caller: Caller;
+  /**
+   * The exact act every native step on this action's document carries (owner ruling 5), fenced
+   * once by the journal: refused `missing`, `read-set` or `stale-fence` when there is none.
+   */
+  act(): import("@pe/agent-contracts").DocumentActTarget;
   basis: Basis | null;
   /** The same owner the journal gates and publishes. Throws only when a workless fixture uses it. */
   readonly work: CommandWorkReads & Pick<RouteWorkspace, "publish">;

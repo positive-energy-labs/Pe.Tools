@@ -29,7 +29,7 @@ import { addressSchema, documentRefSchema, actionStatusSchema } from "@pe/agent-
 
 import { peRoutes, linkedCatalog } from "@pe/mcps/product-catalog";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import type { HostErrorKind } from "@pe/host-contracts/contracts";
+import type { BridgeStateSnapshot, HostErrorKind } from "@pe/host-contracts/contracts";
 import { isAnyOperationKey } from "@pe/mcps/product-operations";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
@@ -118,7 +118,7 @@ import { pointerThread, type ThreadPointers } from "./thread-pointers.ts";
 /** A door refusal: 403, named, and never dispatched. */
 /** The exact act of the open a read ran on, taken from the session cut that admitted it. */
 const openAct = (
-  documents: readonly { openId: string; key?: unknown; fence?: unknown }[] | undefined,
+  documents: BridgeStateSnapshot["openDocuments"] | undefined,
   openId: string | null | undefined,
 ) => {
   const document = openId ? documents?.find((doc) => doc.openId === openId) : undefined;
@@ -589,11 +589,11 @@ function callRoutes(
               : yield* bridge.invoke(
                   key,
                   request ?? {},
+                  // Only intrinsic leaves (`host.ops.catalog`, `op.cancel`) reach here; they act on no document.
+                  null,
                   bridgeSessionId,
                   openDocumentId,
                   requestId,
-                  // Only intrinsic leaves (`host.ops.catalog`, `op.cancel`) reach here; they act on no document.
-                  undefined,
                   openDocumentId === null ? undefined : scope.documentKey,
                 );
       // Every result above is a read; remember the exact open it ran on (owner ruling 5).
@@ -898,8 +898,8 @@ function callRoutes(
     target
       ? {
           ...bridge,
-          invoke: (operation, input, session, open, request, act) =>
-            bridge.invoke(operation, input, session, open, request, act, target.key),
+          invoke: (operation, input, act, session, open, request) =>
+            bridge.invoke(operation, input, act, session, open, request, target.key),
         }
       : bridge;
   const familyReadings = HttpRouter.add("*", "/family/readings", (req) =>
@@ -1344,7 +1344,8 @@ const podContext = Effect.fnUntraced(function* (
   if (!session.connected || !session.sessionId) return {} satisfies PodContext;
   return {
     invokeBridge: (key, payload) =>
-      bridge.invoke(key, payload, session.sessionId).pipe(Effect.map((result) => result.value)),
+      // Pod composition reads only (`pod.member.compose`, `settings.*`): no act.
+      bridge.invoke(key, payload, null, session.sessionId).pipe(Effect.map((result) => result.value)),
   } satisfies PodContext;
 });
 
