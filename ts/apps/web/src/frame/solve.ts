@@ -106,12 +106,12 @@ export function minimumExtent(
     : Math.max(0, ...children);
 }
 
-function fits(input: FrameInput, open: ReadonlySet<string>) {
+function fits(input: FrameInput, open: ReadonlySet<string>, room = input.measured.viewport) {
   const { tree, measured } = input;
   return (
     !tree ||
-    (minimumExtent(tree, "width", open, measured) <= measured.viewport.width &&
-      minimumExtent(tree, "height", open, measured) <= measured.viewport.height)
+    (minimumExtent(tree, "width", open, measured) <= room.width &&
+      minimumExtent(tree, "height", open, measured) <= room.height)
   );
 }
 
@@ -157,14 +157,28 @@ function leafOrder(input: FrameInput) {
 }
 
 /** Which leaves stay open. Folding depends only on whether a fixed set fits, so a wider viewport
- * opens a longer prefix of the same order and never folds what a narrower one left open. */
+ * opens a longer prefix of the same order and never folds what a narrower one left open. The leaf
+ * the person expanded opens whatever the fit (the splits stack past it), and the room it costs
+ * past the viewport is room the rest may open in, so a press that cannot fit stacks the splits
+ * instead of folding what it could not displace. */
 function openLeaves(input: FrameInput) {
   const { mandatory, order } = leafOrder(input);
+  const { expanded } = input.history;
   const open = new Set(mandatory);
-  if (!fits(input, open)) return open;
+  if (expanded && order.includes(expanded)) open.add(expanded);
+  const { tree, measured } = input;
+  const room =
+    tree && open.size > mandatory.size
+      ? {
+          width: Math.max(measured.viewport.width, minimumExtent(tree, "width", open, measured)),
+          height: Math.max(measured.viewport.height, minimumExtent(tree, "height", open, measured)),
+        }
+      : measured.viewport;
+  if (!fits(input, open, room)) return open;
   for (const id of order) {
+    if (open.has(id)) continue;
     open.add(id);
-    if (!fits(input, open)) {
+    if (!fits(input, open, room)) {
       open.delete(id);
       break;
     }

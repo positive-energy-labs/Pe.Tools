@@ -1,6 +1,8 @@
 import { expect, test } from "vite-plus/test";
 import { pane, split, type LayoutNode } from "@pe/agent-contracts";
-import { COMPACT_WIDTH, hardFloor, minimumExtent, solveFrame, type FrameInput } from "./solve";
+import { COMPACT_WIDTH, hardFloor, solveFrame, type FrameInput } from "./solve";
+import { reduceLayout } from "@pe/kit";
+import { ductsData } from "@pe/duct-systems-web/route";
 
 // ponytail: a seeded loop over a small generator, not fast-check (not installed, and not added).
 function random(seed: number) {
@@ -25,20 +27,18 @@ function tree(r: Random, depth: number, ids: { n: number }): LayoutNode {
     kind: "split",
     id: `s${ids.n++}`,
     children,
-    ...{
-      axis: r.pick(["h", "v"] as const),
-      sized: r.pick(["start", "end"] as const),
-      size: r.int(40, 900),
-      ...(r.chance(0.5) && { minSize: r.int(20, 400) }),
-      ...(r.chance(0.4) && { minOtherSize: r.int(20, 500) }),
-      ...(r.chance(0.2) && { maxSize: r.int(200, 900) }),
-      ...(r.chance(0.3) && {
-        rails: {
-          ...(r.chance(0.6) && { start: { title: "start" } }),
-          ...(r.chance(0.6) && { end: { title: "end" } }),
-        },
-      }),
-    },
+    axis: r.pick(["h", "v"] as const),
+    sized: r.pick(["start", "end"] as const),
+    size: r.int(40, 900),
+    ...(r.chance(0.5) && { minSize: r.int(20, 400) }),
+    ...(r.chance(0.4) && { minOtherSize: r.int(20, 500) }),
+    ...(r.chance(0.2) && { maxSize: r.int(200, 900) }),
+    ...(r.chance(0.3) && {
+      rails: {
+        ...(r.chance(0.6) && { start: { title: "start" } }),
+        ...(r.chance(0.6) && { end: { title: "end" } }),
+      },
+    }),
   };
 }
 
@@ -166,27 +166,17 @@ test("widening the viewport never folds a pane that was open", () => {
   }
 });
 
-test("the last-expanded leaf reopens whenever its floor fits", () => {
-  let reopened = 0;
+test("the last-expanded leaf is open whatever the fit", () => {
+  let pressed = 0;
   for (const seed of seeds) {
     const given = input(seed);
     const { expanded } = given.history;
     if (!expanded) continue;
-    const solved = solveFrame(given);
-    const open = new Set(leavesOf(given.tree!).filter((id) => !solved.folded.includes(id)));
-    if (!solved.folded.includes(expanded)) {
-      if (given.pose.folded.includes(expanded)) reopened++;
-      continue;
-    }
-    open.add(expanded);
-    const { viewport } = given.measured;
-    expect(
-      minimumExtent(given.tree!, "width", open, given.measured) > viewport.width ||
-        minimumExtent(given.tree!, "height", open, given.measured) > viewport.height,
-      `seed ${seed}`,
-    ).toBe(true);
+    expect(solveFrame(given).folded, `seed ${seed}`).not.toContain(expanded);
+    const unpressed = solveFrame({ ...given, history: { ...given.history, expanded: null } });
+    if (unpressed.folded.includes(expanded)) pressed++;
   }
-  expect(reopened).toBeGreaterThan(0);
+  expect(pressed).toBeGreaterThan(0);
 });
 
 test("the band clears the window controls, and a plain tab has no clearance", () => {
@@ -310,4 +300,28 @@ test("a frame's hard floor holds measured floors and rails, not declared fold pr
     });
   expect(floor({ chat: { width: 316 } })).toBe(32 + 8 + 316);
   expect(floor({})).toBe(32 + 8);
+});
+
+// S7c (J4b): the ducts route in the desk's tool sheet. A press opened nothing at 464 px (the
+// route was already under its own floor) and, at 896 px, folded Systems and Design while Rulings
+// stayed folded: an expanded leaf that did not fit stopped every leaf after it from opening.
+test("a press opens the leaf it names, and folds nothing else to do it", () => {
+  const ducts = reduceLayout(ductsData.layout as LayoutNode, () => false)!;
+  const solve = (width: number, height: number, folded: string[], expanded: string | null) =>
+    solveFrame({
+      tree: ducts,
+      measured: { viewport: { width, height }, caption: null, minimums: {}, rail: 32, gutter: 8 },
+      pose: { sizes: {}, folded },
+      history: { focused: null, expanded },
+    }).folded;
+  // 464 px: the route is under its own floor, so everything that can fold has. Unfold Systems
+  // shows Systems and folds nothing (Design, which costs no width there, may open with it).
+  const narrow = solve(464, 760, [], null);
+  expect(narrow).toEqual(["design", "e-inbox", "e-systems"]);
+  const pressed = solve(464, 760, [], "e-systems");
+  expect(pressed).not.toContain("e-systems");
+  for (const id of pressed) expect(narrow).toContain(id);
+  // 896 px: Rulings folded by the person; Unfold Rulings opens it and Systems and Design stay open.
+  expect(solve(896, 809, ["e-inbox"], null)).toEqual(["e-inbox"]);
+  expect(solve(896, 809, [], "e-inbox")).toEqual([]);
 });
