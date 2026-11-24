@@ -5,12 +5,12 @@
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANT Trace
-VARIABLES cursor, record, moved, valid
-vars == <<cursor, record, moved, valid>>
+VARIABLES cursor, record, moved, window, valid
+vars == <<cursor, record, moved, window, valid>>
 
 RouteSet(routes) == {routes[i] : i \in 1..Len(routes)}
 
-Init == cursor = 0 /\ record = {} /\ moved = {} /\ valid = TRUE
+Init == cursor = 0 /\ record = {} /\ moved = {} /\ window = FALSE /\ valid = TRUE
 
 Step(event) ==
     CASE event.kind = "work-move" /\ event.phase = "commit" ->
@@ -18,21 +18,36 @@ Step(event) ==
            /\ valid' = (record = {} /\ Len(event.routes) > 0)
            /\ record' = RouteSet(event.routes)
            /\ moved' = {}
+           /\ UNCHANGED window
       [] event.kind = "work-move" /\ event.phase = "replay" ->
            /\ valid' = (event.route \in record)
            /\ moved' = moved \cup {event.route}
-           /\ UNCHANGED record
+           /\ UNCHANGED <<record, window>>
       [] event.kind = "work-move" /\ event.phase = "drained" ->
            \* The record is removed only after every route it names has moved.
            /\ valid' = (record # {} /\ moved = record)
            /\ record' = {}
            /\ moved' = {}
+           /\ UNCHANGED window
+      [] event.kind = "shell-lineage" /\ event.applying ->
+           /\ valid' = ~window
+           /\ window' = TRUE
+           /\ UNCHANGED <<record, moved>>
+      [] event.kind = "shell-lineage" ->
+           \* ShellFollowsStore: a window commits only over a drained store.
+           /\ valid' = (window /\ (event.outcome.kind = "commit" => record = {}))
+           /\ window' = FALSE
+           /\ UNCHANGED <<record, moved>>
+      [] event.kind = "shell-commit" ->
+           \* The shell publishes nothing while a Save As window is open.
+           /\ valid' = ~window
+           /\ UNCHANGED <<record, moved, window>>
       [] event.kind = "work-retire" ->
            \* A retirement runs from recorded data and never retires more than it asked.
            /\ valid' = (event.via \in {"attempt", "recovery"} /\ event.paths > 0 /\
                         event.retired <= event.paths)
-           /\ UNCHANGED <<record, moved>>
-      [] OTHER -> /\ valid' = FALSE /\ UNCHANGED <<record, moved>>
+           /\ UNCHANGED <<record, moved, window>>
+      [] OTHER -> /\ valid' = FALSE /\ UNCHANGED <<record, moved, window>>
 
 Next ==
     \/ /\ cursor < Len(Trace)

@@ -119,6 +119,7 @@ if (places < 0) throw Error("Lineage commit did not carry the moved Places");
 const merged = events[index]?.lineage?.find((event) => event.kind === "save-as")?.toKey;
 if (!merged) throw Error("Lineage commit carried no Save As");
 
+const opening = events.findIndex((event) => event.kind === "shell-lineage" && event.applying);
 const delta = events.findIndex(
   (event) => event.kind === "shell-delivery" && event.transfer?.kind === "delta",
 );
@@ -145,6 +146,7 @@ const model = [
   `InWindowDispatch == [Events EXCEPT ![${windowDispatch + 1}].outcome = ("kind" :> "dispatched")]`,
   `AbortAsCommit == [Events EXCEPT ![${abort + 1}].outcome = ("kind" :> "commit")]`,
   `UnbumpedMerge == [Events EXCEPT ![${index + 1}].transfer.frames[${places + 1}].outcome.value.fields[${JSON.stringify(merged)}].revision = @ - 1]`,
+  `OpenWindow == Append(Events, Events[${opening + 1}])`,
   `UnwrittenTabs == [Events EXCEPT ![${emptyTabs + 1}].act.places = Events[${fullTabs + 1}].act.places]`,
   ...(chain ? [`MissingIntermediate == [Events EXCEPT ![${index + 1}].lineage = Tail(@)]`] : []),
   ...(delta >= 0 ? [gap] : []),
@@ -173,14 +175,19 @@ const files = {
     : {}),
   [name + "__Mutant_SplitLineage.cfg"]: "\\* target: TraceConforms\n" + cfg("SplitLineage"),
   // A refused act or dispatch inside a Save As window, an abort read as a commit, an unbumped
-  // merge, and a tab write the committed Places do not hold.
+  // merge, a tab write the committed Places do not hold, and a window left open at the end.
   ...Object.fromEntries(
-    ["InWindowAct", "InWindowDispatch", "AbortAsCommit", "UnbumpedMerge", "UnwrittenTabs"].map(
-      (mutant) => [
-        name + "__Mutant_" + mutant + ".cfg",
-        "\\* target: TraceConforms\n" + cfg(mutant),
-      ],
-    ),
+    [
+      "InWindowAct",
+      "InWindowDispatch",
+      "AbortAsCommit",
+      "UnbumpedMerge",
+      "UnwrittenTabs",
+      "OpenWindow",
+    ].map((mutant) => [
+      name + "__Mutant_" + mutant + ".cfg",
+      "\\* target: TraceConforms\n" + cfg(mutant),
+    ]),
   ),
   ...(delta >= 0
     ? { [name + "__Mutant_SkippedDelta.cfg"]: "\\* target: TraceConforms\n" + cfg("SkippedDelta") }

@@ -263,5 +263,6 @@ TraceNext ==
                    /\ valid' = (window # "installing" /\ DispatchMatches(event))
                [] OTHER -> /\ UNCHANGED <<host, seen, subscribers>> /\ valid' = FALSE
 
-TraceConforms == valid
+\* A capture ends with every Save As window closed and installed: an open window is a stranded move.
+TraceConforms == valid /\ (cursor = Len(Trace) => window = "none")
 ====
