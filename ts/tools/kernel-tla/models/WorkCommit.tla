@@ -33,11 +33,12 @@ VARIABLES
     row,       \* durable: the command's action row
     held,      \* volatile: a Work hold a command took (mutant lock_work only)
     body,      \* volatile: the executor fiber
+    entries,   \* times the executor body was entered for this row, a cached-answer replay included
     revit      \* Revit writes this command made
 vars == <<store, pending, revitKey, shell, lineage, cursor, crashes,
-          doc, undo, gen, row, body, revit, held>>
+          doc, undo, gen, row, body, revit, held, entries>>
 saveVars == <<store, pending, revitKey, shell, lineage, cursor>>
-commandVars == <<doc, undo, gen, row, body, revit, held>>
+commandVars == <<doc, undo, gen, row, body, revit, held, entries>>
 
 Init ==
     /\ \E occupied \in BOOLEAN :
@@ -56,6 +57,7 @@ Init ==
     /\ body = "idle"
     /\ revit = 0
     /\ held = FALSE
+    /\ entries = 0
 
 ------------------------------------------------------------------------
 (* Part S: Save As *)
@@ -68,7 +70,9 @@ SaveAsInRevit ==
     /\ revitKey' = "to"
     /\ UNCHANGED <<store, pending, shell, lineage, cursor>>
 
+\* Every roster refresh re-runs the ingest, so a restart retries an unfinished Save As.
 BeginLineage ==
+    /\ Mutant = "no_retry" => crashes = 0
     /\ revitKey = "to" /\ shell = "from" /\ lineage = "idle" /\ pending = {}
     /\ lineage' = "applying"
     /\ cursor' = {}
@@ -135,8 +139,8 @@ SaveStep ==
 ------------------------------------------------------------------------
 (* Part C: the Work command commit boundary *)
 
-\* A running or landed write holds the step it consumed; only a refusal lets go.
-Barrier == row.phase \in {"armed", "dispatched", "answered", "retired"}
+\* A running, landed or unknown write holds the step it consumed; only a refusal lets go.
+Barrier == row.phase \in {"armed", "dispatched", "answered", "retired", "unknown"}
 
 \* Another writer edits the cell; Work is never held for Revit.
 Edit ==
@@ -144,7 +148,7 @@ Edit ==
     /\ gen' = gen + 1
     /\ doc' = [v |-> gen + 1, retired |-> FALSE]
     /\ undo' = [open |-> TRUE, back |-> doc.v, after |-> gen + 1]
-    /\ UNCHANGED <<row, body, revit, held>>
+    /\ UNCHANGED <<row, body, revit, held, entries>>
 
 \* The person undoes their last step, unless it is the one a running command consumed.
 Undo ==
@@ -153,12 +157,13 @@ Undo ==
     /\ Mutant = "skip_barrier" \/ ~(Barrier /\ undo.after = row.consumed)
     /\ doc' = [v |-> undo.back, retired |-> FALSE]
     /\ undo' = [undo EXCEPT !.open = FALSE]
-    /\ UNCHANGED <<gen, row, body, revit, held>>
+    /\ UNCHANGED <<gen, row, body, revit, held, entries>>
 
 Admit ==
     /\ row.phase = "none" /\ ~doc.retired /\ doc.v > 0
     /\ row' = [row EXCEPT !.phase = "armed", !.consumed = doc.v]
     /\ body' = "running"
+    /\ entries' = 1
     /\ UNCHANGED <<doc, undo, gen, revit, held>>
 
 \* The dispatch gate re-reads the consumed Work: a newer edit refuses the write as stale.
@@ -172,7 +177,7 @@ Dispatch ==
        ELSE /\ row' = [row EXCEPT !.phase = "refused"]
             /\ body' = "idle"
             /\ UNCHANGED <<revit, held>>
-    /\ UNCHANGED <<doc, undo, gen>>
+    /\ UNCHANGED <<doc, undo, gen, entries>>
 
 \* The answer and its retirement data land in one row save (live or SDK recovery).
 Answered == [row EXCEPT !.phase = "answered", !.native = "succeeded", !.retire = row.consumed]
@@ -181,12 +186,26 @@ NativeAnswer ==
     /\ body = "running" /\ row.native = "running"
     /\ row' = Answered
     /\ held' = FALSE
-    /\ UNCHANGED <<doc, undo, gen, body, revit>>
+    /\ UNCHANGED <<doc, undo, gen, body, revit, entries>>
 
+\* After a crash the SDK answers the dispatched step: proven success, or no proven outcome.
 SdkAnswer ==
+    /\ Mutant # "lose_answer"
     /\ body = "idle" /\ row.native = "running"
     /\ row' = Answered
-    /\ UNCHANGED <<doc, undo, gen, body, revit, held>>
+    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries>>
+
+SdkUnresolved ==
+    /\ Mutant # "lose_answer"
+    /\ body = "idle" /\ row.native = "running"
+    /\ row' = [row EXCEPT !.phase = "unknown", !.native = "unknown"]
+    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries>>
+
+\* A row interrupted before it dispatched settles with nothing dispatched.
+Abandon ==
+    /\ body = "idle" /\ row.phase = "armed"
+    /\ row' = [row EXCEPT !.phase = "refused"]
+    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries>>
 
 \* Conditional retirement: only the consumed edit retires; a newer edit stays staged.
 Retire(stored) ==
@@ -194,28 +213,35 @@ Retire(stored) ==
     /\ doc' = IF doc.v = stored \/ Mutant = "blind_retire" THEN [doc EXCEPT !.retired = TRUE] ELSE doc
     /\ row' = [row EXCEPT !.phase = "retired"]
     /\ body' = "idle"
-    /\ UNCHANGED <<undo, gen, revit, held>>
+    /\ UNCHANGED <<undo, gen, revit, held, entries>>
 
 LiveRetire ==
     /\ body = "running" /\ row.phase = "answered"
     /\ Retire(row.retire)
 
-\* Recovery reads the row. It never re-enters the executor body.
+\* Recovery reads the row. It never re-enters the executor body: mutant reenter replays the
+\* cached answer into a restarted body (f40f66ae), mutant redispatch restarts it from the top.
 Recover ==
     /\ body = "idle"
     /\ Mutant # "no_recover"
     /\ \/ /\ row.phase = "answered"
-          /\ IF Mutant = "reenter"
-             THEN /\ row' = [row EXCEPT !.phase = "armed"]   \* the body runs again from the top
-                  /\ body' = "running"
-                  /\ UNCHANGED <<doc, undo, gen, revit, held>>
-             ELSE Retire(row.retire)
+          /\ CASE Mutant = "reenter" ->
+                    /\ body' = "running"
+                    /\ entries' = entries + 1
+                    /\ UNCHANGED <<row, doc, undo, gen, revit, held>>
+               [] Mutant = "redispatch" ->
+                    /\ row' = [row EXCEPT !.phase = "armed"]
+                    /\ body' = "running"
+                    /\ entries' = entries + 1
+                    /\ UNCHANGED <<doc, undo, gen, revit, held>>
+               [] OTHER -> Retire(row.retire)
        \/ /\ Mutant = "retire_unanswered"
           /\ row.native = "running"
           /\ Retire(row.consumed)
 
 CommandStep ==
-    \/ Edit \/ Undo \/ Admit \/ Dispatch \/ NativeAnswer \/ SdkAnswer \/ LiveRetire \/ Recover
+    \/ Edit \/ Undo \/ Admit \/ Dispatch \/ NativeAnswer \/ SdkAnswer \/ SdkUnresolved \/ Abandon
+    \/ LiveRetire \/ Recover
 
 ------------------------------------------------------------------------
 
@@ -226,9 +252,11 @@ Crash ==
     /\ cursor' = {}
     /\ body' = "idle"
     /\ held' = FALSE
-    /\ UNCHANGED <<store, pending, revitKey, shell, doc, undo, gen, row, revit>>
+    \* Mutant drop_record loses the committed move record with the process.
+    /\ pending' = IF Mutant = "drop_record" THEN {} ELSE pending
+    /\ UNCHANGED <<store, revitKey, shell, doc, undo, gen, row, revit, entries>>
 
-SaveFrame == UNCHANGED <<crashes, doc, undo, gen, row, body, revit, held>>
+SaveFrame == UNCHANGED <<crashes, doc, undo, gen, row, body, revit, held, entries>>
 CommandFrame == UNCHANGED <<crashes, store, pending, revitKey, shell, lineage, cursor>>
 
 Next ==
@@ -238,8 +266,11 @@ Next ==
     \/ UNCHANGED vars
 
 Progress ==
-    \/ ((\E r \in Routes : ReplayRoute(r)) \/ CommitAll \/ LoopDone \/ Install) /\ SaveFrame
-    \/ (NativeAnswer \/ SdkAnswer \/ LiveRetire \/ Recover) /\ CommandFrame
+    \/ /\ \/ \E r \in Routes : ReplayRoute(r)
+          \/ BeginLineage \/ CommitAll \/ LoopDone \/ Install
+       /\ SaveFrame
+    \/ /\ \/ Dispatch \/ NativeAnswer \/ SdkAnswer \/ SdkUnresolved \/ Abandon \/ LiveRetire \/ Recover
+       /\ CommandFrame
 Spec == Init /\ [][Next]_vars /\ WF_vars(Progress)
 
 ------------------------------------------------------------------------
@@ -281,6 +312,17 @@ RetiresAfterCrash == row.native = "succeeded" ~> row.phase = "retired"
 
 \* A committed Save As record always drains.
 MoveDrains == pending # {} ~> pending = {}
+
+\* Once every route's Work moved, the shell publishes the successor key.
+ShellInstalls ==
+    (\A r \in Routes : store[r].from = NONE /\ store[r].to = "w") ~> shell = "to"
+
+\* The executor body runs once per row; recovery never enters it, not even to replay an answer.
+NoReentry == entries <= 1
+
+\* Every admitted row ends: retired, refused before dispatch, or unknown without retiring.
+Settles == row.phase \in {"armed", "dispatched", "answered"} ~>
+               row.phase \in {"retired", "refused", "unknown"}
 
 ViewAll == vars
 ====
