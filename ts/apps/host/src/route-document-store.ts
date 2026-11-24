@@ -11,6 +11,7 @@ import {
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import type { RouteDocumentStore } from "@pe/runtime";
+import { READ_VALUE_BYTES } from "@pe/host-internal/reads/evaluator";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 
 const recordSchema = z.object({
@@ -243,7 +244,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
             unreadable++;
             continue;
           }
-          if (bytesRead + size > 32 * 1024 * 1024) {
+          if (bytesRead + size > READ_VALUE_BYTES) {
             truncated = true;
             continue;
           }

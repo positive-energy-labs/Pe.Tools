@@ -69,8 +69,8 @@ import {
   peaAgentInstructions,
 } from "@pe/mcps";
 import {
+  Demand,
   observeResources,
-  OwnerReads,
   resourceSnapshot,
   resourceResponse,
   updateResourceSubscriptions,
@@ -338,7 +338,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     }
   }
   const views = new ViewDeliveryBroker(() => work.admittedRoutes());
-  const workReads = new OwnerReads();
+  const workReads = new Demand();
   const resources = observeResources(work, options.heads, (request, publish, after) => {
     if (request.kind === "shell" && shell)
       return shell.subscribe((value) =>
