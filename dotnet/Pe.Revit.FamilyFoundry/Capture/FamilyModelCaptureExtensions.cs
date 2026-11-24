@@ -256,14 +256,16 @@ internal sealed class FamilyModelCapturer {
     private Dictionary<string, FamilyModelDim> Dimensions(ISet<string> known) {
         var result = new Dictionary<string, FamilyModelDim>(StringComparer.Ordinal);
         var keys = new HashSet<string>(StringComparer.Ordinal);
+        var stubCurves = this.LineStubs(known).SelectMany(stub => stub.Sketch.GetAllElements()).ToHashSet();
         foreach (var dim in this._dimensions) {
             if ((dim.Category?.Name ?? "").Contains("Automatic Sketch", StringComparison.Ordinal) || this._midwayDims.Contains(dim.Id)) continue;
             var refs = dim.References.Cast<Reference>().ToList();
             var label = SafeLabel(dim);
             if (refs.Any(r => this._refLines.Any(line => line.Id == r.ElementId)) &&
                 (dim.DimensionShape == DimensionShape.Angular || refs.Select(r => r.ElementId).Distinct().Count() == 1)) continue;
-            // A dimension from a reference line to sketch curves sits inside the stub sketched on that line; its connector owns it.
-            if (refs.Any(r => this._refLines.Any(line => line.Id == r.ElementId)) && refs.All(r => this._d.GetElement(r.ElementId) is CurveElement)) continue;
+            // A dimension inside the stub sketched on a reference line (its EQ about the line, its height, labeled or
+            // locked) is built with that line's connector (MakeConnectors), which owns it.
+            if (refs.Any(r => stubCurves.Contains(r.ElementId)) && refs.All(r => stubCurves.Contains(r.ElementId) || this._refLines.Any(line => line.Id == r.ElementId))) continue;
             var eq = dim.NumberOfSegments > 1 && dim.AreSegmentsEqual;
             var locked = dim.NumberOfSegments <= 1 && Try(() => dim.IsLocked);
             if (label == null && !eq && !locked) continue; // annotation only; not authored truth
@@ -326,8 +328,7 @@ internal sealed class FamilyModelCapturer {
             if (!known.Contains(sketchPlane)) {
                 // The solid sketched on a reference line that carries a connector is that connector's stub (MakeConnectors);
                 // the connector entry owns it, so it is no form and no gap.
-                if (ext.IsSolid && this._refLines.Any(line => line.SketchPlane is { } host && Coplanar(host.GetPlane(), ext.Sketch!.SketchPlane.GetPlane())) &&
-                    ext.GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Count > 0) continue;
+                if (this.LineStubs(known).Any(stub => stub.Id == ext.Id)) continue;
                 this.Add(sketchPlane == "Reference Lines" ? UnmodeledReason.FormSketchPlaneOnReferenceLine : UnmodeledReason.PlaneNotNamed,
                     "$.forms", ("name", ext.Name ?? ""), ("sketchPlane", sketchPlane));
                 continue;
@@ -864,6 +865,12 @@ internal sealed class FamilyModelCapturer {
 
         return result;
     }
+
+    /// <summary>The solids sketched on a reference line that carry a connector: that connector's stub (MakeConnectors).</summary>
+    private IEnumerable<Extrusion> LineStubs(ISet<string> known) => Collect<Extrusion>().Where(ext =>
+        ext is { IsSolid: true, Sketch.SketchPlane: { } own } && !known.Contains(own.Name ?? string.Empty) &&
+        this._refLines.Any(line => line.SketchPlane is { } host && Coplanar(host.GetPlane(), own.GetPlane())) &&
+        ext.GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Count > 0);
 
     private static bool Coplanar(Plane a, Plane b) =>
         Math.Abs(Math.Abs(a.Normal.DotProduct(b.Normal)) - 1) < Tol && Math.Abs(a.Normal.DotProduct(b.Origin - a.Origin)) < Tol;
