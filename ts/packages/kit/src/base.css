@@ -4,6 +4,8 @@
   --pe-page: light-dark(#f7f3ea, #16140f);
   --pe-artifact: light-dark(#efeadf, #1c1915);
   --pe-recess: light-dark(#e4ded0, #262219);
+  /* The ground sheets lie on: below the page in both themes (dark recess is above it). */
+  --pe-desk: light-dark(#e4ded0, #0d0c09);
   --pe-select: light-dark(#d6c5a3, #635133);
   --pe-hover: color-mix(in srgb, var(--pe-select) 65%, var(--pe-page));
   --pe-indirect: color-mix(in srgb, var(--pe-select) 30%, var(--pe-page));

@@ -264,8 +264,11 @@
   --pe-surface: var(--pe-recess);
 }
 
-/* A sheet is page lying on a lower ground (a desk frame lays its panes on recess): an edge and a
-   lift, no radius. It beats the support recession a pane would inherit from its side. */
+:where([data-surface="desk"]) {
+  --pe-surface: var(--pe-desk);
+}
+
+/* A sheet is page lying on the desk ground: an edge and a lift, no radius. It beats the support recession a pane would inherit from its side. */
 :where([data-surface="sheet"]),
 [data-surface="support"] [data-slot="pane"][data-surface="sheet"] {
   --pe-surface: var(--pe-page);
@@ -289,6 +292,7 @@
   [data-surface="page"],
   [data-surface="artifact"],
   [data-surface="recess"],
+  [data-surface="desk"],
   [data-surface="document"]
 ) {
   background: var(--pe-surface);

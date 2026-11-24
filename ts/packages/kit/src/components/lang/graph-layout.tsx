@@ -5,7 +5,7 @@ import { PaneReveal } from "./pane-reveal";
 import { declaredTeaching, type TeachingLayout } from "./teach";
 import { TeachingLayoutView, type TeachingPaneRender } from "./teaching-layout";
 import { TeachReference } from "./use-teach";
-import type { Ground, PaneRailRender, PaneSide } from "./pane-resize";
+import { PaneRailContext, type Ground, type PaneRailFrame, type PaneSide } from "./pane-resize";
 
 export type PaneApi = TeachingPaneRender;
 export type GraphPaneState = {
@@ -30,8 +30,8 @@ export interface GraphLayoutViewProps {
     dispatch: (act: GraphFrameAct) => void;
     /** Wraps a leaf's body, so what it draws can report its floor to the frame. */
     leaf?: (leaf: string, body: ReactNode) => ReactNode;
-    /** The frame's folded-side rail; `null` from it leaves the reopen to the frame. */
-    rail?: PaneRailRender;
+    /** How every split under the frame folds, its routes' splits included. */
+    rail?: PaneRailFrame;
     /** The ground the frame's splits draw on; given, no frame side recedes to support. */
     ground?: Ground;
   };
@@ -258,15 +258,16 @@ export function GraphLayoutView({
         ]),
       )
     : bodies;
-  return (
+  const view = (
     <TeachReference value={reference}>
       <PaneReveal value={reveal}>
         <TeachingLayoutView
           layout={projection.layout}
           content={content}
-          state={{ folds, sizes, solved, rail: frame?.rail, ground: frame?.ground }}
+          state={{ folds, sizes, solved, ground: frame?.ground }}
         />
       </PaneReveal>
     </TeachReference>
   );
+  return frame?.rail ? <PaneRailContext value={frame.rail}>{view}</PaneRailContext> : view;
 }

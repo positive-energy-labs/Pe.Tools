@@ -9,6 +9,7 @@ import {
   type GraphLayoutState,
   type PaneApi,
 } from "../src/components/lang/graph-layout";
+import type { PaneRailFrame } from "../src/components/lang/pane-resize";
 import { SPLIT_FLOOR } from "../src/components/lang/layout-graph";
 import { readTeaching } from "@pe/kit/lang/teach";
 import { TeachPage } from "@pe/kit/lang/use-teach";
@@ -354,7 +355,7 @@ test("a split that declares no floor holds the kit floor on both sides", () => {
 });
 
 // S7b: a frame supplies its own rail and grounds; nothing about them is the kit's to fix.
-test("a frame's rail and ground replace the kit's on the frame's own splits", () => {
+test("a frame's corner rail folds its own splits and its routes' splits into a head", () => {
   const frame = {
     solution: {
       splits: { working: { mode: "rail", sizes: [320] }, review: { mode: "fit", sizes: [8] } },
@@ -362,12 +363,6 @@ test("a frame's rail and ground replace the kit's on the frame's own splits", ()
     },
     dispatch: () => {},
   } as const;
-  const sheets = Object.fromEntries(
-    Object.keys(panes).map((id) => [
-      id,
-      (pane: PaneApi) => pane(`${id} body`, { ground: "sheet" }),
-    ]),
-  );
   const kit = render(
     <GraphLayoutView
       layout={layout}
@@ -380,25 +375,75 @@ test("a frame's rail and ground replace the kit's on the frame's own splits", ()
   // The kit rail names the pane it reopens, so focus finds the pane by identity.
   expect(screen.getByRole("button", { name: "Expand Plan" }).dataset.expands).toBe("plan");
   kit.unmount();
+  // A route's own graph inside a sheet, its first pane folded by the person.
+  const route = split(
+    "route",
+    { axis: "h", sized: "start", size: 200 },
+    pane("rulings"),
+    pane("work"),
+  );
+  const routePanes = {
+    rulings: { label: "Rulings", purpose: "Rulings.", draws: [], verbs: [] },
+    work: { label: "Work", purpose: "Work.", draws: [], verbs: [] },
+  } satisfies Record<string, PaneDecl>;
+  const Route = () => (
+    <GraphLayoutView
+      layout={route}
+      panes={routePanes}
+      active={() => true}
+      bodies={{ rulings: (pane) => pane("rulings body"), work: (pane) => pane("work body") }}
+      state={{ panes: { rulings: { folded: true } }, onChange: () => {} }}
+    />
+  );
+  const sheets = {
+    plan: (pane: PaneApi) => pane("plan body", { ground: "sheet" }),
+    inbox: (pane: PaneApi) => pane("inbox body", { ground: "sheet", head: false }),
+    regions: (pane: PaneApi) => pane(<Route />, { ground: "sheet" }),
+  };
+  const corner = {
+    place: "corner",
+    render: ({ title, expands, expand }) => (
+      <button aria-label={`Unfold ${title}`} data-expands={expands} onClick={expand} />
+    ),
+  } satisfies PaneRailFrame;
   const view = render(
     <GraphLayoutView
       layout={layout}
       panes={panes}
       active={() => true}
       bodies={sheets}
-      frame={{ ...frame, rail: () => null, ground: "recess" }}
+      frame={{ ...frame, rail: corner, ground: "desk" }}
     />,
   );
-  expect(screen.queryByRole("button", { name: "Expand Plan" })).toBeNull();
   expect(view.container.querySelector('[data-slot="pane-rail"]')).toBeNull();
   const working = view.container.querySelector<HTMLElement>('[data-slot="pane-split"]')!;
-  expect(working.dataset.surface).toBe("recess");
-  // A rail that draws nothing takes no track and no gutter.
+  expect(working.dataset.surface).toBe("desk");
+  // A corner fold takes no strip and no gutter.
   expect(working.style.gridTemplateColumns).toMatch(/^0px 0px /);
-  expect(view.container.querySelectorAll('[data-pane-side][data-surface="support"]')).toHaveLength(
-    0,
-  );
+  // Every frame-owned split (outside any pane: working and review) draws the frame's ground and
+  // recedes no side; only the route's graph, inside a pane, keeps the kit's.
+  const frameSplits = [
+    ...view.container.querySelectorAll<HTMLElement>('[data-slot="pane-split"]'),
+  ].filter((node) => !node.closest('[data-slot="pane"]'));
+  expect(frameSplits).toHaveLength(2);
+  for (const node of frameSplits) {
+    expect(node.dataset.surface).toBe("desk");
+    expect(node.querySelectorAll(':scope > [data-pane-side][data-surface="support"]')).toHaveLength(
+      0,
+    );
+  }
+  // The corner sits in the head of the first pane open on that edge, even a headless one, and
+  // that pane keeps its name without drawing its title.
+  const inbox = view.container.querySelector<HTMLElement>('[data-pane-id="inbox"]')!;
+  expect(inbox.dataset.surface).toBe("sheet");
+  expect(inbox.getAttribute("aria-label")).toBe("Review inbox");
+  expect(inbox.querySelector('[data-slot="pane-title"]')).toBeNull();
+  expect(inbox.querySelector('[data-slot="pane-header"] [aria-label="Unfold Plan"]')).toBeTruthy();
+  // A route's split folds to a corner too, in its own open pane's head, never the sheet's.
+  const work = view.container.querySelector<HTMLElement>('[data-pane-id="work"]')!;
   expect(
-    view.container.querySelector<HTMLElement>('[data-pane-id="regions"]')!.dataset.surface,
-  ).toBe("sheet");
+    work.querySelector('[data-slot="pane-header"] [aria-label="Unfold Rulings"]'),
+  ).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Expand Rulings" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: /^Unfold / })).toHaveLength(2);
 });

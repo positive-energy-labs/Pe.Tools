@@ -1,12 +1,6 @@
 import { useContext, useEffect, useId, useRef, type ComponentProps, type ReactNode } from "react";
 import { Pane } from "./pane";
-import {
-  PaneSplit,
-  type Ground,
-  type PaneRailRender,
-  type PaneSide,
-  type PaneSolved,
-} from "./pane-resize";
+import { PaneSplit, type Ground, type PaneSide, type PaneSolved } from "./pane-resize";
 import { declaredTeaching, registerTeaching, type Teaching, type TeachingLayout } from "./teach";
 import { registerTeachingMeasure, teachingBox, teachingTitle } from "./teach-measure";
 import { TeachInstance, TeachLive, TeachPage, TeachPane } from "./use-teach";
@@ -35,14 +29,14 @@ type Furniture = Pick<
   | "flush"
   | "busy"
   | "ground"
+  | "head"
 >;
 /** The leaf supplies body and furniture (its scroll track from the kernel's reading of the body
  * kind); identity, Pane creation and topology stay with composition. */
 export type TeachingPaneRender = (body: ReactNode, furniture?: Furniture) => ReactNode;
 type TeachingContent = (pane: TeachingPaneRender) => ReactNode;
 type TeachingLayoutState = {
-  /** A frame's rail and ground for every split of this tree; nested trees keep the kit's. */
-  rail?: PaneRailRender;
+  /** A frame's ground for every split of this tree; nested trees keep the kit's. */
   ground?: Ground;
   solved?: Readonly<Record<string, PaneSolved>>;
   sizes?: Readonly<Record<string, { size?: number; onChange: (size: number) => void }>>;
@@ -262,7 +256,6 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
             : undefined,
         }}
         solved={state.solved?.[node.id]}
-        rail={state.rail}
         ground={state.ground}
         start={render(node.start)}
         end={render(node.end)}
