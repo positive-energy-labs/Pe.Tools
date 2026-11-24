@@ -9,7 +9,7 @@ import {
 } from "@pe/agent-contracts";
 import { applyShellTransfer } from "@pe/runtime/resource-stream";
 import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-port";
-import { createLifetimeWatch, createShellState, type ShellState } from "../src/shell-state.ts";
+import { createShellState, type ShellState } from "../src/shell-state.ts";
 import { openShellState } from "../src/places.ts";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { tmpdir } from "node:os";
@@ -323,27 +323,6 @@ test("a queued act survives Revit samples and refuses a moved key or open lifeti
     kind: "refused",
     reason: "stale-basis",
   });
-});
-
-test("an uningested bridge message refuses a native send only when a lifetime may have moved", () => {
-  const watch = createLifetimeWatch();
-  const sync = (openDocumentIds: string[]) => ({
-    sessionId: "revit",
-    kind: "state-sync",
-    openDocumentIds,
-  });
-  const connected = { sessionId: "revit", kind: "connected" };
-  expect(watch.unseen(undefined)).toBe(false);
-  watch.note(connected);
-  expect(watch.unseen(undefined)).toBe(true);
-  const opened = sync(["open"]);
-  watch.note(opened);
-  expect(watch.unseen(connected)).toBe(true);
-  expect(watch.unseen(opened)).toBe(false);
-  watch.note(sync(["open"]));
-  expect(watch.unseen(opened)).toBe(false);
-  watch.note(sync(["reopened"]));
-  expect(watch.unseen(opened)).toBe(true);
 });
 
 test("a lineage watermark without its incarnation cursor is a gap, not a skip", async () => {

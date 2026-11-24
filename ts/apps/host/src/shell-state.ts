@@ -4,6 +4,7 @@ import type {
   DocumentKey,
   DocumentLineageEvent,
   OpenFence,
+  PlacesFile,
   ThreadHead,
 } from "@pe/agent-contracts";
 import {
@@ -21,13 +22,9 @@ import {
 } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
-import type { PlacesFile } from "@pe/agent-contracts";
 
 export type ShellRoster = Readonly<{
-  documents: readonly {
-    readonly key: DocumentKey;
-    readonly fence: OpenFence | null;
-  }[];
+  documents: readonly { readonly key: DocumentKey; readonly fence: OpenFence | null }[];
   sessions: unknown;
   lineage: readonly DocumentLineageEvent[];
 }>;
@@ -137,53 +134,9 @@ const immutable = <T>(value: T): T => {
   return copy;
 };
 
-/**
- * The part of an Inventory reading an act fences on: which documents are open, under which
- * lifetimes, and the Save As chain. `sessions` is a Revit sample (active view, change revision)
- * that readers see and no act depends on.
- */
-const inventoryIdentity = (outcome: Required<Update>["Inventory"]) =>
-  outcome.kind === "success"
-    ? {
-        documents: outcome.value.documents.map(({ key, fence }) => ({ key, fence })),
-        saveAs: outcome.value.saveAs,
-      }
-    : null;
-
-type BridgeMessage = {
-  readonly sessionId: string;
-  readonly kind: string;
-  readonly openDocumentIds?: readonly string[];
-};
-
-/**
- * Which bridge messages could have moved a document lifetime since the roster was last ingested.
- * A state-sync that repeats its session's open lifetimes is a sample, so it leaves native sends alone.
- * A Save As keeps its open lifetime; the dispatcher checks that exact fence against live state.
- */
-export function createLifetimeWatch() {
-  const lifetimes = new Map<string, string>();
-  let moved = false;
-  let since = new WeakSet<object>();
-  return {
-    note(message: BridgeMessage) {
-      const lifetime =
-        message.kind === "state-sync" && message.openDocumentIds
-          ? JSON.stringify(message.openDocumentIds)
-          : undefined;
-      if (lifetime === undefined || lifetimes.get(message.sessionId) !== lifetime) {
-        moved = true;
-        since = new WeakSet();
-      }
-      if (lifetime === undefined) lifetimes.delete(message.sessionId);
-      else lifetimes.set(message.sessionId, lifetime);
-      since.add(message);
-    },
-    /** True while the last ingested message predates the latest lifetime move. */
-    unseen: (ingested: object | undefined) => moved && !(ingested && since.has(ingested)),
-  };
-}
-
+// What an Inventory read fences on. `sessions` is a Revit sample, so a read holds across it.
+const inventoryIdentity = ({ Inventory: { outcome } }: HostCut) =>
+  outcome.kind === "success" && [outcome.value.documents, outcome.value.saveAs];
 type Subscriber = {
   send: (transfer: ShellTransfer) => void;
   ready: boolean;
@@ -228,7 +181,6 @@ export function createShellState({ incarnation, initial, persist, now }: Options
   let applyingLineage = false;
   const start = basis(incarnation, 0, 0);
   let bases: ShellVector = immutable(entries(() => start));
-  // The Inventory basis at which identity last moved. Only `commit` advances it.
   let inventoryFloor = start;
   const outcomes: Required<Update> = {
     Machine: { kind: "failure", error: "Machine has not published" },
@@ -315,14 +267,7 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       shared = next;
     }
     if (!changed.length) return bases;
-    if (
-      changed.includes("Inventory") &&
-      (roll ||
-        !isDeepStrictEqual(
-          inventoryIdentity(nextCut.Inventory.outcome),
-          inventoryIdentity(cut.Inventory.outcome),
-        ))
-    )
+    if (roll || !isDeepStrictEqual(inventoryIdentity(nextCut), inventoryIdentity(cut)))
       inventoryFloor = committedBases.Inventory;
     bases = committedBases;
     cut = nextCut;
@@ -348,7 +293,6 @@ export function createShellState({ incarnation, initial, persist, now }: Options
     if (
       required.some((d) => {
         const stamp = reads[d];
-        // Inventory publishes samples too, so its read holds from the last identity move on.
         const floor = d === "Inventory" ? inventoryFloor : bases[d];
         return !stamp || compareBasis(stamp, bases[d]) > 0 || compareBasis(stamp, floor) < 0;
       })
@@ -485,7 +429,6 @@ export function createShellState({ incarnation, initial, persist, now }: Options
   }
   return {
     full,
-    lifetimes: createLifetimeWatch(),
     read: () => cut,
     matches(reads: Partial<ShellVector>) {
       return shellDomains.every((domain) => {
