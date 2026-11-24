@@ -310,6 +310,7 @@ test("a held model act is one row that waits on the person, in held words", () =
     "overwrite-or-discard",
     "project document 'Office'",
     "The person presses Save in Revit.",
+    { documentKey: null, origin: null },
   );
   const door = (id: string, startedAt: string) => ({
     revision: 4,

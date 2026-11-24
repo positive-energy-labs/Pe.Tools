@@ -1477,38 +1477,43 @@ export class RouteWorkspace {
   applyDocumentLineage(moves: readonly LineageWorkMove[], publish: () => void): Promise<void> {
     return this.#serialized(async () => {
       this.#lineageBlocked = true;
-      await this.ready;
-      const store = this.#store;
-      const saved = await store.listState?.();
-      if (saved?.truncated || saved?.unreadable)
-        throw Error(
-          "Work inventory is incomplete. Retry Save As lineage after repairing the store.",
-        );
-      const routes = new Set([
-        ...this.#registry.keys(),
-        ...(saved?.records.map((row) => row.route) ?? []),
-      ]);
-      for (const { from, to } of moves) {
-        if (from === to) continue;
-        for (const route of routes) {
-          const toTargetKey = workKey(bindWork(route, to));
-          const fromTargetKey = workKey(bindWork(route, from));
-          const expectedSource = await store.getState({ route, targetKey: fromTargetKey });
-          if (
-            expectedSource == null ||
-            (await store.getState({ route, targetKey: toTargetKey })) != null
-          )
-            continue;
-          if (!(await store.moveState({ route, fromTargetKey, toTargetKey, expectedSource }))) {
-            if ((await store.getState({ route, targetKey: toTargetKey })) != null) continue;
-            throw Error("Work changed during Save As lineage. Retry the roster ingest.");
+      try {
+        await this.ready;
+        const store = this.#store;
+        const saved = await store.listState?.();
+        if (saved?.truncated || saved?.unreadable)
+          throw Error(
+            "Work inventory is incomplete. Retry Save As lineage after repairing the store.",
+          );
+        const routes = new Set([
+          ...this.#registry.keys(),
+          ...(saved?.records.map((row) => row.route) ?? []),
+        ]);
+        for (const { from, to } of moves) {
+          if (from === to) continue;
+          for (const route of routes) {
+            const toTargetKey = workKey(bindWork(route, to));
+            const fromTargetKey = workKey(bindWork(route, from));
+            const expectedSource = await store.getState({ route, targetKey: fromTargetKey });
+            if (expectedSource == null) continue;
+            const destination = { route, targetKey: toTargetKey };
+            const occupied = (await store.getState(destination)) != null;
+            if (
+              occupied ||
+              !(await store.moveState({ route, fromTargetKey, toTargetKey, expectedSource }))
+            ) {
+              if (occupied || (await store.getState(destination)) != null)
+                throw Error(`Save As Work destination is occupied for '${route}'.`);
+              throw Error("Work changed during Save As lineage. Retry the roster ingest.");
+            }
+            this.#inverses.delete(fromTargetKey);
+            this.#inverses.delete(toTargetKey);
           }
-          this.#inverses.delete(fromTargetKey);
-          this.#inverses.delete(toTargetKey);
         }
+        publish();
+      } finally {
+        this.#lineageBlocked = false;
       }
-      publish();
-      this.#lineageBlocked = false;
     }, true);
   }
 

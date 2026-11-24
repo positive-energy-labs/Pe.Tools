@@ -1,10 +1,10 @@
 import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
-import { withInvocationContext } from "@pe/runtime/context";
+import { readOutbox, withInvocationContext } from "@pe/runtime/context";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { peDo, peRead } from "../src/pea/capability-tools.ts";
 import { buildCapabilities } from "../src/pea/capabilities.ts";
-import { readAction } from "../src/shared/action-client.ts";
+import { readAction, submitAction } from "../src/shared/action-client.ts";
 import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
 import { bodyText } from "./body-text.ts";
 
@@ -138,6 +138,30 @@ function host(
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+test.each(["unknown", "incomplete"] as const)(
+  "%s clears the acknowledged outbox slot",
+  async (state) => {
+    const admission = {
+      id: state,
+      key: "scripting.workspace.bootstrap",
+      target: { kind: "host" as const },
+      input: {},
+    };
+    const slot = `terminal-${state}`;
+    host({
+      ...receipt(admission),
+      state,
+      status: 503,
+      error: state,
+      result: state === "incomplete" ? null : undefined,
+    });
+    expect(await submitAction(admission, "http://admission.test", 1000, slot)).toMatchObject({
+      state,
+    });
+    expect(readOutbox(slot)).toBeUndefined();
+  },
+);
 
 const call = (tool: typeof peDo | typeof peRead, input: Record<string, unknown>, id = "attempt") =>
   withInvocationContext({ hostBaseUrl: "http://admission.test" }, () =>

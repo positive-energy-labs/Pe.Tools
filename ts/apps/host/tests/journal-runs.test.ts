@@ -5,7 +5,7 @@ import { detachedBridge, settle, testRegistry, journalAt, testOffer } from "./ef
 import { mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { type ActionJournal } from "../src/action-journal.ts";
 import { bindControl } from "../src/control.ts";
 import { type Caller } from "@pe/agent-contracts";
@@ -18,6 +18,25 @@ import { NodeServices } from "@effect/platform-node";
 import { bindCommandRuntime } from "../src/command-registry.ts";
 import { saveMember } from "../src/settings.ts";
 import { podMemberSaveRequestSchema } from "@pe/host-contracts/operation-types";
+
+const terminalAppend = vi.hoisted(() => ({ close: undefined as (() => void) | undefined }));
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return {
+    ...fs,
+    appendFile: async (...args: Parameters<typeof fs.appendFile>) => {
+      await fs.appendFile(...args);
+      if (
+        terminalAppend.close &&
+        String(args[1])
+          .trim()
+          .split("\n")
+          .some((line) => JSON.parse(line).receipt?.body?.value?.state === "succeeded")
+      )
+        terminalAppend.close();
+    },
+  };
+});
 
 // Only external native facts are absent. The command, preparation, probes and writer are real.
 async function files() {
@@ -146,6 +165,20 @@ test("Pea's real member saves ask nobody, freeze input and preserve identity thr
     ).rejects.toThrow("another authenticated");
     await restarted.close();
   } finally {
+    await f.close();
+  }
+});
+
+test("a run close queued during terminal persistence leaves the finished action alone", async () => {
+  const f = await files();
+  try {
+    terminalAppend.close = () => f.runs.close(run, "stopped");
+    await f.journal.invoke(f.request("finishing"), { caller, basis: null });
+    expect(await f.journal.wait("finishing")).toMatchObject({ state: "succeeded" });
+    await f.journal.recordFact({ kind: "turn", phase: "finished" });
+    expect((await f.journal.list(undefined, "finishing"))[0]?.cancellationRequested).toBeFalsy();
+  } finally {
+    terminalAppend.close = undefined;
     await f.close();
   }
 });

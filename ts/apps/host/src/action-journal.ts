@@ -1949,26 +1949,30 @@ export class ActionJournal implements ReceiptReader {
           }),
       };
       let validated = row.prepared.state === "ready";
-      const persistenceFailed = (error: unknown) => {
-        console.error("Action cancellation could not be persisted", error);
-        this.index({
-          ...row,
-          state: "unknown",
-          cancellationRequested: true,
-          status: 503,
-          error: `Cancellation could not be persisted: ${String(error)}`,
-        });
-        this.notify();
-      };
       // A Stop (or any close but a completed turn) of the command's run cancels it at its next step.
       const releaseRun = subscribeRunChanges(() => {
         try {
           if (!retirementOnly) commandCheckpoint(originOf(row.caller));
         } catch {
-          void this.readOwners.get(row.id)?.requestStop().catch(persistenceFailed);
-          void save((current) => ({ ...current, cancellationRequested: true })).catch(
-            persistenceFailed,
-          );
+          void this.serial(async () => {
+            const current = this.rows.get(row.id);
+            if (current?.state !== "running") return;
+            const cancelled = { ...current, cancellationRequested: true };
+            try {
+              await this.readOwners.get(row.id)?.requestStop();
+              await this.commit([cancelled]);
+              row = executableActionReceiptSchema.parse(cancelled);
+            } catch (error) {
+              console.error("Action cancellation could not be persisted", error);
+              this.index({
+                ...cancelled,
+                state: "unknown",
+                status: 503,
+                error: `Cancellation could not be persisted: ${String(error)}`,
+              });
+            }
+            this.notify();
+          }).catch((error) => console.error("Action cancellation could not be queued", error));
         }
       });
       const authorized = async () => {

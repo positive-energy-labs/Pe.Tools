@@ -68,7 +68,7 @@ function retain(slot: string, value?: InvocationRecord) {
   if (value) records.set(slot, structuredClone(value));
   else records.delete(slot);
 }
-const terminal = (row: ActionReceipt) => ["succeeded", "failed", "cancelled"].includes(row.state);
+const terminal = (row: ActionReceipt) => row.state !== "running";
 function commandInput(key: string, input: Record<string, unknown>) {
   return Object.hasOwn(commands, key)
     ? commands[key as SemanticActionKey].input.parse(input)

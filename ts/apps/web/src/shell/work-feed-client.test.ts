@@ -245,6 +245,18 @@ test("ack invalidation after a ready snapshot requests a new snapshot instead of
   h.unsubscribe();
 });
 
+test("an absent Work snapshot retains the revision floor for a late snapshot", () => {
+  const h = harness();
+  h.emit("work", snapshot(3));
+  h.emit("work-acks", ack(5)); // The gap requests another snapshot on the same connection.
+  h.emit("work", { kind: "snapshot", key: "work", value: null });
+  h.emit("work", snapshot(2));
+  expect(h.values.at(-1)).toEqual({ kind: "absent" });
+  h.emit("work", snapshot(5));
+  expect(h.values.at(-1)).toMatchObject({ kind: "ready", snapshot: { revision: 5 } });
+  h.unsubscribe();
+});
+
 test("neither subscription can replace acquired Work with an older recovery snapshot", () => {
   const h = harness();
   h.emit("work-acks", snapshot(2));
