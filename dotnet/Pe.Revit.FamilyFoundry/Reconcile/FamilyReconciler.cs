@@ -137,7 +137,14 @@ public static class FamilyReconciler {
         }
         merged.Remove("coverage");
         merged.Remove("unmodeled");
-        var parsed = FamilyModelJson.Parse(merged.ToString());
+        // RULING (main agent, 2026-11-23): the mandatory stub binds connectors the engine creates. A connector the captured
+        // family already holds, which the patch leaves exactly as written, is not the engine's: it gets no stub, no planes
+        // and no refusal, whatever plane it sits on. Any authored difference makes it a connector the engine recreates.
+        // "As written" is what Diff calls the same: under the same key, lengths compared as lengths ("0.5ft" is "6in").
+        // A new key is a new connector, so a rename by restating gets its stub (owed in the family ledger).
+        bool Existing(string slug, FamilyModelConnector connector) =>
+            current.Connectors.TryGetValue(slug, out var have) && StructuralSame(connector, have, UnitResolvers.Portable);
+        var parsed = FamilyModelJson.Parse(merged.ToString(), Existing);
         if (parsed.Value is { } candidate) {
             var observed = StructuralEntries(current).ToList();
             var renamed = false;
@@ -158,7 +165,7 @@ public static class FamilyReconciler {
                 merged = FamilyPatch.Apply(captured, effective);
                 merged.Remove("coverage");
                 merged.Remove("unmodeled");
-                parsed = FamilyModelJson.Parse(merged.ToString());
+                parsed = FamilyModelJson.Parse(merged.ToString(), Existing);
             }
         }
         var existingDiagnostics = FamilyModelValidator.Validate(current).Select(d => (d.Code, d.Path)).ToHashSet();
@@ -362,6 +369,9 @@ public static class FamilyReconciler {
             .Select(c => c.Section == "nested" ? "nested:" + c.Key : c.Key).ToHashSet(StringComparer.Ordinal);
         var recreated = changes.Where(c => c.Kind is ChangeKind.Recreate or ChangeKind.Add)
             .Select(c => $"{c.Section}:{c.Key}").ToHashSet(StringComparer.Ordinal);
+        // A duct or pipe connector is hosted on its stub form's face, so a stub that is made (new, or made again) takes its
+        // connector with it; otherwise the connector would stay on whatever it was hosted on before.
+        dying.UnionWith(recreated.Where(key => key.StartsWith("forms:", StringComparison.Ordinal)).Select(key => "form:" + key[6..]));
 
         bool Dies(string? name) => name is not null && (dying.Contains(name) ||
             (name.StartsWith("line:", StringComparison.Ordinal) && name.LastIndexOf('.') > 5 && dying.Contains(name[5..name.LastIndexOf('.')])));
@@ -374,6 +384,7 @@ public static class FamilyReconciler {
             recreated.Add($"{section}:{slug}");
             if (section is "refLines") dying.Add(slug);
             if (section is "nested") dying.Add("nested:" + slug);
+            if (section is "forms") dying.Add("form:" + slug);
         }
     }
 
@@ -387,7 +398,10 @@ public static class FamilyReconciler {
                 .Concat(f.Profile?.SelectMany(l => l.Curves).SelectMany(c => new[] { c.On }.Concat(c.Center ?? [])) ?? [])))
             .Concat(Of("nested", d.Nested, n => new[] { n.Host }.Concat(n.Align?.Select(a => a.To) ?? [])))
             .Concat(Of("arrays", d.Arrays, a => new[] { a.SpacingPlane, "nested:" + a.Member }))
-            .Concat(Of("connectors", d.Connectors, c => new[] { c.On }.Concat(c.At.SelectMany(ConnectorAt.Planes))))
+            // A line-hosted connector's stub is capped on the two width planes the macro names after the line.
+            .Concat(d.Connectors.Select(e => ("connectors", e.Key, (object)e.Value, new[] { e.Value.On }.Concat(e.Value.At.SelectMany(ConnectorAt.Planes))
+                .Concat(e.Value.On.StartsWith("line:", StringComparison.Ordinal) && e.Value.On.LastIndexOf('.') > 5 ? new[] { ".w1", ".w2" }.Select(x => e.Value.On[5..e.Value.On.LastIndexOf('.')] + x) : [])
+                .Append(e.Value.Domain is ConnectorDomain.Duct or ConnectorDomain.Pipe && FamilyModelMacros.StubOf(d, e.Key, e.Value) is { } stub ? "form:" + stub : null))))
             .Concat(Of("details", d.Details, x => (x.Align?.Select(a => a.To) ?? []).Concat(x.Curves?.SelectMany(l => l.Curves).Select(c => c.On) ?? [])));
     }
 

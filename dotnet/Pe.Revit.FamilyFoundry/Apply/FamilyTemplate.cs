@@ -15,6 +15,10 @@ public static class FamilyTemplate {
     /// <summary>Resolves a portable installed-template NAME to the machine path Revit will open.</summary>
     public static string ResolveTemplatePath(Application application, string template) {
         var templateName = template.Trim();
+        // ponytail: refused here, not in FamilyModelValidator: capture writes "Unknown" for a family whose template it cannot
+        // infer, and reconciling such a model onto an open family needs no template. Only a fresh build does.
+        if (templateName.Length == 0 || string.Equals(templateName, "Unknown", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("family.template is 'Unknown', which is what capture writes when it cannot infer a template. A fresh build needs an installed template name, such as 'Generic Model' or 'Mechanical Equipment'.");
         if (Path.IsPathRooted(templateName) ||
             templateName.IndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]) >= 0)
             throw new InvalidOperationException("family.template is a portable installed-template name, not a machine path.");

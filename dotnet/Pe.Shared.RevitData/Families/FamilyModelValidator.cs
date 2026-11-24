@@ -87,6 +87,10 @@ public static class FamilyModelValidator {
         var d = new List<FamilyModelDiagnostic>();
         var normals = m.Datums.ToDictionary(p => p.Key, p => p.Value.Normal, StringComparer.Ordinal);
         foreach (var (k, v) in m.RefPlanes) normals[k] = v.Normal;
+        // A `midway:A|B` entry is a plane wherever a plane is named once A and B are declared and parallel (apply makes it real).
+        foreach (var entry in m.Connectors.Values.SelectMany(c => c.At).Concat(m.Dimensions.Values.SelectMany(x => x.Between))
+                     .Concat(m.Forms.Values.SelectMany(f => f.Profile ?? []).SelectMany(l => l.Curves).SelectMany(c => (c.Center ?? []).Append(c.On)).OfType<string>()))
+            if (ConnectorAt.TryMidway(entry, out var ma, out var mb) && Parallel(normals, ma, mb)) normals[entry] = normals[ma];
         var planes = new HashSet<string>(normals.Keys, StringComparer.Ordinal);
         var lines = new HashSet<string>(m.RefLines.Keys, StringComparer.Ordinal);
         // A formula resolves against declared parameters plus the family's built-in parameters, which the
@@ -147,7 +151,14 @@ public static class FamilyModelValidator {
             if (rl.From.Count == 2 && Parallel(normals, rl.From[0], rl.From[1])) d.Add(new(FamilyModelDiagnosticCodes.RefLineFromParallel, $"{path}.from", "The two planes are parallel and do not meet."));
             if ((rl.Angle == null) != (rl.AngleFrom == null)) d.Add(new(FamilyModelDiagnosticCodes.AngleNeedsAngleFrom, path, "angle and angleFrom go together."));
             if (rl.AngleFrom is { } af) Plane(af, $"{path}.angleFrom", planes, d);
-            Length(rl.Length, $"{path}.length", m, d);
+            if ((rl.Length is null) == (rl.To is null)) d.Add(new(FamilyModelDiagnosticCodes.Required, path, "A reference line takes exactly one of length (from its start) and to (two planes that pin its end)."));
+            if (rl.Length is { } length) Length(length, $"{path}.length", m, d);
+            if (rl.To is { } to) {
+                if (to.Count != 2) d.Add(new(FamilyModelDiagnosticCodes.RefLineFromTwoPlanes, $"{path}.to", "Exactly two plane names."));
+                foreach (var (t, i) in to.Select((t, i) => (t, i))) Plane(t, $"{path}.to[{i}]", planes, d);
+                if (to.Count == 2 && Parallel(normals, to[0], to[1])) d.Add(new(FamilyModelDiagnosticCodes.RefLineFromParallel, $"{path}.to", "The two planes are parallel and do not meet."));
+                if (rl.Angle is not null) d.Add(new(FamilyModelDiagnosticCodes.SlotNotLegalForKind, $"{path}.angle", "A line pinned by to has no angle; its two ends give its direction."));
+            }
             if (rl.Angle is { IsParameter: true } ang) Param(ang.Text, $"{path}.angle", m, DataType.Angle, d);
         }
         var labels = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -197,8 +208,11 @@ public static class FamilyModelValidator {
         var positions = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (slug, c) in m.Connectors) {
             var path = $"$.connectors.{slug}";
-            Plane(c.On, $"{path}.on", planes, d);
-            if (c.At.Count != 2) d.Add(new(FamilyModelDiagnosticCodes.CenterTwoPlanes, $"{path}.at", "Two positioning planes that cross on the connector plane."));
+            // A connector on a reference line's end rides that line: the line end is its position and facing, so it takes no `at`.
+            var onLine = c.On.StartsWith("line:", StringComparison.Ordinal);
+            Host(c.On, $"{path}.on", planes, lines, d);
+            if (onLine && c.At.Count != 0) d.Add(new(FamilyModelDiagnosticCodes.CenterTwoPlanes, $"{path}.at", "A connector on a reference line end takes no at planes; the line end is its position."));
+            if (!onLine && c.At.Count != 2) d.Add(new(FamilyModelDiagnosticCodes.CenterTwoPlanes, $"{path}.at", "Two positioning planes that cross on the connector plane."));
             foreach (var (p, i) in c.At.Select((p, i) => (p, i))) {
                 if (ConnectorAt.IsMidway(p) && !ConnectorAt.TryMidway(p, out _, out _)) {
                     d.Add(new(FamilyModelDiagnosticCodes.UnknownReference, $"{path}.at[{i}]", $"'{p}' is not 'midway:A|B' with two declared planes."));

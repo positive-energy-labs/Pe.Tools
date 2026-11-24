@@ -715,6 +715,8 @@ def clean_home(state: dict) -> None:
             if os.name == "nt" and not target.startswith("\\\\?\\"):
                 # Recording history can exceed MAX_PATH; container is already resolved and guarded.
                 target = "\\\\?\\UNC\\" + target[2:] if target.startswith("\\\\") else "\\\\?\\" + target
+            # TODO: a PermissionError here (a git pack temp file still held, seen 2026-11-23 on `pe-accept-td2iq196`)
+            # aborts teardown after the session is stopped and leaves the container; retry once, then name it as residue.
             try:
                 shutil.rmtree(target)
             except FileNotFoundError:

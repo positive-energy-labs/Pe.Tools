@@ -55,9 +55,24 @@ internal static class FamilyFoundryBridgeOps {
     private static Task<FamilyFoundryApplyData> ApplyLoaded(FamiliesApplyRequest request, ProjectDocument document, ModelWrite scope, CancellationToken cancellationToken) =>
         PaletteThreading.RunRevitEffectAsync(() => ApplyWithReceipt("families.apply", request.SpecJson, request.Source, request.ExpectedPlanHashes, document.Value, request.ExecutionOptions, familyNames: request.FamilyNames, plan: request.Plan, cancellationToken: cancellationToken), cancellationToken);
 
-    [Op("family.build", OpSubject.FamilyDocument, OpTouches.Geometry, Internal = true, Does = "Build a new Revit family from a saved family model spec by reconciling a fresh document from the spec's template. The .rfa lands in a fresh run folder in the source pod beside the run receipt; the operation returns both paths.", Title = "Build Family", Finds = ["family", "family-json", "build", "template", "spec", "receipt"], Cost = OpCost.Mutation, Actor = OpActor.Any)]
+    // ADR 0028 keeps raw model-write leaves Internal so a project write passes its command's sealed plan. This one
+    // is not Internal: it writes a new .rfa into a fresh run folder and touches no open document (ADR 0038 rule 3:
+    // family files carry no guard), and the command that derived it left with the /family route. family.apply and
+    // families.apply stay Internal.
+    [Op("family.build", OpSubject.FamilyDocument, OpTouches.Geometry, Does = "Build a new Revit family (.rfa) from a family spec JSON file on disk. Nested families resolve beside the spec, or in `modelDirectory`, as a sibling .json spec or .rfa. Touches no open document: the .rfa lands in a fresh run folder beside its receipt and the result names both paths. A build converges or fails; the failure message lists the residue.", Title = "Build Family", Finds = ["family", "family-json", "build", "rfa", "template", "spec", "receipt", "create family"], Cost = OpCost.Mutation, Actor = OpActor.Any,
+        Example = "{ \"specPath\": \"C:/Pods/my-pod/settings/family/air-handler.json\" }")]
     private static Task<FamilyBuildData> BuildFamily(FamilyBuildRequest request, ModelWrite scope, CancellationToken cancellationToken) =>
-        PaletteThreading.RunRevitEffectAsync(() => BuildWithReceipt(RevitUiSession.CurrentUIApplication.Application, request), cancellationToken);
+        PaletteThreading.RunRevitEffectAsync(() => BuildFromFile(RevitUiSession.CurrentUIApplication.Application, request), cancellationToken);
+
+    /// <summary>The file door: one read of the spec's bytes, composed as a supplied draft, so the run keeps exactly what it built from.</summary>
+    internal static FamilyBuildData BuildFromFile(Autodesk.Revit.ApplicationServices.Application application, FamilyBuildRequest request) {
+        var specPath = ResolvePath(request.SpecPath, nameof(request.SpecPath));
+        if (!File.Exists(specPath)) throw BridgeOperationExceptions.BadRequest($"specPath '{specPath}' does not exist.");
+        var composition = new ScriptPodPreparationService().Compose(null, Path.GetFileName(specPath), File.ReadAllText(specPath));
+        if (composition.Composed is null)
+            throw BridgeOperationExceptions.BadRequest($"'{specPath}' did not compose: {string.Join("; ", composition.Diagnostics.Select(d => d.Message))}");
+        return BuildWithReceipt(application, composition.Composed, composition.ToSource(), request.ModelDirectory ?? Path.GetDirectoryName(specPath), specPath);
+    }
 
     /// <summary>A cancelled apply is its own outcome — finished families keep their receipts.</summary>
     private const string CancelledCode = "Cancelled";
@@ -68,21 +83,22 @@ internal static class FamilyFoundryBridgeOps {
     ///     The run folder is the output folder — a build never writes outside its own fresh run, so there
     ///     is nothing to overwrite and no path to validate.
     /// </summary>
-    internal static FamilyBuildData BuildWithReceipt(Autodesk.Revit.ApplicationServices.Application application, FamilyBuildRequest request, ScriptPodPreparationService? pods = null) {
-        var parsed = FamilyModelJson.Parse(request.SpecJson);
+    internal static FamilyBuildData BuildWithReceipt(Autodesk.Revit.ApplicationServices.Application application, string specJson, PodComposedSource composed,
+        string? modelDirectory, string? specPath = null, ScriptPodPreparationService? pods = null) {
+        var parsed = FamilyModelJson.Parse(specJson);
         if (parsed.Value == null || parsed.Diagnostics.Count != 0)
             throw BridgeOperationExceptions.BadRequest(string.Join(Environment.NewLine, parsed.Diagnostics.Select(item => $"{item.Path}: {item.Message}")));
-        var (run, inputOutputs) = EngineEdge.StartRun(request.Source, new {
+        var (run, inputOutputs) = EngineEdge.StartRun(composed, new {
             operation = "family.build",
             target = new { kind = "new-family-document", process = EngineEdge.ProcessEvidence(), revitVersion = application.VersionNumber },
-            options = new { request.ModelDirectory }
-        }, request.SpecJson, pods: pods);
+            options = new { specPath, modelDirectory }
+        }, specJson, pods: pods);
         var outputPath = Path.Combine(run, $"{FileName(parsed.Value.Family.Name)}.rfa");
-        var source = request.Source.Root;
+        var source = composed.Root;
         var handled = new List<(bool IsError, string Message)>();
         try {
             var (receipt, templatePath, reading) = RevitDialogs.NoModal(handled, () => FamilyModelBuild.BuildAndSave(application, parsed.Value, outputPath, true,
-                request.ModelDirectory is null ? null : ResolvePath(request.ModelDirectory, nameof(request.ModelDirectory))));
+                modelDirectory is null ? null : ResolvePath(modelDirectory, nameof(modelDirectory))));
             var (receiptPath, unsaved) = PodRuns.SettleReceiptIn(run, PodReceipt.ForSource(source, "family.build",
                 receipt.PlanHash, receipt.Converged ? PodRunOutcome.Succeeded : PodRunOutcome.Failed, [.. inputOutputs, outputPath], null), EngineEdge.WarningsOutput(handled));
             return new FamilyBuildData(reading, parsed.Value.Family.Name, outputPath, templatePath, receipt.Converged, receipt.Residue.Count, receiptPath, unsaved);

@@ -35,7 +35,9 @@ public sealed class PlaceNested((string Slug, FamilyModelNested Spec)[] nested, 
             var line = FamilyRefs.FindRefLine(doc, lineName) ?? throw new InvalidOperationException($"Reference line '{lineName}' is not in this family.");
             var curve = (Line)line.GeometryCurve;
             var point = spec.Host.EndsWith(".end", StringComparison.Ordinal) ? curve.GetEndPoint(1) : curve.GetEndPoint(0);
-            // ponytail: gotcha 27, the end work plane is not publicly constructible; position only, hosted on the line's sketch plane
+            // ponytail: position only, hosted on the line's sketch plane, so the instance follows the line's end point but
+            // not its angle. The end work plane IS reachable (FamilyRefs.LineEnd, which connectors use since 2026-11-23);
+            // hosting nested instances on it is the upgrade, and it changes what capture must read back.
             instance = doc.Document.FamilyCreate.NewFamilyInstance(point, symbol, line.SketchPlane.GetPlane().Normal, line, StructuralType.NonStructural);
         } else {
             var (hostReference, plane) = FamilyRefs.Resolve(doc, spec.Host);

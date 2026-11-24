@@ -239,6 +239,10 @@ internal static class FamilyPreparation {
             if (document.IsModifiable) { subTransaction = new SubTransaction(document); subTransaction.Start(); }
             else { transaction = new Transaction(document, "Interpret family formulas"); transaction.Start(); }
             started = true;
+            // A template can start with no family type (Mechanical Equipment does), and Revit refuses SetFormula without a
+            // current one ("There is no valid family type"). This type lives only inside the rollback below, so a fresh
+            // build needs no caller-made seed type and keeps none.
+            if (fm.CurrentType is null) _ = fm.NewType("formula interpretation");
             foreach (var (name, parameter, target) in pending) {
                 if (FamilyModelValidator.FormulaNames(parameter.Formula!).Any(reference => fm.FindParameter(reference) is null)) continue;
                 fm.SetFormula(target!, parameter.Formula);

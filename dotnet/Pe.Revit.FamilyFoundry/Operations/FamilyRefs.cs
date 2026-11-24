@@ -36,10 +36,12 @@ internal static class FamilyRefs {
         var center = curve.CenterPointReference ?? throw new InvalidOperationException("Circle has no center reference.");
         foreach (var plane in spec.Center!) Align(doc, view, Resolve(doc, plane).Reference, center);
         if (curve.GeometryCurve is not Arc arc || arc.Reference is null) throw new InvalidOperationException("Circle has no arc reference.");
+        // A literal diameter takes no dimension: Revit refuses IsLocked on a diameter dimension (2026-10-06, HCB coil stubs;
+        // again 2026-11-23, where it failed every round stub with a literal size), and nothing else drives the circle, so it
+        // keeps the diameter it was drawn with, which is what capture reads back.
+        if (spec.Diameter?.Parameter is not { } label) return;
         var dimension = doc.Document.FamilyCreate.NewDiameterDimension(view, arc.Reference, arc.Center + arc.XDirection * arc.Radius * 0.5);
-        if (spec.Diameter?.Parameter is { } label) doc.LabelDimensions([(dimension, Param(doc, label))]);
-        // TODO: Revit refuses IsLocked on diameter dimensions (2026-10-06, HCB coil stubs); label it with a constant parameter instead.
-        else dimension.IsLocked = true;
+        doc.LabelDimensions([(dimension, Param(doc, label))]);
     }
 
     internal static bool IsCircle(Arc arc) => !arc.IsBound || Math.Abs(arc.Length - 2 * Math.PI * arc.Radius) < 1e-4;
@@ -119,12 +121,93 @@ internal static class FamilyRefs {
         name.StartsWith("line-", StringComparison.Ordinal) && int.TryParse(name[5..], out var index) && index > 0
             ? ReferenceLines(doc).ElementAtOrDefault(index - 1) : null;
 
-    /// <summary>Datum level or reference plane by name; throws when absent.</summary>
+    /// <summary>
+    ///     The real plane of a `midway:A|B` entry: a reference plane named <see cref="ConnectorAt.PlaneName" /> held by an EQ
+    ///     dimension between A and B, created on first use so a connector, a stub or a dimension can lock to it. Capture
+    ///     folds the plane and its EQ dimension back into the entry.
+    /// </summary>
+    // ponytail: the plane outlives the entries that named it (no delete path); capture hides it, so it is inert. Reap it
+    // in DeleteByName when a family is edited enough for orphans to matter.
+    private static ReferencePlane Midway(Document doc, string a, string b) {
+        var name = ConnectorAt.PlaneName(a, b);
+        if (FindPlane(doc, name) is { } existing) return existing;
+        var (ra, pa) = Resolve(doc, a);
+        var (rb, pb) = Resolve(doc, b);
+        var n = pa.Normal.Normalize();
+        if (Math.Abs(Math.Abs(n.DotProduct(pb.Normal.Normalize())) - 1) > 1e-9)
+            throw new InvalidOperationException($"'midway:{a}|{b}': planes '{a}' and '{b}' are not parallel.");
+        var span = (pb.Origin - pa.Origin).DotProduct(n);
+        if (Math.Abs(span) < 1e-6) throw new InvalidOperationException($"'midway:{a}|{b}': planes '{a}' and '{b}' coincide, so no plane lies between them.");
+        var (bubble, free, cut) = PlaneEndpoints(n, n * (pa.Origin.DotProduct(n) + (span / 2)));
+        var plane = doc.FamilyCreate.NewReferencePlane(bubble, free, cut, ViewForPlaneCreation(doc, n));
+        plane.Name = name;
+        _ = plane.get_Parameter(BuiltInParameter.ELEM_REFERENCE_NAME)?.Set(12); // Not a Reference
+        doc.Regenerate();
+        var view = ViewFor(doc, null, Math.Abs(n.Z) > 0.95 ? XYZ.BasisX : XYZ.BasisZ);
+        var refs = new ReferenceArray();
+        foreach (var r in new[] { ra, plane.GetReference(), rb }) refs.Append(r);
+        var up = view.UpDirection.IsAlmostEqualTo(n) || view.UpDirection.IsAlmostEqualTo(-n) ? view.RightDirection : view.UpDirection;
+        var p1 = pa.Origin + (up * 0.25);
+        var eq = doc.FamilyCreate.NewLinearDimension(view, Line.CreateBound(p1, p1 + (n * span)), refs);
+        eq.AreSegmentsEqual = true;
+        doc.Regenerate();
+        return plane;
+    }
+
+    /// <summary>Datum level, reference plane or `midway:A|B` plane by name; throws when absent.</summary>
     public static (Reference Reference, Plane Plane) Resolve(Document doc, string name) {
+        if (ConnectorAt.TryMidway(name, out var ma, out var mb)) {
+            var midway = Midway(doc, ma, mb);
+            return (midway.GetReference(), midway.GetPlane());
+        }
         if (FindPlane(doc, name) is { } rp) return (rp.GetReference(), rp.GetPlane());
         if (FindLevel(doc, name) is { } level)
             return (new Reference(level), Plane.CreateByNormalAndOrigin(XYZ.BasisZ, new XYZ(0, 0, level.Elevation)));
         throw new InvalidOperationException($"Plane '{name}' is not a level or reference plane in this family; declare it in datums or refPlanes.");
+    }
+
+    /// <summary>
+    ///     The work plane at a reference line's end (`line:line-N.end` or `.start`): through that end point, normal along
+    ///     the line and pointing away from it, X along the line's rotation axis. What is hosted on it follows the line's
+    ///     angle and length (proven 2026-11-23, connectors and sketch planes).
+    /// </summary>
+    public static (Reference Reference, Plane Plane) LineEnd(Document doc, string host) {
+        var name = host[5..host.LastIndexOf('.')];
+        var line = FindRefLine(doc, name) ?? throw new InvalidOperationException($"Reference line '{name}' is not in this family.");
+        var curve = (Line)line.GeometryCurve;
+        var end = host.EndsWith(".end", StringComparison.Ordinal);
+        var point = curve.GetEndPoint(end ? 1 : 0);
+        var outward = end ? curve.Direction : -curve.Direction;
+        var reference = LinePlane(doc, line, end ? 17 : 12, plane =>
+                            Math.Abs(Math.Abs(plane.Normal.DotProduct(curve.Direction)) - 1) < 1e-6 && Math.Abs(plane.Normal.DotProduct(plane.Origin - point)) < 1e-6)
+                        ?? throw new InvalidOperationException($"'{host}': Revit exposed no work plane at that end of the reference line.");
+        var axis = line.SketchPlane.GetPlane().Normal;
+        return (reference, Plane.CreateByOriginAndBasis(point, axis, outward.CrossProduct(axis)));
+    }
+
+    /// <summary>
+    ///     A reference line's own work plane: the plane it was drawn on, which holds the line at every angle. A sketch on
+    ///     it turns with the line (proven 2026-11-23: a rectangle sketched here followed the line through four directions).
+    /// </summary>
+    public static Reference LineOwnPlane(Document doc, ModelCurve line) {
+        var drawn = line.SketchPlane.GetPlane();
+        return LinePlane(doc, line, 2, plane => Math.Abs(Math.Abs(plane.Normal.DotProduct(drawn.Normal)) - 1) < 1e-6 && Math.Abs(drawn.Normal.DotProduct(plane.Origin - drawn.Origin)) < 1e-6)
+               ?? throw new InvalidOperationException("Revit exposed no work plane along the reference line.");
+    }
+
+    // Revit exposes a reference line's work planes only as stable-reference indices (2 its own plane, 12 at the start,
+    // 17 at the end on every line probed). The index is a guess; the plane each one yields is what is checked.
+    private static Reference? LinePlane(Document doc, ModelCurve line, int first, Func<Plane, bool> wanted) {
+        foreach (var index in new[] { first, 2, 7, 12, 17 }.Distinct()) {
+            try {
+                var reference = Reference.ParseFromStableRepresentation(doc, $"{line.UniqueId}:{index}");
+                var probe = SketchPlane.Create(doc, reference);
+                var plane = probe.GetPlane();
+                _ = doc.Delete(probe.Id);
+                if (wanted(plane)) return reference;
+            } catch (Exception ex) when (ex is not InvalidOperationException) { }
+        }
+        return null;
     }
 
     public static SketchPlane SketchPlaneFor(Document doc, string name) {
