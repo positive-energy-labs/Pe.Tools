@@ -912,9 +912,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                   },
                 });
             };
-            const accept = (
-              result: DemandValue<Awaited<ReturnType<typeof read>>>,
-            ) => {
+            const accept = (result: DemandValue<Awaited<ReturnType<typeof read>>>) => {
               if (released) return;
               if ("error" in result) {
                 fail(Error(result.error));

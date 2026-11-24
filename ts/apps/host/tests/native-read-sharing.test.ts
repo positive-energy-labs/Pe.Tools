@@ -398,7 +398,9 @@ effectTest(
         schemas.request,
         schemas.response,
       );
-      const pending = yield* reads.join(read, "session", null).pipe(Effect.result, Effect.forkScoped);
+      const pending = yield* reads
+        .join(read, "session", null)
+        .pipe(Effect.result, Effect.forkScoped);
       yield* until(() => jobs.length === 1);
       yield* answer(0, { systems: "invalid", elements: [] });
       yield* Deferred.succeed(jobs[0]!.terminal, "native-acknowledged");
@@ -439,7 +441,9 @@ effectTest(
         {
           resolve: () => Effect.die("unused"),
           read: () =>
-            Effect.flatMap(RequestIdentity, (owner) => reads.join(prepared, "session", null, owner)),
+            Effect.flatMap(RequestIdentity, (owner) =>
+              reads.join(prepared, "session", null, owner),
+            ),
         },
         reads,
       );
@@ -472,7 +476,9 @@ effectTest(
         {
           resolve: () => Effect.die("unused"),
           read: () =>
-            Effect.flatMap(RequestIdentity, (owner) => reads.join(prepared, "session", null, owner)),
+            Effect.flatMap(RequestIdentity, (owner) =>
+              reads.join(prepared, "session", null, owner),
+            ),
         },
         reads,
       );
@@ -575,7 +581,9 @@ effectTest(
       yield* Fiber.interrupt(abandoned);
       expect((yield* reads.retained).joiners).toBe(0);
 
-      const next = yield* reads.join(prepared, "session", null, undefined, true).pipe(Effect.forkScoped);
+      const next = yield* reads
+        .join(prepared, "session", null, undefined, true)
+        .pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       expect(next.pollUnsafe()).toBeUndefined();
       expect(jobs).toHaveLength(1);
@@ -613,11 +621,13 @@ effectTest("entry, joiner, encoded key and result bounds refuse without duplicat
     yield* until(() => jobs.length === 1);
     expect((yield* reads.join(read, "session", null).pipe(Effect.result))._tag).toBe("Failure");
     expect(
-      (yield* reads.join(yield* prepare({ other: true }), "session", null).pipe(Effect.result))._tag,
+      (yield* reads.join(yield* prepare({ other: true }), "session", null).pipe(Effect.result))
+        ._tag,
     ).toBe("Failure");
     expect(
-      (yield* reads.join(yield* prepare({ data: "x".repeat(2000) }), "session", null).pipe(Effect.result))
-        ._tag,
+      (yield* reads
+        .join(yield* prepare({ data: "x".repeat(2000) }), "session", null)
+        .pipe(Effect.result))._tag,
     ).toBe("Failure");
     expect(jobs).toHaveLength(1);
     yield* answer(0, { data: "x".repeat(2000) });

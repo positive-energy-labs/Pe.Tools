@@ -1,4 +1,9 @@
-import { canonicalRouteInput, documentRefSchema, workKey, workKeySchema } from "@pe/agent-contracts";
+import {
+  canonicalRouteInput,
+  documentRefSchema,
+  workKey,
+  workKeySchema,
+} from "@pe/agent-contracts";
 import type { ClockStamp, RouteWorkspace } from "@pe/runtime";
 import type { HostMarks } from "../document-marks.ts";
 import { workInput } from "@pe/host-internal/reads/evaluator";
