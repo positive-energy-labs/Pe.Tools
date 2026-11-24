@@ -22,18 +22,19 @@ const pea = (thread: string): Caller => ({ kind: "pea", context: "c", thread });
 test("Pea's write is refused stale-fence when the document reopened after its last read", () => {
   recordRead(pea("t1"), open("open-1"));
   // Doc A closed and reopened: admission resolves the live open, open-2.
-  expect(() => writeAct(pea("t1"), target("open-2"))).toThrow(
+  expect(() => writeAct(pea("t1"), target("open-2"), false)).toThrow(
     expect.objectContaining({ refusal: expect.objectContaining({ code: "stale-fence" }) }),
   );
-  expect(writeAct(pea("t1"), target("open-1"))).toEqual(open("open-1"));
+  expect(writeAct(pea("t1"), target("open-1"), false)).toEqual(open("open-1"));
 });
 
 test("a write with no read by that caller is refused read-set; a human acts on its own cut", () => {
   recordRead(pea("t2"), open("open-1"));
-  expect(() => writeAct(pea("t3"), target("open-1"))).toThrow(
+  expect(() => writeAct(pea("t3"), target("open-1"), false)).toThrow(
     expect.objectContaining({ refusal: expect.objectContaining({ code: "read-set" }) }),
   );
-  expect(writeAct({ kind: "human", via: "local" }, target("open-9"))).toEqual(open("open-9"));
+  expect(writeAct(pea("t3"), target("open-1"), true)).toEqual(open("open-1"));
+  expect(writeAct({ kind: "human", via: "local" }, target("open-9"), false)).toEqual(open("open-9"));
 });
 
 effectTest("a document write with no act fails at dispatch, never borrowing the live fence", () =>
@@ -47,7 +48,7 @@ effectTest("a document write with no act fails at dispatch, never borrowing the 
       Effect.provide(context),
     );
     const exit = yield* Effect.exit(
-      bridge.invoke("test.write", {}, target.session, target.openId, "unfenced"),
+      bridge.invoke("data-table.apply", {}, target.session, target.openId, "unfenced"),
     );
     expect(exit._tag === "Failure" && JSON.stringify(exit.cause)).toContain("names no exact act");
     expect(Option.isNone(yield* Queue.poll(outgoing))).toBe(true);

@@ -1059,8 +1059,10 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const targetDocumentKey = documentAct?.key ?? readDocumentKey ?? document?.key ?? undefined;
       const definition = hostOpCatalog.find((op) => op.key === operationKey);
       const writes = !definition || !isReadEffect(definition.effect);
-      // A write on a document carries its caller's exact act; the live open's fence is never borrowed.
-      if (writes && document && definition?.needs !== "nothing" && !documentAct)
+      // A catalogued write on a document carries its caller's exact act; the live open's fence is
+      // never borrowed. An uncatalogued key declares no effect (tests' `test.*` leaves): it travels
+      // with whatever act it names and Revit owns the refusal.
+      if (definition && writes && document && definition.needs !== "nothing" && !documentAct)
         return yield* Effect.fail(
           new BridgeError(`'${operationKey}' writes a document but names no exact act`, 409, {
             notDispatched: true,

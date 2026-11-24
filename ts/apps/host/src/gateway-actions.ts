@@ -48,7 +48,7 @@ import {
   canonicalRouteInput,
 } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
-import { admitScript, consentedRead } from "./control.ts";
+import { admitScript, consentedRead, readsOnly } from "./control.ts";
 import { scriptCallerEvidence } from "./guards.ts";
 import { productLocal } from "./product-executors.generated.ts";
 import { type HostSessionScope } from "@pe/host-contracts/operation-types";
@@ -472,7 +472,7 @@ export function gatewayExecutor(
               const target = admission.target;
               const document =
                 target.kind === "document"
-                  ? { ...target.ref, act: writeAct(caller, target) }
+                  ? { ...target.ref, act: writeAct(caller, target, readsOnly(key, input)) }
                   : undefined;
               const step = document
                 ? key === "scripting.execute"
