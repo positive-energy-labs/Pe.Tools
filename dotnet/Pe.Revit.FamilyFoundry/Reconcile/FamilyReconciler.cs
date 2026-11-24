@@ -140,8 +140,10 @@ public static class FamilyReconciler {
         // RULING (main agent, 2026-11-23): the mandatory stub binds connectors the engine creates. A connector the captured
         // family already holds, which the patch leaves exactly as written, is not the engine's: it gets no stub, no planes
         // and no refusal, whatever plane it sits on. Any authored difference makes it a connector the engine recreates.
-        var held = current.Connectors.Values.Select(StructuralToken).ToList();
-        bool Existing(string slug, FamilyModelConnector connector) => held.Any(have => JToken.DeepEquals(have, StructuralToken(connector)));
+        // "As written" is what Diff calls the same: under the same key, lengths compared as lengths ("0.5ft" is "6in").
+        // A new key is a new connector, so a rename by restating gets its stub (owed in the family ledger).
+        bool Existing(string slug, FamilyModelConnector connector) =>
+            current.Connectors.TryGetValue(slug, out var have) && StructuralSame(connector, have, UnitResolvers.Portable);
         var parsed = FamilyModelJson.Parse(merged.ToString(), Existing);
         if (parsed.Value is { } candidate) {
             var observed = StructuralEntries(current).ToList();

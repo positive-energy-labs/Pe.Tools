@@ -26,6 +26,9 @@ public sealed class MakeRefPlanes((string Name, FamilyModelRefPlane Spec)[] plan
                 logs.Add(new LogEntry(name).Success($"Created {spec.Normal} @ {spec.At}."));
             } catch (Exception ex) { logs.Add(new LogEntry(name).Error(ex)); }
         }
+        // FOOTGUN: a reference plane made in this transaction is not a planar face until the document regenerates, so a
+        // connector hosted straight on it fails with "The reference is not a planar face" (Revit 2025, 2026-11-23).
+        doc.Document.Regenerate();
         return new OperationLog(this.Name, logs);
     }
 

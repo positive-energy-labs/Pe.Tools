@@ -452,6 +452,51 @@ public sealed class FamilyReconcilerTests {
             Assert.That(desired.Diagnostics.Select(d => $"{d.Path} {d.Code}: {d.Message}"), Is.Empty, authored);
             Assert.That(changes, Does.Contain($"forms:{connector}.stub:Add").And.Contain($"connectors:{connector}:Recreate"), authored);
         }
+
+        // "As written" compares lengths as lengths and is decided under the connector's own key. The same size in another
+        // unit spelling is no change; the same connector under a new key is a new connector and gets its stub.
+        var entry = (Newtonsoft.Json.Linq.JObject)Newtonsoft.Json.Linq.JObject.Parse(text)["connectors"]![connector]!;
+        if (current.Connectors[connector].Diameter is { Feet: { } feet }) {
+            var respelled = "{\"patch\":{\"connectors\":{\"" + connector + "\":{\"diameter\":\"" + (feet * 12).ToString("0.######") + "in\"}}}}";
+            var (sameDesired, sameChanges) = Plan(current, respelled);
+            Assert.That(sameDesired.Diagnostics.Select(d => $"{d.Path} {d.Code}: {d.Message}"), Is.Empty, respelled);
+            Assert.That(sameChanges, Is.Empty, respelled);
+            Assert.That(sameDesired.Value!.Forms.Keys, Is.EquivalentTo(current.Forms.Keys));
+        }
+        if (current.RefPlanes.ContainsKey(current.Connectors[connector].On)) {
+            var (copyDesired, copyChanges) = Plan(current, "{\"patch\":{\"connectors\":{\"copy\":" + entry + "}}}");
+            Assert.That(copyDesired.Diagnostics.Select(d => $"{d.Path} {d.Code}: {d.Message}"), Is.Empty);
+            Assert.That(copyChanges, Does.Contain("forms:copy.stub:Add"));
+        }
+    }
+
+    /// <summary>
+    ///     An existing, stubless connector whose plane the patch moves is recreated by the cascade without becoming the
+    ///     engine's: the plan shows the Recreate, adds no stub, and `MakeConnectors` puts it back on its plane
+    ///     (<see cref="MakeConnectors.Stubless" />) instead of refusing at apply for want of a stub form.
+    /// </summary>
+    [Test]
+    public void A_moved_plane_recreates_an_existing_stubless_connector_on_its_plane() {
+        const string connector = "duct-supplyair";
+        // The fixture's own plane is driven by a labelled dimension, whose `at` is only a seed and never a difference.
+        // The connector is put on an undriven plane, which a patch can move.
+        const string on = "duct-face";
+        var captured = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(FixturePath("w6-revit-air-terminal.captured")));
+        captured["refPlanes"]![on] = Newtonsoft.Json.Linq.JObject.Parse("""{"normal":"PlusZ","at":"0.1ft","isReference":"NotAReference"}""");
+        captured["connectors"]![connector]!["on"] = on;
+        var current = FamilyModelJson.Parse(captured.ToString(), (_, _) => true).Value!;
+        var desired = FamilyReconciler.Desired(current, FamilyPatch.Parse("{\"patch\":{\"refPlanes\":{\"" + on + "\":{\"at\":\"0.2ft\"}}}}"));
+        Assert.That(desired.Diagnostics.Select(d => $"{d.Path} {d.Code}: {d.Message}"), Is.Empty);
+        var plan = FamilyReconciler.Reconcile(desired.Value!, current, UnitResolvers.Portable);
+        var changes = plan.Changes.Select(change => $"{change.Section}:{change.Key}:{change.Kind}").ToList();
+        Assert.Multiple(() => {
+            Assert.That(plan.Refusals.Select(r => $"{r.Path} {r.Code}: {r.Message}"), Is.Empty);
+            Assert.That(changes, Does.Contain($"refPlanes:{on}:Recreate").And.Contain($"connectors:{connector}:Recreate"));
+            Assert.That(changes.Where(change => change.StartsWith("forms:", StringComparison.Ordinal) && change.EndsWith(":Add", StringComparison.Ordinal)), Is.Empty, "no stub is added");
+            Assert.That(desired.Value!.Forms.Keys, Is.EquivalentTo(current.Forms.Keys));
+            Assert.That(plan.OpOrder, Does.Contain("MakeRefPlanes").And.Contain("MakeConnectors"));
+            Assert.That(MakeConnectors.Stubless(desired.Value, connector, desired.Value.Connectors[connector]), Is.True, "the lowered connector is hosted on its plane");
+        });
     }
 
     [Test]

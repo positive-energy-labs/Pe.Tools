@@ -318,6 +318,7 @@ internal sealed class FamilyModelCapturer {
     private Dictionary<string, FamilyModelForm> Forms(ISet<string> known) {
         var result = new Dictionary<string, FamilyModelForm>(StringComparer.Ordinal);
         var planeSets = new HashSet<string>(StringComparer.Ordinal);
+        var lineStubs = this.LineStubs(known).Select(stub => stub.Id).ToHashSet();
         foreach (var form in Collect<GenericForm>().OrderBy(f => f.Id.Value())) {
             if (form is not Extrusion ext) {
                 this.Add(UnmodeledReason.KindNotInVocabulary, "$.forms", ("class", form.GetType().Name), ("name", form.Name ?? ""));
@@ -328,7 +329,7 @@ internal sealed class FamilyModelCapturer {
             if (!known.Contains(sketchPlane)) {
                 // The solid sketched on a reference line that carries a connector is that connector's stub (MakeConnectors);
                 // the connector entry owns it, so it is no form and no gap.
-                if (this.LineStubs(known).Any(stub => stub.Id == ext.Id)) continue;
+                if (lineStubs.Contains(ext.Id)) continue;
                 this.Add(sketchPlane == "Reference Lines" ? UnmodeledReason.FormSketchPlaneOnReferenceLine : UnmodeledReason.PlaneNotNamed,
                     "$.forms", ("name", ext.Name ?? ""), ("sketchPlane", sketchPlane));
                 continue;
