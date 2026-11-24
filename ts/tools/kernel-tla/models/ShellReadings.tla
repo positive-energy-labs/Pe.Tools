@@ -12,7 +12,8 @@ EmptyField == [rev |-> 0, text |-> "", stamp |-> 0]
 InitValues ==
     [Machine   |-> "success",
      Inventory |-> [roster |-> {FromKey}, lineage |-> "none", sample |-> FALSE, open |-> 0],
-     Places    |-> [tabs   |-> {FromKey},
+     \* One Place (one tab id and route); "" is an empty tab list.
+     Places    |-> [tabs   |-> FromKey,
                     fields |-> [k \in DocumentKeys |-> IF k = FromKey
                                  THEN [rev |-> 1, text |-> "parked", stamp |-> 1] ELSE EmptyField],
                     work   |-> [k \in DocumentKeys |-> IF k = FromKey THEN "old" ELSE ""]],
@@ -141,7 +142,7 @@ MergeField(source, destination) ==
           stamp |-> IF source.stamp > destination.stamp THEN source.stamp ELSE destination.stamp]
 
 MoveSaveAs(values, from, to) ==
-    [values EXCEPT !.Places.tabs = IF from \in @ THEN (@ \ {from}) \cup {to} ELSE @,
+    [values EXCEPT !.Places.tabs = IF @ = from THEN to ELSE @,
                    !.Places.fields[to] =
                        IF values.Places.fields[from] = EmptyField THEN @
                        ELSE MergeField(values.Places.fields[from], @),
@@ -322,18 +323,20 @@ Guard ==
                 ELSE CheckBasis(act.reads[d], Host.bases[d])
     /\ \A d \in DOMAIN act.observed : act.observed[d] = Host.bases[d]
 
-\* keepSavedTargets: a tab write whose URL still names the retired key keeps the committed one.
-KeepSaved(tabs) ==
+\* keepSavedTargets: a tab write whose URL still names the retired key keeps the committed one,
+\* but only where the same Place (id and route) already holds the successor.
+KeepSaved(tab) ==
     IF /\ Mutant # "no_keep_saved"
        /\ Host.values.Inventory.lineage = "save-as"
-       /\ FromKey \in tabs /\ FromKey \notin OpenKeys
-       /\ ToKey \in Host.values.Places.tabs
-    THEN (tabs \ {FromKey}) \cup {ToKey} ELSE tabs
+       /\ tab = FromKey /\ FromKey \notin OpenKeys
+       /\ Host.values.Places.tabs = ToKey
+    THEN ToKey ELSE tab
 
 \* A pending Save As refuses every act (shell-state.ts apply). A park skips the open check.
 Handle ==
     /\ act.phase = "submitted"
-    /\ IF /\ ~applying \/ Mutant = "act_during_lineage"
+    /\ IF /\ \/ ~applying \/ Mutant = "act_during_lineage"
+             \/ Mutant = "tabs_during_lineage" /\ act.kind = "tabs"
           /\ \/ act.kind = "tabs"
              \/ act.key \in OpenKeys
              \/ Mutant = "ignore_closed" /\ act.kind # "field"
@@ -371,7 +374,7 @@ Dispatch ==
 
 SubmitTabs ==
     \* The tab list may come from a URL that has not adopted the Save As yet.
-    \E tabs \in {browser.shown.Places.value.tabs, {FromKey}} :
+    \E tabs \in {browser.shown.Places.value.tabs, FromKey, ""} :
         Submit("tabs", FromKey, tabs, FALSE)
 
 Next ==
@@ -440,7 +443,8 @@ LineageAtomic ==
         LET before == Host.values.Places.fields
             after == Host'.values.Places.fields
         IN /\ Host'.values.Inventory.roster = {ToKey}
-           /\ Host'.values.Places.tabs = (Host.values.Places.tabs \ {FromKey}) \cup {ToKey}
+           /\ Host'.values.Places.tabs =
+                  IF Host.values.Places.tabs = FromKey THEN ToKey ELSE Host.values.Places.tabs
            /\ after[FromKey] = EmptyField
            /\ after[ToKey] =
                   IF before[FromKey] = EmptyField THEN before[ToKey]
@@ -467,8 +471,14 @@ FieldCAS ==
                          Host'.values.Places.fields[other] = Host.values.Places.fields[other]
              ELSE journal' = journal]_vars
 
-\* After a Save As no tab names the retired key, whatever URL the browser wrote from.
+\* A Place that holds the Save As successor never goes back to the retired key, whatever URL the
+\* browser wrote from. A Place with no saved successor keeps what the browser wrote.
 NoRetiredTab ==
-    Host.values.Inventory.lineage = "save-as" => FromKey \notin Host.values.Places.tabs
+    [][(Host.values.Inventory.lineage = "save-as" /\ Host.values.Places.tabs = ToKey) =>
+         Host'.values.Places.tabs # FromKey]_vars
+
+\* A pending Save As refuses a tab write like any other act.
+TabsBlocked ==
+    [][(act.phase = "submitted" /\ act.kind = "tabs" /\ act'.phase = "committed") => ~applying]_vars
 
 ====

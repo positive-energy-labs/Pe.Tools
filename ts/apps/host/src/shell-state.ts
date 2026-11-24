@@ -21,7 +21,8 @@ import {
   type ShellVector,
 } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
-import { emitRuntimeTrace } from "@pe/runtime/trace-port";
+import { moveFields, moveTab, placeUrl } from "./shell-lineage.ts";
+import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
 
 export type ShellRoster = Readonly<{
   documents: readonly { readonly key: DocumentKey; readonly fence: OpenFence | null }[];
@@ -65,7 +66,7 @@ type Options = {
 
 type MoveLineage = (
   moves: readonly DocumentLineageEvent[],
-  finish: (heads?: Threads["heads"]) => void,
+  finish: (heads: Threads["heads"]) => void,
 ) => void | Promise<void>;
 
 const ok = <T>(value: T) => ({ kind: "success", value }) as const;
@@ -104,24 +105,6 @@ function value<T>(outcome: ReadingOutcome<T, string>): T {
   return outcome.value;
 }
 
-function placeUrl(link: string) {
-  if (!link.startsWith("/") || link.startsWith("//")) return null;
-  const url = URL.parse(link, "https://place.invalid");
-  return url?.origin === "https://place.invalid" ? url : null;
-}
-
-function moveTab(link: string, from: DocumentKey, to: DocumentKey) {
-  const url = placeUrl(link);
-  if (url?.searchParams.get("target") !== from) return link;
-  const params = url.search
-    .slice(1)
-    .split("&")
-    .map((part) =>
-      new URLSearchParams(part).has("target") ? "target=" + encodeURIComponent(to) : part,
-    );
-  return url.pathname + "?" + params.join("&") + url.hash;
-}
-
 // Own the published postimage, including nested arrays and records the source may later mutate.
 const immutable = <T>(value: T): T => {
   const copy = structuredClone(value);
@@ -143,38 +126,6 @@ type Subscriber = {
   pending: ShellTransfer[];
 };
 
-function moveFields(
-  fields: PlacesFile["fields"],
-  order: NonNullable<Shared["fieldOrder"]>,
-  from: DocumentKey,
-  to: DocumentKey,
-) {
-  const slots = new Map(Object.entries(fields));
-  const source = slots.get(from);
-  if (!source) return { fields, order };
-  const stamps = new Map(Object.entries(order));
-  const sourceStamps = new Map(Object.entries(stamps.get(from) ?? {}));
-  const destinationStamps = new Map(Object.entries(stamps.get(to) ?? {}));
-  const destination = slots.get(to);
-  const merged = new Map(Object.entries(destination?.value ?? {}));
-  for (const [field, fieldValue] of Object.entries(source.value)) {
-    const written = sourceStamps.get(field) ?? 0;
-    if (merged.has(field) && written <= (destinationStamps.get(field) ?? 0)) continue;
-    merged.set(field, fieldValue);
-    destinationStamps.set(field, written);
-  }
-  slots.delete(from);
-  stamps.delete(from);
-  slots.set(
-    to,
-    destination
-      ? { revision: destination.revision + 1, value: Object.fromEntries(merged) }
-      : source,
-  );
-  stamps.set(to, Object.fromEntries(destinationStamps));
-  return { fields: Object.fromEntries(slots), order: Object.fromEntries(stamps) };
-}
-
 export function createShellState({ incarnation, initial, persist, now }: Options) {
   let shared = immutable(initial);
   let sequence = 0;
@@ -192,6 +143,8 @@ export function createShellState({ incarnation, initial, persist, now }: Options
   let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain]));
   const subscribers = new Set<Subscriber>();
   const trace = {};
+  const lineageTrace = (outcome: ShellLineageOutcome) =>
+    emitRuntimeTrace(trace, () => ({ kind: "shell-lineage", applying: false, outcome }));
   const full = (): ShellTransfer =>
     immutable({
       kind: "full",
@@ -217,7 +170,12 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       try {
         drain(subscriber);
       } catch {
-        subscribers.delete(subscriber);
+        // The failed send lost a transfer: resync this subscriber from a full cut, once now and
+        // again on the next commit if it still throws. Only its own release removes it.
+        subscriber.pending.splice(0, subscriber.pending.length, full());
+        try {
+          drain(subscriber);
+        } catch {}
       }
     }
   };
@@ -305,11 +263,14 @@ export function createShellState({ incarnation, initial, persist, now }: Options
     const value = cut.Inventory.outcome;
     return value.kind === "success" ? value.value.documents : [];
   }
-  function target(key: DocumentKey, fence?: OpenFence) {
+  function target(key: DocumentKey) {
     const matches = inventory().filter((document) => document.key === key);
-    if (matches.length !== 1) return refuse(matches.length ? "ambiguous" : "closed");
-    if (fence && !isDeepStrictEqual(fence, matches[0]?.fence)) return refuse("stale-fence");
-    return undefined;
+    return matches.length === 1 ? undefined : refuse(matches.length ? "ambiguous" : "closed");
+  }
+  // The published roster must still hold the exact open; dispatch.ts beforeWrite checks the live one.
+  function fenced({ key, fence }: DocumentActTarget) {
+    const published = inventory().find((document) => document.key === key)?.fence;
+    return target(key) ?? (isDeepStrictEqual(fence, published) ? undefined : refuse("stale-fence"));
   }
   function keepSavedTargets(tabs: PlacesFile["places"]) {
     const journal = shared.saveAs;
@@ -514,7 +475,7 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       // Persist appends in host commit order, which also orders saves across SDK incarnations.
       const saveAs = [...(shared.saveAs ?? []), ...moves];
       const inventory = ok({ documents, sessions, saveAs });
-      const install = (heads?: Threads["heads"]) => {
+      const install = (heads: Threads["heads"] | undefined) => {
         const inventoryMoved = !isDeepStrictEqual(inventory, cut.Inventory.outcome);
         const attention = cut.Attention.outcome;
         const dependent =
@@ -543,6 +504,7 @@ export function createShellState({ incarnation, initial, persist, now }: Options
               fieldOrder,
             }
           : shared;
+        if (applyingLineage) lineageTrace({ kind: "commit" });
         applyingLineage = false;
         commit(
           {
@@ -557,9 +519,10 @@ export function createShellState({ incarnation, initial, persist, now }: Options
           roll,
         );
       };
-      if (!moves.length) return install();
+      if (!moves.length) return install(undefined);
       if (!relocate) throw Error("Save As lineage requires its durable store move");
       applyingLineage = true;
+      emitRuntimeTrace(trace, () => ({ kind: "shell-lineage", applying: true }));
       let installed = false;
       try {
         await relocate(moves, (heads) => {
@@ -567,7 +530,14 @@ export function createShellState({ incarnation, initial, persist, now }: Options
           install(heads);
           installed = true;
         });
-        if (!installed) throw Error("Lineage store move did not publish the roster");
+        if (!installed) {
+          applyingLineage = false;
+          lineageTrace({ kind: "abort", reason: "unpublished" });
+          throw Error("Lineage store move did not publish the roster");
+        }
+      } catch (error) {
+        if (applyingLineage) lineageTrace({ kind: "abort", reason: "move" });
+        throw error;
       } finally {
         applyingLineage = false;
       }
@@ -579,12 +549,12 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       return result;
     },
     captureDispatch(target: DocumentActTarget): ShellDispatchFence {
-      return { target, reads: { Inventory: bases.Inventory, Places: bases.Places } };
+      return { target, reads: { Inventory: bases.Inventory } };
     },
     dispatch<T>(fence: ShellDispatchFence, send: () => T): T | ShellActRefusal {
       const refusal =
         check("native", fence.reads) ??
-        target(fence.target.key, fence.target.fence) ??
+        fenced(fence.target) ??
         (applyingLineage ? refuse("stale-basis") : undefined);
       emitRuntimeTrace(trace, () => ({
         kind: "shell-dispatch",

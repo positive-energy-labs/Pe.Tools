@@ -46,6 +46,15 @@ const reads = (shell: ShellState) => ({
   Inventory: shell.read().Inventory.basis,
   Places: shell.read().Places.basis,
 });
+const native = (shell: ShellState) => ({ Inventory: shell.read().Inventory.basis });
+const tab = {
+  id: "94605661-b0f5-4b6c-9169-ade6c9a4e928",
+  route: "plans",
+  link: "/plans",
+  at: "2026-11-23T14:16:46.957Z",
+};
+const tabs = (shell: ShellState, places: (typeof tab)[]) =>
+  shell.act({ kind: "replace-tabs", reads: { Places: shell.read().Places.basis }, places });
 const places = (shell: ShellState) => {
   const frame = shell.read().Places;
   return placesFileSchema.parse(frame.outcome.kind === "success" && frame.outcome.value);
@@ -71,15 +80,39 @@ test("Save As publishes the destination and fields in one commit, once", async (
         fields: { note: "parked" },
       }).kind,
     ).toBe("committed");
+    // A parked write on the not-yet-open destination merges with the moved source (moveFields).
+    expect(
+      shell.act({
+        kind: "write-fields",
+        key: toKey,
+        park: true,
+        expected: 0,
+        reads: reads(shell),
+        fields: { other: "kept" },
+      }).kind,
+    ).toBe("committed");
     const pre = reads(shell);
     expect(
-      shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: pre }, () => "sent"),
+      shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: { Inventory: pre.Inventory } }, () => "sent"),
     ).toBe("sent");
     const before = frames.length;
     let dispatched = false;
     await expect(shell.ingest(roster(toKey, [lineage]))).rejects.toThrow("durable store move");
     expect(frames).toHaveLength(before);
+    await expect(
+      shell.ingest(roster(toKey, [lineage]), () => {
+        throw Error("store refused");
+      }),
+    ).rejects.toThrow("store refused");
+    expect(frames).toHaveLength(before);
     await shell.ingest(roster(toKey, [lineage]), (_moves, finish) => {
+      // Inside the window every act and dispatch on a current read is refused.
+      expect(tabs(shell, [])).toEqual({ kind: "refused", reason: "stale-basis" });
+      expect(
+        shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: native(shell) }, () => {
+          dispatched = true;
+        }),
+      ).toEqual({ kind: "refused", reason: "stale-basis" });
       expect(
         shell.act({
           kind: "write-fields",
@@ -89,17 +122,19 @@ test("Save As publishes the destination and fields in one commit, once", async (
           fields: { note: "early" },
         }),
       ).toEqual({ kind: "refused", reason: "closed" });
-      finish();
+      finish([]);
     });
     expect(
-      shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: pre }, () => {
+      shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: { Inventory: pre.Inventory } }, () => {
         dispatched = true;
       }),
     ).toEqual({ kind: "refused", reason: "stale-basis" });
     expect(dispatched).toBe(false);
     expect(frames).toHaveLength(before + 1);
     expect(frames.at(-1)?.frames.map((frame) => frame.domain)).toEqual(["Inventory", "Places"]);
-    expect(places(shell).fields).toEqual({ [toKey]: { revision: 1, value: { note: "parked" } } });
+    expect(places(shell).fields).toEqual({
+      [toKey]: { revision: 2, value: { note: "parked", other: "kept" } },
+    });
     expect(
       shell.act({
         kind: "write-fields",
@@ -113,7 +148,7 @@ test("Save As publishes the destination and fields in one commit, once", async (
       shell.act({
         kind: "write-fields",
         key: toKey,
-        expected: 1,
+        expected: 2,
         reads: reads(shell),
         fields: { note: "updated" },
       }).kind,
@@ -121,7 +156,7 @@ test("Save As publishes the destination and fields in one commit, once", async (
     await shell.ingest(roster(toKey, [lineage]), () => {
       throw Error("An already applied lineageId must not re-enter the stores");
     });
-    expect(places(shell).fields[toKey]).toEqual({ revision: 2, value: { note: "updated" } });
+    expect(places(shell).fields[toKey]).toEqual({ revision: 3, value: { note: "updated" } });
     expect(
       shell.act({
         kind: "write-fields",
@@ -140,6 +175,9 @@ test("Save As publishes the destination and fields in one commit, once", async (
       kind: "refused",
       reason: "missing",
     });
+    expect(tabs(shell, [tab]).kind).toBe("committed");
+    expect(tabs(shell, []).kind).toBe("committed");
+    expect(places(shell).places).toEqual([]);
     const trace = process.env.PE_SHELL_TRACE;
     if (trace) writeFileSync(trace, JSON.stringify(events));
   } finally {
@@ -190,7 +228,7 @@ test("Save As persists its chain and merges parked writes in the same cut across
     await shell.ingest(roster(toKey, [lineage]), (moves, finish) => {
       expect(moves).toEqual([lineage]);
       expect(frames).toHaveLength(at);
-      finish();
+      finish([]);
     });
     expect(frames.at(-1)?.frames.map(({ domain }) => domain)).toEqual(["Inventory", "Places"]);
     expect(shell.read().Inventory.outcome).toMatchObject({ value: { saveAs: [lineage] } });
@@ -205,7 +243,7 @@ test("Save As persists its chain and merges parked writes in the same cut across
     };
     await shell.ingest(snapshot, (moves, finish) => {
       expect(moves).toEqual([second]);
-      finish();
+      finish([]);
     });
     const cold = openShellState(root);
     await cold.ingest({ ...snapshot, lineage: [] });
@@ -251,14 +289,14 @@ test("a tab replaying its old URL on the latest Places basis cannot undo either 
   expect(write(fromKey, "main").kind).toBe("committed");
   const start = frames.length;
 
-  await shell.ingest(roster(toKey, [lineage]), (_, finish) => finish());
+  await shell.ingest(roster(toKey, [lineage]), (_, finish) => finish([]));
   expect(places(shell).places).toEqual([{ ...tab, link: link(toKey, "main") }]);
   expect(write(fromKey, "level-2").kind).toBe("committed");
   expect(places(shell).places).toEqual([{ ...tab, link: link(toKey, "level-2") }]);
 
   await shell.ingest(
     { ...roster(), documents: [{ key: finalKey, fence: finalFence }], lineage: [lineage, second] },
-    (_, finish) => finish(),
+    (_, finish) => finish([]),
   );
   expect(write(fromKey, "level-3").kind).toBe("committed");
   const published = frames
@@ -337,12 +375,14 @@ test("a queued act survives Revit samples and refuses a moved key or open lifeti
       sessions: { sessions: [{ openDocuments: [{ changeRevision: 2, isActive: false }] }] },
     },
   });
-  expect(shell.dispatch({ reads: queued, target }, () => "sent")).toBe("sent");
+  expect(shell.dispatch({ reads: { Inventory: queued.Inventory }, target }, () => "sent")).toBe(
+    "sent",
+  );
   expect(shell.act({ ...write, expected: 0, reads: queued }).kind).toBe("committed");
 
   const beforeReopen = reads(shell);
   shell.ingest(sample(2, false, { key: fromKey, fence: { ...fromFence, openId: "reopened" } }));
-  expect(shell.dispatch({ reads: reads(shell), target }, () => "sent")).toEqual({
+  expect(shell.dispatch({ reads: native(shell), target }, () => "sent")).toEqual({
     kind: "refused",
     reason: "stale-fence",
   });
@@ -398,11 +438,31 @@ test("a fresh commit basis cannot authorize the wrong open lifetime", () => {
   shell.ingest(roster());
   const send = () => "sent";
   expect(
-    shell.dispatch({ reads: reads(shell), target: { key: fromKey, fence: toFence } }, send),
+    shell.dispatch({ reads: native(shell), target: { key: fromKey, fence: toFence } }, send),
   ).toEqual({ kind: "refused", reason: "stale-fence" });
-  expect(
-    shell.dispatch({ reads: reads(shell), target: { key: fromKey, fence: fromFence } }, send),
-  ).toBe("sent");
+  const fence = shell.captureDispatch({ key: fromKey, fence: fromFence });
+  expect(fence.reads).toEqual(native(shell));
+  // A native dispatch reads Inventory only, so a tab write between capture and send is unrelated.
+  expect(tabs(shell, [tab]).kind).toBe("committed");
+  expect(shell.dispatch(fence, send)).toBe("sent");
+});
+
+test("a subscriber whose send throws is resynced from a full cut, never dropped", () => {
+  const shell = owner();
+  const frames: ShellTransfer[] = [];
+  let fail = true;
+  shell.subscribe((frame) => {
+    if (frame.kind === "delta" && fail) {
+      fail = false;
+      throw Error("socket hiccup");
+    }
+    frames.push(frame);
+  });
+  shell.update({ Machine: { kind: "success", value: 25 } });
+  expect(frames.at(-1)).toMatchObject({ kind: "full", sequence: 1 });
+  expect(applyShellTransfer(null, frames.at(-1)!)?.cut).toEqual(shell.read());
+  shell.update({ Machine: { kind: "success", value: 26 } });
+  expect(frames.at(-1)).toMatchObject({ kind: "delta", sequence: 2 });
 });
 
 test("inventory moves invalidate derived readings and the prior census input stamp", () => {

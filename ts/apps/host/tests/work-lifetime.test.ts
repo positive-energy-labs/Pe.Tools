@@ -385,7 +385,7 @@ test("HTTP unsaved Work survives workspace recreation under its SDK key", async 
     await shell.ingest(save, (applications, finish) =>
       app.workspace.applyDocumentLineage(lineageWorkMoves(applications), () => {
         expect(deliveries).toEqual([]);
-        finish();
+        finish([]);
       }),
     );
     expect(deliveries).toEqual([["Inventory"]]);

@@ -73,7 +73,9 @@ Set `PE_RUNTIME_TRACE` to `1` when launching the dev host to emit `pe-runtime-tr
 - `ShellReadings` builds on the F6 Neon model's cut and act checks, with ordered atomic deltas,
   gap recovery, and the cold review's convergence property. Its native send reads Inventory only and
   checks the published and the live open fence; a pending Save As refuses acts and sends. `Churn`
-  checks continuous progress with two independently delivered domains.
+  checks continuous progress with two independently delivered domains. `TraceShellReadings` replays
+  the capture that `PE_SHELL_TRACE=<file>` writes from `apps/host/tests/shell-state.test.ts`:
+  `PE_TLA_LOG=<log> node tools/kernel-tla/models/TraceShellReadingsReplay.ts <file>`.
 - `WorkCommit` checks the two Work seams a host crash splits: one Save As record moves every
   route's Work or none, and a Work command retires its consumed edit from the row's stored data
   after a crash, without re-running the executor, while Work stays editable during the Revit write.

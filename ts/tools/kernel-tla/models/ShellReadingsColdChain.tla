@@ -21,7 +21,7 @@ ColdChainSpec == Init /\ [][ColdChainNext]_vars
 ColdLineageAtomic ==
     [][(Host.values.Inventory.lineage = "none" /\ Host'.values.Inventory.lineage = "cold-chain") =>
         /\ Host'.values.Inventory.roster = {ToKey}
-        /\ Host'.values.Places.tabs = {ToKey}
+        /\ Host'.values.Places.tabs = ToKey
         /\ Host'.values.Places.fields[ToKey] = Host.values.Places.fields[FromKey]
         /\ Host'.values.Places.work[ToKey] = Host.values.Places.work[FromKey]
         /\ Host'.values.Threads.target = ToKey

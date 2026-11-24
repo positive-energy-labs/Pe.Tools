@@ -27,7 +27,9 @@ const shellEvents = z
   .array(
     z.looseObject({
       kind: z.string(),
-      lineage: z.array(z.unknown()).optional(),
+      applying: z.boolean().optional(),
+      act: z.looseObject({ kind: z.string(), places: z.array(z.unknown()).optional() }).optional(),
+      lineage: z.array(z.looseObject({ kind: z.string(), toKey: z.string().optional() })).optional(),
       result: z.looseObject({ kind: z.string() }).optional(),
       outcome: z.looseObject({ kind: z.string() }).optional(),
       transfer: z
@@ -50,6 +52,44 @@ const inventoryPrefix = shellEvents
   .filter((event) => event.kind === "shell-commit")
   .flatMap((event) => event.transfer?.frames.filter((frame) => frame.domain === "Inventory") ?? []);
 const events = shellEvents.slice(firstFull);
+// The window the capture was in at its first full delivery, and the one around each event.
+type Window = "none" | "applying" | "installing";
+const step = (window: Window, event: (typeof shellEvents)[number]): Window =>
+  event.kind === "shell-lineage"
+    ? event.applying
+      ? "applying"
+      : event.outcome?.kind === "commit"
+        ? "installing"
+        : "none"
+    : window === "installing"
+      ? "none"
+      : window;
+const initialWindow = shellEvents.slice(0, firstFull).reduce(step, "none" as Window);
+const windows: Window[] = [];
+events.reduce((window, event) => {
+  windows.push(window);
+  return step(window, event);
+}, initialWindow);
+const inWindow = (kind: string, outcome: (event: (typeof events)[number]) => string | undefined) =>
+  events.findIndex(
+    (event, i) => windows[i] === "applying" && event.kind === kind && outcome(event) === "refused",
+  );
+const windowAct = inWindow("shell-act", (event) => event.result?.kind);
+const windowDispatch = inWindow("shell-dispatch", (event) => event.outcome?.kind);
+const abort = events.findIndex(
+  (event) => event.kind === "shell-lineage" && event.outcome?.kind === "abort",
+);
+const tabsCommitted = events.flatMap((event, i) =>
+  event.kind === "shell-act" && event.act?.kind === "replace-tabs" && event.result?.kind === "committed"
+    ? [i]
+    : [],
+);
+const emptyTabs = tabsCommitted.find((i) => events[i]?.act?.places?.length === 0);
+const fullTabs = tabsCommitted.find((i) => (events[i]?.act?.places?.length ?? 0) > 0);
+if (windowAct < 0 || windowDispatch < 0 || abort < 0 || emptyTabs === undefined || fullTabs === undefined)
+  throw Error(
+    "Shell capture needs a refused act and dispatch inside a Save As window, an aborted window, and committed empty and non-empty tab lists",
+  );
 // The unchecked mutants flip a success to a refusal the code can give, but only inside a
 // pending Save As: a model that accepts it anywhere is the P0-12 false green.
 const act = events.findIndex(
@@ -66,6 +106,8 @@ const chain = (events[index]?.lineage?.length ?? 0) > 1;
 const places =
   events[index]?.transfer?.frames.findIndex((frame) => frame.domain === "Places") ?? -1;
 if (places < 0) throw Error("Lineage commit did not carry the moved Places");
+const merged = events[index]?.lineage?.find((event) => event.kind === "save-as")?.toKey;
+if (!merged) throw Error("Lineage commit carried no Save As");
 
 const delta = events.findIndex(
   (event) => event.kind === "shell-delivery" && event.transfer?.kind === "delta",
@@ -89,6 +131,11 @@ const model = [
     "].transfer.frames[" +
     (places + 1) +
     "].outcome.value.fields = [k \\in {} |-> k]]",
+  `InWindowAct == [Events EXCEPT ![${windowAct + 1}].result = ("kind" :> "committed" @@ "bases" :> Events[${windowAct + 1}].before)]`,
+  `InWindowDispatch == [Events EXCEPT ![${windowDispatch + 1}].outcome = ("kind" :> "dispatched")]`,
+  `AbortAsCommit == [Events EXCEPT ![${abort + 1}].outcome = ("kind" :> "commit")]`,
+  `UnbumpedMerge == [Events EXCEPT ![${index + 1}].transfer.frames[${places + 1}].outcome.value.fields[${JSON.stringify(merged)}].revision = @ - 1]`,
+  `UnwrittenTabs == [Events EXCEPT ![${emptyTabs + 1}].act.places = Events[${fullTabs + 1}].act.places]`,
   ...(chain ? [`MissingIntermediate == [Events EXCEPT ![${index + 1}].lineage = Tail(@)]`] : []),
   ...(delta >= 0 ? [gap] : []),
   "====",
@@ -96,7 +143,9 @@ const model = [
 const cfg = (trace: string) =>
   "INIT TraceInit\nNEXT TraceNext\nCONSTANT Trace <- " +
   trace +
-  "\nCONSTANT InventoryPrefix <- PriorInventory\nCONSTANT JsonNull = JsonNull\nINVARIANT TraceConforms\n";
+  "\nCONSTANT InventoryPrefix <- PriorInventory\nCONSTANT JsonNull = JsonNull\nCONSTANT InitialWindow = " +
+  JSON.stringify(initialWindow) +
+  "\nINVARIANT TraceConforms\n";
 const floorMutant = (floor: string) =>
   "\\* target: TraceConforms\n" + cfg("Events") + "CONSTANT InventoryLow <- " + floor + "\n";
 const files = {
@@ -113,6 +162,13 @@ const files = {
       }
     : {}),
   [name + "__Mutant_SplitLineage.cfg"]: "\\* target: TraceConforms\n" + cfg("SplitLineage"),
+  // A refused act or dispatch inside a Save As window, an abort read as a commit, an unbumped
+  // merge, and a tab write the committed Places do not hold.
+  ...Object.fromEntries(
+    ["InWindowAct", "InWindowDispatch", "AbortAsCommit", "UnbumpedMerge", "UnwrittenTabs"].map(
+      (mutant) => [name + "__Mutant_" + mutant + ".cfg", "\\* target: TraceConforms\n" + cfg(mutant)],
+    ),
+  ),
   ...(delta >= 0
     ? { [name + "__Mutant_SkippedDelta.cfg"]: "\\* target: TraceConforms\n" + cfg("SkippedDelta") }
     : {}),
