@@ -10,7 +10,7 @@ DocumentKeys == {FromKey, ToKey}
 EmptyField == [rev |-> 0, text |-> ""]
 InitValues ==
     [Machine   |-> "success",
-     Inventory |-> [roster |-> {FromKey}, lineage |-> "none"],
+     Inventory |-> [roster |-> {FromKey}, lineage |-> "none", sample |-> FALSE],
      Places    |-> [tabs   |-> {FromKey},
                     fields |-> [k \in DocumentKeys |-> IF k = FromKey
                                  THEN [rev |-> 1, text |-> "parked"] ELSE EmptyField],
@@ -32,6 +32,21 @@ VARIABLES journal, frames, browser, act, nativeOpen
 vars == <<journal, frames, browser, act, nativeOpen>>
 Host == journal[Len(journal)]
 OpenKeys == Host.values.Inventory.roster
+InventoryMoved(i) ==
+    LET before == journal[i - 1]
+        after == journal[i]
+        oldBasis == before.bases.Inventory
+        newBasis == after.bases.Inventory
+    IN \/ before.values.Inventory.roster # after.values.Inventory.roster
+       \/ before.values.Inventory.lineage # after.values.Inventory.lineage
+       \/ oldBasis.inc # newBasis.inc
+       \/ oldBasis.epoch # newBasis.epoch
+
+InventoryFloor ==
+    journal[CHOOSE i \in 1..Len(journal) :
+        /\ (i = 1 \/ InventoryMoved(i))
+        /\ ~\E j \in (i + 1)..Len(journal) : InventoryMoved(j)].bases.Inventory
+
 Room == Len(journal) <= MaxCommits
 Ready == browser.sync = "ready"
 
@@ -89,6 +104,8 @@ NoCommit == UNCHANGED <<journal, frames, browser, nativeOpen>>
 PollMachine ==
     Update([Host.values EXCEPT !.Machine = IF @ = "success" THEN "failure" ELSE "success"])
 
+SampleInventory == Update([Host.values EXCEPT !.Inventory.sample = ~@])
+
 ArchiveThread ==
     /\ ~Host.values.Threads.archived
     /\ Update([Host.values EXCEPT !.Threads.archived = TRUE,
@@ -124,7 +141,7 @@ MoveSaveAs(values, from, to) ==
 IngestLineage(kind) ==
     /\ Host.values.Inventory.lineage = "none"
     /\ LET roster == IF kind = "save-as" THEN {ToKey} ELSE OpenKeys \cup {ToKey}
-           values == [Host.values EXCEPT !.Inventory = [roster |-> roster, lineage |-> kind]]
+           values == [Host.values EXCEPT !.Inventory.roster = roster, !.Inventory.lineage = kind]
        IN Update(IF kind = "save-as" /\ Mutant # "split_lineage"
                  THEN MoveSaveAs(values, FromKey, ToKey) ELSE values)
 
@@ -135,7 +152,7 @@ EditFields(key) ==
     /\ Update([Host.values EXCEPT !.Places.fields[key] = [rev |-> @.rev + 1, text |-> "second"]])
 
 HostStep ==
-    /\ \/ PollMachine \/ ArchiveThread \/ SetAside
+    /\ \/ PollMachine \/ SampleInventory \/ ArchiveThread \/ SetAside
        \/ \E reason \in {"incarnation", "epoch"} : Rollover(reason)
        \/ \E kind \in {"save-as", "detach"} : IngestLineage(kind)
        \/ \E key \in DocumentKeys : EditFields(key)
@@ -235,9 +252,13 @@ Submit(kind, declared, key, expected) ==
     /\ NoCommit
 
 Declared == DOMAIN act.reads
+\* Check each identity move independently of the guard's last-move floor.
 ExactReads ==
     /\ Declared = ReadDomains
-    /\ \A d \in ReadDomains : act.reads[d] = Host.bases[d]
+    /\ act.reads.Places = Host.bases.Places
+    /\ BasisLeq(act.reads.Inventory, Host.bases.Inventory)
+    /\ \A i \in 2..Len(journal) :
+           InventoryMoved(i) => BasisLeq(journal[i].bases.Inventory, act.reads.Inventory)
 
 CheckBasis(a, b) ==
     CASE Mutant = "ignore_epoch" -> a.inc = b.inc /\ a.rev = b.rev
@@ -250,8 +271,14 @@ Guard ==
        \/ Mutant = "allow_extra_read" /\ ReadDomains \subseteq Declared
     /\ \A d \in IF Mutant = "single_rev" THEN {"Inventory"}
                 ELSE Declared \cap ReadDomains :
-           IF act.kind = "field" THEN act.reads[d] = Host.bases[d]
-           ELSE CheckBasis(act.reads[d], Host.bases[d])
+           IF d = "Inventory" /\ Mutant \notin {"ignore_epoch", "ignore_incarnation"}
+           THEN LET current == Host.bases.Inventory
+                    floor == IF Mutant = "ignore_inventory_floor"
+                             THEN MkBasis(current.inc, current.epoch, 0) ELSE InventoryFloor
+                IN /\ BasisLeq(floor, act.reads[d])
+                   /\ BasisLeq(act.reads[d], current)
+           ELSE IF act.kind = "field" THEN act.reads[d] = Host.bases[d]
+                ELSE CheckBasis(act.reads[d], Host.bases[d])
     /\ \A d \in DOMAIN act.observed : act.observed[d] = Host.bases[d]
 
 Handle ==
@@ -300,7 +327,7 @@ SpecLive == Spec /\ WF_vars(Drain)
 \* Old journal postimages are observational evidence. Retain them in the
 \* unquotiented check, while this view preserves enabled transitions.
 ViewCompact ==
-    <<Host, Len(journal), frames,
+    <<Host, Len(journal), InventoryFloor, frames,
       [browser EXCEPT !.sync = IF @ \in {"ready", "in-flight"} THEN @ ELSE "resync",
                       !.capture = IF browser.sync = "in-flight" THEN @ ELSE InitCut],
       nativeOpen,
