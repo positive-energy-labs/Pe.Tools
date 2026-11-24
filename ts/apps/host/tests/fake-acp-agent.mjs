@@ -251,6 +251,7 @@ new AgentSideConnection(
         const applied = await request(`${routeView}/set`, {
           thread: scope.value.thread,
           instance: mounted.instance,
+          mountEpoch: mounted.mountEpoch,
           revision: mounted.revision,
           patch: { query: JSON.stringify("sample query") },
         });

@@ -1,84 +1,43 @@
 import {
   agentFields,
-  builtinViewRoute,
   routeAddress,
   viewOpenLink,
   viewRoute,
   type AdmittedView,
   type RouteView,
   type RouteViewAck,
+  type RouteViewMount,
   type RouteViewOpen,
   type RouteViewOpenIntent,
+  type RouteViewSet,
 } from "@pe/agent-contracts";
+import { settleOnce } from "./obligation.ts";
 
-type Lease = { view: RouteView; revision: number; seen: number };
-type Intent = {
-  type: "route-view-intent";
-  route: string;
-  thread: string;
-  instance: string;
-  commandId: string;
-  revision: number;
-  patch: Record<string, string>;
-};
+type Snapshot = Readonly<RouteView & { revision: number }>;
+type Mount = { snapshot: Snapshot; seen: number };
+type Intent = RouteViewSet & { type: "route-view-intent"; route: string; commandId: string };
+type Outcome = { ok: boolean; [key: string]: unknown };
+type Pending = { basis: Snapshot; commandId: string; complete: (result: Outcome) => void };
 const MAX_AGE_MS = 15_000;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/**
- * Mounted Page state of every route that leases a view (`viewRoute`), never Work. A command succeeds
- * only after the view acknowledges its render.
- */
-export class RouteViewStore {
-  /** Admitted routes fence keys by agent policy; the browser's Page owner holds their codecs and decodes. */
-  constructor(private readonly registered: () => readonly AdmittedView[] = () => []) {}
-  /** Read live at every call, so a withdrawn registration refuses at once. */
-  private admitted(route: string) {
-    return this.registered().find((each) => each.key === route) ?? null;
-  }
-  private leases = new Map<string, Lease>();
-  /** The host's one membership check: builtin `agent` address, or registered opt-in admission. */
-  leasesView(route: string) {
-    return viewRoute(route, this.admitted(route)) !== null;
-  }
-  private listeners = new Set<(intent: Intent | RouteViewOpenIntent) => void>();
-  private pending = new Map<
-    string,
-    {
-      lease: Lease;
-      patch: Record<string, string>;
-      resolve: (value: unknown) => void;
-      timer: ReturnType<typeof setTimeout>;
-    }
-  >();
+class MountIndex {
+  constructor(private readonly records: ReadonlyMap<string, Mount>) {}
 
-  publish(view: RouteView) {
-    this.prune();
-    const prior = this.leases.get(view.instance);
-    const revision = prior && same(prior.view, view) ? prior.revision : (prior?.revision ?? 0) + 1;
-    const lease = { view, revision, seen: Date.now() };
-    this.leases.set(view.instance, lease);
-    return { ...view, revision };
-  }
-
-  remove(instance: string) {
-    this.leases.delete(instance);
-    for (const [id, pending] of this.pending) {
-      if (pending.lease.view.instance === instance)
-        this.finish(id, { ok: false, error: "view lease was released" });
-    }
+  get(instance: string) {
+    const mount = this.records.get(instance);
+    return mount && Date.now() - mount.seen < MAX_AGE_MS ? mount.snapshot : null;
   }
 
   select(thread: string, route: string, instance?: string) {
-    this.prune();
-    const views = [...this.leases.values()]
-      .filter(
-        (lease) =>
-          lease.view.thread === thread &&
-          lease.view.route === route &&
-          Date.now() - lease.seen < MAX_AGE_MS,
-      )
-      .map((lease) => ({ ...lease.view, revision: lease.revision }));
-    if (instance) return views.find((view) => view.instance === instance) ?? null;
+    if (instance) {
+      const view = this.get(instance);
+      return view?.thread === thread && view.route === route ? view : null;
+    }
+    const views = [...this.records.keys()].flatMap((key) => {
+      const view = this.get(key);
+      return view?.thread === thread && view.route === route ? [view] : [];
+    });
     return views.length === 1
       ? views[0]
       : {
@@ -89,21 +48,79 @@ export class RouteViewStore {
           instances: views.map((view) => view.instance),
         };
   }
+}
 
-  /** Commands are live delivery only. A later subscriber cannot open an old tool accidentally. */
-  open(route: RouteView["route"], input: RouteViewOpen) {
-    const view = viewRoute(route, this.admitted(route));
+export class ViewDeliveryBroker {
+  private readonly records = new Map<string, Mount>();
+  readonly mounts = new MountIndex(this.records);
+  private readonly listeners = new Set<(intent: Intent | RouteViewOpenIntent) => void>();
+  private readonly pending = new Map<string, Pending>();
+
+  constructor(private readonly registered: () => readonly AdmittedView[] = () => []) {}
+
+  private admission(route: string) {
+    return viewRoute(route, this.registered().find((each) => each.key === route) ?? null);
+  }
+
+  leasesView(route: string) {
+    return this.admission(route) !== null;
+  }
+
+  mount(view: RouteViewMount): Snapshot {
+    for (const instance of this.records.keys()) {
+      if (!this.mounts.get(instance)) this.release(instance);
+    }
+    this.release(view.instance);
+    const snapshot = Object.freeze({
+      ...structuredClone(view),
+      mountEpoch: crypto.randomUUID(),
+      revision: 1,
+    });
+    this.records.set(view.instance, { snapshot, seen: Date.now() });
+    return snapshot;
+  }
+
+  publish(view: RouteView) {
+    const current = this.mounts.get(view.instance);
+    if (!current) return { ok: false, expired: true, error: "view mount expired" } as const;
+    const { revision, ...previous } = current;
+    if (
+      previous.mountEpoch !== view.mountEpoch ||
+      previous.route !== view.route ||
+      previous.thread !== view.thread ||
+      previous.surface !== view.surface ||
+      previous.openCommandId !== view.openCommandId
+    )
+      return { ok: false, expired: false, error: "stale view mount" } as const;
+    const snapshot = Object.freeze({
+      ...structuredClone(view),
+      revision: same(previous, view) ? revision : revision + 1,
+    });
+    this.records.set(view.instance, { snapshot, seen: Date.now() });
+    return snapshot;
+  }
+
+  remove(route: string, instance: string, mountEpoch: string | null) {
+    const view = this.records.get(instance)?.snapshot;
+    if (view?.route !== route || view.mountEpoch !== mountEpoch) return false;
+    this.release(instance);
+    return true;
+  }
+
+  private release(instance: string) {
+    this.records.delete(instance);
+    const pending = this.pending.get(instance);
+    this.pending.delete(instance);
+    pending?.complete({ ok: false, outcome: "stale", error: "view mount was released" });
+  }
+
+  open(route: string, input: RouteViewOpen) {
+    const view = this.admission(route);
     if (!view) return { ok: false as const, error: `${route} is not a registered view` };
-    const link = viewOpenLink(view, input.target);
     const commandId = crypto.randomUUID();
+    const link = viewOpenLink(view, input.target);
     for (const listener of this.listeners)
-      listener({
-        type: "route-view-open",
-        route,
-        thread: input.thread,
-        link,
-        commandId,
-      });
+      listener({ type: "route-view-open", route, thread: input.thread, link, commandId });
     return { ok: true as const, commandId };
   }
 
@@ -112,140 +129,81 @@ export class RouteViewStore {
     return () => this.listeners.delete(listener);
   }
 
-  async set(
-    thread: string,
-    route: string,
-    instance: string,
-    revision: number,
-    patch: Record<string, string>,
-  ) {
-    const selected = this.select(thread, route, instance);
-    if (!selected || "ok" in selected) return { ok: false, error: "view unavailable" };
-    const lease = this.leases.get(instance)!;
-    const fields = this.admitted(lease.view.route)?.fields ?? null;
-    const settable = fields && new Set(agentFields(fields, "set").map(([key]) => key));
-    // A Pod has no builtin address: only the builtin branch reads one.
-    const builtin = builtinViewRoute(lease.view.route);
-    const agent = settable || !builtin ? null : routeAddress(builtin).agent;
-    if (!settable && !agent) return { ok: false, error: "view unavailable" };
+  async set(route: string, input: RouteViewSet): Promise<Outcome> {
+    const { instance, mountEpoch, thread, revision, patch } = input;
+    const admission = this.admission(route);
+    const basis = this.mounts.get(instance);
     if (
-      !Object.keys(patch).length ||
-      (settable
-        ? Object.entries(patch).some(
-            ([key, text]) => !settable.has(key) || typeof text !== "string",
-          )
-        : !agent!.patch.safeParse(patch).success) ||
-      Object.keys(patch).some((key) => !(key in lease.view.page))
+      !admission ||
+      basis?.route !== route ||
+      basis.thread !== thread ||
+      basis.mountEpoch !== mountEpoch
+    )
+      return { ok: false, error: "view unavailable" };
+    if (basis.revision !== revision)
+      return { ok: false, error: "view changed; read it again", view: basis };
+    const allowed = admission.fields
+      ? agentFields(admission.fields, "set").map(([key]) => key)
+      : admission.builtin
+        ? Object.keys(routeAddress(admission.builtin).agent.fields.shape)
+        : [];
+    const keys = Object.keys(patch);
+    if (
+      !keys.length ||
+      keys.some((key) => !allowed.includes(key) || !Object.hasOwn(basis.page, key))
     )
       return { ok: false, error: `patch names keys Pea may not set on ${route}` };
-    if (selected.revision !== revision)
-      return { ok: false, error: "view changed; read it again", view: selected };
-    if ([...this.pending.values()].some((entry) => entry.lease.view.instance === instance))
-      return { ok: false, error: "view command already pending" };
-    // An admitted route's owner settles the move itself (pea-origin acceptPage); the host never decodes.
-    const settled = settable ? { ok: true as const, patch } : agent!.settle(lease.view.page, patch);
-    if (!settled.ok) return settled;
-    if (Object.keys(settled.patch).some((key) => !(key in lease.view.page)))
-      return { ok: false, error: `patch names keys Pea may not set on ${route}` };
-    patch = settled.patch;
+    if (this.pending.has(instance)) return { ok: false, error: "view command already pending" };
+
     const commandId = crypto.randomUUID();
-    const result = new Promise<unknown>((resolve) => {
-      const timer = setTimeout(
-        () =>
-          this.finish(commandId, {
-            ok: false,
-            outcome: "unacknowledged",
-            error: "view did not acknowledge the patch",
-          }),
-        8_000,
-      );
-      this.pending.set(commandId, { lease, patch, resolve, timer });
+    const reply = new Promise<Outcome>((complete) => {
+      this.pending.set(instance, { basis, commandId, complete });
     });
-    for (const listener of this.listeners)
-      listener({ type: "route-view-intent", route, thread, instance, commandId, revision, patch });
-    return result;
+    const obligation = settleOnce(() => {
+      if (this.pending.get(instance)?.commandId === commandId) {
+        for (const listener of this.listeners)
+          listener({ ...input, type: "route-view-intent", route, commandId });
+      }
+      return reply;
+    }, 8_000);
+    const terminal = await obligation.result;
+    if (this.pending.get(instance)?.commandId === commandId) this.pending.delete(instance);
+    return terminal.kind === "resolve"
+      ? terminal.value
+      : { ok: false, outcome: "unacknowledged", error: "view did not acknowledge the patch" };
   }
 
-  /**
-   * The browser's answer to one pending command. A stale or foreign answer (no pending command, or
-   * another instance or revision) settles nothing. A refusal settles only when the page it reports
-   * is the page Pea leased and still the current lease page, on the same thread and context: the
-   * patch was refused whole. A correlated answer whose view no longer matches ends `stale`.
-   */
-  ack(input: RouteViewAck) {
-    const pending = this.pending.get(input.commandId);
+  ack(route: string, input: RouteViewAck) {
+    const pending = this.pending.get(input.instance);
+    const current = this.mounts.get(input.instance);
     if (
       !pending ||
-      pending.lease.view.instance !== input.instance ||
-      pending.lease.revision !== input.revision
+      pending.basis.route !== route ||
+      current?.mountEpoch !== input.mountEpoch ||
+      pending.basis.mountEpoch !== input.mountEpoch ||
+      pending.commandId !== input.commandId ||
+      pending.basis.revision !== input.revision
     )
       return { ok: false, error: "stale view command" };
-    const current = this.leases.get(input.instance)?.view;
-    const sameView =
-      !!current &&
-      current.thread === pending.lease.view.thread &&
-      same(current.context, pending.lease.view.context);
-    if (input.outcome === "refused") {
-      if (
-        !sameView ||
-        !same(input.page, pending.lease.view.page) ||
-        !same(input.page, current.page)
-      ) {
-        this.finish(input.commandId, {
-          ok: false,
-          outcome: "stale",
-          error: "view changed while the patch was refused; read it again",
-          ...(current ? { view: current } : {}),
-        });
-        return { ok: false, error: "view changed before the refusal was reported" };
-      }
-      this.finish(input.commandId, {
-        ok: false,
-        outcome: "refused",
-        refusal: input.refusal,
-        instance: input.instance,
-        revision: input.revision,
-        page: input.page,
-      });
-      return { ok: true };
-    }
+    this.pending.delete(input.instance);
+    // Correlate the browser's answer with the published snapshot. Page acceptance happens in the browser.
     if (
-      !sameView ||
+      !same(current.context, pending.basis.context) ||
       !same(current.page, input.page) ||
-      !same(current.facts, input.facts) ||
-      // Admitted owners decode names into identities; only legacy codecs promise wire equality.
-      (!this.admitted(current.route) &&
-        Object.entries(pending.patch).some(([key, value]) => input.page[key] !== value))
+      (input.outcome === "rendered"
+        ? !same(current.facts, input.facts)
+        : !same(pending.basis.page, input.page))
     ) {
-      this.finish(input.commandId, {
-        ok: false,
-        outcome: "stale",
-        error: "view changed before the patch was acknowledged; read it again",
-        ...(current ? { view: current } : {}),
-      });
-      return { ok: false, error: "view context changed before acknowledgement" };
+      const error = "view changed before acknowledgement; read it again";
+      pending.complete({ ok: false, outcome: "stale", error, view: current });
+      return { ok: false, error };
     }
-    this.finish(input.commandId, {
-      ok: true,
-      outcome: "rendered",
-      page: input.page,
-      facts: input.facts,
-      instance: input.instance,
+    const { commandId: _commandId, ...receipt } = input;
+    pending.complete({
+      ...receipt,
+      ok: receipt.outcome === "rendered",
+      revision: current.revision,
     });
     return { ok: true };
-  }
-
-  private finish(id: string, result: unknown) {
-    const pending = this.pending.get(id);
-    if (!pending) return;
-    clearTimeout(pending.timer);
-    this.pending.delete(id);
-    pending.resolve(result);
-  }
-
-  private prune() {
-    for (const [instance, lease] of this.leases) {
-      if (Date.now() - lease.seen >= MAX_AGE_MS) this.remove(instance);
-    }
   }
 }

@@ -685,7 +685,6 @@
     "ts/packages/runtime/src/recording-diff.ts": 2,
     "ts/packages/runtime/src/resource-stream.ts": 8,
     "ts/packages/runtime/src/route-scope-gate.ts": 1,
-    "ts/packages/runtime/src/route-view-store.ts": 3,
     "ts/packages/runtime/src/route-workspace.ts": 13,
     "ts/packages/runtime/src/work-journal.ts": 4,
     "ts/packages/runtime/src/work-timeline.ts": 1,

@@ -151,17 +151,13 @@ describe("the route address", () => {
     expect(loss.history({ cfm: 1000 }, { cfm: 1000 })).toBeNull();
   });
 
-  test("Pea's lease writes, reads and settles its keys as strings", () => {
+  test("Pea's lease writes and reads its keys as strings", () => {
     const space = routeAddress("space");
     const agent = space.agent;
     expect(agent.patch.safeParse({ scene: "x" }).success).toBe(false);
     const lease = agent.write(space.defaults);
     expect(lease.mode).toBe("3d");
     expect(agent.read({ mode: "top" })).toEqual({ mode: "top" });
-    expect(agent.settle({ ...lease, viewport: "orbit:0,0,1@0,0,0" }, { mode: "top" })).toEqual({
-      ok: true,
-      patch: { mode: "top", viewport: "" },
-    });
   });
 });
 

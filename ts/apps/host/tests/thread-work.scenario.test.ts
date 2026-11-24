@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vite-plus/test";
 import { createRouteRegistrations } from "@pe/mcps";
+import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
@@ -67,6 +68,7 @@ test("explicit Pea opens travel live through world and cannot address another co
             body: JSON.stringify({
               thread: "other-chat",
               instance: randomUUID(),
+              mountEpoch: randomUUID(),
               revision: 1,
               patch: { query: "" },
             }),
@@ -91,6 +93,27 @@ test("explicit Pea opens travel live through world and cannot address another co
     );
     expect(missing.status).toBe(409);
     expect(await missing.json()).toMatchObject({ ok: false, instances: [] });
+    const client = createPeClient("http://host", (url, init) => app.fetch(new Request(url, init)));
+    const params = { route: "families" };
+    const body = {
+      ...params,
+      instance: randomUUID(),
+      thread: "selected-chat",
+      surface: "route" as const,
+      page: {},
+      facts: {},
+      context: {},
+    };
+    const { mountEpoch: stale } = await client.call("view.mount", { params, body });
+    const { mountEpoch } = await client.call("view.mount", { params, body });
+    expect(stale).not.toBe(mountEpoch);
+    expect(
+      (await client.response("view.publish", { params, body: { ...body, mountEpoch: stale } }))
+        .status,
+    ).toBe(409);
+    expect(
+      await client.call("view.publish", { params, body: { ...body, mountEpoch } }),
+    ).toMatchObject({ mountEpoch, revision: 1 });
     expect(await app.workspace.instances()).toMatchObject({ works: [] });
   } finally {
     abort.abort();

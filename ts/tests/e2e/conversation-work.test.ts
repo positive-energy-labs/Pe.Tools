@@ -1094,7 +1094,8 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
               (event) =>
                 event.at >= beforeHide &&
                 event.method === "DELETE" &&
-                event.url?.endsWith(`/pe/route-view/home/${instance}`),
+                event.url &&
+                new URL(event.url).pathname === `/pe/route-view/home/${instance}`,
             ),
           "a hidden window revokes its exact lease",
         );
@@ -1111,11 +1112,11 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           network.some(
             (event) =>
               event.at >= shownAt &&
-              event.method === "PUT" &&
+              event.method === "POST" &&
               event.url?.endsWith("/pe/route-view/home") &&
               JSON.parse(event.data ?? "null")?.instance === instance,
           ),
-        "showing the retained view renews the same instance",
+        "showing the retained view opens a new mount for the same instance",
       );
       await p.until(
         async () =>

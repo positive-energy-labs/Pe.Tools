@@ -469,6 +469,7 @@ function hostRouteAxes(
     "space.scene-artifact": axes("None", "One", ["Geometry"], "Read", "Bounded", []),
     "view.get": axes("Session", "One", ["Metadata"], "Read", "Cheap", []),
     "view.open": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
+    "view.mount": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "view.publish": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "view.set": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "view.ack": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),

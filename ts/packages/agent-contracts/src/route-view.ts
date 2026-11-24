@@ -73,7 +73,7 @@ export const viewOpenLink = (view: ViewRoute, target?: string) =>
  * `route` is a registered key, so its shape is checked here and its identity by `viewRoute` at the
  * one store that leases it; a builtin-only enum would refuse every registered Pod.
  */
-export const routeViewSchema = z.strictObject({
+export const routeViewMountSchema = z.strictObject({
   route: z.string().min(1).max(128),
   thread: z.string().min(1),
   instance: z.uuid(),
@@ -86,7 +86,13 @@ export const routeViewSchema = z.strictObject({
   /** What the shown page derives (counts, rule help, group ids). Read-only for Pea. */
   facts: z.record(z.string(), z.unknown()),
 });
+export type RouteViewMount = z.infer<typeof routeViewMountSchema>;
+const mountEpoch = z.uuid();
+export const routeViewSchema = routeViewMountSchema.extend({ mountEpoch });
 export type RouteView = z.infer<typeof routeViewSchema>;
+export const routeViewSnapshotSchema = routeViewSchema.extend({
+  revision: z.number().int().positive(),
+});
 
 /**
  * An explicit open request. The host builds the link from the route's registered identity
@@ -109,11 +115,13 @@ export type RouteViewOpenIntent = z.infer<typeof routeViewOpenedSchema> & {
 };
 
 export const routeViewSetSchema = z.strictObject({
+  mountEpoch,
   thread: z.string().min(1),
   instance: z.uuid(),
   revision: z.number().int().nonnegative(),
   patch: z.record(z.string(), z.string()),
 });
+export type RouteViewSet = z.infer<typeof routeViewSetSchema>;
 /** Why a mounted Page refused Pea's patch: the one list, which the web Page owner's refusals use too. */
 export const routeViewRefusalCodes = [
   "not-ready",
@@ -127,6 +135,7 @@ export const routeViewRefusalCodes = [
 ] as const;
 export type RouteViewRefusalCode = (typeof routeViewRefusalCodes)[number];
 const ackFence = {
+  mountEpoch,
   instance: z.uuid(),
   commandId: z.uuid(),
   revision: z.number().int().nonnegative(),

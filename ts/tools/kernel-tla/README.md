@@ -23,10 +23,9 @@ TLC's fingerprint-set RMI listener binds only to loopback.
 
 CI uses the pinned Temurin JDK from `JAVA_HOME` when `PE_TLA_USE_JAVA_HOME=1`.
 
-The default caps TLC at 24 workers. On the 24-thread
-development machine, the Admission, Composition, and ViewLease checks took
-55 s with one worker, 17 s with eight, and 15 s with 24. Set
-`PE_TLA_WORKERS` to measure on another machine.
+The default caps TLC at 24 workers. Set `PE_TLA_WORKERS` to measure on another machine.
+ViewLease is covered by a seeded epoch check in
+[route-view-store.test.ts](../../packages/runtime/src/route-view-store.test.ts).
 
 ## Add a slice
 

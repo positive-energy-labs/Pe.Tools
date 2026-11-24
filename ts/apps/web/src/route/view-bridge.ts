@@ -5,7 +5,8 @@ import {
   viewRoute,
   type RouteGraphJson,
   routeAddress,
-  type RouteView,
+  type RouteViewMount,
+  type RouteViewSet,
   type RouteViewRoute,
   type ViewCodec,
 } from "@pe/agent-contracts";
@@ -23,7 +24,7 @@ type PageIntent =
   | { ok: false; refusal: Refusal };
 
 /**
- * Whether the host leases this typed route's view (`RouteViewStore.leasesView`), decided the host's
+ * Whether the host leases this typed route's view (`ViewDeliveryBroker.leasesView`), decided the host's
  * way: a route at a builtin's path is that builtin and leases only if its address declares `agent`
  * (the Pea workbench, key "chat" at /pea, declares none); any other route leases by its agent
  * fields. A route outside the channel never publishes, so it never PUTs to a door the host refuses.
@@ -36,14 +37,10 @@ export const leasesView = (data: Pick<RouteGraphJson, "key" | "address" | "name"
     fields: data.fields,
   }) !== null;
 
-type Intent = {
+type Intent = RouteViewSet & {
   type: "route-view-intent";
   route: string;
-  thread: string;
-  instance: string;
   commandId: string;
-  revision: number;
-  patch: Record<string, string>;
 };
 
 export function useRouteViewBridge({
@@ -79,10 +76,9 @@ export function useRouteViewBridge({
   const routeCurrent = useRouteCurrent();
   const instance = useRef(crypto.randomUUID());
   const revision = useRef<number | null>(null);
-  const published = useRef<RouteView | null>(null);
+  const published = useRef<RouteViewMount | null>(null);
   const publishing = useRef<Promise<void>>(Promise.resolve());
-  const leased = useRef(false);
-  const lifetime = useRef<object | null>(null);
+  const lifetime = useRef<{ mountEpoch: string | null } | null>(null);
   const [intent, setIntent] = useState<{
     event: Intent;
     patch: object;
@@ -101,15 +97,16 @@ export function useRouteViewBridge({
   // No codec means the builtin branch: only a `RouteViewRoute` may omit one.
   const lease: ReadyViewCodec = codec ?? routeAddress(route as RouteViewRoute).agent;
   // The explicit Pea open this rendered Place answers (page-local history, set by the Places'
-  // route-view-open listener); MCP waits for its own id, so an older lease never satisfies it.
+  // route-view-open listener). MCP waits for this command's ID.
   // Read at render: the navigation that sets it re-renders this route; a chat pane has no router.
   const openCommandId = (
     useRouter({ warn: false })?.state.location.state as
       | { __peViewOpenCommandId?: string }
       | undefined
   )?.__peViewOpenCommandId;
+  const mountedCommand = surface === "route" ? openCommandId : undefined;
   const addressed = lease.write(page);
-  const raw: RouteView | null =
+  const raw: RouteViewMount | null =
     thread && visible && pageVisible && routeCurrent()
       ? {
           route,
@@ -119,11 +116,11 @@ export function useRouteViewBridge({
           page: addressed,
           context,
           facts,
-          ...(surface === "route" && openCommandId ? { openCommandId } : {}),
+          ...(mountedCommand ? { openCommandId: mountedCommand } : {}),
         }
       : null;
   const viewKey = JSON.stringify(raw);
-  const view = useMemo(() => JSON.parse(viewKey) as RouteView | null, [viewKey]);
+  const view = useMemo(() => JSON.parse(viewKey) as RouteViewMount | null, [viewKey]);
   const current = useRef(view);
   const currentPage = useRef(page);
   const applyRef = useRef(apply);
@@ -131,7 +128,7 @@ export function useRouteViewBridge({
   current.current = view;
   currentPage.current = page;
   const publish = useCallback(
-    (value: RouteView) => {
+    (value: RouteViewMount) => {
       const owner = lifetime.current;
       if (!owner) return Promise.resolve();
       const next = publishing.current
@@ -140,17 +137,23 @@ export function useRouteViewBridge({
         })
         .then(async () => {
           if (lifetime.current !== owner || !routeCurrent() || current.current !== value) return;
-          const accepted = (await peClient.call("view.publish", {
-            params: { route: value.route },
-            body: value,
-          })) as { revision: number };
-          leased.current = true;
+          const mountEpoch = owner.mountEpoch;
+          const params = { route: value.route };
+          const receipt = mountEpoch
+            ? await peClient.call("view.publish", { params, body: { ...value, mountEpoch } })
+            : await peClient.call("view.mount", { params, body: value });
+          owner.mountEpoch = receipt.mountEpoch;
           if (lifetime.current === owner && routeCurrent() && current.current === value) {
-            revision.current = accepted.revision;
+            revision.current = receipt.revision;
             published.current = value;
           }
         })
         .catch((cause) => {
+          if (cause instanceof Error && "status" in cause && cause.status === 410) {
+            owner.mountEpoch = null;
+            if (lifetime.current === owner) revision.current = null;
+            return;
+          }
           reportFault({ code: "host.failed", routeCode: route, streamKind: "view.publish" }, cause);
           throw cause;
         });
@@ -164,7 +167,7 @@ export function useRouteViewBridge({
   // without replacing the component: queued work from the retired setup owns no live lease.
   useEffect(() => {
     if (!hasView) return;
-    const owner = {};
+    const owner: { mountEpoch: string | null } = { mountEpoch: null };
     lifetime.current = owner;
     return () => {
       if (lifetime.current !== owner) return;
@@ -177,11 +180,13 @@ export function useRouteViewBridge({
           console.error("view-bridge: asynchronous operation failed", error);
         })
         .then(async () => {
-          if (lifetime.current || !leased.current) return;
-          leased.current = false;
+          if (!owner.mountEpoch) return;
           await peClient.call(
             "view.remove",
-            { params: { route, instance: instance.current } },
+            {
+              params: { route, instance: instance.current },
+              query: { mountEpoch: owner.mountEpoch },
+            },
             { keepalive: true },
           );
         })
@@ -189,7 +194,7 @@ export function useRouteViewBridge({
           reportFault({ code: "host.failed", routeCode: route, streamKind: "view.remove" }, cause),
         );
     };
-  }, [hasView]);
+  }, [hasView, thread, route, surface, mountedCommand]);
   useEffect(() => {
     if (!view) return;
     // The lease renews every 5 s, and backs off while the host does not answer (`followBeat`).
@@ -214,6 +219,7 @@ export function useRouteViewBridge({
         !visible() ||
         event.thread !== value.thread ||
         event.instance !== value.instance ||
+        event.mountEpoch !== lifetime.current?.mountEpoch ||
         event.revision !== revision.current ||
         JSON.stringify(published.current) !== JSON.stringify(value)
       )
@@ -228,6 +234,7 @@ export function useRouteViewBridge({
               outcome: "refused",
               instance: value.instance,
               commandId: event.commandId,
+              mountEpoch: event.mountEpoch,
               revision: event.revision,
               page: value.page,
               refusal: {
@@ -246,6 +253,8 @@ export function useRouteViewBridge({
         await lease.subjectReady?.(event.patch);
         if (
           lifetime.current !== owner ||
+          event.mountEpoch !== owner?.mountEpoch ||
+          event.revision !== revision.current ||
           !routeCurrent() ||
           !visible() ||
           JSON.stringify(current.current?.page) !== JSON.stringify(value.page) ||
@@ -293,6 +302,7 @@ export function useRouteViewBridge({
       current.current === view &&
       event.thread === view.thread &&
       event.instance === view.instance &&
+      event.mountEpoch === lifetime.current?.mountEpoch &&
       JSON.stringify(view.context) === intent.context;
     if (!eligible()) return;
     // The rendered page holds the patch once each key writes back as its codec writes the decoded value.
@@ -309,6 +319,7 @@ export function useRouteViewBridge({
               outcome: "rendered",
               instance: instance.current,
               commandId: event.commandId,
+              mountEpoch: event.mountEpoch,
               revision: event.revision,
               page: view.page,
               facts: view.facts,

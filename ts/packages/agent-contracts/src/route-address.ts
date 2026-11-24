@@ -108,14 +108,6 @@ export interface RouteLease<R extends RouteKey> {
   write(page: Partial<RoutePage<R>>): Record<string, string>;
   /** A patch that passes `patch` → the typed Page keys it sets; throws on one that does not. */
   read(patch: Record<string, string>): Partial<RoutePage<R>>;
-  /**
-   * Pea's patch over the view it leased (`lease`: the lease page, as `write` wrote it), through
-   * `transition`; the settled patch comes back as lease strings. The patch must already pass `patch`.
-   */
-  settle(
-    lease: Record<string, string>,
-    patch: Record<string, string>,
-  ): { ok: true; patch: Record<string, string> } | { ok: false; error: string };
 }
 
 export type RouteAddressProblem = { kind: "non-text"; field: string };
@@ -367,16 +359,11 @@ function build(route: RouteKey) {
     tab,
     history,
     transition,
-    agent: spec.agent && lease(fields, agentKeys, spec.agent, transition),
+    agent: spec.agent && lease(fields, agentKeys, spec.agent),
   };
 }
 
-function lease(
-  fields: Fields,
-  agentKeys: string[],
-  spec: NonNullable<RouteDeclaration["agent"]>,
-  transition: (current: Page, patch: Page) => Moved<Page>,
-) {
+function lease(fields: Fields, agentKeys: string[], spec: NonNullable<RouteDeclaration["agent"]>) {
   const sets = z.strictObject(
     Object.fromEntries(
       setKeys(fields).map((key) => {
@@ -439,24 +426,6 @@ function lease(
       ),
     read: (value: Record<string, string>) =>
       readStrings(patch.parse(value) as Record<string, string>),
-    settle: (leased: Record<string, string>, value: Record<string, string>) => {
-      const current = readStrings(
-        Object.fromEntries(
-          agentKeys.flatMap((key) => (key in leased ? [[key, leased[key]!]] : [])),
-        ),
-      );
-      const moved = transition(current, readStrings(value));
-      if (!moved.ok) return moved;
-      return {
-        ok: true as const,
-        patch: Object.fromEntries(
-          Object.entries(moved.patch).map(([key, settled]) => [
-            key,
-            key in value ? value[key]! : fields[key]!.codec.encode(settled),
-          ]),
-        ),
-      };
-    },
   };
 }
 

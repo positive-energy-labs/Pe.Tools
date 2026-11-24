@@ -24,7 +24,9 @@ import { paneLayout } from "@pe/web-kernel/route";
 import { RouteVisibility } from "@pe/web-kernel/route/activity";
 
 const call = vi.hoisted(() =>
-  vi.fn(async (door: unknown, ..._: unknown[]) => (door === "view.publish" ? { revision: 1 } : {})),
+  vi.fn(async (door: unknown, ..._: unknown[]) =>
+    door === "view.mount" ? { revision: 1, mountEpoch: "test-epoch" } : {},
+  ),
 );
 vi.mock("#/host/pe-client", () => ({ peClient: { call } }));
 // A declared product route is the probe: one pane over its core read, without its picture.
@@ -208,7 +210,7 @@ test("6.1b two Places on one route, one hidden mid-read: every aria-busy in the 
   }
 });
 
-test("6.1b a route the host leases no view for (chat at /pea) never PUTs a route view; a leasing route does", async () => {
+test("6.1b a route the host leases no view for (chat at /pea) never mounts a route view; a leasing route does", async () => {
   const chatFrames: Parameters<UseSource["open"]>[1][] = [],
     roomsFrames: Parameters<UseSource["open"]>[1][] = [];
   const chat = held(
@@ -217,9 +219,9 @@ test("6.1b a route the host leases no view for (chat at /pea) never PUTs a route
     ),
     rooms = held(roomsProbe(), roomsFrames);
   call.mockClear();
-  const puts = () =>
+  const mounts = () =>
     call.mock.calls
-      .filter(([door]) => door === "view.publish")
+      .filter(([door]) => door === "view.mount")
       .map(([, req]) => (req as { params: { route: string } }).params.route);
   try {
     render(
@@ -232,8 +234,8 @@ test("6.1b a route the host leases no view for (chat at /pea) never PUTs a route
         ))}
       />,
     );
-    await waitFor(() => expect(puts()).toContain("rooms"));
-    expect(puts()).not.toContain("chat");
+    await waitFor(() => expect(mounts()).toContain("rooms"));
+    expect(mounts()).not.toContain("chat");
   } finally {
     cleanup();
     chat.dispose();
