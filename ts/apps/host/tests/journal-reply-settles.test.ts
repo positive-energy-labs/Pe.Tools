@@ -244,6 +244,47 @@ test("C: a lost reply observed as succeeded retires its Work in retirement-only 
   }
 });
 
+test("P0-15: a restored fenced human write resumes with its exact act, never refused missing", async () => {
+  const document = {
+    kind: "document",
+    ref: { session: "S", openId: "selected-open" },
+    ...selectedAct,
+  };
+  const acts: unknown[] = [];
+  const definition = {
+    says: "Write",
+    needs: "document",
+    effect: "command",
+    dirties: [],
+    input: z.record(z.string(), z.unknown()),
+  } as const;
+  const executor = command(definition, z.unknown(), {
+    bind: async () => ({ effects: [] }),
+    recover: async (asked: ActionStep) => ({
+      step: actionStepSchema.parse(succeeded(asked)),
+      evidence: { sdk: "op result" },
+    }),
+    // The act is asked for before any step, as an executor that builds its native target does.
+    run: (ctx, execution) =>
+      Effect.suspend(() => {
+        acts.push(ctx.act());
+        return execution.step("native", "test.write", {}, () => Effect.die("never redispatched"));
+      }).pipe(Effect.as(null)),
+  });
+  const f = await journalWith({ ...lost(), target: document }, succeeded, { executor });
+  try {
+    await f.journal.recover("a1");
+    const settled = await f.journal.wait("a1");
+    expect(settled, JSON.stringify(settled)).toMatchObject({
+      state: "succeeded",
+      target: document,
+    });
+    expect(acts).toEqual([selectedAct]);
+  } finally {
+    await f.dispose();
+  }
+});
+
 // The real 0cde3cc0: the op answered ok, so its step succeeded; the script's RuntimeFailed rides in
 // the result, and the executor's check made the action incomplete.
 const fieldRow = row(

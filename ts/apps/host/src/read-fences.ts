@@ -43,13 +43,17 @@ export function writeAct(
   /** The key the host itself located for this target's open; an agent's client may send none. */
   located?: DocumentKey | null,
 ): DocumentActTarget {
+  const missing = () => refused("The document target lacks an exact key and fence", "missing");
   const agent = agentOf(caller);
   const key = target.key ?? (agent ? located : undefined);
-  const read = agent && key ? lastRead.get(slot(agent, { key })) : undefined;
-  const fence = agent && !readOnly ? read : (read ?? target.fence);
-  if (!key || (!agent && !target.fence))
-    throw refused("The document target lacks an exact key and fence", "missing");
+  if (!key) throw missing();
+  if (!agent) {
+    if (!target.fence) throw missing();
+    return { key, fence: target.fence };
+  }
+  const read = lastRead.get(slot(agent, { key }));
+  const fence = readOnly ? (read ?? target.fence) : read;
   if (!fence) throw refused("Read this document before writing it", "read-set");
-  if (agent && readOnly) lastRead.set(slot(agent, { key }), fence);
-  return { key, fence: agent ? fence : target.fence! };
+  if (readOnly) lastRead.set(slot(agent, { key }), fence);
+  return { key, fence };
 }

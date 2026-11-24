@@ -77,9 +77,13 @@ export function projectRetainedDocument(
   return fresh.success ? fresh.data : { kind: "unavailable-original", original: target };
 }
 export function projectReceiptTarget(original: RetainedOriginalTarget): ReceiptTarget {
-  if (original.kind === "document") return projectRetainedDocument(original.ref);
+  // A restored row is the target it was admitted with: its exact key and fence are the act a
+  // recovered step carries (owner ruling 5). Only an unreadable ref becomes unavailable.
   const fresh = executionTargetSchema.safeParse(original);
-  return fresh.success ? fresh.data : { kind: "unavailable-original", original };
+  if (fresh.success) return fresh.data;
+  return original.kind === "document"
+    ? projectRetainedDocument(original.ref)
+    : { kind: "unavailable-original", original };
 }
 export const receiptWorkBindingSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("work"), key: workKeySchema }),
