@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
@@ -58,6 +58,7 @@ test.each([
   const mount = mountTypedRoute(
     chat,
     {
+      admission: testAdmission,
       address,
       fixture: address.read().get("fixture"),
       target: { kind: "host" },

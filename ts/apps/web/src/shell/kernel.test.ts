@@ -183,6 +183,8 @@ test("an inactive browser checkpoint resolves against the committed Save As cut"
     read: { target: { key: to, fence: next } },
   });
   expect(back?.entries[back.cursor]?.fields).toEqual({ plan: "plan" });
+  root.retire(route);
+  expect(route.projectPin(reached, from)).toBeNull();
 });
 
 test("the host receives truncation parks in transition order across existing Place slots", async () => {

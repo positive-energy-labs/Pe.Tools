@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { expect, test, vi } from "vite-plus/test";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { createElement, useSyncExternalStore } from "react";
@@ -98,6 +98,7 @@ test.each(["host-key", "mounted-handle", "canonical-handle", "wire-key"] as cons
       mount = mountTypedRoute(
         fans,
         {
+          admission: testAdmission,
           fixture: null,
           target: { kind: "document", ref, key: fixtureDocumentKey(path) },
           work: { address: path, open: ref },

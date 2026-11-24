@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { testAdmission } from "../shell/route-address.test-support";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { oneName } from "@pe/web-kernel/route/typed-route";
 import { routeAddress, type PageTargetReading } from "@pe/agent-contracts";
@@ -135,6 +136,7 @@ test("D9: from a real /bind?view=true Place, one chip click draws the picker wit
   const mount = mountTypedRoute(
     bindRoute,
     {
+      admission: testAdmission,
       address: {
         read: () => new URLSearchParams(search),
         write: go,
@@ -191,6 +193,7 @@ test("D40: a pin pressed while the binding Reading is pending is sent once, says
   const mount = mountTypedRoute(
     bindRoute,
     {
+      admission: testAdmission,
       address: {
         read: () => new URLSearchParams(search),
         write: go,

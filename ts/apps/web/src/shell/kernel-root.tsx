@@ -106,7 +106,7 @@ export function useRouteAddress(key: string, source: AdmittedAddressPort) {
           ),
     [inherited, root, key, source, router, lifetime],
   );
-  const admission = inherited ?? lease ?? undefined;
+  const admission = inherited ?? lease;
   useInsertionEffect(
     () => () => {
       lifetime.active = false;

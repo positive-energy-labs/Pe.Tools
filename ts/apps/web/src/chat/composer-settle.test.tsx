@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { Activity, type ReactNode } from "react";
@@ -50,6 +50,7 @@ test("D26 the real composer goes from working to settled, or failed at its refus
       },
     },
     {
+      admission: testAdmission,
       address: withTestHistory(),
       target: null,
       fixture: "send",
@@ -115,6 +116,7 @@ function arrivingComposer() {
       },
     },
     {
+      admission: testAdmission,
       address: withTestHistory(),
       target: null,
       fixture: "send",

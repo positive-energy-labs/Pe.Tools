@@ -28,7 +28,7 @@ vi.mock("#/shell/owner", async (original) => {
 });
 afterEach(cleanup);
 
-test("two open documents: the route settles on the picker, with no busy mark", async () => {
+test.each([true, false])("two documents show a picker (admitted: %s)", async (admitted) => {
   peReadings.subscribe = () => () => {};
   world.atoms.set(readingAtom({ kind: "inventory" }, peReadings), "inventory");
   world.atoms.set(readingAtom({ kind: "machine" }, peReadings), "machine");
@@ -51,16 +51,21 @@ test("two open documents: the route settles on the picker, with no busy mark", a
   world.machine = { state: "pending" };
   const { admit } = await import("../../../../tests/journey-fixtures/fans-witness.test-support.ts");
   const fans = (await admit()).presenter;
+  const Tool = () => <TypedShell module={fans.typed} fingerprint={fans.workFingerprint} />;
   const root = createRootRoute({
-    component: () => (
-      <ShellKernelRoot>
-        <TypedShell module={fans.typed} fingerprint={fans.workFingerprint} />
-      </ShellKernelRoot>
-    ),
+    component: admitted
+      ? () => (
+          <ShellKernelRoot>
+            <Tool />
+          </ShellKernelRoot>
+        )
+      : Tool,
   });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryEntryHistory({ initialEntries: ["/fans"] }),
+    history: createMemoryEntryHistory({
+      initialEntries: [admitted ? "/fans" : "/fans?target=open%3Astale%3Astale"],
+    }),
   });
   await router.load();
   render(
@@ -69,6 +74,7 @@ test("two open documents: the route settles on the picker, with no busy mark", a
     </RegistryContext.Provider>,
   );
   await screen.findByRole("button", { name: "Choose a document" });
+  if (!admitted) return;
   expect(screen.queryByText("Finding the open document")).toBeNull();
   expect(document.querySelectorAll("[aria-busy]")).toHaveLength(0);
   expect(screen.getByText("Several documents are open; choose one.")).toBeTruthy();

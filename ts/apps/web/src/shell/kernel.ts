@@ -383,7 +383,8 @@ export function createShellKernel(options: {
             : null;
         },
         place,
-        projectPin: (history, raw) => parkStore.pin(key, history, raw, localHistory),
+        projectPin: (history, raw) =>
+          active() ? parkStore.pin(key, history, raw, localHistory) : null,
         arrive: (input) => (active() ? parkStore.arrive(key, input, localHistory) : undefined),
         fit: (read, fitted) =>
           active() ? parkStore.fit(key, read, fitted, localHistory) : undefined,

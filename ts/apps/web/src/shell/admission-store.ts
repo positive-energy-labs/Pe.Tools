@@ -208,7 +208,7 @@ export function createAdmissionPlaceStore(
       admissionAt(key, local)?.state.entries.find((entry) => entry.token === history?.token);
     const saveAs = moves();
     if (!known || known.pin?.key !== raw || known.through > saveAs.length) return raw;
-    return projectAdmissionEntry(known, saveAs).pin?.key ?? raw;
+    return projectAdmissionEntry(known, saveAs).pin?.key ?? null;
   };
   const fit = (
     key: string,

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { useSyncExternalStore } from "react";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -49,6 +49,7 @@ test("a failed Work read draws one caution failure line in the core pane, not a 
   const mount = mounts.mountTypedRoute(
     families,
     {
+      admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
       target: { kind: "document", ref: { session: "s", openId: "project" } },

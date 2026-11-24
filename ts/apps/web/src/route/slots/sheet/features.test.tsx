@@ -1,4 +1,4 @@
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { contract } from "@pe/agent-contracts/handle";
 import { native } from "@pe/agent-contracts/handle";
 import * as resources from "../../../host/resource-state";
@@ -485,6 +485,7 @@ test.each(["ready", "stale"] as const)(
     const mount = mountTypedRoute(
       declaration,
       {
+        admission: testAdmission,
         target,
         fixture: null,
         work: { address: null, open: target.ref },

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Slice 6.1: a pane's busy mark derives from the reading the kernel holds; a route never sets it.
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { expect, test, vi } from "vite-plus/test";
 import { Activity } from "react";
@@ -57,6 +57,7 @@ function held(
   return mountTypedRoute(
     typed,
     {
+      admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
       target: { kind: "document", ref: { session: "busy", openId: "rooms" } },
@@ -110,6 +111,7 @@ test("6.1 a pane whose reading is pending says aria-busy, and clears it when the
   const mount = mountTypedRoute(
     roomsProbe(),
     {
+      admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
       target: { kind: "document", ref: { session: "busy", openId: "rooms" } },

@@ -1,3 +1,4 @@
+import { testAdmission } from "../shell/route-address.test-support";
 import { valueOf } from "@pe/web-kernel/route/typed-route";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { expect, test, vi } from "vite-plus/test";
@@ -68,6 +69,7 @@ async function journey() {
     },
   };
   const input = {
+    admission: testAdmission,
     target: { kind: "document" as const, ref },
     fixture: null,
     work: { address: path, open: ref },

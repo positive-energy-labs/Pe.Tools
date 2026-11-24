@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
@@ -40,6 +40,7 @@ test("Systems fixture Picture finishes loading its drawing", async () => {
   const mount = mountTypedRoute(
     systems,
     {
+      admission: testAdmission,
       address: withTestHistory({ read: () => search, write() {}, subscribe: () => () => {} }),
       fixture: "navigation",
       target: { kind: "host" },

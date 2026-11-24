@@ -70,6 +70,8 @@ Set `PE_RUNTIME_TRACE` to `1` when launching the dev host to emit `pe-runtime-tr
   budget. The traversal mutant uses two entries to reach Back and Forward.
 - `ShellReadings` builds on the F6 Neon model's cut and act checks, with ordered atomic deltas,
   gap recovery, and the cold review's convergence property.
+- `ShellReadingsColdChain` retired. [Save As preserves the same two-hop postimage](../../apps/host/tests/thread-readings.test.ts#L126) witnesses `ColdLineageAtomic`. `ShellReadings` retains the inherited laws.
+- `Churn` retired. `TypeOK`, `PromotesAvailableCut`, `PromotesForever`, and `HostChurns` have no production counterpart. The web consumes [sequenced shell transfers](../../apps/web/src/host/resource-stream.ts#L607).
 
 The experiment at `b919f122` records nine false-green trace-driver holes
 in `ts/tools/kernel-tla/REPORT.md`. Use it when wiring each slice's traces:

@@ -83,7 +83,7 @@ function TypedPlace({
     instance = pose?.instance ?? liveInstance;
   const documentOwner = ownsDocument(module.spec);
   const rawPin = documentOwner ? params.get("target") : null;
-  const pin = admission?.projectPin(address.historyEntry(), rawPin) ?? rawPin;
+  const pin = admission?.projectPin(address.historyEntry(), rawPin) ?? null;
   const needs = module.spec.needs;
   const required =
     needs === "host"

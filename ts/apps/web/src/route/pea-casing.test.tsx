@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { systemCode } from "@pe/ducts-web/identity";
 import { useSyncExternalStore } from "react";
@@ -227,6 +227,7 @@ test.each([
   const mount = mountTypedRoute(
     module,
     {
+      admission: testAdmission,
       target: null,
       fixture: null,
       work: { address: null, open: null },

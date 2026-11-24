@@ -1,4 +1,4 @@
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { contract } from "@pe/agent-contracts/handle";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
@@ -67,6 +67,7 @@ test("closed gates acquire no pane read; closing releases it and shared reads su
   const mount = mountTypedRoute(
     declaration,
     {
+      admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
       target: { kind: "host" },

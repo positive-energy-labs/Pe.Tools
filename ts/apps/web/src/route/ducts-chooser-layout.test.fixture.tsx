@@ -1,4 +1,4 @@
-import { withTestHistory } from "#/shell/route-address.test-support";
+import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { VOCABULARY } from "@pe/ducts-domain/calc/scoped-snapshot";
 import "../styles.css";
 import { createRoot } from "react-dom/client";
@@ -52,6 +52,7 @@ const registry = makeAtomRegistry();
 const mount = mountTypedRoute(
   ducts,
   {
+    admission: testAdmission,
     target: { kind: "document", ref: { session: "layout", openId: "recorded" } },
     fixture: null,
     work: { address: null, open: null },
