@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 /**
  * Mounted journeys of a change of target. The shell is production: the Place, the route target,
  * the document picker and the typed mount, over one fixture host per document. Recorded: the
@@ -148,6 +151,7 @@ export async function targetJourney(
     const rows = docs.map((doc, index) => ({
       openId: documents[doc].ref.openId,
       key: pin(doc),
+      fence: fixtureFence(documents[doc].ref),
       title: documents[doc].title,
       address: documents[doc].path,
       isActive: index === 0,

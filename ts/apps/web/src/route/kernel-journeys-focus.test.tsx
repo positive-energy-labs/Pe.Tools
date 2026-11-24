@@ -1,5 +1,8 @@
 import { withTestHistory } from "#/shell/route-address.test-support";
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { fixtureTimeline } from "../shell/fixture-work-door";
 import { timelineReceipts } from "../../../host/src/reads/work-timeline";
 import { refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
@@ -2291,12 +2294,14 @@ test("JZ audit optional document pins retain exact source authority and retire r
             {
               openId: "project-one",
               key: fixtureDocumentKey({ openId: "project-one" }),
+              fence: fixtureFence({ session: "bridge-one", openId: "project-one" }),
               title: "Project A",
               isFamilyDocument: false,
             },
             {
               openId: "family-one",
               key: fixtureDocumentKey({ openId: "family-one" }),
+              fence: fixtureFence({ session: "bridge-one", openId: "family-one" }),
               title: "Family A",
               isFamilyDocument: true,
             },
