@@ -31,6 +31,7 @@ import { route, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as fans } from "@pe/fans-web/route";
 import { module as ducts } from "@pe/duct-systems-web/route";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { admittedRouterAddress } from "#/shell/typed-address";
 import { ShellKernelRoot as KernelRoot } from "../shell/kernel-root";
 import { TypedShell } from "../shell/typed-shell";
 import { TypedChrome } from "#/frame/chrome";
@@ -956,21 +957,8 @@ test("JM H17 browse an optional host route without a pin, then refuse malformed 
     layout: { kind: "pane", id: "main" },
   });
   const stamp = workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`);
-  let search = new URLSearchParams();
-  const listeners = new Set<() => void>();
-  const address = withTestHistory({
-    read: () => new URLSearchParams(search),
-    write(next: URLSearchParams) {
-      search = next;
-      listeners.forEach((f) => f());
-    },
-    subscribe(f: () => void) {
-      listeners.add(f);
-      return () => {
-        listeners.delete(f);
-      };
-    },
-  });
+  const history = createMemoryEntryHistory({ initialEntries: ["/"] });
+  const address = admittedRouterAddress(history);
   const root = createRootRoute({
     component: () => (
       <KernelRoot>
@@ -980,11 +968,11 @@ test("JM H17 browse an optional host route without a pin, then refuse malformed 
   });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history,
   });
   render(<RouterProvider router={router} />);
   await screen.findByText("Host browsing");
-  address.write(new URLSearchParams({ target: "not JSON" }), "replace");
+  await act(async () => address.write(new URLSearchParams({ target: "not JSON" }), "replace"));
   await waitFor(() =>
     expect(
       screen.queryByText("Host browsing"),
@@ -2365,21 +2353,8 @@ test("JZ audit optional document pins retain exact source authority and retire r
     },
     layout: { kind: "pane", id: "main" },
   });
-  let search = new URLSearchParams();
-  const listeners = new Set<() => void>();
-  const address = withTestHistory({
-    read: () => new URLSearchParams(search),
-    write(next: URLSearchParams) {
-      search = next;
-      listeners.forEach((f) => f());
-    },
-    subscribe(f: () => void) {
-      listeners.add(f);
-      return () => {
-        listeners.delete(f);
-      };
-    },
-  });
+  const history = createMemoryEntryHistory({ initialEntries: ["/"] });
+  const address = admittedRouterAddress(history);
   const router = createRouter({
     routeTree: createRootRoute({
       component: () => (
@@ -2392,7 +2367,7 @@ test("JZ audit optional document pins retain exact source authority and retire r
         </KernelRoot>
       ),
     }),
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history,
   });
   const view = render(<RouterProvider router={router} />);
   const pin = (openId: string) => new URLSearchParams({ target: fixtureDocumentKey({ openId }) });
