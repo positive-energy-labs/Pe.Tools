@@ -48,7 +48,7 @@ effectTest("a document write with no act fails at dispatch, never borrowing the 
       Effect.provide(context),
     );
     const exit = yield* Effect.exit(
-      bridge.invoke("data-table.apply", {}, target.session, target.openId, "unfenced"),
+      bridge.invoke("scripting.execute", {}, target.session, target.openId, "unfenced"),
     );
     expect(exit._tag === "Failure" && JSON.stringify(exit.cause)).toContain("names no exact act");
     expect(Option.isNone(yield* Queue.poll(outgoing))).toBe(true);
