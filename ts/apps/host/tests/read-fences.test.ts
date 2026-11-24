@@ -2,13 +2,14 @@ import {
   fixtureDocumentKey,
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { Effect, Exit, Layer, Option, Queue, Scope } from "effect";
+import { Effect, Exit, Fiber, Layer, Option, Queue, Scope } from "effect";
 import { expect, test } from "vite-plus/test";
 import type { Caller } from "@pe/agent-contracts";
 import { RevitBridgeLive, RevitProcessAlive } from "../src/bridge.ts";
 import { recordRead, writeAct } from "../src/read-fences.ts";
-import { connectTestBridge } from "./bridge-fixture.ts";
-import { effectTest } from "./effect-test.ts";
+import { connectTestBridge, selectedAct } from "./bridge-fixture.ts";
+import { effectTest, settle } from "./effect-test.ts";
+import { readScope, ScriptReadRecorder } from "@pe/host-internal/dispatch";
 
 const key = fixtureDocumentKey("C:/a.rvt");
 const open = (openId: string) => ({ key, fence: fixtureFence({ openId }) });
@@ -36,9 +37,11 @@ test("a write with no read by that caller is refused read-set; a human acts on i
   );
 });
 
-test("PU-8: a read-only agent action is the read; that agent's later write needs no /call read", () => {
+test("selecting an undispatched read-only action does not admit a later write", () => {
   expect(writeAct(pea("t4"), target("open-1"), true)).toEqual(open("open-1"));
-  expect(writeAct(pea("t4"), target("open-1"), false)).toEqual(open("open-1"));
+  expect(() => writeAct(pea("t4"), target("open-1"), false)).toThrow(
+    "Read this document before writing it",
+  );
 });
 
 effectTest("a document write with no act fails at dispatch, never borrowing the live fence", () =>
@@ -57,6 +60,78 @@ effectTest("a document write with no act fails at dispatch, never borrowing the 
       bridge.invoke("scripting.execute", {}, null, target.session, target.openId, "unfenced"),
     );
     expect(exit._tag === "Failure" && JSON.stringify(exit.cause)).toContain("names no exact act");
+    const unknown = yield* Effect.raceFirst(
+      Effect.exit(
+        bridge.invoke("test.undeclared", {}, null, target.session, target.openId, "uncatalogued"),
+      ),
+      Queue.take(outgoing).pipe(Effect.as("sent to Revit")),
+    );
+    expect(JSON.stringify(unknown)).toContain("has no catalog declaration for document dispatch");
+    const closed = yield* Effect.exit(
+      bridge.invoke(
+        "scripting.execute",
+        {},
+        open("closed"),
+        target.session,
+        "closed",
+        "unresolved",
+      ),
+    );
+    expect(closed._tag === "Failure" && JSON.stringify(closed.cause)).toContain("no resolved open");
     expect(Option.isNone(yield* Queue.poll(outgoing))).toBe(true);
+  }),
+);
+
+effectTest("script dispatch reports ranOn, but a write cannot record it as a read", () =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+    const context = yield* Layer.buildWithScope(RevitBridgeLive, scope).pipe(
+      Effect.provideService(RevitProcessAlive, () => true),
+    );
+    const { bridge, outgoing, incoming, target } = yield* connectTestBridge().pipe(
+      Effect.provide(context),
+    );
+    const record = () => {
+      throw Error("A write called the read recorder");
+    };
+    const running = yield* Effect.promise(() =>
+      readScope.run(record, () =>
+        settle(
+          bridge
+            .invoke(
+              "scripting.execute",
+              { permissionMode: "WriteTransaction" },
+              selectedAct,
+              target.session,
+              target.openId,
+              "write-script",
+            )
+            .pipe(Effect.provideService(ScriptReadRecorder, record)),
+        ),
+      ),
+    ).pipe(Effect.forkScoped);
+    expect((yield* Queue.take(outgoing)).request?.targetDocumentFence).toEqual(selectedAct.fence);
+    yield* Queue.offer(
+      incoming,
+      JSON.stringify({
+        kind: "Response",
+        response: {
+          requestId: "write-script",
+          ok: true,
+          openDocumentId: target.openId,
+          statusCode: 200,
+          payloadJson: JSON.stringify({ status: "Succeeded" }),
+          metrics: {
+            requestBytes: 0,
+            responseBytes: 0,
+            revitExecutionMs: 0,
+            roundTripMs: 0,
+            serializationMs: 0,
+          },
+        },
+      }),
+    );
+    expect(yield* Fiber.join(running)).toMatchObject({ target: { ranOn: selectedAct } });
   }),
 );

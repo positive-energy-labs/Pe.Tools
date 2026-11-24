@@ -136,7 +136,8 @@ function parameterExecutor(
     seal: (p) => ({ request: p.request, evidence: { before: p.before } }),
     bind: async (ctx) => {
       if (ctx.admission.target.kind !== "document") throw refused("Exact document required");
-      const target = ctx.admission.target.ref;
+      const { ref: target, key: documentKey } = ctx.admission.target;
+      if (!documentKey) throw refused("Exact document key required", "missing");
       const { work, doc } = sheetInput.parse(ctx.admission.input);
       const sheet = deps.workspace?.sheet(work.key.route);
       if (!sheet)
@@ -147,7 +148,7 @@ function parameterExecutor(
           const writes = sheetWrites(sheet, doc);
           if (!writes.length)
             throw refused("Nothing to write: stage a parameter cell first", "sheet.empty");
-          const reader = await projectReader(bridge, target, deps);
+          const reader = await projectReader(bridge, target, deps, documentKey);
           const read = (await reader.read(PLAN_LEAF, { edits: writes.map(planEdit) })) as PlanData;
           const refusals = read.results.filter((r) => !r.ok);
           if (refusals.length)

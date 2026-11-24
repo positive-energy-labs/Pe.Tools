@@ -13,7 +13,8 @@ import {
   type ReadContext,
 } from "@pe/host-internal/reads/evaluator";
 import { Publications } from "../src/reads/publications.ts";
-import { readRegistry, registeredReads, graphRoute } from "../src/reads/routes.ts";
+import { registeredReads, graphRoute } from "../src/reads/routes.ts";
+import { hostDoor, readRegistry } from "../src/command-registry.ts";
 import { hostRead } from "@pe/agent-contracts/route";
 import * as fanContracts from "@pe/fans-contract/contract";
 import { product as ducts } from "@pe/ducts-contract/product";
@@ -23,6 +24,11 @@ import { GUIDE_CALC_READS } from "@pe/fans-contract/calc-read";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { picker } from "../../web/src/pages-bind/contract.ts";
 import { product as roomsProduct } from "@pe/rooms-contract/product";
+
+test("host boot rejects undeclared routes and a reading mounted over an Act", () => {
+  expect(() => hostDoor("work.undeclared", "Act")).toThrow("Undeclared host route");
+  expect(() => hostDoor("work.apply", "Reading")).toThrow("declares SessionWrite for a Reading");
+});
 
 const contracts = [
   ...Object.values(

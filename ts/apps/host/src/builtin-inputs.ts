@@ -89,7 +89,7 @@ import { Context, Effect, Layer, Option, Result, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { admittedBuiltinsLayer, constructorWorkRegistrations } from "./admitted-builtins.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
-import { nativeCallRouteFor, nativeReadResolveRoute, retainedNativeRead } from "./call-route.ts";
+import { replayOperationCall, nativeReadResolveRoute, retainedNativeRead } from "./call-route.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { runPods } from "./family-actions.ts";
 import { httpProblems, isDoorFailure } from "./http-problems.ts";
@@ -1557,7 +1557,7 @@ const readCoreRoutes = (
         peCoreRoutes(routes, reads.invocation, inputs),
         historyRoutes(reads.history),
         nativeReadResolveRoute,
-        nativeCallRouteFor(reads.retainedCall, reads.nativeCall),
+        replayOperationCall(reads.retainedCall, reads.nativeCall),
       ).pipe(
         HttpRouter.provideRequest(
           Layer.succeedContext(Context.add(reads.services, HostInputContext, inputs)),

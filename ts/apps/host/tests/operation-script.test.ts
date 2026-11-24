@@ -28,6 +28,7 @@ import type { PictureCaptures } from "../src/captures-route.ts";
 import type { Caller } from "@pe/agent-contracts";
 import { invocationOutcome } from "@pe/agent-contracts";
 import { documentActTargetSchema } from "@pe/agent-contracts";
+import { writeAct } from "../src/read-fences.ts";
 import { selectedAct } from "./bridge-fixture.ts";
 const act = documentActTargetSchema.parse({
   key: "project:unsaved:draft-1",
@@ -303,8 +304,8 @@ it.each([
       const response = await native.actions()({
         id: "script",
         key: "scripting.execute",
-        target: { kind: "document", ref: socket.target, ...selectedAct },
-        input: { scriptContent: "WriteLine(1);" },
+        target: { kind: "document", ref: socket.target },
+        input: { scriptContent: "WriteLine(1);", permissionMode: "ReadOnly" },
       });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
       const result = await native.journal.wait("script");
@@ -330,7 +331,69 @@ it.each([
     }
   },
 );
+
+it.each(["Succeeded", "RuntimeFailed"] as const)(
+  "only a successful ReadOnly reply (%s) admits the caller's later write",
+  async (status) => {
+    const dir = await mkdtemp(join(tmpdir(), "pe-script-read-fence-"));
+    const native = await fixtureNative(
+      dir,
+      `retained-script-${status}`,
+      "retained-host-ops-catalog",
+    );
+    onTestFinished(async () => {
+      await native.close();
+      await rm(dir, { recursive: true, force: true });
+    });
+    const socket = await native.connect();
+    const caller = approvedPea(`script-read-${status}`);
+    const target = { kind: "document" as const, ref: socket.target, ...selectedAct };
+    native.reportTouched(
+      "scripting.execute",
+      status === "Succeeded" ? { kind: "none" } : { kind: "rolledBack" },
+    );
+    const response = await native.actions()(
+      {
+        id: "script",
+        key: "scripting.execute",
+        target: status === "Succeeded" ? { kind: "document", ref: socket.target } : target,
+        input: { scriptContent: "WriteLine(1);", permissionMode: "ReadOnly" },
+      },
+      caller,
+    );
+    expect(response.status, await response.clone().text()).toBeLessThan(400);
+    const result = await native.journal.wait("script");
+    expect(result.state).toBe(status === "Succeeded" ? "succeeded" : "failed");
+    expect(native.calls.map(({ key }) => key)).toContain("scripting.execute");
+    if (status === "Succeeded") expect(writeAct(caller, target, false)).toEqual(selectedAct);
+    else
+      expect(() => writeAct(caller, target, false)).toThrow("Read this document before writing it");
+  },
+);
 // UNPROVEN[no recording]: Cancelled and unrecognized script statuses. Former replies were hand-written.
+
+it("the CLI-shaped WriteTransaction target cannot borrow the open's identity", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-script-write-fence-"));
+  const native = await fixtureNative(dir, "retained-script-Succeeded", "retained-host-ops-catalog");
+  onTestFinished(async () => {
+    await native.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const socket = await native.connect();
+  const response = await native.actions()({
+    id: "unfenced-script",
+    key: "scripting.execute",
+    target: { kind: "document", ref: socket.target },
+    input: { scriptContent: "WriteLine(1);", permissionMode: "WriteTransaction" },
+  });
+  expect(response.status, await response.clone().text()).toBeLessThan(400);
+  expect(await native.journal.wait("unfenced-script")).toMatchObject({
+    state: "failed",
+    notDispatched: true,
+    refusal: { code: "missing" },
+  });
+  expect(native.calls.map(({ key }) => key)).not.toContain("scripting.execute");
+});
 
 it("freezes a supplied snapshot without reading disk and rejects ambiguous or authority bytes", async () => {
   const files = [{ path: "src/Run.cs", bytesBase64: Buffer.from("original").toString("base64") }];

@@ -11,6 +11,7 @@ import { admitNativeCaller, admitted, readRefusal as refusal } from "./native-re
 import { NativeReads } from "./native-reads.ts";
 import { ReadFreshness, readSchemas } from "./request-services.ts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
+import { documentKeySchema } from "@pe/agent-contracts";
 import { SdkSession } from "./sdk-session.ts";
 
 export const HostNativeReadLive = Layer.effect(
@@ -30,6 +31,13 @@ export const HostNativeReadLive = Layer.effect(
       const target = yield* admitted(() =>
         gatewayTarget(request.key, definition.needs, session, openId),
       );
+      const document =
+        target.kind === "document"
+          ? session.state?.openDocuments.find((doc) => doc.openId === target.ref.openId)
+          : undefined;
+      const documentKey = documentKeySchema.safeParse(document?.key).data ?? null;
+      if (target.kind === "document" && !documentKey)
+        return yield* refusal("The selected open has no exact document key", "read.target");
       const schemas = yield* readSchemas(request.key);
       const prepared = yield* prepareRead(
         {
@@ -57,12 +65,6 @@ export const HostNativeReadLive = Layer.effect(
           refusal("Native input violates its operation Schema", "read.input", 400),
         ),
       );
-      const documentKey =
-        target.kind === "document"
-          ? (request.scope.documentKey ??
-            session.state?.openDocuments.find((doc) => doc.openId === openId)?.key ??
-            null)
-          : null;
       return { prepared, session: session.sessionId, documentKey };
     });
     return {

@@ -1,10 +1,73 @@
 import { normalizePeError } from "@pe/host-contracts/pe-api";
 import { cli } from "gunshi";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
+import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { rm } from "node:fs/promises";
 import { PeaCliCommands } from "../../../../packages/mcps/src/pea/PeaCliCommands.ts";
 import { fakeRuntimeHost } from "../../../../packages/mcps/tests/runtime-host-fixture.ts";
 import { admitCrossing, callerOf } from "../../src/control.ts";
 import { Refused } from "@pe/host-internal/refused";
+import { fixtureNative } from "../fixture-native.ts";
+
+test("pea script execute resolves an open-only ReadOnly target at the host", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-cli-readonly-open-"));
+  const native = await fixtureNative(dir, "retained-script-Succeeded", "retained-host-ops-catalog");
+  onTestFinished(async () => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    await native.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const socket = await native.connect();
+  native.reportTouched("scripting.execute", { kind: "none" });
+  const post = native.actions();
+  const base = fakeRuntimeHost();
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const request = new Request(input, init);
+    if (new URL(request.url).pathname === "/ops")
+      return Response.json({
+        bridgeSessionId: socket.target.session,
+        operations: [
+          {
+            subject: "None",
+            touches: "Metadata",
+            effect: "ModelWrite",
+            cardinality: "One",
+            costTier: "Cheap",
+            key: "scripting.execute",
+            intent: "Mutate",
+            needs: "document",
+          },
+        ],
+      });
+    if (request.method === "POST") {
+      const admission = await request.clone().json();
+      expect(admission.target).toEqual({ kind: "document", ref: socket.target });
+    }
+    return post.request(request, { kind: "human", via: "cli" });
+  });
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const command = new PeaCliCommands({ hostBaseUrl: base }).scriptCommand();
+  await cli(
+    [
+      "execute",
+      "--script-content",
+      "WriteLine(1);",
+      "--permission-mode",
+      "ReadOnly",
+      "--open-document-id",
+      socket.target.openId,
+    ],
+    command,
+    { subCommands: command.subCommands },
+  );
+  const [receipt] = await native.journal.list();
+  expect(receipt?.state, JSON.stringify(receipt)).toBe("succeeded");
+  expect(native.calls.map(({ key }) => key)).toContain("scripting.execute");
+});
 
 test("CLI has no actor flag; no-context host and script writes get context.missing", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");

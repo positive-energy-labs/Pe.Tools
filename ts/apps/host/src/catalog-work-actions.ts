@@ -61,7 +61,8 @@ export function catalogWorkExecutors(
           }),
           bind: async (ctx) => {
             if (ctx.admission.target.kind !== "document") throw refused("Exact document required");
-            const target = ctx.admission.target.ref;
+            const { ref: target, key: documentKey } = ctx.admission.target;
+            if (!documentKey) throw refused("Exact document key required", "missing");
             const { doc } = ctx.admission.input as { doc: unknown };
             return {
               effects: [{ kind: "document", ref: target }],
@@ -76,7 +77,7 @@ export function catalogWorkExecutors(
                   );
                 try {
                   // The owner's declared base, through the one fenced project Read owner (no capture).
-                  const reader = await projectReader(bridge, target, deps);
+                  const reader = await projectReader(bridge, target, deps, documentKey);
                   const observed = await reader.read(work.base.op, work.base.input(doc));
                   const before = work.base.project(observed, doc);
                   const replacement =
@@ -118,7 +119,8 @@ export function catalogWorkExecutors(
               "native",
               work.op,
               input,
-              (id) => nativeStep(bridge, { ...target, act: actFor(ctx, work.op) }, work.op, input, id),
+              (id) =>
+                nativeStep(bridge, { ...target, act: actFor(ctx, work.op) }, work.op, input, id),
               { process: execution.prepared.process },
             );
           },

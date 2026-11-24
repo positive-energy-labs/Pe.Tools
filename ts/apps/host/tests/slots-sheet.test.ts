@@ -6,6 +6,7 @@ import { host as rooms } from "@pe/rooms-host/product";
 import { sheetExecutors, sheetWrites } from "../src/slots/sheet.ts";
 import { bindProducts } from "../src/product-runtime.ts";
 import { testOffer } from "./effect-test.ts";
+import { selectedAct } from "./bridge-fixture.ts";
 
 // Slice 7, the host half of the sheet slot: what sheet.plan derives from a route's Work, and the Pod's document Work door.
 test("sheetWrites derives one parameter write per staged row, by UniqueId, and none for a local binding", () => {
@@ -150,7 +151,11 @@ test("Rooms dispatches by Work route even when the product id differs", async ()
   const context = (route: string) =>
     ({
       admission: {
-        target: { kind: "document", ref: { session: "s", openId: "o" } },
+        target: {
+          kind: "document",
+          ref: { session: "s", openId: selectedAct.fence.openId },
+          ...selectedAct,
+        },
         input: { work: { key: { route } }, doc: {} },
       },
     }) as never;
