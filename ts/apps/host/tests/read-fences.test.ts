@@ -8,8 +8,8 @@ import type { Caller } from "@pe/agent-contracts";
 import { RevitBridgeLive, RevitProcessAlive } from "../src/bridge.ts";
 import { recordRead, writeAct } from "../src/read-fences.ts";
 import { connectTestBridge, selectedAct } from "./bridge-fixture.ts";
-import { effectTest, settle } from "./effect-test.ts";
-import { readScope, NativeReadRecorder } from "@pe/host-internal/dispatch";
+import { effectTest } from "./effect-test.ts";
+import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 
 const key = fixtureDocumentKey("C:/a.rvt");
 const open = (openId: string) => ({ key, fence: fixtureFence({ openId }) });
@@ -133,24 +133,57 @@ effectTest("script dispatch reports ranOn, but a write cannot record it as a rea
     const record = () => {
       throw Error("A write called the read recorder");
     };
-    const running = yield* Effect.promise(() =>
-      readScope.run(record, () =>
-        settle(
-          bridge
-            .invoke(
-              "scripting.execute",
-              { permissionMode: "WriteTransaction" },
-              selectedAct,
-              target.session,
-              target.openId,
-              "write-script",
-            )
-            .pipe(Effect.provideService(NativeReadRecorder, record)),
-        ),
-      ),
-    ).pipe(Effect.forkScoped);
+    const running = yield* bridge
+      .invoke(
+        "scripting.execute",
+        { permissionMode: "WriteTransaction" },
+        selectedAct,
+        target.session,
+        target.openId,
+        "write-script",
+      )
+      .pipe(Effect.provideService(NativeReadRecorder, record), Effect.forkScoped);
     expect((yield* Queue.take(outgoing)).request?.targetDocumentFence).toEqual(selectedAct.fence);
     yield* Queue.offer(incoming, reply("write-script", target.openId));
     expect(yield* Fiber.join(running)).toMatchObject({ target: { ranOn: selectedAct } });
+  }),
+);
+
+effectTest("catalogued reads record only the confirmed open for their own fiber", () =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(RevitBridgeLive).pipe(
+      Effect.provideService(RevitProcessAlive, () => true),
+    );
+    const { bridge, outgoing, incoming, target } = yield* connectTestBridge().pipe(
+      Effect.provide(context),
+    );
+    const first: unknown[] = [];
+    const second: unknown[] = [];
+    const read = (id: string, openId: string, seen: unknown[]) =>
+      bridge.invoke("revit.detail.elements", {}, null, target.session, openId, id).pipe(
+        Effect.provideService(NativeReadRecorder, (act) => {
+          seen.push(act);
+        }),
+        Effect.forkScoped,
+      );
+    const a = yield* read("reader-a", target.openId, first);
+    expect((yield* Queue.take(outgoing)).request?.requestId).toBe("reader-a");
+    const b = yield* read("reader-b", "other-open", second);
+    expect(first).toEqual([]);
+    expect(second).toEqual([]);
+    yield* Queue.offer(incoming, reply("reader-a", target.openId));
+    yield* Fiber.join(a);
+    expect(first).toEqual([selectedAct]);
+    expect(second).toEqual([]);
+    expect((yield* Queue.take(outgoing)).request?.requestId).toBe("reader-b");
+    yield* Queue.offer(incoming, reply("reader-b", "other-open"));
+    yield* Fiber.join(b);
+    expect(first).toEqual([selectedAct]);
+    expect(second).toEqual([
+      {
+        key: fixtureDocumentKey("C:/other.rvt"),
+        fence: fixtureFence({ openId: "other-open" }),
+      },
+    ]);
   }),
 );

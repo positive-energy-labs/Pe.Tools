@@ -15,9 +15,9 @@ import type { HomeRoot } from "@pe/host-contracts/kinds";
 import { firmFileSchema, firmOwner, type FirmFile } from "./reads/evaluator.ts";
 import { readSettingsFile } from "./settings-files.ts";
 import {
-  captureInput,
-  inputBindingKey,
-  replayInput,
+  captureSelector,
+  replaySelector,
+  type SelectRecorded,
   type RecordingReader,
   type RecordingWriter,
   type TakingObserver,
@@ -83,6 +83,34 @@ const FIRM = { kind: "files", file: "firm" } as const;
 const SCOPE = "{}";
 const homeScope = (pointer?: string | null) => (pointer ? JSON.stringify({ pointer }) : SCOPE);
 const firmScope = (owner: string) => JSON.stringify({ owner });
+
+const homeSelectors = (
+  select: SelectRecorded,
+  live?: HomeFiles["Service"],
+): HomeFiles["Service"] => {
+  const owner = () => {
+    if (!live) throw Error("Recorded home files cannot use the live owner");
+    return live;
+  };
+  return {
+    subscribe: live?.subscribe,
+    home: (name, pointer) =>
+      Effect.suspend(() => {
+        const { input, codec } = declared(name);
+        return select(
+          () => ({ input, scope: homeScope(pointer) }),
+          codec,
+          () => owner().home(name, pointer),
+        );
+      }),
+    firm: (ownerName) =>
+      select(
+        () => ({ input: FIRM, scope: firmScope(ownerName) }),
+        firmCodec,
+        () => owner().firm(ownerName),
+      ),
+  };
+};
 
 export class HomeFiles extends Context.Service<
   HomeFiles,
@@ -203,48 +231,13 @@ export class HomeFiles extends Context.Service<
   static readonly capturing = (writer: RecordingWriter, observed?: TakingObserver) =>
     Layer.effect(
       HomeFiles,
-      Effect.map(Effect.service(HomeFiles), (live) => ({
-        subscribe: live.subscribe,
-        home: (name, pointer) =>
-          Effect.suspend(() => {
-            const { input, codec } = declared(name);
-            return captureInput(
-              writer,
-              input,
-              homeScope(pointer),
-              codec,
-              live.home(name, pointer),
-              observed,
-            );
-          }),
-        firm: (owner) =>
-          captureInput(writer, FIRM, firmScope(owner), firmCodec, live.firm(owner), observed),
-      })),
+      Effect.map(Effect.service(HomeFiles), (live) =>
+        homeSelectors(captureSelector(writer, observed), live),
+      ),
     );
   /** Recorded files only: a miss refuses, and neither the disk nor the firm seed is read. */
   static readonly recorded = (
     reader: RecordingReader,
     bindings: ReadonlyMap<string, string> = new Map(),
-  ) =>
-    Layer.succeed(HomeFiles, {
-      home: (name, pointer) =>
-        Effect.suspend(() => {
-          const { input, codec } = declared(name);
-          return replayInput(
-            reader,
-            input,
-            homeScope(pointer),
-            codec,
-            bindings.get(inputBindingKey(input, homeScope(pointer))),
-          );
-        }),
-      firm: (owner) =>
-        replayInput(
-          reader,
-          FIRM,
-          firmScope(owner),
-          firmCodec,
-          bindings.get(inputBindingKey(FIRM, firmScope(owner))),
-        ),
-    });
+  ) => Layer.succeed(HomeFiles, homeSelectors(replaySelector(reader, bindings)));
 }

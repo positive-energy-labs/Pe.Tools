@@ -36,7 +36,6 @@ import { ActionJournalService } from "./receipt-services.ts";
 import { receiptProducerSchema, type ReceiptProducer } from "@pe/agent-contracts";
 import { runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
 import { hostOwnership } from "./host-ownership.ts";
-import { targetHomes } from "@pe/host-internal/target-homes";
 /** Decode native inventory once: detached PathName values are labels, not file addresses. */
 export const decodeInventoryState = (state: BridgeStateSnapshot): BridgeStateSnapshot => ({
   ...state,
@@ -60,9 +59,6 @@ const runCompatibility = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
   return Effect.runPromise(effect);
 };
 
-/** Document homes for legacy Promise-based host adapters. */
-export const documentHomes = (...args: Parameters<typeof targetHomes>) =>
-  runCompatibility(targetHomes(...args));
 /** Provenance grants only the Internal leaves the command declares in the catalog. */
 export function commandLeafRefusal(
   operationKey: string,
@@ -116,9 +112,6 @@ export function readBridge<A = unknown>(
     }),
   );
 }
-
-export const invokeBridge = <A = unknown>(...args: Parameters<typeof readBridge<A>>) =>
-  runCompatibility(readBridge<A>(...args));
 
 export type NativeReceiptProducer = {
   readonly fact: ReceiptProducer;

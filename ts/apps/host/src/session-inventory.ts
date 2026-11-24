@@ -31,15 +31,21 @@ import type { ShellRoster, ShellState } from "./shell-state.ts";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
-  captureInput,
-  inputBindingKey,
-  replayInput,
-  type RecordedInput,
+  captureSelector,
+  replaySelector,
+  type SelectRecorded,
+  type Selection,
   type RecordingReader,
   type RecordingWriter,
   type TakingObserver,
 } from "@pe/host-internal/input-recording";
 import { SdkSession } from "./sdk-session.ts";
+
+export {
+  captureSelector,
+  replaySelector,
+  type SelectRecorded,
+} from "@pe/host-internal/input-recording";
 
 const shellDocument = z.object({
   key: documentKeySchema,
@@ -110,27 +116,6 @@ const documentRow = documentRefSchema.extend({
   projectHome: z.string().nullable().optional(),
 });
 const rowCodec = Schema.declare((u): u is DocumentRow => documentRow.safeParse(u).success);
-type Selection = { input: RecordedInput; scope: string; op?: string };
-export type SelectRecorded<R = never> = <A, I>(
-  selection: () => Selection,
-  codec: Schema.Codec<A, I>,
-  live: () => Effect.Effect<A, DoorFailure, R>,
-) => Effect.Effect<A, DoorFailure, R>;
-
-export const captureSelector =
-  (writer: RecordingWriter, observed?: TakingObserver): SelectRecorded =>
-  (selection, codec, live) => {
-    const { input, scope, op } = selection();
-    return captureInput(writer, input, scope, codec, live(), observed, op);
-  };
-
-export const replaySelector =
-  <R = never>(reader: RecordingReader, bindings: ReadonlyMap<string, string>): SelectRecorded<R> =>
-  (selection, codec) => {
-    const { input, scope } = selection();
-    return replayInput(reader, input, scope, codec, bindings.get(inputBindingKey(input, scope)));
-  };
-
 const inventorySelectors = (
   select: SelectRecorded<RequestIdentity>,
   live?: Inventory,

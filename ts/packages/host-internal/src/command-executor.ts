@@ -164,10 +164,19 @@ export interface CommandBinding extends Partial<Pick<CommandContext, "basis">> {
   claims?: Claim[];
   effects: Footprint;
   /** Read-only eligibility check before preparation; preparation still rechecks it. */
-  preflight?(): Promise<void>;
+  preflight?(): Promise<void> | Effect.Effect<void, unknown>;
   /** Closes over already bound source facts. It runs after admission and never on resume. */
-  prepare?(): Promise<unknown>;
+  prepare?(): Promise<unknown> | Effect.Effect<unknown, unknown>;
 }
+/** Compose native preparation on the attempt fiber while Promise-only bindings use the I/O edge. */
+export const bindingStep = <A>(
+  run: () => Promise<A> | Effect.Effect<A, unknown> | undefined,
+): Effect.Effect<A | undefined, unknown> =>
+  Effect.suspend(() => {
+    const step = run();
+    return Effect.isEffect(step) ? step : io(async () => step);
+  });
+
 export type StepRecovery = (
   step: ActionStep,
   prepared: unknown,

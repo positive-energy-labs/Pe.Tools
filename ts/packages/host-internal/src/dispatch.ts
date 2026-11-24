@@ -8,7 +8,6 @@ import type {
 } from "./request-contracts.d.ts";
 import { Clock, Context, Deferred, Effect, Exit, Queue, Ref, Schema } from "effect";
 import { randomUUID } from "node:crypto";
-import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   DocumentActTarget,
   DocumentRef,
@@ -36,8 +35,6 @@ type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };
  * Owner ruling 5: who remembers a catalogued read's confirmed open. The journal sets it around an
  * action's prepare, so a plan's read (any reader, not only shared flights) fences its caller's write.
  */
-// effect-edge: als-crossing
-export const readScope = new AsyncLocalStorage<(act: DocumentActTarget) => void>();
 export const NativeReadRecorder = Context.Reference<((act: DocumentActTarget) => void) | undefined>(
   "NativeReadRecorder",
   { defaultValue: () => undefined },
@@ -1100,7 +1097,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       // `leave` is installed to retire it, and the waiter is interruptible only while it waits.
       const command = ports.command();
       const recorder = yield* NativeReadRecorder;
-      const reader = writes ? undefined : (recorder ?? readScope.getStore());
+      const reader = writes ? undefined : recorder;
       const script =
         operationKey === "scripting.execute" && payload && typeof payload === "object"
           ? payload

@@ -22,6 +22,8 @@ import {
 import { tools } from "@pe/mcps/product-actions";
 import {
   refused,
+  bindingStep,
+  io,
   type CommandContext,
   type CommandExecutor,
   type RetirementDeclaration,
@@ -173,7 +175,14 @@ export function workIntentBoundary(
       const bound = await executor.bind(withInput(ctx, input));
       return {
         ...bound,
-        prepare: async () => ({ input, value: executor.prepared.parse(await bound.prepare?.()) }),
+        prepare: () =>
+          Effect.map(
+            bindingStep(() => bound.prepare?.()),
+            (value) => ({
+              input,
+              value: executor.prepared.parse(value),
+            }),
+          ),
       };
     },
     run: (ctx, execution) => {
@@ -272,8 +281,8 @@ export function workWriteBoundary(
       // Reproduce generated paths and plan references from this exact preview, never a new caller payload.
       derivedContext.admission.id = !previewOnly && preview ? preview.id : ctx.admission.id;
       const bound = await executor.bind(derivedContext);
-      const prepare = async () => {
-        const value = executor.prepared.parse(await bound.prepare?.());
+      const prepare = Effect.fn("WorkWriteBoundary.prepare")(function* () {
+        const value = executor.prepared.parse(yield* bindingStep(() => bound.prepare?.()));
         if (!previewOnly && !preview) throw refused("Plan the current Work first", "preview.stale");
         // The seal names the document mark itself; mark probes (the plan's sealed mark below, a document
         // read's takenAt) are the journal's dispatch guard and stay out of the hash.
@@ -282,7 +291,7 @@ export function workWriteBoundary(
             item.kind !== "document-mark",
         );
         const projection = project(value);
-        await marks.settled?.();
+        yield* io(async () => marks.settled?.());
         const seal = writeSeal({
           caller: ctx.caller,
           request: projection.request,
@@ -313,7 +322,7 @@ export function workWriteBoundary(
           );
         }
         return { input, value, seal, previewOnly };
-      };
+      });
       // The journal re-probes consumes at every gate, including `validateDispatch` just before the
       // native step leaves the bridge queue: the plan's sealed mark guards that window too.
       const plannedMark =
@@ -349,11 +358,7 @@ export function workWriteBoundary(
               ...(!previewOnly && preview ? [{ kind: "receipt" as const, id: preview.id }] : []),
             ],
         // Seal eligibility is read-only; rederive again at preparation to catch intervening changes.
-        preflight: previewOnly
-          ? undefined
-          : async () => {
-              await prepare();
-            },
+        preflight: previewOnly ? undefined : () => Effect.asVoid(prepare()),
         prepare,
       };
     },

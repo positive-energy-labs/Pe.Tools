@@ -16,6 +16,7 @@ import { nativeRecordingRequest } from "../native-recordings.ts";
 import { receiptStampSchema } from "@pe/agent-contracts";
 import { randomUUID } from "node:crypto";
 import { journalAt } from "../effect-test.ts";
+import { writeAct } from "../../src/read-fences.ts";
 import { bindControl } from "../../src/control.ts";
 
 // Owner ruling 5: Pea's own plan read, never a seeded one, fences its write.
@@ -83,6 +84,11 @@ test.each(["live", "reopened"] as const)(
       expect(await submit("plan", "sheet.plan", selectedAct, "selected-open")).toMatchObject({
         state: "succeeded",
       });
+      const planned = { kind: "document" as const, ref: socket.target, ...selectedAct };
+      expect(writeAct(caller, planned, false)).toEqual(selectedAct);
+      expect(() => writeAct({ ...caller, thread: `${run.thread}-other` }, planned, false)).toThrow(
+        "Read this document before writing it",
+      );
       if (open === "live") {
         expect(await submit("apply", "sheet.apply", selectedAct, "selected-open")).toMatchObject({
           state: "succeeded",
