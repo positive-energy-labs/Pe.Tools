@@ -5,7 +5,8 @@ import type { Machine, MachineAttachment, MachineAttachmentDocument } from "../s
 const at = "2026-10-12T12:00:00.000Z";
 const leg = { observedAtUtc: at, attemptedAtUtc: at, error: null };
 type Attachment = Pick<MachineAttachment, "session" | "lineage"> & {
-  documents: readonly Omit<MachineAttachmentDocument, "access" | "session">[] | null;
+  documents: readonly (Omit<MachineAttachmentDocument, "access" | "session" | "fence"> &
+    Partial<Pick<MachineAttachmentDocument, "fence">>)[] | null;
 };
 export function machineFixture(
   attachments: readonly Attachment[] = [],

@@ -61,8 +61,8 @@ export const HostNativeReadLive = Layer.effect(
         target.kind === "document"
           ? (request.scope.documentKey ??
             session.state?.openDocuments.find((doc) => doc.openId === openId)?.key ??
-            undefined)
-          : undefined;
+            null)
+          : null;
       return { prepared, session: session.sessionId, documentKey };
     });
     return {
@@ -80,11 +80,11 @@ export const HostNativeReadLive = Layer.effect(
               reads.join(
                 prepared,
                 session,
+                documentKey,
                 identity,
                 request.waitForRetirement,
                 request.demand,
                 request.label,
-                documentKey,
               ),
             ),
           ),

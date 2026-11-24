@@ -522,6 +522,7 @@ import { readingKey } from "@pe/agent-contracts";
 import { resourceSnapshot } from "@pe/runtime";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture";
 import { hostResourceObserver } from "../../../host/src/resource-adapters";
+import { machineClock } from "../../../host/src/machine";
 import { journalAt } from "../../../host/tests/effect-test";
 import { OpenBody } from "../open/mount";
 import { module as openRoute } from "../open/route";
@@ -585,6 +586,7 @@ test("JZ Open machine census: sampling drift lists documents; content conflict n
       })),
     },
   };
+  const stamp = machineClock();
   const machineObserver = hostResourceObserver(
     undefined,
     undefined,
@@ -602,7 +604,7 @@ test("JZ Open machine census: sampling drift lists documents; content conflict n
             sessions: conflict && samples % 2 === 0 ? [] : machine.revit.sessions,
           },
         };
-        accept(value);
+        accept(value, stamp(value));
         return () => {};
       },
     },

@@ -1,0 +1,202 @@
+import { NodeServices } from "@effect/platform-node";
+import { Context, Effect, Layer, PubSub } from "effect";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, vi } from "vite-plus/test";
+import type { ClockStamp } from "@pe/runtime";
+import type { HostBridgeEvent } from "@pe/host-internal/bridge";
+import { HomeFiles } from "@pe/host-internal/home-files";
+import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { PictureCaptureStore } from "../src/captures-route.ts";
+import { HostDocumentMarks } from "../src/document-marks.ts";
+import { hostState } from "../src/host-ownership.ts";
+import { Spawner } from "../src/harness/spawner.ts";
+import { MachineOwner, unavailableShare } from "../src/machine.ts";
+import { noticeRows, type NoticeFeedDeps } from "../src/notice-feed.ts";
+import { makeHostPeRoutes } from "../src/pe-routes.ts";
+import { createReceiptExport } from "../src/receipt-export.ts";
+import { ActionJournalService } from "../src/receipt-services.ts";
+import { unreadLeg } from "../src/update-reader.ts";
+import {
+  detachedBridge,
+  liftLegs,
+  machineOwner,
+  registryService,
+  type PromiseMachineSources,
+} from "./effect-test.ts";
+
+const feedDeps: NoticeFeedDeps[] = [];
+vi.mock("../src/notice-feed.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/notice-feed.ts")>();
+  return {
+    ...actual,
+    noticeRows: vi.fn(actual.noticeRows),
+    createNoticeFeed: (deps: NoticeFeedDeps) => {
+      feedDeps.push(deps);
+      return actual.createNoticeFeed(deps);
+    },
+  };
+});
+
+const update = {
+  plan: null,
+  receipt: null,
+  requestId: null,
+  admittedPlanId: null,
+  planLeg: unreadLeg(),
+  receiptLeg: unreadLeg(),
+  automatic: false,
+};
+const sources = (census: { failing: boolean }): PromiseMachineSources => ({
+  actions: async () => [],
+  host: async () => {
+    throw Error("no host record");
+  },
+  peers: async () => [],
+  sessions: async () => {
+    if (census.failing) throw Error("census unavailable");
+    return [];
+  },
+  documents: async () => {
+    throw Error("no documents");
+  },
+  holdings: async () => null,
+  attachments: async () => [],
+  years: async () => [2026],
+  providers: async () => ({ providers: [] }),
+  update: {
+    automaticPending: () => false,
+    announce: () => {},
+    setAutomatic: async () => update,
+    current: () => update,
+    refresh: async () => update,
+    apply: async () => update,
+  },
+  share: unavailableShare,
+  targets: { targets: () => [], subscribe: () => () => {} },
+});
+
+test("a Machine sampling tick moves only the sample; an actionable change moves the revision once", async () => {
+  const census = { failing: false };
+  const machine = machineOwner(sources(census), { periodMs: 60_000 });
+  const stamps: ClockStamp[] = [];
+  const stop = machine.observe((_, clock) => stamps.push(clock));
+  try {
+    const at = async () => {
+      await machine.refresh();
+      return stamps.at(-1)!;
+    };
+    const first = await at();
+    const sampled = await at();
+    // Same sessions, new observedAtUtc: a new sample, no actionable revision.
+    expect(sampled).toEqual({ revision: first.revision, sample: first.sample + 1 });
+    census.failing = true;
+    const failed = await at();
+    expect(failed.revision).toBe(first.revision + 1);
+    const again = await at();
+    expect(again.revision).toBe(failed.revision);
+    expect(again.sample).toBeGreaterThan(failed.sample);
+  } finally {
+    stop();
+  }
+});
+
+test("one Machine census builds its rows once, purely, and commits frame and rows atomically", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "pe-notice-census-"));
+  const previousLocalAppData = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = directory;
+  try {
+    // effect-edge: island, phase 5
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const events = yield* PubSub.unbounded<HostBridgeEvent>();
+          const bridge = detachedBridge({
+            events,
+            list: Effect.succeed([]),
+            snapshot: () => Effect.succeed({ connected: false }),
+            subscribe: () => () => {},
+          });
+          const telemetry = createReceiptExport({
+            journal: yield* ActionJournalService,
+            root: stateFixture(directory),
+            stamps: { host: null, web: null },
+          });
+          yield* Effect.addFinalizer(() => Effect.promise(() => telemetry.close()));
+          const { notices, machineSpec, shell } = yield* makeHostPeRoutes(
+            "http://127.0.0.1:0",
+            bridge,
+            registryService(),
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            telemetry,
+          ).pipe(
+            Effect.provide(HostDocumentMarks.none),
+            Effect.provide(HomeFiles.layer(hostState().home)),
+            Effect.provide(PictureCaptureStore.layer()),
+          );
+          const census = { failing: false };
+          const live = Context.get(
+            yield* Layer.build(
+              MachineOwner.layer(liftLegs(sources(census)), {
+                ...machineSpec.options,
+                periodMs: 60_000,
+              }),
+            ),
+            MachineOwner,
+          );
+          const deps = feedDeps.at(-1)!;
+          const project = vi.spyOn(shell, "project");
+          notices.start();
+          yield* live.refresh;
+          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 120)));
+          // The builder is pure: building the feed touches no shell state.
+          project.mockClear();
+          deps.build();
+          expect(project).not.toHaveBeenCalled();
+          const before = shell.read();
+          vi.mocked(noticeRows).mockClear();
+          census.failing = true;
+          vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+          try {
+            yield* live.refresh;
+            // Inside the 50 ms settle the census has committed nothing: frame and rows are both old.
+            expect(project).not.toHaveBeenCalled();
+            expect(shell.read().Machine).toBe(before.Machine);
+            expect(shell.read().Attention).toBe(before.Attention);
+            vi.advanceTimersByTime(60);
+          } finally {
+            vi.useRealTimers();
+          }
+          expect(vi.mocked(noticeRows)).toHaveBeenCalledTimes(1);
+          // One commit carries the new frame and the rows built for it.
+          expect(project).toHaveBeenCalledTimes(1);
+          const [, rows, frame] = project.mock.calls[0]!;
+          expect(frame?.kind).toBe("success");
+          expect(rows).toEqual(vi.mocked(noticeRows).mock.results[0]!.value);
+          const after = shell.read();
+          expect(after.Machine).not.toBe(before.Machine);
+          expect(after.Machine.outcome).toMatchObject({
+            kind: "success",
+            value: { legs: { sessions: { error: "Error: census unavailable" } } },
+          });
+          notices.close();
+        }),
+      ).pipe(
+        Effect.provide(ActionJournalService.live(null, stateFixture(directory))),
+        Effect.provide(Spawner.live),
+        Effect.provide(NodeServices.layer),
+      ),
+    );
+  } finally {
+    if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA = previousLocalAppData;
+    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(
+      () => {},
+    );
+  }
+}, 30_000);

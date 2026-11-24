@@ -145,7 +145,7 @@ export const readingRequestSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("threads") }),
   /**
    * One harness thread's events from the host log (`host-log.ts`): each `event` frame is one
-   * HarnessEvent and carries its log `id`. With no cursor, or one older than retention, the first
+   * HarnessEvent and carries its log `id`. With no cursor, or one past retention, the first
    * frame is a `gap` carrying the cursor: read the thread body, then apply events by `seq`.
    * `after` is this key's own cursor: a tab's one stream carries many log tails, so the cursor
    * rides the key, and a follower resumes by subscribing again after the last id it saw.

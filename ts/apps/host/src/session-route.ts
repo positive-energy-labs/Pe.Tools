@@ -1,7 +1,7 @@
 import { readHoldings } from "./holdings-reading.ts";
 import { Effect, Option } from "effect";
 import { NodeServices } from "@effect/platform-node";
-import { OwnerReads, type OwnerValue } from "@pe/runtime";
+import { Demand, type DemandValue } from "@pe/runtime";
 import {
   canonicalRouteInput,
   type SdkSessionSelection,
@@ -158,11 +158,11 @@ function sdkReadingArgs(request: SdkReading): string[] {
 }
 
 /** One SDK observation owner; the browser's former fleet timer lives here. */
-const sdkReads = new OwnerReads();
+const sdkReads = new Demand();
 export function observeSdkReading(
   request: SdkReading,
   readMachine: () => Machine,
-  accept: (value: OwnerValue<unknown>) => void,
+  accept: (value: DemandValue<unknown>) => void,
   subscribe: (notify: () => void) => () => void = () => () => {},
 ) {
   return sdkReads.observe(

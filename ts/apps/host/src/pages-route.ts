@@ -58,7 +58,7 @@ import {
 } from "@pe/agent-contracts";
 import { z } from "zod";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
-import { resourceSnapshot, type OwnerValue } from "@pe/runtime";
+import { resourceSnapshot, type DemandValue } from "@pe/runtime";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import {
@@ -1048,7 +1048,7 @@ export function createPagesHandler(
    */
   const observeTarget = (
     slug: string,
-    publish: (result: OwnerValue<PageTargetReading>) => void,
+    publish: (result: DemandValue<PageTargetReading>) => void,
   ) => {
     let closed = false;
     let turn = 0;

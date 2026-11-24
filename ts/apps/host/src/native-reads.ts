@@ -16,6 +16,7 @@ import {
   decodePreparedRead,
 } from "../../../packages/host-internal/src/read-admission.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
+import { READ_VALUE_BYTES } from "@pe/host-internal/reads/evaluator";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
 import { CANCEL_OPERATION_KEY } from "./bridge.ts";
 
@@ -31,7 +32,7 @@ export const NativeReadLimits = Context.Reference<{
     entries: 64,
     joiners: 256,
     keyBytes: 1024 * 1024,
-    resultBytes: 32 * 1024 * 1024,
+    resultBytes: READ_VALUE_BYTES,
   }),
 });
 
@@ -55,11 +56,12 @@ export class NativeReads extends Context.Service<
     readonly join: <A>(
       read: PreparedRead<A>,
       session: string,
+      /** The open document's key, or null for a non-document target; part of the flight identity. */
+      documentKey: string | null,
       owner?: RequestIdentityData,
       waitForRetirement?: boolean,
       demand?: ReadingDemand,
       label?: string,
-      documentKey?: string,
     ) => Effect.Effect<NativeAnswer<A>, DoorFailure>;
     readonly state: (owner: RequestIdentityData) => CausalTerminalState;
     readonly settle: (owner: RequestIdentityData) => Effect.Effect<CausalTerminalState>;
@@ -95,15 +97,15 @@ export class NativeReads extends Context.Service<
       const join = Effect.fn("NativeReads.join")(function* <A>(
         read: PreparedRead<A>,
         session: string,
+        documentKey: string | null,
         owner?: RequestIdentityData,
         waitForRetirement = false,
         demand?: ReadingDemand,
         label?: string,
-        documentKey?: string,
       ) {
         const descriptor = read.descriptor;
         const identity = canonicalJson(
-          Schema.decodeUnknownSync(Schema.Json)([descriptor, documentKey ?? null]),
+          Schema.decodeUnknownSync(Schema.Json)([descriptor, documentKey]),
         );
         if (Buffer.byteLength(identity) > limits.keyBytes)
           return yield* busy("Native read identity exceeds its byte bound");
@@ -168,7 +170,7 @@ export class NativeReads extends Context.Service<
                       },
                     },
                     label,
-                    documentKey,
+                    documentKey ?? undefined,
                   ),
                 );
                 if (Exit.isFailure(acquired)) {

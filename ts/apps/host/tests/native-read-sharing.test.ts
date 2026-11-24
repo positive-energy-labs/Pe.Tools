@@ -398,7 +398,7 @@ effectTest(
         schemas.request,
         schemas.response,
       );
-      const pending = yield* reads.join(read, "session").pipe(Effect.result, Effect.forkScoped);
+      const pending = yield* reads.join(read, "session", null).pipe(Effect.result, Effect.forkScoped);
       yield* until(() => jobs.length === 1);
       yield* answer(0, { systems: "invalid", elements: [] });
       yield* Deferred.succeed(jobs[0]!.terminal, "native-acknowledged");
@@ -439,7 +439,7 @@ effectTest(
         {
           resolve: () => Effect.die("unused"),
           read: () =>
-            Effect.flatMap(RequestIdentity, (owner) => reads.join(prepared, "session", owner)),
+            Effect.flatMap(RequestIdentity, (owner) => reads.join(prepared, "session", null, owner)),
         },
         reads,
       );
@@ -472,7 +472,7 @@ effectTest(
         {
           resolve: () => Effect.die("unused"),
           read: () =>
-            Effect.flatMap(RequestIdentity, (owner) => reads.join(prepared, "session", owner)),
+            Effect.flatMap(RequestIdentity, (owner) => reads.join(prepared, "session", null, owner)),
         },
         reads,
       );
@@ -481,7 +481,7 @@ effectTest(
         .nativeRead!.read({ key: "revit.detail.space-scene", input: {}, scope: {} })
         .pipe(Effect.provideService(RequestIdentity, identity), Effect.forkScoped);
       yield* until(() => jobs.length === 1);
-      const other = yield* reads.join(prepared, "session", peer).pipe(Effect.forkScoped);
+      const other = yield* reads.join(prepared, "session", null, peer).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       expect((yield* reads.retained).joiners).toBe(2);
       yield* Effect.promise(() => owner.requestStop());
@@ -503,9 +503,9 @@ effectTest(
     Effect.gen(function* () {
       const { reads, jobs, cancels, cancelWaiters } = yield* makeHarness(true);
       const read = yield* prepare();
-      const one = yield* reads.join(read, "session").pipe(Effect.forkScoped);
+      const one = yield* reads.join(read, "session", null).pipe(Effect.forkScoped);
       yield* until(() => jobs.length === 1);
-      const two = yield* reads.join(read, "session").pipe(Effect.forkScoped);
+      const two = yield* reads.join(read, "session", null).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       expect((yield* reads.retained).joiners).toBe(2);
       yield* Fiber.interrupt(one);
@@ -521,7 +521,7 @@ effectTest(
         problem: "native.unknown",
       } as DoorFailure);
       yield* Effect.yieldNow;
-      const refused = yield* reads.join(read, "session").pipe(Effect.result);
+      const refused = yield* reads.join(read, "session", null).pipe(Effect.result);
       expect(refused._tag).toBe("Failure");
       if (refused._tag === "Failure") expect(refused.failure._tag).toBe("ReadRetiring");
       expect(jobs).toHaveLength(1);
@@ -539,10 +539,10 @@ effectTest(
     Effect.gen(function* () {
       const { reads, jobs } = yield* harness;
       const input = { nested: { b: 2, a: 1 }, ids: [1, 2] };
-      yield* reads.join(yield* prepare(input), "session").pipe(Effect.forkScoped);
+      yield* reads.join(yield* prepare(input), "session", null).pipe(Effect.forkScoped);
       yield* until(() => jobs.length === 1);
       yield* reads
-        .join(yield* prepare({ ids: [1, 2], nested: { a: 1, b: 2 } }), "session")
+        .join(yield* prepare({ ids: [1, 2], nested: { a: 1, b: 2 } }), "session", null)
         .pipe(Effect.forkScoped);
       for (const read of [
         yield* prepare({ ...input, ids: [2, 1] }),
@@ -550,7 +550,7 @@ effectTest(
         yield* prepare(input, { processIncarnation: { pid: 42, startedAt: 2000 } }),
         yield* prepare(input, { openDocumentLifetime: { openId: "open-b" } }),
       ])
-        yield* reads.join(read, "session").pipe(Effect.forkScoped);
+        yield* reads.join(read, "session", null).pipe(Effect.forkScoped);
       yield* until(() => jobs.length === 5);
       expect((yield* reads.retained).joiners).toBe(6);
     }),
@@ -562,20 +562,20 @@ effectTest(
     Effect.gen(function* () {
       const { reads, jobs, answer, cancels } = yield* harness;
       const prepared = yield* prepare();
-      const old = yield* reads.join(prepared, "session").pipe(Effect.forkScoped);
+      const old = yield* reads.join(prepared, "session", null).pipe(Effect.forkScoped);
       yield* until(() => jobs.length === 1);
       yield* Fiber.interrupt(old);
       yield* until(() => cancels.length === 1);
 
       const abandoned = yield* reads
-        .join(prepared, "session", undefined, true)
+        .join(prepared, "session", null, undefined, true)
         .pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       expect((yield* reads.retained).joiners).toBe(1);
       yield* Fiber.interrupt(abandoned);
       expect((yield* reads.retained).joiners).toBe(0);
 
-      const next = yield* reads.join(prepared, "session", undefined, true).pipe(Effect.forkScoped);
+      const next = yield* reads.join(prepared, "session", null, undefined, true).pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       expect(next.pollUnsafe()).toBeUndefined();
       expect(jobs).toHaveLength(1);
@@ -591,8 +591,8 @@ effectTest("successful values reach surviving joiners and are never cached after
   Effect.gen(function* () {
     const { reads, jobs, answer, cancels } = yield* harness;
     const read = yield* prepare();
-    const leaving = yield* reads.join(read, "session").pipe(Effect.forkScoped);
-    const staying = yield* reads.join(read, "session").pipe(Effect.forkScoped);
+    const leaving = yield* reads.join(read, "session", null).pipe(Effect.forkScoped);
+    const staying = yield* reads.join(read, "session", null).pipe(Effect.forkScoped);
     yield* until(() => jobs.length === 1);
     yield* Fiber.interrupt(leaving);
     yield* answer(0, { result: true });
@@ -600,7 +600,7 @@ effectTest("successful values reach surviving joiners and are never cached after
     expect(cancels).toEqual([]);
     yield* Deferred.succeed(jobs[0]!.terminal, "native-acknowledged");
     yield* Effect.yieldNow;
-    yield* reads.join(read, "session").pipe(Effect.forkScoped);
+    yield* reads.join(read, "session", null).pipe(Effect.forkScoped);
     yield* until(() => jobs.length === 2);
   }),
 );
@@ -609,14 +609,14 @@ effectTest("entry, joiner, encoded key and result bounds refuse without duplicat
   Effect.gen(function* () {
     const { reads, jobs, answer } = yield* harness;
     const read = yield* prepare();
-    const waiting = yield* reads.join(read, "session").pipe(Effect.result, Effect.forkScoped);
+    const waiting = yield* reads.join(read, "session", null).pipe(Effect.result, Effect.forkScoped);
     yield* until(() => jobs.length === 1);
-    expect((yield* reads.join(read, "session").pipe(Effect.result))._tag).toBe("Failure");
+    expect((yield* reads.join(read, "session", null).pipe(Effect.result))._tag).toBe("Failure");
     expect(
-      (yield* reads.join(yield* prepare({ other: true }), "session").pipe(Effect.result))._tag,
+      (yield* reads.join(yield* prepare({ other: true }), "session", null).pipe(Effect.result))._tag,
     ).toBe("Failure");
     expect(
-      (yield* reads.join(yield* prepare({ data: "x".repeat(2000) }), "session").pipe(Effect.result))
+      (yield* reads.join(yield* prepare({ data: "x".repeat(2000) }), "session", null).pipe(Effect.result))
         ._tag,
     ).toBe("Failure");
     expect(jobs).toHaveLength(1);

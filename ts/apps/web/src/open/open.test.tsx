@@ -507,6 +507,7 @@ const accessed = (access: MachineAccess) =>
                   session: "bridge-18244",
                   openId: "18244-hospital",
                   title: "Hospital-MEP_kaitp.rvt",
+                  fence: null,
                   address: null,
                   isFamilyDocument: false,
                   isActive: true,

@@ -10,14 +10,6 @@
     "ts/apps/host/src/shell-state.ts | function target(key: DocumentKey, fence?: OpenFence) {",
     "ts/packages/runtime/src/route-workspace.ts | /** Legacy inspection only. Semantic command and graph inputs use read with their context. */"
   ],
-  "W1-reads-demand": [
-    "ts/apps/host/src/native-reads.ts | documentKey?: string,",
-    "ts/apps/host/src/native-reads.ts | documentKey?: string,",
-    "ts/packages/agent-contracts/src/machine.ts | fence: openFenceSchema.nullable().optional(),",
-    "ts/packages/agent-contracts/src/reading.ts | * HarnessEvent and carries its log `id`. With no cursor, or one older than retention, the first",
-    "ts/packages/host-internal/src/observation-files.ts | *  restart, or an older revision of a settled run) can never finish, so it reads as failed. */",
-    "ts/packages/host-internal/src/reads/door.ts | readonly fence?: boolean;"
-  ],
   "W1-view-broker": [],
   "W2-host-program": [
     "ts/apps/host/src/bridge.ts | /** Document homes for legacy Promise-based host adapters. */",

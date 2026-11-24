@@ -20,7 +20,7 @@ import { commandTool } from "@pe/mcps/product-actions";
 import {
   resourceSnapshot,
   type ResourceObserver,
-  type OwnerValue,
+  type DemandValue,
   type WorkCarriage,
 } from "@pe/runtime";
 import type { BridgeError, RevitBridge } from "@pe/host-internal/bridge";
@@ -239,7 +239,7 @@ export function hostResourceObserver(
   return (request, publish) => {
     const headers = invocationContext()?.headers;
     const key = readingKey(request);
-    const accept = (result: OwnerValue<unknown>) => publish(resourceSnapshot(key, result));
+    const accept = (result: DemandValue<unknown>) => publish(resourceSnapshot(key, result));
     /** Read the host's own HTTP surface once, or on the host's own timer. Never the client's. */
     const oneShot = (
       paths: ReadonlyArray<readonly [string, RequestInit?]>,

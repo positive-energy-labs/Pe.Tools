@@ -341,7 +341,7 @@
     "ts/packages/runtime/src/analytics.ts": 1,
     "ts/packages/runtime/src/invocation-context.browser.ts": 1,
     "ts/packages/runtime/src/invocation-context.ts": 3,
-    "ts/packages/runtime/src/owner-read.ts": 1,
+    "ts/packages/runtime/src/demand.ts": 1,
     "ts/packages/runtime/src/resource-stream.ts": 1,
     "ts/packages/runtime/src/route-scope-gate.ts": 3,
     "ts/packages/runtime/src/route-workspace.ts": 6,

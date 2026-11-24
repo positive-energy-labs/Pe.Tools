@@ -1465,9 +1465,20 @@ function* hostPeRoutes(
   const shell = openShellState();
   const inventoryInput: { current?: object; committed?: object } = {};
   let headInput = {};
-  let committedMachine:
-    | { inputs: Partial<ShellVector>; value: NonNullable<NoticeSources["machine"]> }
-    | undefined;
+  type Census = {
+    inputs: Partial<ShellVector>;
+    roster: object | undefined;
+    heads: object;
+    value: NonNullable<NoticeSources["machine"]>;
+  };
+  let committedMachine: Census | undefined;
+  /** A finished census waiting for the feed's commit, which lands its frame with its rows. */
+  let pendingMachine: Census | undefined;
+  // A census still describes the shell when nothing it read moved since.
+  const holds = (census: Census) =>
+    shell.matches(census.inputs) &&
+    census.roster === inventoryInput.current &&
+    census.heads === headInput;
   const workInputs = () => {
     const current = shell.read();
     return { Inventory: current.Inventory.basis, Threads: current.Threads.basis };
@@ -1476,15 +1487,17 @@ function* hostPeRoutes(
     receipts: Map<string, NoticeSources["receipts"][number]>;
     works?: { inputs: Partial<ShellVector>; value: NoticeSources["works"] };
   } = { receipts: new Map() };
-  const projectNotices = (machine?: NonNullable<NoticeSources["machine"]>) => {
+  /** Pure: the notice rows from the host's own stores and the census they commit with. */
+  const noticeDrafts = () => {
     const works = noticeCache.works;
-    const rows = noticeRows(
+    const pending = pendingMachine && holds(pendingMachine) ? pendingMachine : undefined;
+    return noticeRows(
       {
         threads: threads.historySnapshot(),
         receipts: [...noticeCache.receipts.values()],
         works: works && shell.matches(works.inputs) ? works.value : [],
         machine:
-          machine ??
+          pending?.value ??
           (committedMachine &&
           shell.read().Machine.outcome.kind === "success" &&
           shell.matches(committedMachine.inputs)
@@ -1495,15 +1508,21 @@ function* hostPeRoutes(
       },
       Date.now(),
     );
-    const committedRows = shell.project(
-      threads.shellSnapshot(),
-      rows,
-      machine ? { kind: "success", value: discoveryMachine(machine) } : undefined,
-    );
-    return { id: hostLog.last, rows: committedRows };
   };
   const notices = createNoticeFeed({
-    build: () => projectNotices(),
+    build: () => ({ id: hostLog.last, rows: noticeDrafts() }),
+    // The sole shell.project: one atomic commit of the rows and, after a census, its Machine frame.
+    commit: ({ id, rows }) => {
+      const census = pendingMachine && holds(pendingMachine) ? pendingMachine : undefined;
+      pendingMachine = undefined;
+      const committed = shell.project(
+        threads.shellSnapshot(),
+        [...rows],
+        census && { kind: "success", value: discoveryMachine(census.value) },
+      );
+      if (census) committedMachine = census;
+      return { id, rows: committed };
+    },
     subscribe: (changed) => {
       const receipt = (r: Receipt) => {
         if (r.body.kind !== "action") return;
@@ -1587,8 +1606,8 @@ function* hostPeRoutes(
         return (value) => {
           if (!shell.matches(inputs) || roster !== inventoryInput.current || heads !== headInput)
             return;
-          projectNotices(value);
-          committedMachine = { inputs: { Inventory: inputs.Inventory }, value };
+          // The census commits nothing itself: the feed's one Machine trigger commits it with its rows.
+          pendingMachine = { inputs: { Inventory: inputs.Inventory }, roster, heads, value };
         };
       },
       fault: (fault) =>
