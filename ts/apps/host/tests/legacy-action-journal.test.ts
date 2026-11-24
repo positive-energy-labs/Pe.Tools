@@ -44,3 +44,72 @@ test.each([4, 5, 6, 7])(
     }
   },
 );
+
+test("PU-32: loading pre-retirement receipts preserves terminal verdicts and prevents reapply", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-retained-verdicts-"));
+  const path = join(dir, "journal.jsonl");
+  const states = [
+    { state: "succeeded", result: { written: 42 } },
+    { state: "failed", error: "refused", status: 409 },
+    { state: "running" },
+  ] as const;
+  const caller = { kind: "human", via: "cli" } as const;
+  const admission = (id: string) =>
+    ({ id, key: "test.write", target: { kind: "host" }, input: {} }) as const;
+  const entries = states.flatMap((state) => {
+    const { state: id } = state;
+    const actionId = randomUUID();
+    const requestId = randomUUID();
+    const at = "2026-11-17T22:56:00Z";
+    return [
+      { mapping: [JSON.stringify(["action", id]), actionId] },
+      { mapping: [JSON.stringify(["action-request", id]), requestId] },
+      {
+        receipt: {
+          schema: 1,
+          id: randomUUID(),
+          revision: 1,
+          at,
+          stamp: null,
+          join: { actionId, requestId },
+          body: {
+            kind: "action",
+            value: {
+              ...admission(id),
+              caller,
+              basis: null,
+              startedAt: at,
+              prepared: { state: "ready", value: {} },
+              recovery: [],
+              steps: [],
+              ...state,
+            },
+          },
+        },
+      },
+    ];
+  });
+  await writeFile(
+    path,
+    [{ version: 8 }, ...entries].map((entry) => JSON.stringify(entry)).join("\n") + "\n",
+  );
+  const owner = journalAt(path, Date.now);
+  try {
+    const [success, failure] = states;
+    for (const [id, expected] of [
+      ["succeeded", success],
+      ["failed", failure],
+      ["running", { state: "incomplete", status: 503, result: null }],
+    ] as const) {
+      const row = await owner.recover(id);
+      expect(row).toMatchObject({ ...expected, retirements: "unrecorded" });
+      expect(await owner.invoke(admission(id), { caller, basis: null, resent: true })).toEqual(row);
+    }
+    const persisted = (await readFile(path, "utf8")).trim().split("\n");
+    expect(persisted.at(-1)).toContain('"id":"running"');
+    expect(persisted).toHaveLength(entries.length + 2);
+  } finally {
+    await owner.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -46,10 +46,15 @@ const declareRetirements = (
   );
 };
 /** The positive retirement-completion fact: a recorded `work.retire` step (one per declared scope). */
-const retirementRecorded = (steps: readonly ActionStep[]) =>
+const retirementRecorded = ({ steps, retirements }: Pick<ActionReceipt, "steps" | "retirements">) =>
+  Array.isArray(retirements) &&
   steps.some(
     (step) =>
-      step.state === "succeeded" && step.kind === "publication" && step.key === "work.retire",
+      step.state === "succeeded" &&
+      step.kind === "publication" &&
+      step.key === "work.retire" &&
+      (retirements.every(({ paths }) => paths.length === 0) ||
+        (typeof step.input === "object" && step.input !== null && "work" in step.input)),
   );
 // A row key is any command's: widen the catalog so an uncatalogued key reads undefined.
 const catalogAxes: Readonly<Record<string, { readonly effect: string }>> = commandCatalogAxes;
@@ -1608,6 +1613,7 @@ export class ActionJournal implements ReceiptReader {
         throw error;
       }
       this.notify();
+      let declarationFailure: { error: unknown } | undefined;
       const save = (update: (current: ExecutableActionReceipt) => ExecutableActionReceipt) =>
         this.serial(async () => {
           row = executableActionReceiptSchema.parse(this.rows.get(row.id) ?? row);
@@ -1794,7 +1800,6 @@ export class ActionJournal implements ReceiptReader {
             }
             yield* io(async () => {
               // Persistence is outside the effect catch: a missing receipt never proves no dispatch.
-              let declarationFailure: { error: unknown } | undefined;
               await save((current) => {
                 const steps = current.steps.map(
                   (held): ActionStep =>
@@ -1884,10 +1889,14 @@ export class ActionJournal implements ReceiptReader {
       if (readOwner) this.readOwners.set(row.id, readOwner);
       const settleExit = async (exit: Exit.Exit<unknown, unknown>) => {
         const descendants = await readOwner?.settle();
-        const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+        const error = declarationFailure
+          ? declarationFailure.error
+          : Exit.isFailure(exit)
+            ? Cause.squash(exit.cause)
+            : undefined;
         let finished = {
           ...unsettled(row),
-          ...(Exit.isSuccess(exit)
+          ...(Exit.isSuccess(exit) && !declarationFailure
             ? settle(true, row.steps, { kind: "returned", result: exit.value })
             : {
                 ...settle(validated, row.steps, { kind: "threw", error })!,
@@ -1904,6 +1913,7 @@ export class ActionJournal implements ReceiptReader {
         return this.serial(async () => {
           const next = actionReceiptSchema.parse({
             ...finished,
+            ...(declarationFailure ? { retirements: "unrecorded" } : {}),
             steps: interruptedSteps(finished.steps),
           });
           try {
@@ -2038,7 +2048,7 @@ export class ActionJournal implements ReceiptReader {
       }));
     }
     // A declaration that owes nothing still completes: the empty fact keeps the row from owing.
-    if (!steps.length && Array.isArray(row.retirements) && !retirementRecorded(row.steps))
+    if (!steps.length && Array.isArray(row.retirements) && !retirementRecorded(row))
       steps.push({
         id: randomUUID(),
         kind: "publication",
@@ -2339,7 +2349,7 @@ export class ActionJournal implements ReceiptReader {
       row.prepared.state === "ready" &&
       row.target.kind !== "unavailable-original" &&
       !row.steps.some((step) => step.state === "unknown" || step.state === "running") &&
-      !retirementRecorded(row.steps)
+      !retirementRecorded(row)
     );
   }
   async reconcile(session?: string): Promise<void> {
@@ -2481,7 +2491,10 @@ export class ActionJournal implements ReceiptReader {
     const changed: ActionReceipt[] = [];
     for (const row of current) {
       let next = row;
-      if (row.retirements === "unrecorded") {
+      if (
+        row.retirements === "unrecorded" &&
+        (row.state === "running" || row.state === "unknown")
+      ) {
         next = {
           ...unsettled(row),
           state: "incomplete",
