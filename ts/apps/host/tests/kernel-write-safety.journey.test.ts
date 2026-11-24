@@ -114,6 +114,12 @@ async function fixture(withPage = false) {
     get target() {
       return socket.target;
     },
+    get otherTarget() {
+      const { openId, key, fence } = socket.openDocuments.find(
+        (doc) => doc.openId === "other-open",
+      )!;
+      return { kind: "document" as const, ref: { ...socket.target, openId }, key, fence };
+    },
     key,
     definition,
     patch,
@@ -267,7 +273,7 @@ test("E2 a repeated action id preserves exact intent and refuses a changed targe
     const response = await f.send({
       id: "plan",
       key: "parameter-links.apply.plan",
-      target: { kind: "document", ref: { ...f.target, openId: "other-open" } },
+      target: f.otherTarget,
       input: {
         work: {
           key: f.key,
