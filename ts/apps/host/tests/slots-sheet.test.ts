@@ -1,3 +1,4 @@
+import { bindingStep } from "@pe/host-internal/command-executor";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import { subjectCode, uniqueIdSchema } from "@pe/agent-contracts";
@@ -5,7 +6,7 @@ import { evaluate, read, type InputPort } from "@pe/host-internal/reads/evaluato
 import { host as rooms } from "@pe/rooms-host/product";
 import { sheetExecutors, sheetWrites } from "../src/slots/sheet.ts";
 import { bindProducts } from "../src/product-runtime.ts";
-import { testOffer } from "./effect-test.ts";
+import { settle, testOffer } from "./effect-test.ts";
 import { selectedAct } from "./bridge-fixture.ts";
 
 // Slice 7, the host half of the sheet slot: what sheet.plan derives from a route's Work, and the Pod's document Work door.
@@ -160,12 +161,15 @@ test("Rooms dispatches by Work route even when the product id differs", async ()
       },
     }) as never;
   const specialized = await executors["sheet.plan"]!.bind(context("rooms"));
-  expect(await specialized.prepare!()).toEqual({ route: "rooms", value: "product" });
+  expect(await settle(bindingStep(() => specialized.prepare?.()))).toEqual({
+    route: "rooms",
+    value: "product",
+  });
   await expect(executors["sheet.plan"]!.bind(context("renamed-rooms"))).rejects.toMatchObject({
     refusal: { code: "sheet.executor-unknown" },
   });
   const generic = await executors["sheet.plan"]!.bind(context("pod.other"));
-  await expect(generic.prepare!()).rejects.toThrow(
+  await expect(settle(bindingStep(() => generic.prepare?.()))).rejects.toThrow(
     "Nothing to write: stage a parameter cell first",
   );
   expect(bind).toHaveBeenCalledTimes(1);

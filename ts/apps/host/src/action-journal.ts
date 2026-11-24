@@ -8,10 +8,16 @@ import type {
   RecordedOutcome,
 } from "@pe/host-internal/command-executor";
 import { claimRejected, type CommandEnvironment } from "./command-executor.ts";
-import { CommandRejected, StepFailure, io, refused } from "@pe/host-internal/command-executor";
+import {
+  CommandRejected,
+  StepFailure,
+  bindingStep,
+  io,
+  refused,
+} from "@pe/host-internal/command-executor";
 import { readJournalSnapshot } from "./journal-snapshot.ts";
 import { recordRead, writeAct } from "./read-fences.ts";
-import { readScope } from "@pe/host-internal/dispatch";
+import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { commandCatalogAxes } from "@pe/agent-contracts/command-axes";
 import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 
@@ -1147,7 +1153,7 @@ export class ActionJournal implements ReceiptReader {
           crossing.caller,
           admission.target,
           readsOnly(admission.key, admission.input),
-          documentKeySchema.safeParse(located.documentKey).data,
+          documentKeySchema.safeParse(located.documentKey).data ?? null,
         ));
       },
       get work() {
@@ -1530,7 +1536,7 @@ export class ActionJournal implements ReceiptReader {
           consumes: structuredClone([...context.consumed, ...(binding.consumes ?? [])]),
           claims: structuredClone(binding.claims ?? []),
           effects: structuredClone(effects),
-          ...(binding.basis === undefined ? {} : { basis: binding.basis }),
+          ...binding.refinement,
         };
         context.consumed = structuredClone(row.consumes);
         context.basis = row.basis;
@@ -1854,35 +1860,34 @@ export class ActionJournal implements ReceiptReader {
           }).catch((error) => console.error("Action cancellation could not be queued", error));
         }
       });
-      const authorized = async () => {
-        await this.export(row.id, "admission.json", {
-          ...admission,
-          consumes: row.consumes,
-          claims: row.claims,
-          effects: row.effects,
-        });
-        await this.gate(row, "authorize");
-        await binding?.preflight?.();
-        await this.waitForTurn(row.id);
+      const authorized = Effect.gen({ self: this }, function* () {
+        yield* io(() =>
+          this.export(row.id, "admission.json", {
+            ...admission,
+            consumes: row.consumes,
+            claims: row.claims,
+            effects: row.effects,
+          }),
+        );
+        yield* io(() => this.gate(row, "authorize"));
+        yield* bindingStep(() => binding?.preflight?.());
+        yield* io(() => this.waitForTurn(row.id));
         if (row.prepared.state !== "ready") {
-          const value = structuredClone(
-            executor.prepared.parse(
-              // Owner ruling 5: only a Read command's prepare is a read for its caller; a write's own
-              // re-read never fences itself.
-              (await (catalogAxes[row.key]?.effect === "Read"
-                ? readScope.run(
-                    (act) => recordRead(row.caller, act),
-                    () => binding?.prepare?.(),
-                  )
-                : binding?.prepare?.())) ?? null,
+          // Only a Read command's prepare records a read for its caller.
+          const caller = row.caller;
+          const value = yield* bindingStep(() => binding?.prepare?.()).pipe(
+            Effect.provideService(
+              NativeReadRecorder,
+              catalogAxes[row.key]?.effect === "Read" ? (act) => recordRead(caller, act) : null,
             ),
+            Effect.map((prepared) => structuredClone(executor.prepared.parse(prepared ?? null))),
           );
-          await this.export(row.id, "preparation.json", value);
-          await save((current) => ({ ...current, prepared: { state: "ready", value } }));
+          yield* io(() => this.export(row.id, "preparation.json", value));
+          yield* io(() => save((current) => ({ ...current, prepared: { state: "ready", value } })));
         }
         validated = true;
-        await this.gate(row, "prepared");
-      };
+        yield* io(() => this.gate(row, "prepared"));
+      });
       // Rule 2g: settle inside the Exit, so every exit (interruption included) commits once.
       const identity = ownerIdentity(row, crossing.parent);
       const readOwner = this.environment?.readOwnership?.open(identity);
@@ -1944,7 +1949,7 @@ export class ActionJournal implements ReceiptReader {
         row.id,
         Effect.uninterruptibleMask((restore) =>
           restore(
-            io(authorized).pipe(
+            authorized.pipe(
               Effect.andThen(() => executor.run(context, execution)),
               Effect.map((result) =>
                 definition.result ? definition.result.parse(result) : result,

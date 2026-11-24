@@ -99,7 +99,6 @@ function TypedPlace({
         ? {
             target: {
               kind: "document" as const,
-              key: history.point.document,
               ref: history.point.history.target,
             },
           }

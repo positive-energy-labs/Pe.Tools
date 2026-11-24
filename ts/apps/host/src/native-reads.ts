@@ -15,6 +15,7 @@ import {
   canonicalJson,
   decodePreparedRead,
 } from "../../../packages/host-internal/src/read-admission.ts";
+import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { READ_VALUE_BYTES } from "@pe/host-internal/reads/evaluator";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
@@ -103,6 +104,7 @@ export class NativeReads extends Context.Service<
         demand?: ReadingDemand,
         label?: string,
       ) {
+        const recorder = yield* NativeReadRecorder;
         const descriptor = read.descriptor;
         const identity = canonicalJson(
           Schema.decodeUnknownSync(Schema.Json)([descriptor, documentKey]),
@@ -278,8 +280,10 @@ export class NativeReads extends Context.Service<
               // arrived while the flight retired, or one with no identity, reads nothing here.
               Effect.tap(() =>
                 Effect.sync(() => {
-                  if (owner && joined.ranOn && !joined.retiring)
-                    recordRead(owner.caller, joined.ranOn);
+                  if (joined.ranOn && !joined.retiring) {
+                    if (recorder === undefined && owner) recordRead(owner.caller, joined.ranOn);
+                    else recorder?.(joined.ranOn);
+                  }
                 }),
               ),
               Effect.onExit((exit) =>

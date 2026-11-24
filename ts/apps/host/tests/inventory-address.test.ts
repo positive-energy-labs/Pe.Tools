@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { readFileSync } from "node:fs";
 import { Schema } from "effect";
@@ -15,6 +18,7 @@ test.each([
   "12345678-abcd-1234-abcd-123456789abc",
 ])("native inventory decodes %s without losing its bindable lifetime", (address) => {
   const key = fixtureDocumentKey("project:unsaved:detached-draft");
+  const fence = fixtureFence({ openId: "detached" });
   const state: BridgeStateSnapshot = {
     activeDocumentCloudModelGuid: null,
     activeDocumentCloudModelUrn: null,
@@ -36,6 +40,7 @@ test.each([
       {
         openId: "detached",
         key,
+        fence,
         title: "Chadds",
         address,
         isFamilyDocument: false,
@@ -63,14 +68,14 @@ test.each([
         sessions: {
           S: {
             kind: "ready",
-            values: [{ key, openId: row.openId, address: null, kind: "project" }],
+            values: [{ key, openId: row.openId, address: null, kind: "project", fence: row.fence }],
           },
         },
       },
     ),
   ).toEqual({
     kind: "resolved",
-    target: { kind: "document", key, ref: { session: "S", openId: "detached" } },
+    target: { kind: "document", key, fence, ref: { session: "S", openId: "detached" } },
   });
 });
 

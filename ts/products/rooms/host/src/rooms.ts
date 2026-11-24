@@ -4,6 +4,7 @@ import {
   command,
   nativeStep,
   refused,
+  io,
   type RetirementDeclaration,
 } from "@pe/host-internal/command-executor";
 import { workHandleSchema } from "@pe/agent-contracts";
@@ -155,8 +156,8 @@ export const roomsSheet =
         const bound = await bind(ctx, "rooms.write", [{ regions }]);
         return {
           ...bound,
-          prepare: async () => {
-            const prepared = await bound.prepare();
+          prepare: Effect.fn("Rooms.prepareSheet")(function* () {
+            const prepared = yield* io(() => bound.prepare());
             const replacement = replacing(prepared);
             if (replacement)
               throw refused(
@@ -165,8 +166,11 @@ export const roomsSheet =
               );
             const { target } = ctx.admission;
             if (target.kind !== "document") throw refused("Exact document target required");
-            const roster = await Effect.runPromise(
-              nativeStep(bridge, { ...target.ref, act: null }, "rooms.roster", {}),
+            const roster = yield* nativeStep(
+              bridge,
+              { ...target.ref, act: null },
+              "rooms.roster",
+              {},
             );
             const { trackedRegionIds, unreadable } =
               nativeResponseSchema("rooms.roster").parse(roster);
@@ -191,7 +195,7 @@ export const roomsSheet =
               request: { regions: regions.filter(({ uniqueId }) => tracked.has(uniqueId)) },
               refused: held,
             };
-          },
+          }),
         };
       },
       run: (ctx, execution) => {

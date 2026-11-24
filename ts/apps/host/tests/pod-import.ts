@@ -1,8 +1,9 @@
+import { bindingStep } from "@pe/host-internal/command-executor";
 import { Effect } from "effect";
 import { z } from "zod";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { installArchive, type TransferOptions } from "../src/pod-transfer.ts";
-import { detachedBridge, pictureCaptures } from "./effect-test.ts";
+import { detachedBridge, pictureCaptures, settle } from "./effect-test.ts";
 import { human } from "./callers.ts";
 import { dirname, join } from "node:path";
 
@@ -40,7 +41,7 @@ export async function prepareImport(request: { archivePath: string; folder?: str
         folder: z.string().optional(),
       }),
     })
-    .parse(await bound.prepare!());
+    .parse(await settle(bindingStep(() => bound.prepare?.())));
   return { bound, archive: prepared.archive };
 }
 

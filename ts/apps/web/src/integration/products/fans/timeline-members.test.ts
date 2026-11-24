@@ -1,7 +1,10 @@
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import type { WorkKey } from "@pe/agent-contracts";
-import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostTimeline } from "../../../../../host/src/reads/work-timeline.ts";
 import type { TimelineClient } from "../../../shell/work-feed-client.ts";
 import { createWitness } from "../../../../tests/integration/products/fans/cutover.test-support.ts";
@@ -153,7 +156,7 @@ test("D25: document-bound Pea opens document Timeline without editable owners", 
       admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
-      target: { kind: "document", ref, key },
+      target: { kind: "document", ref, key, fence: fixtureFence(ref) },
       work: { address: null, open: ref },
       custody: { current: () => true },
     },

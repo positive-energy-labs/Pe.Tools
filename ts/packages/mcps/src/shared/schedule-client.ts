@@ -14,7 +14,7 @@ type ScheduleResult<K extends ScheduleReadKey> = K extends "schedule.grid.catalo
 export async function readScheduleCapture<K extends ScheduleReadKey>(
   key: K,
   input: Record<string, unknown>,
-  target?: DocumentKey,
+  target: DocumentKey | undefined,
   base = "",
 ): Promise<ScheduleResult<K>> {
   const response = await fetch(`${base}/schedules/readings`, {

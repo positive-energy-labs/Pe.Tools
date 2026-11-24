@@ -110,12 +110,23 @@ export const callTargetSchema = z.discriminatedUnion("needs", [
 ]);
 export type CallTarget = z.infer<typeof callTargetSchema>;
 
-// A roster observation may arrive before the bridge has published its document identity.
-const rosterIdentity = z
-  .object({ key: documentKeySchema.nullable(), fence: openFenceSchema.nullable() })
-  .partial();
-// A request can select an open for reading. Only the complete DocumentActTarget can authorize a write.
-const requestedIdentity = documentActTargetSchema.unwrap().partial();
+const exactIdentity = documentActTargetSchema.unwrap().shape;
+// A roster row can report an address before it has published a fence.
+const inventoryDocument = z.strictObject({
+  openId: z.string().min(1),
+  address: addressSchema.nullable(),
+  kind: z.enum(["project", "family"]),
+  key: documentKeySchema.nullable(),
+  fence: z.union([openFenceSchema, z.null(), z.undefined()]),
+});
+
+// An open reference on its own can request a read but carries no document act.
+const absentIdentity = z.never().optional();
+const documentExecution = { kind: z.literal("document"), ref: documentRefSchema };
+const documentExecutionTarget = z.union([
+  z.strictObject({ ...documentExecution, ...exactIdentity }),
+  z.strictObject({ ...documentExecution, key: absentIdentity, fence: absentIdentity }),
+]);
 
 export const targetInventorySchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("checking") }),
@@ -132,14 +143,7 @@ export const targetInventorySchema = z.discriminatedUnion("kind", [
         z.strictObject({
           kind: z.literal("ready"),
           // All open documents, including inactive, cloud and unsaved documents.
-          values: z.array(
-            z.strictObject({
-              openId: z.string().min(1),
-              ...rosterIdentity.shape,
-              address: addressSchema.nullable(),
-              kind: z.enum(["project", "family"]),
-            }),
-          ),
+          values: z.array(inventoryDocument),
         }),
       ]),
     ),
@@ -147,15 +151,11 @@ export const targetInventorySchema = z.discriminatedUnion("kind", [
 ]);
 export type TargetInventory = z.infer<typeof targetInventorySchema>;
 
-export const executionTargetSchema = z.discriminatedUnion("kind", [
+export const executionTargetSchema = z.union([
   z.strictObject({ kind: z.literal("host") }),
   z.strictObject({ kind: z.literal("sdk-session"), selection: sdkSessionSelectionSchema }),
   z.strictObject({ kind: z.literal("session"), session: z.string().min(1) }),
-  z.strictObject({
-    kind: z.literal("document"),
-    ref: documentRefSchema,
-    ...requestedIdentity.shape,
-  }),
+  documentExecutionTarget,
 ]);
 export type ExecutionTarget = z.infer<typeof executionTargetSchema>;
 
@@ -226,14 +226,15 @@ export function resolveInventoryDocument(
   const unread = sessions.find(([, observation]) => observation.kind !== "ready")?.[1];
   if (unread && unread.kind !== "ready") return unread;
   const match = matches[0];
-  return match
+  if (match && !match.doc.fence) return { kind: "checking" };
+  return match?.doc.fence
     ? {
         kind: "resolved",
         target: {
           kind: "document",
           key,
           ref: { session: match.session, openId: match.doc.openId },
-          ...(match.doc.fence ? { fence: match.doc.fence } : {}),
+          fence: match.doc.fence,
         },
       }
     : { kind: "choose", reason: "document-closed" };

@@ -86,14 +86,14 @@ test("a hosted Place owns its lease and a fixture router address inherits its le
       rooms.spec,
       placeInput(address, {
         admission,
-        target: {
-          kind: "document",
-          ref,
-          key,
-          fence: fenced
-            ? { incarnationId: ref.session, openId: ref.openId, keyEpoch: 0 }
-            : undefined,
-        },
+        target: fenced
+          ? {
+              kind: "document",
+              ref,
+              key,
+              fence: { incarnationId: ref.session, openId: ref.openId, keyEpoch: 0 },
+            }
+          : { kind: "document", ref },
       }),
       {
         live: true,

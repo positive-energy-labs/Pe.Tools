@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { targetInventory, retainTargetInventory } from "#/host/resource-state";
 import { expect, test } from "vite-plus/test";
 import {
@@ -17,7 +20,10 @@ test("a route key resolves the same document after a reopen", () => {
   const cut = (openId: string): Extract<TargetInventory, { kind: "ready" }> => ({
     kind: "ready",
     sessions: {
-      revit: { kind: "ready", values: [{ key, openId, address: null, kind: "project" }] },
+      revit: {
+        kind: "ready",
+        values: [{ key, openId, fence: fixtureFence({ openId }), address: null, kind: "project" }],
+      },
     },
   });
   expect(parseTarget(key)).toBe(key);
@@ -92,7 +98,15 @@ test("N4: a fresh page mid-read (machine census busy, nothing kept) binds the li
     sessions: {
       one: {
         kind: "ready" as const,
-        values: [{ key, openId: "doc", address: null, kind: "project" as const }],
+        values: [
+          {
+            key,
+            openId: "doc",
+            fence: fixtureFence({ openId: "doc" }),
+            address: null,
+            kind: "project" as const,
+          },
+        ],
       },
     },
   };
@@ -109,7 +123,7 @@ test("N4: a fresh page mid-read (machine census busy, nothing kept) binds the li
         kind: "ready" as const,
         values: [
           ...live.sessions.one.values,
-          { openId: "b", address: null, kind: "project" as const },
+          { openId: "b", address: null, key: null, fence: null, kind: "project" as const },
         ],
       },
     },
@@ -166,7 +180,15 @@ test("target facts survive a refetch and an incomplete session but not a confirm
     sessions: {
       one: {
         kind: "ready" as const,
-        values: [{ key, openId: "doc", address: null, kind: "project" as const }],
+        values: [
+          {
+            key,
+            openId: "doc",
+            fence: fixtureFence({ openId: "doc" }),
+            address: null,
+            kind: "project" as const,
+          },
+        ],
       },
     },
   };

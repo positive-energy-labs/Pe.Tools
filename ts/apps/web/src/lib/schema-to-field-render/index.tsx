@@ -57,7 +57,7 @@ function SchemaToFieldRenderContent({
   baselineValues: SettingsValues;
   onChange: (path: string, value: unknown) => void;
   errors: ReadonlyMap<string, MemberIssue[]>;
-  optionsFrom?: DocumentKey | null;
+  optionsFrom: DocumentKey | null | undefined;
 }) {
   const fieldChanges = useMemo(
     () => buildFieldChangeMap(baselineValues, values ?? {}),

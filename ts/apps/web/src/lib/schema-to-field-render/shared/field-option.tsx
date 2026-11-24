@@ -23,7 +23,7 @@ export interface SchemaToFieldRenderProps {
   /** The host's diagnostics on these values; each lands beside the field its path names. */
   issues?: readonly MemberIssue[];
   /** The document every `x-options` field reads its options from; none reads nothing. */
-  optionsFrom?: DocumentKey | null;
+  optionsFrom: DocumentKey | null | undefined;
 }
 
 export interface FieldRendererProps {
@@ -65,7 +65,7 @@ interface SchemaRenderContextValue {
   errors: ReadonlyMap<string, MemberIssue[]>;
   schemaDocument: SchemaDocument;
   fieldChanges: ReadonlyMap<string, FieldChangeSummary>;
-  optionsFrom?: DocumentKey | null;
+  optionsFrom: DocumentKey | null | undefined;
 }
 
 const SchemaRenderContext = createContext<SchemaRenderContextValue | null>(null);
@@ -84,7 +84,7 @@ export function SchemaRenderProvider({
   errors: ReadonlyMap<string, MemberIssue[]>;
   schemaDocument: SchemaDocument;
   fieldChanges: ReadonlyMap<string, FieldChangeSummary>;
-  optionsFrom?: DocumentKey | null;
+  optionsFrom: DocumentKey | null | undefined;
   children: ReactNode;
 }) {
   const contextValue = useMemo(

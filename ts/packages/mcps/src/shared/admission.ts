@@ -109,12 +109,13 @@ function targetFor(key: string, needs: string, context: AdmissionContext): Execu
     return { kind: "session", session: context.bridgeSessionId };
   if (!context.openDocumentId)
     throw Error(`'${key}' requires an exact open document; there is no active-document fallback`);
-  return {
-    kind: "document",
+  const target = {
+    kind: "document" as const,
     ref: { session: context.bridgeSessionId, openId: context.openDocumentId },
-    ...(context.documentKey ? { key: documentKeySchema.parse(context.documentKey) } : {}),
-    ...(context.documentFence ? { fence: context.documentFence } : {}),
   };
+  return context.documentKey && context.documentFence
+    ? { ...target, key: documentKeySchema.parse(context.documentKey), fence: context.documentFence }
+    : target;
 }
 
 export async function runCapability(

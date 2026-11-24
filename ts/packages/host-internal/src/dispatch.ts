@@ -8,7 +8,6 @@ import type {
 } from "./request-contracts.d.ts";
 import { Clock, Context, Deferred, Effect, Exit, Queue, Ref, Schema } from "effect";
 import { randomUUID } from "node:crypto";
-import { AsyncLocalStorage } from "node:async_hooks";
 import type {
   DocumentActTarget,
   DocumentRef,
@@ -19,7 +18,7 @@ import { documentActTargetSchema } from "@pe/agent-contracts";
 import { resolveDocumentAct } from "@pe/agent-contracts/target";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import type { HostSessionScope } from "@pe/host-contracts/operation-types";
+import type { BridgeReadSelection } from "./bridge.ts";
 import type { ReadingDemand } from "./native-read.ts";
 import { isReadEffect } from "@pe/host-contracts/contracts";
 import type {
@@ -36,12 +35,9 @@ type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };
  * Owner ruling 5: who remembers a catalogued read's confirmed open. The journal sets it around an
  * action's prepare, so a plan's read (any reader, not only shared flights) fences its caller's write.
  */
-// effect-edge: als-crossing
-export const readScope = new AsyncLocalStorage<(act: DocumentActTarget) => void>();
-export const NativeReadRecorder = Context.Reference<((act: DocumentActTarget) => void) | undefined>(
-  "NativeReadRecorder",
-  { defaultValue: () => undefined },
-);
+export const NativeReadRecorder = Context.Reference<
+  ((act: DocumentActTarget) => void) | null | undefined
+>("NativeReadRecorder", { defaultValue: () => undefined });
 
 export type ShellDispatchPort = {
   capture(target: DocumentActTarget): ShellDispatchFence;
@@ -986,7 +982,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       bridgeSessionId?: string,
       openDocumentId?: string | null,
       requestId?: string,
-      readKey?: HostSessionScope["documentKey"],
+      read: BridgeReadSelection = { kind: "unkeyed" },
     ) {
       // The SDK adapter supplies one exact attachment. Census goes through `list`.
       // `op.cancel` is the exception in two ways: the request it names picks the session (an
@@ -1032,7 +1028,15 @@ export const makeDispatcher = (ports: DispatchPorts) =>
 
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.flatMap(
-          enqueue(session, operationKey, payload, documentAct, readKey, openDocumentId, requestId),
+          enqueue(
+            session,
+            operationKey,
+            payload,
+            documentAct,
+            typeof read === "string" ? read : null,
+            openDocumentId,
+            requestId,
+          ),
           (handle) => restore(handle.answer),
         ),
       );
@@ -1043,7 +1047,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       operationKey: string,
       payload: unknown,
       documentAct: DocumentActTarget | null,
-      readKey: HostSessionScope["documentKey"],
+      readKey: string | null,
       openDocumentId?: string | null,
       requestId?: string,
       demand?: ReadingDemand,
@@ -1100,7 +1104,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       // `leave` is installed to retire it, and the waiter is interruptible only while it waits.
       const command = ports.command();
       const recorder = yield* NativeReadRecorder;
-      const reader = writes ? undefined : (recorder ?? readScope.getStore());
+      const reader = writes ? undefined : recorder;
       const script =
         operationKey === "scripting.execute" && payload && typeof payload === "object"
           ? payload
@@ -1245,7 +1249,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
-      readKey?: HostSessionScope["documentKey"],
+      read: BridgeReadSelection = { kind: "unkeyed" },
     ) {
       if (operationKey === CANCEL_OPERATION_KEY)
         return yield* Effect.fail(
@@ -1259,7 +1263,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         payload,
         // A handle is a read's door: it names no act.
         null,
-        readKey,
+        typeof read === "string" ? read : null,
         openDocumentId,
         requestId,
         demand,

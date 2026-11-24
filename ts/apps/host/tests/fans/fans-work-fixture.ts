@@ -125,11 +125,12 @@ export async function nativeFixture(
     );
     const row = connection.openDocuments.find((doc) => doc.openId === connection.target.openId);
     const docKey = fixtureDocumentKey(address ?? row?.key ?? connection.target);
+    if (!row?.fence) throw Error("Fans fixture requires an exact open fence");
     const target = {
       kind: "document" as const,
       ref: connection.target,
       key: docKey,
-      fence: row?.fence ?? undefined,
+      fence: row.fence,
     };
     const key = bindWork("duct-systems", docKey);
     const journal = journalAt(join(dir, "actions.jsonl"), Date.now);

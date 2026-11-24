@@ -1075,7 +1075,7 @@ function handoverCommand(read: SdkReceiptReader) {
               },
             };
       return {
-        basis,
+        refinement: { basis },
         effects: [
           {
             kind: "session",
@@ -1178,7 +1178,7 @@ function cleanupCommand(read: SdkReceiptReader, peaWork: string) {
         if (open) guardDiscard(ctx.caller, [open], "cleanup");
       }
       return {
-        basis: releaseBasis(ctx, id),
+        refinement: { basis: releaseBasis(ctx, id) },
         claims: [{ kind: "reconciliation", id }],
         effects: [
           ...(acquired.document

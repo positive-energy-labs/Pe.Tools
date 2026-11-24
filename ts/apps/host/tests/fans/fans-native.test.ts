@@ -12,6 +12,7 @@ import {
   HOST_RPC_DOCUMENT_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { sdkSessions } from "../native-receipt-fixture.ts";
+import { writeAct } from "../../src/read-fences.ts";
 import { nativeFixture } from "./fans-native.fixture.ts";
 
 const terminalSubject = elementSubject(closedFan(100).nodes.find((node) => node.id === 3)!);
@@ -191,6 +192,11 @@ test.each(["human", "pea"] as const)(
     );
     expect((await f.saved.view(work.key, "fans"))?.handle).toEqual(work);
     expect((await f.saved.view({ ...f.key, route: "fans" }, "fans"))?.handle).toEqual(fans.handle);
+    if (caller.kind === "pea")
+      expect(writeAct(caller, f.target, false)).toEqual({
+        key: f.target.key,
+        fence: f.target.fence,
+      });
     // The human must review its own Plan before applying a Pea-derived scope.
     if (actor === "pea") {
       await command(f, "human-preview", "sheet.plan", work);

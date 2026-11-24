@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 /**
  * ADR 0030 rules 2, 4 and 8, step 4: one generic executor over `catalogWorkCommands`, not one adapter per op.
  * The boundary parses the Work; `prepare` reads the owner's base (what the model holds now) through its one
@@ -66,7 +67,7 @@ export function catalogWorkExecutors(
             const { doc } = ctx.admission.input as { doc: unknown };
             return {
               effects: [{ kind: "document", ref: target }],
-              prepare: async () => {
+              prepare: Effect.fn("CatalogWork.prepare")(function* () {
                 // K3 / ADR 0030 rule 8: governor keeps data-table apply refused until root accepts the class
                 // falsifier (keyed-write-coverage.test.ts) and the fresh DataTableKeyedApplyTests. The keyed derive
                 // below is complete; this line is the only gate.
@@ -77,8 +78,8 @@ export function catalogWorkExecutors(
                   );
                 try {
                   // The owner's declared base, through the one fenced project Read owner (no capture).
-                  const reader = await projectReader(bridge, target, deps, documentKey);
-                  const observed = await reader.read(work.base.op, work.base.input(doc));
+                  const reader = yield* projectReader(bridge, target, deps, documentKey);
+                  const observed = yield* reader.read(work.base.op, work.base.input(doc));
                   const before = work.base.project(observed, doc);
                   const replacement =
                     owner === "parameter-links"
@@ -106,7 +107,7 @@ export function catalogWorkExecutors(
                     throw refused(error.message, "catalog.refused");
                   throw error;
                 }
-              },
+              }),
             };
           },
           run: (ctx, execution) => {

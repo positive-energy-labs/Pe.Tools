@@ -524,3 +524,24 @@ export const recordedNativeJson = (value: unknown, what: string) =>
   );
 export const recordedNativeArgs = (request: NativeReadInput) =>
   recordedNativeJson(request.input, "input");
+
+export type Selection = { input: RecordedInput; scope: string; op?: string };
+export type SelectRecorded<R = never> = <A, I>(
+  selection: () => Selection,
+  codec: Schema.Codec<A, I>,
+  live: () => Effect.Effect<A, DoorFailure, R>,
+) => Effect.Effect<A, DoorFailure, R>;
+
+export const captureSelector =
+  (writer: RecordingWriter, observed?: TakingObserver): SelectRecorded =>
+  (selection, codec, live) => {
+    const { input, scope, op } = selection();
+    return captureInput(writer, input, scope, codec, live(), observed, op);
+  };
+
+export const replaySelector =
+  <R = never>(reader: RecordingReader, bindings: ReadonlyMap<string, string>): SelectRecorded<R> =>
+  (selection, codec) => {
+    const { input, scope } = selection();
+    return replayInput(reader, input, scope, codec, bindings.get(inputBindingKey(input, scope)));
+  };

@@ -21,7 +21,10 @@ import { RevitBridge } from "@pe/host-internal/bridge";
 import { SdkDriver } from "../src/sdk-session.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { connectTestBridge, selectedAct } from "./bridge-fixture.ts";
 import { RevitBridgeLive } from "../src/bridge.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
@@ -112,7 +115,12 @@ test("/call cannot record the requested open when the script reply omits it", as
     const response = await send({ scriptContent: "Result(1);", permissionMode: "ReadOnly" });
     expect(response.status).toBe(200);
     const ref = { session: "bridge-a", openId: "open-a" };
-    const target = { kind: "document" as const, ref, key: fixtureDocumentKey(ref) };
+    const target = {
+      kind: "document" as const,
+      ref,
+      key: fixtureDocumentKey(ref),
+      fence: fixtureFence(ref),
+    };
     expect(() => writeAct(pea(), target, false)).toThrow("Read this document before writing it");
   });
 });

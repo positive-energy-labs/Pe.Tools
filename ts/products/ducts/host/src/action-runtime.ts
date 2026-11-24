@@ -16,9 +16,11 @@ import { admittedCommandReadIdentity } from "@pe/host-internal/command-read-iden
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { z } from "zod";
+import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
   command,
+  io,
   nativeStep,
   actFor,
   refused,
@@ -260,7 +262,8 @@ function ductActionExecutor(
         },
       ],
       effects: phase === "apply" ? [{ kind: "document" as const, ref: target }] : [],
-      prepare: async () => {
+      prepare: Effect.fn("Ducts.prepare")(function* () {
+        const recorder = yield* NativeReadRecorder;
         const ductsScope = doc.writeIntent.edit?.value;
         const fanScope = fans.writeIntent.edit?.value;
         // The Work schema decoded each group SubjectRef; the engine speaks the group's own key.
@@ -271,12 +274,12 @@ function ductActionExecutor(
         };
         // 2b's refusal-aware layer over the owner-keyed firm file (the Pod firm door reads the same file).
         // The plan prices under the same tiers the sheet labels: the target model's project home, then the firm file.
-        const pointer = (await runPods(bridge.list))
+        const pointer = (yield* bridge.list)
           .flatMap((session) => session.state?.openDocuments ?? [])
           .find((open) => open.openId === target.openId)?.projectHome;
         const settings = readSettingTiers("ducts", pointer);
         const firm = firmLayer(
-          resolveFirm(await runPods(deps.files.firm("ducts")), ductsFirmSchema, {}),
+          resolveFirm(yield* deps.files.firm("ducts"), ductsFirmSchema, {}),
           settings,
         );
         const criteria = resolveCriteria(workLayer(design), firm);
@@ -300,13 +303,16 @@ function ductActionExecutor(
                   .pipe(Effect.provideService(RequestIdentity, identity)),
               ),
               Effect.map((answer) => nativeResponseSchema(key).parse(answer.value)),
+              Effect.provideService(NativeReadRecorder, recorder ?? null),
             ),
           );
-        const { flow } = await acquireSnapshotInputs(settings, (slots) =>
-          readNative("ducts.snapshot.roster", {
-            ...(Object.keys(slots).length ? { slots } : {}),
-            selector: { kind: "roster" },
-          }),
+        const { flow } = yield* io(() =>
+          acquireSnapshotInputs(settings, (slots) =>
+            readNative("ducts.snapshot.roster", {
+              ...(Object.keys(slots).length ? { slots } : {}),
+              selector: { kind: "roster" },
+            }),
+          ),
         );
         const read = (selector: Record<string, unknown>): Promise<DuctSnapshot> =>
           readNative(selector.kind === "roster" ? "ducts.snapshot.roster" : "ducts.snapshot.walk", {
@@ -320,25 +326,27 @@ function ductActionExecutor(
                 : selector,
             slots: flow.slots,
           });
-        const snapshot = await action.snapshot(intent, read);
-        const derived = await action.derive({
-          flow,
-          intent,
-          read,
-          readNative,
-          snapshot,
-          design,
-          doc,
-          fans,
-          firm,
-          pointer,
-          deps,
-          runPods,
-          bridge,
-          appliedAt,
-        });
+        const snapshot = yield* io(() => action.snapshot(intent, read));
+        const derived = yield* io(() =>
+          action.derive({
+            flow,
+            intent,
+            read,
+            readNative,
+            snapshot,
+            design,
+            doc,
+            fans,
+            firm,
+            pointer,
+            deps,
+            runPods,
+            bridge,
+            appliedAt,
+          }),
+        );
         return { process, ...derived, replacement };
-      },
+      }),
     };
   };
   const run = (ctx: CommandContext, execution: ActionExecution, phase: Phase) =>

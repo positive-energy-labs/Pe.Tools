@@ -3,7 +3,10 @@ import { hostState } from "../../../host/src/host-ownership.ts";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { fixtureTimeline } from "../shell/fixture-work-door";
 import { testAddress, testAdmission, withTestHistory } from "../shell/route-address.test-support";
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture";
 import { refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { snapshot as workSnapshot } from "../../../host/tests/host-read-graph.test-support";
@@ -262,7 +265,7 @@ async function journey(module: TypedRoute = fans) {
   );
   const input: Omit<PlaceInput, "address"> = {
     admission: testAdmission,
-    target: { kind: "document", ref, key: documentKey },
+    target: { kind: "document", ref, key: documentKey, fence: fixtureFence(ref) },
     fixture: null,
     work: { address: path, open: ref },
     custody: { current: () => current },
@@ -628,7 +631,12 @@ test("JM H01/H13 hide one document, inspect another and reopen the first named W
     const otherPath = path.replace("Chadds", "Other") as typeof path;
     const otherRef = { ...ref, openId: "other-model" };
     const other = j.mount(false, {
-      target: { kind: "document", ref: otherRef, key: fixtureDocumentKey(otherPath) },
+      target: {
+        kind: "document",
+        ref: otherRef,
+        key: fixtureDocumentKey(otherPath),
+        fence: fixtureFence(otherRef),
+      },
       work: { address: otherPath, open: otherRef },
     });
     await vi.waitFor(() => expect(other.owner()?.absent).toBe(true));

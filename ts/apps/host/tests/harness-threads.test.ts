@@ -561,7 +561,7 @@ test.each([
                 id: phase,
                 // Slice 7: the sheet pair replaced the ducts losses pair (sheet.plan / sheet.apply).
                 key: `sheet.${phase === "preview" ? "plan" : "apply"}`,
-                target: { kind: "document", ref: target, key: documentKey },
+                target: { kind: "document", ref: target, key: documentKey, fence: document.fence },
                 input: { work },
               },
               { caller: resolved.caller, basis: null },

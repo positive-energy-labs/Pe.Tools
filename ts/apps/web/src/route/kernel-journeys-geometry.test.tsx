@@ -23,7 +23,10 @@ import { kernelPane } from "#/frame/chrome";
 import { SubjectDoor } from "@pe/web-kernel/shell/subject";
 import { typedSubjectDoor } from "../shell/typed-mount.ts";
 import { workFingerprintSchema } from "@pe/agent-contracts";
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture";
 const io = vi.hoisted(() => ({ call: vi.fn(), orbit: null as Scene3DProps["orbit"] | null }));
 vi.mock("#/host/client", () => ({ callHostRpc: io.call }));
 vi.mock("../scene/artifact", () => ({ fetchSceneArtifact: async () => new ArrayBuffer(0) }));
@@ -169,6 +172,7 @@ function pictureJourney() {
           kind: "document",
           ref: { session: "h04", openId },
           key: pictureDocumentKey(openId),
+          fence: fixtureFence({ session: "h04", openId }),
         },
         fixture: null,
         work: { address: null, open: null },

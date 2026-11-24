@@ -4,7 +4,11 @@ import type { BridgeStateSnapshot, Lane, ValidationIssue } from "@pe/host-contra
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { DocumentActTarget, DocumentRef } from "@pe/agent-contracts";
 import type { QueueHolder } from "@pe/agent-contracts/value";
-import type { NativeDispatchHandle, ShellDispatchPort } from "./dispatch.ts";
+import type {
+  BridgeError as DispatchError,
+  NativeDispatchHandle,
+  ShellDispatchPort,
+} from "./dispatch.ts";
 import type { ReadingDemand } from "./native-read.ts";
 import type { DoorFailure } from "./request-contracts.d.ts";
 
@@ -136,6 +140,9 @@ export function staleBy(event: HostBridgeEvent) {
 }
 
 // Exact attachment registry. Session selection belongs to the SDK.
+/** An asserted key, or a call that selects only an open/session without asserting a key. */
+export type BridgeReadSelection = string | { readonly kind: "unkeyed" };
+
 export class RevitBridge extends Context.Service<
   RevitBridge,
   {
@@ -147,7 +154,7 @@ export class RevitBridge extends Context.Service<
       bridgeSessionId?: string,
       openDocumentId?: string | null,
       requestId?: string,
-      readKey?: HostSessionScope["documentKey"],
+      read?: BridgeReadSelection,
     ) => Effect.Effect<
       {
         value: unknown;
@@ -168,13 +175,15 @@ export class RevitBridge extends Context.Service<
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
-      readKey?: HostSessionScope["documentKey"],
+      read?: BridgeReadSelection,
     ) => Effect.Effect<NativeDispatchHandle, DoorFailure>;
     readonly observeHolder: (session: string, notify: (holder: QueueHolder) => void) => () => void;
     readonly bindShellDispatch?: (owner: ShellDispatchPort) => () => void;
     readonly documentAddress: (ref: DocumentRef) => string | null | undefined;
     /** Retire only a host-queued request; never send op.cancel to Revit. */
-    readonly cancelQueued: (requestIds: Promise<readonly string[]>) => Promise<void>;
+    readonly cancelQueued: (
+      requestIds: Effect.Effect<readonly string[], DispatchError>,
+    ) => Effect.Effect<void, DispatchError>;
     readonly snapshot: (bridgeSessionId?: string) => Effect.Effect<BridgeSessionView>;
     readonly list: Effect.Effect<readonly BridgeSessionView[]>;
     readonly lastRegistrationRefusal: Effect.Effect<string | null>;

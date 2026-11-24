@@ -8,6 +8,11 @@ import allowances from "./compatibility.baseline.json" with { type: "json" };
 const compatibility = /^(?:\/\/[\s/]*|\/\*+\s*|\*\s*).*\b(?:legacy|older)\b/i;
 const optionalIdentity =
   /\b\w*(?:identity|fence|basis|documentKey|documentAct|\bact)\s*(?:\?\s*:|:\s*[^;]*(?:\.optional\s*\())/i;
+const partialSchema = /\.partial\s*\(/;
+const partialIdentity =
+  /\bPartial\s*<.*(?:DocumentActTarget|DocumentKey|OpenFence|HostSessionScope|["'](?:key|documentKey|documentAct|identity|fence|basis)["'])/;
+const optionalIdentityType =
+  /\?\s*:\s*(?:DocumentKey\b|OpenFence\b|HostSessionScope\[["']documentKey["']\])/;
 const fenceFallback = /\?\?\s*document\??\.fence\b/;
 const retainedPermission = /^\/\/ Greenfield exception: no writer emits this kind/;
 const retainedText = /"Legacy Full-access approval is historical evidence only/;
@@ -38,6 +43,9 @@ test("compatibility comments and optional identity allowances can only shrink", 
       if (
         compatibility.test(line) ||
         optionalIdentity.test(line) ||
+        partialSchema.test(line) ||
+        partialIdentity.test(line) ||
+        optionalIdentityType.test(line) ||
         fenceFallback.test(line) ||
         retainedPermission.test(line) ||
         retainedText.test(line) ||
@@ -50,8 +58,12 @@ test("compatibility comments and optional identity allowances can only shrink", 
   }
   const expected = new Map<string, number>();
   // A slice's merge must remove entries from its bucket as the code disappears.
-  for (const hit of Object.values(allowances).flat())
-    expected.set(hit, (expected.get(hit) ?? 0) + 1);
+  for (const bucket of Object.values(allowances)) {
+    for (const entry of bucket) {
+      const hit = typeof entry === "string" ? entry : entry.hit;
+      expected.set(hit, (expected.get(hit) ?? 0) + 1);
+    }
+  }
   expect(
     [...actual].filter(([hit, count]) => (expected.get(hit) ?? 0) < count),
     "New occurrences",

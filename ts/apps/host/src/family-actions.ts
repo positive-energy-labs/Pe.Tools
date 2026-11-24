@@ -3,7 +3,7 @@ import { authorSchema } from "@pe/agent-contracts";
 import { currentDocument as current, lifetime } from "./document-lifetime.ts";
 import { createHash } from "node:crypto";
 import { NodeFileSystem } from "@effect/platform-node";
-import { Effect, type FileSystem } from "effect";
+import { Cause, Effect, type FileSystem } from "effect";
 import type { RunPods } from "@pe/host-internal/pod-runner";
 import {
   sameCaller,
@@ -66,7 +66,8 @@ import type {
   RevitCatalogLoadedFamilies,
   RevitMatrixLoadedFamilies,
 } from "@pe/host-contracts/generated";
-import { documentHomes, invokeBridge as invoke } from "./bridge.ts";
+import { readBridge } from "./bridge.ts";
+import { targetHomes } from "@pe/host-internal/target-homes";
 import { type RevitBridge } from "@pe/host-internal/bridge";
 import { assertFresh, type DocumentMarks } from "./document-marks.ts";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
@@ -81,7 +82,7 @@ import {
   type CommandExecutor,
 } from "@pe/host-internal/command-executor";
 import { z } from "zod";
-import type { Consumed as Dependency, WorkHandle } from "@pe/agent-contracts";
+import { consumedSchema, type Consumed as Dependency, type WorkHandle } from "@pe/agent-contracts";
 import type { NativeProcess } from "./native-receipts.ts";
 import {
   composedSpec,
@@ -192,23 +193,23 @@ const familyMember = (modelJson: string) => {
 };
 
 /** A draft saved as a member says what it is, whatever `$schema` it carried. */
-const podContext = async (
+const podContext = (
   deps: PodDependencies,
   bridge: RevitBridge["Service"],
   target?: DocumentRef,
-): Promise<PodContext> => ({
-  ...(await documentHomes(bridge, {
+): Effect.Effect<PodContext> =>
+  targetHomes(bridge, {
     bridgeSessionId: target?.session,
     openDocumentId: target?.openId,
-  })),
-  podsRoot: deps.podsRoot,
-  ...(target
-    ? {
-        invokeBridge: (key: string, payload: unknown) =>
-          Effect.tryPromise({ try: () => invoke(bridge, target, key, payload), catch: (e) => e }),
-      }
-    : {}),
-});
+  }).pipe(
+    Effect.map((resolved) => ({
+      ...resolved,
+      podsRoot: deps.podsRoot,
+      ...(target
+        ? { invokeBridge: (key: string, input: unknown) => readBridge(bridge, target, key, input) }
+        : {}),
+    })),
+  );
 
 const diagnosticLine = (d: { code: string; path: string; message: string }) =>
   `${d.code} · ${d.path} — ${d.message}`;
@@ -480,10 +481,13 @@ export function familyExecutors(
   deps: FamilyActionDependencies = {},
 ) {
   const podsFor = (ctx: CommandContext) =>
-    podContext(
+    runPods(
       deps,
-      bridge,
-      ctx.admission.target.kind === "document" ? ctx.admission.target.ref : undefined,
+      podContext(
+        deps,
+        bridge,
+        ctx.admission.target.kind === "document" ? ctx.admission.target.ref : undefined,
+      ),
     );
   const targetOf = (ctx: CommandContext) => {
     if (ctx.admission.target.kind !== "document")
@@ -681,14 +685,18 @@ export function familyExecutors(
       }
       return (execution.prepared as Plans).kind === "batch" ? aggregate(ctx, results) : results[0];
     });
-  const directPlan = async (ctx: CommandContext, p: Plan, run: PlanRunner) => {
+  const directPlan = Effect.fn("Families.directPlan")(function* (
+    ctx: CommandContext,
+    p: Plan,
+    run: PlanRunner,
+  ) {
     const calls = run(ctx, p);
     let next = calls.next();
     while (!next.done) {
       const { key, input, process } = next.value;
-      await current(bridge, targetOf(ctx), "project", process);
+      yield* io(() => current(bridge, targetOf(ctx), "project", process));
       next = calls.next(
-        await invoke(
+        yield* readBridge(
           bridge,
           targetOf(ctx),
           key,
@@ -698,7 +706,7 @@ export function familyExecutors(
       );
     }
     return next.value;
-  };
+  });
   const adopt = (ctx: CommandContext, id: string, key: string) => {
     const plan = ctx.read.receipts(id)[0];
     if (!plan || plan.key !== key || plan.state !== "succeeded" || plan.prepared.state !== "ready")
@@ -716,7 +724,7 @@ export function familyExecutors(
       ...plan.consumes
         .filter((x) => ["work", "incarnation", "document-mark"].includes(x.kind))
         .map((item) => {
-          if (item.kind !== "work") return item;
+          if (item.kind !== "work") return consumedSchema.parse(item);
           if (!base) {
             const key = workKeySchema.safeParse(item.probe.handle.key);
             if (!key.success) throw refused("The plan uses a retired Work identity");
@@ -823,38 +831,48 @@ export function familyExecutors(
         )) as FamiliesApply.Res.Response;
         const readback: Record<string, unknown> = {},
           names = [...new Set(result.receipts.filter((x) => x.success).map((x) => x.familyName))];
-        if (names.length)
-          yield* io(async () => {
-            try {
-              if (!prepared.readbackWork)
-                throw Error("No reviewed Families reading is available for this apply");
-              const source = await captures.latestFamilies(prepared.readbackWork),
-                target = targetOf(ctx);
-              if (
-                !source ||
-                source.capturedAt !== prepared.readbackTakenAt ||
-                canonicalRouteInput(source.document) !== canonicalRouteInput(target)
-              )
-                throw Error("The reviewed Families reading is no longer the latest saved reading");
-              await current(bridge, target, "project", prepared.process);
-              const at = new Date().toISOString(),
-                observed = (await invoke(bridge, target, "revit.matrix.loaded-families", {
-                  filter: {
-                    categoryNames: source.filter.categoryNames,
-                    familyNames: names,
-                    placementScope: "AllLoaded",
-                  },
-                  budget: { maxEntries: names.length, maxSamplesPerEntry: 1000 },
-                  includeTempPlacement: true,
-                })) as RevitMatrixLoadedFamilies.Res.Response;
-              readback.readback = {
-                id: (await captures.saveFamiliesReadback(source.id, target, names, at, observed))
-                  .id,
-              };
-            } catch (error) {
+        if (names.length) {
+          yield* Effect.gen(function* () {
+            const { readbackWork } = prepared;
+            if (!readbackWork)
+              throw Error("No reviewed Families reading is available for this apply");
+            const source = yield* io(() => captures.latestFamilies(readbackWork));
+            const target = targetOf(ctx);
+            if (
+              !source ||
+              source.capturedAt !== prepared.readbackTakenAt ||
+              canonicalRouteInput(source.document) !== canonicalRouteInput(target)
+            )
+              throw Error("The reviewed Families reading is no longer the latest saved reading");
+            yield* io(() => current(bridge, target, "project", prepared.process));
+            const at = new Date().toISOString();
+            const observed = yield* readBridge<RevitMatrixLoadedFamilies.Res.Response>(
+              bridge,
+              target,
+              "revit.matrix.loaded-families",
+              {
+                filter: {
+                  categoryNames: source.filter.categoryNames,
+                  familyNames: names,
+                  placementScope: "AllLoaded",
+                },
+                budget: { maxEntries: names.length, maxSamplesPerEntry: 1000 },
+                includeTempPlacement: true,
+              },
+            );
+            readback.readback = {
+              id: (yield* io(() =>
+                captures.saveFamiliesReadback(source.id, target, names, at, observed),
+              )).id,
+            };
+          }).pipe(
+            Effect.catchCause((cause) => {
+              const error = Cause.squash(cause);
               readback.readbackError = `Families applied, but their loaded-project values could not be verified: ${error instanceof Error ? error.message : String(error)}`;
-            }
-          });
+              return Effect.void;
+            }),
+          );
+        }
         results.push({
           executionContext: targetOf(ctx),
           native: result,
@@ -942,17 +960,20 @@ export function familyExecutors(
         { kind: "document" as const, ref: bound.target },
         ...(await outputs(ctx, sourceOutputs)),
       ],
-      prepare: async () => {
+      prepare: Effect.fn("Families.prepareApply")(function* () {
         const intents = plan
           ? [plan]
-          : await Promise.all(
-              submitted.sealed.map(async (source) => {
-                const prepared = await review.compile(source, bound.process);
-                return {
-                  prepared: { state: "ready" as const, value: prepared },
-                  result: await directPlan(ctx, prepared, review.preview),
-                };
-              }),
+          : yield* Effect.all(
+              submitted.sealed.map((source) =>
+                Effect.gen(function* () {
+                  const prepared = yield* io(async () => review.compile(source, bound.process));
+                  return {
+                    prepared: { state: "ready" as const, value: prepared },
+                    result: yield* directPlan(ctx, prepared, review.preview),
+                  };
+                }),
+              ),
+              { concurrency: "unbounded" },
             );
         const items = intents.flatMap((intent) =>
           selectApply(ctx, intent, input.include, bound.process, review.projectDoc),
@@ -961,7 +982,7 @@ export function familyExecutors(
         return input.sources || (!input.source && !input.plan) || adopted?.kind === "batch"
           ? { kind: "batch", items }
           : items[0];
-      },
+      }),
     };
   };
   const familiesPlan = command(commands["families.plan"], plansSchema, {
@@ -1359,14 +1380,17 @@ export async function readFamily(
   const scope = workKeySchema.parse(raw.scope);
   if (!raw.target) throw refused("A document key is required for a live Family reading");
   const { key: documentKey, ref: target } = raw.target;
-  const reader = await projectReader(bridge, target, deps, documentKey);
+  const reader = await runPods(deps, projectReader(bridge, target, deps, documentKey));
   if (!deps.workspace) throw refused("Route Work is unavailable");
   // Legacy inspection is outside graph/command replay; the typed reading owns tracked Work input.
   const view = await deps.workspace.readUncaptured(scope, "parameter-links");
   if (!view) throw refused("Author this route's Work before reading it");
   const document = parameterLinksRouteState.schema.parse(view.doc);
   const { evaluate } = familyReads["parameter-links.read"].input.parse(input);
-  const stored = await reader.read("revit.detail.parameter-links", { includeEvaluation: false });
+  const stored = await runPods(
+    deps,
+    reader.read("revit.detail.parameter-links", { includeEvaluation: false }),
+  );
   // Evaluate the profile apply would send: staged ids laid over the stored profile, never staged ids alone.
   const profile = evaluate
     ? (() => {
@@ -1378,7 +1402,10 @@ export async function readFamily(
       })()
     : null;
   const data = profile
-    ? await reader.read("revit.apply.parameter-links.preview", { profile, reconcile: false })
+    ? await runPods(
+        deps,
+        reader.read("revit.apply.parameter-links.preview", { profile, reconcile: false }),
+      )
     : stored;
   const reading: FamilyCapture["reading"] = {
     kind: "parameter-links",
@@ -1410,13 +1437,13 @@ const storedProfile = (detail: unknown): ParameterLinkProfile | null =>
  * document mark, around each native read. The reading above captures through it; the catalog plan reads
  * the stored profile through it and captures nothing.
  */
-export async function projectReader(
+export const projectReader = Effect.fn("Families.projectReader")(function* (
   bridge: RevitBridge["Service"],
   target: DocumentRef,
   deps: FamilyActionDependencies,
   key: DocumentKey,
 ) {
-  const { session: original, process } = await lifetime(bridge, target, "project", deps);
+  const { session: original, process } = yield* io(() => lifetime(bridge, target, "project", deps));
   const marks = deps.marks!;
   const capturedAt = new Date().toISOString();
   const fence = async () => {
@@ -1430,14 +1457,14 @@ export async function projectReader(
       throw refused("The reading document key changed", "document-closed");
     assertFresh(marks, target, capturedAt);
   };
-  const read = async (key: string, input: unknown) => {
-    await fence();
-    const result = await invoke(bridge, target, key, input);
-    await fence();
+  const read = Effect.fn("Families.readProject")(function* (key: string, input: unknown) {
+    yield* io(fence);
+    const result = yield* readBridge(bridge, target, key, input);
+    yield* io(fence);
     return result;
-  };
+  });
   return { process, capturedAt, fence, read };
-}
+});
 
 /** What a families.read receipt carries for the observation it bound at a Work revision. */
 export const familiesReadResult = (

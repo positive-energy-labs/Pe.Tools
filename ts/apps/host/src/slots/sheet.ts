@@ -16,6 +16,7 @@ import {
   command,
   nativeStep,
   actFor,
+  bindingStep,
   refused,
   type CommandExecutor,
 } from "@pe/host-internal/command-executor";
@@ -144,12 +145,12 @@ function parameterExecutor(
         throw refused(`Route ${work.key.route} declares no sheet slot`, "sheet.undeclared");
       return {
         effects: [{ kind: "document", ref: target }],
-        prepare: async () => {
+        prepare: Effect.fn("Sheet.prepare")(function* () {
           const writes = sheetWrites(sheet, doc);
           if (!writes.length)
             throw refused("Nothing to write: stage a parameter cell first", "sheet.empty");
-          const reader = await projectReader(bridge, target, deps, documentKey);
-          const read = (await reader.read(PLAN_LEAF, { edits: writes.map(planEdit) })) as PlanData;
+          const reader = yield* projectReader(bridge, target, deps, documentKey);
+          const read = (yield* reader.read(PLAN_LEAF, { edits: writes.map(planEdit) })) as PlanData;
           const refusals = read.results.filter((r) => !r.ok);
           if (refusals.length)
             throw refused(
@@ -176,7 +177,7 @@ function parameterExecutor(
             request,
             before: read.results.map((r) => r.current),
           };
-        },
+        }),
       };
     },
     run: (ctx, execution) => {
@@ -237,10 +238,14 @@ export function sheetExecutors(
           const bound = await (owner ? owner[key] : parameters).bind(ctx);
           return {
             ...bound,
-            prepare: async () => ({
-              route: owner ? route : null,
-              value: await bound.prepare?.(),
-            }),
+            prepare: () =>
+              Effect.map(
+                bindingStep(() => bound.prepare?.()),
+                (value) => ({
+                  route: owner ? route : null,
+                  value,
+                }),
+              ),
           };
         },
         run: (ctx, execution) => {
