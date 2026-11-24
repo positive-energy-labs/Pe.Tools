@@ -26,7 +26,7 @@ import type { PlacesFile } from "@pe/agent-contracts";
 export type ShellRoster = Readonly<{
   documents: readonly {
     readonly key: DocumentKey;
-    readonly fence?: OpenFence | null;
+    readonly fence: OpenFence | null;
   }[];
   sessions: unknown;
   lineage: readonly DocumentLineageEvent[];
@@ -47,7 +47,7 @@ type Shared = {
 type Update = Partial<{
   Machine: ReadingOutcome<unknown, string>;
   Inventory: ReadingOutcome<
-    Omit<ShellRoster, "lineage"> & { saveAs?: readonly DocumentLineageEvent[] },
+    Omit<ShellRoster, "lineage"> & { saveAs: readonly DocumentLineageEvent[] },
     string
   >;
   Places: ReadingOutcome<PlacesFile, string>;
@@ -137,6 +137,53 @@ const immutable = <T>(value: T): T => {
   return copy;
 };
 
+/**
+ * The part of an Inventory reading an act fences on: which documents are open, under which
+ * lifetimes, and the Save As chain. `sessions` is a Revit sample (active view, change revision)
+ * that readers see and no act depends on.
+ */
+const inventoryIdentity = (outcome: Required<Update>["Inventory"]) =>
+  outcome.kind === "success"
+    ? {
+        documents: outcome.value.documents.map(({ key, fence }) => ({ key, fence })),
+        saveAs: outcome.value.saveAs,
+      }
+    : null;
+
+type BridgeMessage = {
+  readonly sessionId: string;
+  readonly kind: string;
+  readonly openDocumentIds?: readonly string[];
+};
+
+/**
+ * Which bridge messages could have moved a document lifetime since the roster was last ingested.
+ * A state-sync that repeats its session's open lifetimes is a sample, so it leaves native sends alone.
+ * A Save As keeps its open lifetime; the dispatcher checks that exact fence against live state.
+ */
+export function createLifetimeWatch() {
+  const lifetimes = new Map<string, string>();
+  let moved = false;
+  let since = new WeakSet<object>();
+  return {
+    note(message: BridgeMessage) {
+      const lifetime =
+        message.kind === "state-sync" && message.openDocumentIds
+          ? JSON.stringify(message.openDocumentIds)
+          : undefined;
+      if (lifetime === undefined || lifetimes.get(message.sessionId) !== lifetime) {
+        moved = true;
+        since = new WeakSet();
+      }
+      if (lifetime === undefined) lifetimes.delete(message.sessionId);
+      else lifetimes.set(message.sessionId, lifetime);
+      since.add(message);
+    },
+    /** True while the last ingested message predates the latest lifetime move. */
+    unseen: (ingested: object | undefined) => moved && !(ingested && since.has(ingested)),
+  };
+}
+
 type Subscriber = {
   send: (transfer: ShellTransfer) => void;
   ready: boolean;
@@ -181,6 +228,8 @@ export function createShellState({ incarnation, initial, persist, now }: Options
   let applyingLineage = false;
   const start = basis(incarnation, 0, 0);
   let bases: ShellVector = immutable(entries(() => start));
+  // The Inventory basis at which identity last moved. Only `commit` advances it.
+  let inventoryFloor = start;
   const outcomes: Required<Update> = {
     Machine: { kind: "failure", error: "Machine has not published" },
     Inventory: { kind: "failure", error: "Inventory has not published" },
@@ -266,6 +315,15 @@ export function createShellState({ incarnation, initial, persist, now }: Options
       shared = next;
     }
     if (!changed.length) return bases;
+    if (
+      changed.includes("Inventory") &&
+      (roll ||
+        !isDeepStrictEqual(
+          inventoryIdentity(nextCut.Inventory.outcome),
+          inventoryIdentity(cut.Inventory.outcome),
+        ))
+    )
+      inventoryFloor = committedBases.Inventory;
     bases = committedBases;
     cut = nextCut;
     const transfer = immutable({
@@ -290,7 +348,9 @@ export function createShellState({ incarnation, initial, persist, now }: Options
     if (
       required.some((d) => {
         const stamp = reads[d];
-        return !stamp || compareBasis(stamp, bases[d]) !== 0;
+        // Inventory publishes samples too, so its read holds from the last identity move on.
+        const floor = d === "Inventory" ? inventoryFloor : bases[d];
+        return !stamp || compareBasis(stamp, bases[d]) > 0 || compareBasis(stamp, floor) < 0;
       })
     )
       return refuse("stale-basis");
@@ -425,6 +485,7 @@ export function createShellState({ incarnation, initial, persist, now }: Options
   }
   return {
     full,
+    lifetimes: createLifetimeWatch(),
     read: () => cut,
     matches(reads: Partial<ShellVector>) {
       return shellDomains.every((domain) => {
@@ -489,14 +550,12 @@ export function createShellState({ incarnation, initial, persist, now }: Options
         if (known === event.seq && event.seq <= sequence) continue;
         // The SDK numbers every event from 1 in an incarnation. An unseen roster row is fine;
         // a missing event would leave the sequence incomplete. Validate before opening any store.
-        if ((known !== undefined && known !== event.seq) || event.seq !== sequence + 1)
+        if (known !== undefined || event.seq !== sequence + 1)
           throw Error(
             `Document lineage sequence gap or conflict in ${event.incarnationId}: expected ${sequence + 1}, received ${event.seq}`,
           );
         through.set(event.incarnationId, event.seq);
         advanced = true;
-        // Older Places files kept lineage IDs alone. A cumulative SDK snapshot supplies their cursors.
-        if (known !== undefined) continue;
         watermark.set(event.lineageId, event.seq);
         applied.push(event);
         if (event.kind !== "save-as" || event.fromKey === event.toKey) continue;

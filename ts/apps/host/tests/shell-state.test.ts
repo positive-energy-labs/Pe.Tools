@@ -9,7 +9,7 @@ import {
 } from "@pe/agent-contracts";
 import { applyShellTransfer } from "@pe/runtime/resource-stream";
 import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-port";
-import { createShellState, type ShellState } from "../src/shell-state.ts";
+import { createLifetimeWatch, createShellState, type ShellState } from "../src/shell-state.ts";
 import { openShellState } from "../src/places.ts";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { tmpdir } from "node:os";
@@ -280,6 +280,87 @@ test("exact admission preserves unrelated churn, refuses moved bases and stale f
     kind: "refused",
     reason: "stale-revision",
   });
+});
+
+test("a queued act survives Revit samples and refuses a moved key or open lifetime", () => {
+  const shell = owner();
+  const sample = (
+    changeRevision: number,
+    isActive: boolean,
+    document = roster().documents[0]!,
+  ) => ({
+    ...roster(),
+    documents: [document],
+    sessions: { sessions: [{ openDocuments: [{ ...document, changeRevision, isActive }] }] },
+  });
+  shell.ingest(sample(1, true));
+  const queued = reads(shell);
+  const write = { kind: "write-fields" as const, key: fromKey, fields: { mode: "show" } };
+  const target = { key: fromKey, fence: fromFence };
+  shell.ingest(sample(2, false));
+  expect(shell.read().Inventory.basis).not.toEqual(queued.Inventory);
+  expect(shell.read().Inventory.outcome).toMatchObject({
+    value: {
+      sessions: { sessions: [{ openDocuments: [{ changeRevision: 2, isActive: false }] }] },
+    },
+  });
+  expect(shell.dispatch({ reads: queued, target }, () => "sent")).toBe("sent");
+  expect(shell.act({ ...write, expected: 0, reads: queued }).kind).toBe("committed");
+
+  const beforeReopen = reads(shell);
+  shell.ingest(sample(2, false, { key: fromKey, fence: { ...fromFence, openId: "reopened" } }));
+  expect(shell.dispatch({ reads: reads(shell), target }, () => "sent")).toEqual({
+    kind: "refused",
+    reason: "stale-fence",
+  });
+  expect(shell.act({ ...write, expected: 1, reads: beforeReopen })).toEqual({
+    kind: "refused",
+    reason: "stale-basis",
+  });
+  const beforeRekey = reads(shell);
+  shell.ingest(sample(3, true, { key: toKey, fence: toFence }));
+  expect(shell.act({ ...write, expected: 1, reads: beforeRekey })).toEqual({
+    kind: "refused",
+    reason: "stale-basis",
+  });
+});
+
+test("an uningested bridge message refuses a native send only when a lifetime may have moved", () => {
+  const watch = createLifetimeWatch();
+  const sync = (openDocumentIds: string[]) => ({
+    sessionId: "revit",
+    kind: "state-sync",
+    openDocumentIds,
+  });
+  const connected = { sessionId: "revit", kind: "connected" };
+  expect(watch.unseen(undefined)).toBe(false);
+  watch.note(connected);
+  expect(watch.unseen(undefined)).toBe(true);
+  const opened = sync(["open"]);
+  watch.note(opened);
+  expect(watch.unseen(connected)).toBe(true);
+  expect(watch.unseen(opened)).toBe(false);
+  watch.note(sync(["open"]));
+  expect(watch.unseen(opened)).toBe(false);
+  watch.note(sync(["reopened"]));
+  expect(watch.unseen(opened)).toBe(true);
+});
+
+test("a lineage watermark without its incarnation cursor is a gap, not a skip", async () => {
+  const shell = createShellState({
+    incarnation: 1,
+    initial: {
+      places: { places: [], fields: {} },
+      lineage: { [lineage.lineageId]: lineage.seq },
+      selected: null,
+      disposition: {},
+    },
+    persist: () => {},
+    now: () => 1000,
+  });
+  await expect(shell.ingest(roster(toKey, [lineage]))).rejects.toThrow(
+    "Document lineage sequence gap or conflict in revit: expected 1, received 1",
+  );
 });
 
 test("bootstrap and rollover are full, and a gap cannot install a cut", () => {
