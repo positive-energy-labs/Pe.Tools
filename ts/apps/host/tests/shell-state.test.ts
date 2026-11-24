@@ -59,16 +59,22 @@ test("Save As publishes the destination and fields in one commit, once", async (
     const frames: ShellTransfer[] = [];
     shell.subscribe((frame) => frames.push(frame));
     await shell.ingest(roster());
+    const queued = reads(shell);
+    await shell.ingest({ ...roster(), sessions: { sessions: [{ openDocuments: [] }] } });
+    expect(reads(shell).Inventory).not.toEqual(queued.Inventory);
     expect(
       shell.act({
         kind: "write-fields",
         key: fromKey,
         expected: 0,
-        reads: reads(shell),
+        reads: queued,
         fields: { note: "parked" },
       }).kind,
     ).toBe("committed");
     const pre = reads(shell);
+    expect(
+      shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: pre }, () => "sent"),
+    ).toBe("sent");
     const before = frames.length;
     let dispatched = false;
     await expect(shell.ingest(roster(toKey, [lineage]))).rejects.toThrow("durable store move");
@@ -107,6 +113,16 @@ test("Save As publishes the destination and fields in one commit, once", async (
       throw Error("An already applied lineageId must not re-enter the stores");
     });
     expect(places(shell).fields[toKey]).toEqual({ revision: 2, value: { note: "updated" } });
+    expect(
+      shell.act({
+        kind: "write-fields",
+        key: fromKey,
+        park: true,
+        expected: 0,
+        reads: reads(shell),
+        fields: {},
+      }).kind,
+    ).toBe("committed");
     const trace = process.env.PE_SHELL_TRACE;
     if (trace) writeFileSync(trace, JSON.stringify(events));
   } finally {
