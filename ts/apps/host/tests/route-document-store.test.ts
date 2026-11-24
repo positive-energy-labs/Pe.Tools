@@ -134,7 +134,12 @@ test.each(["before", "after"] as const)(
       expect(await recovered.getState(owner)).toEqual(prior);
       expect(await recovered.getState(absent)).toBeNull();
       expect((await recovered.listState!()).records).toMatchObject([{ ...owner, value: prior }]);
-      expect(readdirSync(dir)).toHaveLength(1);
+      // A drained move keeps its landed marker until a shell install settles it.
+      expect(readdirSync(dir).toSorted()).toEqual(
+        point === "before"
+          ? [expect.stringMatching(/^[a-f0-9]{64}\.json$/)]
+          : [expect.stringMatching(/^[a-f0-9]{64}\.json$/), "landed-work-moves.json"],
+      );
     } finally {
       interleave.failPublish = null;
       rmSync(dir, { recursive: true, force: true });
@@ -308,6 +313,37 @@ test("a retry after a failed install keeps its own moved Work, a later write at 
   }
 });
 
+test("a restart between drain and install keeps the landed move, a later write at the old key included", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-save-as-landed-restart-"));
+  try {
+    const { workspace, from, to, move, registrations } = await saveAsFixture(dir);
+    await expect(
+      workspace.applyDocumentLineage([move], () => {
+        throw Error("host died before shell install");
+      }),
+    ).rejects.toThrow("host died before shell install");
+    // The next boot: a fresh store and workspace over the same state root.
+    const store = fileRouteDocumentStore(stateFixture(dir));
+    const rebooted = new RouteWorkspace({ registrations, store });
+    await expect(
+      rebooted.apply(
+        bindWork(from.route, move.from),
+        from.route,
+        "human",
+        [{ path: ["count"], value: 99 }],
+        0,
+      ),
+    ).resolves.toMatchObject({ ok: true });
+    const install = vi.fn();
+    await rebooted.applyDocumentLineage([move], install);
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(await store.getState(to)).toMatchObject({ doc: { count: 7 } });
+    expect(await store.landedMove!()).toBeNull();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a Work move compares the source again before committing", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-work-move-source-race-"));
   try {
@@ -317,6 +353,7 @@ test("a Work move compares the source again before committing", async () => {
     await fileRouteDocumentStore(stateFixture(dir)).setState({ ...from, value: competing });
     expect(
       await store.moveState({
+        lineage: "source-race",
         moves: [
           {
             route: to.route,

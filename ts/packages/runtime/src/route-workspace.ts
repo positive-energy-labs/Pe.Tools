@@ -76,6 +76,8 @@ export interface RouteDocumentStore {
    * a crash leaves every route moved or none (WorkCommit.tla NoSplit).
    */
   moveState(input: {
+    /** The Save As this commit belongs to; drain keeps it as the landed marker. */
+    lineage: string;
     moves: readonly {
       route: string;
       fromTargetKey: string;
@@ -93,6 +95,12 @@ export interface RouteDocumentStore {
     value: unknown;
     reason?: string;
   }): Promise<void>;
+  /**
+   * The lineage whose move drained but whose shell install has not settled it. A store without a
+   * durable root omits both: its workspace dies with it, so no retry outlives the move.
+   */
+  landedMove?(): Promise<string | null>;
+  settleMove?(lineage: string): Promise<void>;
   /** Enumerates canonical persisted records without materializing absent Work. */
   listState?(): Promise<{
     records: { targetKey: string; route: string; value: unknown }[];
@@ -228,13 +236,6 @@ export class RouteWorkspace {
   #lineageBlocked = false;
   /** An occupied-destination refusal, held until a Work write changes the store. */
   readonly #heldLineage = new Map<string, SaveAsOccupied>();
-  /**
-   * Lineages whose Work move committed but whose shell install threw: a retry only installs, so
-   * its own moved Work never reads as an occupied destination (WorkCommit.tla Landed).
-   * ponytail: in-process only; a crash between drain and install with a write at the retired key
-   * before the retry still refuses, upgrade to a durable landed record if that write path opens.
-   */
-  readonly #landedLineage = new Set<string>();
   readonly #listeners = new Set<(event: RouteWorkspaceEvent) => void>();
   readonly #reads = new OwnerReads();
   readonly #acceptedListeners = new Map<string, Set<(ack: WorkWriteAck) => void>>();
@@ -1506,11 +1507,6 @@ export class RouteWorkspace {
   applyDocumentLineage(moves: readonly LineageWorkMove[], publish: () => void): Promise<void> {
     const held = canonicalRouteInput(moves);
     return this.#serialized(async () => {
-      if (this.#landedLineage.has(held)) {
-        publish();
-        this.#landedLineage.delete(held);
-        return;
-      }
       const refusal = this.#heldLineage.get(held);
       if (refusal) throw refusal;
       await this.ready;
@@ -1559,6 +1555,13 @@ export class RouteWorkspace {
       // A round trip (a→b, b→a) folds to a→a: nothing moves, and the shell still installs.
       const moving = planned.filter((move) => move.fromTargetKey !== move.toTargetKey);
       const occupied = moving.filter((move) => move.occupied).map(({ route }) => route);
+      // A retry of this lineage's own drained move (its install threw, the host may have restarted)
+      // only installs: the occupied destination is its own moved Work (WorkCommit.tla landed).
+      if (occupied.length && (await store.landedMove?.()) === held) {
+        publish();
+        await store.settleMove?.(held);
+        return;
+      }
       if (occupied.length) {
         const error = new SaveAsOccupied(occupied);
         this.#heldLineage.set(held, error);
@@ -1566,7 +1569,7 @@ export class RouteWorkspace {
       }
       this.#lineageBlocked = true;
       try {
-        if (moving.length && !(await store.moveState({ moves: moving }))) {
+        if (moving.length && !(await store.moveState({ lineage: held, moves: moving }))) {
           const raced = [];
           for (const { route, toTargetKey } of moving)
             if ((await store.getState({ route, targetKey: toTargetKey })) != null)
@@ -1581,9 +1584,8 @@ export class RouteWorkspace {
           this.#inverses.delete(fromTargetKey);
           this.#inverses.delete(toTargetKey);
         }
-        this.#landedLineage.add(held);
         publish();
-        this.#landedLineage.delete(held);
+        await store.settleMove?.(held);
       } finally {
         this.#lineageBlocked = false;
       }

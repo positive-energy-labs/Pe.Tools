@@ -29,7 +29,8 @@ const moveSchema = z
     "Invalid Work move",
   );
 /** One Save As commits every route's move in this one record (WorkCommit.tla NoSplit). */
-const movesSchema = z.object({ moves: moveSchema.array().min(1) });
+const movesSchema = z.object({ lineage: z.string(), moves: moveSchema.array().min(1) });
+const landedSchema = z.object({ lineage: z.string() });
 type StateRecord = z.infer<typeof recordSchema>;
 
 const isMissing = (error: unknown) =>
@@ -72,6 +73,12 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
     schema: movesSchema,
     segments: () => ["pending-work-moves.json"],
   }).in(root);
+  // A drained move whose shell install has not yet settled it (WorkCommit.tla landed).
+  const landedMove = stateKind({
+    place: () => "Landed Work move",
+    schema: landedSchema,
+    segments: () => ["landed-work-moves.json"],
+  }).in(root);
   const record = (targetKey: string, route: string, value: unknown): StateRecord => ({
     format: "route-state-record-v2",
     targetKey,
@@ -95,7 +102,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
   const recoverMove = () => {
     const raw = readJson(pendingMove.path);
     if (raw === undefined) return;
-    const { moves } = movesSchema.parse(raw);
+    const { lineage, moves } = movesSchema.parse(raw);
     for (const { fromTargetKey, to } of moves) {
       const source = work(fromTargetKey, to.route);
       const destination = work(to.targetKey, to.route);
@@ -111,6 +118,8 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       if (after === undefined) writeState(destination, JSON.stringify(to));
       emitRuntimeTrace(trace, () => ({ kind: "work-move", phase: "replay", route: to.route }));
     }
+    // The landed marker is durable before the record goes, so no crash forgets the move landed.
+    writeState(landedMove, JSON.stringify({ lineage }));
     removeWorkFile(pendingMove.path);
     emitRuntimeTrace(trace, () => ({ kind: "work-move", phase: "drained" }));
   };
@@ -142,7 +151,17 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       const read = readStoredFile(work(targetKey, route));
       return read.kind === "ok" ? read.value.value : null;
     },
-    moveState: async ({ moves }) => {
+    landedMove: async () => {
+      recoverMove();
+      const raw = readJson(landedMove.path);
+      return raw === undefined ? null : landedSchema.parse(raw).lineage;
+    },
+    settleMove: async (lineage) => {
+      const raw = readJson(landedMove.path);
+      if (raw !== undefined && landedSchema.parse(raw).lineage === lineage)
+        removeWorkFile(landedMove.path);
+    },
+    moveState: async ({ lineage, moves }) => {
       recoverMove();
       if (
         !moves.length ||
@@ -164,6 +183,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       writeState(
         pendingMove,
         JSON.stringify({
+          lineage,
           moves: moves.map(({ route, fromTargetKey, toTargetKey, expectedSource }) => ({
             fromTargetKey,
             to: record(toTargetKey, route, expectedSource),
