@@ -1,3 +1,4 @@
+import { makeHostPeRoutes } from "./pe-services.ts";
 import { Option, Stream } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -16,7 +17,6 @@ import { bindRevoke } from "./revoke.ts";
 import { httpProblems } from "./http-problems.ts";
 import {
   addPeHttpRoutes,
-  makeHostPeRoutes,
   peOwnerHandler,
   type HostWork,
   type PeInvocationFactory,

@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import type { DocumentRef } from "@pe/agent-contracts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { refused } from "@pe/host-internal/command-executor";
@@ -6,7 +7,7 @@ import {
   type NativeProcess,
   type SdkReceiptReader,
 } from "./native-receipts.ts";
-import { resolveSdkSession, attachedSession } from "./sdk-session.ts";
+import { sdkSession, SdkSession } from "./sdk-session.ts";
 
 export async function currentDocument(
   bridge: RevitBridge["Service"],
@@ -14,11 +15,12 @@ export async function currentDocument(
   requiredKind: boolean | "project",
   process?: NativeProcess,
 ) {
-  const session = await attachedSession(bridge, { session: target.session }).catch(
-    (error: unknown) => {
-      throw refused(error instanceof Error ? error.message : String(error));
-    },
-  );
+  // effect-edge: island, phase 5
+  const session = await Effect.runPromise(
+    SdkSession.resolve(bridge, { session: target.session }),
+  ).catch((error: unknown) => {
+    throw refused(error instanceof Error ? error.message : String(error));
+  });
   const doc = session.state?.openDocuments.find((d) => d.openId === target.openId);
   if (
     !doc ||
@@ -37,10 +39,13 @@ export async function lifetime(
   requiredKind: boolean | "project",
   deps: { sdk?: SdkReceiptReader },
 ) {
-  const session = await resolveSdkSession(
-    bridge,
-    { bridgeSessionId: target.session, openDocumentId: target.openId },
-    deps.sdk,
+  // effect-edge: island, phase 5
+  const session = await Effect.runPromise(
+    sdkSession(
+      bridge,
+      { bridgeSessionId: target.session, openDocumentId: target.openId },
+      deps.sdk,
+    ),
   );
   await currentDocument(bridge, target, requiredKind);
   if (!session.processId || session.processStartUtcUnixMs == null)

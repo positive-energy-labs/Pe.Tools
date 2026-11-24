@@ -234,8 +234,7 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
   };
 });
 
-/** I removes these legacy callable faces with their L/R consumers. Converted reads use the scoped service below. */
-// One cache for every promise-face call. A fresh Map per call (the old shape) made each admission step
+// One cache for standalone resolution. A fresh Map per call made each admission step
 // spawn `pe-revit doc list --pid`, twice per action. A hit is still checked against the live bridge
 // socket (same session, pid and start) and the process, so a restarted or gone Revit never answers from it.
 const sharedResolutions: ResolutionCache = new Map();
@@ -259,16 +258,6 @@ const resolveSdk = (
   );
 export type SdkSession = Effect.Success<ReturnType<typeof resolveSdkCore>>;
 export const sdkSession = resolveSdk;
-
-/** Transitional: phase 5 I deletes resolveSdkSession with its remaining consumers. Do not add imports. */
-// Existing command consumers share one SDK-owned Promise boundary while the fiber cutover continues.
-const sessionPromise = <A, E>(lookup: Effect.Effect<A, E>) =>
-  // effect-edge: island, phase 5
-  Effect.runPromise(lookup);
-export const resolveSdkSession = (...args: Parameters<typeof resolveSdk>) =>
-  sessionPromise(resolveSdk(...args));
-export const attachedSession = (...args: Parameters<typeof resolveAttachment>) =>
-  sessionPromise(resolveAttachment(...args));
 
 /** Which attachment a caller means: its bridge id, its SDK session id, or either. */
 export type AttachmentTarget = { session: string } | { sdkSession: string } | { id: string };

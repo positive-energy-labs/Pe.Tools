@@ -1,5 +1,5 @@
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
-import { resolveSdkSession, SdkSession } from "./sdk-session.ts";
+import { sdkSession, SdkSession } from "./sdk-session.ts";
 import { createHash } from "node:crypto";
 import { Effect } from "effect";
 import {
@@ -16,7 +16,7 @@ import {
   type RevitDetailSchedules,
   type RevitCatalogSchedules,
 } from "@pe/host-contracts/generated";
-import { invokeBridge as invoke } from "./bridge.ts";
+import { readBridge } from "./bridge.ts";
 import { type RevitBridge } from "@pe/host-internal/bridge";
 import { refused } from "@pe/host-internal/command-executor";
 import {
@@ -70,10 +70,9 @@ export async function readSchedule(
     return captures.scheduleWork(scheduleReads[key].input.parse(raw.input).workspaceId);
   if (!raw.target) throw refused("A document key is required for a live Schedule reading");
   const { key: document, ref: target } = raw.target;
-  await resolveSdkSession(
-    bridge,
-    { documentKey: document, bridgeSessionId: target.session },
-    deps.sdk,
+  // effect-edge: island, phase 5
+  await Effect.runPromise(
+    sdkSession(bridge, { documentKey: document, bridgeSessionId: target.session }, deps.sdk),
   );
   const { session } = await current(bridge, target, document);
   if (!session.processId || session.processStartUtcUnixMs == null)
@@ -86,10 +85,13 @@ export async function readSchedule(
   await current(bridge, target, document, process);
   if (key === "schedule.grid.catalog") {
     scheduleReads[key].input.parse(raw.input ?? {});
-    const catalog = (await invoke(bridge, target, "revit.catalog.schedules", {
-      projection: { view: "Summary" },
-      budget: { maxEntries: 500 },
-    })) as RevitCatalogSchedules.Res.Response;
+    // effect-edge: island, phase 5
+    const catalog = await Effect.runPromise(
+      readBridge<RevitCatalogSchedules.Res.Response>(bridge, target, "revit.catalog.schedules", {
+        projection: { view: "Summary" },
+        budget: { maxEntries: 500 },
+      }),
+    );
     await current(bridge, target, document, process);
     return scheduleCatalogSchema.parse({
       schedules: catalog.entries
@@ -120,9 +122,12 @@ export async function readSchedule(
     },
     budget: { maxRowsPerEntry: input.maxRows },
   };
-  const response = (await invoke(bridge, target, "revit.detail.schedules", {
-    query,
-  })) as RevitDetailSchedules.Res.Response;
+  // effect-edge: island, phase 5
+  const response = await Effect.runPromise(
+    readBridge<RevitDetailSchedules.Res.Response>(bridge, target, "revit.detail.schedules", {
+      query,
+    }),
+  );
   if (response.entries.length !== 1) throw refused("Read requires exactly one resolved schedule");
   const entry = response.entries[0]!;
   if (input.scheduleId != null && entry.scheduleId !== input.scheduleId)

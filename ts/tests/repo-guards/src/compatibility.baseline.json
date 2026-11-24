@@ -21,7 +21,6 @@
     "ts/apps/host/src/pages-route.ts | fence?: OpenFence | null;",
     "ts/apps/host/src/pod-disk-signature.ts | // confirms it outside that tick. Older first observations need only their stat.",
     "ts/apps/host/src/pod-disk-signature.ts | // ponytail: an older file rewritten with identical metadata (a deliberate mtime reset)",
-    "ts/apps/host/src/sdk-session.ts | /** I removes these legacy callable faces with their L/R consumers. Converted reads use the scoped service below. */",
     "ts/apps/host/src/settings.ts | // only older files deliberately rewritten with identical metadata escape it.",
     "ts/apps/host/src/share.ts | // Mutations and reads share one queue so an older status cannot overwrite a newer switch.",
     "ts/apps/host/src/tiered-settings.ts | // that save and the later saves of this file, including after an older undo lands next.",
