@@ -6,8 +6,8 @@ import { Effect } from "effect";
 const unused = (): never => {
   throw Error("This test reads no home file");
 };
-import { expect, test, vi } from "vite-plus/test";
-import type { WorkPath } from "@pe/agent-contracts";
+import { expect, test } from "vite-plus/test";
+import type { CommandExecutor, RecordedOutcome } from "@pe/host-internal/command-executor";
 import { ductActionBody } from "../action-runtime.ts";
 
 /*
@@ -33,14 +33,9 @@ const input = {
   fittings: [{ id: 7, ruleKey: "elbow" }],
 };
 
-async function apply(
-  executor: { run: (ctx: never, execution: never) => Effect.Effect<unknown, unknown> },
-  route: string,
-) {
+async function apply(executor: CommandExecutor, route: string) {
   const key = { binding: "open", route, target: null, open: { session: "A", openId: "doc" } };
-  const retireWork = vi.fn((_key: unknown, _route: string, paths: readonly WorkPath[]) =>
-    Effect.succeed({ retired: [...paths], revision: 2 }),
-  );
+  const outcomes: RecordedOutcome[] = [];
   const ctx = {
     admission: {
       target: { kind: "document", ref: { session: "A", openId: "doc" } },
@@ -55,11 +50,20 @@ async function apply(
       subjects: { [role]: "5" },
       cells: [["roles", role]],
     },
-    step: () => Effect.succeed(answer),
-    retireWork,
+    step: (kind: "native", stepKey: string, stepInput: unknown) =>
+      Effect.sync(() => {
+        outcomes.push({ kind, key: stepKey, input: stepInput, result: answer });
+        return answer;
+      }),
   };
   await Effect.runPromise(executor.run(ctx as never, execution as never) as Effect.Effect<unknown>);
-  return { key, calls: retireWork.mock.calls };
+  // The journal evaluates the declaration over the recorded answer, as recovery would.
+  const declared = executor.retire!(
+    executor.prepared.parse(execution.prepared),
+    outcomes,
+    ctx.admission.input,
+  );
+  return { key, calls: declared.map(({ work, route, paths }) => [work, route, paths]) };
 }
 
 // A fake action that asks to retire one cell of each route, so the runtime's own filter is what is tested.

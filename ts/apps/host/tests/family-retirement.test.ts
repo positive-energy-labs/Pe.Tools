@@ -34,7 +34,12 @@ effectTest(
         mkdtemp(join(tmpdir(), "family-retirement-")),
       );
       const executor = familyExecutors(captureStore(directory), bridge)["families.apply"];
-      const retired: unknown[] = [];
+      const prepared = {
+        kind: "native" as const,
+        process: { pid: 1, processStartUtc: "2026-11-16T17:00:00Z", executable: "Revit.exe" },
+        input: { plan: "reviewed-plan" },
+        retire: family,
+      };
       const execution: ActionExecution = {
         prepared: {
           kind: "native",
@@ -46,10 +51,6 @@ effectTest(
           execute("native-attempt").pipe(
             Effect.tap((result) => Effect.sync(() => options?.check?.(result))),
           ),
-        retireWork: (_key, _route, paths) => {
-          retired.push(...paths);
-          return Effect.succeed({ retired: [...paths], revision: 1 });
-        },
         effect: () => Effect.die("Unexpected effect"),
         publishWork: () => Effect.die("Unexpected publication"),
         recorded: () => undefined,
@@ -85,7 +86,13 @@ effectTest(
         );
       expect(calls).toBe(1);
       expect(result).toMatchObject({ native: answer });
-      expect(retired).toEqual([]);
+      // The journal evaluates the declaration over the recorded answer: it confirms no cell.
+      const declared = executor.retire!(
+        executor.prepared.parse(prepared),
+        [{ kind: "native", key: "families.apply", input: prepared.input, result: answer }],
+        {},
+      );
+      expect(declared.flatMap(({ paths }) => paths)).toEqual([]);
     }),
 );
 const cell = (familyName: string) => familyCellKey({ familyName, typeName: "T", parameter: "P" });

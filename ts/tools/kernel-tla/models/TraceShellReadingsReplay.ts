@@ -29,7 +29,9 @@ const shellEvents = z
       kind: z.string(),
       applying: z.boolean().optional(),
       act: z.looseObject({ kind: z.string(), places: z.array(z.unknown()).optional() }).optional(),
-      lineage: z.array(z.looseObject({ kind: z.string(), toKey: z.string().optional() })).optional(),
+      lineage: z
+        .array(z.looseObject({ kind: z.string(), toKey: z.string().optional() }))
+        .optional(),
       result: z.looseObject({ kind: z.string() }).optional(),
       outcome: z.looseObject({ kind: z.string() }).optional(),
       transfer: z
@@ -80,13 +82,21 @@ const abort = events.findIndex(
   (event) => event.kind === "shell-lineage" && event.outcome?.kind === "abort",
 );
 const tabsCommitted = events.flatMap((event, i) =>
-  event.kind === "shell-act" && event.act?.kind === "replace-tabs" && event.result?.kind === "committed"
+  event.kind === "shell-act" &&
+  event.act?.kind === "replace-tabs" &&
+  event.result?.kind === "committed"
     ? [i]
     : [],
 );
 const emptyTabs = tabsCommitted.find((i) => events[i]?.act?.places?.length === 0);
 const fullTabs = tabsCommitted.find((i) => (events[i]?.act?.places?.length ?? 0) > 0);
-if (windowAct < 0 || windowDispatch < 0 || abort < 0 || emptyTabs === undefined || fullTabs === undefined)
+if (
+  windowAct < 0 ||
+  windowDispatch < 0 ||
+  abort < 0 ||
+  emptyTabs === undefined ||
+  fullTabs === undefined
+)
   throw Error(
     "Shell capture needs a refused act and dispatch inside a Save As window, an aborted window, and committed empty and non-empty tab lists",
   );
@@ -166,7 +176,10 @@ const files = {
   // merge, and a tab write the committed Places do not hold.
   ...Object.fromEntries(
     ["InWindowAct", "InWindowDispatch", "AbortAsCommit", "UnbumpedMerge", "UnwrittenTabs"].map(
-      (mutant) => [name + "__Mutant_" + mutant + ".cfg", "\\* target: TraceConforms\n" + cfg(mutant)],
+      (mutant) => [
+        name + "__Mutant_" + mutant + ".cfg",
+        "\\* target: TraceConforms\n" + cfg(mutant),
+      ],
     ),
   ),
   ...(delta >= 0

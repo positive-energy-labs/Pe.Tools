@@ -93,7 +93,10 @@ test("Save As publishes the destination and fields in one commit, once", async (
     ).toBe("committed");
     const pre = reads(shell);
     expect(
-      shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: { Inventory: pre.Inventory } }, () => "sent"),
+      shell.dispatch(
+        { target: { key: fromKey, fence: fromFence }, reads: { Inventory: pre.Inventory } },
+        () => "sent",
+      ),
     ).toBe("sent");
     const before = frames.length;
     let dispatched = false;
@@ -125,9 +128,12 @@ test("Save As publishes the destination and fields in one commit, once", async (
       finish([]);
     });
     expect(
-      shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: { Inventory: pre.Inventory } }, () => {
-        dispatched = true;
-      }),
+      shell.dispatch(
+        { target: { key: fromKey, fence: fromFence }, reads: { Inventory: pre.Inventory } },
+        () => {
+          dispatched = true;
+        },
+      ),
     ).toEqual({ kind: "refused", reason: "stale-basis" });
     expect(dispatched).toBe(false);
     expect(frames).toHaveLength(before + 1);

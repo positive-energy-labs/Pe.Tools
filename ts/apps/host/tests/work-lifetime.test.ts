@@ -25,7 +25,8 @@ import { rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, test } from "vite-plus/test";
+import { afterAll, afterEach, expect, test } from "vite-plus/test";
+import { captureWorkTrace } from "./work-trace.ts";
 import { z } from "zod";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
 import type { HostBridgeEvent, BridgeSessionView } from "@pe/host-internal/bridge";
@@ -42,6 +43,8 @@ import { createShellState } from "../src/shell-state.ts";
 import { lineageWorkMoves, shellRoster } from "../src/session-inventory.ts";
 import { human, pea, actAs } from "./callers.ts";
 import { detachedBridge, registryService, sessionView, settle } from "./effect-test.ts";
+
+afterAll(captureWorkTrace());
 
 afterEach(() =>
   bindControl({

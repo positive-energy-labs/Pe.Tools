@@ -112,6 +112,7 @@ export function fileRouteDocumentStore(root: StateDirectory): RouteDocumentStore
       emitRuntimeTrace(trace, () => ({ kind: "work-move", phase: "replay", route: to.route }));
     }
     removeWorkFile(pendingMove.path);
+    emitRuntimeTrace(trace, () => ({ kind: "work-move", phase: "drained" }));
   };
   return {
     retireRoutes: async (routes) => {

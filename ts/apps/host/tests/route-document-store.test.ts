@@ -6,17 +6,20 @@ import { address, draftCellSchema, bindWork, workKey } from "@pe/agent-contracts
 import { findingsWork } from "@pe/agent-contracts/slots";
 import { stateFixture, stateMachine } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
-import { expect, test, vi } from "vite-plus/test";
+import { afterAll, expect, test, vi } from "vite-plus/test";
 import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
+import { captureWorkTrace } from "./work-trace.ts";
 import { product as ductSystems } from "@pe/duct-systems-contract/product";
 import { Effect, Layer } from "effect";
 import { effectTest } from "./effect-test.ts";
 import { admittedBuiltinsLayer } from "../src/admitted-builtins.ts";
 import { builtinEnrollments } from "../src/builtin-enrollment.ts";
+
+afterAll(captureWorkTrace());
 
 const interleave = vi.hoisted(() => ({
   afterWrite: null as (() => void) | null,
@@ -177,12 +180,20 @@ test("a crash between routes during Save As leaves every route moved or none", a
       registrations: [...registrations, { spec: { ...registrations[0]!.spec, route: second } }],
       store,
     });
-    await workspace.apply(bindWork(second, move.from), second, "human", [{ path: ["count"], value: 9 }], 0);
+    await workspace.apply(
+      bindWork(second, move.from),
+      second,
+      "human",
+      [{ path: ["count"], value: 9 }],
+      0,
+    );
     const keyOf = (route: string, key: typeof move.from) => ({
       route,
       targetKey: workKey(bindWork(route, key)),
     });
-    const before = await Promise.all(routes.map((route) => store.getState(keyOf(route, move.from))));
+    const before = await Promise.all(
+      routes.map((route) => store.getState(keyOf(route, move.from))),
+    );
     // The host dies while the second route's destination is being published.
     const lastFile = createHash("sha256")
       .update(`${second}:${keyOf(second, move.to).targetKey}`)
@@ -192,8 +203,12 @@ test("a crash between routes during Save As leaves every route moved or none", a
       "interrupted publication",
     );
     const restarted = fileRouteDocumentStore(stateFixture(dir));
-    const moved = await Promise.all(routes.map((route) => restarted.getState(keyOf(route, move.to))));
-    const left = await Promise.all(routes.map((route) => restarted.getState(keyOf(route, move.from))));
+    const moved = await Promise.all(
+      routes.map((route) => restarted.getState(keyOf(route, move.to))),
+    );
+    const left = await Promise.all(
+      routes.map((route) => restarted.getState(keyOf(route, move.from))),
+    );
     expect({ moved, left }).toEqual({ moved: before, left: [null, null] });
   } finally {
     interleave.failPublish = null;

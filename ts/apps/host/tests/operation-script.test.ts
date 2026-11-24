@@ -29,7 +29,10 @@ import type { Caller } from "@pe/agent-contracts";
 import { invocationOutcome } from "@pe/agent-contracts";
 import { documentActTargetSchema } from "@pe/agent-contracts";
 import { selectedAct } from "./bridge-fixture.ts";
-const act = documentActTargetSchema.parse({ key: "project:unsaved:draft-1", fence: { incarnationId: "i", openId: "o", keyEpoch: 0 } });
+const act = documentActTargetSchema.parse({
+  key: "project:unsaved:draft-1",
+  fence: { incarnationId: "i", openId: "o", keyEpoch: 0 },
+});
 
 it("D38 journals a ReadOnly wrong-model refusal before script dispatch", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-refused-model-"));
@@ -183,7 +186,6 @@ it("C3 refuses a Pod script before execution on any missing or mismatched probe,
       step: (_kind, _key, _input, execute) => execute("run"),
       effect: unused,
       publishWork: unused,
-      retireWork: unused,
       recorded: unused,
     };
     const ctx: CommandContext = {
@@ -396,7 +398,9 @@ it("answers the typed 503 at both script doors when Pod discovery outlasts its w
   };
 
   const exit = await outlast(
-    settleExit(runPodScript(detachedBridge(), { session: "s", openId: "o", act }, input, "pending")),
+    settleExit(
+      runPodScript(detachedBridge(), { session: "s", openId: "o", act }, input, "pending"),
+    ),
   );
   expect(exit._tag === "Failure" && Cause.squash(exit.cause)).toMatchObject(pending);
 

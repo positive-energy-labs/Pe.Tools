@@ -27,9 +27,6 @@ export const familyNativeApplyResultSchema = z.looseObject({
 const familyApplyOutcomeSchema = z.object({
   executionContext: documentRefSchema,
   native: familyNativeApplyResultSchema,
-  retired: z
-    .object({ retired: z.array(workPathSchema), revision: z.number().int().nonnegative() })
-    .optional(),
   readback: z.object({ id: z.string() }).optional(),
   readbackError: z.string().optional(),
 });

@@ -3,13 +3,7 @@
     "ts/apps/host/src/foreign-addins.ts | * Candidates follow the SDK's legacy rule (MsiCommand `ComposeLegacyRemoval`): a manifest `legacy`"
   ],
   "W0-fencing-pea": [],
-  "W1-mutations-saveas": [
-    "ts/apps/host/src/action-journal.ts | // Exception spelling and legacy flags are not independent evidence of a completed effect.",
-    "ts/apps/host/src/action-journal.ts | located: { documentKey?: string | null | void },",
-    "ts/apps/host/src/action-journal.ts | const located: { documentKey?: string | null | void } = {};",
-    "ts/apps/host/src/shell-state.ts | function target(key: DocumentKey, fence?: OpenFence) {",
-    "ts/packages/runtime/src/route-workspace.ts | /** Legacy inspection only. Semantic command and graph inputs use read with their context. */"
-  ],
+  "W1-mutations-saveas": [],
   "W1-reads-demand": [
     "ts/apps/host/src/native-reads.ts | documentKey?: string,",
     "ts/apps/host/src/native-reads.ts | documentKey?: string,",

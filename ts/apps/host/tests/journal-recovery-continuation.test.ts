@@ -3,6 +3,7 @@ import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { Effect } from "effect";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
+import { captureWorkTrace } from "./work-trace.ts";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +19,7 @@ import { bindControl, currentCaller, workAuthorOf } from "../src/control.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { captureStore, settle, testRegistry, journalAt, testOffer } from "./effect-test.ts";
 
+
 test.each([
   { later: null, pea: false, crash: true },
   { later: "human", pea: false, crash: true },
@@ -28,6 +30,7 @@ test.each([
   "registered settings.write retires its Work at boot after a crash: %j",
   async ({ later, pea, crash }) => {
     const directory = await mkdtemp(join(tmpdir(), "pe-member-retirement-"));
+    const finishTrace = captureWorkTrace();
     const bridgeScope = Scope.makeUnsafe();
     const services = await settle(Layer.buildWithScope(RevitBridgeLive, bridgeScope));
     const bridge = Context.get(services, RevitBridge);
@@ -151,6 +154,8 @@ test.each([
       }
       runs.closeAll();
       restarted = journalAt(path, Date.now);
+      // Recovery retires from the row's stored data: it never re-enters the command (WorkCommit NoReentry).
+      const reentries = vi.spyOn(restarted, "invoke");
       bindCommandRuntime(
         restarted,
         bridge,
@@ -176,6 +181,7 @@ test.each([
           )
         : (await restarted.list(undefined, "once"))[0]!;
       expect(recovered.state).toBe(crash ? "incomplete" : "succeeded");
+      expect(reentries).not.toHaveBeenCalled();
       if (crash) {
         if (recovered.state !== "incomplete") throw Error(JSON.stringify(recovered));
         expect(recovered.error).toContain("only retires its Work");
@@ -189,7 +195,7 @@ test.each([
       expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ width: 13, height: 14 });
       expect((await stat(file, { bigint: true })).mtimeNs).toBe(landed.mtimeNs);
       expect(originalSnapshot).toMatchObject({ address: key, workRevision: staged.revision });
-      // Its one re-entry is spent: two further boots neither re-enter it nor add a revision.
+      // Its one retirement is spent: two further boots neither retire it again nor add a revision.
       await restarted.reconcile();
       await restarted.close();
       const settledBytes = await readFile(path);
@@ -211,6 +217,7 @@ test.each([
       }
       restarted = undefined;
     } finally {
+      finishTrace();
       runs.closeAll();
       if (restarted) await restarted.close();
       await settle(Scope.close(bridgeScope, Exit.void));

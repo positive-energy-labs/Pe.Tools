@@ -179,6 +179,13 @@ export function workIntentBoundary(
       const p = intentPrepared.parse(execution.prepared);
       return executor.run(withInput(ctx, p.input), { ...execution, prepared: p.value });
     },
+    // The wrapped executor declares over its own prepared value and the derived input.
+    retire: executor.retire
+      ? (prepared, outcomes) => {
+          const p = intentPrepared.parse(prepared);
+          return executor.retire!(p.value, outcomes, p.input);
+        }
+      : undefined,
     recover: executor.recover
       ? (step, prepared, target) =>
           executor.recover!(step, intentPrepared.parse(prepared).value, target)
@@ -359,16 +366,6 @@ export function workWriteBoundary(
           ...execution,
           prepared: p.value,
         });
-        const retires = executor.retires;
-        if (!p.previewOnly && retires) {
-          const paths = retires(result);
-          if (paths.length)
-            yield* execution.retireWork(
-              (p.input.work as WorkHandle).key,
-              (p.input.work as WorkHandle).key.route,
-              paths,
-            );
-        }
         return {
           ...(result as object),
           previewOnly: p.previewOnly,
@@ -376,6 +373,13 @@ export function workWriteBoundary(
           seal: p.seal,
         };
       }),
+    // A preview writes nothing; an apply retires what the wrapped executor declares.
+    retire: executor.retire
+      ? (prepared, outcomes) => {
+          const p = preparedSchema.parse(prepared);
+          return p.previewOnly ? [] : executor.retire!(p.value, outcomes, p.input);
+        }
+      : undefined,
     recover: executor.recover
       ? (step, prepared, target) =>
           executor.recover!(step, preparedSchema.parse(prepared).value, target)

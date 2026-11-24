@@ -1,6 +1,12 @@
 /** The Rooms model writes. Each is one native leaf behind the replacement evidence of `takeoffs.ts`. */
 import type { RevitBridge } from "@pe/host-internal/bridge";
-import { command, nativeStep, refused } from "@pe/host-internal/command-executor";
+import {
+  command,
+  nativeStep,
+  refused,
+  type RetirementDeclaration,
+} from "@pe/host-internal/command-executor";
+import { workHandleSchema } from "@pe/agent-contracts";
 import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -23,6 +29,13 @@ import {
 } from "./takeoffs.ts";
 
 const { commands } = product;
+// Any proven model write consumes its one staged intent.
+const retireIntent =
+  (key: string): RetirementDeclaration =>
+  (_prepared, _outcomes, input) => {
+    const { key: work } = workHandleSchema.parse(input.work);
+    return [{ work, route: work.route, paths: [["writeIntent", key]] }];
+  };
 const written = nativeResponseSchema("rooms.write");
 
 // A one-shot write consumes its staged intent: a repeat needs a fresh one (no second native write).
@@ -31,7 +44,7 @@ export function roomsExecutors(bridge: RevitBridge["Service"], deps: Deps) {
   return {
     "rooms.partition": command(commands["rooms.partition"], preparedReplacementSchema, {
       seal: sealReplacement,
-      retires: () => [["writeIntent", "rooms.partition"]],
+      retire: retireIntent("rooms.partition"),
       bind: (ctx) => {
         const { view, rejected } = ctx.admission.input;
         return bind(ctx, "rooms.partition", [{ view, rejected, runId: ctx.admission.id }]);
@@ -50,7 +63,7 @@ export function roomsExecutors(bridge: RevitBridge["Service"], deps: Deps) {
     }),
     "rooms.draw": command(commands["rooms.draw"], preparedReplacementSchema, {
       seal: sealReplacement,
-      retires: () => [["writeIntent", "rooms.draw"]],
+      retire: retireIntent("rooms.draw"),
       bind: (ctx) => {
         const { view, loops, name, role } = ctx.admission.input;
         return bind(ctx, "rooms.draw", [{ view, loops, name, role }]);
@@ -69,7 +82,7 @@ export function roomsExecutors(bridge: RevitBridge["Service"], deps: Deps) {
     }),
     "rooms.merge": command(commands["rooms.merge"], preparedReplacementSchema, {
       seal: sealReplacement,
-      retires: () => [["writeIntent", "rooms.merge"]],
+      retire: retireIntent("rooms.merge"),
       bind: (ctx) => {
         const { view, regions, name } = ctx.admission.input;
         return bind(ctx, "rooms.merge", [{ view, uniqueIds: regions.map(regionId), name }]);
@@ -94,6 +107,14 @@ const sheetInput = builtinCommands["sheet.plan"].input
     doc: roomsWork.schema,
   })
   .loose();
+const confirmedCells = (regions: readonly { readonly uniqueId: string }[], value: unknown) => {
+  const asked = new Map(
+    regions.map((row) => [row.uniqueId, new Map<string, unknown>(Object.entries(row))]),
+  );
+  return written
+    .parse(value)
+    .cells.filter((cell) => asked.get(cell.uniqueId)?.get(cell.field) === cell.value);
+};
 const preparedSheet = preparedReplacementSchema.extend({
   request: nativeRequestSchema("rooms.write"),
   refused: z.array(z.object({ uniqueId: z.string(), field: z.string(), reason: z.string() })),
@@ -107,6 +128,22 @@ export const roomsSheet =
   (bridge, deps) => {
     const { bind } = replacementEvidence(bridge, deps);
     return command(builtinCommands[key], preparedSheet, {
+      // Ruling 7: a cell retires only when the model answers with the value it was asked for.
+      retire: (prepared, outcomes, input) => {
+        const value = outcomes.find((o) => o.kind === "native" && o.key === "rooms.write")?.result;
+        if (key === "sheet.plan" || value === undefined) return [];
+        const { key: work } = sheetInput.parse(input).work;
+        return [
+          {
+            work,
+            route: work.route,
+            paths: confirmedCells(prepared.request.regions, value).map((cell) => [
+              cell.field,
+              regionCode(cell.uniqueId),
+            ]),
+          },
+        ];
+      },
       seal: ({ request, refused: held, ...prepared }) => ({
         request: { ...sealReplacement(prepared).request, ...request },
         evidence: { ...prepared.replacement, refused: held },
@@ -175,24 +212,12 @@ export const roomsSheet =
           return Effect.fail(
             refused("All staged room fields are on missing regions. Remove them from Work."),
           );
-        const asked = new Map(regions.map((row) => [row.uniqueId, new Map(Object.entries(row))]));
-        const { key: work } = sheetInput.parse(ctx.admission.input).work;
         return runModel(ctx, execution, bridge, (native) =>
           Effect.gen(function* () {
             const value = yield* native("rooms.write", {
               regions,
             });
-            // Ruling 7: a cell retires only when the model answers with the value it was asked for.
-            const confirmed = written
-              .parse(value)
-              .cells.filter((cell) => asked.get(cell.uniqueId)?.get(cell.field) === cell.value);
-            // The sheet pair forwards no `retires`, so the body retires its own cells (as Fans does).
-            if (confirmed.length)
-              yield* execution.retireWork(
-                work,
-                work.route,
-                confirmed.map((cell) => [cell.field, regionCode(cell.uniqueId)]),
-              );
+            const confirmed = confirmedCells(regions, value);
             return { ...z.record(z.string(), z.unknown()).parse(value), confirmed, refused: held };
           }),
         );
