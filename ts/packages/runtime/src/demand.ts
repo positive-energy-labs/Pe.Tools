@@ -1,8 +1,8 @@
 /**
  * The host's one read-demand cell: a refcounted shared run, aborted when its last holder leaves.
  * `flight` runs once; `Demand.observe` keeps one cell per key and reruns it when notified
- * mid-run (dirty-rerun). Capacity gates and completed-read reuse are layers above this, never
- * flags on it.
+ * mid-run (dirty-rerun). Polling waits for settlement. Capacity gates and completed-read reuse
+ * are layers above this, never flags on it.
  */
 export type DemandValue<A> = { value: A } | { error: string };
 
@@ -65,9 +65,11 @@ export class Demand {
     read: (signal: AbortSignal) => Promise<A>,
     subscribe: (notify: () => void) => () => void,
     listener: (value: DemandValue<A>) => void,
+    pollMs?: number,
   ): () => void {
     // The one erasure: a key names one reader, so one value type.
-    const cell = (this.cells.get(key) as Cell<A> | undefined) ?? this.open(key, read, subscribe);
+    const cell =
+      (this.cells.get(key) as Cell<A> | undefined) ?? this.open(key, read, subscribe, pollMs);
     return cell.attach(listener);
   }
 
@@ -75,15 +77,19 @@ export class Demand {
     key: string,
     read: (signal: AbortSignal) => Promise<A>,
     subscribe: (notify: () => void) => () => void,
+    pollMs?: number,
   ): Cell<A> {
     const lifetime = new AbortController();
     // One entry per attach, so one callback attached twice is held twice.
     const listeners = new Map<object, (value: DemandValue<A>) => void>();
     let running = false;
     let dirty = false;
+    let pollTimer: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => {
       dirty = true;
       if (running || lifetime.signal.aborted) return;
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
       running = true;
       void Promise.resolve().then(async () => {
         try {
@@ -101,6 +107,7 @@ export class Demand {
           }
         } finally {
           running = false;
+          if (pollMs && !lifetime.signal.aborted) pollTimer = setTimeout(refresh, pollMs);
         }
       });
     };
@@ -117,6 +124,7 @@ export class Demand {
           if (!listeners.delete(token)) return;
           if (listeners.size === 0 && this.cells.get(key) === cell) {
             this.cells.delete(key);
+            clearTimeout(pollTimer);
             lifetime.abort();
             unsubscribe();
           }

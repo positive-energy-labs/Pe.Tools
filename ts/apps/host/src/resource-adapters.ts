@@ -40,7 +40,7 @@ import {
 
 /**
  * The host's own HTTP surface, read by the host on the host's clock. A one-shot Reading gets one
- * snapshot; `host-status` gets one every 5s. The browser never opens a second connection for these.
+ * snapshot; `host-status` polls again 5s after each read settles.
  */
 const HTTP_READ: Record<string, (r: never) => readonly [string, RequestInit?]> = {
   "host-status": () => ["/host/status"],
@@ -269,12 +269,9 @@ export function hostResourceObserver(
             );
           return project(value, response.headers);
         },
-        (invalidate) => {
-          if (!periodMs) return () => {};
-          const timer = setInterval(invalidate, periodMs);
-          return () => clearInterval(timer);
-        },
+        () => () => {},
         accept,
+        periodMs,
       );
     return observe();
 

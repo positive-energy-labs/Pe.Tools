@@ -527,27 +527,39 @@ test("inventory HTTP version ignores a new equal bridge observation, but fences 
   }
 }, 60_000);
 
-test("host-status drops the result of a poll invalidated by the next tick", async () => {
+test("host-status publishes slow polls in order until the last release", async () => {
   vi.useFakeTimers();
-  const slow = Promise.withResolvers<Response>();
-  const read = vi
-    .fn()
-    .mockReturnValueOnce(slow.promise)
-    .mockImplementation(async () => Response.json({ generation: 2 }));
-  const publish = vi.fn();
+  let samples = 0;
+  let signal: AbortSignal | null | undefined;
+  const read = async (_url: URL, init?: RequestInit) => {
+    signal = init?.signal;
+    const generation = ++samples;
+    await new Promise<void>((resolve) => setTimeout(resolve, 8_000));
+    return Response.json({ generation });
+  };
+  const published: unknown[] = [];
   const stop = hostResourceObserver(
     undefined,
     undefined,
     undefined,
     "http://host",
     read,
-  )(readingRequestSchema.parse({ kind: "host-status" }), publish);
+  )(readingRequestSchema.parse({ kind: "host-status" }), (frame) => published.push(frame));
   try {
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect.soft(samples).toBe(2);
+    expect.soft(published).toMatchObject([
+      { kind: "snapshot", value: { generation: 1 } },
+      { kind: "snapshot", value: { generation: 2 } },
+    ]);
+
     await vi.advanceTimersByTimeAsync(5_000);
-    slow.resolve(Response.json({ generation: 1 }));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(read).toHaveBeenCalledTimes(2);
-    expect(publish.mock.calls.map(([frame]) => frame.value)).toEqual([{ generation: 2 }]);
+    expect(samples).toBe(3);
+    stop();
+    expect(signal?.aborted).toBe(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(samples).toBe(3);
+    expect(published).toHaveLength(2);
   } finally {
     stop();
     vi.useRealTimers();
