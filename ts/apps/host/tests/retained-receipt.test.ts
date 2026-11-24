@@ -148,6 +148,7 @@ const action = (
       value: { originalWorkKey: "families/open:session-bfc14fe1f03e7233/original-open" },
     },
     recovery: [],
+    retirements: "none",
     startedAt: "2026-11-16T18:00:00Z",
   });
 const envelope = (value: ReturnType<typeof action>) =>

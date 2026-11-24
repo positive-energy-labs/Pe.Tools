@@ -79,6 +79,7 @@ async function journalFile(rows: object[]) {
       basis: null,
       prepared: { state: "unprepared" },
       recovery: [],
+      retirements: "none",
       ...row,
     });
     lines.push(

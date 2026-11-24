@@ -31,11 +31,11 @@ const lineage = documentLineageEventSchema.parse({
   fromFence,
   toFence,
 });
-const owner = () =>
+const owner = (persist = () => {}) =>
   createShellState({
     incarnation: 1,
     initial: { places: { places: [], fields: {} }, lineage: {}, selected: null, disposition: {} },
-    persist: () => {},
+    persist,
     now: () => 1000,
   });
 const roster = (key = fromKey, events = [] as (typeof lineage)[]) => ({
@@ -60,6 +60,26 @@ const places = (shell: ShellState) => {
   const frame = shell.read().Places;
   return placesFileSchema.parse(frame.outcome.kind === "success" && frame.outcome.value);
 };
+
+test("a failed Save As persist emits an abort without a lineage commit", async () => {
+  const shell = owner(() => {
+    throw Error("persist failed");
+  });
+  await shell.ingest(roster());
+  const events: RuntimeTraceEvent[] = [];
+  const stop = setRuntimeTraceSink((event) => events.push(event));
+  try {
+    await expect(
+      shell.ingest(roster(toKey, [lineage]), async (_moves, install) => install([])),
+    ).rejects.toThrow("persist failed");
+    expect(events.filter((event) => event.kind === "shell-lineage")).toMatchObject([
+      { applying: true },
+      { applying: false, outcome: { kind: "abort" } },
+    ]);
+  } finally {
+    stop();
+  }
+});
 
 test("Save As publishes the destination and fields in one commit, once", async () => {
   const events: RuntimeTraceEvent[] = [];

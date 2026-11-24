@@ -206,7 +206,17 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
         const synced = outcomes.find(({ kind, key }) => kind === "file" && key === "rhvac.sync");
         const work = workHandleSchema.optional().parse(input.work);
         if (!synced || !work) return [];
-        const { consumed } = z.object({ consumed: z.array(z.string()) }).parse(synced.input);
+        const { consumed, request } = z
+          .object({
+            consumed: z.array(z.string()),
+            request: z.object({ inserts: z.array(z.unknown()) }),
+          })
+          .parse(synced.input);
+        if (
+          request.inserts.length &&
+          !outcomes.some(({ kind, key }) => kind === "native" && key === "takeoffs.rhvac-links")
+        )
+          return [];
         return [
           {
             work: work.key,

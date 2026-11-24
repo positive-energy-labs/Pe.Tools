@@ -178,7 +178,7 @@ SaveStep ==
 (* Part C: the Work command commit boundary *)
 
 \* A running, landed or unknown write holds the step it consumed; only a refusal lets go.
-Barrier == row.phase \in {"armed", "dispatched", "answered", "stopped", "retired", "unknown"}
+Barrier == row.phase \in {"armed", "dispatched", "answered", "stopped", "retired", "unknown", "incomplete"}
 
 \* Another writer edits the cell, an equal value included; Work is never held for Revit.
 Edit ==
@@ -217,7 +217,7 @@ Dispatch ==
             /\ UNCHANGED <<revit, held>>
     /\ UNCHANGED <<doc, undo, gen, entries, drain, retiring>>
 
-\* The answer and its retirement data land in one row save (live or SDK recovery).
+\* The live answer and its retirement data land in one row save.
 Answered == [row EXCEPT !.phase = "answered", !.native = "succeeded", !.retire = row.consumed]
 
 NativeAnswer ==
@@ -230,9 +230,8 @@ NativeAnswer ==
 SdkAnswer ==
     /\ Mutant # "lose_answer"
     /\ body = "idle" /\ row.native = "running"
-    /\ row' = Answered
-    /\ drain' = TRUE   \* the answer read now retires in the same call
-    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries, retiring>>
+    /\ row' = [row EXCEPT !.phase = "incomplete", !.native = "succeeded"]
+    /\ UNCHANGED <<doc, undo, gen, body, revit, held, entries, drain, retiring>>
 
 SdkUnresolved ==
     /\ Mutant # "lose_answer"
@@ -293,7 +292,7 @@ Recover ==
                     /\ body' = "running"
                     /\ entries' = entries + 1
                     /\ UNCHANGED <<doc, undo, gen, revit, held, drain, retiring>>
-               [] OTHER -> Retire(row.retire)
+               [] OTHER -> Retire(IF Mutant = "recompute_on_recover" THEN doc.v ELSE row.retire)
        \/ /\ Mutant = "retire_unanswered"
           /\ row.native = "running"
           /\ Retire(row.consumed)
@@ -374,7 +373,7 @@ WorkNotLocked == row.native = "running" /\ gen < MaxGen /\ StoreQuiet =>
     ENABLED (Edit /\ CommandFrame)
 
 \* A landed write's retirement completes after any crash.
-RetiresAfterCrash == row.native = "succeeded" ~> row.phase = "retired"
+RetiresAfterCrash == row.retire > 0 ~> row.phase = "retired"
 
 \* A committed Save As record always drains.
 MoveDrains == pending # {} ~> pending = {}
@@ -391,7 +390,7 @@ NoReentry == entries <= 1
 
 \* Every admitted row ends: retired, refused before dispatch, or unknown without retiring.
 Settles == row.phase \in {"armed", "dispatched", "answered"} ~>
-               row.phase \in {"retired", "refused", "unknown"}
+               row.phase \in {"retired", "refused", "unknown", "incomplete"}
 
 ViewAll == vars
 ====

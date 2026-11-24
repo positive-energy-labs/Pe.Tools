@@ -362,6 +362,7 @@ function acquiring(process: { pid: number; processStartUtc: string }): ActionRec
     ],
     prepared: { state: "ready", value: { target: null, acquisition: intent } },
     recovery: [],
+    retirements: "none",
     startedAt: row.observedAtUtc,
     result: null,
   } as ActionReceipt;

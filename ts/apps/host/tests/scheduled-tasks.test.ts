@@ -68,6 +68,7 @@ const action = (thread: string, actionId: string): Receipt => ({
       steps: [],
       prepared: { state: "unprepared" },
       recovery: [],
+      retirements: "none",
       startedAt: at.toISOString(),
       state: "succeeded",
       result: null,

@@ -396,16 +396,19 @@ export async function fixtureNative(directory: string, ...recordings: string[]) 
                           statusCode: 409,
                           payloadJson: null,
                           errorMessage: "Injected late transport refusal",
-                          issues: [
-                            {
-                              code: "RefusedQueueDisposed",
-                              instancePath: "$",
-                              message: "Injected late transport refusal",
-                              schemaPath: null,
-                              severity: "error",
-                              suggestion: null,
-                            },
-                          ],
+                          touched: touched.get(req.operationKey),
+                          issues: touched.has(req.operationKey)
+                            ? []
+                            : [
+                                {
+                                  code: "RefusedQueueDisposed",
+                                  instancePath: "$",
+                                  message: "Injected late transport refusal",
+                                  schemaPath: null,
+                                  severity: "error",
+                                  suggestion: null,
+                                },
+                              ],
                           metrics: {
                             requestBytes: 0,
                             responseBytes: 0,

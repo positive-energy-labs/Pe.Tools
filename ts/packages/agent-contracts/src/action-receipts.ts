@@ -3,7 +3,7 @@ import { z } from "zod";
 import { workKeySchema } from "./route-state.ts";
 import { footprintSchema } from "./run-registry.ts";
 import { executionTargetSchema, type ExecutionTarget } from "./target.ts";
-import { consumedSchema, claimSchema, commandRefusalSchema } from "./command.ts";
+import { consumedSchema, claimSchema, commandRefusalSchema, workPathSchema } from "./command.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import { documentKeySchema } from "./document-key.ts";
 import { guardedActSchema, holdOriginSchema } from "./guards.ts";
@@ -220,7 +220,16 @@ const captureRefSchema = z.strictObject({
   sha: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
+const retirement = z.strictObject({
+  work: workKeySchema,
+  route: z.string().min(1),
+  paths: z.array(workPathSchema),
+});
+export const actionRetirementsSchema = z.array(retirement);
+const retirementState = z.union([actionRetirementsSchema, z.literal(["none", "undecided"])]);
+
 const actionAttempt = z.object({
+  retirements: retirementState,
   snapshots: z.array(timelineSnapshotSchema).optional(),
   /** Optional and never defaulted: a receipt written before this field decodes without it. */
   emitted: z.array(captureRefSchema).optional(),
@@ -280,6 +289,13 @@ function receiptStates<T extends z.ZodRawShape>(actionAttempt: z.ZodObject<T>) {
   ]);
 }
 const retainedAttempt = actionAttempt.extend({
+  // A missing record preserves the evidence and carries no retirement authority.
+  retirements: z
+    .union([
+      z.array(retirement.extend({ work: retainedWorkKeySchema })),
+      z.literal(["none", "undecided", "unrecorded"]),
+    ])
+    .default("unrecorded"),
   snapshots: z.array(timelineSnapshotSchema.extend({ address: retainedWorkKeySchema })).optional(),
   effects: retainedFootprintSchema.default([]),
   consumes: z.array(retainedConsumedSchema).default([]),
@@ -320,7 +336,7 @@ export function actionReceiptListDecoder(): z.ZodType<ActionReceipt[]> {
 
 const statusAttempt = retainedAttempt
   .extend({ target: receiptTargetSchema })
-  .omit({ steps: true, prepared: true, recovery: true });
+  .omit({ steps: true, prepared: true, recovery: true, retirements: true });
 const actionStatusDefinition = z.discriminatedUnion("state", [
   statusAttempt.extend({ state: z.literal("running") }),
   statusAttempt.extend({ state: z.literal("succeeded") }),
