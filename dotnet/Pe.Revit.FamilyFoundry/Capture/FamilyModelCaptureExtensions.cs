@@ -48,6 +48,7 @@ internal sealed class FamilyModelCapturer {
     private readonly Dictionary<ElementId, string> _formSlug = [];
     private readonly Dictionary<ElementId, IReadOnlyList<string>> _nestedPlaneNames = [];
     private readonly Dictionary<object, ElementId[]> _elements = [];
+    private readonly HashSet<ElementId> _midwayDims = [];
     private FamilyModel? _model;
 
     internal IReadOnlyList<Element> FindElements(object spec) {
@@ -96,12 +97,12 @@ internal sealed class FamilyModelCapturer {
         this._un.AddRange(projected.Unmodeled);
 
         var (datums, refPlanes) = this.Planes();
-        var known = new HashSet<string>(datums.Keys.Concat(refPlanes.Keys), StringComparer.Ordinal);
+        var known = new HashSet<string>(datums.Keys.Concat(refPlanes.Keys).Concat(this._planeName.Values.Where(ConnectorAt.IsMidway)), StringComparer.Ordinal);
         var refLines = this.RefLines(known);
         var forms = this.Forms(known);
         var nested = this.Nested(known);
         var arrays = this.Arrays();
-        var connectors = this.Connectors(known);
+        var connectors = this.Connectors(known, forms);
         var dimensions = this.Dimensions(known);
         if (Collect<DataStorage>().Any())
             this.Add(UnmodeledReason.ThirdPartyStorage, "$", ("dataStorageElements", Collect<DataStorage>().Count().ToString(CultureInfo.InvariantCulture)));
@@ -183,6 +184,18 @@ internal sealed class FamilyModelCapturer {
             };
         }
 
+        // A generated midway plane (FamilyRefs.Midway) is not authored truth: it reads back as the `midway:A|B` entry
+        // that made it, and neither it nor the EQ dimension that holds it is emitted. A and B come from that dimension.
+        foreach (var rp in this._refPlanes.Where(p => p.Name.StartsWith(ConnectorAt.PlanePrefix, StringComparison.Ordinal))) {
+            var eq = this._dimensions.FirstOrDefault(dim => dim.NumberOfSegments == 2 && dim.AreSegmentsEqual &&
+                dim.References.Cast<Reference>().Any(r => r.ElementId == rp.Id));
+            var ends = eq?.References.Cast<Reference>().Where(r => r.ElementId != rp.Id).Select(this.NameOf).OfType<string>().ToList();
+            if (ends is not { Count: 2 } || rp.Name != ConnectorAt.PlaneName(ends[0], ends[1])) continue;
+            _ = planes.Remove(this._planeName[rp.Id]);
+            this._planeName[rp.Id] = ConnectorAt.Midway(ends[0], ends[1]);
+            _ = this._midwayDims.Add(eq!.Id);
+        }
+
         return (datums, planes);
     }
 
@@ -212,6 +225,10 @@ internal sealed class FamilyModelCapturer {
                 .Where(a => a.Refs.Any(r => r.ElementId == line.Id && StableOf(r).EndsWith("/0", StringComparison.Ordinal)))
                 .SelectMany(a => a.Refs.Where(r => r.ElementId != line.Id).Select(r => this.NameOf(r)))
                 .OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+            var to = this._alignments
+                .Where(a => a.Refs.Any(r => r.ElementId == line.Id && StableOf(r).EndsWith("/1", StringComparison.Ordinal)))
+                .SelectMany(a => a.Refs.Where(r => r.ElementId != line.Id).Select(r => this.NameOf(r)))
+                .OfType<string>().Distinct(StringComparer.Ordinal).ToList();
             var angular = this._dimensions
                 .Where(x => x.DimensionShape == DimensionShape.Angular && x.References.Cast<Reference>().Any(r => r.ElementId == line.Id))
                 .Select(x => (Label: SafeLabel(x), Other: x.References.Cast<Reference>().Where(r => r.ElementId != line.Id).Select(r => this.NameOf(r)).FirstOrDefault()))
@@ -222,7 +239,9 @@ internal sealed class FamilyModelCapturer {
             result[name] = new FamilyModelRefLine {
                 On = on,
                 From = from,
-                Length = lengthLabel is null ? PortableLength.FromFeet(line.GeometryCurve.Length) : PortableLength.Parse($"param:{lengthLabel}"),
+                // An end pinned to two planes has no length of its own.
+                To = to.Count == 2 ? to : null,
+                Length = to.Count == 2 ? null : lengthLabel is null ? PortableLength.FromFeet(line.GeometryCurve.Length) : PortableLength.Parse($"param:{lengthLabel}"),
                 AngleFrom = angular.Other,
                 Angle = angular.Label == null ? null : PortableAngle.Parse($"param:{angular.Label}")
             };
@@ -237,12 +256,16 @@ internal sealed class FamilyModelCapturer {
     private Dictionary<string, FamilyModelDim> Dimensions(ISet<string> known) {
         var result = new Dictionary<string, FamilyModelDim>(StringComparer.Ordinal);
         var keys = new HashSet<string>(StringComparer.Ordinal);
+        var stubCurves = this.LineStubs(known).SelectMany(stub => stub.Sketch.GetAllElements()).ToHashSet();
         foreach (var dim in this._dimensions) {
-            if ((dim.Category?.Name ?? "").Contains("Automatic Sketch", StringComparison.Ordinal)) continue;
+            if ((dim.Category?.Name ?? "").Contains("Automatic Sketch", StringComparison.Ordinal) || this._midwayDims.Contains(dim.Id)) continue;
             var refs = dim.References.Cast<Reference>().ToList();
             var label = SafeLabel(dim);
             if (refs.Any(r => this._refLines.Any(line => line.Id == r.ElementId)) &&
                 (dim.DimensionShape == DimensionShape.Angular || refs.Select(r => r.ElementId).Distinct().Count() == 1)) continue;
+            // A dimension inside the stub sketched on a reference line (its EQ about the line, its height, labeled or
+            // locked) is built with that line's connector (MakeConnectors), which owns it.
+            if (refs.Any(r => stubCurves.Contains(r.ElementId)) && refs.All(r => stubCurves.Contains(r.ElementId) || this._refLines.Any(line => line.Id == r.ElementId))) continue;
             var eq = dim.NumberOfSegments > 1 && dim.AreSegmentsEqual;
             var locked = dim.NumberOfSegments <= 1 && Try(() => dim.IsLocked);
             if (label == null && !eq && !locked) continue; // annotation only; not authored truth
@@ -295,6 +318,7 @@ internal sealed class FamilyModelCapturer {
     private Dictionary<string, FamilyModelForm> Forms(ISet<string> known) {
         var result = new Dictionary<string, FamilyModelForm>(StringComparer.Ordinal);
         var planeSets = new HashSet<string>(StringComparer.Ordinal);
+        var lineStubs = this.LineStubs(known).Select(stub => stub.Id).ToHashSet();
         foreach (var form in Collect<GenericForm>().OrderBy(f => f.Id.Value())) {
             if (form is not Extrusion ext) {
                 this.Add(UnmodeledReason.KindNotInVocabulary, "$.forms", ("class", form.GetType().Name), ("name", form.Name ?? ""));
@@ -303,6 +327,9 @@ internal sealed class FamilyModelCapturer {
 
             var sketchPlane = ext.Sketch?.SketchPlane?.Name ?? string.Empty;
             if (!known.Contains(sketchPlane)) {
+                // The solid sketched on a reference line that carries a connector is that connector's stub (MakeConnectors);
+                // the connector entry owns it, so it is no form and no gap.
+                if (lineStubs.Contains(ext.Id)) continue;
                 this.Add(sketchPlane == "Reference Lines" ? UnmodeledReason.FormSketchPlaneOnReferenceLine : UnmodeledReason.PlaneNotNamed,
                     "$.forms", ("name", ext.Name ?? ""), ("sketchPlane", sketchPlane));
                 continue;
@@ -387,8 +414,13 @@ internal sealed class FamilyModelCapturer {
 
     private FamilyModelSketchCurve? SketchCircle(IReadOnlyList<CurveElement> elements, string path) {
         var arcs = elements.Select(element => element.GeometryCurve).OfType<Arc>().ToList();
-        if (arcs.Count == elements.Count && FamilyRefs.IsCompleteCircle(arcs) && this.CrossingPlanesThrough(arcs[0].Center, arcs[0].Normal) is { } center) {
-            var ids = elements.Select(element => element.Id).ToHashSet();
+        var ids = elements.Select(element => element.Id).ToHashSet();
+        // The two planes the centre is LOCKED to name it; geometry only breaks the tie when the circle carries no locks,
+        // because two planes that coincide on the current type would otherwise read back under the wrong name.
+        var locks = this._alignments.Where(a => a.Refs.Any(r => ids.Contains(r.ElementId)))
+            .SelectMany(a => a.Refs.Where(r => !ids.Contains(r.ElementId)).Select(this.NameOf)).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+        if (arcs.Count == elements.Count && FamilyRefs.IsCompleteCircle(arcs) &&
+            (locks.Count == 2 ? locks : this.CrossingPlanesThrough(arcs[0].Center, arcs[0].Normal)) is { } center) {
             var label = this._dimensions.Where(d => d.References.Cast<Reference>().Any(r => ids.Contains(r.ElementId)))
                 .Select(SafeLabel).FirstOrDefault(name => name is not null);
             return new FamilyModelSketchCurve {
@@ -731,7 +763,7 @@ internal sealed class FamilyModelCapturer {
 
     // ───────────────────────────── connectors ─────────────────────────────
 
-    private Dictionary<string, FamilyModelConnector> Connectors(ISet<string> known) {
+    private Dictionary<string, FamilyModelConnector> Connectors(ISet<string> known, IReadOnlyDictionary<string, FamilyModelForm> forms) {
         var result = new Dictionary<string, FamilyModelConnector>(StringComparer.Ordinal);
         var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var c in Collect<ConnectorElement>().OrderBy(x => x.Id.Value())) {
@@ -756,14 +788,32 @@ internal sealed class FamilyModelCapturer {
                 continue;
             }
 
-            var on = this.NamedPlanesThrough(c.Origin, p => Math.Abs(Math.Abs(p.Normal.DotProduct(normal)) - 1) < Tol).FirstOrDefault();
+            // Constraints name the planes before geometry does: two planes that coincide on the current type read back under
+            // one name otherwise, and the connector never converges. The stub a duct or pipe connector is hosted on names
+            // them through its own locks; a plane-hosted connector through its two centre locks and its host plane.
+            // A connector on a reference line's end is named by that line before any plane that happens to pass through it.
+            // ponytail: read from the line's dependents or from geometry (at the line's far end, facing along it); a
+            // plane-hosted connector that coincides with a line end on the current type would read as line-hosted.
+            var lineHost = this._refLines.Where(line => line.GeometryCurve is Line g &&
+                    (line.GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Contains(c.Id) ||
+                     (g.GetEndPoint(1).DistanceTo(c.Origin) < Tol && g.Direction.DotProduct(normal) > 1 - Tol)))
+                .Select(line => $"line:{this._planeName[line.Id]}.end").FirstOrDefault();
+            var onPlanes = lineHost is not null ? [] : this.NamedPlanesThrough(c.Origin, p => Math.Abs(Math.Abs(p.Normal.DotProduct(normal)) - 1) < Tol);
+            var stub = forms.Where(f => this._d.GetElement(this._elements[f.Value][0]).GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Contains(c.Id))
+                .Select(f => f.Value).FirstOrDefault();
+            var on = lineHost ?? new[] { stub?.End, stub?.Start }.FirstOrDefault(name => name is not null && onPlanes.Contains(name))
+                     ?? onPlanes.FirstOrDefault(name => this._refPlanes.Any(p => this._planeName[p.Id] == name && p.GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Contains(c.Id)))
+                     ?? onPlanes.FirstOrDefault();
             if (on == null) {
                 this.Add(UnmodeledReason.ConnectorFaceNotOnPlane, "$.connectors", ("domain", domain.ToString()!), ("systemType", system.ToString()!),
                     ("origin", Fmt(c.Origin)), ("normal", Fmt(normal)));
                 continue;
             }
 
-            var at = this.CrossingPlanesThrough(c.Origin, normal) ?? this.MidwayAt(c.Origin, normal);
+            var locks = this._alignments.Where(a => a.Refs.Any(r => r.ElementId == c.Id))
+                .SelectMany(a => a.Refs.Where(r => r.ElementId != c.Id).Select(this.NameOf)).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+            var at = (lineHost is not null ? new List<string>() : null) ?? (locks.Count == 2 ? locks : null) ?? (stub is null ? null : this.StubCentre(stub))
+                     ?? this.CrossingPlanesThrough(c.Origin, normal) ?? this.MidwayAt(c.Origin, normal);
             if (at == null) {
                 this.Add(UnmodeledReason.ConnectorCenterNotOnPlanes, "$.connectors", this.CenterFacts(c, domain.Value, system.Value, on, normal));
                 continue;
@@ -808,10 +858,40 @@ internal sealed class FamilyModelCapturer {
                 LossMethod = isDuct ? EnumOf<DuctLossMethodType, LossMethod>(loss) : isPipe ? EnumOf<PipeLossMethodType, LossMethod>(loss) : null,
                 Associate = associate.Count == 0 ? null : associate
             };
-            this._elements.Add(result[slug], [c.Id]);
+            // A line-hosted connector owns the stub sketched on its line, so deleting the entry deletes both.
+            var lineStub = lineHost is null ? null : Collect<Extrusion>().FirstOrDefault(e => !this._formSlug.ContainsKey(e.Id) &&
+                e.GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Contains(c.Id));
+            this._elements.Add(result[slug], lineStub is null ? [c.Id] : [c.Id, lineStub.Id]);
         }
 
         return result;
+    }
+
+    /// <summary>The solids sketched on a reference line that carry a connector: that connector's stub (MakeConnectors).</summary>
+    private IEnumerable<Extrusion> LineStubs(ISet<string> known) => Collect<Extrusion>().Where(ext =>
+        ext is { IsSolid: true, Sketch.SketchPlane: { } own } && !known.Contains(own.Name ?? string.Empty) &&
+        this._refLines.Any(line => line.SketchPlane is { } host && Coplanar(host.GetPlane(), own.GetPlane())) &&
+        ext.GetDependentElements(new ElementClassFilter(typeof(ConnectorElement))).Count > 0);
+
+    private static bool Coplanar(Plane a, Plane b) =>
+        Math.Abs(Math.Abs(a.Normal.DotProduct(b.Normal)) - 1) < Tol && Math.Abs(a.Normal.DotProduct(b.Origin - a.Origin)) < Tol;
+
+    /// <summary>
+    ///     The two planes a stub is centred on, read from its constraints: a circle's centre planes, or for a four-line
+    ///     profile the middle plane of the EQ dimension across each pair of opposite sides. Null when it has neither.
+    /// </summary>
+    private List<string>? StubCentre(FamilyModelForm stub) {
+        if (stub.Profile is not { Count: 1 }) return null;
+        var curves = stub.Profile[0].Curves;
+        if (curves is [{ Kind: CurveKind.Circle, Center: { Count: 2 } centre }]) return centre;
+        if (curves.Count != 4 || curves.Any(curve => curve.On is null)) return null;
+        var eq = this._dimensions.Where(dim => dim.NumberOfSegments == 2 && dim.AreSegmentsEqual)
+            .Select(dim => dim.References.Cast<Reference>().Select(this.NameOf).ToList()).Where(names => names.All(name => name is not null)).ToList();
+        var result = new[] { (curves[0].On!, curves[2].On!), (curves[1].On!, curves[3].On!) }
+            .Select(side => eq.Where(names => names.Contains(side.Item1) && names.Contains(side.Item2))
+                .Select(names => names.FirstOrDefault(name => name != side.Item1 && name != side.Item2)).FirstOrDefault(name => name is not null))
+            .ToList();
+        return result.All(name => name is not null) ? result.Select(name => name!).ToList() : null;
     }
 
     /// <summary>

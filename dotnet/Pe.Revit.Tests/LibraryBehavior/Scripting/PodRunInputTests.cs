@@ -140,7 +140,7 @@ public sealed class PodRunInputTests {
         var (pod, source, composed) = NewPod(spec);
         Document? reopened = null;
         try {
-            var result = FamilyFoundryBridgeOps.BuildWithReceipt(ui.Application, new FamilyBuildRequest(composed, source), this._pods);
+            var result = FamilyFoundryBridgeOps.BuildWithReceipt(ui.Application, composed, source, null, pods: this._pods);
             reopened = ui.Application.OpenDocumentFile(result.OutputPath);
             var proof = reopened.FamilyManager.get_Parameter("Proof");
             Assert.Multiple(() => {

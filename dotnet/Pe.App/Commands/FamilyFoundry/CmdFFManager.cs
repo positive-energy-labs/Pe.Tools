@@ -69,7 +69,7 @@ public class CmdFFManager : IExternalCommand {
         var (pod, member) = (ctx.SelectedProfile!.Pod, ctx.SelectedProfile.Member);
         var (_, composed, source) = member.Load<Pe.Shared.RevitData.Families.FamilyModel>(pod);
         var built = FamilyFoundryBridgeOps.BuildWithReceipt(ctx.UiDoc.Application.Application,
-            new FamilyBuildRequest(composed, source, Path.GetDirectoryName(member.FullPath(pod))));
+            composed, source, Path.GetDirectoryName(member.FullPath(pod)));
         new Ballogger().Add(LogEventLevel.Information, new StackFrame(),
             $"Built {built.FamilyName} from {Path.GetFileName(built.TemplatePath)} → {built.OutputPath}. Converged: {built.Converged}, residue {built.ResidueCount}.\nReceipt: {built.ReceiptPath}").Show();
     }

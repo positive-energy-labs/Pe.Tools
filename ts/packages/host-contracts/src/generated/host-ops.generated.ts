@@ -3068,46 +3068,17 @@ export namespace FamilyApply {
   }
 }
 
-/** Build a new Revit family from a saved family model spec by reconciling a fresh document from the spec's template. The .rfa lands in a fresh run folder in the source pod beside the run receipt; the operation returns both paths. */
+/** Build a new Revit family (.rfa) from a family spec JSON file on disk. Nested families resolve beside the spec, or in `modelDirectory`, as a sibling .json spec or .rfa. Touches no open document: the .rfa lands in a fresh run folder beside its receipt and the result names both paths. A build converges or fails; the failure message lists the residue. */
 export namespace FamilyBuild {
   export namespace Req {
     /**
-     * What a run's source was: a saved member's bytes, a supplied draft, or operation input with no member.
-     */
-    export type PodRunOrigin = "SavedMember" | "SuppliedDraft" | "Operation";
-
-    /**
-     * Build a new family from a saved family model spec on its header's template; nested models resolve
-     * from `modelDirectory`. There is no output path: every build lands in a fresh run folder in the source
-     * pod beside its receipt (user verdict, 2026-09-17), so nothing overwrites and nothing escapes the pod.
+     * Build a new family from a family model spec file on its header's template. There is no output path:
+     * every build lands in a fresh run folder beside its receipt (user verdict, 2026-09-17), so nothing overwrites.
      *
      */
     export interface Request {
-      specJson: string;
-      source: PodComposedSource;
+      specPath: string;
       modelDirectory?: null | string;
-    }
-    /**
-     * The exact bytes one composition consumed, captured at its one read: the root (a saved member or a supplied
-     * draft, with a pod id only when composition has actual pod context) and its ordered dependencies. A run stores these bytes; it never rereads them.
-     *
-     */
-    export interface PodComposedSource {
-      root: PodCapturedSourceData;
-      dependencies: PodConsumedSourceData[];
-    }
-    export interface PodCapturedSourceData {
-      id?: null | string;
-      path: string;
-      sha256: string;
-      bytesBase64: string;
-      origin: PodRunOrigin;
-    }
-    export interface PodConsumedSourceData {
-      id: string;
-      path: string;
-      sha256: string;
-      bytesBase64: string;
     }
   }
   export namespace Res {
@@ -12598,7 +12569,7 @@ export const hostOpSafety = {
   "families.capture": {"costTier":"Expensive","subject":"Elements","touches":"Geometry","effect":"Read","cardinality":"One","internal":false},
   "families.plan": {"costTier":"Expensive","subject":"FamilyDocument","touches":"Geometry","effect":"TransactRead","cardinality":"One","internal":false},
   "family.apply": {"costTier":"Mutation","subject":"FamilyDocument","touches":"Geometry","effect":"ModelWrite","cardinality":"One","internal":true},
-  "family.build": {"costTier":"Mutation","subject":"FamilyDocument","touches":"Geometry","effect":"ModelWrite","cardinality":"One","internal":true},
+  "family.build": {"costTier":"Mutation","subject":"FamilyDocument","touches":"Geometry","effect":"ModelWrite","cardinality":"One","internal":false},
   "family.capture": {"costTier":"Bounded","subject":"FamilyDocument","touches":"Geometry","effect":"Read","cardinality":"One","internal":false},
   "family.loadTest": {"costTier":"Expensive","subject":"FamilyDocument","touches":"Geometry","effect":"TransactRead","cardinality":"One","internal":false},
   "family.look": {"costTier":"Expensive","subject":"FamilyDocument","touches":"Geometry","effect":"TransactRead","cardinality":"One","internal":false},

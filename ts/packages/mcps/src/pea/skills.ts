@@ -188,12 +188,46 @@ Worked example: to audit missing diffuser neck sizes, first read the connected p
     name: "build-revit-family",
     content: String.raw`---
 name: build-revit-family
-description: Build, extend, or fix a Revit family from a manufacturer cut sheet or submittal. Use when the user asks to build out, rebuild, add types, sizes, connectors, clearances, or accessories to a family, or to make a family match a spec sheet.
+description: Build, extend, or fix a Revit family from a family spec file (.json) or from a manufacturer cut sheet or submittal. Use when the user asks to build a family from a spec, add a type and rebuild, build out, add sizes, connectors, clearances, or accessories to a family, or make a family match a spec sheet.
 ---
 
 # Build Revit Family
 
 A family is a spatial claim. Counts and flexed formulas prove that numbers hold, never that a solid sits on the side the drawing shows. The user should never have to be your eyes.
+
+## From a spec file
+
+A family spec is one JSON file whose $schema ends /schemas/settings/FamilyFoundry/models.json. Build it, and rebuild after every edit, with one call:
+
+pe_do op:family.build, input { "specPath": "<absolute path of the spec .json>", "modelDirectory": "<folder holding its nested families; omit when they sit beside the spec>" }, timeoutSeconds 900
+
+It needs a connected Revit session and no open document, and it changes none: the .rfa lands in a fresh run folder. The result is converged, residueCount, outputPath and receiptPath; report outputPath, and copy the .rfa where the user wants it. A build converges or the call fails with the residue in its message (section, key, expected, observed). Fix the spec and build again. Never script the engine around this door, and never edit a built .rfa by hand: the spec is the source.
+
+A nested family the spec names (nested.<slug>.family) must sit in modelDirectory as <family>.json or <family>.rfa.
+
+Editing a spec. Read the README beside it first when there is one. Edit the file with your file tools, then build.
+
+- Sections: family (name, category, template, placement), parameters, types, datums (the template's own planes), refPlanes, refLines, dimensions, forms, nested, connectors.
+- A new type is one more row under types: copy a row, rename its key, change the cells that differ. Type order is free.
+- A length is text with its unit ("14in", "2.5ft"). "param:<name>" binds a slot to a parameter. A parameter holds a value or a formula, and isInstance says which kind it is.
+- A connector names the plane its face lies on (on) and two planes that cross at its centre (at). An at entry may be "midway:A|B", the plane halfway between planes A and B.
+- State flowDirection, flowConfiguration and lossMethod on every Duct and Pipe connector. A slot left out reads back as Revit's default and the build fails on that one difference.
+- Every Duct and Pipe connector the engine creates gets a stub solid on its own. stub only overrides the depth, a literal or param: (default 2 in). An Electrical connector has no stub.
+- A connector may ride a reference line's end: "on": "line:line-1.end", with no at and no stub, because the line is its stub. A reference line pinned at both ends (from and to, two planes each) points wherever its four planes put it, which is how one connector moves between faces by formula.
+- Patching a captured family: a connector it already holds, left exactly as written, is left alone (no stub, no refusal). Any authored change to it makes the engine recreate it with a stub. To keep an old stubless connector, do not restate it.
+- The schema: pe_read op:settings.schema, input { "schemaUrl": "/schemas/settings/FamilyFoundry/models.json" }, with an open Revit document as its target; it refuses without one. It is about 190 KB, so search it for the section you need.
+
+The smallest spec that builds, two types and one pipe connector:
+
+{ "$schema": "/schemas/settings/FamilyFoundry/models.json",
+  "family": { "name": "Example Box", "category": "MechanicalEquipment", "template": "Mechanical Equipment", "placement": "OneLevelBased" },
+  "parameters": { "Width": { "dataType": "Length", "value": "24in" }, "Pipe Size": { "dataType": "Length", "value": "1in" } },
+  "types": { "Standard": {}, "Wide": { "Width": "36in" } },
+  "datums": { "Ref. Level": { "normal": "Z", "isLevel": true }, "Center (Left/Right)": { "normal": "X" }, "Center (Front/Back)": { "normal": "Y" } },
+  "forms": { "body": { "kind": "Prism", "center": ["Center (Left/Right)", "Center (Front/Back)"], "bottom": "Ref. Level", "width": "param:Width", "depth": "12in", "height": "18in" } },
+  "connectors": { "pipe-supply": { "domain": "Pipe", "systemType": "HydronicSupply", "on": "body.top", "at": ["Center (Left/Right)", "Center (Front/Back)"], "shape": "Round", "diameter": "param:Pipe Size", "flowDirection": "In", "flowConfiguration": "Preset", "lossMethod": "SpecificLoss" } } }
+
+A built family still owes the checks under Method step 5 before you call it done.
 
 ## Method
 
