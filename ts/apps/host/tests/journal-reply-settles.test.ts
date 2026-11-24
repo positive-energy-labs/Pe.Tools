@@ -23,6 +23,15 @@ import { sdkSessions } from "./native-receipt-fixture.ts";
 const human = { kind: "human" as const, via: "cli" as const };
 const uuid = (n: number) => `30000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const wrote = { kind: "wrote", transactions: [], added: 0, modified: 1, deleted: 0 };
+// The completion fact an attempt records once its own retirement ran.
+const retired = {
+  id: "s2",
+  key: "work.retire",
+  kind: "publication",
+  input: { paths: [] },
+  state: "succeeded",
+  result: { retired: [], fulfilled: [] },
+};
 const step = (over: Record<string, unknown>) => ({
   id: "s1",
   key: "test.write",
@@ -257,8 +266,10 @@ test("C: a lost reply observed as succeeded retires its Work from the stored row
       state: "incomplete",
       error: "A recovered action only retires its Work; submit a new action for the rest",
     });
+    // The empty declaration still records its completion fact.
     expect(settled.steps.map((each) => `${each.key}:${each.state}`)).toEqual([
       "test.write:succeeded",
+      "work.retire:succeeded",
     ]);
     expect(f.ran).toEqual(["work.retire"]);
     expect(f.recover).toHaveBeenCalledTimes(1);
@@ -329,6 +340,7 @@ const fieldRow = row(
       bridgeReply: "touched",
       touched: wrote,
     }),
+    retired,
   ],
 );
 
@@ -573,7 +585,10 @@ test("K: a row the live path left unknown for unproven native reads keeps unknow
       status: 503,
       target: { kind: "session", session: "S" },
     },
-    [step({ state: "succeeded", result: { ok: true }, bridgeReply: "touched", touched: wrote })],
+    [
+      step({ state: "succeeded", result: { ok: true }, bridgeReply: "touched", touched: wrote }),
+      retired,
+    ],
   );
   const f = await journalWith(unproven, succeeded);
   try {

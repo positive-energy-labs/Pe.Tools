@@ -178,7 +178,7 @@ SaveStep ==
 (* Part C: the Work command commit boundary *)
 
 \* A running, landed or unknown write holds the step it consumed; only a refusal lets go.
-Barrier == row.phase \in {"armed", "dispatched", "answered", "retired", "unknown"}
+Barrier == row.phase \in {"armed", "dispatched", "answered", "stopped", "retired", "unknown"}
 
 \* Another writer edits the cell, an equal value included; Work is never held for Revit.
 Edit ==
@@ -267,12 +267,23 @@ LiveRetire ==
     /\ body = "running" /\ row.phase = "answered"
     /\ Retire(row.retire)
 
+\* The attempt's own retirement throws before Work commits: the row settles incomplete with that
+\* error and no completion fact (the review5 attempt cut).
+RetireThrows ==
+    /\ body = "running" /\ row.phase = "answered" /\ ~retiring
+    /\ row' = [row EXCEPT !.phase = "stopped"]
+    /\ body' = "idle"
+    /\ UNCHANGED <<doc, undo, gen, revit, held, entries, drain, retiring>>
+
 \* Recovery reads the row. It never re-enters the executor body: mutant reenter replays the
 \* cached answer into a restarted body (f40f66ae), mutant redispatch restarts it from the top.
 Recover ==
     /\ body = "idle" /\ ~retiring
     /\ Mutant # "no_recover"
-    /\ \/ /\ row.phase = "answered" /\ drain
+    \* Owed is proven success without a completion fact, whoever settled the row; mutant
+    \* verdict_source drains only a row the load or a recovery settled, never the attempt's own.
+    /\ \/ /\ \/ row.phase = "answered" /\ drain
+             \/ row.phase = "stopped" /\ Mutant # "verdict_source"
           /\ CASE Mutant = "reenter" ->
                     /\ body' = "running"
                     /\ entries' = entries + 1
@@ -289,7 +300,7 @@ Recover ==
 
 CommandStep ==
     \/ Edit \/ Undo \/ Admit \/ Dispatch \/ NativeAnswer \/ SdkAnswer \/ SdkUnresolved \/ Abandon
-    \/ LiveRetire \/ Recover \/ RecordRetire
+    \/ LiveRetire \/ RetireThrows \/ Recover \/ RecordRetire
 
 ------------------------------------------------------------------------
 

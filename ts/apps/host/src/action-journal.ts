@@ -21,25 +21,20 @@ const interruptedOutcome = "Host restarted before the executor recorded an outco
 /** What a recovered row says once every step is answered and its retirement is still owed. */
 const retirementPending =
   "Revit answered every step in that session, and each step's report says what it did there; the host restarted before this action's follow-up (such as retiring its Work) ran, and nothing here says whether that session's changes were saved";
-/**
- * Whether a row still owes its Work retirement: a pure function of the persisted row (WorkCommit.tla
- * Answered), so boot reconciliation, a connect and an explicit recover drain it the same way and no
- * second flag exists. Every step succeeded, one is a proven outcome (a file step or a dispatched
- * native step), and the row's verdict is not its attempt's: the attempt retires before it settles,
- * so only the load's interruption or a recovery answer leaves one owed, until a recovery's
- * retirement settles it `recoveredOnly`.
- */
-const retirementDue = (row: ActionReceipt) =>
-  (row.state === "unknown" || row.state === "incomplete") &&
-  row.prepared.state === "ready" &&
-  row.target.kind !== "unavailable-original" &&
-  row.steps.length > 0 &&
-  row.steps.every((step) => step.state === "succeeded") &&
-  row.steps.some(
-    (step) => step.kind === "file" || (step.kind === "native" && step.dispatchedAt !== undefined),
-  ) &&
-  "error" in row &&
-  (row.error === interruptedOutcome || row.error === retirementPending);
+/** A recorded proven effect: a succeeded file step, or a succeeded native step that dispatched. */
+const provenOutcomes = (steps: readonly ActionStep[]) =>
+  steps.flatMap((step): RecordedOutcome[] =>
+    step.state === "succeeded" &&
+    (step.kind === "file" || (step.kind === "native" && step.dispatchedAt))
+      ? [{ kind: step.kind, key: step.key, input: step.input, result: step.result }]
+      : [],
+  );
+/** The positive retirement-completion fact: a recorded `work.retire` step (one per declared scope). */
+const retirementRecorded = (steps: readonly ActionStep[]) =>
+  steps.some(
+    (step) =>
+      step.state === "succeeded" && step.kind === "publication" && step.key === "work.retire",
+  );
 // A row key is any command's: widen the catalog so an uncatalogued key reads undefined.
 const catalogAxes: Readonly<Record<string, { readonly effect: string }>> = commandCatalogAxes;
 import { validateNativeInput } from "./native-input.ts";
@@ -1997,35 +1992,8 @@ export class ActionJournal implements ReceiptReader {
     via: "attempt" | "recovery",
   ): Promise<void> {
     const row = executableActionReceiptSchema.parse(this.rows.get(id));
-    const outcomes = row.steps.flatMap((step): RecordedOutcome[] =>
-      step.state === "succeeded" &&
-      (step.kind === "file" || (step.kind === "native" && step.dispatchedAt))
-        ? [{ kind: step.kind, key: step.key, input: step.input, result: step.result }]
-        : [],
-    );
-    const declared =
-      executor.retire && row.prepared.state === "ready" && outcomes.length
-        ? executor.retire(
-            executor.prepared.parse(structuredClone(row.prepared.value)),
-            structuredClone(outcomes),
-            structuredClone(row.input),
-          )
-        : [];
-    const fulfilled = new Set(
-      row.steps.flatMap((step) =>
-        step.state === "succeeded" && step.kind === "publication" && step.key === "work.retire"
-          ? (step.result as { fulfilled: WorkPath[] }).fulfilled.map((path) =>
-              canonicalRouteInput([workKey((step.input as { work: WorkKey }).work), path]),
-            )
-          : [],
-      ),
-    );
     const steps: ActionStep[] = [];
-    for (const { work, route, paths: asked } of declared) {
-      const paths = asked.filter(
-        (path) => !fulfilled.has(canonicalRouteInput([workKey(work), path])),
-      );
-      if (!paths.length) continue;
+    for (const { work, route, paths } of this.owedRetirements(row, executor)) {
       const result = await this.retireCells(row, work, route, paths);
       steps.push({
         id: randomUUID(),
@@ -2042,6 +2010,21 @@ export class ActionJournal implements ReceiptReader {
         retired: result.retired.length,
       }));
     }
+    // A declaration that owes nothing still completes: the empty fact keeps the row from owing.
+    if (
+      !steps.length &&
+      executor.retire &&
+      !retirementRecorded(row.steps) &&
+      provenOutcomes(row.steps).length
+    )
+      steps.push({
+        id: randomUUID(),
+        kind: "publication",
+        key: "work.retire",
+        input: { paths: [] },
+        state: "succeeded",
+        result: { retired: [], fulfilled: [] },
+      });
     // A recovery that declared a retirement says so once, even when nothing was left to retire.
     const held = this.rows.get(id);
     const resettle =
@@ -2065,6 +2048,39 @@ export class ActionJournal implements ReceiptReader {
       });
       await this.commit([next]);
       this.notify();
+    });
+  }
+  /**
+   * The declared retirements a row has not yet fulfilled, a pure function of the stored row and its
+   * command's declaration (WorkCommit.tla Owed). Each `work.retire` step is the positive completion
+   * fact for its scope and paths; a crash after the Work commit but before that step records leaves
+   * the path owed, and its replay then reads the retirement's own Work write by identity and
+   * retires nothing twice.
+   */
+  private owedRetirements(row: ExecutableActionReceipt, executor: CommandExecutor) {
+    const outcomes = provenOutcomes(row.steps);
+    const declared =
+      executor.retire && row.prepared.state === "ready" && outcomes.length
+        ? executor.retire(
+            executor.prepared.parse(structuredClone(row.prepared.value)),
+            structuredClone(outcomes),
+            structuredClone(row.input),
+          )
+        : [];
+    const fulfilled = new Set(
+      row.steps.flatMap((step) =>
+        step.state === "succeeded" && step.kind === "publication" && step.key === "work.retire"
+          ? (step.result as { fulfilled: WorkPath[] }).fulfilled.map((path) =>
+              canonicalRouteInput([workKey((step.input as { work: WorkKey }).work), path]),
+            )
+          : [],
+      ),
+    );
+    return declared.flatMap(({ work, route, paths }) => {
+      const owed = paths.filter(
+        (path) => !fulfilled.has(canonicalRouteInput([workKey(work), path])),
+      );
+      return owed.length ? [{ work, route, paths: owed }] : [];
     });
   }
   /** Conditionally retire each consumed edit that still stands in live Work. */
@@ -2277,8 +2293,23 @@ export class ActionJournal implements ReceiptReader {
    * asks once about each unknown row on that session with an unanswered step, and retries a pending
    * retirement. A row the SDK cannot settle waits for the next connect.
    */
+  /**
+   * Owed retirement: proven effect success and no completion fact, whoever settled the row (never a
+   * verdict string), so an attempt whose own retirement threw drains at the next boot, connect or
+   * recover like any other. Draining is idempotent: fulfilled paths are skipped, and a replay after
+   * the Work commit reads that commit by identity.
+   */
   private owesRetirement(row: ActionReceipt): boolean {
-    return retirementDue(row) && this.environment?.resolve(row.key)?.retire !== undefined;
+    const executor = this.environment?.resolve(row.key);
+    return (
+      executor?.retire !== undefined &&
+      (row.state === "unknown" || row.state === "incomplete") &&
+      row.prepared.state === "ready" &&
+      row.target.kind !== "unavailable-original" &&
+      !row.steps.some((step) => step.state === "unknown" || step.state === "running") &&
+      provenOutcomes(row.steps).length > 0 &&
+      !retirementRecorded(row.steps)
+    );
   }
   async reconcile(session?: string): Promise<void> {
     // This boot's interrupted rows first, so old rows the SDK cannot settle never queue ahead.

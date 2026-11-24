@@ -28,6 +28,8 @@ test.each([
   // A first boot dies at its Work retirement: before the commit, or after it, before the row records it.
   { later: null, pea: false, crash: true, cut: "before" },
   { later: null, pea: false, crash: true, cut: "after" },
+  // The attempt's own retirement throws once: no crash, and a healthy boot still drains it.
+  { later: null, pea: false, crash: false, cut: "attempt" },
 ] as const)(
   "registered settings.write retires its Work at boot after a crash: %j",
   async ({ later, pea, crash, cut }) => {
@@ -122,10 +124,19 @@ test.each([
         target: { kind: "host" as const },
         input: { work: { key, revision: staged.revision } },
       };
+      const publish = work.publish.bind(work);
+      const refuse = vi.spyOn(work, "publish").mockImplementation(async (...args) => {
+        if (cut === "attempt" && args[2].some((patch) => patch.path[0] === "fields"))
+          throw Error("one-shot retirement write failure");
+        return publish(...args);
+      });
       await owner.invoke(admission, { caller, basis: null });
-      expect((await owner.wait("once")).state).toBe("succeeded");
+      const attempt = await owner.wait("once");
+      refuse.mockRestore();
+      expect(attempt.state).toBe(cut === "attempt" ? "incomplete" : "succeeded");
       unsubscribe();
-      const originalSnapshot = (await owner.list(undefined, "once"))[0]!.snapshots![0]!;
+      // A settled-incomplete attempt carries no success snapshot.
+      const originalSnapshot = (await owner.list(undefined, "once"))[0]!.snapshots?.[0];
       await owner.close();
       expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ width: 13, height: 14 });
       const landed = await stat(file, { bigint: true });
@@ -155,7 +166,7 @@ test.each([
         if (!edited.ok) throw Error(JSON.stringify(edited));
       }
       runs.closeAll();
-      if (cut) {
+      if (cut === "before" || cut === "after") {
         const publish = restoredWork.publish.bind(restoredWork);
         const died = vi.spyOn(restoredWork, "publish").mockImplementationOnce(async (...args) => {
           if (cut === "after") await publish(...args);
@@ -200,7 +211,9 @@ test.each([
       );
       // Boot finishes the interrupted row by itself: its steps all answered and succeeded, so it
       // retires its Work with no SDK read and no person pressing anything (K1b).
-      const recovered = crash
+      // Owed is proven success without a completion fact, whoever settled the row.
+      const drains = crash || cut === "attempt";
+      const recovered = drains
         ? await vi.waitFor(
             async () => {
               const row = (await restarted!.list(undefined, "once"))[0]!;
@@ -215,9 +228,9 @@ test.each([
             { timeout: 10_000 },
           )
         : (await restarted.list(undefined, "once"))[0]!;
-      expect(recovered.state).toBe(crash ? "incomplete" : "succeeded");
+      expect(recovered.state).toBe(drains ? "incomplete" : "succeeded");
       expect(reentries).not.toHaveBeenCalled();
-      if (crash) {
+      if (drains) {
         if (recovered.state !== "incomplete") throw Error(JSON.stringify(recovered));
         expect(recovered.error).toContain("only retires its Work");
       }
@@ -230,7 +243,8 @@ test.each([
       expect(recovered.steps.filter((step) => step.key === "pod.member.save")).toHaveLength(1);
       expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ width: 13, height: 14 });
       expect((await stat(file, { bigint: true })).mtimeNs).toBe(landed.mtimeNs);
-      expect(originalSnapshot).toMatchObject({ address: key, workRevision: staged.revision });
+      if (cut !== "attempt")
+        expect(originalSnapshot).toMatchObject({ address: key, workRevision: staged.revision });
       // Its one retirement is spent: two further boots neither retire it again nor add a revision.
       await restarted.reconcile();
       await restarted.close();
@@ -246,7 +260,7 @@ test.each([
         );
         await restarted.reconcile();
         expect((await restarted.list(undefined, "once"))[0]!.state).toBe(
-          crash ? "incomplete" : "succeeded",
+          drains ? "incomplete" : "succeeded",
         );
         await restarted.close();
         expect(await readFile(path)).toEqual(settledBytes);
