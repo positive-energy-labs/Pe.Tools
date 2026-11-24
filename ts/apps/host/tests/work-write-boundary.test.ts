@@ -10,7 +10,7 @@ import { Effect } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import type { ActionExecution } from "@pe/host-internal/action-execution";
-import type { CommandContext } from "@pe/host-internal/command-executor";
+import { bindingStep, type CommandContext } from "@pe/host-internal/command-executor";
 import { assertSealed } from "../src/document-marks.ts";
 import { workWriteBoundary } from "../src/work-write-boundary.ts";
 import { settle, testDocumentMarks, testJournal } from "./effect-test.ts";
@@ -197,19 +197,21 @@ test("preview exposes a derived request without running the write; changed deriv
   const f = await fixture();
   const binding = await f.executor.bind(f.ctx);
   expect(binding.effects).toEqual([]);
-  const prepared = await binding.prepare!();
+  const prepared = await settle(bindingStep(() => binding.prepare?.()));
   const preview = await runOwned(f.executor.run(f.ctx, { prepared } as ActionExecution));
   expect(preview).toMatchObject({ previewOnly: true, derivedRequest: { request: "one" } });
   expect(f.run).not.toHaveBeenCalled();
   f.recordPreview("preview", preview);
   f.apply();
   const apply = await f.executor.bind(f.ctx);
-  await expect(apply.prepare!()).resolves.toMatchObject({
+  await expect(settle(bindingStep(() => apply.prepare?.()))).resolves.toMatchObject({
     seal: (preview as { seal: unknown }).seal,
   });
   f.change();
-  await expect(apply.preflight!()).rejects.toMatchObject({ refusal: { code: "preview.stale" } });
-  await expect(apply.prepare!()).rejects.toThrow("Plan changed");
+  await expect(settle(bindingStep(() => apply.preflight?.()))).rejects.toMatchObject({
+    refusal: { code: "preview.stale" },
+  });
+  await expect(settle(bindingStep(() => apply.prepare?.()))).rejects.toThrow("Plan changed");
   expect(f.run).not.toHaveBeenCalled();
 });
 
@@ -218,17 +220,21 @@ test("re-derived identical inputs apply; a changed dependency refuses before exe
   const bound = await f.executor.bind(f.ctx);
   const preview = await runOwned(
     f.executor.run(f.ctx, {
-      prepared: await bound.prepare!(),
+      prepared: await settle(bindingStep(() => bound.prepare?.())),
     } as ActionExecution),
   );
   f.recordPreview("preview", preview);
   f.apply();
   f.evidence({ model: 1 });
   const apply = await f.executor.bind(f.ctx);
-  await runOwned(f.executor.run(f.ctx, { prepared: await apply.prepare!() } as ActionExecution));
+  await runOwned(
+    f.executor.run(f.ctx, {
+      prepared: await settle(bindingStep(() => apply.prepare?.())),
+    } as ActionExecution),
+  );
   expect(f.run).toHaveBeenCalledTimes(1);
   f.evidence({ model: 2 });
-  await expect(apply.prepare!()).rejects.toThrow("Plan changed");
+  await expect(settle(bindingStep(() => apply.prepare?.()))).rejects.toThrow("Plan changed");
   expect(f.run).toHaveBeenCalledTimes(1);
 });
 
@@ -236,8 +242,12 @@ test("missing preview refuses before native execution", async () => {
   const f = await fixture();
   f.apply();
   const binding = await f.executor.bind(f.ctx);
-  await expect(binding.preflight!()).rejects.toMatchObject({ refusal: { code: "preview.stale" } });
-  await expect(binding.prepare!()).rejects.toThrow("Plan the current Work first");
+  await expect(settle(bindingStep(() => binding.preflight?.()))).rejects.toMatchObject({
+    refusal: { code: "preview.stale" },
+  });
+  await expect(settle(bindingStep(() => binding.prepare?.()))).rejects.toThrow(
+    "Plan the current Work first",
+  );
   expect(f.run).not.toHaveBeenCalled();
 });
 
@@ -279,14 +289,14 @@ test("a new Work revision invalidates the seal even when the request is identica
   const bound = await f.executor.bind(f.ctx);
   const preview = await runOwned(
     f.executor.run(f.ctx, {
-      prepared: await bound.prepare!(),
+      prepared: await settle(bindingStep(() => bound.prepare?.())),
     } as ActionExecution),
   );
   f.recordPreview("preview", preview);
   f.apply();
   (f.ctx.admission.input.work as { revision: number }).revision++;
   const apply = await f.executor.bind(f.ctx);
-  await expect(apply.prepare!()).rejects.toThrow("Plan changed");
+  await expect(settle(bindingStep(() => apply.prepare?.()))).rejects.toThrow("Plan changed");
   expect(f.run).not.toHaveBeenCalled();
 });
 
@@ -298,14 +308,14 @@ test("refetching the same dependency set in a different order preserves the prev
   const bound = await f.executor.bind(f.ctx);
   const preview = await runOwned(
     f.executor.run(f.ctx, {
-      prepared: await bound.prepare!(),
+      prepared: await settle(bindingStep(() => bound.prepare?.())),
     } as ActionExecution),
   );
   f.recordPreview("preview", preview);
   f.apply();
   f.ctx.consumed = [b, a, b];
   const apply = await f.executor.bind(f.ctx);
-  await expect(apply.prepare!()).resolves.toMatchObject({
+  await expect(settle(bindingStep(() => apply.prepare?.()))).resolves.toMatchObject({
     seal: (preview as { seal: unknown }).seal,
   });
 });
@@ -330,7 +340,9 @@ test("re-pricing a changed preview remains a successful read and never runs a wr
     f.ctx.admission.id = id;
     const bound = await f.executor.bind(f.ctx);
     const preview = await runOwned(
-      f.executor.run(f.ctx, { prepared: await bound.prepare!() } as ActionExecution),
+      f.executor.run(f.ctx, {
+        prepared: await settle(bindingStep(() => bound.prepare?.())),
+      } as ActionExecution),
     );
     expect(preview).toMatchObject({ previewOnly: true });
     f.recordPreview(id, preview);
@@ -346,7 +358,9 @@ test("an older preview refuses changed request and Work; a fresh preview keeps i
     const capture = async () => {
       const bound = await f.executor.bind(f.ctx);
       const result = await runOwned(
-        f.executor.run(f.ctx, { prepared: await bound.prepare!() } as ActionExecution),
+        f.executor.run(f.ctx, {
+          prepared: await settle(bindingStep(() => bound.prepare?.())),
+        } as ActionExecution),
       );
       f.recordPreview(f.ctx.admission.id, result);
       return result as { seal: unknown };
@@ -357,7 +371,7 @@ test("an older preview refuses changed request and Work; a fresh preview keeps i
     f.ctx.consumed = [{ kind: "file", probe: { path: "new" }, expected: "new" }];
     f.apply();
     const stale = await f.executor.bind(f.ctx);
-    await expect(stale.prepare!()).rejects.toMatchObject({
+    await expect(settle(bindingStep(() => stale.prepare?.()))).rejects.toMatchObject({
       refusal: { code: "preview.stale" },
       message: expect.stringContaining("requestHash, work, dependencies"),
     });
@@ -366,14 +380,16 @@ test("an older preview refuses changed request and Work; a fresh preview keeps i
     const bound = await fresh.executor.bind(fresh.ctx);
     const preview = writePreviewSchema.parse(
       await runOwned(
-        fresh.executor.run(fresh.ctx, { prepared: await bound.prepare!() } as ActionExecution),
+        fresh.executor.run(fresh.ctx, {
+          prepared: await settle(bindingStep(() => bound.prepare?.())),
+        } as ActionExecution),
       ),
     );
     fresh.recordPreview("fresh", preview);
     vi.setSystemTime(Date.now() + 60_000);
     fresh.apply();
     const apply = await fresh.executor.bind(fresh.ctx);
-    const prepared = await apply.prepare!();
+    const prepared = await settle(bindingStep(() => apply.prepare?.()));
     expect(prepared).toMatchObject({ seal: preview.seal });
     await runOwned(fresh.executor.run(fresh.ctx, { prepared } as ActionExecution));
     expect(fresh.run).toHaveBeenCalledOnce();
@@ -387,7 +403,9 @@ async function plannedThenApply() {
   const f = await fixture();
   const bound = await f.executor.bind(f.ctx);
   const plan = await runOwned(
-    f.executor.run(f.ctx, { prepared: await bound.prepare!() } as ActionExecution),
+    f.executor.run(f.ctx, {
+      prepared: await settle(bindingStep(() => bound.prepare?.())),
+    } as ActionExecution),
   );
   f.recordPreview("plan", plan);
   return { f, plan: plan as { seal: { documentMark: unknown } } };
@@ -398,7 +416,7 @@ test("a Revit change to the planned document changes the seal; apply refuses pla
   await f.documentChanged();
   f.apply();
   const apply = await f.executor.bind(f.ctx);
-  await expect(apply.prepare!()).rejects.toThrow(
+  await expect(settle(bindingStep(() => apply.prepare?.()))).rejects.toThrow(
     "Plan changed; plan the current Work again (documentMark)",
   );
   expect(f.run).not.toHaveBeenCalled();
@@ -409,7 +427,7 @@ test("a host restart between plan and apply changes the sealed mark; apply refus
   await f.restart();
   f.apply();
   const apply = await f.executor.bind(f.ctx);
-  const refusal = apply.prepare!();
+  const refusal = settle(bindingStep(() => apply.prepare?.()));
   await expect(refusal).rejects.toThrow("(documentMark)");
   expect(plan.seal.documentMark).toMatchObject({ session: "A", openId: "open-A", changedAt: null });
   expect(f.run).not.toHaveBeenCalled();
@@ -419,9 +437,11 @@ test("a plan that goes stale after preflight is refused at prepare, before the w
   const { f } = await plannedThenApply();
   f.apply();
   const apply = await f.executor.bind(f.ctx);
-  await apply.preflight!(); // at preflight: still the planned Work
+  await settle(bindingStep(() => apply.preflight?.())); // at preflight: still the planned Work
   await f.documentChanged(); // the person or Revit moves on between preflight and prepare
-  await expect(apply.prepare!()).rejects.toMatchObject({ refusal: { code: "preview.stale" } });
+  await expect(settle(bindingStep(() => apply.prepare?.()))).rejects.toMatchObject({
+    refusal: { code: "preview.stale" },
+  });
   expect(f.run).not.toHaveBeenCalled();
 });
 
@@ -429,13 +449,19 @@ test("a rehearsal receipt cannot arm apply: only the declared plan key seals", a
   const f = await fixture();
   const bound = await f.executor.bind(f.ctx);
   const plan = await runOwned(
-    f.executor.run(f.ctx, { prepared: await bound.prepare!() } as ActionExecution),
+    f.executor.run(f.ctx, {
+      prepared: await settle(bindingStep(() => bound.prepare?.())),
+    } as ActionExecution),
   );
   f.recordPreview("rehearsal", plan, "schedule.rehearse");
   f.apply();
   const apply = await f.executor.bind(f.ctx);
-  await expect(apply.preflight!()).rejects.toMatchObject({ refusal: { code: "preview.stale" } });
-  await expect(apply.prepare!()).rejects.toThrow("Plan the current Work first");
+  await expect(settle(bindingStep(() => apply.preflight?.()))).rejects.toMatchObject({
+    refusal: { code: "preview.stale" },
+  });
+  await expect(settle(bindingStep(() => apply.prepare?.()))).rejects.toThrow(
+    "Plan the current Work first",
+  );
   expect(f.run).not.toHaveBeenCalled();
 });
 
@@ -481,7 +507,9 @@ test.each([
   const f = await fixture();
   const previewBinding = await f.executor.bind(f.ctx);
   const preview = await runOwned(
-    f.executor.run(f.ctx, { prepared: await previewBinding.prepare!() } as ActionExecution),
+    f.executor.run(f.ctx, {
+      prepared: await settle(bindingStep(() => previewBinding.prepare?.())),
+    } as ActionExecution),
   );
   f.recordPreview("preview", preview);
   f.apply();
@@ -489,6 +517,8 @@ test.each([
   const result = f.receipts[0].state === "succeeded" ? f.receipts[0].result : null;
   const seal = (result as { seal: Record<string, unknown> }).seal;
   seal[key] = key === "caller" ? { kind: "human", via: "cli" } : { tampered: true };
-  await expect(apply.prepare!()).rejects.toMatchObject({ refusal: { code: "preview.stale" } });
+  await expect(settle(bindingStep(() => apply.prepare?.()))).rejects.toMatchObject({
+    refusal: { code: "preview.stale" },
+  });
   expect(f.run).not.toHaveBeenCalled();
 });
