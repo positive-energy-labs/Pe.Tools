@@ -95,12 +95,7 @@ import { runPods } from "./family-actions.ts";
 import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { hostNativeReadFor } from "./recorded-native-read.ts";
-import {
-  createPeRoutes,
-  peCoreRoutes,
-  type HostWork,
-  type PeInvocationFactory,
-} from "./pe-routes.ts";
+import { recordedPeRoutes, type HostWork, type PeInvocationFactory } from "./pe-routes.ts";
 import { hostOffer, hostState } from "./host-ownership.ts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { markReadings } from "./resource-adapters.ts";
@@ -1532,11 +1527,6 @@ const readCoreRoutes = (
   Layer.unwrap(
     Effect.gen(function* () {
       const reads = yield* makeReadOwner(inputs, options);
-      const routes = createPeRoutes({
-        inputs,
-        workspace: reads.work.workspace,
-        registrations: reads.work.registrations,
-      });
       return Layer.mergeAll(
         inputs.lane.kind === "recording"
           ? HttpRouter.add("GET", "/captures/:asset", (req) => {
@@ -1554,7 +1544,7 @@ const readCoreRoutes = (
                 );
             })
           : Layer.empty,
-        peCoreRoutes(routes, reads.invocation, inputs),
+        recordedPeRoutes(reads.work, reads.invocation, inputs),
         historyRoutes(reads.history),
         nativeReadResolveRoute,
         nativeCallRouteFor(reads.retainedCall, reads.nativeCall),

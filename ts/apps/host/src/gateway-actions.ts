@@ -2,7 +2,7 @@ import { resolve, basename, dirname, join } from "node:path";
 import { hostState } from "./host-ownership.ts";
 import { createHash } from "node:crypto";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
-import { documentHomes } from "./bridge.ts";
+import { targetHomes } from "@pe/host-internal/target-homes";
 import { captureDirectory } from "./packages.ts";
 import { directorySnapshot } from "./command-reads.ts";
 import {
@@ -28,7 +28,7 @@ import {
   type CommandExecutor,
 } from "@pe/host-internal/command-executor";
 import { scratchPageDirectory } from "./page-libraries.ts";
-import { resolveSdkSession, SdkSession } from "./sdk-session.ts";
+import { sdkSession, SdkSession } from "./sdk-session.ts";
 import {
   freezeScript,
   requireScriptSuccess,
@@ -137,15 +137,18 @@ export function gatewayExecutor(
     const session =
       admission.target.kind === "host" || isTsOnlyOperationKey(key)
         ? undefined
-        : await resolveSdkSession(
-            bridge,
-            {
-              bridgeSessionId:
-                admission.target.kind === "document"
-                  ? admission.target.ref.session
-                  : admission.target.session,
-            },
-            sdk,
+        : // effect-edge: island, phase 5
+          await Effect.runPromise(
+            sdkSession(
+              bridge,
+              {
+                bridgeSessionId:
+                  admission.target.kind === "document"
+                    ? admission.target.ref.session
+                    : admission.target.session,
+              },
+              sdk,
+            ),
           );
     return { session, metadata: await operationDefinition(key, bridge, session) };
   };
@@ -251,7 +254,10 @@ export function gatewayExecutor(
         switch (key) {
           case "settings.tiers.write": {
             // Host-owned settings use the document pointer, without dispatching a native operation.
-            const { pointer } = await documentHomes(bridge, { openDocumentId: target?.openId });
+            // effect-edge: island, phase 5
+            const { pointer } = await Effect.runPromise(
+              targetHomes(bridge, { openDocumentId: target?.openId }),
+            );
             const tier = readSettingTiers(String(authored.owner), pointer).find(
               (tier) => tier.tier === authored.tier,
             );

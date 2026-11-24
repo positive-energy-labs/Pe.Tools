@@ -14,7 +14,7 @@ import { hostState } from "../src/host-ownership.ts";
 import { Spawner } from "../src/harness/spawner.ts";
 import { MachineOwner, unavailableShare } from "../src/machine.ts";
 import { noticeRows, type NoticeFeedDeps } from "../src/notice-feed.ts";
-import { makeHostPeRoutes } from "../src/pe-routes.ts";
+import { makeHostPeRoutes } from "../src/pe-services.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { unreadLeg } from "../src/update-reader.ts";

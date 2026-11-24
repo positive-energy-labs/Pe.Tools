@@ -110,26 +110,67 @@ const documentRow = documentRefSchema.extend({
   projectHome: z.string().nullable().optional(),
 });
 const rowCodec = Schema.declare((u): u is DocumentRow => documentRow.safeParse(u).success);
-type SelectorName = Exclude<keyof Inventory, "subscribe">;
-type Select = <A, I>(
-  name: SelectorName,
-  args: Schema.Json,
+type Selection = { input: RecordedInput; scope: string; op?: string };
+export type SelectRecorded<R = never> = <A, I>(
+  selection: () => Selection,
   codec: Schema.Codec<A, I>,
-  read: (live: Inventory) => Read<A>,
-) => Read<A>;
+  live: () => Effect.Effect<A, DoorFailure, R>,
+) => Effect.Effect<A, DoorFailure, R>;
 
-const inventorySelectors = (select: Select, subscribe: Inventory["subscribe"]): Inventory => ({
-  list: () => select("list", null, bridgeSessionsListSchema, (live) => live.list()),
-  subscribe,
-  attachment: (id) => select("attachment", id, sessionCodec, (live) => live.attachment(id)),
-  session: (scope) => select("session", scope, sessionCodec, (live) => live.session(scope)),
-  document: (ref) => select("document", ref, rowCodec, (live) => live.document(ref)),
-});
+export const captureSelector =
+  (writer: RecordingWriter, observed?: TakingObserver): SelectRecorded =>
+  (selection, codec, live) => {
+    const { input, scope, op } = selection();
+    return captureInput(writer, input, scope, codec, live(), observed, op);
+  };
 
-/** One selector's input and its fence: the selector with its exact arguments. */
-const selector = (name: SelectorName, args: Schema.Json) => {
+export const replaySelector =
+  <R = never>(reader: RecordingReader, bindings: ReadonlyMap<string, string>): SelectRecorded<R> =>
+  (selection, codec) => {
+    const { input, scope } = selection();
+    return replayInput(reader, input, scope, codec, bindings.get(inputBindingKey(input, scope)));
+  };
+
+const inventorySelectors = (
+  select: SelectRecorded<RequestIdentity>,
+  live?: Inventory,
+): Inventory => {
+  const owner = () => {
+    if (!live) throw Error("Recorded inventory cannot use the live owner");
+    return live;
+  };
+  return {
+    list: () =>
+      select(
+        () => selector("list", null),
+        bridgeSessionsListSchema,
+        () => owner().list(),
+      ),
+    subscribe: live?.subscribe ?? (() => () => {}),
+    attachment: (id) =>
+      select(
+        () => selector("attachment", id),
+        sessionCodec,
+        () => owner().attachment(id),
+      ),
+    session: (scope) =>
+      select(
+        () => selector("session", scope),
+        sessionCodec,
+        () => owner().session(scope),
+      ),
+    document: (ref) =>
+      select(
+        () => selector("document", ref),
+        rowCodec,
+        () => owner().document(ref),
+      ),
+  };
+};
+
+const selector = (name: Exclude<keyof Inventory, "subscribe">, args: Schema.Json): Selection => {
   const scope = canonicalJson([name, args]);
-  return { input: { kind: "document", scope } satisfies RecordedInput, scope };
+  return { input: { kind: "document", scope }, scope, op: `inventory.${name}` };
 };
 
 export class HostSessionInventory extends Context.Service<HostSessionInventory, Inventory>()(
@@ -179,24 +220,16 @@ export class HostSessionInventory extends Context.Service<HostSessionInventory, 
   static readonly capturing = (writer: RecordingWriter, observed?: TakingObserver) =>
     Layer.effect(
       HostSessionInventory,
-      Effect.map(Effect.service(HostSessionInventory), (live) =>
-        inventorySelectors(
-          (name, args, codec, read) =>
-            Effect.flatMap(Effect.context<RequestIdentity>(), (context) => {
-              const { input, scope } = selector(name, args);
-              return captureInput(
-                writer,
-                input,
-                scope,
-                codec,
-                Effect.provide(read(live), context),
-                observed,
-                `inventory.${name}`,
-              );
-            }),
-          live.subscribe,
-        ),
-      ),
+      Effect.map(Effect.service(HostSessionInventory), (live) => {
+        const capture = captureSelector(writer, observed);
+        return inventorySelectors(
+          (selection, codec, read) =>
+            Effect.flatMap(Effect.context<RequestIdentity>(), (context) =>
+              capture(selection, codec, () => Effect.provide(read(), context)),
+            ),
+          live,
+        );
+      }),
     );
   /** Recorded inventory only: a miss refuses, and no SDK or bridge is built or read. */
   static readonly recorded = (
@@ -205,19 +238,7 @@ export class HostSessionInventory extends Context.Service<HostSessionInventory, 
   ) =>
     Layer.succeed(
       HostSessionInventory,
-      inventorySelectors(
-        (name, args, codec) => {
-          const { input, scope } = selector(name, args);
-          return replayInput(
-            reader,
-            input,
-            scope,
-            codec,
-            bindings.get(inputBindingKey(input, scope)),
-          );
-        },
-        () => () => {},
-      ),
+      inventorySelectors(replaySelector<RequestIdentity>(reader, bindings)),
     );
 }
 

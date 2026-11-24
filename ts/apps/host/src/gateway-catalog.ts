@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import {
   type Caller,
@@ -8,7 +8,7 @@ import {
 } from "@pe/agent-contracts";
 import { hostOperationDefinitionSchema } from "@pe/host-contracts/contracts";
 import { isTsOnlyOperationKey, tsOnlyOperationCatalog } from "@pe/mcps/product-operations";
-import { invokeBridge } from "./bridge.ts";
+import { readBridge } from "./bridge.ts";
 import { type RevitBridge } from "@pe/host-internal/bridge";
 import { refused } from "@pe/host-internal/command-executor";
 import { Refused } from "@pe/host-internal/refused";
@@ -20,11 +20,14 @@ const catalogs = new WeakMap<object, Map<string, CatalogEntry>>();
 /** Registry bindings precede bridge registration. Retain metadata, never a native response/receipt. */
 async function operationRows(bridge: RevitBridge["Service"], target: SdkSession) {
   const read = async () => {
-    const { operations: rows } = await invokeBridge<{ operations?: unknown[] }>(
-      bridge,
-      { session: target.sessionId },
-      "host.ops.catalog",
-      {},
+    // effect-edge: island, phase 5
+    const { operations: rows } = await Effect.runPromise(
+      readBridge<{ operations?: unknown[] }>(
+        bridge,
+        { session: target.sessionId },
+        "host.ops.catalog",
+        {},
+      ),
     );
     if (!Array.isArray(rows)) throw refused("Operation catalog unavailable");
     return rows;

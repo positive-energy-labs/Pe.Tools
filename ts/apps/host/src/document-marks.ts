@@ -14,13 +14,12 @@ import { BridgeError, RevitBridge } from "@pe/host-internal/bridge";
 import { canonicalJson } from "@pe/host-internal/native-read";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
-  captureInput,
-  inputBindingKey,
-  replayInput,
   type RecordingReader,
   type RecordingWriter,
   type TakingObserver,
 } from "@pe/host-internal/input-recording";
+
+import { captureSelector, replaySelector, type SelectRecorded } from "./session-inventory.ts";
 
 export interface DocumentRef {
   readonly session: string;
@@ -223,24 +222,7 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
         Effect.service(HostDocumentMarks),
         (live): HostMarks => ({
           ...live,
-          snapshot: (ref) =>
-            captureInput(
-              writer,
-              marksInput(ref, null),
-              scopeOf(ref),
-              markSnapshot,
-              live.snapshot(ref),
-              observed,
-            ),
-          readFrame: (ref, frameKey, servedAt) =>
-            captureInput(
-              writer,
-              marksInput(ref, frameKey),
-              scopeOf(ref),
-              markFrame,
-              live.readFrame(ref, frameKey, servedAt),
-              observed,
-            ),
+          ...markSelectors(captureSelector(writer, observed), live),
         }),
       ),
     );
@@ -261,25 +243,16 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
         problem: "recording.miss",
       });
     };
-    const replay = <A, I>(ref: DocumentRef, frame: string | null, codec: Schema.Codec<A, I>) => {
-      const input = marksInput(ref, frame);
-      return replayInput(
-        reader,
-        input,
-        scopeOf(ref),
-        codec,
-        bindings.get(inputBindingKey(input, scopeOf(ref))),
-      );
-    };
+    const marks = markSelectors(replaySelector(reader, bindings));
     return Layer.succeed(HostDocumentMarks, {
       get observedSince(): number {
         return unrecorded();
       },
       changedAt: unrecorded,
       subscribe: () => () => {},
-      snapshot: (ref) => replay(ref, null, markSnapshot),
+      ...marks,
       readFrame: (ref, frameKey, servedAt) =>
-        Effect.flatMap(replay(ref, frameKey, markFrame), (frame) =>
+        Effect.flatMap(marks.readFrame(ref, frameKey), (frame) =>
           servedAt === undefined || servedAt === frame.servedAt
             ? Effect.succeed(frame)
             : Effect.fail(
@@ -299,6 +272,31 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
   );
 }
 
-const marksInput = (ref: DocumentRef, frame: string | null) =>
-  ({ kind: "marks", ref: { session: ref.session, openId: ref.openId }, frame }) as const;
-const scopeOf = (ref: DocumentRef) => canonicalJson({ session: ref.session, openId: ref.openId });
+const markSelection = ({ session, openId }: DocumentRef, frame: string | null) => {
+  const ref = { session, openId };
+  return { input: { kind: "marks", ref, frame } as const, scope: canonicalJson(ref) };
+};
+
+const markSelectors = (
+  select: SelectRecorded,
+  live?: HostMarks,
+): Pick<HostMarks, "snapshot" | "readFrame"> => {
+  const owner = () => {
+    if (!live) throw Error("Recorded marks cannot use the live owner");
+    return live;
+  };
+  return {
+    snapshot: (ref) =>
+      select(
+        () => markSelection(ref, null),
+        markSnapshot,
+        () => owner().snapshot(ref),
+      ),
+    readFrame: (ref, frame, servedAt) =>
+      select(
+        () => markSelection(ref, frame),
+        markFrame,
+        () => owner().readFrame(ref, frame, servedAt),
+      ),
+  };
+};

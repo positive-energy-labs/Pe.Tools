@@ -85,40 +85,40 @@ export function commandLeafRefusal(
     : `Command '${command ?? "(none)"}' does not declare Internal leaf '${operationKey}'`;
 }
 
-/** Normalize independently observed bridge outcomes at the transport boundary. */
-export async function invokeBridge<A = unknown>(
+/** Read door: native dispatch refuses document writes without an act. */
+export function readBridge<A = unknown>(
   bridge: RevitBridge["Service"],
   target: { session: string; openId?: string | null },
   key: string,
   input: unknown,
   requestId?: string,
-): Promise<A> {
-  const result = await runCompatibility(
-    // A read door: it names no act, so dispatch refuses any catalogued document write sent here.
-    Effect.result(bridge.invoke(key, input, null, target.session, target.openId ?? null, requestId)),
+) {
+  return bridge.invoke(key, input, null, target.session, target.openId ?? null, requestId).pipe(
+    Effect.map(({ value }) => value as A),
+    Effect.mapError((error) => {
+      switch (error._tag) {
+        case "BridgeError":
+          return new StepFailure(
+            error.message,
+            error.statusCode,
+            error.outcome,
+            error.evidence.result,
+            {
+              nativeOutcome: error.nativeOutcome,
+              issues: error.evidence.issues ? [...error.evidence.issues] : undefined,
+            },
+          );
+        case "NoRevitSession":
+          return new StepFailure(error.message, 503, "refused");
+        default:
+          return error;
+      }
+    }),
   );
-  if (result._tag === "Failure") {
-    const error = result.failure;
-    switch (error._tag) {
-      case "BridgeError":
-        throw new StepFailure(
-          error.message,
-          error.statusCode,
-          error.outcome,
-          error.evidence.result,
-          {
-            nativeOutcome: error.nativeOutcome,
-            issues: error.evidence.issues ? [...error.evidence.issues] : undefined,
-          },
-        );
-      case "NoRevitSession":
-        throw new StepFailure(error.message, 503, "refused");
-    }
-    // A failure outside the declared union (a fake, a defect, a future tag) is never a success.
-    throw error;
-  }
-  return result.success.value as A;
 }
+
+export const invokeBridge = <A = unknown>(...args: Parameters<typeof readBridge<A>>) =>
+  runCompatibility(readBridge<A>(...args));
 
 export type NativeReceiptProducer = {
   readonly fact: ReceiptProducer;
