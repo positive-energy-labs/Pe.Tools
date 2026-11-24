@@ -2,13 +2,14 @@ import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Fiber, Layer, Queue } from "effect";
 import { HttpRouter } from "effect/http";
 import { NodeHttpClient, NodeServices } from "@effect/platform-node";
 import { expect, test, vi } from "vite-plus/test";
 import {
   callRouteOver,
   detachedBridge,
+  effectTest,
   journalAt,
   sessionView,
   testHostInputs,
@@ -21,6 +22,9 @@ import { SdkDriver } from "../src/sdk-session.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { connectTestBridge, selectedAct } from "./bridge-fixture.ts";
+import { RevitBridgeLive } from "../src/bridge.ts";
+import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { writeAct } from "../src/read-fences.ts";
 
 const manifest = {
@@ -112,6 +116,52 @@ test("/call cannot record the requested open when the script reply omits it", as
     expect(() => writeAct(pea(), target, false)).toThrow("Read this document before writing it");
   });
 });
+
+effectTest("dispatcher records only the open confirmed by the script reply", () =>
+  Effect.gen(function* () {
+    const { bridge, incoming, outgoing, target } = yield* connectTestBridge();
+    const recorded = vi.fn();
+    for (const confirmed of [false, true]) {
+      const running = yield* Effect.forkScoped(
+        bridge
+          .invoke(
+            "scripting.execute",
+            { scriptContent: "Result(1);", permissionMode: "ReadOnly" },
+            selectedAct,
+            target.session,
+            target.openId,
+          )
+          .pipe(Effect.provideService(NativeReadRecorder, recorded)),
+      );
+      const { request } = yield* Queue.take(outgoing);
+      expect(request?.openDocumentId).toBe(target.openId);
+      yield* Queue.offer(
+        incoming,
+        JSON.stringify({
+          kind: "Response",
+          response: {
+            requestId: request?.requestId,
+            ok: true,
+            statusCode: 200,
+            payloadJson: '{"status":"Succeeded"}',
+            metrics: {
+              requestBytes: 0,
+              responseBytes: 0,
+              revitExecutionMs: 0,
+              roundTripMs: 0,
+              serializationMs: 0,
+            },
+            ...(confirmed ? { openDocumentId: target.openId } : {}),
+          },
+        }),
+      );
+      const answer = yield* Fiber.join(running);
+      expect(answer.target.documentRef).toEqual(confirmed ? target : undefined);
+      expect(recorded).toHaveBeenCalledTimes(confirmed ? 1 : 0);
+    }
+    expect(recorded).toHaveBeenCalledWith(selectedAct);
+  }).pipe(Effect.provide(RevitBridgeLive)),
+);
 
 async function withCall(
   run: (

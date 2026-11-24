@@ -41,7 +41,7 @@ import {
 import { receiptQuerySchema } from "@pe/agent-contracts";
 
 import { httpRoutes as peRoutes } from "@pe/agent-contracts/pe-api";
-import { servePeRoute, matchPeRoute, linkedCatalog } from "@pe/mcps/product-catalog";
+import { servePeRoute, matchPeRoute } from "@pe/mcps/product-catalog";
 import { hostDescriptor } from "@pe/host-contracts/host-descriptor";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { normalizePeError } from "@pe/host-contracts/pe-api";
@@ -111,7 +111,7 @@ import {
 } from "./page-libraries.ts";
 import { PackageDiscoveryExceeded, requirePackageAvailable } from "./pod-capture.ts";
 import { userRoot } from "@pe/host-contracts/product-paths";
-import { graphRouteIds } from "./reads/routes.ts";
+import { graphRouteIds, requirePeMount } from "./command-registry.ts";
 import { type AgentReportContext, type ReceiptExporter } from "./receipt-export.ts";
 import { readSessionScope } from "./sdk-session.ts";
 import type { DocumentRow } from "./session-inventory.ts";
@@ -1209,15 +1209,6 @@ const missingTelemetry = (): ReceiptExporter => {
 const telemetryOf = (options: { telemetry?: ReceiptExporter }) =>
   options.telemetry ?? missingTelemetry();
 
-/** Resolve the mount against the linked HTTP declaration before the router can serve it. */
-function requirePeRouteSeal(method: string, path: string) {
-  const match = matchPeRoute(method, path);
-  if (match?.route.path !== path) throw Error(`Undeclared host route: ${method} ${path}`);
-  if (!linkedCatalog().entries.has(`route:${match.id}`))
-    throw Error(`Unsealed host route: ${match.id}`);
-  return match.id;
-}
-
 /** Same declared Pe doors, with request-local source ports and no surrounding live services. */
 export const addPeHttpRoutes = (
   router: HttpRouter.HttpRouter,
@@ -1233,8 +1224,8 @@ export const addPeHttpRoutes = (
     for (const route of Object.values(peRoutes)) {
       const handle = handlers[route.owner];
       if (!handle) continue;
-      const id = requirePeRouteSeal(route.method, route.path);
-      yield* router.add(route.method, route.path, (request) =>
+      const { id, method, path } = requirePeMount(route.method, route.path);
+      yield* router.add(method, path, (request) =>
         Effect.gen(function* () {
           const context = yield* Effect.context<RequestIdentityKey>();
           if (

@@ -1,4 +1,4 @@
-import { hostDoor, readRegistry, type HostReadRegistry } from "../command-registry.ts";
+import { graphRouteIds, readRegistry, type HostReadRegistry } from "../command-registry.ts";
 import { productReads } from "../product-executors.generated.ts";
 import { routeRegistry } from "../routes.generated.ts";
 import { valueReadRequest, type DocumentRef, type HostRouteModule } from "@pe/agent-contracts";
@@ -71,7 +71,7 @@ const routeDeclarationRead = (module: Pick<HostRouteModule, "data" | "schemas">)
     run: () => projectRouteRead(module),
   });
 
-export const graphRouteIds: readonly string[] = [hostDoor("reads.value", "Reading").id];
+export { graphRouteIds } from "../command-registry.ts";
 function bind<I, O>(
   definition: Read<I, O>,
   args: I,

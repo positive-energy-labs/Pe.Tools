@@ -29,8 +29,6 @@ import type { Caller } from "@pe/agent-contracts";
 import { ADMISSION_RESEND_HEADER, actionAdmissionSchema, workKeySchema } from "@pe/agent-contracts";
 import { addressSchema, documentRefSchema, actionStatusSchema } from "@pe/agent-contracts";
 
-import { peRoutes, linkedCatalog } from "@pe/mcps/product-catalog";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import type { HostErrorKind } from "@pe/host-contracts/contracts";
 import { isAnyOperationKey } from "@pe/mcps/product-operations";
 import {
@@ -64,7 +62,10 @@ import { CommandRejected, StepFailure } from "@pe/host-internal/command-executor
 import {
   bindCommandRuntime,
   hostDoor,
+  nativeDispatchDeclaration,
   operationDeclaration,
+  requireHostMount,
+  requirePeMount,
   type Offer,
 } from "./command-registry.ts";
 import { ActionJournalService } from "./receipt-services.ts";
@@ -327,7 +328,7 @@ function callRoutes(
             })
           : yield* Effect.try({
               try: () => {
-                const definition = hostOpCatalog.find((entry) => entry.key === key);
+                const definition = nativeDispatchDeclaration(key);
                 if (!definition)
                   throw new InvalidRead({
                     message: "No generated native operation contract",
@@ -603,7 +604,8 @@ function callRoutes(
       }),
     );
   });
-  const familiesReadings = HttpRouter.add("GET", "/families/readings", (req) => {
+  const familiesDoor = requireHostMount("GET", "/families/readings");
+  const familiesReadings = HttpRouter.add(familiesDoor.method, familiesDoor.path, (req) => {
     return RevitBridge.use(() =>
       Effect.tryPromise({
         try: async () => {
@@ -654,8 +656,9 @@ function callRoutes(
   });
   // Every `http` route a product declares, mounted from its declaration: the body gets the declared
   // input, the query and the bridge target headers, and a thrown error is a 400.
-  const declared = productHttp.map(({ route, run }) =>
-    HttpRouter.add(route.method, route.path, (req) =>
+  const declared = productHttp.map(({ route, run }) => {
+    const door = requirePeMount(route.method, route.path);
+    return HttpRouter.add(door.method, door.path, (req) =>
       Effect.gen(function* () {
         const body = route.method === "GET" ? undefined : yield* req.json;
         return Response.jsonUnsafe(
@@ -678,9 +681,10 @@ function callRoutes(
           Effect.succeed(Response.jsonUnsafe({ error: String(error) }, { status: 400 })),
         ),
       ),
-    ),
-  );
-  const uploads = HttpRouter.add(peRoutes["blobs.put"].method, peRoutes["blobs.put"].path, (req) =>
+    );
+  });
+  const uploadDoor = hostDoor("blobs.put", "File");
+  const uploads = HttpRouter.add(uploadDoor.method, uploadDoor.path, (req) =>
     Effect.gen(function* () {
       const { caller } = yield* RequestIdentity;
       if (caller.kind !== "human" && caller.kind !== "pea")
@@ -816,9 +820,10 @@ function callRoutes(
   });
   const actionReads = HttpRouter.add(readDoor.method, readDoor.path, readActions);
   // action.read is GET /actions; Stop is the one write control (K1b deleted Recover and Resume).
+  const cancelDoor = hostDoor("action.cancel", "Act");
   const cancelControl = HttpRouter.add(
-    peRoutes["action.cancel"].method,
-    peRoutes["action.cancel"].path,
+    cancelDoor.method,
+    cancelDoor.path,
     (req) => {
       if (req.headers["x-pe-history-point"])
         return Effect.succeed(
@@ -873,7 +878,8 @@ function callRoutes(
             bridge.invoke(operation, input, act, session, open, request, target.key),
         }
       : bridge;
-  const familyReadings = HttpRouter.add("*", "/family/readings", (req) =>
+  const familyDoor = requireHostMount("*", "/family/readings");
+  const familyReadings = HttpRouter.add(familyDoor.method, familyDoor.path, (req) =>
     RevitBridge.use((bridge) =>
       Effect.flatMap(req.method === "POST" ? req.json : Effect.succeed<Schema.Json>(null), (body) =>
         Effect.flatMap(captureTarget(isRecord(body) ? body.target : undefined), (target) =>
@@ -907,7 +913,8 @@ function callRoutes(
       ),
     ),
   );
-  const scheduleReadings = HttpRouter.add("POST", "/schedules/readings", (req) =>
+  const scheduleDoor = requireHostMount("POST", "/schedules/readings");
+  const scheduleReadings = HttpRouter.add(scheduleDoor.method, scheduleDoor.path, (req) =>
     RevitBridge.use((bridge) =>
       Effect.flatMap(req.json, (body) =>
         Effect.flatMap(captureTarget(isRecord(body) ? body.target : undefined), (target) =>
@@ -1451,7 +1458,7 @@ function executeGatewayLocal(
   if (!isTsOnlyOperationKey(key))
     return Effect.fail(new BridgeError("Unknown host operation", 409, { notDispatched: true }));
   // The journal Layer holds the node and HTTP services; the picture store is this route's value.
-  if (!linkedCatalog().entries.get(key)?.call?.shell)
+  if (!operationDeclaration(key)?.shell)
     return dispatchTsOnlyOperation(key, input, scope, bridge, offer, {
       caller: action?.caller ?? { kind: "anonymous" },
       action,
@@ -1462,9 +1469,13 @@ function executeGatewayLocal(
   );
 }
 
-export const nativeReadResolveRoute = HttpRouter.add(
+const nativeReadDoor = requireHostMount(
   nativeReadResolveEndpoint.method,
   nativeReadResolveEndpoint.path,
+);
+export const nativeReadResolveRoute = HttpRouter.add(
+  nativeReadDoor.method,
+  nativeReadDoor.path,
   (req) =>
     Effect.gen(function* () {
       const identity = yield* RequestIdentity;
