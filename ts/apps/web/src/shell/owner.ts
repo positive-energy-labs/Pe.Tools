@@ -356,7 +356,7 @@ const outcomeSays = (refusal: Refusal) =>
 /** Mount an owner until actual removal; Activity hiding preserves the component's owner. */
 export function useRouteOwner<T extends { dispose(): void; registry: AtomRegistry.AtomRegistry }>(
   create: () => T,
-  identity?: unknown,
+  identity: unknown = null,
 ): T {
   const activity = useRouteActivity();
   const storeRef = useRef<T | null>(null);

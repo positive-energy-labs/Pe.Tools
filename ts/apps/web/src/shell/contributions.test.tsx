@@ -154,6 +154,7 @@ test("pane action slot detaches its outlet node when the pane header goes away",
 });
 
 test("producer claims attached to a route lease collapse when the route retires", async () => {
+  expect(attachLeaseChild("unbound", "options:probe", vi.fn())).toBeUndefined();
   const lease = acquireRouteContribution(routeRegistry.settings!);
   const cleaned = vi.fn();
   const detach = attachLeaseChild("settings", "options:probe", cleaned);

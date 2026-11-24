@@ -12,7 +12,7 @@ import { createPortal } from "react-dom";
 import { useRouterState } from "@tanstack/react-router";
 import { routePath } from "./model";
 import { useKernelFrame } from "#/shell/kernel-root";
-import { attachLeaseChild, routeLeaseBound } from "#/shell/contributions";
+import { attachLeaseChild } from "#/shell/contributions";
 
 export type RouteControlName = "controls" | "lamp" | "palette" | "inspector";
 type Slot = {
@@ -61,7 +61,7 @@ export function RouteBand({ route, children }: { route: string; children: ReactN
     // contribution lease before publishing into the outlet. A bound route
     // whose lease is not active (retired) publishes nothing.
     const detach = attachLeaseChild(route, "band", () => host.remove());
-    if (!detach && routeLeaseBound(route)) return;
+    if (detach === null) return;
     host.className = "contents";
     target.replaceChildren(host);
     return () => {
@@ -183,7 +183,7 @@ export function usePublishPagePalette(route: string, open: boolean, set: (open: 
     // Lease gate FIRST: attach before publishing, so a retired route's
     // effect can never republish its palette into the shell.
     const detach = attachLeaseChild(route, "palette:page", () => clear(owner));
-    if (!detach && routeLeaseBound(route)) return;
+    if (detach === null) return;
     publish({ owner, open, set: (next) => setter.current(next) });
     return () => {
       detach?.();
@@ -287,7 +287,7 @@ export function PrimaryRouteControls({
     // lease has retired publishes no claim; while active, retire releases
     // the claim even if the Activity never unmounts cleanly.
     const detach = attachLeaseChild(route, `control:${name}`, () => release(name, token));
-    if (!detach && routeLeaseBound(route)) return;
+    if (detach === null) return;
     claim(name, token);
     return () => {
       detach?.();

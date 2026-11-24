@@ -1,5 +1,8 @@
 import { withTestHistory } from "#/shell/route-address.test-support";
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { fixtureTimeline } from "../shell/fixture-work-door";
 import { timelineReceipts } from "../../../host/src/reads/work-timeline";
 import { refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
@@ -31,6 +34,8 @@ import { route, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as fans } from "@pe/fans-web/route";
 import { module as ducts } from "@pe/duct-systems-web/route";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
+import { admittedRouterAddress } from "#/shell/typed-address";
+import { ShellKernelRoot as KernelRoot } from "../shell/kernel-root";
 import { TypedShell } from "../shell/typed-shell";
 import { TypedChrome } from "#/frame/chrome";
 import * as mounts from "../shell/typed-mount";
@@ -955,31 +960,22 @@ test("JM H17 browse an optional host route without a pin, then refuse malformed 
     layout: { kind: "pane", id: "main" },
   });
   const stamp = workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`);
-  let search = new URLSearchParams();
-  const listeners = new Set<() => void>();
-  const address = withTestHistory({
-    read: () => new URLSearchParams(search),
-    write(next: URLSearchParams) {
-      search = next;
-      listeners.forEach((f) => f());
-    },
-    subscribe(f: () => void) {
-      listeners.add(f);
-      return () => {
-        listeners.delete(f);
-      };
-    },
-  });
+  const history = createMemoryEntryHistory({ initialEntries: ["/"] });
+  const address = admittedRouterAddress(history);
   const root = createRootRoute({
-    component: () => <TypedShell module={module} fingerprint={stamp} address={address} />,
+    component: () => (
+      <KernelRoot>
+        <TypedShell module={module} fingerprint={stamp} address={address} />
+      </KernelRoot>
+    ),
   });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history,
   });
   render(<RouterProvider router={router} />);
   await screen.findByText("Host browsing");
-  address.write(new URLSearchParams({ target: "not JSON" }), "replace");
+  await act(async () => address.write(new URLSearchParams({ target: "not JSON" }), "replace"));
   await waitFor(() =>
     expect(
       screen.queryByText("Host browsing"),
@@ -1095,7 +1091,13 @@ test("JZ B02 undo follows focus between typed routes, portal and hidden pane; te
       </>
     );
   }
-  const root = createRootRoute({ component: Journey });
+  const root = createRootRoute({
+    component: () => (
+      <KernelRoot>
+        <Journey />
+      </KernelRoot>
+    ),
+  });
   const router = createRouter({
     routeTree: root,
     history: createMemoryHistory({ initialEntries: ["/"] }),
@@ -2292,12 +2294,14 @@ test("JZ audit optional document pins retain exact source authority and retire r
             {
               openId: "project-one",
               key: fixtureDocumentKey({ openId: "project-one" }),
+              fence: fixtureFence({ session: "bridge-one", openId: "project-one" }),
               title: "Project A",
               isFamilyDocument: false,
             },
             {
               openId: "family-one",
               key: fixtureDocumentKey({ openId: "family-one" }),
+              fence: fixtureFence({ session: "bridge-one", openId: "family-one" }),
               title: "Family A",
               isFamilyDocument: true,
             },
@@ -2354,32 +2358,21 @@ test("JZ audit optional document pins retain exact source authority and retire r
     },
     layout: { kind: "pane", id: "main" },
   });
-  let search = new URLSearchParams();
-  const listeners = new Set<() => void>();
-  const address = withTestHistory({
-    read: () => new URLSearchParams(search),
-    write(next: URLSearchParams) {
-      search = next;
-      listeners.forEach((f) => f());
-    },
-    subscribe(f: () => void) {
-      listeners.add(f);
-      return () => {
-        listeners.delete(f);
-      };
-    },
-  });
+  const history = createMemoryEntryHistory({ initialEntries: ["/"] });
+  const address = admittedRouterAddress(history);
   const router = createRouter({
     routeTree: createRootRoute({
       component: () => (
-        <TypedShell
-          module={module}
-          fingerprint={workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`)}
-          address={address}
-        />
+        <KernelRoot>
+          <TypedShell
+            module={module}
+            fingerprint={workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`)}
+            address={address}
+          />
+        </KernelRoot>
       ),
     }),
-    history: createMemoryHistory({ initialEntries: ["/"] }),
+    history,
   });
   const view = render(<RouterProvider router={router} />);
   const pin = (openId: string) => new URLSearchParams({ target: fixtureDocumentKey({ openId }) });

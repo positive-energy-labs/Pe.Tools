@@ -10,6 +10,7 @@ import { module as families } from "../families/route";
 import { route, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { ElementMenu } from "@pe/web-kernel/revit/element-menu";
 import { appAtomRegistry } from "./owner";
+import { ShellKernelRoot } from "./kernel-root";
 import { TypedShell } from "./typed-shell";
 
 afterEach(cleanup);
@@ -34,13 +35,13 @@ const probe = route({
 async function openRoute() {
   const root = createRootRoute({
     component: () => (
-      <>
+      <ShellKernelRoot>
         <ElementMenu />
         <TypedShell
           module={probe}
           fingerprint={workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`)}
         />
-      </>
+      </ShellKernelRoot>
     ),
   });
   const router = createRouter({

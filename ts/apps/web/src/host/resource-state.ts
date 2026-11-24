@@ -273,7 +273,6 @@ export interface SessionInventory {
   activeDocumentTitle?: string;
   openDocumentCount: number;
   openDocuments?: BridgeSessionListEntry["openDocuments"];
-  documentKey?: string;
   observedAtUnixMs?: number;
 }
 

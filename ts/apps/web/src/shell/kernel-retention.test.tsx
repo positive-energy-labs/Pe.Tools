@@ -15,7 +15,7 @@ import {
   useRouter,
 } from "@tanstack/react-router";
 import { useRouteActivity, type RouteActivityScope } from "@pe/web-kernel/route/activity";
-import { RetainedRoutes, ShellKernelRoot, useRouteAddress } from "./kernel-root";
+import { RetainedRoutes, ShellKernelRoot, useRouteAddress, useTargetReader } from "./kernel-root";
 import { admittedRouterAddress } from "./typed-address";
 import { hostList } from "./kernel-places.test-support";
 import { shellReadings } from "#/host/resource-stream";
@@ -24,6 +24,15 @@ import { createPageAdmission } from "./admission-store";
 import { AdmissionScope } from "./admission-port";
 import { placeInput, testAddress } from "./route-address.test-support";
 afterEach(cleanup);
+
+test("target reads outside the shell wait for frame custody", () => {
+  function Detached() {
+    const reader = useTargetReader();
+    const target = reader.target({ key: null, sole: null, inventory: { kind: "checking" } });
+    return <output>{target.kind}</output>;
+  }
+  expect(render(<Detached />).getByRole("status").textContent).toBe("checking");
+});
 
 test("a hosted Place owns its lease and a fixture router address inherits its lease", async () => {
   const ref = { session: "primary", openId: "document" };
@@ -67,14 +76,25 @@ test("a hosted Place owns its lease and a fixture router address inherits its le
   await router.load();
   render(<RouterProvider router={router} />);
   await waitFor(() => expect(child?.admission?.current()).toBe(true));
-  const { address, admission } = child!;
+  if (!child || !parent) throw Error("Expected both route addresses");
+  const { address, admission } = child;
   expect(parent?.admission?.current()).toBe(true);
   expect(inherited?.admission).toBe(parent?.admission);
   expect(admission).not.toBe(parent?.admission);
-  const project = ({ address, admission }: ReturnType<typeof useRouteAddress>) =>
+  const project = ({ address, admission }: ReturnType<typeof useRouteAddress>, fenced = true) =>
     createPageAdmission(
       rooms.spec,
-      placeInput(address, { admission, target: { kind: "document", ref, key } }),
+      placeInput(address, {
+        admission,
+        target: {
+          kind: "document",
+          ref,
+          key,
+          fence: fenced
+            ? { incarnationId: ref.session, openId: ref.openId, keyEpoch: 0 }
+            : undefined,
+        },
+      }),
       {
         live: true,
         freeze: (page) => page,
@@ -84,10 +104,12 @@ test("a hosted Place owns its lease and a fixture router address inherits its le
       },
     ).project();
   expect(admission?.work(key)).toBeNull();
-  project(child!);
+  project(child, false);
+  expect(admission?.work(key)).toBeNull();
+  project(child);
   expect(admission?.work(key)).toEqual({ place: rooms.spec.key, document: key });
   expect(parent?.admission?.work(key)).toBeNull();
-  project(parent!);
+  project(parent);
   expect(parent?.admission?.work(key)).toEqual({ place: rooms.spec.key, document: key });
   const entry = address.historyEntry();
   expect(entry.token).not.toBe(outside.historyEntry().token);

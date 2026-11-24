@@ -9,7 +9,7 @@ import {
 import { Switch } from "@pe/kit/lang/switch";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { useIsPrimaryRoute } from "./route-controls";
-import { attachLeaseChild, routeLeaseBound } from "#/shell/contributions";
+import { attachLeaseChild } from "#/shell/contributions";
 import { useSurfaceHost } from "./surface-host";
 import {
   createPageOptions,
@@ -72,7 +72,7 @@ export function usePublishRouteOptions<P>(
     // lease has retired publishes no options; while active, retire
     // releases the claim on the same collapse axis.
     const detach = attachLeaseChild(route, `options:${name}`, () => store.release(owner));
-    if (!detach && routeLeaseBound(route)) return;
+    if (detach === null) return;
     store.claim({ owner, route, name, options });
     return () => {
       detach?.();

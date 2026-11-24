@@ -8,6 +8,7 @@ import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { appAtomRegistry } from "#/shell/owner";
 import { peReadings } from "#/host/resource-stream";
 import { readingAtom } from "#/host/resource-state";
+import { ShellKernelRoot } from "./kernel-root";
 import { TypedShell } from "./typed-shell";
 
 const world = vi.hoisted(() => ({
@@ -51,7 +52,11 @@ test("two open documents: the route settles on the picker, with no busy mark", a
   const { admit } = await import("../../../../tests/journey-fixtures/fans-witness.test-support.ts");
   const fans = (await admit()).presenter;
   const root = createRootRoute({
-    component: () => <TypedShell module={fans.typed} fingerprint={fans.workFingerprint} />,
+    component: () => (
+      <ShellKernelRoot>
+        <TypedShell module={fans.typed} fingerprint={fans.workFingerprint} />
+      </ShellKernelRoot>
+    ),
   });
   const router = createRouter({
     routeTree: root,
