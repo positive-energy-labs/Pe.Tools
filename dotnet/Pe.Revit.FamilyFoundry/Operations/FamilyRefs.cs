@@ -119,8 +119,45 @@ internal static class FamilyRefs {
         name.StartsWith("line-", StringComparison.Ordinal) && int.TryParse(name[5..], out var index) && index > 0
             ? ReferenceLines(doc).ElementAtOrDefault(index - 1) : null;
 
-    /// <summary>Datum level or reference plane by name; throws when absent.</summary>
+    /// <summary>
+    ///     The real plane of a `midway:A|B` entry: a reference plane named <see cref="ConnectorAt.PlaneName" /> held by an EQ
+    ///     dimension between A and B, created on first use so a connector, a stub or a dimension can lock to it. Capture
+    ///     folds the plane and its EQ dimension back into the entry.
+    /// </summary>
+    // ponytail: the plane outlives the entries that named it (no delete path); capture hides it, so it is inert. Reap it
+    // in DeleteByName when a family is edited enough for orphans to matter.
+    private static ReferencePlane Midway(Document doc, string a, string b) {
+        var name = ConnectorAt.PlaneName(a, b);
+        if (FindPlane(doc, name) is { } existing) return existing;
+        var (ra, pa) = Resolve(doc, a);
+        var (rb, pb) = Resolve(doc, b);
+        var n = pa.Normal.Normalize();
+        if (Math.Abs(Math.Abs(n.DotProduct(pb.Normal.Normalize())) - 1) > 1e-9)
+            throw new InvalidOperationException($"'midway:{a}|{b}': planes '{a}' and '{b}' are not parallel.");
+        var span = (pb.Origin - pa.Origin).DotProduct(n);
+        if (Math.Abs(span) < 1e-6) throw new InvalidOperationException($"'midway:{a}|{b}': planes '{a}' and '{b}' coincide, so no plane lies between them.");
+        var (bubble, free, cut) = PlaneEndpoints(n, n * (pa.Origin.DotProduct(n) + (span / 2)));
+        var plane = doc.FamilyCreate.NewReferencePlane(bubble, free, cut, ViewForPlaneCreation(doc, n));
+        plane.Name = name;
+        _ = plane.get_Parameter(BuiltInParameter.ELEM_REFERENCE_NAME)?.Set(12); // Not a Reference
+        doc.Regenerate();
+        var view = ViewFor(doc, null, Math.Abs(n.Z) > 0.95 ? XYZ.BasisX : XYZ.BasisZ);
+        var refs = new ReferenceArray();
+        foreach (var r in new[] { ra, plane.GetReference(), rb }) refs.Append(r);
+        var up = view.UpDirection.IsAlmostEqualTo(n) || view.UpDirection.IsAlmostEqualTo(-n) ? view.RightDirection : view.UpDirection;
+        var p1 = pa.Origin + (up * 0.25);
+        var eq = doc.FamilyCreate.NewLinearDimension(view, Line.CreateBound(p1, p1 + (n * span)), refs);
+        eq.AreSegmentsEqual = true;
+        doc.Regenerate();
+        return plane;
+    }
+
+    /// <summary>Datum level, reference plane or `midway:A|B` plane by name; throws when absent.</summary>
     public static (Reference Reference, Plane Plane) Resolve(Document doc, string name) {
+        if (ConnectorAt.TryMidway(name, out var ma, out var mb)) {
+            var midway = Midway(doc, ma, mb);
+            return (midway.GetReference(), midway.GetPlane());
+        }
         if (FindPlane(doc, name) is { } rp) return (rp.GetReference(), rp.GetPlane());
         if (FindLevel(doc, name) is { } level)
             return (new Reference(level), Plane.CreateByNormalAndOrigin(XYZ.BasisZ, new XYZ(0, 0, level.Elevation)));

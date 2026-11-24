@@ -87,6 +87,10 @@ public static class FamilyModelValidator {
         var d = new List<FamilyModelDiagnostic>();
         var normals = m.Datums.ToDictionary(p => p.Key, p => p.Value.Normal, StringComparer.Ordinal);
         foreach (var (k, v) in m.RefPlanes) normals[k] = v.Normal;
+        // A `midway:A|B` entry is a plane wherever a plane is named once A and B are declared and parallel (apply makes it real).
+        foreach (var entry in m.Connectors.Values.SelectMany(c => c.At).Concat(m.Dimensions.Values.SelectMany(x => x.Between))
+                     .Concat(m.Forms.Values.SelectMany(f => f.Profile ?? []).SelectMany(l => l.Curves).SelectMany(c => (c.Center ?? []).Append(c.On)).OfType<string>()))
+            if (ConnectorAt.TryMidway(entry, out var ma, out var mb) && Parallel(normals, ma, mb)) normals[entry] = normals[ma];
         var planes = new HashSet<string>(normals.Keys, StringComparer.Ordinal);
         var lines = new HashSet<string>(m.RefLines.Keys, StringComparer.Ordinal);
         // A formula resolves against declared parameters plus the family's built-in parameters, which the

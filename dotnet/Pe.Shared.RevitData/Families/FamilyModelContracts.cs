@@ -699,8 +699,11 @@ public sealed class FamilyModelConnector {
     ///     equidistant from them, for a connector centred between two planes that no named plane crosses
     ///     (RULING kaitpw 2026-10-06, option A). Revit centres a face-hosted connector on its face, midway between the
     ///     face's bounding planes. Capture writes the named plane through the centre when one exists, else the nearest
-    ///     midway pair, A and B in ordinal order; coincident candidate planes tie to the ordinal-first name. Apply moves
-    ///     the connector to the point; like a plain plane name, a midway entry seeds the position and adds no constraint.
+    ///     midway pair, A and B in ordinal order; coincident candidate planes tie to the ordinal-first name. Apply makes a
+    ///     midway entry a real plane (<see cref="ConnectorAt.PlaneName" />) held by an EQ dimension between A and B, and
+    ///     locks a plane-hosted connector's two centre references to its two `at` planes. Capture reads `at` back from
+    ///     those locks, or from the stub the connector sits on, before it falls back to geometry, and folds the generated
+    ///     plane back into its `midway:A|B` entry.
     ///     A connector with neither a crossing plane nor a midway pair in one in-face direction is `unmodeled` with
     ///     reason <see cref="UnmodeledReason.ConnectorCenterNotOnPlanes" />.
     /// </summary>
@@ -734,6 +737,19 @@ public sealed class FamilyModelConnector {
 
     [JsonProperty("associate", NullValueHandling = NullValueHandling.Ignore)]
     public Dictionary<string, string>? Associate { get; init; }
+
+    /// <summary>
+    ///     AUTHORED TEXT ONLY, Duct and Pipe: the depth of a stub solid behind the connector, a literal or `param:`.
+    ///     <see cref="FamilyModelMacros" /> expands it at parse time into plane `s.stub` one depth behind
+    ///     <see cref="On" /> (against its normal), a locked or labeled depth dimension, and Extrusion `s.stub` from that
+    ///     plane to <see cref="On" /> whose profile is the connector's own: a circle on the two <see cref="At" /> entries
+    ///     with <see cref="Diameter" />, or four generated planes held EQ about them and sized by <see cref="Width" /> and
+    ///     <see cref="Height" /> (height runs along Z on a vertical face; on a horizontal face width runs along X).
+    ///     `MakeConnectors` hosts a duct or pipe connector on the form face centred on its position, so the connector
+    ///     follows the stub. A parsed model never carries this slot and capture never emits it.
+    /// </summary>
+    [JsonProperty("stub", NullValueHandling = NullValueHandling.Ignore)]
+    public PortableLength? Stub { get; set; }
 }
 
 [JsonConverter(typeof(StringEnumConverter))]
@@ -789,6 +805,15 @@ public static class ConnectorAt {
         (a, b) = (parts[0], parts[1]);
         return true;
     }
+
+    /// <summary>
+    ///     The Revit name of the generated reference plane a midway entry becomes at apply. Capture recognises it by
+    ///     this prefix plus the EQ dimension that holds it, never by parsing A and B back out of the name.
+    /// </summary>
+    public const string PlanePrefix = "Midway (";
+
+    public static string PlaneName(string a, string b) =>
+        string.CompareOrdinal(a, b) <= 0 ? $"{PlanePrefix}{a} + {b})" : $"{PlanePrefix}{b} + {a})";
 
     /// <summary>The named planes an entry refers to: itself, or the midway pair.</summary>
     public static IReadOnlyList<string> Planes(string entry) => TryMidway(entry, out var a, out var b) ? [a, b] : [entry];
@@ -1368,7 +1393,78 @@ public static class FamilyModelMacros {
                 SketchPlane = bot, Start = bot, End = slug + ".top", Profile = [loop]
             };
         }
+        // A midway entry is canonical with A and B in ordinal order, which is how capture writes it.
+        foreach (var c in m.Connectors.Values)
+            for (var i = 0; i < c.At.Count; i++)
+                if (ConnectorAt.TryMidway(c.At[i], out var ma, out var mb)) c.At[i] = ConnectorAt.Midway(ma, mb);
+        foreach (var (slug, c) in m.Connectors.Where(c => c.Value.Stub is not null).ToList()) Stub(m, slug, c, d);
         return d;
+    }
+
+    /// <summary>
+    ///     Connector `stub` (see <see cref="FamilyModelConnector.Stub" />): plane `s.stub` one depth behind `on`, dim
+    ///     `s.stub.depth`, and Extrusion `s.stub` from `s.stub` to `on`. Round: one circle on the `at` entries. Rectangular:
+    ///     planes `s.stub.w1`/`.w2`/`.h1`/`.h2`, EQ dims `s.stub.eq-w`/`.eq-h` about the `at` entries, dims `s.stub.width`/
+    ///     `.height`. The slot is cleared, so a second parse of the expanded model emits nothing.
+    /// </summary>
+    private static void Stub(FamilyModel m, string slug, FamilyModelConnector c, List<FamilyModelDiagnostic> d) {
+        var path = $"$.connectors.{slug}";
+        var s = slug + ".stub";
+        var before = d.Count;
+        var round = c.Shape == ConnectorShape.Round || (c.Shape is null && c.Domain == ConnectorDomain.Pipe);
+        if (c.Domain is not (ConnectorDomain.Duct or ConnectorDomain.Pipe) || (!round && c.Shape != ConnectorShape.Rectangular))
+            d.Add(new(FamilyModelDiagnosticCodes.SlotNotLegalForKind, $"{path}.stub", "A stub belongs to a Round or Rectangular Duct or Pipe connector."));
+        foreach (var (slot, absent) in round ? new[] { ("diameter", c.Diameter is null) } : [("width", c.Width is null), ("height", c.Height is null)])
+            if (absent) d.Add(new(FamilyModelDiagnosticCodes.Required, $"{path}.{slot}", $"A stub is sized by the connector's {slot}."));
+        if (c.At.Count != 2) d.Add(new(FamilyModelDiagnosticCodes.CenterTwoPlanes, $"{path}.at", "Two positioning planes that cross on the connector plane."));
+        // The stub runs against the connector direction, so `on` needs a signed normal: a refPlane, or a level (up).
+        var on = m.RefPlanes.TryGetValue(c.On, out var onPlane) ? (Normal: onPlane.Normal, At: onPlane.At.Feet ?? 0)
+            : m.Datums.TryGetValue(c.On, out var onDatum) && onDatum.IsLevel == true ? (Normal: Axis.PlusZ, At: 0d) : ((Axis Normal, double At)?)null;
+        if (on is null) d.Add(new(FamilyModelDiagnosticCodes.UnknownReference, $"{path}.on", $"A stub needs '{c.On}' to be a declared refPlane or level; a template plane's normal has no sign."));
+        var at = c.At.Select(entry => (Name: entry, Plane: Centre(m, entry))).ToList();
+        foreach (var (name, _) in at.Where(a => a.Plane is null)) d.Add(new(FamilyModelDiagnosticCodes.UnknownReference, $"{path}.at", $"No declared plane '{name}'."));
+        var names = new[] { s, s + ".depth" }.Concat(round ? [] : new[] { ".w1", ".w2", ".h1", ".h2", ".eq-w", ".eq-h", ".width", ".height" }.Select(x => s + x));
+        foreach (var n in names.Where(n => m.RefPlanes.ContainsKey(n) || m.Datums.ContainsKey(n) || m.Dimensions.ContainsKey(n) || m.Forms.ContainsKey(n)))
+            d.Add(new(FamilyModelDiagnosticCodes.MacroNameCollision, path, $"'{n}' is already declared; the stub would emit it."));
+        if (d.Count > before) return;
+
+        var depth = c.Stub!.Value;
+        FamilyModelLoop loop;
+        if (round) loop = new FamilyModelLoop { Curves = [new FamilyModelSketchCurve { Kind = CurveKind.Circle, Center = [.. c.At], Diameter = c.Diameter }] };
+        else {
+            // Height runs along Z on a vertical face; on a horizontal face width runs along X and height along Y.
+            var onAxis = on!.Value.Normal.Unsigned();
+            var heightAxis = onAxis == Axis.Z ? Axis.Y : Axis.Z;
+            var h = at.FirstOrDefault(a => a.Plane!.Value.Axis == heightAxis);
+            var w = at.FirstOrDefault(a => a.Name != h.Name);
+            if (h.Plane is null || w.Plane is null || w.Plane.Value.Axis == onAxis || w.Plane.Value.Axis == heightAxis) {
+                d.Add(new(FamilyModelDiagnosticCodes.CenterParallel, $"{path}.at", "A rectangular stub needs on and the two at planes on three different axes."));
+                return;
+            }
+            foreach (var (key, centre, size) in new[] { ("w", w, c.Width!.Value), ("h", h, c.Height!.Value) }) {
+                var (axis, coord) = centre.Plane!.Value;
+                var normal = (Axis)(((int)axis - (int)Axis.X) * 2);
+                var half = Seed(m, size) / 2;
+                m.RefPlanes[$"{s}.{key}1"] = new FamilyModelRefPlane { Normal = normal, At = PortableLength.FromFeet(coord - half) };
+                m.RefPlanes[$"{s}.{key}2"] = new FamilyModelRefPlane { Normal = normal, At = PortableLength.FromFeet(coord + half) };
+                m.Dimensions[$"{s}.eq-{key}"] = new FamilyModelDim { Between = [$"{s}.{key}1", centre.Name, $"{s}.{key}2"], Equality = true };
+                m.Dimensions[s + (key == "w" ? ".width" : ".height")] = Driven([$"{s}.{key}1", $"{s}.{key}2"], size, null);
+            }
+            loop = new FamilyModelLoop { Curves = new[] { ".w1", ".h1", ".w2", ".h2" }.Select(x => new FamilyModelSketchCurve { Kind = CurveKind.Line, On = s + x }).ToList() };
+        }
+        m.RefPlanes[s] = new FamilyModelRefPlane { Normal = on!.Value.Normal, At = PortableLength.FromFeet(on.Value.At - Seed(m, depth)) };
+        m.Dimensions[s + ".depth"] = Driven([c.On, s], depth, null);
+        m.Forms[s] = new FamilyModelForm { Kind = FormKind.Extrusion, SketchPlane = c.On, Start = s, End = c.On, Profile = [loop] };
+        c.Stub = null;
+    }
+
+    /// <summary>A positioning plane's unsigned axis and its seed coordinate along that axis; a `midway:A|B` entry sits halfway.</summary>
+    private static (Axis Axis, double Coord)? Centre(FamilyModel m, string entry) {
+        if (ConnectorAt.TryMidway(entry, out var a, out var b))
+            return Centre(m, a) is { } pa && Centre(m, b) is { } pb ? (pa.Axis, (pa.Coord + pb.Coord) / 2) : null;
+        if (m.RefPlanes.TryGetValue(entry, out var plane))
+            return (plane.Normal.Unsigned(), (plane.At.Feet ?? 0) * (plane.Normal is Axis.MinusX or Axis.MinusY or Axis.MinusZ ? -1 : 1));
+        return m.Datums.TryGetValue(entry, out var datum) ? (datum.Normal.Unsigned(), 0) : null;
     }
 
     private static FamilyModelDim Driven(List<string> between, PortableLength driver, StockView? view) =>
