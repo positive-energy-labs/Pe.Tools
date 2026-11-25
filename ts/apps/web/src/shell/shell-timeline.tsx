@@ -145,13 +145,7 @@ const ticks = [
 ] as const;
 const emptyEvents: readonly ShellTimelineEvent[] = [];
 
-export function TimelineLanes({
-  events,
-  now,
-}: {
-  events: readonly ShellTimelineEvent[];
-  now: number;
-}) {
+function TimelineLanes({ events, now }: { events: readonly ShellTimelineEvent[]; now: number }) {
   const offsets = timelinePositions(events, now);
   const width = Math.max(360, ...offsets) + timelineHitWidth;
   return (

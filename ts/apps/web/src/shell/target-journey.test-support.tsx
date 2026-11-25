@@ -8,7 +8,8 @@ import {
  * census (inventory and machine), the native boundary, and the command door.
  */
 import { createMemoryEntryHistory, createRouterEntryHistory } from "#/shell/router-entry-history";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { RegistryContext } from "@effect/atom-react";
 import type { ReactNode } from "react";
 import { RouterProvider, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
@@ -39,9 +40,18 @@ import {
   type Native,
 } from "./mounted-journey.test-support";
 import { StandaloneBand } from "./band.test-support";
+import { SentenceLine } from "#/frame/line-sentence";
+import { ShellLineScope } from "./line-scope";
+import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { appAtomRegistry } from "./owner";
 import type { TypedMount } from "./typed-mount";
 import { TypedShell } from "./typed-shell";
+
+vi.stubGlobal("matchMedia", () => ({
+  matches: false,
+  addEventListener() {},
+  removeEventListener() {},
+}));
 
 // jsdom has no layout: the panes that measure themselves get an observer that never fires.
 vi.stubGlobal(
@@ -128,6 +138,7 @@ export async function targetJourney(
     after?: URLSearchParams[];
     machinePending?: boolean;
     browserHistory?: boolean;
+    sentence?: boolean;
     /** Mount the navigation object, so a frame's acts can drive the Place. */
     navigation?: boolean;
   },
@@ -195,7 +206,7 @@ export async function targetJourney(
     return null;
   };
   const Navigation = ({ children }: { children: ReactNode }) =>
-    start.navigation ? (
+    start.navigation || start.sentence ? (
       <ShellNavigation>
         <Probe />
         {children}
@@ -216,6 +227,13 @@ export async function targetJourney(
               ready
               renderRoute={(body) => body}
             />
+          ) : start.sentence ? (
+            <TooltipProvider>
+              <ShellLineScope compact={false}>
+                <SentenceLine />
+                <Tool />
+              </ShellLineScope>
+            </TooltipProvider>
           ) : (
             <Tool />
           )}
@@ -308,12 +326,18 @@ export async function targetJourney(
     },
     /** The picker's own path: the person presses the document control and takes a row. */
     async pick(doc: JourneyDoc) {
-      fireEvent.click(
-        screen.getByRole("button", { name: /^(Document: .*; change|Choose a document)$/ }),
+      const person = userEvent.setup();
+      await person.click(
+        await screen.findByRole("button", {
+          name: /^(Document: .*; choose this window's document|Choose a document)$/,
+        }),
       );
-      // A route may draw its own <option> of the same name; the picker's rows are list rows.
-      const rows = await screen.findAllByRole("option", { name: new RegExp(documents[doc].title) });
-      fireEvent.click(rows.find((row) => !(row instanceof HTMLOptionElement))!);
+      const list = await screen.findByRole("listbox", {
+        name: "Open documents, this window's first",
+      });
+      await person.click(
+        within(list).getByRole("option", { name: new RegExp(documents[doc].title) }),
+      );
     },
     /** A frame's retarget act (the desk's targeting screen) on the Place shown here. */
     async retarget(doc: JourneyDoc) {
@@ -432,6 +456,7 @@ export async function targetChange(product: TargetProduct, path: keyof typeof pa
   const j = await targetJourney(product.module, product.reads, product.native, {
     open,
     navigation,
+    sentence: path === "the picker",
     search: new URLSearchParams(pinned === false ? {} : { target: pin(from) }),
   });
   try {
@@ -493,6 +518,7 @@ export const targetPaths = Object.keys(paths);
 export async function backRestores(product: TargetProduct) {
   const j = await targetJourney(product.module, product.reads, product.native, {
     open: both,
+    sentence: true,
     search: new URLSearchParams({ target: pin("chadds") }),
   });
   const walk = async (step: () => Promise<void> | void, until: () => boolean) => {
