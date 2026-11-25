@@ -1,0 +1,35 @@
+namespace Pe.Revit.DocumentData.Versions;
+
+public static class ElementVersionDigestCollector {
+    /// <summary>
+    ///     One pass over every non-type element: ids, <c>VersionGuid</c>, category and model-space box. No geometry,
+    ///     no transaction, no UI state. Measured at 11.8 s for 280,755 elements (Revit 2026, 2026-11-24).
+    ///     The guids are a valid identity only at a save boundary, so the digest records whether the document had
+    ///     unsaved changes instead of refusing: a detached or just-upgraded copy is modified the moment it opens.
+    /// </summary>
+    public static ElementVersionDigest CollectElementVersionDigest(this Document document) {
+        var version = Document.GetDocumentVersion(document);
+        var rows = new FilteredElementCollector(document)
+            .WhereElementIsNotElementType()
+            .Select(element => new ElementVersionRow(
+                element.Id.Value(),
+                element.UniqueId,
+                element.VersionGuid,
+                element.Category?.Id.Value(),
+                element.get_BoundingBox(null) is { } box
+                    ? new ElementVersionBox(box.Min.X, box.Min.Y, box.Min.Z, box.Max.X, box.Max.Y, box.Max.Z)
+                    : null
+            ))
+            .ToList();
+
+        return new ElementVersionDigest(
+            document.GetDocumentKey(),
+            document.Title,
+            document.GetDocumentPath(),
+            version.VersionGUID,
+            version.NumberOfSaves,
+            document.IsModified,
+            rows
+        );
+    }
+}
