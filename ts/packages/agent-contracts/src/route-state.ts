@@ -151,7 +151,7 @@ export type WorkWriteAck = {
   by: import("./route-doc.ts").WorkAuthor;
   actor?: ShellTimelineActor;
   /** Document at commit, independent of the Work address after relocation. */
-  eventDocument?: DocumentKey;
+  eventScope?: { document: DocumentKey };
   press: string | null;
   /** Host-issued step identity and exact transition restored, never inferred from patch equality. */
   step?: string;
@@ -182,7 +182,7 @@ export const workWriteAckSchema: z.ZodType<WorkWriteAck> = z.object({
   kind: z.enum(["apply", "restore", "publish"]),
   by: authorSchema,
   actor: z.lazy(() => shellTimelineActorSchema).optional(),
-  eventDocument: documentKeySchema.optional(),
+  eventScope: z.strictObject({ document: documentKeySchema }).optional(),
   press: z.string().min(1).nullable(),
   step: z.string().min(1).optional(),
   label: z.string().trim().min(1).optional(),

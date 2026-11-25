@@ -27,25 +27,26 @@ export const shellTimelineRead = read(SHELL_TIMELINE_READ, {
   run: (ctx, args) => ctx.read(shellTimelineInput, args),
 });
 
-const threadMark = {
-  prompt: ["pea-prompt", "Prompt delivered"],
-  starting: ["pea-start", "Harness starting"],
-  waiting: ["pea-wait", "Waiting for the harness"],
-  turn_end: ["pea-end", "Turn ended"],
-  error: ["pea-error", "Turn failed"],
-  cancel_requested: ["pea-cancel", "Turn cancellation requested"],
-} as const satisfies Partial<
-  Record<HarnessEvent["kind"], readonly [ShellTimelineEvent["kind"], string]>
->;
+const threadMarks = new Map<HarnessEvent["kind"], readonly [ShellTimelineEvent["kind"], string]>([
+  ["prompt", ["pea-prompt", "Prompt delivered"]],
+  ["starting", ["pea-start", "Harness starting"]],
+  ["waiting", ["pea-wait", "Waiting for the harness"]],
+  ["turn_end", ["pea-end", "Turn ended"]],
+  ["error", ["pea-error", "Turn failed"]],
+  ["cancel_requested", ["pea-cancel", "Turn cancellation requested"]],
+]);
 
 /** Only facts this read projects can refresh it. A scoped prompt may affect that document alone. */
-export function shellTimelineLogFact({ event }: HostLogEntry, document?: DocumentKey): boolean {
+export function shellTimelineLogFact(
+  { event }: HostLogEntry,
+  document: DocumentKey | null = null,
+): boolean {
   if (event.kind === "thread") {
     if (event.event.kind === "prompt")
       return (
         event.event.targets?.some(({ request }) => !document || request.key === document) ?? false
       );
-    return Object.hasOwn(threadMark, event.event.kind);
+    return threadMarks.has(event.event.kind);
   }
   if (event.kind === "receipt" && event.receipt.body.kind === "action") {
     if (!document) return true;
@@ -72,7 +73,11 @@ export function projectShellTimeline(
   const scope = { document };
   const events: ShellTimelineEvent[] = [];
   for (const ack of writes) {
-    if (ack.kind === "publish" || ack.key.binding !== "document" || ack.eventDocument !== document)
+    if (
+      ack.kind === "publish" ||
+      ack.key.binding !== "document" ||
+      ack.eventScope?.document !== document
+    )
       continue;
     const path = ack.patches[0]?.path.join(".");
     const restore = ack.kind === "restore";
@@ -102,8 +107,9 @@ export function projectShellTimeline(
       const turn = JSON.stringify([thread, fact.turnId]);
       if (fact.kind === "prompt" && fact.targets?.some(({ request }) => request.key === document))
         turns.set(turn, fact.runActor ?? null);
-      if (!turns.has(turn) || !Object.hasOwn(threadMark, fact.kind)) continue;
-      const [kind, label] = threadMark[fact.kind as keyof typeof threadMark];
+      const mark = threadMarks.get(fact.kind);
+      if (!turns.has(turn) || !mark) continue;
+      const [kind, label] = mark;
       events.push({
         kind,
         label,

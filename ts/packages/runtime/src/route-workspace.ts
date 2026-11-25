@@ -833,7 +833,7 @@ export class RouteWorkspace {
         kind,
         by,
         ...(context.actor ? { actor: context.actor } : {}),
-        ...(scope.binding === "document" ? { eventDocument: scope.target } : {}),
+        ...(scope.binding === "document" ? { eventScope: { document: scope.target } } : {}),
         press,
         ...(kind === "apply" && context.label ? { label: context.label } : {}),
         ...(kind === "apply" && meta !== undefined ? { meta } : {}),

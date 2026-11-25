@@ -1,11 +1,11 @@
-import { elementSubject } from "@pe/ducts-domain/work-subject";
-import { fixture, snapshot } from "./host-read-graph.test-support.ts";
+import { fixture } from "./host-read-graph.test-support.ts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   bindWork,
   actionReceiptSchema,
   held,
   documentKeySchema,
+  subjectCode,
   type HostLogEntry,
   workWriteSchema,
   type ShellTimeline,
@@ -15,13 +15,13 @@ import { projectShellTimeline, shellTimelineLogFact } from "../src/reads/shell-t
 
 const document = documentKeySchema.parse("model-a");
 const other = documentKeySchema.parse("model-b");
-const work = bindWork("fans", document);
+const work = bindWork("findings", document);
 const actor = { kind: "human", via: "local" } as const;
 const patch = { op: "set", path: ["one"], value: 1 } as const;
 const ack = (revision: number, kind: WorkWriteAck["kind"], key = work): WorkWriteAck => ({
   kind,
   key,
-  ...(key.binding === "document" ? { eventDocument: key.target } : {}),
+  ...(key.binding === "document" ? { eventScope: { document: key.target } } : {}),
   revision,
   base: revision - 1,
   at: revision,
@@ -41,7 +41,7 @@ describe("shell Timeline replay", () => {
         ack(1, "apply"),
         ack(2, "apply"),
         ack(3, "restore"),
-        ack(4, "apply", bindWork("fans", other)),
+        ack(4, "apply", bindWork("findings", other)),
       ],
       [],
     ).events;
@@ -90,16 +90,16 @@ describe("shell Timeline replay", () => {
 });
 
 it("holds the original Work event scope after its actionable address moves", () => {
-  const moved = { ...ack(1, "apply"), key: bindWork("fans", other) };
+  const moved = { ...ack(1, "apply"), key: bindWork("findings", other) };
   expect(projectShellTimeline(document, [moved], []).events[0]).toMatchObject({
     scope: { document },
     target: { kind: "work", work: { target: other } },
     source: { id: expect.stringContaining(document) },
   });
   expect(projectShellTimeline(other, [moved], []).events).toEqual([]);
-  expect(
-    projectShellTimeline(document, [{ ...moved, eventDocument: undefined }], []).events,
-  ).toEqual([]);
+  expect(projectShellTimeline(document, [{ ...moved, eventScope: undefined }], []).events).toEqual(
+    [],
+  );
 });
 
 it("replays the held, resumed, incomplete, and terminal receipt revisions once", () => {
@@ -213,14 +213,25 @@ it("refreshes both subscribers through the read door and replays to a new subscr
     expect(await read(right, 1)).toEqual(current);
     expect(await read("timeline-reconnected")).toEqual(current);
 
-    const terminal = elementSubject(snapshot.nodes.find((node) => node.kind === "terminal")!);
-    for (const [revision, value] of [100, 120].entries()) {
+    const subject = subjectCode({ keyKind: "workspace", key: "Model" });
+    for (const [revision, text] of ["Initial observation", "Revised observation"].entries()) {
       const result = await host.workspace.write(
         work,
         work.route,
         "human",
         workWriteSchema.parse({
-          patches: [{ path: ["flows", terminal, "edit"], value: { value } }],
+          patches: [
+            {
+              path: ["findings", "note"],
+              value: {
+                kind: "note",
+                id: "note",
+                subject,
+                text,
+                said: { by: "human", at: "2026-11-25T00:00:00Z" },
+              },
+            },
+          ],
           expectedRevision: revision,
           press: `timeline-${revision}`,
         }),
