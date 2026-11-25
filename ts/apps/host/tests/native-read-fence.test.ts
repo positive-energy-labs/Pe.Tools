@@ -2,6 +2,7 @@ import { Context, Deferred, Effect, Fiber, Layer, Schema } from "effect";
 import { expect } from "vite-plus/test";
 import type { DocumentActTarget } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
+import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
 import type { DoorFailure, NativeAnswer } from "@pe/host-internal/request-contracts";
 import { admittedRequestIdentity } from "@pe/host-internal/request-identity";
@@ -11,7 +12,7 @@ import {
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { prepareRead } from "../../../packages/host-internal/src/read-admission.ts";
 import { NativeReads } from "../src/native-reads.ts";
-import { writeAct } from "../src/read-fences.ts";
+import { recordRead, writeAct } from "../src/read-fences.ts";
 import { pea } from "./callers.ts";
 import { detachedBridge, effectTest } from "./effect-test.ts";
 
@@ -80,7 +81,10 @@ effectTest("every caller joined on one shared native flight records the open it 
     const joins = yield* Effect.forEach(callers, (caller) =>
       reads
         .join(read, ref.session, ranOn.key, admittedRequestIdentity(caller, {}))
-        .pipe(Effect.forkScoped),
+        .pipe(
+          Effect.provideService(NativeReadRecorder, (act) => recordRead(caller, act)),
+          Effect.forkScoped,
+        ),
     );
     yield* Effect.yieldNow;
     expect((yield* reads.retained).joiners).toBe(2);
@@ -98,7 +102,10 @@ effectTest("a caller whose join arrived while the flight retired records no open
       .join(read, ref.session, ranOn.key, admittedRequestIdentity(caller, {}), false, {
         current: () => false,
       })
-      .pipe(Effect.forkScoped);
+      .pipe(
+        Effect.provideService(NativeReadRecorder, (act) => recordRead(caller, act)),
+        Effect.forkScoped,
+      );
     yield* until(() => claims.length === 1);
     // The bridge asks the claim before dispatch: nobody current, so the flight retires.
     expect(claims.map((claim) => claim.current())).toEqual([false]);
