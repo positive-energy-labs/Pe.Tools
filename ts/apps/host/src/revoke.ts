@@ -13,7 +13,8 @@ export function bindRevoke(owner: ActionJournal, bridge: RevitBridge["Service"])
       try: () => requests,
       catch: (error) => new BridgeError(String(error), 503, { notDispatched: true }),
     });
-    // The control notification is the framework entry for the sweep.
+    // The control callback has no caller fiber to inherit.
+    // effect-edge: island, phase 5
     Effect.runFork(
       bridge
         .cancelQueued(ids)

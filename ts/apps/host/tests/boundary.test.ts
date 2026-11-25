@@ -9,14 +9,14 @@ import { pagesRoute } from "../src/pages-route.ts";
 import { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
 import { hostState } from "../src/host-ownership.ts";
-import { testInputContext } from "./effect-test.ts";
+import { effectTest, testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { readFileSync } from "node:fs";
 import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Context, Deferred, Effect, Layer } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Layer } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { HOST_RPC_BRIDGE_SESSION_HEADER } from "@pe/host-contracts/operation-types";
 import { makeHttpLive } from "../src/app.ts";
@@ -41,34 +41,43 @@ const bootHostMount = (
   path: `/${string}`,
   kind: "Reading" | "Act" | "File",
 ) =>
-  Effect.runPromise(
-    Effect.scoped(
-      Layer.build(
-        HttpRouter.use((router) =>
-          Effect.gen(function* () {
-            const mount = requireHostMount(method, path, kind);
-            yield* router.add(mount.method, mount.path, HttpServerResponse.empty());
-          }),
-        ).pipe(Layer.provide(HttpRouter.layer)),
-      ),
+  Effect.scoped(
+    Layer.build(
+      HttpRouter.use((router) =>
+        Effect.gen(function* () {
+          const mount = requireHostMount(method, path, kind);
+          yield* router.add(mount.method, mount.path, HttpServerResponse.empty());
+        }),
+      ).pipe(Layer.provide(HttpRouter.layer)),
     ),
   );
 
-test("host mount boot refuses both local Reading and Act kind mismatches", async () => {
-  expect(() => Reflect.apply(requireHostMount, undefined, ["POST", "/pe/history"])).toThrow();
-  await expect(bootHostMount("GET", "/pe/history", "Reading")).resolves.toBeDefined();
-  await expect(bootHostMount("POST", "/pe/history", "Act")).resolves.toBeDefined();
-  await expect(bootHostMount("GET", "/pe/history", "Act")).rejects.toThrow("declares a Reading");
-  await expect(bootHostMount("POST", "/pe/history", "Reading")).rejects.toThrow("declares an Act");
-});
+const expectMountRefusal = (boot: ReturnType<typeof bootHostMount>, message: string) =>
+  Effect.map(Effect.exit(boot), (exit) => {
+    expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toMatchObject({
+      message: expect.stringContaining(message),
+    });
+  });
 
-test("host mount boot accepts captures only as File routes", async () => {
-  for (const path of ["/captures/*", "/captures/:asset"] as const) {
-    await expect(bootHostMount("GET", path, "File")).resolves.toBeDefined();
-    await expect(bootHostMount("GET", path, "Reading")).rejects.toThrow("declares a File");
-  }
-  expect(() => requireHostMount("*", "/*", "Reading", "recorded-spa")).toThrow("declares a File");
-});
+effectTest("host mount boot refuses both local Reading and Act kind mismatches", () =>
+  Effect.gen(function* () {
+    expect(() => Reflect.apply(requireHostMount, undefined, ["POST", "/pe/history"])).toThrow();
+    yield* bootHostMount("GET", "/pe/history", "Reading");
+    yield* bootHostMount("POST", "/pe/history", "Act");
+    yield* expectMountRefusal(bootHostMount("GET", "/pe/history", "Act"), "declares a Reading");
+    yield* expectMountRefusal(bootHostMount("POST", "/pe/history", "Reading"), "declares an Act");
+  }),
+);
+
+effectTest("host mount boot accepts captures only as File routes", () =>
+  Effect.gen(function* () {
+    for (const path of ["/captures/*", "/captures/:asset"] as const) {
+      yield* bootHostMount("GET", path, "File");
+      yield* expectMountRefusal(bootHostMount("GET", path, "Reading"), "declares a File");
+    }
+    expect(() => requireHostMount("*", "/*", "Reading", "recorded-spa")).toThrow("declares a File");
+  }),
+);
 
 async function waitFor<T>(fn: () => Promise<T | null>, timeoutMs = 10_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;

@@ -1351,9 +1351,9 @@ export const pagesRoute = (
           }),
       };
       const journal = yield* ActionJournalService;
+      // Page requests wait for content roots without holding up host startup.
       const rootsOwner = acquireContentRoots();
       yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
-      yield* Effect.promise(() => rootsOwner.ready);
       const handlers = new Map<string, ReturnType<typeof createPagesHandler>>();
       const handler = HttpEffect.fromWebHandler(async (request) => {
         let podRoots = pods();
