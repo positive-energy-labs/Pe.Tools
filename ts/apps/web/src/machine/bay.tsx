@@ -80,7 +80,7 @@ function useThreadSummaries(enabled: boolean, fixture: readonly HarnessThreadSum
   return enabled ? (reading.value ?? reading.previous ?? null) : fixture;
 }
 
-export type BayLayout = "row" | "stack";
+type BayLayout = "row" | "stack";
 
 /** After a verb: the action whose receipt the line follows, or the refusal that stopped it. */
 type Outcome = { kind: OutcomeKind; label: string };

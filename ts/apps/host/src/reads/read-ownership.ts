@@ -11,7 +11,7 @@ import { flight as demandFlight, type DemandLease, type Flight } from "@pe/runti
 // These link NativeReads lifetimes; they add no durable identity, journal or dispatcher.
 
 /** Idempotent. The final release signals the read only; it never detaches a write or a restoration. */
-export type ReadLease = DemandLease;
+type ReadLease = DemandLease;
 interface ReadFlight<T> extends Flight<T> {
   readonly settlement: Promise<CausalTerminalState>;
 }

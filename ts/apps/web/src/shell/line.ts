@@ -59,7 +59,7 @@ export function chordOf(
   return key === "." ? "desk" : key === "l" ? "link" : null;
 }
 
-export function panelMove(
+function panelMove(
   from: PanelPage | null,
   to: PanelPage | null,
 ): { move: Move; way: MoveWay } | null {
@@ -77,7 +77,7 @@ export function panelMove(
 }
 
 /** The page a person sees: the Desk is the first screen at Home. */
-export const shownPage = (state: LineState, onTool: boolean): PanelPage | null =>
+const shownPage = (state: LineState, onTool: boolean): PanelPage | null =>
   state.panel?.page ?? (onTool ? null : "documents");
 
 /** The move an event makes, whatever sent it (a press, a key, a mark, the find): the panel's

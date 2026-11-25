@@ -264,13 +264,13 @@ export type SdkSession = Effect.Success<ReturnType<typeof resolveSdkCore>>;
 export const sdkSession = resolveSdk;
 
 /** Which attachment a caller means: its bridge id, its SDK session id, or either. */
-export type AttachmentTarget = { session: string } | { sdkSession: string } | { id: string };
+type AttachmentTarget = { session: string } | { sdkSession: string } | { id: string };
 
 /**
  * The one lookup of an attached Revit. A bridge id names its attachment as it is; an SDK session
  * id, or an id that may be either, names one connected attachment, never two.
  */
-export const resolveAttachment = Effect.fn("SdkSession.resolve")(function* (
+const resolveAttachment = Effect.fn("SdkSession.resolve")(function* (
   bridge: Pick<RevitBridge["Service"], "list">,
   target: AttachmentTarget,
 ) {
