@@ -34,6 +34,8 @@ export interface GraphLayoutViewProps {
     ground?: Ground;
     /** An outer sheet can keep its ear tucked away until the sheet folds. */
     openEars?: boolean;
+    /** Keep split marks tucked away until hover, keyboard focus or drag. */
+    resizeReveal?: "interaction";
   };
 }
 /** The part of a frame solution the graph draws, by declared split id. */
@@ -97,8 +99,8 @@ function project(
             ? child.id
             : undefined
           : drawn.id;
-      const startId = foldId("start", start, node.children[lo]!);
-      const endId = foldId("end", end, node.children[hi]!);
+      const startId = foldId("start", start, node.children[lo]);
+      const endId = foldId("end", end, node.children[hi]);
       const index = sized === "start" ? lo : hi;
       bindings.push({ id, node: node.id, index, owner, start: startId, end: endId });
       const axis = node.axis === "h" ? "horizontal" : "vertical";
@@ -272,7 +274,14 @@ export function GraphLayoutView({
         <TeachingLayoutView
           layout={projection.layout}
           content={content}
-          state={{ folds, sizes, solved, ground: frame?.ground, openEars: frame?.openEars }}
+          state={{
+            folds,
+            sizes,
+            solved,
+            ground: frame?.ground,
+            openEars: frame?.openEars,
+            resizeReveal: frame?.resizeReveal,
+          }}
         />
       </PaneReveal>
     </TeachReference>

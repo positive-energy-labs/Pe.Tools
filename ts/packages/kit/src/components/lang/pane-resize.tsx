@@ -266,9 +266,17 @@ interface PaneResizeHandleProps {
   state: ReturnType<typeof usePaneSize>;
   spec: PaneSizeSpec & { target: PaneSide };
   containerSize: () => number | undefined;
+  reveal?: "interaction";
 }
 
-function PaneResizeHandle({ axis, split, state, spec, containerSize }: PaneResizeHandleProps) {
+function PaneResizeHandle({
+  axis,
+  split,
+  state,
+  spec,
+  containerSize,
+  reveal,
+}: PaneResizeHandleProps) {
   const value = state.renderedSize,
     growth = spec.target === "start" ? 1 : -1;
   const onResize = (requested: number, container: number | undefined, commit: boolean) => {
@@ -292,6 +300,7 @@ function PaneResizeHandle({ axis, split, state, spec, containerSize }: PaneResiz
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.dataset.dragging = "";
     const container = containerSize(),
       startValue =
         state.collapsed === spec.target
@@ -325,6 +334,7 @@ function PaneResizeHandle({ axis, split, state, spec, containerSize }: PaneResiz
     const { latest, container, paint } = drag.current;
     paint();
     drag.current = null;
+    delete event.currentTarget.dataset.dragging;
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);
     onResize(latest, container, true);
@@ -340,6 +350,11 @@ function PaneResizeHandle({ axis, split, state, spec, containerSize }: PaneResiz
     onResize(value + growth * direction * 16, containerSize(), true);
   };
 
+  const horizontal = axis === "horizontal";
+  const mark =
+    reveal === "interaction"
+      ? "invisible group-hover/resize:visible group-focus-visible/resize:visible group-data-[dragging]/resize:visible"
+      : "";
   return (
     <TooltipHint content="Drag or use arrow keys to resize · Home or double-click resets">
       <div
@@ -347,27 +362,28 @@ function PaneResizeHandle({ axis, split, state, spec, containerSize }: PaneResiz
         data-axis={axis}
         role="separator"
         tabIndex={0}
-        aria-orientation={axis === "horizontal" ? "vertical" : "horizontal"}
+        aria-orientation={horizontal ? "vertical" : "horizontal"}
         aria-valuemin={spec.minSize}
         aria-valuemax={spec.maxSize}
         aria-valuenow={Math.round(value)}
-        data-surface="page"
+        data-surface={reveal === "interaction" ? undefined : "page"}
         aria-label="Resize pane"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={finishPointer}
         onPointerCancel={finishPointer}
+        onLostPointerCapture={finishPointer}
         onKeyDown={onKeyDown}
         onDoubleClick={state.reset}
-        className={`group relative z-raised flex touch-none items-center justify-center ${axis === "horizontal" ? "h-full w-(--gutter) cursor-col-resize" : "h-(--gutter) w-full cursor-row-resize"}`}
+        className={`group/resize relative z-raised flex size-full min-h-0 min-w-0 touch-none items-center justify-center ${horizontal ? "cursor-col-resize" : "cursor-row-resize"}`}
       >
         <span
-          className={`bg-line transition-colors duration-control group-hover:bg-ink-2 group-active:bg-ink motion-reduce:transition-none ${axis === "horizontal" ? "h-full w-px" : "h-px w-full"}`}
+          className={`bg-line transition-colors duration-control group-hover/resize:bg-ink-2 group-active/resize:bg-ink motion-reduce:transition-none ${horizontal ? "h-full w-px" : "h-px w-full"} ${mark}`}
         />
         <span
           data-slot="pane-resize-grip"
           data-corner="center"
-          className={`absolute bg-line-2 ${axis === "horizontal" ? "h-(--control-h) w-px" : "h-px w-(--control-h)"}`}
+          className={`absolute bg-line-2 ${horizontal ? "h-(--control-h) w-px" : "h-px w-(--control-h)"} ${mark}`}
           style={{ top: "50%", left: "50%", translate: "-50% -50%" }}
         />
       </div>
@@ -387,6 +403,8 @@ interface PaneSplitProps {
   /** Horizontal folds attach to the pane head when the children are kit Panes. */
   corners?: boolean;
   openEars?: boolean;
+  /** Keep the gutter interactive at rest and reveal its marks on hover, keyboard focus or drag. */
+  resizeReveal?: PaneResizeHandleProps["reveal"];
   /** The frame's ground for this split; given, no side recedes to the support plane. */
   ground?: Ground;
 }
@@ -444,6 +462,7 @@ export function PaneSplit({
   ground,
   corners,
   openEars = true,
+  resizeReveal,
 }: PaneSplitProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const parentMinimum = useContext(PaneMinimum);
@@ -706,7 +725,7 @@ export function PaneSplit({
       style={gridStyle}
     >
       {renderSide("start", start)}
-      {bothSides && resize && !stacked && (
+      {bothSides && resize && !stacked && !cornered && (
         <div
           className="size-full min-h-0 min-w-0"
           style={horizontal ? { gridColumn: 2, gridRow: 1 } : { gridColumn: 1, gridRow: 2 }}
@@ -717,6 +736,7 @@ export function PaneSplit({
             state={state}
             spec={effectiveResize}
             containerSize={measuredContainer}
+            reveal={resizeReveal}
           />
         </div>
       )}

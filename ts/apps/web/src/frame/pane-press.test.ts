@@ -50,7 +50,7 @@ afterAll(async () => {
   } finally {
     await server?.close();
   }
-});
+}, 65_000);
 
 test("the narrow composer wraps its controls and keeps Send inside the box", async () => {
   const dimensions = await page.evaluate(() => {
@@ -150,4 +150,168 @@ test.each(["Left", "Right"])("the %s ear stays flush when folded and open", asyn
     outcome: "done",
   });
   await vi.waitFor(async () => expect(await measure(`Fold ${name}`)).toEqual(open));
+});
+
+const dockCases = [526, 900, 1440].flatMap((width) =>
+  (["open", "folded"] as const).map((mode) => ({ width, mode })),
+);
+
+async function openDock(width: number, mode: "open" | "folded") {
+  await page.send("Emulation.setDeviceMetricsOverride", {
+    width,
+    height: 640,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await page.send("Page.navigate", {
+    url: server.resolvedUrls!.local[0] + `src/frame/pane-press.fixture.html?dock=${mode}`,
+  });
+  await vi.waitFor(
+    async () => {
+      expect(
+        await page.evaluate(() => ({
+          mode: new URLSearchParams(location.search).get("dock"),
+          width: innerWidth,
+          ready: !!document.querySelector('[aria-label="Expand Threads"]'),
+        })),
+      ).toEqual({ mode, width, ready: true });
+    },
+    { timeout: 10_000 },
+  );
+}
+
+test.each(dockCases)(
+  "the dock and Threads seams stay in their tracks at $width px, tools $mode",
+  async ({ width, mode }) => {
+    await openDock(width, mode);
+    const geometry = await page.evaluate(() => {
+      const box = (el: Element) => {
+        const { left, right, top, bottom } = el.getBoundingClientRect();
+        return { left, right, top, bottom };
+      };
+      const overlaps = (a: ReturnType<typeof box>, b: ReturnType<typeof box>) =>
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      return ["route-dock", "column:start"].map((id) => {
+        const split = document.querySelector(`[data-layout-split*='"${id}"']`)!;
+        const own = (selector: string) =>
+          [...split.querySelectorAll(selector)].filter(
+            (el) => el.closest('[data-slot="pane-split"]') === split,
+          );
+        const handle = own('[role="separator"]')[0];
+        const seam = handle ? box(handle) : null;
+        const panes = own('[data-slot="pane"]')
+          .map(box)
+          .filter((pane) => pane.right > pane.left);
+        const ears = own("[data-ear]").map(box);
+        return {
+          id,
+          seam,
+          panes,
+          ears,
+          intersects: !!seam && [...panes, ...ears].some((bounds) => overlaps(seam, bounds)),
+          gutter: parseFloat(getComputedStyle(split).getPropertyValue("--gutter")),
+        };
+      });
+    });
+    const [dock, threads] = geometry;
+    expect(
+      geometry.map(({ intersects }) => intersects),
+      JSON.stringify(geometry),
+    ).toEqual([false, false]);
+    expect(threads!.seam).toBeNull();
+    if (mode === "folded") {
+      expect(dock!.seam).toBeNull();
+      return;
+    }
+    const [tool, pea] = dock!.panes;
+    expect(dock!.seam).toEqual({
+      left: tool!.right,
+      right: pea!.left,
+      top: tool!.top,
+      bottom: tool!.bottom,
+    });
+    expect(pea!.left - tool!.right).toBe(dock!.gutter);
+  },
+  15_000,
+);
+
+test("the dock gutter reveals its marks for hover, keyboard focus and a captured drag", async () => {
+  await openDock(900, "open");
+  const measure = () =>
+    page.evaluate(() => {
+      const handle = document.querySelector(
+        '[data-layout-split*=\'"route-dock"\'] [role="separator"]',
+      )!;
+      const bounds = handle.getBoundingClientRect();
+      const left = bounds.left + 1;
+      const right = bounds.right - 1;
+      const y = bounds.top + bounds.height / 2;
+      const hits = [left, right].map(
+        (x) => document.elementFromPoint(x, y)?.closest('[role="separator"]') === handle,
+      );
+      return {
+        left,
+        right,
+        y,
+        hits,
+        cursor: getComputedStyle(handle).cursor,
+        focused: handle === document.activeElement,
+        marks: [...handle.children].map((mark) => getComputedStyle(mark).visibility),
+      };
+    });
+  const mouse = (
+    type: "mouseMoved" | "mousePressed" | "mouseReleased",
+    x: number,
+    y: number,
+    buttons = 0,
+  ) =>
+    page.send("Input.dispatchMouseEvent", {
+      type,
+      x,
+      y,
+      buttons,
+      button: type === "mouseMoved" && buttons === 0 ? "none" : "left",
+      ...(type === "mouseMoved" ? {} : { clickCount: 1 }),
+    });
+  const tab = async () => {
+    for (const type of ["keyDown", "keyUp"] as const)
+      await page.send("Input.dispatchKeyEvent", {
+        type,
+        key: "Tab",
+        code: "Tab",
+        windowsVirtualKeyCode: 9,
+      });
+  };
+  const hidden = ["hidden", "hidden"];
+  const visible = ["visible", "visible"];
+  await mouse("mouseMoved", 0, 0);
+  const { left, right, y } = await measure();
+  expect(await measure()).toMatchObject({
+    hits: [true, true],
+    cursor: "col-resize",
+    marks: hidden,
+  });
+  await tab();
+  expect(await measure()).toMatchObject({ focused: true, marks: visible });
+  await tab();
+  expect(await measure()).toMatchObject({ focused: false, marks: hidden });
+  await mouse("mouseMoved", right, y);
+  expect((await measure()).marks).toEqual(visible);
+  await mouse("mouseMoved", left, y);
+  await mouse("mousePressed", left, y, 1);
+  try {
+    await mouse("mouseMoved", 20, y, 1);
+    await vi.waitFor(
+      async () => {
+        const drag = await measure();
+        expect(drag.marks).toEqual(visible);
+        expect(drag.left).toBeLessThan(left);
+        expect(drag.left).toBeGreaterThan(20);
+      },
+      { timeout: 5_000 },
+    );
+  } finally {
+    await mouse("mouseReleased", 20, y);
+  }
+  expect((await measure()).marks).toEqual(hidden);
 });
