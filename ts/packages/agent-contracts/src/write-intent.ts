@@ -133,6 +133,11 @@ type WriteEntry<D extends Command, P extends WriteBoundaryBinding["phase"]> = Om
   writeBoundary: WriteBoundaryBinding & { phase: P };
 };
 
+/** A plan commits nothing, so its entry names no home: the homes table cannot list it as a writer. */
+type Plan<D extends Command> = D extends { readonly writes: unknown }
+  ? Omit<D, "writes"> & { readonly writes: Readonly<Record<never, never>> }
+  : D;
+
 /** The Work-derived entry shape both primitives share; `derivation`, `result` and the seal half are theirs. */
 function intentEntry<D extends Command>(
   source: D,
@@ -212,7 +217,7 @@ export function workWriteCommands<
       : { previewInputMustEqualApplyInput: never });
   } = {},
 ): { [P in K]: WriteEntry<C, "apply"> } & {
-  [P in [PK] extends [never] ? `${K}.preview` : PK]: WriteEntry<PC, "preview">;
+  [P in [PK] extends [never] ? `${K}.preview` : PK]: WriteEntry<Plan<PC>, "preview">;
 } {
   const intent = bindIntent(route, key, definition, options);
   const derivation = { derive: intent.derive, preview: (request: unknown) => request };
@@ -225,6 +230,7 @@ export function workWriteCommands<
     const { result: _result, ...metadata } = intentEntry(source, route, intent, !options.derive);
     return {
       ...metadata,
+      ...(phase === "preview" && "writes" in metadata && { writes: {} }),
       result: writeCommandResultSchema(source.result as NonNullable<D["result"]>),
       derivation,
       writeBoundary: {
@@ -248,6 +254,6 @@ export function workWriteCommands<
     [key]: entry(definition, "apply"),
     [previewKey]: entry(previewDefinition, "preview"),
   } as { [P in K]: WriteEntry<C, "apply"> } & {
-    [P in PreviewKey]: WriteEntry<PC, "preview">;
+    [P in PreviewKey]: WriteEntry<Plan<PC>, "preview">;
   };
 }

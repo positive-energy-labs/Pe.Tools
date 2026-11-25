@@ -84,9 +84,8 @@ const settingsCells = Object.fromEntries(
   Object.entries(settings).map(([name, { cell }]) => [name, cell]),
 );
 
-export const losses = documentRecord(ownerBlob("ductLosses"));
 export const lossWrites = {
-  losses,
+  losses: documentRecord(ownerBlob("ductLosses")),
   fittingResults: revitEntity(entity("ductLossResults")),
   specificCoefficient: revitEntity(entity("specificCoefficient")),
   specificLoss: revitEntity(entity("specificLoss")),
@@ -147,6 +146,7 @@ export const product = define({
   },
   commands: {},
   guide: peaGuide,
+  preflights: [],
 });
 
 type SettingsRead = { settings?: Record<string, readonly SettingTierRead[]> } | null;

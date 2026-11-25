@@ -10,6 +10,11 @@ import { product as product3 } from "@pe/rooms-contract/product";
 const products = [product0, product1, product2, product3] as const;
 export const timelineReads: Readonly<Record<string, string>> = Object.assign({}, ...products.map(product => product.timelineReads));
 export const resourceReadingSchema = z.union([readingRequestSchema, ...products.flatMap(product => [...product.resourceInputs])]);
+type Declared = z.infer<(typeof product0)["resourceInputs"][number]> | z.infer<(typeof product1)["resourceInputs"][number]> | z.infer<(typeof product2)["resourceInputs"][number]> | z.infer<(typeof product3)["resourceInputs"][number]>;
+declare module "@pe/agent-contracts" {
+  /** Every retained reading the declarations name, so `ReadingRequest` holds each one. */
+  interface ProductReadings { declared: Declared }
+}
 const owners = products.map(product => product.settingOwners);
 assertUniqueProductKeys("settings owner", owners);
 export const settingOwners: Readonly<Record<string, SettingOwner>> = Object.freeze(Object.assign({}, ...owners));

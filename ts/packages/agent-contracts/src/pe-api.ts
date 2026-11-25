@@ -1,7 +1,6 @@
 import { callPolicies, type CallPolicy } from "./call-policy.ts";
 import { commandCatalogAxes, commandTable, type CommandKey } from "./command-axes.ts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { builtinLocalCatalog } from "@pe/host-contracts/operation-types";
 import type { LocalCatalog } from "./semantic-actions.ts";
 import type { HostOperationDefinition } from "@pe/host-contracts/contracts";
 import type { Command } from "./command.ts";
@@ -100,11 +99,11 @@ export type PeCatalog<Extra extends HttpReads = Record<never, never>> = PeApi<Ro
 
 export function createPeCatalog<const Extra extends HttpReads = Record<never, never>>(
   actions: Readonly<Record<string, Command>>,
+  /** Every local row. Required, so a caller with products cannot leave their rows out. */
+  local: LocalCatalog,
   reads?: { inputs: Readonly<Record<string, z.ZodType>>; help: string },
   productPolicies: Readonly<Record<string, CallPolicy>> = {},
   extra?: Extra,
-  // The built-in rows alone suit a caller that registers no product; the registration site passes its assembled table.
-  local: LocalCatalog = builtinLocalCatalog,
 ): PeCatalog<Extra> {
   assertProductCatalogKeys("HTTP readings", "route axes", extra ?? {});
   const routes = Object.assign({}, httpRoutes, extra);

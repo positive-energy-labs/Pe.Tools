@@ -100,7 +100,7 @@ export type HostBodies<
   Emit extends { call: unknown; answer: unknown; needs: unknown } = never,
   Reader = never,
 > = {
-  /** One reader per home declared with `productRead`: what only the product can read. */
+  /** One reader per home the product owns and declared with `productRead`: what only it can read. */
   readonly homes?: ProductRead<P, Reader>;
   readonly readings: {
     readonly [K in keyof P["readings"]]:
@@ -160,9 +160,19 @@ type Kept<P extends ProductDeclaration, K extends keyof P["readings"]> = Omit<
   z.output<P["captures"][P["readings"][K]["emits"] & keyof P["captures"]]>,
   "id"
 >;
-type ProductRead<P extends ProductDeclaration, Reader = unknown> = {
-  readonly [K in keyof P["homes"] as P["homes"][K] extends { read: "product" } ? K : never]: Reader;
-};
+/** The homes a product both owns and reads itself. */
+type OwnRead<P extends ProductDeclaration> = {
+  [K in keyof P["homes"]]: P["homes"][K] extends { read: "product"; owner: P["id"] } ? K : never;
+}[keyof P["homes"]];
+/**
+ * A reader for each of those, and none for any other home, so a home has one reader. With its names
+ * erased a declaration tells neither apart, and `implement()` reads the owner at runtime.
+ */
+type ProductRead<P extends ProductDeclaration, Reader> = string extends keyof P["homes"]
+  ? Readonly<Record<string, Reader>>
+  : { readonly [K in OwnRead<P>]: Reader } & {
+      readonly [K in Exclude<keyof P["homes"], OwnRead<P>>]?: never;
+    };
 /** A reading that declares no `emits` can have no emitting body, so an undeclared capture fails `tsc`. */
 type Undeclared<P extends ProductDeclaration> = {
   readonly emits?: { readonly [K in Exclude<keyof P["readings"], Emitting<P>>]?: never };
@@ -183,7 +193,7 @@ export type OwedBodies<P extends ProductDeclaration, Bodies> = Undeclared<P> &
         | Declares<P["local"], "local">
         | Declares<P["files"], "files">
         | ([Emitting<P>] extends [never] ? never : "emits")
-        | Declares<ProductRead<P>, "homes">
+        | ([OwnRead<P>] extends [never] ? never : "homes")
       ) &
         keyof Bodies
     >

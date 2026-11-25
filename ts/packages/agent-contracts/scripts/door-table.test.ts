@@ -2,7 +2,8 @@ import { expect, test } from "vite-plus/test";
 import { commandTable } from "../src/command-axes.ts";
 import { httpRoutes, createPeCatalog } from "../src/pe-api.ts";
 import { builtinHostActions } from "../src/semantic-actions.ts";
-const { peRoutes } = createPeCatalog(builtinHostActions);
+import { builtinLocalCatalog } from "@pe/host-contracts/operation-types";
+const { peRoutes } = createPeCatalog(builtinHostActions, builtinLocalCatalog);
 
 const axisNames = new Set([
   "subject",

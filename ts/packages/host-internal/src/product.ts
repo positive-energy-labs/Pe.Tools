@@ -156,7 +156,7 @@ export function implement<D>(
   const emitting: Readonly<Record<string, Emitter<D>["run"] | undefined>> = bodies.emits ?? {};
   const readers: Readonly<Record<string, HomeReader | undefined>> = bodies.homes ?? {};
   const homes = Object.entries(product.homes).flatMap(([key, home]) => {
-    if (home.read !== "product") return [];
+    if (home.read !== "product" || home.owner !== product.id) return [];
     const reader = readers[key];
     if (!reader) throw Error(`No host reader for home ${key}`);
     const place = home.place(key);

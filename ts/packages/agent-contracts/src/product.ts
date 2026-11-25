@@ -1,7 +1,6 @@
 /**
  * The product declaration kernel (ruling 1 of docs/features/routes/MAP.md): one value per product at
- * `ts/products/<p>/contract/src/product.ts`. Until S9 the generator finds it by the contract package's
- * `./product` export; from S9 it finds it by path, and the export stops being a switch. The host binds it with `implement()`
+ * `ts/products/<p>/contract/src/product.ts`, where the generator finds it. The host binds it with `implement()`
  * (`@pe/host-internal/product`) and the web with `screen()` (`@pe/web-kernel/route/screen`), and a
  * missing or extra body is a compile error. Runtime-neutral: nothing here imports a host or web package.
  */
@@ -9,9 +8,9 @@ import { z } from "zod";
 import type { HttpRead } from "./pe-api.ts";
 import type { AnyOperationKey } from "@pe/host-contracts/operation-types";
 import type { HostOperationKey } from "@pe/host-contracts/operation-types";
-import type { Command, Tool } from "./command.ts";
+import type { Command, Tool, WorkHandle } from "./command.ts";
 import type { CallPolicy } from "./call-policy.ts";
-import type { CellKey, Home } from "./product-homes.ts";
+import type { CellKey, Home, OwnedHome } from "./product-homes.ts";
 import type { DocumentRef } from "./target.ts";
 import { draftCellSchema } from "./draft.ts";
 import type { ReadHandle } from "./handle.ts";
@@ -66,6 +65,20 @@ export function cell(domain: Domain, per: CellKey, draw: CellOptions<Domain, Cel
   return { ...draw, [made]: "cell", domain, per };
 }
 type Homes = Readonly<Record<string, Home>>;
+/** A home belongs to the product that first declares it, and keeps that owner where another uses it. */
+type Owned<Id extends string, H extends Homes> = {
+  readonly [K in keyof H]: H[K] extends OwnedHome ? H[K] : H[K] & { readonly owner: Id };
+};
+// `Object.entries` keeps no key types, so the overload states what the home list builds.
+function own<Id extends string, H extends Homes>(id: Id, homes: H): Owned<Id, H>;
+function own(id: string, homes: Homes) {
+  return Object.fromEntries(
+    Object.entries(homes).map(([name, home]) => [
+      name,
+      "owner" in home ? home : { ...home, owner: id },
+    ]),
+  );
+}
 type Cells = Readonly<Record<string, Cell>>;
 const single = <S extends z.ZodType>(schema: S) => draftCellSchema(schema).default({});
 type SubjectRecord = <S extends z.ZodType>(value: S) => z.ZodRecord<z.ZodType<string>, S>;
@@ -334,11 +347,20 @@ export type Guide = {
   readonly instructions: string;
   readonly skills: readonly { readonly name: string; readonly content: string }[];
 };
+/** A check Pea runs before it submits `sheet.plan` for one of `routes`. A throw refuses the plan. */
+export type Preflight = {
+  readonly routes: readonly string[];
+  run(
+    input: Record<string, unknown>,
+    asked: WorkHandle,
+    read: (key: WorkHandle["key"]) => Promise<{ doc: unknown; handle: WorkHandle }>,
+  ): Promise<void>;
+};
 /** A declaration with its names erased: what a binder or a product list holds. */
 export type ProductDeclaration = {
   readonly id: string;
   readonly says: string;
-  readonly homes: Homes;
+  readonly homes: Readonly<Record<string, OwnedHome>>;
   readonly cells: Cells;
   readonly captures: Captures;
   readonly readings: Readonly<Record<string, Reading>>;
@@ -351,6 +373,7 @@ export type ProductDeclaration = {
     Record<string, { readonly key: string } & Pick<ProductRoute, "captureSubject" | "demoPlace">>
   >;
   readonly guide?: Guide;
+  readonly preflights: readonly Preflight[];
   readonly http: HttpRoutes;
   readonly files: HostFiles;
   readonly local: LocalOperations;
@@ -476,14 +499,14 @@ export function product<
   /** The product folder, Work route and default name of its Pea tool. */
   readonly id: Id;
   readonly says: string;
-  /** Only the product's own. A platform home follows from the nouns a product uses. */
+  /** Its own, and any it uses from another product's `homes`. A platform home follows from its nouns. */
   readonly homes: H;
   readonly cells: C;
   /** Each kind of value the kernel keeps for this product, with its schema. */
   readonly captures?: Caps;
   readonly work?: Pick<
     RouteStateSpec<z.ZodObject>,
-    "title" | "settingsOwners" | "schemaVersion" | "retired" | "finds"
+    "title" | "schemaVersion" | "retired" | "finds"
   > & {
     readonly subjectRecord?: SubjectRecord;
   };
@@ -517,6 +540,8 @@ export function product<
     };
   };
   readonly guide?: Guide;
+  /** Required, so no product gains one beside its declaration. */
+  readonly preflights: readonly Preflight[];
   readonly http?: Http;
   /** The product's host files by name; the host half owes one body each. */
   readonly files?: DeclaredFiles<Files, keyof Caps>;
@@ -527,6 +552,7 @@ export function product<
 }) {
   for (const key of [writeSettingTier.key, ...Object.values(SHEET_COMMANDS)])
     if (Object.hasOwn(declaration.commands, key)) throw Error(`${key} belongs to the platform`);
+  const homes = own(declaration.id, declaration.homes);
   const work: RouteStateSpec<z.ZodObject<WorkShape<C>, z.core.$strict>> & {
     readonly editable: readonly EditablePath<C>[];
     readonly schemaVersion: number;
@@ -534,7 +560,13 @@ export function product<
     route: declaration.id,
     title: declaration.work?.title ?? declaration.id,
     description: declaration.says,
-    settingsOwners: declaration.work?.settingsOwners,
+    // Another product's settings file that this Work's reads take beside its own cells.
+    settingsOwners: Object.values<OwnedHome>(homes).flatMap((home) => {
+      const place = home.place("");
+      return home.owner !== declaration.id && !home.read && place.at === "setting"
+        ? [place.owner]
+        : [];
+    }),
     retired: declaration.work?.retired,
     finds: declaration.work?.finds,
     schemaVersion: declaration.work?.schemaVersion ?? 1,
@@ -554,6 +586,7 @@ export function product<
   );
   return {
     ...declaration,
+    homes,
     captures: Object.assign({}, declaration.captures),
     http: Object.assign({}, declaration.http),
     files: Object.assign({}, declaration.files),
@@ -569,7 +602,7 @@ export function product<
       declaration.publishTool,
       declaration,
     ),
-    settingOwners: defineSettingOwners(sheetCells(declaration)),
+    settingOwners: defineSettingOwners(sheetCells({ ...declaration, homes })),
     basisHeaders: Object.fromEntries(
       readings.flatMap(({ load }) => Object.entries(load?.basisHeaders ?? {})),
     ),

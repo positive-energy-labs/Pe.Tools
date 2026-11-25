@@ -72,9 +72,3 @@ export const ductsTablesReadingSchema = tablesReading.input;
 export type DuctsTablesReading = z.infer<typeof ductsTablesReadingSchema>;
 export type DuctsReadingRequest = DuctsSnapshotReading | DuctsTablesReading;
 export const DUCTS_REFRESH_HEADER = "x-pe-ducts-refresh";
-
-declare module "@pe/agent-contracts" {
-  interface ProductReadings {
-    ducts: DuctsReadingRequest;
-  }
-}

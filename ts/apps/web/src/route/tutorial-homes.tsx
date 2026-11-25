@@ -81,7 +81,7 @@ export function TutorialHomes({ product }: { product: ProductDeclaration }) {
     ...Object.entries(product.homes).map(([name, home]) => ({
       ...home,
       name,
-      owner: product.id,
+      owner: home.owner,
       cells: cells.filter((cell) => lands[cell] === name),
       commands: Object.keys(writes).filter((key) => Object.hasOwn(writes[key], name)),
     })),

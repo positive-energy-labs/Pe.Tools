@@ -44,8 +44,6 @@
 
 ## Owed
 
-- D-5f77d0ae-tutorial-owner (introduced by the run). Check the Fans Tutorial ownership labels for shared Ducts settings and catalogs. Evidence in `.artifacts/runs/product-decl-20261120/drive-5f77d0ae/fans-tutorial-homes.txt`.
-
 - D-5f77d0ae-fans-all (test/tooling fault). Re-drive Fans All with the populated roster before attributing the two 120-second read timeouts to the product. Evidence in `.artifacts/runs/product-decl-20261120/drive-5f77d0ae/fans-all-repeat-window.json`.
 
 - 2026-11-18, the J-V1 journey script (`ts/products/fans/web/journeys/jv1-live-flow.ts`) has never passed on a real session as written, so the live-flow journey is proven only by hand (field-20261118, `45c670d4`). Three faults of the tooling, none of the product: the drift note was looked for as inline text (repaired at `3c667277`); the write-scope helper missed an option that was on screen, not reproduced; and `revit.url` in `ts/tests/e2e/cdp.ts` puts the internal target kind `document` into the page's public target query, which the page rightly refuses as invalid, so the script cannot bind (`jv1-live-flow.ts:45`). The same projection fault was worked around by hand in J-V7's first real pass.

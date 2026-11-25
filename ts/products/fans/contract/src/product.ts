@@ -219,12 +219,11 @@ const writes = {
   terminalFlow: ["flows"],
   terminalDrop: ["terminalDrops"],
 } as const satisfies Record<keyof typeof lossWrites, readonly string[]>;
-const declaration = declare({
+export const product = declare({
   id: "fans",
   says: "Inspect fan paths, inputs and pressure requirements",
   work: {
     title: "Fans",
-    settingsOwners: ["ducts"],
     schemaVersion: 2,
     subjectRecord: elementSubjectRecord,
   },
@@ -295,11 +294,8 @@ const declaration = declare({
     },
   },
   guide: peaGuide,
+  preflights: [admissionPreflight(workSchema(fanCells, elementSubjectRecord))],
 });
-export const product = {
-  ...declaration,
-  admissionPreflight: admissionPreflight(declaration.work.schema),
-};
 export const fanWriteSegments = Object.values(writes).flat();
 
 type SubjectCell = {

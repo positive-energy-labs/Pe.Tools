@@ -4,9 +4,10 @@ import { field, text, manyField } from "./route-field.ts";
 import { validateRouteGraph, type RouteGraph } from "./route-graph.ts";
 import { createPeCatalog } from "./pe-api.ts";
 import { builtinHostActions } from "./semantic-actions.ts";
+import { builtinLocalCatalog } from "@pe/host-contracts/operation-types";
 import { validateExecutableRouteModule } from "./route-module.ts";
 
-const catalog = createPeCatalog(builtinHostActions).linkedCatalog();
+const catalog = createPeCatalog(builtinHostActions, builtinLocalCatalog).linkedCatalog();
 const graph = (): RouteGraph<any, any> => ({
   key: "pod.test.items",
   name: "Items",

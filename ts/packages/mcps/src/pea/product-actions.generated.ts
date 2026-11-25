@@ -3,6 +3,7 @@ import { builtinCommands, builtinTools, targetForCommand, withHostActions } from
 import { assertProductCatalogKeys } from "@pe/agent-contracts/pe-api";
 import { SHEET_COMMANDS } from "@pe/agent-contracts/slots";
 import type { DocumentRef, Tool } from "@pe/agent-contracts";
+import type { ProductDeclaration } from "@pe/agent-contracts/product";
 import { assertUniqueProductKeys } from "./assembly-checks.ts";
 import { tsOnlyOperationCatalog } from "./product-operations.generated.ts";
 import { product as product0 } from "@pe/duct-systems-contract/product";
@@ -16,7 +17,7 @@ assertProductCatalogKeys("@pe/rooms-contract", "call policy", product3.callPolic
 assertUniqueProductKeys("tool", [builtinTools, product0.tools, product1.tools, product2.tools, product3.tools]);
 assertUniqueProductKeys("command", [builtinCommands, product0.actions, product1.actions, product2.actions, product3.actions]);
 export const tools: typeof builtinTools & typeof product0.tools & typeof product1.tools & typeof product2.tools & typeof product3.tools = { ...builtinTools, ...product0.tools, ...product1.tools, ...product2.tools, ...product3.tools };
-const products = [product0, product1, product2, product3] as readonly import("@pe/agent-contracts/product").ProductDeclaration[];
+const products: readonly ProductDeclaration[] = [product0, product1, product2, product3];
 const sheet = (phase: keyof typeof SHEET_COMMANDS) => {
   const action = builtinCommands[SHEET_COMMANDS[phase]];
   return { ...action, native: [...new Set([...action.native, ...products.flatMap(product => product.sheetWrites?.native?.[phase] ?? [])])] };

@@ -6,7 +6,8 @@ const errorsOf = (entries: readonly CatalogLink[]) => {
 };
 import { httpRoutes, createPeCatalog } from "./pe-api.ts";
 import { builtinHostActions } from "./semantic-actions.ts";
-const { linkedCatalog, peRoutes } = createPeCatalog(builtinHostActions);
+import { builtinLocalCatalog } from "@pe/host-contracts/operation-types";
+const { linkedCatalog, peRoutes } = createPeCatalog(builtinHostActions, builtinLocalCatalog);
 const catalogEntries = [...linkedCatalog().entries.values()];
 const leaf = (key: string, uses: CatalogLink["uses"] = []): CatalogLink => ({
   key,
