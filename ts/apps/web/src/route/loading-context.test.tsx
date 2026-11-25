@@ -200,7 +200,8 @@ test("bootstrap transport failure never infers device authority; retry owns a fr
       <AccessWitness />
     </RemoteDeviceGate>,
   );
-  expect((await screen.findByRole("alert")).textContent).toBe("Bootstrap offline");
+  await screen.findByRole("alert");
+  expect(screen.getByText("Bootstrap offline").closest("details")?.open).toBe(false);
   expect(host.call).not.toHaveBeenCalled();
   const first = host.fetch.mock.calls[0][1].signal as AbortSignal;
   host.fetch.mockResolvedValueOnce(features());

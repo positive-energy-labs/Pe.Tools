@@ -279,14 +279,12 @@ function ChatSurface({ target, handle }: { target?: string; handle: ChatHandle }
   );
 }
 
-/** Context-window use from the harness's latest `usage_update`; an empty track until one arrives. */
+/** Context-window use from the harness's latest `usage_update`. */
 function ContextBar({ breakdown }: { breakdown: ReturnType<typeof selectBreakdown> }) {
-  const used = breakdown?.totalTokens ?? 0;
-  const size = breakdown?.contextWindow ?? 0;
-  const share = size > 0 ? Math.min(1, used / size) : 0;
-  const hint = breakdown
-    ? `context ${used.toLocaleString()} of ${size.toLocaleString()} tokens (${Math.round(share * 100)}%)`
-    : "context use not reported yet";
+  if (!breakdown?.contextWindow) return null;
+  const { totalTokens: used, contextWindow: size } = breakdown;
+  const share = Math.min(1, used / size);
+  const hint = `Context uses ${used.toLocaleString()} of ${size.toLocaleString()} tokens (${Math.round(share * 100)}%).`;
   return (
     <TooltipHint content={hint}>
       <div
@@ -294,8 +292,8 @@ function ContextBar({ breakdown }: { breakdown: ReturnType<typeof selectBreakdow
         role="meter"
         aria-label="Context window"
         aria-valuemin={0}
-        aria-valuemax={size || undefined}
-        aria-valuenow={breakdown ? used : undefined}
+        aria-valuemax={size}
+        aria-valuenow={Math.min(used, size)}
         aria-valuetext={hint}
         style={{ "--context-share": share } as CSSProperties}
       />

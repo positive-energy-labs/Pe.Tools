@@ -5,6 +5,7 @@ export {
   PopoverClose,
   PopoverTitle,
   PopoverDescription,
+  PopoverBoundary,
   SubjectBox,
   usePopoverSide,
   sideAwayFrom,

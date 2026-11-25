@@ -15,6 +15,7 @@ import { useContext, useMemo, useSyncExternalStore, type ReactNode } from "react
 import { GraphLayoutView, reduceLayout } from "@pe/kit";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";
+import { PopoverBoundary } from "@pe/kit/lang/popover";
 import { PreviewAction } from "@pe/kit/lang/write-action";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
 import { canonicalRouteInput, type DocumentKey, type LayoutNode } from "@pe/agent-contracts";
@@ -119,29 +120,25 @@ export function TypedChrome({
       }}
     />
   );
-  const head = (
-    <SituationBand
-      context={<BandContext mount={mount} />}
-      alerts={<BandAlerts mount={mount} />}
-      verbs={bandVerbs(mount)}
-      timeline={
-        visible &&
-        (timelineDocument ? (
-          <ShellTimelineBand
-            key={timelineDocument}
-            document={timelineDocument}
-            owner={mount}
-            recorded={recorded}
-          />
-        ) : mount.spec.edits || currentTarget?.kind === "document" ? (
-          <>
-            <TimelineButtons owner={mount} />
-            <HistoryControls owner={mount} document={null} recorded={recorded} />
-          </>
-        ) : null)
-      }
-    />
-  );
+  const status = bandStatus(mount);
+  const verbs = bandVerbs(mount);
+  const timeline =
+    visible &&
+    (timelineDocument ? (
+      <ShellTimelineBand
+        key={timelineDocument}
+        document={timelineDocument}
+        owner={mount}
+        recorded={recorded}
+      />
+    ) : spec.edits || currentTarget?.kind === "document" ? (
+      <>
+        <TimelineButtons owner={mount} />
+        <HistoryControls owner={mount} document={null} recorded={recorded} />
+      </>
+    ) : null);
+  const hasBand =
+    status.says || status.subjectNotice || spec.subject || spec.edits || verbs.length || timeline;
   // A route without a host view lease publishes nothing.
   const doc =
     (currentTarget?.kind === "document" ? currentTarget.key : null) ?? `${spec.key}:unbound`;
@@ -171,7 +168,22 @@ export function TypedChrome({
               })),
             )}
           />
-          <RouteBand route={spec.key}>{head}</RouteBand>
+          {hasBand ? (
+            <RouteBand route={spec.key}>
+              <PopoverBoundary value={frame.host}>
+                <div className="min-w-0 [&>[data-slot=situation-band]]:flex-wrap [&_[data-slot=situation-alerts]]:min-w-0 [&_[data-slot=shell-timeline]]:min-w-min [&_[data-slot=shell-timeline-controls]]:shrink-0">
+                  <SituationBand
+                    context={<BandContext mount={mount} />}
+                    alerts={<BandAlerts mount={mount} status={status} />}
+                    verbs={verbs}
+                    timeline={timeline}
+                  />
+                </div>
+              </PopoverBoundary>
+            </RouteBand>
+          ) : (
+            <span hidden aria-label="Route readiness" data-readiness={status.kind} />
+          )}
           <div ref={frame.host} className="flex size-full min-h-0 min-w-0 flex-1 flex-col">
             <GraphLayoutView
               layout={declared}
@@ -219,7 +231,7 @@ function BandContext({ mount }: { mount: TypedMount }) {
   );
 }
 /** The tool reports read status once. Panes keep their layout and busy marks. */
-function BandAlerts({ mount }: { mount: TypedMount }) {
+function bandStatus(mount: TypedMount) {
   const readiness = mount.readiness();
   const reads = [...visibleReads(mount.spec, mount.page.read())].map((read) => mount.value(read));
   const refused = reads.some((read) => read.state === "refused");
@@ -233,33 +245,55 @@ function BandAlerts({ mount }: { mount: TypedMount }) {
   const detail = [...new Set([reason, ...reads.filter((read) => "reason" in read).map(reasonOf)])]
     .filter(Boolean)
     .join("\n");
-  const blocked = refused || failure || stale;
+  const blocked = refused || !!failure || stale;
   const pending = refreshing || reading || readiness.kind === "pending";
   let says: string | null = null;
-  if (refused) says = "The tool can’t read the document. Check Revit and try again.";
+  if (refused)
+    says =
+      mount.target()?.kind === "document"
+        ? "The tool can’t read the document. Check Revit and try again."
+        : "The tool can’t load. Open it again to retry.";
   else if (failure) says = "The tool can’t load its work. Reopen the tool to try again.";
   else if (stale) says = "The tool shows earlier results. Refresh to check for changes.";
-  else if (refreshing) says = "The tool shows the last results while it checks for changes.";
+  else if (refreshing)
+    says =
+      mount.spec.key === "chat"
+        ? "Pea uses the last connection information while Tools checks again."
+        : "The tool shows the last results while it checks for changes.";
   else if (pending) says = `Loading ${mount.spec.name}…`;
   else if (mount.owner()?.absent) says = "Work begins with the first edit.";
   else if (reason) says = "The tool isn’t ready. Check the document and try again.";
+  return {
+    kind: readiness.kind,
+    says,
+    blocked,
+    detail: blocked || (reason && !pending && !mount.owner()?.absent) ? detail : null,
+    subjectNotice,
+  };
+}
+
+function BandAlerts({
+  mount,
+  status,
+}: {
+  mount: TypedMount;
+  status: ReturnType<typeof bandStatus>;
+}) {
   return (
     <>
-      <div className="min-w-0 whitespace-normal">
+      <div className="min-w-0 whitespace-normal wrap-anywhere" hidden={!status.says}>
         <span
-          role={blocked ? "alert" : "status"}
+          role={status.blocked ? "alert" : "status"}
           aria-label="Route readiness"
-          data-readiness={readiness.kind}
+          data-readiness={status.kind}
         >
-          {says}
+          {status.says}
         </span>
-        {(blocked || (reason && !pending && !mount.owner()?.absent)) && (
-          <OutcomeDetails detail={detail} />
-        )}
+        <OutcomeDetails detail={status.detail} />
       </div>
-      {subjectNotice ? (
+      {status.subjectNotice ? (
         <span role="status" aria-label="Subject limit">
-          {subjectNotice}
+          {status.subjectNotice}
         </span>
       ) : null}
       <CatalogWorkReviews mount={mount} />

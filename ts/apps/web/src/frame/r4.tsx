@@ -15,6 +15,9 @@ import { admittedRouterAddress } from "#/shell/typed-address";
 import { RetainedRoutes, useKernelFrame, useShellNavigation } from "#/shell/kernel-root";
 import { ShellLineScope, useShellLine } from "#/shell/line-scope";
 import { routeRegistry } from "#/route/registry";
+import { publicRoutes } from "#/route/route-discovery";
+import { noRunningRevit } from "#/machine/model";
+import { useMachineSlice } from "#/machine/use-machine";
 import { dockChatAddress } from "#/workbench/hosted-route";
 import { useThreadWorks } from "#/workbench/thread-work";
 import { BandDestination } from "#/navigation/route-controls";
@@ -153,14 +156,16 @@ function useDockParts(
   if (!chat) throw Error("The dock requires the registered chat route");
   const [peaHead, setPeaHead] = useState<HTMLDivElement | null>(null);
   const [toolHead, setToolHead] = useState<HTMLDivElement | null>(null);
-  const pea = useRouterState({
-    select: (state) =>
-      state.location.pathname === routeAddress("chat").path || state.location.pathname === "/",
+  const { pea, standalone } = useRouterState({
+    select: (state) => ({
+      pea: state.location.pathname === routeAddress("chat").path || state.location.pathname === "/",
+      standalone: state.location.search.fixture != null || state.location.search.at != null,
+    }),
   });
   // A Work pressed on a closed document: its tool says what was kept and how to reconnect, while
   // the source row's remembered Work still finds that document closed. It follows the Place the
   // press opened, whatever conversation is selected.
-  const { desk } = useShellLine();
+  const { desk, allDocuments } = useShellLine();
   const closed = tabs.closedWork;
   const works = useThreadWorks();
   const reconnect =
@@ -171,6 +176,19 @@ function useDockParts(
       ?.availability !== "open"
       ? closed
       : null;
+  const needs = tabs.route ? publicRoutes.typed(tabs.route)?.spec.needs : undefined;
+  const noRevit = useMachineSlice(noRunningRevit);
+  const missingDocument =
+    !standalone &&
+    !reconnect &&
+    !!needs &&
+    needs !== "browser" &&
+    needs !== "host" &&
+    (noRevit || !tabs.document.busy) &&
+    !tabs.document.bound &&
+    !allDocuments.some((doc) =>
+      needs === "project" ? !doc.family : needs === "family" ? doc.family : true,
+    );
   return {
     pea:
       tabs.route || pea ? (
@@ -186,9 +204,19 @@ function useDockParts(
     tools: (
       <>
         {reconnect && <ClosedWorkBand closed={reconnect} onOpen={() => desk()} />}
-        <BandDestination value={{ node: toolHead }}>
-          <RetainedRoutes {...tabs} renderRoute={renderRoute} />
-        </BandDestination>
+        {missingDocument && (
+          <div className="grid flex-1 place-content-center justify-items-center gap-2 p-(--gutter) text-center">
+            <p className="m-0">Open a Revit document to use this tool.</p>
+            <Button label="Open in Revit" onClick={() => desk()}>
+              Open in Revit
+            </Button>
+          </div>
+        )}
+        <div className={missingDocument ? "hidden" : "contents"} inert={missingDocument}>
+          <BandDestination value={{ node: toolHead }}>
+            <RetainedRoutes {...tabs} renderRoute={renderRoute} />
+          </BandDestination>
+        </div>
       </>
     ),
     toolHead: <div ref={setToolHead} className="contents" />,

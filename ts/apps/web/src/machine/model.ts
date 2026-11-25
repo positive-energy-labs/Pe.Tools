@@ -161,14 +161,18 @@ export type Said = { readonly text: string; readonly tone?: "caution" | "done" }
 const runningRevitSessions = (sessions: readonly MachineSession[]) =>
   sessions.filter(({ row }) => row.case === "controlled-active" || row.case === "observed-active");
 
-export function noRevitConnection(reading: Reading<Machine>) {
-  const sessions = machineOf(reading)?.revit.sessions;
-  return reading.state === "ready" &&
-    sessions &&
+export function noRunningRevit(reading: Reading<Machine>) {
+  if (reading.state !== "ready") return false;
+  const sessions = reading.observation.revit.sessions;
+  return (
+    sessions !== null &&
     !runningRevitSessions(sessions).length &&
     !sessions.some(({ row }) => row.case === "controlled-pending")
-    ? "No Revit is running"
-    : "No Revit is connected";
+  );
+}
+
+export function noRevitConnection(reading: Reading<Machine>) {
+  return noRunningRevit(reading) ? "No Revit is running" : "No Revit is connected";
 }
 
 export function revitState(machine: Machine): Said {
