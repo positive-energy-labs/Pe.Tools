@@ -282,6 +282,12 @@ test("a refused native Plan retains its review without Apply authority or model 
         state: "succeeded",
         dispatchedAt: expect.any(String),
       },
+      {
+        kind: "publication",
+        key: "work.retire",
+        state: "succeeded",
+        result: { retired: [], fulfilled: [] },
+      },
     ],
   });
   // MAP slice 7: catalog effect is scope, never terminal testimony on a step.
