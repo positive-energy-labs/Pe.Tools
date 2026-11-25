@@ -29,6 +29,9 @@
         "tools/kernel-tla/models/TraceShellReadingsReplay.ts"
       ]
     },
+    "tools/host-world": {
+      "entry": ["dev.ts", "start-stepper.ts"]
+    },
     "apps/host": {
       "entry": [
         "src/index.ts",

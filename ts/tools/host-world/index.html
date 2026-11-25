@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en" data-pe>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Host Switchyard</title>
+  </head>
+  <body>
+    <div id="app" class="hw-root">
+      <!-- Top Bar: single dense instrument head -->
+      <header class="hw-topbar">
+        <div class="hw-brand">
+          <span class="hw-brand-kicker">PE.TOOLS</span>
+          <span class="hw-sep">/</span>
+          <strong class="hw-brand-title">Host Switchyard</strong>
+          <span id="engine-badge" class="hw-badge">CONNECTING…</span>
+        </div>
+
+        <div class="hw-model-bar">
+          <label class="hw-select-wrap" title="TLA+ specification">
+            <span class="hw-micro">SPEC</span>
+            <select id="model-select"></select>
+          </label>
+          <label class="hw-internal-toggle">
+            <input id="internal-specs" type="checkbox" />
+            Internal specs
+          </label>
+          <label class="hw-select-wrap" title="TLC configuration or mutant">
+            <span class="hw-micro">CFG / MUTANT</span>
+            <select id="cfg-select"></select>
+          </label>
+          <label
+            id="init-wrap"
+            class="hw-select-wrap"
+            style="display: none"
+            title="Initial TLA+ state"
+          >
+            <span class="hw-micro">INIT</span>
+            <select id="init-select"></select>
+          </label>
+          <button id="btn-reload" class="hw-btn" title="Reload .tla from disk via TLC">
+            Reload .tla
+          </button>
+          <button
+            id="btn-find-bug"
+            class="hw-btn hw-btn--alarm"
+            title="Run TLC BFS to find and play shortest invariant violation"
+          >
+            Seek Bug
+          </button>
+        </div>
+
+        <div class="hw-top-right">
+          <span id="tlc-latency" class="hw-mono-stat">— ms</span>
+          <button id="btn-theme" class="hw-btn" title="Toggle light/dark drafting ground">
+            Dark
+          </button>
+          <button id="btn-frame" class="hw-btn" title="Frame selection or whole switchyard (F)">
+            Fit (F)
+          </button>
+        </div>
+      </header>
+
+      <!-- Invariant Strip: live TLC verdicts on every single step -->
+      <section class="hw-invariants" aria-label="Live TLA+ invariants">
+        <span class="hw-micro">TLA+ INVARIANTS</span>
+        <div id="invariant-list" class="hw-invariant-chips"></div>
+      </section>
+
+      <!-- Main workspace: 3D viewport + right fixed inspector & controls -->
+      <main class="hw-main">
+        <section class="hw-stage-wrap">
+          <div id="stage-canvas-host" class="hw-canvas-host"></div>
+          <div id="stage-labels" class="hw-labels-layer" aria-label="Scene parts"></div>
+
+          <!-- Fixed head of the picture: camera presets + what the last step did (I4: one home, never at the pointer) -->
+          <div class="hw-stage-head">
+            <div class="hw-cam-strip" aria-label="Camera views">
+              <button class="hw-cam-btn" data-cam="iso">ISO</button>
+              <button class="hw-cam-btn" data-cam="top">PLAN</button>
+              <button class="hw-cam-btn" data-cam="front">ELEV</button>
+              <button class="hw-cam-btn" data-cam="revits">REVITS</button>
+            </div>
+            <div id="event-readout" class="hw-readout" aria-live="polite">
+              <span id="event-readout-tag" class="hw-readout-tag">Connecting</span>
+              <span id="last-event-banner" class="hw-readout-text"></span>
+              <span id="event-maturity" class="hw-maturity" hidden></span>
+            </div>
+          </div>
+
+          <!-- Bottom-left compact key (mark + word, zero prose sentences per I6) -->
+          <div class="hw-key" aria-label="Key">
+            <span><i class="hw-glyph hw-glyph--wafer"></i>Read</span>
+            <span><i class="hw-glyph hw-glyph--preview"></i>Preview</span>
+            <span><i class="hw-glyph hw-glyph--cartridge"></i>Write</span>
+            <span class="hw-key-sep"></span>
+            <span><i class="hw-dot hw-dot--host"></i>Pe.Host</span>
+            <span><i class="hw-dot hw-dot--pea"></i>Pea</span>
+            <span><i class="hw-dot hw-dot--caution"></i>Staged · refused</span>
+            <span><i class="hw-dot hw-dot--done"></i>Committed</span>
+            <span><i class="hw-dot hw-dot--alarm"></i>Fault · broken</span>
+          </div>
+        </section>
+
+        <!-- Fixed right rail: Transport, Dynamic Actions, Selection Inspector, TLA+ Transitions -->
+        <aside class="hw-rail">
+          <section class="hw-panel">
+            <div class="hw-panel-head">
+              <h2>TEMPORALITY</h2>
+              <span id="step-counter" class="hw-mono-stat">Step 0</span>
+            </div>
+            <div class="hw-transport">
+              <button id="btn-play" class="hw-btn hw-btn--primary">Pause</button>
+              <button id="btn-back" class="hw-btn" title="Step back in trace">←</button>
+              <button id="btn-step" class="hw-btn" title="Advance one legal TLC step">
+                Step →
+              </button>
+              <button id="btn-reset" class="hw-btn" title="Reset to Init">Reset</button>
+            </div>
+            <div class="hw-sliders">
+              <label class="hw-slider-row">
+                <span>Tempo</span>
+                <input id="tempo-slider" type="range" min="0.4" max="3.0" step="0.2" value="1.2" />
+                <span id="tempo-val" class="hw-mono-stat">1.2/s</span>
+              </label>
+              <label class="hw-slider-row">
+                <span>Revit Chaos</span>
+                <input id="chaos-slider" type="range" min="0" max="1" step="0.05" value="0.35" />
+                <span id="chaos-val" class="hw-mono-stat">35%</span>
+              </label>
+            </div>
+          </section>
+
+          <!-- Dynamic action triggers projected purely from enabled TLC actions -->
+          <section class="hw-panel">
+            <div class="hw-panel-head">
+              <h2>ENABLED ACTIONS</h2>
+              <span id="action-count" class="hw-micro">0</span>
+            </div>
+            <div id="inject-grid" class="hw-inject-grid"></div>
+          </section>
+
+          <!-- Fixed Selection Inspector (Doctrine I4: never a pointer popover) -->
+          <section class="hw-panel hw-panel--grow">
+            <div class="hw-panel-head">
+              <h2 id="inspect-title">INSPECT</h2>
+              <span id="inspect-tag" class="hw-micro">CLICK ANY PIECE</span>
+            </div>
+            <div id="inspect-body" class="hw-inspect-body"></div>
+          </section>
+
+          <!-- Legal TLA+ Next Transitions -->
+          <section class="hw-panel hw-panel--trace">
+            <div class="hw-panel-head">
+              <h2>LEGAL TLC TRANSITIONS</h2>
+              <span id="trans-count" class="hw-mono-stat">0</span>
+            </div>
+            <div id="transitions-list" class="hw-transitions-list"></div>
+          </section>
+        </aside>
+      </main>
+    </div>
+
+    <!-- Source modal for inspecting TLA+ definitions -->
+    <dialog id="source-dialog" class="hw-dialog">
+      <div class="hw-dialog-head">
+        <strong id="source-dialog-title">TLA+ Specification</strong>
+        <button id="source-dialog-close" class="hw-btn">Close</button>
+      </div>
+      <pre id="source-dialog-code" class="hw-source-code"></pre>
+    </dialog>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

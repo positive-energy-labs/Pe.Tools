@@ -1,4 +1,5 @@
 [
+  "tools/host-world/src/parts-catalog.ts",
   "apps/host/tests/admitted-builtins.test.ts",
   "apps/host/tests/airflow-sharing.test.ts",
   "apps/host/tests/bridge-command-membership.test.ts",

@@ -1,0 +1,14 @@
+{
+  "name": "@pe/host-world",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@pe/kit": "workspace:*",
+    "@pe/tla-toolchain": "link:../kernel-tla",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@types/three": "catalog:"
+  }
+}

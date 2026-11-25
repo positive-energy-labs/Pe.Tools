@@ -1,5 +1,14 @@
 {
   "casts": {
+    "ts/tools/host-world/src/client.ts": 2,
+    "ts/tools/host-world/src/main.ts": 23,
+    "ts/tools/host-world/src/palette.ts": 3,
+    "ts/tools/host-world/src/scene/stage.ts": 5,
+    "ts/tools/host-world/src/scene/station-doc-identity.ts": 24,
+    "ts/tools/host-world/src/scene/station-shell-readings.ts": 5,
+    "ts/tools/host-world/src/scene/station-work-commit.ts": 10,
+    "ts/tools/host-world/src/scene/variant-generic.ts": 3,
+    "ts/tools/host-world/src/scene/variant-switchyard.ts": 2,
     "tools/space-proof/picture.ts": 4,
     "tools/space-proof/space-picture.ts": 2,
     "ts/apps/host/scripts/dev-tray-supervisor.ts": 8,
@@ -421,6 +430,12 @@
     "ts/apps/web/src/frame/measure.ts": 1
   },
   "nonNull": {
+    "ts/tools/host-world/src/main.ts": 22,
+    "ts/tools/host-world/src/parts-catalog.ts": 2,
+    "ts/tools/host-world/src/scene/geometry-kit.ts": 6,
+    "ts/tools/host-world/src/scene/station-shell-readings.ts": 4,
+    "ts/tools/host-world/src/scene/station-work-commit.ts": 4,
+    "ts/tools/host-world/src/scene/variant-switchyard.ts": 39,
     "tools/space-proof/picture.ts": 2,
     "tools/space-proof/scope-ids.ts": 1,
     "ts/apps/host/scripts/dev-watch.ts": 2,
@@ -857,6 +872,9 @@
     "ts/products/fans/domain/src/calc/build.ts": 1
   },
   "longFiles": {
+    "ts/tools/host-world/src/main.ts": 1,
+    "ts/tools/host-world/src/scene/station-doc-identity.ts": 1,
+    "ts/tools/host-world/src/scene/variant-switchyard.ts": 1,
     "dotnet/Pe.App/Benchmarks/PracticalBenchmarks.cs": 1,
     "dotnet/Pe.Dev.Cli/Commands/Automation/AutomationCommandRunner.cs": 1,
     "dotnet/Pe.Host.Tray/TrayContext.cs": 1,
