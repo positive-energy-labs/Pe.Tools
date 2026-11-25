@@ -124,4 +124,8 @@ selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
 "capture": field((z.fromJSONSchema({"$schema":"https://json-schema.org/draft/2020-12/schema","type":"string"}) as z.ZodType<Immutable<string>>).default(""), "push"),
 selected: {...field(focusSelectionSchema,"replace"),agent:undefined}
 }, agent: { policy: "Use the route fields as declared." }, module: "../../../products/rooms/web/routes/takeoffs" },
+"versions": { path: "/versions" as const, title: "Versions", fields: {
+
+selected: {...personField(focusSelectionSchema,"replace"),agent:undefined}
+}, module: "versions" },
 } satisfies Record<string, RouteDeclaration>;

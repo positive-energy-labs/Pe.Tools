@@ -1,0 +1,30 @@
+import { route } from "@pe/web-kernel/route";
+import { VersionsDrawing } from "./drawing.tsx";
+
+export const module = route({
+  key: "versions",
+  name: "Versions",
+  needs: "browser",
+  agent: false,
+  directory: {
+    label: "Versions",
+    exposure: "Main",
+    group: "Inspect changes",
+    icon: "GitBranch",
+    runtimeNeed: "Browser",
+    summary: "Compare changes on a siding with the main model.",
+    aliases: ["sidings", "compare"],
+    listed: true,
+    satellites: [],
+    surfaces: { web: "full", pwa: "full", tray: false },
+  },
+  fields: {},
+  panes: {
+    versions: {
+      title: "Versions",
+      purpose: "See how model versions and sidings fit together",
+      body: "scroll",
+      draw: VersionsDrawing,
+    },
+  },
+});

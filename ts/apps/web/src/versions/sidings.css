@@ -1,0 +1,90 @@
+.sidings {
+  margin: 0 auto;
+  padding: calc(var(--gutter) * 2);
+  inline-size: 100%;
+  max-inline-size: 84rem;
+}
+
+.sidings figcaption {
+  margin-block-end: var(--gutter);
+  color: var(--pe-ink-2);
+  font-size: var(--type-prose-size);
+  line-height: var(--type-prose-line-height);
+}
+
+.sidings svg {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  background: var(--pe-page);
+  border: 1px solid var(--pe-line);
+}
+
+.sidings-track {
+  fill: none;
+  stroke: var(--pe-ink-mute);
+  stroke-width: 1.6;
+}
+
+.sidings-track :is(circle, rect) {
+  fill: var(--pe-page);
+}
+
+.sidings-main {
+  stroke: var(--pe-ink);
+  stroke-width: 2.6;
+}
+
+.sidings-current {
+  stroke: var(--pe-pea);
+}
+
+.sidings-dashed {
+  stroke-dasharray: 3 4;
+}
+
+.sidings-sheet {
+  fill: var(--pe-artifact);
+  stroke: var(--pe-line-2);
+}
+
+.sidings-rule,
+.sidings-divider {
+  fill: none;
+  stroke: var(--pe-line);
+}
+
+.sidings-value {
+  stroke: var(--pe-ink-mute);
+  stroke-width: 2;
+}
+
+.sidings-change {
+  fill: var(--pe-select);
+  stroke: none;
+}
+
+.sidings-word {
+  fill: var(--pe-ink-2);
+  stroke: none;
+  font: var(--type-prose-size) var(--font-body);
+}
+
+.sidings-heading {
+  fill: var(--pe-ink);
+  font: var(--type-head-size) var(--font-display);
+}
+
+.sidings-pea {
+  fill: var(--pe-pea-ink);
+}
+
+@media (max-width: 40rem) {
+  .sidings {
+    overflow: auto;
+  }
+
+  .sidings svg {
+    min-inline-size: 42rem;
+  }
+}

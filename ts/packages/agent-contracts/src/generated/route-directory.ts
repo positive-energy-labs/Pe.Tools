@@ -385,5 +385,29 @@ export const routeDirectory: readonly {key: string; product?: string; directory:
       "category": "Calculate loads & airflow",
       "blurb": "Adopt zoning regions from chosen views."
     }
+  },
+  {
+    "key": "versions",
+    "directory": {
+      "label": "Versions",
+      "icon": "GitBranch",
+      "exposure": "Main",
+      "surfaces": {
+        "web": "full",
+        "pwa": "full",
+        "tray": false
+      },
+      "aliases": [
+        "sidings",
+        "compare"
+      ],
+      "runtimeNeed": "Browser",
+      "listed": true,
+      "satellites": [],
+      "path": "/versions",
+      "title": "Versions",
+      "category": "Inspect changes",
+      "blurb": "Compare changes on a siding with the main model."
+    }
   }
 ];

@@ -223,4 +223,15 @@ internal static class PeRoutes {
             public const string Selected = "selected";
         }
     }
+
+    /// <summary>Versions: <c>/versions</c>.</summary>
+    internal static class Versions {
+        public const string Path = "/versions";
+        /// <summary>The URL keys a link may carry.</summary>
+        internal static class Keys {
+            public const string ThreadSearch = "threadSearch";
+            public const string ThreadSort = "threadSort";
+            public const string Selected = "selected";
+        }
+    }
 }
