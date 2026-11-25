@@ -120,7 +120,7 @@ export function TypedChrome({
       }}
     />
   );
-  const status = bandStatus(mount);
+  const status = bandStatus(mount, frame.solution.folded);
   const verbs = bandVerbs(mount);
   const timeline =
     visible &&
@@ -230,44 +230,85 @@ function BandContext({ mount }: { mount: TypedMount }) {
     </>
   );
 }
-/** The tool reports read status once. Panes keep their layout and busy marks. */
-function bandStatus(mount: TypedMount) {
+type BandMount = Pick<
+  TypedMount,
+  "spec" | "value" | "readiness" | "failure" | "problem" | "subjectNotice"
+> & {
+  page: Pick<TypedMount["page"], "read">;
+  owner(): { absent: boolean } | undefined;
+};
+
+/** Report read status once. A failed Work feed can leave the read panes usable. */
+export function bandStatus(mount: BandMount, folded: readonly string[]) {
+  const { spec } = mount;
+  const page = mount.page.read();
   const readiness = mount.readiness();
-  const reads = [...visibleReads(mount.spec, mount.page.read())].map((read) => mount.value(read));
+  const reads = [...visibleReads(spec, page)].map((read) => mount.value(read));
   const refused = reads.some((read) => read.state === "refused");
   const stale = reads.some((read) => read.state === "stale");
   const refreshing = reads.some((read) => read.state === "refreshing");
   const reading = reads.some((read) => read.state === "reading");
   const failure = mount.failure();
-  const problem = failure ?? mount.problem();
+  const problem = mount.problem();
   const subjectNotice = mount.subjectNotice();
-  const reason = problem ?? (readiness.kind === "ready" ? null : readiness.reason);
-  const detail = [...new Set([reason, ...reads.filter((read) => "reason" in read).map(reasonOf)])]
+  const reason = readiness.kind === "ready" ? null : readiness.reason;
+  const detail = [
+    ...new Set([
+      failure,
+      problem,
+      reason,
+      ...reads.filter((read) => "reason" in read).map(reasonOf),
+    ]),
+  ]
     .filter(Boolean)
     .join("\n");
-  const blocked = refused || !!failure || stale;
-  const pending = refreshing || reading || readiness.kind === "pending";
+  const blocked = !!failure || refused || stale || readiness.kind === "blocked";
+  const hasPaneData = Object.entries(spec.panes).some(([id, pane]) => {
+    if (folded.includes(id) || (pane.when && !gateActive(pane.when, page, spec.subject?.field)))
+      return false;
+    const read = pane.read ?? spec.core;
+    return read && "value" in mount.value(read);
+  });
+  const pea = spec.key === "chat";
+  const name = spec.name;
   let says: string | null = null;
-  if (refused)
-    says =
-      mount.target()?.kind === "document"
-        ? "The tool can’t read the document. Check Revit and try again."
-        : "The tool can’t load. Open it again to retry.";
-  else if (failure) says = "The tool can’t load its work. Reopen the tool to try again.";
-  else if (stale) says = "The tool shows earlier results. Refresh to check for changes.";
+  if (failure)
+    says = hasPaneData
+      ? `${name} couldn’t load saved changes. Editing is unavailable.`
+      : `${name} couldn’t load saved changes.`;
+  else if (refused)
+    says = pea
+      ? "Pea couldn’t load connection information."
+      : hasPaneData
+        ? `Some information for ${name} didn’t load.`
+        : `${name} couldn’t load the information it needs.`;
+  else if (stale)
+    says = pea
+      ? "Pea’s connection information may be out of date."
+      : hasPaneData
+        ? `Some information for ${name} may be out of date.`
+        : `${name} couldn’t confirm that its information is current.`;
   else if (refreshing)
-    says =
-      mount.spec.key === "chat"
-        ? "Pea uses the last connection information while Tools checks again."
-        : "The tool shows the last results while it checks for changes.";
-  else if (pending) says = `Loading ${mount.spec.name}…`;
-  else if (mount.owner()?.absent) says = "Work begins with the first edit.";
-  else if (reason) says = "The tool isn’t ready. Check the document and try again.";
+    says = pea
+      ? "Pea is waiting for updated connection information."
+      : `${name} is waiting for updated results.`;
+  else if (reading)
+    says = pea
+      ? "Pea is loading connection information…"
+      : hasPaneData
+        ? `${name} is loading more information…`
+        : `Loading ${name}…`;
+  else if (readiness.kind === "pending")
+    says = hasPaneData ? `${name} is getting ready…` : `Opening ${name}…`;
+  else if (readiness.kind === "blocked") says = `${name} is unavailable.`;
+  else if (mount.owner()?.absent) says = "There are no saved changes yet.";
+  else if (problem) says = `Editing is unavailable in ${name}.`;
   return {
     kind: readiness.kind,
     says,
     blocked,
-    detail: blocked || (reason && !pending && !mount.owner()?.absent) ? detail : null,
+    detail:
+      blocked || (problem && readiness.kind === "ready" && !mount.owner()?.absent) ? detail : null,
     subjectNotice,
   };
 }
