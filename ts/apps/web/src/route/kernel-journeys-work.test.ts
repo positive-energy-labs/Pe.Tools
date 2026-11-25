@@ -305,8 +305,8 @@ async function journey(module: TypedRoute = fans) {
       { timeout: 20_000 },
     );
   };
-  const cells = () =>
-    m.draw("calc-inputs", (ctx) => ctx.cells) as DrawContext<any, any, any, any>["cells"];
+  const cells = (mounted = m) =>
+    mounted.draw("calc-inputs", (ctx) => ctx.cells) as DrawContext<any, any, any, any>["cells"];
   const key = () => m.owner()!.handle!.key;
   return {
     host,
@@ -380,18 +380,16 @@ test("the first edit refuses without Place admission or with a stale captured sh
       admission: { ...testAdmission, capture: () => () => current },
     });
     const detached = j.mount(false, { admission: null });
-    const draw = (mount: typeof stale) =>
-      mount.draw("calc-inputs", (ctx) => ctx.cells) as ReturnType<typeof j.cells>;
     for (const mount of [stale, detached]) await mount.whenReady();
     await vi.waitFor(() => expect(stale.owner()?.absent).toBe(true));
-    const cell = draw(stale).at(["flows", terminalA]);
+    const cell = j.cells(stale).at(["flows", terminalA]);
     expect(cell.refusal).toBeNull();
     current = false;
     expect(await cell.stage(270)).toMatchObject({
       code: "refused",
       message: "Stale accepted Work basis",
     });
-    expect(await draw(detached).at(["flows", terminalA]).stage(270)).toMatchObject({
+    expect(await j.cells(detached).at(["flows", terminalA]).stage(270)).toMatchObject({
       code: "unavailable",
       message: "This route has no active Place",
     });

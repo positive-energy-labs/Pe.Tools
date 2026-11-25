@@ -81,6 +81,8 @@ type ListProps<T> = Omit<CollectionOptions<T>, "target"> & {
   onCollection?: (collection: Collection<T>) => void;
   /** False: group heads carry no member count (a list whose rows already carry a count). */
   groupCounts?: false;
+  /** The scroll region, for a decoration that moves with the rows. */
+  listRef?: (node: HTMLDivElement | null) => void;
 };
 
 /** The list's state line, beside retained rows or in place of an initial blank. */
@@ -281,6 +283,7 @@ export function List<T>(props: ListProps<T>) {
           </SearchControl>
         ) : null}
         <div
+          ref={props.listRef}
           {...collection.listProps}
           aria-label={props["aria-label"]}
           tabIndex={searchable || props.owner !== undefined ? -1 : 0}

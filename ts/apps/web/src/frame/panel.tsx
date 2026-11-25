@@ -108,7 +108,7 @@ export function ControlPanel() {
 }
 
 function Settings() {
-  const { reading, fixture } = useMachine();
+  const machine = useMachine();
   const { surface } = useSurfaceHost();
   const line = useShellLine();
   const [group, setGroup] = useState<GroupKey | null>();
@@ -126,8 +126,7 @@ function Settings() {
           This machine
         </h2>
         <SettingsBody
-          reading={reading}
-          fixture={fixture}
+          {...machine}
           shell={surface}
           group={group}
           onGroup={setGroup}

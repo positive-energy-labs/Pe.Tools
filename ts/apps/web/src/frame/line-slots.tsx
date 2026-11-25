@@ -238,7 +238,7 @@ export function RevitSlot({ slot }: { slot: Slot }) {
       items={line.revits}
       keyOf={(row) => row.id}
       labelOf={(row) => row.title}
-      empty="No Revit is running"
+      empty="No Revit is connected"
       row={(row) => ({ label: row.title, sub: row.label, meta: row.count + " open" })}
       onPick={(row) => line.documentsIn(row.id)}
     />

@@ -1,6 +1,6 @@
 # shell ledger
 
-The app shell: everything under `RootComponent` in `ts/apps/web/src/routes/__root.tsx` that is not a route body (app bar, Situation band slot, dock, Places, drawers, gates, notice surfaces). Design language stays in the [design-system ledger](../design-system/LEDGER.md); route kernel stays in the [routes ledger](../routes/LEDGER.md).
+The app shell owns the sentence line, desk, Find, control panel, Places, pane arrangement and notice surfaces under [`RootComponent`](../../../ts/apps/web/src/routes/__root.tsx). Design language stays in the [design-system ledger](../design-system/LEDGER.md). The route kernel stays in the [routes ledger](../routes/LEDGER.md).
 
 ## Decided
 
@@ -90,9 +90,13 @@ The app shell: everything under `RootComponent` in `ts/apps/web/src/routes/__roo
   - ground: the kit's `Ground` and `frame.ground`, with a `desk` plane (`--pe-desk`) below page in both themes;
   - top chrome: `FrameRoot` `bar`, and `AppBar` `lead`, so the plate leads the caption row with one offset that the fit counts;
   - Pane `head: false` keeps the title as the accessible name and draws no head row;
-  - `FrameDocument` (`frame/measure.ts`): a frame that provides the document makes the band draw no picker;
-  - `useShellNavigation().retarget(tab, key)` makes the band picker's own push, so it adds no transition to `TransitionAdmission.tla` (`Picker`). Reopen if the act needs any other write;
+  - `useShellNavigation().retarget(tab, key)` makes the document picker's own push, so it adds no transition to `TransitionAdmission.tla` (`Picker`). Reopen if the act needs any other write;
   - focus: expanders carry `data-expands=<leaf id>`, and the keeper matches pane identity before labels.
+- 2026-11-24, walk-4, kaitpw called the sentence “much much better than word.” The document word opens its picker in place. The desk (Ctrl+.) and the Find's palette stay (“you killed it with those”). The Find keeps the kit's two-pixel focus ring. [Shell surface rules](../../design/SURFACE-PHILOSOPHY.md#shell).
+- 2026-11-24, Neon leads every route with its typefaces, colors, shadows, desk card placement and interactions. The pane uses the kit ear flush to either corner. A corner press opens only the pane it names.
+- 2026-11-24, Drop Start (“DROP IT!”). The first edit starts Work through its admitted Place and document fence. Undo, Stop and Write still apply.
+- 2026-11-24, “Notifications are non-negotiable.” A delivered revision stays unread until the person opens it. Notice snooze is gone. Pea thread snooze stays.
+- 2026-11-24, Versions is deferred. Its page shows the sidings drawing, with the document main line and Pea's sidings, while version data is owed.
 
 - 2026-11-24, `crusade/host-kernel` Wave 2 closed three shell edges, each with a failing test (table row in [ARCHITECTURE.md, Host kernel laws](../../ARCHITECTURE.md#host-kernel-laws)): `useTargetReader` has no `?? resolveTarget` fallback and answers `checking` outside a frame ([kernel-scope.ts:29](../../../ts/apps/web/src/shell/kernel-scope.ts#L29)); `createPageAdmission` arrives only with a real key and fence, with no synthetic fence ([admission-store.ts:416](../../../ts/apps/web/src/shell/admission-store.ts#L416)); `attachLeaseChild` answers detach, `undefined` or `null`, and `routeLeaseBound` is deleted ([contributions.ts:266](../../../ts/apps/web/src/shell/contributions.ts#L266)). The Places policy moved to `places-navigation.tsx`; that is a relocation, recorded in the [host ledger](../host/LEDGER.md).
 
@@ -119,7 +123,11 @@ The app shell: everything under `RootComponent` in `ts/apps/web/src/routes/__roo
   S6's contract is already required to be decodable from a boundary (the shell crusade map's S6 row, `docs/features/shell/MAP.md` at 619e9bdd).
 - A TLA+ model of the pe-revit SDK itself. kaitpw: "eventually I want the sdk itself to be modeled". It starts from the SDK document identity work: `DocumentKey`, open instances, and `OpAttempt`.
 - Whether ADR 0035 (two chrome layers) and the 2026-11-02 ruling (Situation band in the app bar) survive the rebuild. Round 1 variants may break both.
-- Corner press, the owner's call (in the protoui thread). Since S7c (`openLeaves`, `frame/solve.ts`), a press opens the leaf it names even when it does not fit, the splits stack past the viewport, and the room it makes can open neighbours (at 620, Unfold Systems also opens Design). Keep that, or open only the named leaf. At 1440 the stack leaves the Systems list showing only its header row. Evidence in `.artifacts/runs/shell-crusade-20261122/OWNER-QUEUE.md` (item 14) and `.artifacts/runs/shell-crusade-20261122/wave/6.md` (Round 6).
+- After landing, rebuild Timeline on `ts/apps/web/src/prototypes/shell/d-timeline/` at `protoui/app-shell`. Read `work.timeline` for Work, Pea and Machine lanes. Give every event a hoverable mark on the log scale.
+- After landing, fan the Place stack on hover so every page title shows. Keep the full-page silhouettes and move the foreground tool if needed. Try shrinking the tool to reveal the tabs if the fan cannot show every title.
+- After landing, rework the control panel's index tabs. The owner rejected how they read on walk-4.
+- After the Pea seam, fold Pea into upright thread cards in the foreground of the desk. Replace the collapsed Pea corner.
+- Ask the owner before changing seen or delivered. The owner has a notification idea that builds on equating them and depends on a substrate still owed.
 - S7b ceilings, UNPROVEN on main. `useShellNavigation().document` resolves the raw `?target`, not the admission's Save As projection (`projectPin`, in the route lease), so after an in-place Save As the desk plate can name the old key until the address is fitted; read the lease's `projectPin` in the navigation object. `frame/solve.ts` still counts a rail width for a folded side whose rail is in a corner, so the desk folds a few pixels early. Evidence in `.artifacts/runs/shell-crusade-20261122/wave/6.md` (For the next implementor).
 - Diagnose "A Places update is still pending." (`shell/kernel.ts:355`), refused after reloads by a concurrent `replacePlaces`. Cause not found. Evidence in `.artifacts/runs/shell-crusade-20261122/wave/6.md` (Round 2).
 - PURGE-23 (introduced by the shell crusade). `chat/composer.tsx` consumes its arrival latch before its `requestAnimationFrame` fires, so a composer first mounted inside a hidden Activity, or unmounted before the frame, loses its once-per-mount arrival focus. The J4 witness covers visible-then-reshown only. Decide whether a hidden-first mount defers consumption to its first show. Evidence in `.artifacts/runs/shell-crusade-20261122/BACKLOG.md (PURGE-23)`.

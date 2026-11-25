@@ -1,19 +1,26 @@
 // @vitest-environment jsdom
-import { act, render } from "@testing-library/react";
-import { expect, test, vi } from "vite-plus/test";
-import type { RegisterRow } from "@pe/agent-contracts";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { shellActSchema, type RegisterRow } from "@pe/agent-contracts";
 
 import { OsNotices, setOsNotices, useThreadPresence } from "./os-notices";
-const follower = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }));
-vi.mock("./notice-follow", async (actual) => ({
-  ...(await actual<typeof import("./notice-follow")>()),
-  followNotices: follower.start,
-}));
+import { noticeRegister } from "./notice-register.test-support";
+
+let register: ReturnType<typeof noticeRegister>;
 vi.mock("#/host/resource-stream", async (actual) => ({
   ...(await actual<typeof import("#/host/resource-stream")>()),
-  shellReadings: () => ({ read: () => null, subscribe: () => () => {} }),
+  shellReadings: () => ({ read: register.read, subscribe: register.subscribe }),
   peReadings: { onResync: () => () => {} },
 }));
+beforeEach(() => {
+  register = noticeRegister();
+  vi.spyOn(document, "hasFocus").mockReturnValue(false);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 /** Presence beats as the host sees them: the PUT bodies, through the real client and hostFetch. */
 const beats: { thread: string | null; visible: boolean; focused: boolean }[] = [];
@@ -31,7 +38,7 @@ test("thread presence beats on focus and every 5 seconds, and stops on route dep
   vi.useFakeTimers();
   beats.length = 0;
   recordBeats();
-  Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true });
+  vi.mocked(document.hasFocus).mockReturnValue(true);
   function Surface({ thread }: { thread: string | null }) {
     useThreadPresence(thread);
     return null;
@@ -40,7 +47,7 @@ test("thread presence beats on focus and every 5 seconds, and stops on route dep
   expect(beats.at(-1)).toEqual({ thread: "t1", visible: true, focused: true });
   await act(() => vi.advanceTimersByTimeAsync(5_000));
   expect(beats.length).toBe(2);
-  Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false });
+  vi.mocked(document.hasFocus).mockReturnValue(false);
   act(() => {
     window.dispatchEvent(new Event("blur"));
   });
@@ -93,7 +100,28 @@ test("a down host gets at most 7 presence beats in 85 seconds, then the 5 second
   }
 });
 
-test("OS notifications are opt-in and a Register row supplies the notification", async () => {
+const row: RegisterRow = {
+  key: "thread:t1",
+  group: "unread",
+  revision: 1,
+  verb: "done",
+  what: "Pipes",
+  where: "Assistant",
+  says: "Finished.",
+  at: null,
+  url: "/pea?thread=t1",
+  act: { kind: "reply", threadId: "t1" },
+  author: null,
+  basis: null,
+  target: null,
+  threadId: "t1",
+  delivery: "terminal",
+};
+
+function fakeNotifications() {
+  vi.stubGlobal("fetch", async (_url: string | URL | Request, init?: RequestInit) =>
+    Response.json(register.act(shellActSchema.parse(JSON.parse(String(init?.body))))),
+  );
   const storage = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -102,12 +130,6 @@ test("OS notifications are opt-in and a Register row supplies the notification",
   });
   const raised = vi.fn();
   const permission = vi.fn().mockResolvedValueOnce("denied").mockResolvedValue("granted");
-  let deliver!: (row: RegisterRow) => void;
-  follower.start.mockImplementation((surface, use) => {
-    expect(surface).toBe("browser");
-    deliver = use;
-    return follower.stop;
-  });
   vi.stubGlobal(
     "Notification",
     class {
@@ -120,38 +142,45 @@ test("OS notifications are opt-in and a Register row supplies the notification",
       }
     },
   );
-  const view = render(<OsNotices />);
-  try {
-    expect(follower.start).not.toHaveBeenCalled();
-    await act(async () => {
-      expect(await setOsNotices(true)).toBe("denied");
-    });
-    expect(follower.start).not.toHaveBeenCalled();
-    await act(async () => {
-      expect(await setOsNotices(true)).toBe("on");
-    });
-    deliver({
-      key: "thread:t1",
-      group: "unread",
-      revision: 1,
-      verb: "done",
-      what: "Pipes",
-      where: "Pea",
-      says: "Finished.",
-      at: null,
-      url: "/pea?thread=t1",
-      act: { kind: "reply", threadId: "t1" },
-      author: null,
-      basis: null,
-      target: null,
-      threadId: "t1",
-      delivery: "terminal",
-    });
-    expect(raised).toHaveBeenCalledWith("Pipes", { body: "Finished.", tag: "thread:t1" });
-  } finally {
-    view.unmount();
-    expect(follower.stop).toHaveBeenCalled();
-    localStorage.removeItem("pe.notices.os");
-    vi.unstubAllGlobals();
-  }
+  return raised;
+}
+
+test("OS delivery starts only after the browser grants opt-in", async () => {
+  const raised = fakeNotifications();
+  render(<OsNotices />);
+  const publish = () => act(async () => void register.publish([row], false));
+  await publish();
+  expect(raised).not.toHaveBeenCalled();
+  await act(async () => expect(await setOsNotices(true)).toBe("denied"));
+  await publish();
+  expect(raised).not.toHaveBeenCalled();
+  await act(async () => expect(await setOsNotices(true)).toBe("on"));
+  await act(async () => void register.publish([], false));
+  await publish();
+  await waitFor(() =>
+    expect(raised).toHaveBeenCalledExactlyOnceWith("Pipes", { body: "Finished.", tag: row.key }),
+  );
+});
+
+test("mounted OS followers defer to the tray and attended threads, then claim delivery once", async () => {
+  const raised = fakeNotifications();
+  render(
+    <>
+      <OsNotices />
+      <OsNotices />
+    </>,
+  );
+  await act(async () => expect(await setOsNotices(true)).toBe("denied"));
+  await act(async () => expect(await setOsNotices(true)).toBe("on"));
+  await act(async () => void register.publish([row], true));
+  await act(async () => void register.publish([row], false, ["t1"]));
+  expect(raised).not.toHaveBeenCalled();
+  await act(async () => void register.publish([row], false));
+  await waitFor(() => expect(raised).toHaveBeenCalledTimes(1));
+  await act(async () => void register.publish([], false));
+  await act(async () => void register.publish([row], false));
+  expect(raised).toHaveBeenCalledTimes(1);
+  expect(register.read().Runs.outcome).toMatchObject({
+    value: { delivered: { [row.key]: row.revision }, seen: {} },
+  });
 });

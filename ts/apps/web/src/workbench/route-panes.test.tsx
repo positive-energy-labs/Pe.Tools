@@ -116,7 +116,9 @@ vi.mock("#/host/resource-stream", async (actual) => {
       }, [enabled, onEvent]),
   };
 });
-const inventory = vi.hoisted(() => ({ sessions: [] as BridgeSessionsListData["sessions"] }));
+const inventory = vi.hoisted((): { sessions: BridgeSessionsListData["sessions"] } => ({
+  sessions: [],
+}));
 vi.mock("#/host/resource-state", async (actual) => ({
   ...(await actual<typeof import("#/host/resource-state")>()),
   useReading: () => ({ state: "pending" }),

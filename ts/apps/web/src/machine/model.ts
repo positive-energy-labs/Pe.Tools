@@ -158,6 +158,19 @@ export function autoOpen(machine: Machine | null): GroupKey | null {
 
 export type Said = { readonly text: string; readonly tone?: "caution" | "done" };
 
+const runningRevitSessions = (sessions: readonly MachineSession[]) =>
+  sessions.filter(({ row }) => row.case === "controlled-active" || row.case === "observed-active");
+
+export function noRevitConnection(reading: Reading<Machine>) {
+  const sessions = machineOf(reading)?.revit.sessions;
+  return reading.state === "ready" &&
+    sessions &&
+    !runningRevitSessions(sessions).length &&
+    !sessions.some(({ row }) => row.case === "controlled-pending")
+    ? "No Revit is running"
+    : "No Revit is connected";
+}
+
 export function revitState(machine: Machine): Said {
   const sessions: readonly MachineSession[] | null = machine.revit.sessions;
   if (sessions === null)
@@ -165,9 +178,7 @@ export function revitState(machine: Machine): Said {
       text: machine.legs.sessions?.error ? "census failed" : "census unread",
       tone: "caution",
     };
-  const active = sessions.filter(
-    ({ row }) => row.case === "controlled-active" || row.case === "observed-active",
-  );
+  const active = runningRevitSessions(sessions);
   const booting = sessions.filter(({ row }) => row.case === "controlled-pending").length;
   const historical = sessions.length - active.length - booting;
   const unsaved = active.filter((session) => unsavedOf(session).length).length;

@@ -113,6 +113,12 @@ The TS host converges on `Declaration -> Admission -> Journal / Demand -> Projec
 
 What the table does not say is as binding as what it says. Each "Not enforced" clause above is open. `Demand` has no guard that forbids another read-lifetime owner. The host ledger holds these and the other open edges as Owed.
 
+### Shell publication
+
+The host owns the Register. [`shell.project`](../ts/apps/host/src/shell-state.ts) publishes it on one [`ShellCut`](../ts/packages/agent-contracts/src/shell-state.ts) with six domains (Machine, Inventory, Places, Threads, Work and Runs). The browser displays closed cuts and projects the published rows for its surfaces.
+
+The `see` act carries the Runs basis, item ids and source revisions. Its `mark` selects the `delivered` or `seen` revision map. The host validates the basis and revisions before it advances the selected map.
+
 ## Document data ladder
 
 Use this ladder when deciding how deep a Revit document surface should be:

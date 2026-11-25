@@ -12,6 +12,8 @@ import { move } from "@pe/kit/lang/move";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { inventoryOf, previousOf, useInventory } from "#/host/resource-state";
 import { useEnvironmentAccess } from "#/host/environment-state";
+import { noRevitConnection } from "#/machine/model";
+import { useMachineSlice } from "#/machine/use-machine";
 import { currentRegister, isUnseen } from "#/navigation/notice-feed";
 import { publicRoutes } from "#/route/route-discovery";
 import { rawQuery } from "#/route/url";
@@ -55,6 +57,7 @@ function useLineValue(compact: boolean) {
   const location = useRouterState({ select: (s) => s.location });
   const { remote } = useEnvironmentAccess();
   const inventory = useInventory(remote);
+  const noConnection = useMachineSlice(noRevitConnection);
   useSubjects();
   useEffect(() => send({ kind: "address" }), [location.href]);
 
@@ -137,7 +140,7 @@ function useLineValue(compact: boolean) {
                   ? "Reading documents…"
                   : revits.length || !remote
                     ? "No document open"
-                    : "No Revit is running",
+                    : noConnection,
             },
     tool: decl
       ? {

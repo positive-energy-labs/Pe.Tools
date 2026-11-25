@@ -8,16 +8,25 @@ import {
 } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
-import type { RegisterRow } from "@pe/agent-contracts";
+import type { Machine, Reading, RegisterRow } from "@pe/agent-contracts";
+import type { BridgeSessionListEntry } from "@pe/host-contracts/operation-types";
 import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { createShellState, type ShellState } from "../../../host/src/shell-state.ts";
 import { OpenOwnerContext, type OpenOwner } from "#/machine/context";
+import { MACHINE_SEEDS, OBSERVED_ICON } from "#/machine/open-examples";
 import { followNotices } from "#/machine/notice-follow";
 import { ShellLineScope } from "#/shell/line-scope";
 import { RegisterFind } from "./find";
+import { SentenceLine } from "./line-sentence";
 import { ControlPanel } from "./panel";
 
 let shell: ShellState;
+let inventory: BridgeSessionListEntry[];
+let machine: Reading<Machine>;
+vi.mock("#/host/resource-state", async (original) => ({
+  ...(await original<typeof import("#/host/resource-state")>()),
+  useInventory: () => ({ state: "ready", observation: { sessions: inventory } }),
+}));
 vi.mock("#/shell/places-navigation", () => ({ useShellNavigation: () => null }));
 vi.mock("#/shell/kernel-scope", () => ({
   useKernelFrame: () => ({
@@ -35,12 +44,15 @@ vi.mock("#/host/pe-client", () => ({
   },
 }));
 vi.mock("#/host/environment-state", () => ({
-  useEnvironmentAccess: () => ({ remote: false }),
-  useEnvironmentReading: () => ({ remote: false, reading: { state: "absent" } }),
-}));
-vi.mock("#/navigation/surface-host", async (original) => ({
-  ...(await original<typeof import("#/navigation/surface-host")>()),
-  useSurfaceHost: () => ({ surface: "web" }),
+  useEnvironmentAccess: () => ({ remote: true }),
+  useEnvironmentReading: (request: { kind: string }) => ({
+    remote: true,
+    reading: request.kind === "machine" ? machine : { state: "absent" },
+  }),
+  useEnvironmentReadingSlice: (_: unknown, select: (reading: Reading<Machine>) => unknown) => ({
+    remote: true,
+    reading: select(machine),
+  }),
 }));
 
 const row: RegisterRow = {
@@ -84,6 +96,13 @@ const inertOwner: OpenOwner = {
 };
 
 beforeEach(() => {
+  inventory = [];
+  machine = MACHINE_SEEDS["no-revit"];
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   shell = createShellState({
     incarnation: 1,
     initial: {
@@ -96,7 +115,10 @@ beforeEach(() => {
     persist() {},
   });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function mount() {
   const router = createRouter({
@@ -108,6 +130,7 @@ function mount() {
       <OpenOwnerContext value={inertOwner}>
         <TooltipProvider>
           <ShellLineScope compact={false}>
+            <SentenceLine />
             <ControlPanel />
             <RegisterFind />
           </ShellLineScope>
@@ -118,6 +141,53 @@ function mount() {
 }
 const chord = (key: string, shiftKey = false) =>
   fireEvent.keyDown(window, { key, ctrlKey: true, shiftKey });
+
+test("Tab and Shift+Tab walk the open sentence pickers in reading order", async () => {
+  inventory = [
+    {
+      sessionId: "test-session",
+      connected: true,
+      openDocumentCount: 1,
+      openDocuments: [
+        {
+          openId: "test-model",
+          key: "project:file:c:/models/coordination.rvt",
+          title: "Coordination",
+          address: "C:\\Models\\Coordination.rvt",
+          path: "C:\\Models\\Coordination.rvt",
+          centralPath: null,
+          isActive: true,
+          isFamilyDocument: false,
+          projectHome: null,
+        },
+      ],
+    },
+  ];
+  mount();
+  fireEvent.click(screen.getByRole("button", { name: "Choose a document" }));
+  expect(await screen.findByRole("option", { name: /Coordination/ })).toBeTruthy();
+  const documents = screen.getByRole("listbox", { name: /Open documents/ });
+  fireEvent.keyDown(documents, { key: "Tab" });
+  const tools = await screen.findByRole("listbox", { name: "Places and tools" });
+  fireEvent.keyDown(tools, { key: "Tab", shiftKey: true });
+  expect(await screen.findByRole("listbox", { name: /Open documents/ })).toBeTruthy();
+});
+
+test("Settings counts the running Revit whose documents cannot be picked yet", () => {
+  const empty = MACHINE_SEEDS["no-revit"];
+  if (empty.state !== "ready") throw Error("Expected a ready Machine fixture");
+  machine = {
+    state: "ready",
+    observation: {
+      ...empty.observation,
+      revit: { ...empty.observation.revit, sessions: [OBSERVED_ICON] },
+    },
+  };
+  mount();
+  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  expect(screen.getByText("1 running")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Document: No Revit is connected/ })).toBeTruthy();
+});
 
 test.each([true, false])(
   "the Find chord opens the sheet without a subject picker (shift: %s)",

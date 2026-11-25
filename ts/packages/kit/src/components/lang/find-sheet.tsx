@@ -66,21 +66,14 @@ export function FindSheet<T>({
   inline?: boolean;
 }) {
   const [input, setInput] = useState<HTMLInputElement | null>(null);
-  const sheet = useRef<HTMLElement>(null);
-  const [list, setList] = useState<HTMLElement | null>(null);
+  const [list, setList] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!input || inline) return;
     input.focus({ preventScroll: true });
     input.select();
   }, [input, inline, select]);
-  // The List owns its listbox; the plate is portalled into it so it scrolls with the rows.
-  useEffect(
-    () => setList(sheet.current?.querySelector<HTMLElement>('[role="listbox"]') ?? null),
-    [],
-  );
   const body = (
     <section
-      ref={sheet}
       role={inline ? undefined : "dialog"}
       aria-modal={inline ? undefined : true}
       aria-label={label}
@@ -106,6 +99,7 @@ export function FindSheet<T>({
       </SearchControl>
       {head}
       <List<T>
+        listRef={setList}
         aria-label={label}
         owner={input}
         query={query}

@@ -47,8 +47,8 @@ function DeskBody({ focus }: { focus: string | null }) {
       <div ref={table} data-timetable="">
         {outcome && <OutcomeLine kind={outcome.kind} label={outcome.label} />}
         {!line.revits.length && (
-          <EmptyState story="scope" exit="start Revit">
-            No Revit is running
+          <EmptyState story="scope" exit="check Revit in Settings">
+            No Revit is connected
           </EmptyState>
         )}
         {line.revits.map((revit) => (

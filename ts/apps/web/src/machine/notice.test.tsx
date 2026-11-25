@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import type { RegisterRow } from "@pe/agent-contracts";
 import type { NativeMessageEvent } from "@pe/host-contracts/native-adapter";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 
 import { MACHINE_SEEDS } from "./open-examples";
 
 import { NoticeCard } from "./notice";
+import { noticeRegister } from "./notice-register.test-support";
 
 const prompt = vi.fn<(id: string, input: { text: string }) => Promise<{ turnId: string }>>();
 const cancel = vi.fn<(id: string) => Promise<void>>();
@@ -15,24 +16,22 @@ vi.mock("#/workbench/provider/harness-client", async (actual) => ({
   harnessClient: () => ({ prompt, cancel }),
 }));
 
-let take: ((row: RegisterRow) => void) | undefined;
-vi.mock("./notice-follow", async (actual) => ({
-  ...(await actual<typeof import("./notice-follow")>()),
-  followNotices: (surface: string, use: (row: RegisterRow) => void) => {
-    expect(surface).toBe("tray");
-    take = use;
-    return () => {
-      take = undefined;
-    };
+let register: ReturnType<typeof noticeRegister>;
+vi.mock("#/host/resource-stream", () => ({
+  followBeat: () => () => {},
+  shellReadings: () => ({ read: register.read, subscribe: register.subscribe }),
+}));
+vi.mock("#/host/pe-client", () => ({
+  peClient: {
+    call: async (key: string, { body }: { body: Parameters<typeof register.act>[0] }) =>
+      key === "places.put" ? register.act(body) : { ok: true },
   },
 }));
-vi.mock("#/host/pe-client", () => ({ peClient: { call: vi.fn(async () => ({ ok: true })) } }));
-vi.mock("#/host/resource-stream", () => ({ followBeat: () => () => {} }));
 
 const base = {
   group: "waits",
   revision: 1,
-  where: "Claude",
+  where: "Assistant",
   at: null,
   url: "/pea?thread=t1",
   author: null,
@@ -43,7 +42,7 @@ const base = {
 } as const;
 const finished: RegisterRow = {
   ...base,
-  key: "thread:t2",
+  key: "thread:t1",
   group: "unread",
   verb: "done",
   what: "pipes",
@@ -54,6 +53,7 @@ const revit: RegisterRow = {
   ...base,
   act: null,
   key: "action:a3",
+  threadId: null,
   group: "failed",
   verb: "failed",
   what: "revit.start",
@@ -64,9 +64,13 @@ const revit: RegisterRow = {
 
 let postMessage: ReturnType<typeof vi.fn<(message: string) => void>>;
 let listeners: Set<(event: NativeMessageEvent) => void>;
-const show = (...rows: RegisterRow[]) => act(() => rows.forEach((row) => take?.(row)));
+const show = (...rows: RegisterRow[]) =>
+  act(async () => {
+    register.publish(rows, true);
+  });
 const card = () => screen.queryByRole("status", { name: "notice" });
 beforeEach(() => {
+  register = noticeRegister();
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -92,25 +96,47 @@ afterEach(() => {
   delete window.chrome;
 });
 
-test("the mounted card listens for the native hide message", () => {
-  expect(listeners.size).toBe(0);
+test("a fixture cannot follow a live Register notice", async () => {
   render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture />);
   expect(listeners.size).toBe(1);
+  await show(finished);
+  expect(card()).toBeNull();
   expect(postMessage).not.toHaveBeenCalled();
 });
 
-test("the tray draws a committed Register row and hands size and hide to its native window", () => {
+test("the tray sizes the native card, dismisses without seeing, and ignores delivery replay", async () => {
   render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />);
-  show(revit);
-  expect(screen.getByText("1/1")).toBeTruthy();
+  await show(revit);
+  expect(await screen.findByText("1/1")).toBeTruthy();
   expect(postMessage).toHaveBeenCalledWith(expect.stringContaining('"type":"notice-card"'));
   fireEvent.click(screen.getByRole("button", { name: "dismiss" }));
   expect(card()).toBeNull();
   expect(postMessage).toHaveBeenCalledWith(JSON.stringify({ type: "notice-hide" }));
+  await show();
+  await show(revit);
+  expect(card()).toBeNull();
+  expect(register.read().Runs.outcome).toMatchObject({
+    value: { delivered: { [revit.key]: revit.revision }, seen: {} },
+  });
+  await show({ ...revit, revision: revit.revision + 1 });
+  expect(await screen.findByText("1/1")).toBeTruthy();
+  act(() => listeners.forEach((listener) => listener({ data: { type: "notice", notice: null } })));
+  expect(card()).toBeNull();
 });
 
-test("the card replies through the typed thread action", () => {
+test("the card sends and stops a reply through its typed thread action", async () => {
+  prompt.mockResolvedValue({ turnId: "reply-turn" });
+  cancel.mockResolvedValue(undefined);
   render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />);
-  show(finished);
-  expect(screen.getByRole("textbox", { name: "reply to Pea" })).toBeTruthy();
+  await show(finished);
+  fireEvent.change(await screen.findByRole("textbox", { name: "reply to Pea" }), {
+    target: { value: "Please review the remaining pipe." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  expect(prompt).toHaveBeenCalledExactlyOnceWith("t1", {
+    text: "Please review the remaining pipe.",
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+  await waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith("t1"));
+  expect(await screen.findByRole("button", { name: "Send" })).toBeTruthy();
 });

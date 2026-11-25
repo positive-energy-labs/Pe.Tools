@@ -48,6 +48,20 @@ Extreme: the cursor never guesses. Each target shows it is live before contact, 
 Explains: the globe floater, the table minimap, the chat lens bar, the tree mini-view.
 Extreme: every field large enough to get lost in shows the whole with the viewport box, and a click on the minimap is a named move.
 
+### Shell
+
+The sentence is the app rail. A document word opens the document list in place. Tab and Shift+Tab walk the open pickers in sentence order. The rail states what this window works on while the tool and Pea occupy the page.
+
+The desk is the floor when no tool is open. Ctrl+. brings it forward over a tool. Keep the cards tidy with a small saved tilt.
+
+The Find lifts a sheet over the current Place. Its cursor plate moves with the selected row, and only that row shows its verb. Keep the kit's two-pixel focus ring in the search field. Ctrl+L opens the Find with this window's link selected.
+
+A folded pane wears the kit ear on its own corner, flush to the edge on either side. Pressing an ear opens the pane it names.
+
+Neon supplies the base typefaces, colors, shadows, desk card placement and interactions on every route. The kit owns the pane fold.
+
+The desk's unread mark means the person has yet to open that revision. Tray and browser notification delivery leaves the unread mark in place. Opening the item advances seen.
+
 ### First-glance identity and state
 
 **I1. Name the Subject; never print a raw id.**
