@@ -95,7 +95,7 @@ export function useSituationPresentation(route: string) {
 export function useRouteControlPresence(slot: RouteControlName) {
   return Boolean(useContext(Context)?.owners[slot]);
 }
-export function useIsPrimaryRoute(route: string) {
+function useIsPrimaryRoute(route: string) {
   const slot = useContext(Context);
   const hosted = useContext(BandDestination);
   const pathname = useRouterState({ select: (state) => state.location.pathname });

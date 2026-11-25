@@ -135,7 +135,6 @@ test("optional Work and invocation arguments share one typed scope", async () =>
         draw: (ctx: any) => scrollBody(ctx),
       },
     },
-    layout: { kind: "pane" as const, id: "main" },
   };
   const calls: unknown[] = [];
   const door = {
@@ -305,7 +304,6 @@ test("Timeline undo takes the latest owner step, then the prior owner", async ()
         draw: (ctx: any) => scrollBody(ctx),
       },
     },
-    layout: { kind: "pane", id: "main" },
   });
   const door = createFixtureWorkDoor(
     primary,

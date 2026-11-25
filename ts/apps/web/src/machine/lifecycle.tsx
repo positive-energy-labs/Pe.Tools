@@ -49,11 +49,7 @@ export const factsOf = (session: MachineSession): SessionFacts => {
 type Command = "restart" | "stop";
 
 /** Validate the exact incarnation and policy before binding a kernel lifecycle verb. */
-export function lifecycleRequest(
-  command: Command,
-  session: MachineSession,
-  unsaved?: "keep" | "discard",
-) {
+function lifecycleRequest(command: Command, session: MachineSession, unsaved?: "keep" | "discard") {
   const refusal = executionRefusal(session.row);
   if (refusal) throw Error(refusal);
   const key = `instances.${command}` as const;

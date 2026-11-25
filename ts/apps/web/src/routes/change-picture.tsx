@@ -5,6 +5,7 @@
  * the merged view is derived from the two sources on every read and stored nowhere.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { createFileRoute } from "@tanstack/react-router";
 import { Button } from "@pe/kit/lang/button";
 import { useLiveOrbit } from "@pe/kit/lang/live-orbit";
@@ -52,17 +53,18 @@ const REFUSALS: Record<MergeRefusal, string> = {
 /**
  * The distance between the old and the new focus's box centres, drawn as a drafting dimension: the
  * line stands at `top`, clear above both focus boxes (between the centres, or at a box face, the
- * ducts bury it), on two witness lines.
+ * context can bury it), on two witness lines.
  */
 function dimensionOf(scene: Extract<ReturnType<typeof mergeScenes>, { ok: true }>, top: number) {
-  const centre = (source: number) => {
+  type Point = [number, number, number];
+  const centre = (source: number): Point | null => {
     const b = boundsOfInstances(scene.meshes, (i) => i.focus && scene.sourceOf(i) === source);
     return b && [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2];
   };
   const from = centre(CHANGE.before),
     to = centre(CHANGE.after);
   if (!from || !to) return null;
-  const up = (p: number[]) => [p[0]!, p[1]!, top];
+  const up = ([x, y]: Point): Point => [x, y, top];
   const layer: Layer3D = {
     key: "change-dimension",
     build: (group) => {
@@ -76,8 +78,7 @@ function dimensionOf(scene: Extract<ReturnType<typeof mergeScenes>, { ok: true }
       );
       // Annotation, not geometry: it reads over the obstacle, as its label does.
       lines.traverse((o) => {
-        const m = (o as { material?: { depthTest: boolean } }).material;
-        if (m) m.depthTest = false;
+        if (o instanceof LineSegments2) o.material.depthTest = false;
       });
       group.add(lines);
     },
@@ -85,8 +86,8 @@ function dimensionOf(scene: Extract<ReturnType<typeof mergeScenes>, { ok: true }
   };
   return {
     layers: [layer],
-    mid: up(from.map((v, i) => (v + to[i]!) / 2)),
-    feet: Math.hypot(...from.map((v, i) => v - to[i]!)),
+    mid: up([(from[0] + to[0]) / 2, (from[1] + to[1]) / 2, top]),
+    feet: Math.hypot(from[0] - to[0], from[1] - to[1], from[2] - to[2]),
   };
 }
 
@@ -96,10 +97,12 @@ async function withLines(png: Blob, host: Element) {
   const image = await createImageBitmap(png);
   const canvas = document.createElement("canvas");
   canvas.width = image.width;
-  canvas.height = image.height;
-  const ctx = canvas.getContext("2d")!;
-  const box = host.getBoundingClientRect(),
-    scale = image.width / box.width;
+  const box = host.getBoundingClientRect();
+  if (box.width === 0) return png;
+  const scale = image.width / box.width;
+  canvas.height = Math.max(image.height, Math.ceil(box.height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return png;
   ctx.fillStyle = getComputedStyle(document.body).backgroundColor;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   ctx.drawImage(image, 0, 0);
@@ -156,7 +159,7 @@ function ChangePicture() {
     () => (scene ? changePaint(scene.sourceOf, obstacles) : undefined),
     [scene, obstacles],
   );
-  // Half the reach above the focus top: clear of both ducts, inside the section box (full reach).
+  // Half the reach above the focus top: clear of both focus boxes, inside the section box (full reach).
   const dimension = useMemo(
     () => (scene && focus ? dimensionOf(scene, focus.maxZ + reach / 2) : null),
     [scene, focus, reach],
@@ -191,7 +194,7 @@ function ChangePicture() {
   );
   const still = useRef<(() => Promise<Blob>) | null>(null);
   const [label, setLabel] = useState<[number, number] | null>(null);
-  const captionLine = useRef<HTMLSpanElement>(null);
+  const picture = useRef<HTMLDivElement>(null);
   const subject = scene?.meshes.instances.find((i) => i.focus);
   const caption =
     subject && dimension && after && before
@@ -224,7 +227,7 @@ function ChangePicture() {
           label="PNG"
           refusal={scene ? null : "No picture yet"}
           onPress={async () => {
-            const host = captionLine.current?.offsetParent;
+            const host = picture.current;
             const take = await still.current?.();
             const png = take && host ? await withLines(take, host) : take;
             if (!png) return;
@@ -242,41 +245,41 @@ function ChangePicture() {
         ) : null}
         {notes.length ? <OutcomeLine kind="advisory" label={notes.join(" / ")} /> : null}
       </div>
-      <Scene3D
-        readout={null}
-        className="flex-1"
-        meshes={scene?.meshes ?? null}
-        orbit={orbit}
-        paintOf={paint}
-        contextMode="lines"
-        clipVolume={clipVolume}
-        layers={dimension?.layers}
-        still={still}
-        onProject={(project, size, _ray, moving) => {
-          const ratio = Math.round((size.width / size.height) * 100) / 100;
-          if (size.height && ratio !== aspect) setAspect(ratio);
-          if (!moving) setLabel(dimension ? project(dimension.mid) : null);
-        }}
-      >
-        {dimension && label ? (
-          <span
-            data-in-png
-            className="t-small text-ink pointer-events-none absolute"
-            style={{ left: label[0], top: label[1] }}
-          >
-            {dimension.feet.toFixed(2)} ft
-          </span>
-        ) : null}
+      <div ref={picture} className="flex min-h-0 flex-1 flex-col">
+        <Scene3D
+          readout={null}
+          className="flex-1"
+          meshes={scene?.meshes ?? null}
+          orbit={orbit}
+          paintOf={paint}
+          contextMode="lines"
+          clipVolume={clipVolume}
+          layers={dimension?.layers}
+          still={still}
+          onProject={(project, size, _ray, moving) => {
+            const ratio = Math.round((size.width / size.height) * 100) / 100;
+            if (size.height && ratio !== aspect) setAspect(ratio);
+            if (!moving) setLabel(dimension ? project(dimension.mid) : null);
+          }}
+        >
+          {dimension && label ? (
+            <span
+              data-in-png
+              className="t-small text-ink pointer-events-none absolute"
+              style={{ left: label[0], top: label[1] }}
+            >
+              {dimension.feet.toFixed(2)} ft
+            </span>
+          ) : null}
+        </Scene3D>
         {caption ? (
-          <span
-            ref={captionLine}
-            data-in-png
-            className="t-small text-ink-2 pointer-events-none absolute bottom-2 left-2"
-          >
-            {caption}
-          </span>
+          <div className="shrink-0 px-2 py-1">
+            <span data-in-png className="t-small text-ink-2">
+              {caption}
+            </span>
+          </div>
         ) : null}
-      </Scene3D>
+      </div>
     </div>
   );
 }

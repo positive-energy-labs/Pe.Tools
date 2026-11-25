@@ -137,7 +137,9 @@ effectTest("dispatcher records only the open confirmed by the script reply", () 
             { scriptContent: "Result(1);", permissionMode: "ReadOnly" },
             selectedAct,
             target.session,
-            target.openId, undefined, { kind: "unkeyed" },
+            target.openId,
+            undefined,
+            { kind: "unkeyed" },
           )
           .pipe(Effect.provideService(NativeReadRecorder, recorded)),
       );

@@ -954,7 +954,12 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       for (const session of (yield* Ref.get(sessions)).values()) {
         const request = (yield* Ref.get(session.requests)).get(requestId);
         if (!request) continue;
-        const target = { session: session.sessionId, document: null, documentKey: null, ranOn: null };
+        const target = {
+          session: session.sessionId,
+          document: null,
+          documentKey: null,
+          ranOn: null,
+        };
         if (request.phase === "dispatched") {
           const result = yield* invokeSession(
             session,

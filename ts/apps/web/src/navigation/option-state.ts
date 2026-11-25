@@ -25,16 +25,6 @@ export type SettingsOption = OptionBase &
   );
 /** Durable options bind an external owner, never a mounted Page or window instance. */
 export type GlobalOption = SettingsOption & { scope: "user" | "machine" | "route" };
-/** A custom form keeps its existing controller; the catalogue stores this component reference. */
-export type PageOption<P> = OptionBase & { scope: "page" | "window" } & (
-    | { kind: "boolean"; read: (page: P) => boolean; patch: (value: boolean) => Partial<P> }
-    | {
-        kind: "choice";
-        choices: readonly { value: string; label: string; title: string }[];
-        read: (page: P) => string;
-        patch: (value: string) => Partial<P>;
-      }
-  );
 export type OptionContribution = {
   owner: symbol;
   route: string;

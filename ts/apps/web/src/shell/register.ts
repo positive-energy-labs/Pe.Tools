@@ -1,6 +1,6 @@
 import { NOTICE_GROUPS, type RegisterRow, type ShellRuns } from "@pe/agent-contracts";
 
-export const GROUP_NAME = {
+const GROUP_NAME = {
   waits: "Waiting on you",
   working: "Working",
   interrupted: "Interrupted",

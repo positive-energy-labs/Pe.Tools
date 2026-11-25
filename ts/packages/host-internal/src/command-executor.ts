@@ -81,17 +81,21 @@ export const nativeStep = <A = unknown>(
   input: unknown,
   requestId?: string,
 ): Effect.Effect<A, StepFailure> =>
-  bridge.invoke(key, input, target.act, target.session, target.openId ?? null, requestId, { kind: "unkeyed" }).pipe(
-    Effect.map(({ value }) => value as A),
-    Effect.mapError((error) =>
-      error._tag === "BridgeError"
-        ? new StepFailure(error.message, error.statusCode, error.outcome, error.evidence.result, {
-            nativeOutcome: error.nativeCode,
-            issues: error.evidence.issues ? [...error.evidence.issues] : undefined,
-          })
-        : new StepFailure(error.message, 503, "refused"),
-    ),
-  );
+  bridge
+    .invoke(key, input, target.act, target.session, target.openId ?? null, requestId, {
+      kind: "unkeyed",
+    })
+    .pipe(
+      Effect.map(({ value }) => value as A),
+      Effect.mapError((error) =>
+        error._tag === "BridgeError"
+          ? new StepFailure(error.message, error.statusCode, error.outcome, error.evidence.result, {
+              nativeOutcome: error.nativeCode,
+              issues: error.evidence.issues ? [...error.evidence.issues] : undefined,
+            })
+          : new StepFailure(error.message, 503, "refused"),
+      ),
+    );
 
 export class StepFailure extends Error {
   constructor(

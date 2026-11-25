@@ -50,7 +50,15 @@ effectTest(
     Effect.gen(function* () {
       const { bridge, outgoing } = yield* connected;
       const exit = yield* Effect.exit(
-        bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "write-1" }, null, undefined, undefined, undefined, { kind: "unkeyed" }),
+        bridge.invoke(
+          CANCEL_OPERATION_KEY,
+          { requestId: "write-1" },
+          null,
+          undefined,
+          undefined,
+          undefined,
+          { kind: "unkeyed" },
+        ),
       );
       expect(Exit.isSuccess(exit) ? undefined : String(Cause.squash(exit.cause))).toBeUndefined();
       expect(Exit.isSuccess(exit) && exit.value.value).toMatchObject({
@@ -66,7 +74,17 @@ effectTest("the same Stop with the bridge gone still says no Revit session is co
   Effect.gen(function* () {
     const { bridge, close } = yield* connected;
     yield* close;
-    const exit = yield* Effect.exit(bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "write-1" }, null, undefined, undefined, undefined, { kind: "unkeyed" }));
+    const exit = yield* Effect.exit(
+      bridge.invoke(
+        CANCEL_OPERATION_KEY,
+        { requestId: "write-1" },
+        null,
+        undefined,
+        undefined,
+        undefined,
+        { kind: "unkeyed" },
+      ),
+    );
     expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toMatch(
       /No Revit session is connected to the bridge/,
     );

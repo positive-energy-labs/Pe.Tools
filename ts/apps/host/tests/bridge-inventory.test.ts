@@ -14,7 +14,9 @@ test("the final family-load census removes the family from every inventory reade
         const { bridge, incoming, outgoing, target } = yield* connectTestBridge();
         const initial = (yield* bridge.snapshot(target.session)).state!;
         const run = yield* Effect.forkScoped(
-          bridge.invoke("test.family-load", {}, null, target.session, null, undefined, { kind: "unkeyed" }),
+          bridge.invoke("test.family-load", {}, null, target.session, null, undefined, {
+            kind: "unkeyed",
+          }),
         );
         const request = (yield* Queue.take(outgoing)).request!;
         const family = {

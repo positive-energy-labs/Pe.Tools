@@ -82,28 +82,30 @@ export function readBridge<A = unknown>(
   input: unknown,
   requestId?: string,
 ) {
-  return bridge.invoke(key, input, null, target.session, target.openId ?? null, requestId, { kind: "unkeyed" }).pipe(
-    Effect.map(({ value }) => value as A),
-    Effect.mapError((error) => {
-      switch (error._tag) {
-        case "BridgeError":
-          return new StepFailure(
-            error.message,
-            error.statusCode,
-            error.outcome,
-            error.evidence.result,
-            {
-              nativeOutcome: error.nativeCode,
-              issues: error.evidence.issues ? [...error.evidence.issues] : undefined,
-            },
-          );
-        case "NoRevitSession":
-          return new StepFailure(error.message, 503, "refused");
-        default:
-          return error;
-      }
-    }),
-  );
+  return bridge
+    .invoke(key, input, null, target.session, target.openId ?? null, requestId, { kind: "unkeyed" })
+    .pipe(
+      Effect.map(({ value }) => value as A),
+      Effect.mapError((error) => {
+        switch (error._tag) {
+          case "BridgeError":
+            return new StepFailure(
+              error.message,
+              error.statusCode,
+              error.outcome,
+              error.evidence.result,
+              {
+                nativeOutcome: error.nativeCode,
+                issues: error.evidence.issues ? [...error.evidence.issues] : undefined,
+              },
+            );
+          case "NoRevitSession":
+            return new StepFailure(error.message, 503, "refused");
+          default:
+            return error;
+        }
+      }),
+    );
 }
 
 export type NativeReceiptProducer = {

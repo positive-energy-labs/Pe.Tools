@@ -18,7 +18,7 @@ const instance = (key: string, focus: boolean, firstVertex: number): SceneInstan
   uniqueId: key,
   documentKey: "doc",
   linkInstanceId: null,
-  category: "Ducts",
+  category: "Test elements",
   categoryId: null,
   focus,
   firstVertex,

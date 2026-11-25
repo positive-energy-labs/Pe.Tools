@@ -1,22 +1,8 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
+import { createContext, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Switch } from "@pe/kit/lang/switch";
 import { Switcher } from "@pe/kit/lang/switcher";
-import { useIsPrimaryRoute } from "./route-controls";
-import { attachLeaseChild } from "#/shell/contributions";
 import { useSurfaceHost } from "./surface-host";
-import {
-  createPageOptions,
-  type SettingsOption,
-  type PageOptions,
-  type PageOption,
-} from "./option-state";
+import { createPageOptions, type SettingsOption, type PageOptions } from "./option-state";
 import { readTheme, useThemeMode, writeTheme } from "@pe/kit/theme";
 import { readGlobalOptions, subscribeGlobalOptions } from "./option-catalogue";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
@@ -37,49 +23,6 @@ function useRouteOptions() {
 }
 const emptySubscribe = () => () => {};
 const emptyRead = () => null;
-
-export function usePublishRouteOptions<P>(
-  route: string,
-  name: string,
-  definitions: readonly PageOption<P>[] | undefined,
-  page: P,
-  setPage: (patch: Partial<P>) => void,
-) {
-  const store = useContext(Context);
-  const primary = useIsPrimaryRoute(route);
-  useEffect(() => {
-    if (!store || !primary || !definitions?.length) return;
-    // Each publication is one lease. Old controls cannot write after the Page changes.
-    const owner = Symbol(route);
-    const options: SettingsOption[] = definitions.map((definition): SettingsOption => {
-      if (definition.kind === "boolean")
-        return {
-          ...definition,
-          binding: {
-            read: () => definition.read(page),
-            write: (value: boolean) => store.write(owner, () => setPage(definition.patch(value))),
-          },
-        };
-      return {
-        ...definition,
-        binding: {
-          read: () => definition.read(page),
-          write: (value: string) => store.write(owner, () => setPage(definition.patch(value))),
-        },
-      };
-    });
-    // Lease gate FIRST: attach before claiming, so a bound route whose
-    // lease has retired publishes no options; while active, retire
-    // releases the claim on the same collapse axis.
-    const detach = attachLeaseChild(route, `options:${name}`, () => store.release(owner));
-    if (detach === null) return;
-    store.claim({ owner, route, name, options });
-    return () => {
-      detach?.();
-      store.release(owner);
-    };
-  }, [store, primary, definitions, page, setPage, route, name]);
-}
 
 const appearanceOptions: readonly SettingsOption[] = [
   {

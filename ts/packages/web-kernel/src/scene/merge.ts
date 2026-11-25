@@ -57,16 +57,19 @@ export function mergeScenes(
   if (!sameDocument && !trustFramesMatchAcrossDocuments)
     return { ok: false, refusal: "frame-unproven" };
 
-  const kept = sources.map((s) => s.meshes.instances.filter((i) => s.keep?.(i) ?? true));
+  const kept = sources.map(({ meshes, keep }) => ({
+    meshes,
+    keep,
+    list: meshes.instances.filter((i) => keep?.(i) ?? true),
+  }));
   const positions = new Float32Array(
-    kept.flat().reduce((sum, instance) => sum + instance.vertexCount, 0) * 3,
+    kept.flatMap(({ list }) => list).reduce((sum, instance) => sum + instance.vertexCount, 0) * 3,
   );
   const origin = new Map<string, number>();
   const instances: SceneInstance[] = [];
   let next = 0;
   let bounds: Bounds | null = null;
-  kept.forEach((list, source) => {
-    const { meshes, keep } = sources[source]!;
+  kept.forEach(({ meshes, keep, list }, source) => {
     for (const instance of list) {
       positions.set(
         meshes.positions.subarray(
@@ -90,7 +93,7 @@ export function mergeScenes(
     // source when a clipped read is ever merged.
     meshes: new SceneMeshes(positions, bounds ?? first.meshes.bounds, instances),
     sourceOf: (instance) => origin.get(instance.key),
-    dropped: sources.map((s, i) => s.meshes.instances.length - kept[i]!.length),
+    dropped: kept.map(({ meshes, list }) => meshes.instances.length - list.length),
     frames: sameDocument ? "same-document" : "trusted",
   };
 }

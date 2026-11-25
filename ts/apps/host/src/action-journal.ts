@@ -64,14 +64,15 @@ function owedRetirements<W>({
     canonicalRouteInput([work, route, path]);
   const fulfilled = new Set(
     steps.flatMap((step) => {
-      if (
-        step.state !== "succeeded" ||
-        step.kind !== "publication" ||
-        step.key !== "work.retire"
-      )
+      if (step.state !== "succeeded" || step.kind !== "publication" || step.key !== "work.retire")
         return [];
       const scope = actionRetirementsSchema.safeParse([step.input]).data?.[0];
-      if (!scope || !step.result || typeof step.result !== "object" || !("fulfilled" in step.result))
+      if (
+        !scope ||
+        !step.result ||
+        typeof step.result !== "object" ||
+        !("fulfilled" in step.result)
+      )
         return [];
       const completion = actionRetirementsSchema.safeParse([
         { ...scope, paths: step.result.fulfilled },
@@ -95,9 +96,7 @@ const retirementRecorded = ({ steps, retirements }: Pick<ActionReceipt, "steps" 
   owedRetirements({ steps, retirements }).length === 0 &&
   steps.some(
     (step) =>
-      step.state === "succeeded" &&
-      step.kind === "publication" &&
-      step.key === "work.retire",
+      step.state === "succeeded" && step.kind === "publication" && step.key === "work.retire",
   );
 
 function retirementDeclarationFailure(stepInput: { stepId?: string }, error: unknown): ActionStep {

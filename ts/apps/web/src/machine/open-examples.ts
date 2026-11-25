@@ -13,7 +13,6 @@ import {
 } from "@pe/agent-contracts";
 import type {
   DocumentInfo,
-  RecentDocument,
   SessionShape,
   UpdatePlan,
   UpdateReceipt,
@@ -474,8 +473,6 @@ const PEA_WORK = "C:\\Users\\demo\\AppData\\Local\\Positive Energy\\Pe.Tools\\pe
 const HOSPITAL = "C:\\Projects\\Hospital\\Hospital-MEP_kaitp.rvt";
 const SD_DIFFUSER = "C:\\Families\\SD-Diffuser-24x24.rfa";
 const HCB = "C:\\Families\\HCB-48.rfa";
-const PROJECT_A =
-  "cld://US/{c0ffee00-0000-4000-8000-000000000001}p/{c0ffee00-0000-4000-8000-000000000002}Project-A-Coord.rvt";
 
 /** The person's own Revit 2025, started from its icon: Hospital-MEP unsaved, a family beside it. */
 export const BAY_YOURS_25: MachineSession = {
@@ -633,72 +630,6 @@ export const MACHINE_SEEDS = {
 } satisfies Record<string, Reading<Machine>>;
 
 export type MachineSeed = keyof typeof MACHINE_SEEDS;
-
-const recent = (
-  title: string,
-  path: string,
-  year: number,
-  savedYear: number | null,
-  over: Partial<RecentDocument> = {},
-): RecentDocument => ({
-  isCloud: path.startsWith("cld:"),
-  modelGuid: null,
-  path,
-  projectGuid: null,
-  rank: 1,
-  region: null,
-  savedYear,
-  savedYearFailure: null,
-  title,
-  year,
-  ...over,
-});
-
-/** `doc recents` across every installed year, as the `recents` Reading delivers it. */
-export const RECENTS = {
-  result: {
-    recents: [
-      recent("project-a Tower.rvt", TOWER.path!, 2025, 2025),
-      recent("Riverside MEP.rvt", "C:\\Models\\Riverside MEP.rvt", 2024, 2024),
-      recent("Clinic Renovation.rvt", "C:\\Models\\Clinic Renovation.rvt", 2024, 2024),
-      recent("Harbor Lab Central.rvt", "cld://US/{h}/{lab}Harbor Lab Central.rvt", 2026, 2026),
-      recent("project-a Shell.rvt", SHELL.path!, 2025, 2025),
-      recent("Office Fitout.rvt", "\\\\fs01\\jobs\\2219\\Office Fitout.rvt", 2025, null, {
-        savedYearFailure: "file header unreadable",
-      }),
-      recent("Pier 9 Annex.rvt", "C:\\Models\\Pier 9 Annex.rvt", 2026, 2027),
-    ],
-  },
-};
-
-/** The patch bay's recents: 2022 to 2027, local, UNC and cloud, two held by Revits now. */
-export const BAY_RECENTS = {
-  result: {
-    recents: [
-      recent("Hospital-MEP_kaitp.rvt", HOSPITAL, 2025, 2025),
-      recent("Clinic-Fitout.rvt", "C:\\Projects\\Clinic\\Clinic-Fitout.rvt", 2025, 2023),
-      recent("Project-A-Coord.rvt", PROJECT_A, 2025, 2025, {
-        region: "US",
-        projectGuid: "c0ffee00-0000-4000-8000-000000000001",
-        modelGuid: "c0ffee00-0000-4000-8000-000000000002",
-      }),
-      recent("HCB-48.rfa", HCB, 2026, 2026),
-      recent("SD-Diffuser-24x24.rfa", SD_DIFFUSER, 2025, 2025),
-      recent("Library-Mech.rvt", "C:\\Projects\\Library\\Library-Mech.rvt", 2024, 2024),
-      recent(
-        "Warehouse-Retrofit.rvt",
-        "C:\\Projects\\Warehouse\\Warehouse-Retrofit.rvt",
-        2024,
-        2022,
-      ),
-      recent("Tower-B-MEP.rvt", "cld://US/{t0b0}p/{mep}Tower-B-MEP.rvt", 2026, 2026),
-      recent("Stadium-Concourse.rvt", "cld://US/{s7ad}p/{con}Stadium-Concourse.rvt", 2026, 2027),
-      recent("Office Fitout.rvt", "\\\\fs01\\jobs\\2219\\Office Fitout.rvt", 2025, null, {
-        savedYearFailure: "file header unreadable",
-      }),
-    ],
-  },
-};
 
 const thread = (
   id: string,

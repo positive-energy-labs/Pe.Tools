@@ -10,7 +10,6 @@ import { hardFloor, solveFrame, type Interaction, type Pose, type Rect } from ".
  * One writer, last write wins. Widths and folds saved before the frame are not read: they reset
  * at the cutover, with no migration. Storage failure never blocks a route. */
 const STORAGE = "pe.frame.pose";
-export const DOCK_POSE = "frame:dock";
 
 type Entry = Readonly<{ pose: Pose; history: Interaction }>;
 const NO_HISTORY: Interaction = Object.freeze({ focused: null, expanded: null });

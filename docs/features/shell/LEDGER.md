@@ -106,6 +106,9 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
 
 ## Owed
 
+- knip, `ts/apps/web/src/frame/pane-press.test.fixture.tsx:1`. The pane-press HTML fixture loads this module directly. Knip does not follow that HTML entry.
+- Product names guard, `ts/tests/repo-guards/src/product-names.baseline.json:106`. The guard found a stale allowance for `chrome-settings.test.tsx` after checking the repaired scene sources. That test is outside this cleanup and the product-names guard has no tighten command.
+
 - 2026-11-24, sole-target retention still has a second owner. `useKernelRouteTarget` calls `readSoleTarget` with its own `lastInventory` and `lastSole` refs ([kernel-scope.ts:61](../../../ts/apps/web/src/shell/kernel-scope.ts#L61)) beside the kernel frame. Feeding them into the frame during render was tried and stopped: `useOwned` returns cached readings for a hidden route, so a hidden route could overwrite a newer observation. The fix needs an observation source that does not depend on route activity: the frame subscribes to Machine and Inventory once for the life of `ShellKernelRoot`, takes versioned observations with incarnation and freshness, and clears the retained sole target on an authoritative close or a change of incarnation. Pins and seeds stay out of retention.
 - 2026-11-24, the contribution lease keeps retire and load-failure paths that no production caller reaches ([contributions.ts:36](../../../ts/apps/web/src/shell/contributions.ts#L36); checked only in `ContributionLease.tla` and its trace). They stay as the declared Pod-unload seam (C9, the 2026-11-23 ruling above). Delete this line when a Pod is admitted through the lease, or delete the paths if Pods take another door.
 - Revisit what the dock should show at widths that fit only Pea or only the tool.

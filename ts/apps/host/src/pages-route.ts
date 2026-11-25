@@ -1351,9 +1351,9 @@ export const pagesRoute = (
           }),
       };
       const journal = yield* ActionJournalService;
+      // Page requests wait for content roots without holding up host startup.
       const rootsOwner = acquireContentRoots();
       yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
-      yield* Effect.promise(() => rootsOwner.ready);
       const handlers = new Map<string, ReturnType<typeof createPagesHandler>>();
       const handler = HttpEffect.fromWebHandler(async (request) => {
         let podRoots = pods();
@@ -1415,7 +1415,11 @@ export const pagesRoute = (
       yield* router.add(legacyExport.method, legacyExport.path, handler);
       for (const route of Object.values(httpRoutes)) {
         if (route.owner !== "pages") continue;
-        const declared = requirePeMount(route.method, route.path, peMountKind(route.method, route.path));
+        const declared = requirePeMount(
+          route.method,
+          route.path,
+          peMountKind(route.method, route.path),
+        );
         yield* router.add(declared.method, declared.path, handler);
       }
     }),

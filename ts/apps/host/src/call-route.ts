@@ -827,43 +827,39 @@ function callRoutes(
   const actionReads = HttpRouter.add(readDoor.method, readDoor.path, readActions);
   // action.read is GET /actions; Stop is the one write control (K1b deleted Recover and Resume).
   const cancelDoor = hostDoor("action.cancel", "Act");
-  const cancelControl = HttpRouter.add(
-    cancelDoor.method,
-    cancelDoor.path,
-    (req) => {
-      if (req.headers["x-pe-history-point"])
-        return Effect.succeed(
-          Response.jsonUnsafe(
-            { error: { code: "history.read-only", message: "needs live Revit" } },
-            { status: 409 },
-          ),
-        );
-      return RequestIdentity.use(({ caller }) =>
-        Effect.flatMap(req.json, (body) =>
-          Effect.tryPromise({
-            try: async () => {
-              if (!isRecord(body) || typeof body.id !== "string")
-                throw Error("An original action ID is required");
-              const controlled = (await owner().readFor(caller, undefined, body.id))[0];
-              if (!controlled) throw Error(`Action '${body.id}' has no admitted receipt`);
-              const { receipt, signalled } = await owner().cancel(body.id);
-              // 202: a cancel reached a running native request; 200: saved, nothing was signalled to Revit.
-              return Response.jsonUnsafe(receipt, { status: signalled ? 202 : 200 });
-            },
-            catch: (error) => error,
-          }),
-        ).pipe(
-          Effect.catch((error) =>
-            Effect.succeed(
-              error instanceof Refused
-                ? refusedResponse(error)
-                : Response.jsonUnsafe({ error: said(error) }, { status: 409 }),
-            ),
-          ),
+  const cancelControl = HttpRouter.add(cancelDoor.method, cancelDoor.path, (req) => {
+    if (req.headers["x-pe-history-point"])
+      return Effect.succeed(
+        Response.jsonUnsafe(
+          { error: { code: "history.read-only", message: "needs live Revit" } },
+          { status: 409 },
         ),
       );
-    },
-  );
+    return RequestIdentity.use(({ caller }) =>
+      Effect.flatMap(req.json, (body) =>
+        Effect.tryPromise({
+          try: async () => {
+            if (!isRecord(body) || typeof body.id !== "string")
+              throw Error("An original action ID is required");
+            const controlled = (await owner().readFor(caller, undefined, body.id))[0];
+            if (!controlled) throw Error(`Action '${body.id}' has no admitted receipt`);
+            const { receipt, signalled } = await owner().cancel(body.id);
+            // 202: a cancel reached a running native request; 200: saved, nothing was signalled to Revit.
+            return Response.jsonUnsafe(receipt, { status: signalled ? 202 : 200 });
+          },
+          catch: (error) => error,
+        }),
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.succeed(
+            error instanceof Refused
+              ? refusedResponse(error)
+              : Response.jsonUnsafe({ error: said(error) }, { status: 409 }),
+          ),
+        ),
+      ),
+    );
+  });
   const captureTarget = (raw: unknown) =>
     Effect.gen(function* () {
       if (raw === undefined) return undefined;
