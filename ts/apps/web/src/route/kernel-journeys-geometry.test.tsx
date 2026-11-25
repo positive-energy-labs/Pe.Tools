@@ -560,43 +560,7 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
   );
   vi.stubGlobal("EventSource", Stream);
   const unbind = bindActionReadings();
-  let generation = 0;
-  const { fansReadResponse } = await import("@pe/fans-contract/fans-read");
   const { address: workAddress } = await import("@pe/agent-contracts");
-  const source: import("@pe/agent-contracts/route").UseSource = {
-    kind: "use",
-    open(ctx, deliver) {
-      const subscription = crypto.randomUUID(),
-        current = ++generation;
-      const body = {
-        read: "fans.calc",
-        subscription,
-        generation: current,
-        args: { target: trace.target, ...(ctx.args as object) },
-      };
-      void forward("/pe/reads/value", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      })
-        .then(async (response) => {
-          const wire = await response.json();
-          if (!response.ok) throw Error(JSON.stringify(wire));
-          const value = fansReadResponse.parse(wire);
-          if (!ctx.signal.aborted) deliver({ kind: "complete", value, revision: value.version });
-        })
-        .catch((error) => {
-          if (!ctx.signal.aborted) deliver({ kind: "failure", error });
-        });
-      return () => {
-        void forward("/pe/reads/value", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...body, generation: ++generation, release: true }),
-        });
-      };
-    },
-  };
   const selected = stableFanKey({
     uniqueId: walk.nodes.find((n) => n.id === 14577391)!.uniqueId!,
     portIndex: 2,
@@ -629,7 +593,6 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
       custody: { current: () => true },
     },
     routeRegistry.fans!.fingerprint,
-    { sources: { "fans.calc": source } },
   );
   const React = await import("react");
   const { SheetPane } = await import("./slots/sheet/pane.tsx");

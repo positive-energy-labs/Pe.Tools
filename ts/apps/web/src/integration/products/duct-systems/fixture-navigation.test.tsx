@@ -76,6 +76,7 @@ async function arrive(href: string) {
   });
   await router.load();
   render(<RouterProvider router={router} />);
+  await act(() => vi.dynamicImportSettled());
   await screen.findByRole("button", { name: "Duct settings" });
   expect(document.body.textContent).not.toContain("Missing fixture");
   expect(document.body.textContent).not.toContain("provide is not a function");

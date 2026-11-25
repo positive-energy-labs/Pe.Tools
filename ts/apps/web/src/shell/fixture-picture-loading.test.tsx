@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { module as systems } from "../../../../products/duct-systems/web/route.ts";
 // Compile the real pane and overlay before timing the mount's loading boundary.
@@ -66,6 +66,7 @@ test("Systems fixture Picture finishes loading its drawing", async () => {
     });
     await router.load();
     const page = render(<RouterProvider router={router} />);
+    await act(() => vi.dynamicImportSettled());
     await waitFor(() => expect(page.getByRole("button", { name: /^centrelines$/i })).toBeTruthy(), {
       timeout: 5000,
     });
