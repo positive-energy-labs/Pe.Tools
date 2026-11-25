@@ -12,6 +12,7 @@ type Declared = Pick<ProductDeclaration, "homes" | "commands" | "sheetWrites">;
 /**
  * One line per home a command and its native operations disagree on. The command's native homes
  * must equal the union of the homes its `native` operations declare in C# (`[Op(Writes = ...)]`).
+ * A sealed preview can inherit its apply's native operation list, but it commits no writes.
  * The sheet pair is one command: its plan and apply operations together.
  */
 export function doorRefusals(
@@ -20,20 +21,29 @@ export function doorRefusals(
 ): string[] {
   const sheet = product.sheetWrites;
   const acts = [
-    ...Object.entries(product.commands).map(
-      ([key, command]) => [key, command.writes, command.native] as const,
-    ),
+    ...Object.entries(product.commands).map(([key, command]) => {
+      const boundary = "writeBoundary" in command ? command.writeBoundary : undefined;
+      const preview =
+        boundary &&
+        typeof boundary === "object" &&
+        "phase" in boundary &&
+        boundary.phase === "preview";
+      return [key, command.writes, command.native, preview] as const;
+    }),
     ...(sheet
       ? [
           [
             `sheet.apply on ${sheet.route}`,
             sheet.writes,
             Object.values(sheet.native ?? {}).flat(),
+            false,
           ] as const,
         ]
       : []),
   ];
-  return acts.flatMap(([command, writes, native]) => {
+  return acts.flatMap(([command, writes, native, preview]) => {
+    if (preview)
+      return Object.keys(writes).map((home) => `Preview ${command} declares a write to ${home}`);
     const named = new Set(
       Object.keys(writes).flatMap((name) => {
         const key = product.homes[name]?.key;

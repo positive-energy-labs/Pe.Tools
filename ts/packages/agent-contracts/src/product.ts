@@ -220,9 +220,9 @@ type Lands<H extends Home, C extends Cells> = {
 }[keyof C];
 /**
  * Every home the command touches, each with the cells it lands there (the owner's `lands` ruling).
- * A cell no command lands stays in Work. `assertProductDoor` (product-door.ts) refuses a command whose
- * native homes here differ from the homes its native operations declare, and C# `HomeDoor` refuses a
- * running operation a home it did not declare.
+ * A cell no command lands stays in Work. A sealed preview writes nothing. `assertProductDoor`
+ * checks the native homes of commands that can commit, and C# `HomeDoor` refuses a running operation
+ * a home it did not declare.
  */
 type Writes<H extends Homes, C extends Cells> = {
   readonly [N in keyof H]?: readonly Lands<H[N], C>[];
