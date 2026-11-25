@@ -226,7 +226,11 @@ const retirement = z.strictObject({
   paths: z.array(workPathSchema),
 });
 export const actionRetirementsSchema = z.array(retirement);
-const retirementState = z.union([actionRetirementsSchema, z.literal(["none", "undecided"])]);
+// "unrecorded" is live too: a first declaration failure commits it with its failure step (PU-51a).
+const retirementState = z.union([
+  actionRetirementsSchema,
+  z.literal(["none", "undecided", "unrecorded"]),
+]);
 
 const actionAttempt = z.object({
   retirements: retirementState,

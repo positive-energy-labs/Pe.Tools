@@ -36,6 +36,8 @@ test.each([
   { later: null, pea: false, crash: true, cut: "later-throw" },
   { later: null, pea: false, crash: true, cut: "partial" },
   { later: null, pea: false, crash: true, cut: "same-path-other-route" },
+  // PU-51b: a completion whose result names a path outside its own input discharges nothing there.
+  { later: null, pea: false, crash: true, cut: "fulfilled-outside-input" },
 ] as const)(
   "registered settings.write retires its Work at boot after a crash: %j",
   async ({ later, pea, crash, cut }) => {
@@ -211,7 +213,8 @@ test.each([
       expect(JSON.parse(await readFile(file, "utf8"))).toEqual(expectedFile);
       const landed = await stat(file, { bigint: true });
       const otherRoute = cut === "same-path-other-route";
-      const partial = cut === "partial" || otherRoute;
+      const outsideInput = cut === "fulfilled-outside-input";
+      const partial = cut === "partial" || otherRoute || outsideInput;
       if (crash) {
         expect(crashBytes).toBeDefined();
         expect(workBytes.length).toBeGreaterThan(0);
@@ -237,7 +240,9 @@ test.each([
                       row.result = null;
                       const first = otherRoute
                         ? { work: key, route: "other", paths: [["fields", "/height"]] }
-                        : {
+                        : outsideInput
+                          ? { work: key, route: "pods", paths: [["fields", "/width"]] }
+                          : {
                             work: {
                               ...key,
                               work: memberWork({ pod: "design", path: "other.json" }),
@@ -257,7 +262,9 @@ test.each([
                         input: row.retirements[0],
                         result: {
                           retired: first.paths,
-                          fulfilled: first.paths,
+                          fulfilled: outsideInput
+                            ? [...first.paths, ["fields", "/height"]]
+                            : first.paths,
                         },
                       });
                     }

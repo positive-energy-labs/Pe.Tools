@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { renderHook, cleanup } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -31,7 +34,17 @@ test("the key keeps Work through closure and binds the reopened document", () =>
           sessionId: "session",
           connected: true,
           openDocuments: openId
-            ? [{ key, openId, title: "Retained", address: saved, isFamilyDocument: false }]
+            ? [
+                {
+                  key,
+                  // A roster row resolves only once it has published its fence (target.ts:229).
+                  fence: fixtureFence({ session: "session", openId }),
+                  openId,
+                  title: "Retained",
+                  address: saved,
+                  isFamilyDocument: false,
+                },
+              ]
             : [],
         },
       ],

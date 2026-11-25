@@ -135,7 +135,8 @@ test("P23: initial slot requests name only served slots and all consumers use th
     ["duct-systems/host/src/host.ts", /ctx\.read\(ductsInputs, target\)/g, 2],
     ["fans/host/src/host.ts", /ctx\.read\(ductsInputs, args.target\)/g, 1],
     ["fans/host/src/fan-calc.ts", /ctx\.read\(ductsInputs, (request.target|target)\)/g, 2],
-    ["ducts/host/src/action-runtime.ts", /await acquireSnapshotInputs\(settings,/g, 1],
+    // The call runs inside `io(() => ...)` since 71f7fb1d, so no `await` precedes it.
+    ["ducts/host/src/action-runtime.ts", /acquireSnapshotInputs\(settings,/g, 1],
     ["ducts/host/src/ducts-inputs.ts", /await read\(ductSlotRequest\(settings\)\)/g, 1],
   ] as const) {
     const source = readFileSync(

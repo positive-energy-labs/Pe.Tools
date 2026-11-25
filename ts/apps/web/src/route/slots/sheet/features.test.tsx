@@ -1,4 +1,5 @@
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
+import { fixtureFence } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { contract } from "@pe/agent-contracts/handle";
 import { native } from "@pe/agent-contracts/handle";
 import * as resources from "../../../host/resource-state";
@@ -580,6 +581,7 @@ test("an options domain uses its native handle and retains an unavailable stored
     target: {
       kind: "document",
       key: documentKeySchema.parse("fixture:open"),
+      fence: fixtureFence({ session: "session", openId: "open" }),
       ref: { session: "session", openId: "open" },
     },
     cells: {
