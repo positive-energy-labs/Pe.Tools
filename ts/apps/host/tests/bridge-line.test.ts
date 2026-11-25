@@ -93,7 +93,7 @@ const harness = Effect.gen(function* () {
         null,
         first.target.session,
         key.startsWith("test.") ? null : first.target.openId,
-        requestId,
+        requestId, { kind: "unkeyed" },
       ),
     );
   return { life, bridgeScope, socket, socketOf, call, ...first };
@@ -208,7 +208,7 @@ effectTest("interrupting a waiter never lets the one behind it overtake the runn
     expect(runningA.operationKey).toBe("test.a");
     const other = yield* socketOf({ processId: 43 });
     const independent = yield* Effect.forkScoped(
-      other.bridge.invoke("test.independent", {}, null, other.target.session, null),
+      other.bridge.invoke("test.independent", {}, null, other.target.session, null, undefined, { kind: "unkeyed" }),
     );
     const independentRequest = yield* other.sent;
     yield* other.answer(independentRequest.requestId);
@@ -239,7 +239,7 @@ effectTest(
       const b = yield* call("test.b");
       yield* turns();
       const cancel = yield* Effect.forkScoped(
-        bridge.invoke(CANCEL_OPERATION_KEY, { requestId: runningA.requestId }, null),
+        bridge.invoke(CANCEL_OPERATION_KEY, { requestId: runningA.requestId }, null, undefined, undefined, undefined, { kind: "unkeyed" }),
       );
       const cancelFrame = yield* sent;
       expect(cancelFrame.operationKey).toBe(CANCEL_OPERATION_KEY);
@@ -473,7 +473,7 @@ effectTest("retire an empty line, reconnect the same process, and the next op di
     const again = yield* socket; // same pid + start: same broker id, a fresh session
     expect(again.target.session).toBe(target.session);
     const op = yield* Effect.forkScoped(
-      again.bridge.invoke("test.a", {}, null, again.target.session, null),
+      again.bridge.invoke("test.a", {}, null, again.target.session, null, undefined, { kind: "unkeyed" }),
     );
     const frame = yield* again.sent;
     expect(frame.operationKey).toBe("test.a");
@@ -562,7 +562,7 @@ for (const mode of [
               run: (_ctx, execution) =>
                 execution.step("native", "test.bridge-unknown", {}, (id) =>
                   bridge
-                    .invoke("test.bridge-unknown", {}, null, target.session, null, id)
+                    .invoke("test.bridge-unknown", {}, null, target.session, null, id, { kind: "unkeyed" })
                     .pipe(Effect.map(({ value }) => value)),
                 ),
             },
@@ -890,7 +890,7 @@ effectTest("duplicate ids and oversized encoded items cannot replace or retain a
     const excess = yield* call("test.excess");
     expect(failure(yield* Fiber.await(excess))).toMatchObject({ statusCode: 423 });
     const cancel = yield* Effect.forkScoped(
-      bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "queued-id" }, null),
+      bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "queued-id" }, null, undefined, undefined, undefined, { kind: "unkeyed" }),
     );
     yield* Fiber.join(cancel);
     expect(failure(yield* Fiber.await(b))).toMatchObject({ statusCode: 499 });
@@ -909,7 +909,7 @@ effectTest("handle terminal survives an unknown answer and reconnect until nativ
       {},
       h.target.session,
       null,
-      "handle-a",
+      "handle-a", undefined, undefined, { kind: "unkeyed" },
     );
     yield* h.sent;
     yield* h.frame(unsettled("handle-a"));
@@ -933,7 +933,7 @@ effectTest("handle terminal reports unknown only when process death fences its d
       {},
       h.target.session,
       null,
-      "handle-death",
+      "handle-death", undefined, undefined, { kind: "unkeyed" },
     );
     yield* h.sent;
     yield* h.frame(unsettled("handle-death"));
@@ -952,7 +952,7 @@ effectTest("handle terminal reports unknown only when process death fences its d
 effectTest("terminal evidence is latched for late waiters and fenced by process incarnation", () =>
   Effect.gen(function* () {
     const h = yield* harness;
-    const old = yield* h.bridge.invokeHandle("test.old", {}, h.target.session, null, "reused-id");
+    const old = yield* h.bridge.invokeHandle("test.old", {}, h.target.session, null, "reused-id", undefined, undefined, { kind: "unkeyed" });
     yield* h.sent;
     yield* h.frame(terminalFrame("reused-id"));
     yield* Effect.exit(old.answer);
@@ -965,7 +965,7 @@ effectTest("terminal evidence is latched for late waiters and fenced by process 
       {},
       next.target.session,
       null,
-      "reused-id",
+      "reused-id", undefined, undefined, { kind: "unkeyed" },
     );
     yield* next.sent;
     const terminalWait = yield* Effect.forkScoped(current.terminal);
@@ -993,9 +993,9 @@ effectTest("a cancelled queued handle settles never-dispatched without an answer
       {},
       h.target.session,
       null,
-      "handle-b",
+      "handle-b", undefined, undefined, { kind: "unkeyed" },
     );
-    yield* h.bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "handle-b" }, null);
+    yield* h.bridge.invoke(CANCEL_OPERATION_KEY, { requestId: "handle-b" }, null, undefined, undefined, undefined, { kind: "unkeyed" });
     expect(yield* b.terminal).toBe("never-dispatched");
     expect(failure(yield* Effect.exit(b.answer))).toMatchObject({
       _tag: "BridgeError",

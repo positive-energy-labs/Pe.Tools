@@ -51,17 +51,61 @@ const declareRetirements = (
     ),
   );
 };
-/** The positive retirement-completion fact: a recorded `work.retire` step (one per declared scope). */
+/** Only a recorded completion of the same scope and path discharges a stored retirement. */
+function owedRetirements<W>({
+  steps,
+  retirements,
+}: {
+  steps: readonly ActionStep[];
+  retirements: readonly { work: W; route: string; paths: WorkPath[] }[] | string;
+}) {
+  if (typeof retirements === "string") return [];
+  const pathKey = (work: unknown, route: string, path: WorkPath) =>
+    canonicalRouteInput([work, route, path]);
+  const fulfilled = new Set(
+    steps.flatMap((step) => {
+      if (
+        step.state !== "succeeded" ||
+        step.kind !== "publication" ||
+        step.key !== "work.retire"
+      )
+        return [];
+      const scope = actionRetirementsSchema.safeParse([step.input]).data?.[0];
+      if (!scope || !step.result || typeof step.result !== "object" || !("fulfilled" in step.result))
+        return [];
+      const completion = actionRetirementsSchema.safeParse([
+        { ...scope, paths: step.result.fulfilled },
+      ]).data?.[0];
+      return completion?.paths.map((path) => pathKey(scope.work, scope.route, path)) ?? [];
+    }),
+  );
+  return retirements.flatMap(({ work, route, paths }) => {
+    const owed = paths.filter((path) => !fulfilled.has(pathKey(work, route, path)));
+    return owed.length ? [{ work, route, paths: owed }] : [];
+  });
+}
+
 const retirementRecorded = ({ steps, retirements }: Pick<ActionReceipt, "steps" | "retirements">) =>
   Array.isArray(retirements) &&
+  owedRetirements({ steps, retirements }).length === 0 &&
   steps.some(
     (step) =>
       step.state === "succeeded" &&
       step.kind === "publication" &&
-      step.key === "work.retire" &&
-      (retirements.every(({ paths }) => paths.length === 0) ||
-        (typeof step.input === "object" && step.input !== null && "work" in step.input)),
+      step.key === "work.retire",
   );
+
+function retirementDeclarationFailure(stepInput: { stepId?: string }, error: unknown): ActionStep {
+  return {
+    id: randomUUID(),
+    kind: "publication",
+    key: "work.retirement-declaration",
+    input: stepInput,
+    state: "failed",
+    error: messageOf(error),
+    status: 503,
+  };
+}
 // A row key is any command's: widen the catalog so an uncatalogued key reads undefined.
 const catalogAxes: Readonly<Record<string, { readonly effect: string }>> = commandCatalogAxes;
 import { validateNativeInput } from "./native-input.ts";
@@ -1825,7 +1869,11 @@ export class ActionJournal implements ReceiptReader {
                   return { ...current, steps, retirements };
                 } catch (error) {
                   declarationFailure = { error };
-                  return { ...current, steps, retirements: "undecided" };
+                  if (!Array.isArray(current.retirements)) return { ...current, steps };
+                  return {
+                    ...current,
+                    steps: [...steps, retirementDeclarationFailure({ stepId: step.id }, error)],
+                  };
                 }
               });
               if (declarationFailure) throw declarationFailure.error;
@@ -1918,7 +1966,9 @@ export class ActionJournal implements ReceiptReader {
         return this.serial(async () => {
           const next = actionReceiptSchema.parse({
             ...finished,
-            ...(declarationFailure ? { retirements: "unrecorded" } : {}),
+            ...(declarationFailure && !Array.isArray(finished.retirements)
+              ? { retirements: "unrecorded" }
+              : {}),
             steps: interruptedSteps(finished.steps),
           });
           try {
@@ -2035,7 +2085,7 @@ export class ActionJournal implements ReceiptReader {
   private async retireDeclared(id: string, via: "attempt" | "recovery"): Promise<void> {
     const row = executableActionReceiptSchema.parse(this.rows.get(id));
     const steps: ActionStep[] = [];
-    for (const { work, route, paths } of this.owedRetirements(row)) {
+    for (const { work, route, paths } of owedRetirements(row)) {
       const result = await this.retireCells(row, work, route, paths);
       steps.push({
         id: randomUUID(),
@@ -2085,31 +2135,6 @@ export class ActionJournal implements ReceiptReader {
       });
       await this.commit([next]);
       this.notify();
-    });
-  }
-  /**
-   * The stored retirements a row has not yet fulfilled (WorkCommit.tla Owed).
-   * Each `work.retire` step is the positive completion
-   * fact for its scope and paths; a crash after the Work commit but before that step records leaves
-   * the path owed, and its replay then reads the retirement's own Work write by identity and
-   * retires nothing twice.
-   */
-  private owedRetirements(row: ExecutableActionReceipt) {
-    if (!Array.isArray(row.retirements)) return [];
-    const fulfilled = new Set(
-      row.steps.flatMap((step) =>
-        step.state === "succeeded" && step.kind === "publication" && step.key === "work.retire"
-          ? (step.result as { fulfilled: WorkPath[] }).fulfilled.map((path) =>
-              canonicalRouteInput([workKey((step.input as { work: WorkKey }).work), path]),
-            )
-          : [],
-      ),
-    );
-    return row.retirements.flatMap(({ work, route, paths }) => {
-      const owed = paths.filter(
-        (path) => !fulfilled.has(canonicalRouteInput([workKey(work), path])),
-      );
-      return owed.length ? [{ work, route, paths: owed }] : [];
     });
   }
   /** Conditionally retire each consumed edit that still stands in live Work. */
@@ -2273,13 +2298,18 @@ export class ActionJournal implements ReceiptReader {
         // The action envelope already seals the command key and the host build through preparation.
         const admitted = this.receipts.get(this.actionReceipt.get(id) ?? "")?.stamp;
         const active = this.stamp();
-        nextRow.retirements = "unrecorded";
+        let error: unknown = Error(noRetirementRecord);
         if (active && admitted?.build === active.build && admitted.commit === active.commit) {
           try {
             nextRow.retirements = declareRetirements(executor, current, nextRow.steps);
-          } catch {
-            // Preserve the SDK answer even if its declaration cannot establish retirement authority.
+            error = undefined;
+          } catch (thrown) {
+            error = thrown ?? Error(noRetirementRecord);
           }
+        }
+        if (error !== undefined) {
+          if (!Array.isArray(current.retirements)) nextRow.retirements = "unrecorded";
+          else nextRow.steps.push(retirementDeclarationFailure({}, error));
         }
       }
       const settled =

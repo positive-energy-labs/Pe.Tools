@@ -171,7 +171,7 @@ export class NativeReads extends Context.Service<
                       },
                     },
                     label,
-                    documentKey ?? undefined,
+                    documentKey ?? { kind: "unkeyed" },
                   ),
                 );
                 if (Exit.isFailure(acquired)) {
@@ -302,7 +302,7 @@ export class NativeReads extends Context.Service<
                               CANCEL_OPERATION_KEY,
                               { requestId: joined.requestId },
                               null,
-                              session,
+                              session, undefined, undefined, { kind: "unkeyed" },
                             )
                             .pipe(
                               Effect.tap(() =>

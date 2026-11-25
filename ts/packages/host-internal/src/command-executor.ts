@@ -81,7 +81,7 @@ export const nativeStep = <A = unknown>(
   input: unknown,
   requestId?: string,
 ): Effect.Effect<A, StepFailure> =>
-  bridge.invoke(key, input, target.act, target.session, target.openId ?? null, requestId).pipe(
+  bridge.invoke(key, input, target.act, target.session, target.openId ?? null, requestId, { kind: "unkeyed" }).pipe(
     Effect.map(({ value }) => value as A),
     Effect.mapError((error) =>
       error._tag === "BridgeError"

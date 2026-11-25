@@ -93,11 +93,11 @@ effectTest("a document write with no act fails at dispatch, never borrowing the 
     }
     expect(JSON.stringify(observed)).toContain("The selected open no longer matches the read key");
     const exit = yield* Effect.exit(
-      bridge.invoke("scripting.execute", {}, null, target.session, target.openId, "unfenced"),
+      bridge.invoke("scripting.execute", {}, null, target.session, target.openId, "unfenced", { kind: "unkeyed" }),
     );
     expect(exit._tag === "Failure" && JSON.stringify(exit.cause)).toContain("names no exact act");
     const pending = yield* Effect.forkScoped(
-      bridge.invoke("test.undeclared", {}, null, target.session, target.openId, "uncatalogued"),
+      bridge.invoke("test.undeclared", {}, null, target.session, target.openId, "uncatalogued", { kind: "unkeyed" }),
     );
     const unknown = yield* Effect.raceFirst(Fiber.await(pending), Queue.take(outgoing));
     if ("kind" in unknown) {
@@ -112,7 +112,7 @@ effectTest("a document write with no act fails at dispatch, never borrowing the 
         open("closed"),
         target.session,
         "closed",
-        "unresolved",
+        "unresolved", { kind: "unkeyed" },
       ),
     );
     expect(closed._tag === "Failure" && JSON.stringify(closed.cause)).toContain("no resolved open");
@@ -140,7 +140,7 @@ effectTest("script dispatch reports ranOn, but a write cannot record it as a rea
         selectedAct,
         target.session,
         target.openId,
-        "write-script",
+        "write-script", { kind: "unkeyed" },
       )
       .pipe(Effect.provideService(NativeReadRecorder, record), Effect.forkScoped);
     expect((yield* Queue.take(outgoing)).request?.targetDocumentFence).toEqual(selectedAct.fence);
@@ -160,7 +160,7 @@ effectTest("catalogued reads record only the confirmed open for their own fiber"
     const first: unknown[] = [];
     const second: unknown[] = [];
     const read = (id: string, openId: string, seen: unknown[]) =>
-      bridge.invoke("revit.detail.elements", {}, null, target.session, openId, id).pipe(
+      bridge.invoke("revit.detail.elements", {}, null, target.session, openId, id, { kind: "unkeyed" }).pipe(
         Effect.provideService(NativeReadRecorder, (act) => {
           seen.push(act);
         }),

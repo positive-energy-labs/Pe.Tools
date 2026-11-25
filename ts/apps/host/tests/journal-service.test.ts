@@ -71,7 +71,7 @@ effectTest("the journal Layer closes the journal after the bridge releases, and 
       Effect.provide(context),
     );
     const call = yield* Effect.forkScoped(
-      bridge.invoke("test.a", {}, null, target.session, null),
+      bridge.invoke("test.a", {}, null, target.session, null, undefined, { kind: "unkeyed" }),
     );
     const running = yield* Queue.take(outgoing); // the call is running: its queue facts are in the journal
     const refused: unknown[] = [];

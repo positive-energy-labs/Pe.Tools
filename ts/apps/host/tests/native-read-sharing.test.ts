@@ -116,7 +116,7 @@ for (const stale of s3Cases)
       });
       for (const operation of ["revit.detail.elements", "test.undeclared"]) {
         const admission = yield* Effect.result(
-          dispatcher.invokeHandle(operation, {}, "s3", fence.openId),
+          dispatcher.invokeHandle(operation, {}, "s3", fence.openId, undefined, undefined, undefined, { kind: "unkeyed" }),
         );
         expect(admission).toMatchObject({
           _tag: "Failure",
@@ -131,7 +131,7 @@ for (const stale of s3Cases)
           { key, fence },
           "s3",
           fence.openId,
-          "s3-write",
+          "s3-write", { kind: "unkeyed" },
         ),
       );
       yield* Deferred.await(atWrite);
@@ -295,7 +295,7 @@ for (const supersedes of ["queued", "at-claim"] as const)
       );
       const enqueue = (id: string, generation: number) => {
         const demand = publications.admission("reading", generation);
-        return dispatcher.invokeHandle("rooms.roster", {}, "plans", null, id, demand);
+        return dispatcher.invokeHandle("rooms.roster", {}, "plans", null, id, demand, undefined, { kind: "unkeyed" });
       };
       const a = yield* enqueue("A", 1);
       expect((yield* Queue.take(sends)).requestId).toBe("A");
@@ -386,7 +386,7 @@ const makeHarness = (holdCancel = false) =>
               ),
             );
           }
-          return { value: {}, target: { ranOn: null, session: "session", document: null } };
+          return { value: {}, target: { ranOn: null, session: "session", document: null, documentKey: null } };
         }),
     });
     const services = yield* Layer.build(
@@ -1192,7 +1192,7 @@ test.each([false, true])(
         Effect.sync(() => {
           expect(key).toBe(CANCEL_OPERATION_KEY);
           cancels++;
-          return { value: {}, target: { ranOn: null, session: "session", document: null } };
+          return { value: {}, target: { ranOn: null, session: "session", document: null, documentKey: null } };
         }),
     });
     const decorated = Layer.effect(

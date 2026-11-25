@@ -1,11 +1,13 @@
 import { Context, Deferred, Effect, Fiber, Layer, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import type { DocumentActTarget } from "@pe/agent-contracts";
+import { addressSchema, type DocumentActTarget } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
 import type { DoorFailure, NativeAnswer } from "@pe/host-internal/request-contracts";
-import { admittedRequestIdentity } from "@pe/host-internal/request-identity";
+import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
+import { HostNativeRead } from "@pe/host-internal/native-read";
+import { RetainedReadings } from "@pe/host-internal/retained-readings";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -15,6 +17,7 @@ import { NativeReads } from "../src/native-reads.ts";
 import { recordRead, writeAct } from "../src/read-fences.ts";
 import { pea } from "./callers.ts";
 import { detachedBridge, effectTest } from "./effect-test.ts";
+import { retainedNativeRead } from "../src/call-route.ts";
 
 // PU-11: a shared NativeReads flight records, per joined caller, the open its reply ran on.
 const ref = { session: "session", openId: "open-a" };
@@ -74,17 +77,71 @@ const harness = Effect.gen(function* () {
   return { reads: Context.get(services, NativeReads), claims, reply, read };
 });
 
+effectTest("a retained cache hit admits the agent's subsequent write", () =>
+  Effect.gen(function* () {
+    const owner = new RetainedReadings();
+    const actualTarget = {
+      processIncarnation: descriptor.processIncarnation,
+      openDocumentLifetime: descriptor.openDocumentLifetime,
+    };
+    let reads = 0;
+    const read = retainedNativeRead(
+      owner,
+      {
+        key: "ducts.snapshot.roster",
+        input: { selector: { kind: "roster" } },
+        scope: { bridgeSessionId: ref.session, openDocumentId: ref.openId },
+      },
+      {},
+      {
+        document: () =>
+          Effect.succeed({ ...ref, key: ranOn.key, address: addressSchema.parse("C:/model.rvt") }),
+        basis: undefined,
+      },
+    ).pipe(
+      Effect.provideService(HostNativeRead, {
+        resolve: () => Effect.succeed({ ...descriptor, normalizedInput: "{}" }),
+        read: () =>
+          Effect.gen(function* () {
+            const identity = yield* RequestIdentity;
+            const recorder = yield* NativeReadRecorder;
+            (recorder ?? ((act) => recordRead(identity.caller, act)))(ranOn);
+            return {
+              value: {},
+              nativeRequestId: `native-${++reads}`,
+              actualTarget,
+              freshness: { freshnessGeneration: "generation:0" },
+              cost: {},
+              outcome: "committed" as const,
+            };
+          }),
+      }),
+    );
+    const agent = pea("retained-fence");
+    yield* read.pipe(
+      Effect.provideService(
+        RequestIdentity,
+        admittedRequestIdentity({ kind: "human", via: "local" }, {}),
+      ),
+    );
+    const cached = yield* read.pipe(
+      Effect.provideService(RequestIdentity, admittedRequestIdentity(agent, {})),
+    );
+    expect(cached.headers["x-pe-reading-reused"]).toBe("true");
+    expect(reads).toBe(1);
+    expect(writeAct(agent, target, false)).toEqual(ranOn);
+  }),
+);
+
 effectTest("every caller joined on one shared native flight records the open it ran on", () =>
   Effect.gen(function* () {
     const { reads, reply, read } = yield* harness;
     const callers = [pea("fence-joined-1"), pea("fence-joined-2")];
     const joins = yield* Effect.forEach(callers, (caller) =>
-      reads
-        .join(read, ref.session, ranOn.key, admittedRequestIdentity(caller, {}))
-        .pipe(
-          Effect.provideService(NativeReadRecorder, (act) => recordRead(caller, act)),
-          Effect.forkScoped,
-        ),
+      reads.join(read, ref.session, ranOn.key, admittedRequestIdentity(caller, {})).pipe(
+        Effect.provideService(NativeReadRecorder, (act) => recordRead(caller, act)),
+        Effect.forkScoped,
+      ),
     );
     yield* Effect.yieldNow;
     expect((yield* reads.retained).joiners).toBe(2);

@@ -29,7 +29,7 @@ for (const checkpoint of ["validate", "refusal"] as const) {
           });
           try {
             const result = yield* Effect.result(
-              bridge.invoke("test.write", {}, null, target.session, null, id),
+              bridge.invoke("test.write", {}, null, target.session, null, id, { kind: "unkeyed" }),
             );
             expect(result._tag).toBe("Failure");
             if (result._tag === "Failure")

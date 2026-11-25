@@ -55,18 +55,19 @@ const bootHostMount = (
   );
 
 test("host mount boot refuses both local Reading and Act kind mismatches", async () => {
+  expect(() => Reflect.apply(requireHostMount, undefined, ["POST", "/pe/history"])).toThrow();
   await expect(bootHostMount("GET", "/pe/history", "Reading")).resolves.toBeDefined();
   await expect(bootHostMount("POST", "/pe/history", "Act")).resolves.toBeDefined();
   await expect(bootHostMount("GET", "/pe/history", "Act")).rejects.toThrow("declares a Reading");
   await expect(bootHostMount("POST", "/pe/history", "Reading")).rejects.toThrow("declares an Act");
 });
 
-test("host mount boot refuses planted capture routes outside the registry", async () => {
+test("host mount boot accepts captures only as File routes", async () => {
   for (const path of ["/captures/*", "/captures/:asset"] as const) {
-    await expect(bootHostMount("GET", path, "File")).rejects.toThrow(
-      `Undeclared host route: GET ${path}`,
-    );
+    await expect(bootHostMount("GET", path, "File")).resolves.toBeDefined();
+    await expect(bootHostMount("GET", path, "Reading")).rejects.toThrow("declares a File");
   }
+  expect(() => requireHostMount("*", "/*", "Reading", "recorded-spa")).toThrow("declares a File");
 });
 
 async function waitFor<T>(fn: () => Promise<T | null>, timeoutMs = 10_000): Promise<T> {

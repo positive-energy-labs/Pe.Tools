@@ -1530,7 +1530,7 @@ const readCoreRoutes = (
       const reads = yield* makeReadOwner(inputs, options);
       return Layer.mergeAll(
         inputs.lane.kind === "recording"
-          ? HttpRouter.add("GET", "/captures/:asset", (req) => {
+          ? HttpRouter.add(...requireHostMount("GET", "/captures/:asset", "File").address, (req) => {
               const sha =
                 new URL(req.url, "http://host").pathname
                   .split("/")

@@ -1,7 +1,7 @@
 import { Context, type Effect, type PubSub } from "effect";
 import type { HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { BridgeStateSnapshot, Lane } from "@pe/host-contracts/contracts";
-import type { HostSessionScope } from "@pe/host-contracts/operation-types";
+import type { DocumentKey } from "@pe/agent-contracts";
 import type { DocumentActTarget, DocumentRef } from "@pe/agent-contracts";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import type {
@@ -95,18 +95,19 @@ export class RevitBridge extends Context.Service<
       payload: unknown,
       /** The exact act a write on a document carries; null for a read or a documentless op. */
       documentAct: DocumentActTarget | null,
-      bridgeSessionId?: string,
-      openDocumentId?: string | null,
-      requestId?: string,
-      read?: BridgeReadSelection,
+      bridgeSessionId: string | undefined,
+      openDocumentId: string | null | undefined,
+      requestId: string | undefined,
+      read: BridgeReadSelection,
     ) => Effect.Effect<
       {
         value: unknown;
         target: {
           session: string;
           document: string | null;
+          documentKey: DocumentKey | null;
           documentRef?: DocumentRef;
-        } & Pick<HostSessionScope, "documentKey">;
+        };
       },
       BridgeError | NoRevitSession
     >;
@@ -114,12 +115,12 @@ export class RevitBridge extends Context.Service<
     readonly invokeHandle: (
       operationKey: string,
       payload: unknown,
-      bridgeSessionId?: string,
-      openDocumentId?: string | null,
-      requestId?: string,
-      demand?: ReadingDemand,
-      label?: string,
-      read?: BridgeReadSelection,
+      bridgeSessionId: string | undefined,
+      openDocumentId: string | null | undefined,
+      requestId: string | undefined,
+      demand: ReadingDemand | undefined,
+      label: string | undefined,
+      read: BridgeReadSelection,
     ) => Effect.Effect<NativeDispatchHandle, DoorFailure>;
     readonly observeHolder: (session: string, notify: (holder: QueueHolder) => void) => () => void;
     readonly bindShellDispatch?: (owner: ShellDispatchPort) => () => void;

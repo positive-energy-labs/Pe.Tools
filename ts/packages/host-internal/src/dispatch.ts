@@ -14,7 +14,7 @@ import type {
   ShellActRefusal,
   ShellDispatchFence,
 } from "@pe/agent-contracts";
-import { documentActTargetSchema } from "@pe/agent-contracts";
+import { documentActTargetSchema, documentKeySchema } from "@pe/agent-contracts";
 import { resolveDocumentAct } from "@pe/agent-contracts/target";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import type { nativeDispatchDeclaration } from "./native-declaration.ts";
@@ -954,7 +954,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       for (const session of (yield* Ref.get(sessions)).values()) {
         const request = (yield* Ref.get(session.requests)).get(requestId);
         if (!request) continue;
-        const target = { session: session.sessionId, document: null, ranOn: null };
+        const target = { session: session.sessionId, document: null, documentKey: null, ranOn: null };
         if (request.phase === "dispatched") {
           const result = yield* invokeSession(
             session,
@@ -983,10 +983,10 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       operationKey: string,
       payload: unknown,
       documentAct: DocumentActTarget | null,
-      bridgeSessionId?: string,
-      openDocumentId?: string | null,
-      requestId?: string,
-      read: BridgeReadSelection = { kind: "unkeyed" },
+      bridgeSessionId: string | undefined,
+      openDocumentId: string | null | undefined,
+      requestId: string | undefined,
+      read: BridgeReadSelection,
     ) {
       // The SDK adapter supplies one exact attachment. Census goes through `list`.
       // `op.cancel` is the exception in two ways: the request it names picks the session (an
@@ -1008,7 +1008,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
                   requestId: named,
                   message: `Request '${named}' is not in flight; nothing to cancel.`,
                 },
-                target: { session: live.sessionId, document: null, ranOn: null },
+                target: { session: live.sessionId, document: null, documentKey: null, ranOn: null },
               };
       }
       // New work targets only an attached session; a session in reconciliation takes none.
@@ -1026,7 +1026,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         );
         return {
           value: result.value,
-          target: { session: session.sessionId, document: null, ranOn: null },
+          target: { session: session.sessionId, document: null, documentKey: null, ranOn: null },
         };
       }
 
@@ -1234,7 +1234,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
                 ? { documentRef: { session: session.sessionId, openId: result.openDocumentId } }
                 : {}),
               document: document?.address ?? null,
-              documentKey: result.openDocumentId ? targetDocumentKey : undefined,
+              documentKey: documentKeySchema.safeParse(document?.key).data ?? null,
               // The open the reply confirmed, as this dispatch's own cut saw it: a reopen mints a new
               // openId, so the act names exactly the lifetime the op ran on (owner ruling 5).
               ranOn: act,
@@ -1248,12 +1248,12 @@ export const makeDispatcher = (ports: DispatchPorts) =>
     const invokeHandle = Effect.fn("Dispatcher.invokeHandle")(function* (
       operationKey: string,
       payload: unknown,
-      bridgeSessionId?: string,
-      openDocumentId?: string | null,
-      requestId?: string,
-      demand?: ReadingDemand,
-      label?: string,
-      read: BridgeReadSelection = { kind: "unkeyed" },
+      bridgeSessionId: string | undefined,
+      openDocumentId: string | null | undefined,
+      requestId: string | undefined,
+      demand: ReadingDemand | undefined,
+      label: string | undefined,
+      read: BridgeReadSelection,
     ) {
       if (operationKey === CANCEL_OPERATION_KEY)
         return yield* Effect.fail(

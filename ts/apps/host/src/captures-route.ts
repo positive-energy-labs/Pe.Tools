@@ -8,11 +8,12 @@
  * The store is product-wide (`<product>/state/captures`), not per host service, so a dev host and
  * the installed host draw the same `<img src="/captures/<sha>.png">`.
  */
+import { requireHostMount } from "./command-registry.ts";
 import { randomUUID } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Clock, Context, Effect, Layer, Schema } from "effect";
-import { HttpRouter, HttpServerResponse as Response } from "effect/http";
+import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
 import { captureReceiptSchema, captureUrl, type CaptureReceipt } from "@pe/agent-contracts";
 import {
   appendLine,
@@ -183,9 +184,7 @@ const failed = (error: unknown) =>
     { status: 500, headers: { "content-type": "application/problem+json" } },
   );
 
-/** `/captures` and `/captures/<sha>.png` share one registration: find-my-way's `/captures/*`
- * already claims the bare `/captures`, so a second `add` for it is refused at boot. */
-export const capturesRoute = HttpRouter.add("GET", "/captures/*", (req) =>
+const serveCapture = (req: HttpServerRequest.HttpServerRequest) =>
   Effect.flatMap(Effect.service(PictureCaptureStore), (captures) => {
     const path = new URL(req.url, "http://host").pathname;
     if (path === "/captures" || path === "/captures/")
@@ -208,5 +207,11 @@ export const capturesRoute = HttpRouter.add("GET", "/captures/*", (req) =>
       ),
       Effect.catch((error) => Effect.succeed(failed(error))),
     );
-  }),
+  });
+
+/** `/captures/*` also claims the bare path. Resolve the mount at boot, after the registry loads. */
+export const capturesRoute = Layer.unwrap(
+  Effect.sync(() =>
+    HttpRouter.add(...requireHostMount("GET", "/captures/*", "File").address, serveCapture),
+  ),
 );

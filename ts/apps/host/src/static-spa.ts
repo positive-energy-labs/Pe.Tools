@@ -11,6 +11,7 @@ import {
 import { appRouteByPath } from "@pe/agent-contracts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { hostOwnership } from "./host-ownership.ts";
+import { requireHostMount } from "./command-registry.ts";
 
 /**
  * Where the built SPA lives (Pillar 5):
@@ -52,7 +53,10 @@ export function staticSpaLayer(
                 problem: "recording.coverage",
               }),
             );
-      return HttpRouter.add("*", "/*", (request) => (webRequest(request) ? serve : refused));
+      return HttpRouter.add(
+        ...requireHostMount("*", "/*", "File", "recorded-spa").address,
+        (request) => (webRequest(request) ? serve : refused),
+      );
     }),
   );
 }
