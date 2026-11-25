@@ -30,14 +30,14 @@ afterEach(() => {
   host.fetch.mockReset().mockImplementation(async () => new Response(null, { status: 403 }));
 });
 
-test("the static shell renders caller-owned public guidance without a host or protected children", () => {
+test("the static shell shows a quiet connection state before exposing the tool or Tutorial", () => {
   const generic = renderToStaticMarkup(
     <RemoteDeviceGate name="Tools" guidance={<HelpWorld facts={STARTUP_TEACHING} />}>
       <p>Protected document facts</p>
     </RemoteDeviceGate>,
   );
-  expect(generic).toContain("data-page-map");
-  expect(generic).toContain("Workspace");
+  expect(generic).toContain("Connecting to Tools");
+  expect(generic).not.toContain("data-page-map");
   expect(generic).not.toContain("How Ducts works");
   expect(generic).not.toContain("Protected document facts");
   const ducts = renderToStaticMarkup(
@@ -45,8 +45,9 @@ test("the static shell renders caller-owned public guidance without a host or pr
       <p>Protected document facts</p>
     </RemoteDeviceGate>,
   );
-  expect(ducts).toContain("data-page-map");
-  expect(ducts).toContain("Design");
+  expect(ducts).toContain("Connecting to Tools");
+  expect(ducts).not.toContain("data-page-map");
+  expect(ducts).not.toContain("Design");
 
   expect(ducts).not.toContain(" · active");
   expect(ducts).not.toContain(" · shown");
@@ -63,7 +64,9 @@ test("connection failure retains guidance; retry must still pass admission", asy
       <p>Protected document facts</p>
     </RemoteDeviceGate>,
   );
-  expect((await screen.findByRole("alert")).textContent).toBe("Tools can’t connect. Try connecting again.");
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Tools can’t connect. Try connecting again.",
+  );
   expect(screen.getByText("Host offline").closest("details")?.open).toBe(false);
   expect(screen.getByText("Public guide")).toBeTruthy();
   expect(screen.getByRole("region").hasAttribute("aria-busy")).toBe(false);
@@ -251,7 +254,9 @@ test("the original wait bound fails bootstrap even when a response body stops an
   expect(timeout).toHaveBeenCalledWith(15_000);
   act(() => deadline.abort(new DOMException("deadline", "TimeoutError")));
   await screen.findByRole("alert");
-  expect(screen.getByText("No answer from this host after 15s.").closest("details")?.open).toBe(false);
+  expect(screen.getByText("No answer from this host after 15s.").closest("details")?.open).toBe(
+    false,
+  );
   expect(screen.getByRole("button", { name: "Retry host connection" })).toBeTruthy();
   expect(host.call).not.toHaveBeenCalled();
 });

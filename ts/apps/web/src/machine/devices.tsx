@@ -193,7 +193,13 @@ export function DeviceSettings({
           <p className="face-mono break-all">{listing.environmentId}</p>
         </details>
       )}
-      {error && <OutcomeLine kind="error" label="Tools can’t manage paired devices. Try again." detail={error} />}
+      {error && (
+        <OutcomeLine
+          kind="error"
+          label="Tools can’t manage paired devices. Try again."
+          detail={error}
+        />
+      )}
     </section>
   );
 }
@@ -438,9 +444,7 @@ export function RemoteDeviceGate(props: DeviceGateProps) {
     mounted ? (
       <HostAccess.Provider value={{ kind: "fixture" }}>{props.children}</HostAccess.Provider>
     ) : (
-      <LoadingContext name={props.name} says="Loading fixture…">
-        {props.guidance}
-      </LoadingContext>
+      <LoadingContext name={props.name} says="Opening the example…" />
     )
   ) : (
     <HostDeviceGate {...props} />
@@ -494,7 +498,7 @@ function HostDeviceGate({ name, guidance, children }: DeviceGateProps) {
   }, [attempt]);
   if (!state)
     return (
-      <LoadingContext name={name} says="Connecting to this host…" error={error}>
+      <LoadingContext name={name} says="Connecting to Tools…" error={error}>
         {error ? (
           <Button
             label="Retry host connection"
@@ -506,8 +510,13 @@ function HostDeviceGate({ name, guidance, children }: DeviceGateProps) {
             Retry connection
           </Button>
         ) : null}
-        {guidance}
-        <noscript>Enable JavaScript to connect. This public guide remains readable.</noscript>
+        {error && (
+          <details>
+            <summary>Tutorial</summary>
+            {guidance}
+          </details>
+        )}
+        <noscript>Enable JavaScript to connect.</noscript>
       </LoadingContext>
     );
   if (state.kind === "device" && !state.local && !state.paired)

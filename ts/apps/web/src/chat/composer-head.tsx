@@ -27,8 +27,6 @@ import type { RouteHandle } from "#/route/handle";
 import { chatReading, type ChatHandle } from "./owner-ports";
 export type { ChatHandle } from "./owner-ports";
 
-import { PrimaryRouteControls } from "#/navigation/route-controls";
-import { RouteHelpButton } from "#/route/help";
 import { useThreadScope } from "#/chat/scope";
 import { parseTarget } from "#/route/target-codec";
 import { useTargetReader } from "#/shell/kernel-root";
@@ -171,21 +169,6 @@ export function useChatSituation(handle: ChatHandle) {
 }
 
 export type ChatSituation = ReturnType<typeof useChatSituation>;
-
-/** Lamp · gauge · help · theme for Chat — it rides the thread head, not the composer. */
-export function ChatCluster(_props: { handle: ChatHandle; situation: ChatSituation }) {
-  return (
-    <>
-      <PrimaryRouteControls route="chat">
-        <RouteHelpButton
-          name="Pea"
-          docs="Choose a thread, then send a prompt under its chosen target."
-          utilities
-        />
-      </PrimaryRouteControls>
-    </>
-  );
-}
 
 /** The pickers as marks: provider › model › traits, then the document target, whose popup carries
  *  the target/open switch. */

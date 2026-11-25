@@ -18,7 +18,6 @@ import { EmptyState } from "@pe/kit/lang/empty";
 import { Button } from "@pe/kit/lang/button";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import {
-  ChatCluster,
   ComposerPickers,
   ComposerState,
   ComposerWork,
@@ -234,7 +233,6 @@ function ChatSurface({ target, handle }: { target?: string; handle: ChatHandle }
             <span data-slot="pane-subject" className="min-w-0 truncate">
               {switching ? "reading" : title}
             </span>
-            <ChatCluster handle={handle} situation={situation} />
           </PaneActions>
           <div
             data-chat-transcript=""

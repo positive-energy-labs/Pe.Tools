@@ -10,7 +10,7 @@ import { elementIndex } from "@pe/web-kernel/element-index";
 import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
 import { ValueScope } from "@pe/kit/lang/collection";
 import type { DrawContext } from "@pe/web-kernel/route/typed-route";
-import { gateActive, reasonOf } from "@pe/web-kernel/route/typed-route";
+import { gateActive, reasonOf, visibleReads } from "@pe/web-kernel/route/typed-route";
 import { useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { GraphLayoutView, reduceLayout } from "@pe/kit";
 import { Button } from "@pe/kit/lang/button";
@@ -31,7 +31,6 @@ import { SubjectPicker } from "#/shell/subject-picker";
 import { AttentionDocument } from "@pe/kit/lang/attention";
 import { Notes } from "#/route/slots/findings/notes.tsx";
 import { PointerCite } from "#/shell/pointer-list.tsx";
-import { absentLine, failureLine, retainedLine } from "#/shell/reading-line";
 import { typedSubjectDoor } from "#/shell/typed-mount.ts";
 import { RouteBand } from "#/navigation/route-controls";
 import { leasesView } from "#/route/view-bridge";
@@ -186,9 +185,11 @@ export function TypedChrome({
                   id,
                   (pane) =>
                     pane(
-                      mount.draw(id, (ctx) => (
-                        <TypedPane mount={mount} id={id} ctx={ctx} />
-                      )) as ReactNode,
+                      p.read && !("value" in mount.value(p.read))
+                        ? null
+                        : (mount.draw(id, (ctx) => (
+                            <TypedPane mount={mount} id={id} ctx={ctx} />
+                          )) as ReactNode),
                       {
                         ...paneFrame(p.body),
                         ground: p.ground,
@@ -217,42 +218,44 @@ function BandContext({ mount }: { mount: TypedMount }) {
     </>
   );
 }
-/** Band alerts: readiness, the retained value, the problem, absent owners, reviews.
- *  A failure is a pane failure line (TypedPane), not a sentence in the Situation band (I2, 2026-11-11 caution). */
+/** The tool reports read status once. Panes keep their layout and busy marks. */
 function BandAlerts({ mount }: { mount: TypedMount }) {
   const readiness = mount.readiness();
-  const core = mount.value();
+  const reads = [...visibleReads(mount.spec, mount.page.read())].map((read) => mount.value(read));
+  const refused = reads.some((read) => read.state === "refused");
+  const stale = reads.some((read) => read.state === "stale");
+  const refreshing = reads.some((read) => read.state === "refreshing");
+  const reading = reads.some((read) => read.state === "reading");
   const failure = mount.failure();
   const problem = failure ?? mount.problem();
   const subjectNotice = mount.subjectNotice();
   const reason = problem ?? (readiness.kind === "ready" ? null : readiness.reason);
-  const retained = retainedLine(core);
-  const detail = [...new Set([reason, retained, mount.spec.core && core.state !== "ready" ? reasonOf(core) : null])]
+  const detail = [...new Set([reason, ...reads.filter((read) => "reason" in read).map(reasonOf)])]
     .filter(Boolean)
     .join("\n");
-  const says =
-    core.state === "refused"
-      ? "The tool can’t read the document. Check Revit and try again."
-      : failure
-        ? "The tool can’t load its work. Reopen the tool to try again."
-        : core.state === "stale" || core.state === "refreshing"
-          ? "The tool shows the last results while it checks for changes."
-          : readiness.kind === "pending"
-            ? `Loading ${mount.spec.name}…`
-            : mount.owner()?.absent
-              ? "Work begins with the first edit."
-              : reason
-                ? "The tool isn’t ready. Check the document and try again."
-                : null;
+  const blocked = refused || failure || stale;
+  const pending = refreshing || reading || readiness.kind === "pending";
+  let says: string | null = null;
+  if (refused) says = "The tool can’t read the document. Check Revit and try again.";
+  else if (failure) says = "The tool can’t load its work. Reopen the tool to try again.";
+  else if (stale) says = "The tool shows earlier results. Refresh to check for changes.";
+  else if (refreshing) says = "The tool shows the last results while it checks for changes.";
+  else if (pending) says = `Loading ${mount.spec.name}…`;
+  else if (mount.owner()?.absent) says = "Work begins with the first edit.";
+  else if (reason) says = "The tool isn’t ready. Check the document and try again.";
   return (
     <>
-      <div className="min-w-0 whitespace-normal" data-readiness={readiness.kind}>
-        {says && (
-          <span role={readiness.kind === "blocked" ? "alert" : "status"} aria-label="Route readiness">
-            {says}
-          </span>
+      <div className="min-w-0 whitespace-normal">
+        <span
+          role={blocked ? "alert" : "status"}
+          aria-label="Route readiness"
+          data-readiness={readiness.kind}
+        >
+          {says}
+        </span>
+        {(blocked || (reason && !pending && !mount.owner()?.absent)) && (
+          <OutcomeDetails detail={detail} />
         )}
-        {readiness.kind !== "pending" && <OutcomeDetails detail={detail} />}
       </div>
       {subjectNotice ? (
         <span role="status" aria-label="Subject limit">
@@ -302,7 +305,7 @@ function TypedSubject({ mount }: { mount: TypedMount }) {
   // One capability has one choice path: a declared subject-list pane owns subject choice, even when hidden.
   if (Object.values(mount.spec.panes).some((pane) => pane.subjectList)) return null;
   const roster = mount.value(subject.read ?? mount.spec.core);
-  if (!("value" in roster)) return absentLine(roster, `Choose ${subject.noun}`);
+  if (!("value" in roster)) return null;
   return (
     <SubjectPicker
       data={mount.data}
@@ -351,9 +354,13 @@ export function TypedPane({
       ? { ...observed.scope, act: { key: document.key, fence: document.fence } }
       : observed.scope;
   const observation = { ...observed, scope };
-  // The shell overlays refreshing and stale: the body draws the held value, the shell says it is not current.
-  // A pane with no read has no value of its own (ctx.value is absent) and nothing to overlay.
-  const stale = ctx.value ? retainedLine(ctx.value) : null;
+  // The tool reports freshness. A held value still draws, with native observation disabled.
+  const stale = ctx.value?.state === "refreshing" || ctx.value?.state === "stale";
+  const paneContext = {
+    ...ctx,
+    absent: (state: Parameters<typeof ctx.absent>[0]) =>
+      state.state === "not-yet-run" ? ctx.absent(state) : null,
+  };
   // Bindings rebuild their references every render; the index changes only when the pairs do.
   const refs = (observation.references ?? []) as readonly {
     elementId: number;
@@ -365,16 +372,10 @@ export function TypedPane({
     <ValueScope value={ctx.value}>
       <AttentionScope doc={doc} selected={selected} members={bindings?.members} elements={elements}>
         <NativeObservationScope value={stale ? { ...observation, scope: null } : observation}>
-          {stale && mount.spec.panes[id]!.read !== mount.spec.core ? (
-            <p role="status">{stale}</p>
-          ) : null}
           {titlePane(mount.spec) === id ? (
             <PaneTitle text={mount.spec.title!(ctx)} pane={id} />
           ) : null}
-          {(mount.spec.panes[id]!.read ?? mount.spec.core) === mount.spec.core && mount.failure()
-            ? failureLine(mount.failure()!)
-            : null}
-          {kernelPane(mount, id, ctx) ?? mount.spec.panes[id]!.draw(ctx).node}
+          {kernelPane(mount, id, paneContext) ?? mount.spec.panes[id]!.draw(paneContext).node}
         </NativeObservationScope>
       </AttentionScope>
     </ValueScope>

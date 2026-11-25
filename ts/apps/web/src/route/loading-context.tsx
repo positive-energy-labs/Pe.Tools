@@ -13,7 +13,7 @@ export function LoadingContext({
   says: ReactNode;
   error?: string | null;
   busy?: boolean;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
   return (
     <section
@@ -21,17 +21,14 @@ export function LoadingContext({
       aria-label={`${name} loading`}
       // A static owner: it renders before effects and in prerender, so it states its own work.
       {...workAttributes("page", busy && !error ? [name] : [])}
-      className="flex flex-col gap-4 p-6 overflow-auto"
+      className="flex min-h-dvh flex-col items-center justify-center gap-4 overflow-auto p-6 text-center"
     >
       {/* The pre-hydration watchdog owns only this shadow tree, never React's markup. */}
-      <div data-startup-diagnostic="" />
-      <header className="flex flex-col gap-2">
-        <h1 className="t-title">{name}</h1>
-        <p role={error ? "alert" : "status"} data-tone={error ? "caution" : undefined}>
-          {error ? "Tools can’t connect. Try connecting again." : says}
-        </p>
-        <OutcomeDetails detail={error} />
-      </header>
+      <div data-startup-diagnostic="" className="contents" />
+      <p role={error ? "alert" : "status"} data-tone={error ? "caution" : undefined}>
+        {error ? "Tools can’t connect. Try connecting again." : says}
+      </p>
+      <OutcomeDetails detail={error} />
       {children}
     </section>
   );

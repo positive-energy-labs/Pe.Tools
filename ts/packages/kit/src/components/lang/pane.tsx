@@ -402,9 +402,9 @@ export function Pane({
                           <div data-slot="pane-legend">{legend}</div>
                         </PaneOverlay>
                       ) : null}
-                      {work.length > 0 && (
+                      {registered.length > 0 && !busy && (
                         <div data-slot="pane-work" role="status" className="t-small">
-                          {work.join(" · ")}
+                          {registered.join(" · ")}
                         </div>
                       )}
                     </div>

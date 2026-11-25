@@ -258,9 +258,7 @@ export function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
               {shared.size ? (
                 [...shared].map(([id, group]) => (
                   <div key={id} className="mb-4 flex flex-col gap-2">
-                    <p className="t-small text-ink-2">
-                      {group.scope}
-                    </p>
+                    <p className="t-small text-ink-2">{group.scope}</p>
                     <Details facts={[group]} />
                   </div>
                 ))
@@ -294,7 +292,12 @@ export function TutorialWorld({
   return (
     <>
       <HelpWorld facts={facts} />
-      {product && <TutorialHomes product={product} />}
+      {product && (
+        <details className="mx-4 mb-4 sm:mx-8">
+          <summary>Reference</summary>
+          <TutorialHomes product={product} />
+        </details>
+      )}
     </>
   );
 }
