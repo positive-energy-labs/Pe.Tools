@@ -5,23 +5,14 @@ import { hostState } from "./host-ownership.ts";
 import { createShellState } from "./shell-state.ts";
 
 const storedSchema = placesFileSchema.extend({
-  // The required map defaults only when loading old files, so existing Places survive.
-  delivered: z.record(z.string(), z.int().nonnegative()).default({}),
-  seen: z.record(z.string(), z.int().nonnegative()).optional(),
-  disposition: z
-    .record(
-      z.string(),
-      z.object({
-        kind: z.enum(["ack", "snooze"]),
-        revision: z.int().nonnegative(),
-      }),
-    )
-    .default({}),
-  selected: z.string().nullable().default(null),
-  lineage: z.record(z.string(), z.int().nonnegative()).default({}),
-  lineageThrough: z.record(z.string(), z.int().nonnegative()).default({}),
-  saveAs: z.array(documentLineageEventSchema).default([]),
-  fieldOrder: z.record(z.string(), z.record(z.string(), z.int().nonnegative())).default({}),
+  fields: placesFileSchema.shape.fields.unwrap(),
+  delivered: z.record(z.string(), z.int().nonnegative()),
+  seen: z.record(z.string(), z.int().nonnegative()),
+  selected: z.string().nullable(),
+  lineage: z.record(z.string(), z.int().nonnegative()),
+  lineageThrough: z.record(z.string(), z.int().nonnegative()),
+  saveAs: z.array(documentLineageEventSchema),
+  fieldOrder: z.record(z.string(), z.record(z.string(), z.int().nonnegative())),
 });
 export const placesKind = stateKind({
   place: () => "Places",
@@ -40,36 +31,26 @@ export function openShellState(root: StateRoot = hostState()) {
   const stamp = incarnationKind.in(root);
   const previous = read(stamp);
   const incarnation = Math.max(Date.now(), previous.kind === "ok" ? previous.value + 1 : 1);
-  writeState(stamp, JSON.stringify(incarnation));
-  const {
-    delivered,
-    seen,
-    disposition,
-    selected,
-    lineage,
-    lineageThrough,
-    saveAs,
-    fieldOrder,
-    ...places
-  } = saved.kind === "ok" ? saved.value : storedSchema.parse({ places: [] });
+  // A stamp kept by the store uses the wall clock for this boot and skips the write.
+  if (previous.kind !== "kept") writeState(stamp, JSON.stringify(incarnation));
+  // Only the current Places format is accepted, with no migrations. An undecodable file starts with empty Places tabs and leaves Work untouched.
+  const { places, fields, ...state } =
+    saved.kind === "ok"
+      ? saved.value
+      : {
+          places: [],
+          fields: {},
+          delivered: {},
+          seen: {},
+          selected: null,
+          lineage: {},
+          lineageThrough: {},
+          saveAs: [],
+          fieldOrder: {},
+        };
   return createShellState({
     incarnation,
-    initial: {
-      places,
-      selected,
-      lineage,
-      lineageThrough,
-      saveAs,
-      fieldOrder,
-      delivered,
-      seen:
-        seen ??
-        Object.fromEntries(
-          Object.entries(disposition)
-            .filter(([, record]) => record.kind === "ack")
-            .map(([id, record]) => [id, record.revision]),
-        ),
-    },
+    initial: { ...state, places: { places, fields } },
     persist: (state) =>
       writeState(
         file,

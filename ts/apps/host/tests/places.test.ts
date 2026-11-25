@@ -1,9 +1,9 @@
-import { mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { stateTree } from "@pe/host-contracts/service-identity";
-import { notices, rested } from "@pe/host-contracts/kinds";
+import { notices, read, rested } from "@pe/host-contracts/kinds";
 import { openShellState, placesKind } from "../src/places.ts";
 
 const roots: string[] = [];
@@ -24,34 +24,88 @@ const places = [
   },
 ];
 
-test("an existing tab-only file opens and the new state survives restart", () => {
+const current = {
+  places,
+  fields: {},
+  delivered: {},
+  seen: {},
+  selected: null,
+  lineage: {},
+  lineageThrough: {},
+  saveAs: [],
+  fieldOrder: {},
+};
+const { fields: _fields, ...withoutFields } = current;
+const disposition = { confirmed: { kind: "ack", revision: 4 } };
+
+test.each([
+  ["an old Places file", JSON.stringify({ places, disposition })],
+  ["a Places file with extra keys", JSON.stringify({ ...current, disposition })],
+  ["a Places file missing fields", JSON.stringify(withoutFields)],
+  ["malformed Places JSON", '{"places":'],
+])("%s starts empty and the first persist writes the current shape", (_label, bytes) => {
   const root = machine();
+  const file = placesKind.in(root);
+  mkdirSync(root.state);
+  writeFileSync(file.path, bytes);
   const shell = openShellState(root);
-  expect(
-    shell.act({
-      kind: "enroll-place",
-      reads: {},
-      place: places[0]!,
-      mode: "reuse",
-    }).kind,
-  ).toBe("place-saved");
-  const file = placesKind.in(root).path;
-  writeFileSync(file, JSON.stringify({ places }));
-  const restarted = openShellState(root);
-  expect(restarted.read().Places.outcome).toEqual({
-    kind: "success",
-    value: { places, fields: {} },
-  });
-  expect(restarted.read().Runs.outcome).toMatchObject({ value: { delivered: {} } });
-  const current = restarted.read().Places.basis;
-  expect(current.incarnation).toBeGreaterThan(shell.read().Places.basis.incarnation);
-  expect(restarted.act({ kind: "close-place", reads: {}, prior: places[0]! }).kind).toBe(
-    "place-closed",
-  );
-  expect(openShellState(root).read().Places.outcome).toEqual({
+  expect(shell.read().Places.outcome).toEqual({
     kind: "success",
     value: { places: [], fields: {} },
   });
+  expect(shell.read().Runs.outcome).toMatchObject({ value: { delivered: {}, seen: {} } });
+
+  writeFileSync(file.path, bytes);
+  expect(read(file).kind).toBe("set-aside");
+  expect(
+    shell.act({ kind: "enroll-place", reads: {}, place: places[0]!, mode: "reuse" }).kind,
+  ).toBe("place-saved");
+  expect(JSON.parse(readFileSync(file.path, "utf8"))).toEqual(current);
+});
+
+test("a current Places file round-trips unchanged", () => {
+  const root = machine();
+  const file = placesKind.in(root);
+  mkdirSync(root.state);
+  const bytes = JSON.stringify({ ...current, delivered: { notice: 4 }, seen: { notice: 3 } });
+  writeFileSync(file.path, bytes);
+
+  const shell = openShellState(root);
+  expect(shell.read().Places.outcome).toMatchObject({ value: { places } });
+  expect(shell.read().Runs.outcome).toMatchObject({
+    value: { delivered: { notice: 4 }, seen: { notice: 3 } },
+  });
+  expect(
+    shell.act({
+      kind: "select-thread",
+      reads: { Threads: shell.read().Threads.basis },
+      thread: null,
+    }).kind,
+  ).toBe("committed");
+  expect(readFileSync(file.path, "utf8")).toBe(bytes);
+  expect(openShellState(root).read().Places.basis.incarnation).toBeGreaterThan(
+    shell.read().Places.basis.incarnation,
+  );
+});
+
+test("unreadable Places and incarnation files do not prevent startup", () => {
+  const root = machine();
+  const file = placesKind.in(root);
+  mkdirSync(file.path, { recursive: true });
+  mkdirSync(join(root.state, "shell-incarnation.json"));
+  expect(read(file).kind).toBe("kept");
+  const shell = openShellState(root);
+  expect(shell.read().Places.outcome).toMatchObject({ value: { places: [] } });
+  expect(shell.read().Places.basis.incarnation).toBeGreaterThan(0);
+});
+
+test("malformed incarnation JSON is replaced with the new incarnation", () => {
+  const root = machine();
+  mkdirSync(root.state);
+  const stamp = join(root.state, "shell-incarnation.json");
+  writeFileSync(stamp, '{"incarnation":');
+  const shell = openShellState(root);
+  expect(JSON.parse(readFileSync(stamp, "utf8"))).toBe(shell.read().Places.basis.incarnation);
 });
 
 test("the Register persists delivery and opening separately across host restarts", () => {
@@ -96,25 +150,6 @@ test("the Register persists delivery and opening separately across host restarts
   expect(openShellState(root).read().Runs.outcome).toMatchObject({
     value: { delivered: { notice: 1 }, seen: { notice: 1 } },
   });
-});
-
-test("a retained acknowledgement survives migration from the notice disposition store", () => {
-  const root = machine();
-  openShellState(root);
-  writeFileSync(
-    placesKind.in(root).path,
-    JSON.stringify({
-      places,
-      disposition: {
-        confirmed: { kind: "ack", revision: 4 },
-        postponed: { kind: "snooze", revision: 5, until: 100 },
-      },
-    }),
-  );
-  const shell = openShellState(root);
-  expect(shell.read().Runs.outcome).toMatchObject({ value: { seen: { confirmed: 4 } } });
-  expect(shell.read().Places.outcome).toMatchObject({ value: { places } });
-  expect(shell.read().Runs.outcome).not.toMatchObject({ value: { seen: { postponed: 5 } } });
 });
 
 test("undecodable Places bytes are kept once", () => {
