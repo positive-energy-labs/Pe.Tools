@@ -36,6 +36,7 @@
     "./scene/ink": "./src/scene/ink.ts",
     "./scene/kinds": "./src/scene/kinds.ts",
     "./scene/marks": "./src/scene/marks.ts",
+    "./scene/merge": "./src/scene/merge.ts",
     "./scene/oklch": "./src/scene/oklch.ts",
     "./scene/orbit": "./src/scene/orbit.ts",
     "./scene/pan-zoom": "./src/scene/pan-zoom.tsx",
