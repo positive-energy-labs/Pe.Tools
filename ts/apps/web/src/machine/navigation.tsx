@@ -19,7 +19,7 @@ export function SettingsHelpTrigger({ onOpen }: { onOpen?: () => void }) {
       }}
     >
       Settings
-      {chip ? <span className="face-mono"> · {chip}</span> : null}
+      {chip ? <span> · {chip}</span> : null}
     </Button>
   );
 }

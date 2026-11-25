@@ -660,7 +660,7 @@ export function ListInput({
         disabled={disabled}
         value={value}
         autoComplete="off"
-        className={`dl-control w-full min-w-0 px-(--control-pad-x) t-small outline-none placeholder:text-ink-2${mono ? " face-mono" : ""}`}
+        className={`dl-control w-full min-w-0 px-(--control-pad-x) t-small placeholder:text-ink-2${mono ? " face-mono" : ""}`}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onChange={(event) => {

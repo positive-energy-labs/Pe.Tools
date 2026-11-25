@@ -366,14 +366,6 @@
   scroll-margin-top: 12px;
 }
 
-/* The no-message route keeps the same compact identity hierarchy as a populated transcript. */
-[data-chat="surface"] [data-annotation="chat"] > div > h1 {
-  font-family: var(--font-body);
-  font-size: var(--type-title-size);
-  line-height: var(--type-title-line-height);
-  font-weight: var(--weight-strong);
-  letter-spacing: -0.01em;
-}
 /* A hairline at every you↔pea boundary: the transcript reads as a ledger of alternating speaker
    compartments. Same-role runs stay unruled (the rule marks the handoff, not every message). */
 [data-annotation="moment"]:not([data-role="user"]) + [data-annotation="moment"][data-role="user"] {
@@ -621,9 +613,6 @@
   [data-annotation="moment"][data-role="user"]
   + [data-annotation="moment"][data-role="assistant"] {
   margin-top: var(--space-unit);
-}
-[data-chat="surface"] [data-slot="pane-title"][data-heading="name"] {
-  font-family: var(--font-body);
 }
 /* The composer takes the transcript's column: both side columns stay clear of it too. */
 [data-chat="surface"] .dl-composer-frame {

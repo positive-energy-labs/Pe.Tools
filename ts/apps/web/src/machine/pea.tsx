@@ -47,7 +47,7 @@ export function ProviderSetup({ providers }: { providers: ProvidersState }) {
             <span className="font-semibold">{provider.name}</span>
             <TooltipHint content={readinessSub(provider)}>
               <span
-                className="min-w-0 break-words face-mono"
+                className="min-w-0 break-words"
                 data-tone={provider.readiness.state === "ready" ? undefined : "caution"}
               >
                 {provider.readiness.state === "refused" &&
@@ -89,7 +89,7 @@ export function ProviderSetup({ providers }: { providers: ProvidersState }) {
               }
             />
           ) : null}
-          <span className="break-all face-mono text-ink-2">
+          <span className="break-all text-ink-2">
             {provider.harness} ·{" "}
             {provider.auth.kind === "subscription"
               ? "subscription"

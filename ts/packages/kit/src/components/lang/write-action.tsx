@@ -312,7 +312,7 @@ export function WriteAction({
       >
         {armed ? (
           <div className="flex flex-col gap-1.5">
-            <div className="t-small face-mono text-ink-2">{held.summary}</div>
+            <div className="t-small text-ink-2">{held.summary}</div>
             {held.cells?.map((cell, index) => (
               <div key={cell.key} data-write-cell={cell.key} className="flex flex-col">
                 {cell.group && cell.group !== held.cells?.[index - 1]?.group ? (

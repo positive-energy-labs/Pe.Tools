@@ -24,7 +24,7 @@ export const armingStripRecipe = tv({
     verb: "t-small font-semibold",
     target: "t-small t-upper tabular-nums",
     input:
-      "w-full border-0 border-l border-line-2 bg-on py-0.5 pr-0 pl-2 t-small text-ink italic outline-none placeholder:text-ink-mute",
+      "w-full border-0 border-l border-line-2 bg-on py-0.5 pr-0 pl-2 t-small text-ink italic placeholder:text-ink-mute",
     refusal: "m-0 max-w-[72ch] t-small",
     says: "m-0 max-w-[72ch] t-small text-ink-2",
     controls: "flex flex-wrap items-center gap-2",

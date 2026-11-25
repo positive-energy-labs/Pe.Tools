@@ -314,7 +314,7 @@ function HelpBody({
   return (
     <div className="absolute inset-0 flex flex-col gap-3 overflow-y-auto">
       <div className="flex items-baseline gap-3 px-8 pt-6">
-        <span className="t-title text-ink">{name}</span>
+        <h1 className="t-title face-display text-ink">{name}</h1>
         {chord ? <KeyHint>{HELP_CHORD.hotkey}</KeyHint> : null}
       </div>
       <TutorialWorld facts={facts} pathname={page} />
