@@ -223,18 +223,22 @@ async function firstFrame(response: Response) {
   }
 }
 
-test.each([
-  "off",
-  "on",
-  "recovery",
-  "endurance",
-  "tamper",
-  "truncated",
-  "legacy",
-  "legacy-full",
-  "legacy-io",
-  ...(process.env.PE_FANS_COLD_NETWORK ? (["cold-off", "cold-on"] as const) : []),
-] as const)(
+// Skipped while the pinned Chadds capture is absent, which it is on every machine (fans ledger,
+// MAIN-RECORDED-FANS). A present capture still has to match the pinned digest below.
+test
+  .skipIf(!existsSync(source))
+  .each([
+    "off",
+    "on",
+    "recovery",
+    "endurance",
+    "tamper",
+    "truncated",
+    "legacy",
+    "legacy-full",
+    "legacy-io",
+    ...(process.env.PE_FANS_COLD_NETWORK ? (["cold-off", "cold-on"] as const) : []),
+  ] as const)(
   "real Fans graph %s",
   async (mode) => {
     const isCold = mode.startsWith("cold-");
