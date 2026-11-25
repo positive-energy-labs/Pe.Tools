@@ -91,8 +91,14 @@ function project(
       const end = sized === "end" ? children[hi]! : pair(lo + 1, hi);
       const owner = anchor(sized === "start" ? start : end, sized);
       const id = JSON.stringify([node.id, owner]);
-      const startId = "axis" in start ? (node.rails?.start ? start.id : undefined) : start.id;
-      const endId = "axis" in end ? (node.rails?.end ? end.id : undefined) : end.id;
+      const foldId = (side: PaneSide, drawn: TeachingLayout, child: LayoutNode) =>
+        "axis" in drawn
+          ? node.rails?.[side] && (lo + 1 === hi || sized === side) && child.kind === "split"
+            ? child.id
+            : undefined
+          : drawn.id;
+      const startId = foldId("start", start, node.children[lo]!);
+      const endId = foldId("end", end, node.children[hi]!);
       const index = sized === "start" ? lo : hi;
       bindings.push({ id, node: node.id, index, owner, start: startId, end: endId });
       const axis = node.axis === "h" ? "horizontal" : "vertical";

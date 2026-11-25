@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { arrange } from "../frame/arrange";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { reduceLayout } from "@pe/kit/lang/layout-graph";
+import { solveFrame } from "../frame/solve";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   GraphLayoutView,
@@ -133,6 +135,42 @@ test("folding a leaf does not fold its containing support branch", () => {
     (node) => node.dataset.layoutSplit === '["column:start","e-systems"]',
   )!;
   expect(sidebar.dataset.paneFolded).toBeUndefined();
+});
+
+test("the Systems ear addresses the declared column stack in the frame solver", () => {
+  const layout = arrange(ductsGraph.panes);
+  const active = () => true;
+  const tree = reduceLayout(layout, active);
+  const dispatch = vi.fn();
+  const body = (pane: PaneApi) => pane(null);
+  const view = (folded: string[]) => (
+    <GraphLayoutView
+      layout={layout}
+      active={active}
+      panes={layoutPanes(ductsGraph.panes)}
+      bodies={Object.fromEntries(Object.keys(ductsGraph.panes).map((id) => [id, body]))}
+      frame={{
+        dispatch,
+        solution: solveFrame({
+          tree,
+          measured: {
+            viewport: { width: 1040, height: 800 },
+            caption: null,
+            minimums: {},
+            rail: 32,
+            gutter: 8,
+          },
+          pose: { sizes: {}, folded },
+          history: { focused: null, expanded: null },
+        }),
+      }}
+    />
+  );
+  const mounted = render(view([]));
+  fireEvent.click(screen.getByRole("button", { name: "Fold Systems" }));
+  expect(dispatch).toHaveBeenCalledWith({ kind: "fold", leaf: "rows:e-systems" });
+  mounted.rerender(view(["rows:e-systems"]));
+  expect(screen.getByRole("button", { name: "Expand Systems" })).toBeTruthy();
 });
 
 for (const width of [900, 1280]) {
