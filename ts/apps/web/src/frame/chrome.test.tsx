@@ -24,7 +24,15 @@ const probe = route({
   core: coreRead,
   reads: { roster: rosterRead },
   panes: {
+    summary: {
+      title: "Summary",
+      purpose: "Read the summary",
+      body: "scroll",
+      draw: () => scrollBody(null),
+    },
     results: {
+      column: "start",
+      width: 320,
       title: "Results",
       purpose: "Read results",
       body: "scroll",
