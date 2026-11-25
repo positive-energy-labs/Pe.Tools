@@ -124,6 +124,7 @@ All under `<install folder>\state\` for the installed product, and `<checkout>\.
 
 ## Owed
 
+- A script refused at the write door is told to run the product command but not which one, because `HomeDoor` in `dotnet/Pe.Shared.Product/NativeHomeAttribute.cs` sits below the operation registry and the product declarations. A handler that starts its own thread without `HomeDoor.Carry` is refused as running no operation, which fails closed.
 - Catalog source hash, `ts/packages/host-contracts/scripts/ops-catalog-hash.ts:71`. The document-cache changes in `28718f1c` changed the hashed C# sources. Regenerate the catalog at integration.
 - Native home freshness guard, `ts/tests/repo-guards/src/product-assembly.guard.test.ts:26`. This guard invokes the same stale catalog source hash and clears when the catalog is regenerated.
 
