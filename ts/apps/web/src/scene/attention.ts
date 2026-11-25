@@ -5,10 +5,11 @@ const attentionRoles = { selected: "select", hover: "hover", lit: "indirect" } a
 export type AttentionMark = keyof typeof attentionRoles;
 
 export function attentionColours(mount: Element) {
+  // Three's colours are opaque. Composite the kit's attention washes on its page ground.
   return {
-    selected: inkOf(attentionRoles.selected, mount),
-    hover: inkOf(attentionRoles.hover, mount),
-    lit: inkOf(attentionRoles.lit, mount),
+    selected: inkOf(attentionRoles.selected, mount, "page"),
+    hover: inkOf(attentionRoles.hover, mount, "page"),
+    lit: inkOf(attentionRoles.lit, mount, "page"),
   };
 }
 

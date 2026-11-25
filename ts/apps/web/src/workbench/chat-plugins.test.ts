@@ -56,12 +56,17 @@ const settingsReceipt = (request: Record<string, unknown>, work = true) =>
   });
 
 describe("chat plugin records", () => {
-  it("an action opens the pane whose manifest declares a verb doing it, never a guess at its words", async () => {
+  it("an action records the owner that declares its verb and opens only a web Place", () => {
     expect(actionRoute("takeoffs.adopt")).toBe("takeoffs");
     expect(actionRoute("rooms.merge")).toBe("rooms");
     expect(actionRoute("settings.write")).toBe("pods");
     expect(actionRoute("settings.observe")).toBe("pods");
-    expect(actionRoute("instances.open")).toBe("open");
+    const machine = "machine-controls";
+    expect(actionRoute("instances.open")).toBe(machine);
+    expect(capturedPlace(machine, { binding: "host", route: machine, target: null }, {})).toEqual({
+      ok: false,
+      refusal: "Machine has no web Place.",
+    });
     // Route-free Work owns its commands without a Page (ADR 0030 rule 2).
     for (const [key, command] of Object.entries(catalogWorkCommands)) {
       expect(

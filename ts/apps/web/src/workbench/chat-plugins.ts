@@ -65,6 +65,9 @@ export function capturedPlace(
 ): CapturedPlace {
   const key = routeOf(route);
   if (!key) return { ok: false, refusal: `This route has no saved Place contract: ${route}` };
+  const manifest = publicRoutes.get(route)?.manifest;
+  if (manifest?.directory.surfaces.web === false)
+    return { ok: false, refusal: `${manifest.name} has no web Place.` };
   if (!scope)
     return { ok: false, refusal: "This reading did not record its Work or document target." };
   const member =
@@ -88,7 +91,7 @@ export function capturedPlace(
     }
   }
   const target = scope.target;
-  const needs = publicRoutes.get(route)?.manifest.needs;
+  const needs = manifest?.needs;
   if (!target && needs && needs !== "nothing")
     return {
       ok: false,

@@ -1,11 +1,12 @@
 import { pane, split, type LayoutNode, type PaneArrangement } from "@pe/agent-contracts";
+import { SPLIT_FLOOR } from "@pe/kit/lang/layout-graph";
 
 type Entry = [id: string, pane: PaneArrangement];
 const columns = ["start", "main", "end"] as const;
 
 const columnOf = (pane: PaneArrangement) => pane.column ?? "main";
 const floorOf = (entries: readonly Entry[]) =>
-  Math.max(240, ...entries.map(([, pane]) => pane.minWidth ?? 0));
+  Math.max(SPLIT_FLOOR.horizontal, ...entries.map(([, pane]) => pane.minWidth ?? 0));
 
 const leaf = ([id, entry]: Entry): LayoutNode =>
   entry.when ? { kind: "gate", when: entry.when, child: pane(id) } : pane(id);

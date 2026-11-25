@@ -1,14 +1,18 @@
 // @vitest-environment jsdom
 // Drive 7 fix line 2: /fans with two documents open spun "Finding the open document" beside the picker.
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, test, vi } from "vite-plus/test";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
 import { RouterProvider, createRootRoute, createRouter } from "@tanstack/react-router";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { appAtomRegistry } from "#/shell/owner";
 import { peReadings } from "#/host/resource-stream";
 import { readingAtom } from "#/host/resource-state";
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture";
+import { TooltipProvider } from "@pe/kit/lang/tooltip";
+import { SentenceLine } from "#/frame/line-sentence";
 import { ShellKernelRoot } from "./kernel-root";
+import { ShellLineScope } from "./line-scope";
 import { TypedShell } from "./typed-shell";
 
 const world = vi.hoisted(() => ({
@@ -26,7 +30,21 @@ vi.mock("#/shell/owner", async (original) => {
     },
   };
 });
-afterEach(cleanup);
+vi.mock("#/host/resource-state", async (original) => ({
+  ...(await original<typeof import("#/host/resource-state")>()),
+  useInventory: () => world.inventory,
+}));
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 test.each([true, false])("two documents show a picker (admitted: %s)", async (admitted) => {
   peReadings.subscribe = () => () => {};
@@ -34,6 +52,7 @@ test.each([true, false])("two documents show a picker (admitted: %s)", async (ad
   world.atoms.set(readingAtom({ kind: "machine" }, peReadings), "machine");
   const doc = (openId: string) => ({
     openId,
+    key: fixtureDocumentKey({ session: "s1", openId }),
     title: openId,
     address: null,
     isActive: false,
@@ -51,7 +70,14 @@ test.each([true, false])("two documents show a picker (admitted: %s)", async (ad
   world.machine = { state: "pending" };
   const { admit } = await import("../../../../tests/journey-fixtures/fans-witness.test-support.ts");
   const fans = (await admit()).presenter;
-  const Tool = () => <TypedShell module={fans.typed} fingerprint={fans.workFingerprint} />;
+  const Tool = () => (
+    <TooltipProvider>
+      <ShellLineScope compact={false}>
+        <SentenceLine />
+        <TypedShell module={fans.typed} fingerprint={fans.workFingerprint} />
+      </ShellLineScope>
+    </TooltipProvider>
+  );
   const root = createRootRoute({
     component: admitted
       ? () => (
@@ -73,9 +99,21 @@ test.each([true, false])("two documents show a picker (admitted: %s)", async (ad
       <RouterProvider router={router} />
     </RegistryContext.Provider>,
   );
-  await screen.findByRole("button", { name: "Choose a document" });
-  if (!admitted) return;
-  expect(screen.queryByText("Finding the open document")).toBeNull();
-  expect(document.querySelectorAll("[aria-busy]")).toHaveLength(0);
-  expect(screen.getByText("Several documents are open; choose one.")).toBeTruthy();
+  const picker = await screen.findByRole("button", { name: "Choose a document" });
+  expect(picker.closest("[data-sentence]")).not.toBeNull();
+  if (admitted) {
+    expect(screen.queryByText("Finding the open document")).toBeNull();
+    expect(document.querySelectorAll("[aria-busy]")).toHaveLength(0);
+    expect(screen.getByText("Several documents are open; choose one.")).toBeTruthy();
+  }
+  fireEvent.click(picker);
+  const documents = await screen.findByRole("listbox", { name: /Open documents/ });
+  expect(
+    within(documents)
+      .getAllByRole("option")
+      .map((row) => row.dataset.key),
+  ).toEqual([
+    fixtureDocumentKey({ session: "s1", openId: "a" }),
+    fixtureDocumentKey({ session: "s1", openId: "b" }),
+  ]);
 });

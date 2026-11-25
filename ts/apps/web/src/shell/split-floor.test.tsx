@@ -11,7 +11,7 @@ import {
 } from "@tanstack/react-router";
 import { KeyScopeHost } from "@pe/kit/keys";
 import { workFingerprintSchema } from "@pe/agent-contracts";
-import { SPLIT_FLOOR } from "../../../../packages/kit/src/components/lang/layout-graph";
+import { SPLIT_FLOOR } from "@pe/kit/lang/layout-graph";
 import { module as ductLoss } from "@pe/ducts-web/duct-loss/route";
 import { TypedChrome } from "#/frame/chrome";
 import { mountTypedRoute } from "./typed-mount";
@@ -71,9 +71,10 @@ test("a route split with no declared floor mounts at the kit floor, not a shell 
         ? [Number(node.dataset.paneMinSize), Number(node.dataset.paneMinOtherSize)]
         : null;
     };
-    await waitFor(() => expect(floors("top")).not.toBeNull());
-    expect(floors("top")).toEqual([SPLIT_FLOOR.horizontal, SPLIT_FLOOR.horizontal]);
-    expect(floors("calc")).toEqual([SPLIT_FLOOR.vertical, SPLIT_FLOOR.vertical]);
+    await waitFor(() =>
+      expect(floors("column:end")).toEqual([SPLIT_FLOOR.horizontal, SPLIT_FLOOR.horizontal]),
+    );
+    expect(floors("rows:wheel")).toEqual([SPLIT_FLOOR.vertical, SPLIT_FLOOR.vertical]);
   } finally {
     view.unmount();
     mount.dispose();

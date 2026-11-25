@@ -32,7 +32,7 @@ test("chrome switches seeded readings and refuses missing seeds without a native
   selection.calls.length = 0;
   const hook = renderHook(() => useEnvironmentReading<Machine>({ kind: "machine" }));
   await waitFor(() => expect(hook.result.current.reading.state).toBe("failed"));
-  selection.name = "refresh";
+  selection.name = "no-revit";
   hook.rerender();
   await waitFor(() => expect(hook.result.current.reading.state).toBe("ready"));
   selection.name = "";

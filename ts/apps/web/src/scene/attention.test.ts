@@ -13,10 +13,9 @@ test("picture fill and outline consume the kit's select, hover and indirect ladd
     "utf8",
   );
   // Assert the actual kit contract rather than maintaining picture-local ratios or colours.
-  expect(css).toMatch(/--pe-hover: color-mix\(in srgb, var\(--pe-select\) 65%, var\(--pe-page\)\)/);
-  expect(css).toMatch(
-    /--pe-indirect: color-mix\(in srgb, var\(--pe-select\) 30%, var\(--pe-page\)\)/,
-  );
+  expect(css).toContain("--pe-select: color-mix(in srgb, var(--pe-ink) 11%, transparent)");
+  expect(css).toContain("--pe-hover: color-mix(in srgb, var(--pe-ink) 7.5%, transparent)");
+  expect(css).toContain("--pe-indirect: color-mix(in srgb, var(--pe-ink) 4.5%, transparent)");
   for (const theme of ["light", "dark"]) {
     const values = Object.fromEntries(
       ["select", "hover", "indirect"].map((role, i) => [
@@ -29,7 +28,7 @@ test("picture fill and outline consume the kit's select, hover and indirect ladd
     const colours = attentionColours(mount);
     expect(colours).toEqual({ selected: values.select, hover: values.hover, lit: values.indirect });
     for (const role of ["select", "hover", "indirect"])
-      expect(readInk).toHaveBeenCalledWith(role, mount);
+      expect(readInk).toHaveBeenCalledWith(role, mount, "page");
     const outline = createOutline({} as THREE.WebGLRenderer, colours, new THREE.Color());
     outline.setColours(colours);
     outline.dispose();
