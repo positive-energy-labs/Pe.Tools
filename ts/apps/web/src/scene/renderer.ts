@@ -1029,13 +1029,9 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   scene.add(routes);
   let routeStamp = "";
   const rebuildRoutes = () => {
-    const ids = byId.flatMap((_, id) =>
-      paints[id]!.tier === "subject" ||
-      paints[id]!.tier === "stub" ||
-      paints[id]!.tier === "obstacle"
-        ? batch.getVisibleAt(id)
-          ? [id]
-          : []
+    const ids = paints.flatMap(({ tier }, id) =>
+      (tier === "subject" || tier === "stub" || tier === "obstacle") && batch.getVisibleAt(id)
+        ? [id]
         : [],
     );
     const stamp = JSON.stringify([
