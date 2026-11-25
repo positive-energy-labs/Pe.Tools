@@ -2,11 +2,11 @@ import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { field, text, manyField } from "./route-field.ts";
 import { validateRouteGraph, type RouteGraph } from "./route-graph.ts";
-import { createPeCatalog } from "./pe-api.ts";
+import { createPeCatalog, noProducts } from "./pe-api.ts";
 import { builtinHostActions } from "./semantic-actions.ts";
 import { validateExecutableRouteModule } from "./route-module.ts";
 
-const catalog = createPeCatalog(builtinHostActions).linkedCatalog();
+const catalog = createPeCatalog(builtinHostActions, noProducts).linkedCatalog();
 const graph = (): RouteGraph<any, any> => ({
   key: "pod.test.items",
   name: "Items",

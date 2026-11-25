@@ -31,6 +31,8 @@ export type Home<Takes extends CellKey = CellKey> = {
   /** Set by `productRead`: the files here are no cells, and the product's host reads them. */
   readonly read?: "product";
 };
+/** A home in a declaration `product()` built: it names the one product that owns it. */
+export type OwnedHome = Home & { readonly owner: string };
 /**
  * A home C# declares and writes (ruling 4), identified by its generated handle.
  */

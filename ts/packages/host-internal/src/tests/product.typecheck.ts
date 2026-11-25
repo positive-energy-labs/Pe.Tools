@@ -1,7 +1,8 @@
 // Compiled by this package's `check`, never run: every `@ts-expect-error` is a declaration `tsc` must refuse.
 import { z } from "zod";
 import type { ReadHandle } from "@pe/agent-contracts/handle";
-import { cell, product } from "@pe/agent-contracts/product";
+import { cell, homeFile, product, productRead } from "@pe/agent-contracts/product";
+import type { HomeReader } from "../home-files.ts";
 import { implement, type CommandBody } from "../product.ts";
 
 declare const roster: ReadHandle<"tiny.roster", { name: string }, number>;
@@ -16,15 +17,15 @@ const command = {
   native: [],
   writes: {},
 } as const;
-const tiny = product({
-  id: "tiny",
+const parts = {
   says: "Tiny",
-  homes: {},
   cells: {},
   readings: { roster: { handle: roster, sources: [] }, calc: { handle: calc, sources: [] } },
   commands: { "tiny.write": command, "tiny.draw": command },
   routes: {},
-});
+  preflights: [],
+} as const;
+const tiny = product({ id: "tiny", homes: {}, ...parts });
 const readings = {
   roster: (_ctx: unknown, args: { name: string }) => args.name.length,
   calc: (_ctx: unknown, args: { id: number }) => String(args.id),
@@ -54,3 +55,14 @@ implement(withSheet, {
 });
 // @ts-expect-error selecting a product sheet requires both platform command bodies
 implement(withSheet, { readings, commands: { ...commands, "sheet.plan": executor } });
+
+// The product that owns a home it reads itself owes the one reader. A product that uses the home owes none.
+declare const reader: HomeReader;
+const owner = product({ id: "owner", homes: { units: productRead(homeFile("Units")) }, ...parts });
+implement(owner, { homes: { units: reader }, readings, commands });
+// @ts-expect-error the owner hands over no reader
+implement(owner, { readings, commands });
+const user = product({ id: "user", homes: owner.homes, ...parts });
+implement(user, { readings, commands });
+// @ts-expect-error a second reader for a home another product owns
+implement(user, { homes: { units: reader }, readings, commands });

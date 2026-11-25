@@ -51,7 +51,7 @@ test("pricing reads Chadds' saved ignore with empty pending Work", async () => {
         firm: { refused: "no-shared-root" },
       },
     ],
-    ["file:catalogs", { tables: {}, findings: [] }],
+    ["file:home-file:Catalogs", { tables: {}, findings: [] }],
     ["fans.roster", { target, slots: [], activeSlot: "", rows: [] }],
     ["fans.network-calcs", []],
   ]);

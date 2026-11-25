@@ -92,7 +92,7 @@ test("file inputs retain the target pointer for project Catalogs", async () => {
     expect(value.value, JSON.stringify(value)).toBeTruthy();
     return value.value.data;
   };
-  expect(await take("catalogs", f.target.ref)).toMatchObject({
+  expect(await take("home-file:Catalogs", f.target.ref)).toMatchObject({
     findings: [expect.stringContaining("site")],
   });
 });

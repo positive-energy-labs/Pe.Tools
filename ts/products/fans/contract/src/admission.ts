@@ -7,7 +7,7 @@ const ductsRoute = DUCT_SYSTEMS_ROUTE,
   fansRoute = "fans";
 
 /** Product-owned preview prerequisites; the adapter supplies the shared Work read door. */
-export function admissionPreflight(schema: FansWorkSchema) {
+export function admissionPreflight(schema: () => FansWorkSchema) {
   return {
     routes: [ductsRoute, fansRoute],
     async run(
@@ -35,7 +35,7 @@ export function admissionPreflight(schema: FansWorkSchema) {
         throw Error("Ducts Work changed; read its current revision before preview");
       if (fansHandle && !same(fans.handle, fansHandle))
         throw Error("Fans Work changed; read its current revision before preview");
-      if (asked.key.route === fansRoute && !schema.parse(fans.doc).writeIntent.edit?.value?.walk)
+      if (asked.key.route === fansRoute && !schema().parse(fans.doc).writeIntent.edit?.value?.walk)
         throw Error(
           'Read route:reads.value with read "fans.roster" for the same document. ' +
             'Use the intended row\'s unitId and portIndex to stage writeIntent.edit in route:fans Work as {"value":{"walk":{"unitId":<id>,"portIndex":<n>}}}. ' +

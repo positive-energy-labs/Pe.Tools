@@ -197,7 +197,7 @@ export async function nativeFixture(
       const port = calcPort(
         {
           firm: (owner) => settle(testDuctFiles().firm(owner)),
-          catalogs: () => settle(testDuctFiles().home("catalogs", undefined)),
+          catalogs: () => settle(testDuctFiles().home("home-file:Catalogs", undefined)),
           call: readDucts,
           workKey: async () => key,
         },

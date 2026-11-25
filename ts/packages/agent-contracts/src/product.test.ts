@@ -10,6 +10,7 @@ import {
   productWrites,
   sheetCells,
 } from "./product.ts";
+import { workWriteCommands } from "./write-intent.ts";
 
 const rows = contract("probe.rows", {
   input: z.object({ level: z.string() }),
@@ -63,6 +64,31 @@ const tiny = product({
       panes: ["list"],
     },
   },
+  preflights: [],
+});
+// It uses a home of `tiny` beside one of its own.
+const user = product({
+  id: "user",
+  says: "User",
+  homes: { standards: tiny.homes.standards, drop: familyParameter("drop") },
+  cells: { loss: cell(number, "subject") },
+  readings: {},
+  commands: workWriteCommands("user", "user.write", { ...command, writes: { drop: ["loss"] } }),
+  routes: {},
+  preflights: [],
+});
+
+test("a home keeps the one product that declared it", () => {
+  expect(tiny.homes.standards.owner).toBe("tiny");
+  expect(user.homes.standards.owner).toBe("tiny");
+  expect(user.homes.drop.owner).toBe("user");
+  expect(user.work.settingsOwners).toEqual(["tiny"]);
+  expect(tiny.work.settingsOwners).toEqual([]);
+});
+
+test("a plan writes to no home", () => {
+  expect(productWrites(user)["user.write"]).toEqual({ drop: ["loss"] });
+  expect(productWrites(user)["user.write.preview"]).toEqual({});
 });
 
 test("a cell's sheet placement follows from the home a command lands it in", () => {

@@ -59,7 +59,7 @@ test.each(["coverage", "apply"] as const)(
         calcPort(
           {
             firm: (owner) => settle(testDuctFiles().firm(owner)),
-            catalogs: () => settle(testDuctFiles().home("catalogs", undefined)),
+            catalogs: () => settle(testDuctFiles().home("home-file:Catalogs", undefined)),
             workKey: async () => f.key,
             call: f.readDucts,
           },

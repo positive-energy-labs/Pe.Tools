@@ -35,10 +35,12 @@ export type HomeReader<T = unknown> = {
 };
 type Declared = HomeReader & { readonly directory: string };
 const readers = new Map<string, Declared>();
-/** Called by `implement()`. Products that declare one shared home hand over its one reader. */
+/**
+ * Called by `implement()` for the product that owns the home. `home` is the home's `key`, so each
+ * home has one reader under any name a product gives it.
+ */
 export function declareHome(home: string, reader: Declared) {
-  const held = readers.get(home);
-  if (held && held.read !== reader.read) throw Error(`Home '${home}' already has a reader`);
+  if (readers.has(home)) throw Error(`Home '${home}' already has a reader`);
   readers.set(home, reader);
 }
 export const isProductHome = (home: string) => readers.has(home);

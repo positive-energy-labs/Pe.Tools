@@ -98,20 +98,31 @@ export type PeCatalog<Extra extends HttpReads = Record<never, never>> = PeApi<Ro
   linkedCatalog(): LinkedCatalog<CatalogRow>;
 };
 
-export function createPeCatalog<const Extra extends HttpReads = Record<never, never>>(
+/** What the products add to the catalog. Every table is required, so leaving one out drops no row. */
+export type ProductRows<Extra extends HttpReads> = {
+  readonly local: LocalCatalog;
+  readonly reads: { inputs: Readonly<Record<string, z.ZodType>>; help: string };
+  readonly policies: Readonly<Record<string, CallPolicy>>;
+  readonly http: Extra;
+};
+/** The rows of a catalog that holds no product, which a caller names to say so. */
+export const noProducts: ProductRows<Record<never, never>> = {
+  local: builtinLocalCatalog,
+  reads: { inputs: {}, help: "" },
+  policies: {},
+  http: {},
+};
+
+export function createPeCatalog<const Extra extends HttpReads>(
   actions: Readonly<Record<string, Command>>,
-  reads?: { inputs: Readonly<Record<string, z.ZodType>>; help: string },
-  productPolicies: Readonly<Record<string, CallPolicy>> = {},
-  extra?: Extra,
-  // The built-in rows alone suit a caller that registers no product; the registration site passes its assembled table.
-  local: LocalCatalog = builtinLocalCatalog,
+  { local, reads, policies: productPolicies, http: extra }: ProductRows<Extra>,
 ): PeCatalog<Extra> {
-  assertProductCatalogKeys("HTTP readings", "route axes", extra ?? {});
+  assertProductCatalogKeys("HTTP readings", "route axes", extra);
   const routes = Object.assign({}, httpRoutes, extra);
   const transport = definePeRouteApi(routes);
   const opEntry = (op: HostOperationDefinition) =>
     nativeEntry(op, productPolicies[op.key] ?? callPolicies[op.key]);
-  const named = Object.entries(reads?.inputs ?? {});
+  const named = Object.entries(reads.inputs);
   const valueReadInput = named.length
     ? z.union([
         ...named.map(([read, args]) =>
@@ -144,7 +155,7 @@ export function createPeCatalog<const Extra extends HttpReads = Record<never, ne
         {
           ...row,
           catalog: {
-            ...(extra?.[key] ? { ...extra[key].axes, uses: [] } : routeAxes[key as keyof Routes]),
+            ...(extra[key] ? { ...extra[key].axes, uses: [] } : routeAxes[key as keyof Routes]),
             key: `route:${key}`,
             ...(routeCatalog[key]
               ? {
@@ -152,7 +163,7 @@ export function createPeCatalog<const Extra extends HttpReads = Record<never, ne
                     key: `route:${key}`,
                     title: key,
                     description:
-                      key === "reads.value" && reads?.help
+                      key === "reads.value" && reads.help
                         ? routeCatalog[key].description + " " + reads.help
                         : routeCatalog[key].description,
                     needs: "nothing",
