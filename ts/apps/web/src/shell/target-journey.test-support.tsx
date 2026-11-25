@@ -341,13 +341,9 @@ export async function targetJourney(
     },
     /** A frame's retarget act (the desk's targeting screen) on the Place shown here. */
     async retarget(doc: JourneyDoc) {
-      const at = history.location;
-      const tab = {
-        id: "00000000-0000-4000-8000-0000000000aa",
-        route,
-        link: `${at.pathname}${at.search}`,
-        at: "2026-11-23T00:00:00Z",
-      };
+      const nav = navigation!;
+      const tab = nav.tabs.find(({ id }) => id === nav.active?.id);
+      if (!tab) throw Error("The active Place has no host row");
       await act(() => navigation!.retarget(tab, pin(doc)));
       expect(navigation!.failure).toBeNull();
     },

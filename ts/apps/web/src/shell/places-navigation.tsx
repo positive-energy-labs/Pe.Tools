@@ -318,13 +318,15 @@ function useNavigationInput() {
           tabs.find((tab) => tab.id === snapshot.focus && matchesBinding(tab)) ??
           tabs.find(matchesBinding))
       : undefined;
-  const prior = current && adopted.current?.id === current.id ? adopted.current : current;
+  const priorForCurrent = () =>
+    current && adopted.current?.id === current.id ? adopted.current : current;
   // The visible tool is a Place: record its current link and tag history with its id.
   useEffect(() => {
     if (!route || !link || restoring || !ready || !canonical(route, link).ok) return;
     if (taggedId && !current) return; // Another window closed this saved Place.
     let reached = true;
     void (async () => {
+      const prior = priorForCurrent();
       const shown = current?.link === link ? current : prior;
       const row = shown?.link === link ? shown : await put(route, link, prior);
       if (!reached || router.state.location.href !== location.href) return;
@@ -544,7 +546,8 @@ function useNavigationInput() {
         if (key !== null && parseTarget(key) === null) throw Error(`Not a document key: ${key}`);
         if ((tab ? placeCarry(tab.route, tab.link).target : carry.target) === (key ?? undefined))
           return;
-        const picked = tab ?? prior;
+        // The address edit can finish saving after this callback rendered.
+        const picked = tab ?? priorForCurrent();
         if (tab && current?.id !== tab.id) await select(tab);
         const address = admittedRouterAddress(router.history);
         const at = router.history.location;
@@ -553,6 +556,7 @@ function useNavigationInput() {
           const saved = await put(picked.route, wanted, picked);
           key = placeCarry(saved.route, saved.link).target ?? null;
           if (router.history.location !== at) return;
+          adopted.current = saved;
         }
         const search = address.read();
         pin(search, key);
