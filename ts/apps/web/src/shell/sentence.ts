@@ -57,8 +57,8 @@ export function sentenceOf({
     parts.push(slot("document", document.state, document.word));
     if (document.state === "must") {
       if (tool) parts.push(join(" for "), slot("tool", "held", tool.name));
-      else parts.push(join(", "), slot("tool", "unset", "Which tool?"));
       if (open) parts.push(join(", "), mark({ name: "open", count: open, word: "open" }));
+      if (!tool) parts.push(join(". "), slot("tool", "unset", "Which tool?"));
     } else {
       parts.push(
         join(document.state === "lost" ? " is closed. " : document.word.endsWith("?") ? " " : ". "),
@@ -72,7 +72,7 @@ export function sentenceOf({
       parts.push(join(" for "), { kind: "slot", slot: tool.subject, shed: 0 });
     }
   }
-  if (unwritten > 0)
+  if (tool && unwritten > 0)
     parts.push(join(", "), mark({ name: "unwritten", count: unwritten, word: "not written" }));
   const last = parts.at(-1);
   if (!(last?.kind === "slot" && last.slot.word.endsWith("?"))) parts.push(join("."));
