@@ -157,6 +157,30 @@ test("a conflicting retarget leaves the host's edit intact and shows the refusal
   expect(window.read().failure).toBe("Places update refused (stale-basis).");
 });
 
+test("the picker uses its accepted Place edit while the stream is held", async () => {
+  const host = owner([tab]);
+  const intents: Parameters<Send>[0][] = [];
+  const window = mountWindow(host, async (intent) => {
+    intents.push(intent);
+    return host.act(intent);
+  });
+  await waitFor(() =>
+    expect(window.history.location.state).toMatchObject({ __peRouteTab: { id: tab.id } }),
+  );
+  const edited = `${tab.link}?target=${encodeURIComponent(key)}`;
+  window.hold();
+  await act(() => window.history.push(edited, window.history.location.state));
+  const [accepted] = saved(host).places;
+  expect(accepted.link).toBe(edited);
+  expect(window.read().tabs).toEqual([tab]);
+
+  const otherKey = documentKeySchema.parse("project:file:c:/models/b.rvt");
+  await act(() => window.read().retarget(null, otherKey));
+  expect(intents[1]).toMatchObject({ kind: "retarget-place", prior: accepted });
+  expect(window.read().failure).toBeNull();
+  expect(window.read().target).toBe(otherKey);
+});
+
 test("two independent closes in one window both reach the host", async () => {
   const other = {
     ...tab,
