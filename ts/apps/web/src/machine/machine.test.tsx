@@ -84,6 +84,15 @@ test("a requested change does not replace the observed sharing state", () => {
   expect(shareState({ ...machine, share }).text).toBe("Off");
 });
 
+test.each(["checkout", "installed"] as const)("the Host row names the %s build", (payload) => {
+  const machine = machineOf(MACHINE_SEEDS["no-revit"])!;
+  const observation = { ...machine, host: { ...machine.host!, version: "test-version", payload } };
+  render(
+    <SettingsBody reading={{ state: "ready", observation }} fixture shell="web" group={null} />,
+  );
+  expect(header("Host").textContent).toContain(`test-version · ${payload}`);
+});
+
 test("the addressed Revit settings group supplies its lifecycle scope", () => {
   const owner = {
     subscribe: () => () => {},

@@ -133,7 +133,9 @@ export function SettingsBody({
         {
           key: "host",
           label: "Host",
-          state: machine.host?.version ?? "Unknown version",
+          state: machine.host
+            ? `${machine.host.version} · ${machine.host.payload}`
+            : "Unknown version",
           body: (
             <div className="flex flex-col gap-3">
               <HostGroup machine={machine} surface={shell} fixture={fixture} stale={gap} />
