@@ -139,9 +139,15 @@ const scopeChoices = (read: Read): readonly EnumChoice[] => {
     { value: null, label: "None", description: "Clear the write scope" },
   ];
 };
+type Cells = typeof product.cells;
+/** A per-element cell draws its own rows, label and model: an empty draw is refused, so it cannot render blank. */
+export type FanCellDraws = {
+  [K in keyof Cells]: Cells[K]["per"] extends "subject"
+    ? Required<Pick<BindingDraw<Read>, "rows" | "rowLabel" | "model">>
+    : BindingDraw<Read>;
+};
 const bindCells = (
-  draws: Record<keyof typeof product.cells, BindingDraw<Read>> &
-    Readonly<Record<string, BindingDraw<Read>>>,
+  draws: FanCellDraws & Readonly<Record<string, BindingDraw<Read>>>,
 ): Record<string, SheetBinding> =>
   Object.fromEntries(
     Object.entries(sheetCells(product)).map(([name, { domain, home, per, ...cell }]) => {

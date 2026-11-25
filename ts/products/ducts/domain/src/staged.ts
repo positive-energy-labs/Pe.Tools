@@ -1,7 +1,7 @@
 /** What the Work has edit for a write, counted from the document alone. */
 import { workElementId } from "./work-subject.ts";
 import { decode } from "@pe/agent-contracts";
-import { fanWriteSegments } from "@pe/fans-contract/product";
+import { fanWriteSegments, type FanWriteCell } from "@pe/fans-contract/product";
 import type { DuctsApplyInput, DuctsDesign } from "@pe/duct-systems-contract/ducts";
 import type { WorkPath } from "@pe/agent-contracts";
 import type { FansDocument } from "@pe/fans-contract/fans";
@@ -35,14 +35,35 @@ export function fanWriteCells(
 }
 
 /**
+ * How each written Fans cell rides `ducts.apply`: the request rows that carry it and the native write
+ * kind that answers them. `tsc` refuses a cell the declared `writes` lands with no entry here. Null is
+ * the unit role: it rides the store and a `role` write answers it per UniqueId.
+ */
+export const APPLY_ROWS = {
+  roles: null,
+  terminalDrops: ["terminals", "terminal"],
+  componentDrops: ["components", "component"],
+  flows: ["terminalFlows", "terminal-flow"],
+  equipmentFlows: ["equipmentFlows", "equipment-flow"],
+} as const satisfies Record<FanWriteCell, readonly [keyof DuctsApplyInput, string] | null>;
+export type FanApplyRows = NonNullable<(typeof APPLY_ROWS)[FanWriteCell]>[0];
+/** Every written Fans cell that has request rows of its own, with those rows and their write kind. */
+export const fanApplyRows = fanWriteSegments.flatMap((cell) => {
+  const at = APPLY_ROWS[cell];
+  return at ? [{ cell, rows: at[0], kind: at[1] }] : [];
+});
+const isRole = (segment: string) =>
+  fanWriteSegments.some((cell) => cell === segment && APPLY_ROWS[cell] === null);
+
+/**
  * The staged segments the /duct-systems pending count names. A /fans apply writes the Fans Work segments and a
  * scoped rule's fitting coefficients to elements, and roles to the store; `rules` tables and `assumptions`
  * verdicts stay staged in /duct-systems Work until that route's own apply stores them (D9, `rulingsRequest`).
  */
-const WRITTEN = ["rules", "terminalDrops", "componentDrops", "flows", "equipmentFlows"] as const;
-
 const stagedCells = (doc: DuctsDesign | null) =>
-  ([...WRITTEN, "catalogs", "ruleAssignments"] as const).flatMap((segment) =>
+  (
+    ["rules", "catalogs", "ruleAssignments", ...fanApplyRows.map(({ cell }) => cell)] as const
+  ).flatMap((segment) =>
     Object.entries(doc?.[segment] ?? {}).flatMap(([key, cell]) =>
       cell?.edit ? [{ segment, key, cell }] : [],
     ),
@@ -69,19 +90,12 @@ export function appliedCellPaths(
   const has = (kind: string, id: number) =>
     succeeded.some((write) => write.kind === kind && write.id === id);
   const paths: WorkPath[] = [];
-  for (const [rows, kind, segment] of [
-    [input.terminals, "terminal", "terminalDrops"],
-    [input.components, "component", "componentDrops"],
-    [input.terminalFlows, "terminal-flow", "flows"],
-    [input.equipmentFlows, "equipment-flow", "equipmentFlows"],
-  ] as const)
-    for (const row of rows)
+  for (const { cell, rows, kind } of fanApplyRows)
+    for (const row of input[rows])
       if (has(kind, row.id))
-        paths.push(
-          ...cells.filter(([s, key]) => s === segment && subjects[key] === String(row.id)),
-        );
+        paths.push(...cells.filter(([s, key]) => s === cell && subjects[key] === String(row.id)));
   for (const [segment, key] of cells) {
-    if (segment !== "roles") continue;
+    if (!isRole(segment)) continue;
     const ref = decode(key);
     if (
       ref.ok &&
@@ -109,58 +123,48 @@ export function scopeApplyRequest(
     const rule = fittingRules.get(row.id);
     return rule != null && has("rules", rule);
   });
-  const terminals = request.terminals.filter((row) => has("terminalDrops", row.id));
-  const components = request.components.filter((row) => has("componentDrops", row.id));
-  const equipment = request.equipment;
-  const terminalFlows = request.terminalFlows.filter((row) => has("flows", row.id));
-  const equipmentFlows = request.equipmentFlows.filter((row) => has("equipmentFlows", row.id));
+  const scoped =
+    (rows: FanApplyRows) =>
+    ({ id }: { id: number }) =>
+      fanApplyRows.some((at) => at.rows === rows && has(at.cell, id));
+  // Typed by the table's rows: a cell given new request rows fails here until those rows are scoped.
+  const sent: Pick<DuctsApplyInput, FanApplyRows> = {
+    terminals: request.terminals.filter(scoped("terminals")),
+    components: request.components.filter(scoped("components")),
+    terminalFlows: request.terminalFlows.filter(scoped("terminalFlows")),
+    equipmentFlows: request.equipmentFlows.filter(scoped("equipmentFlows")),
+  };
   const uniqueIds = new Map(
     [...snapshot.nodes, ...snapshot.segments].map((e) => [e.id, e.uniqueId]),
   );
   const merge = (
     key: "instances" | "terminals" | "terminalFlows" | "equipmentFlows",
-    ids: readonly number[],
+    rows: readonly { id: number }[],
   ) => ({
     ...store?.[key],
     ...Object.fromEntries(
       Object.entries(request.store?.[key] ?? {}).filter(([key]) =>
-        ids.some((id) => uniqueIds.get(id) === key),
+        rows.some(({ id }) => uniqueIds.get(id) === key),
       ),
     ),
   });
   const roleKeys = new Set(
     cells.flatMap(([segment, key]) =>
-      segment === "roles" ? [uniqueIds.get(workElementId(snapshot, key))] : [],
+      isRole(segment) ? [uniqueIds.get(workElementId(snapshot, key))] : [],
     ),
   );
   return {
     ...request,
     fittings,
-    terminals,
-    components,
-    equipment,
-    terminalFlows,
-    equipmentFlows,
+    ...sent,
     store: {
       version: 3,
       workRevision: store?.workRevision ?? 0,
       appliedAt: request.store?.appliedAt,
-      instances: merge(
-        "instances",
-        fittings.map((row) => row.id),
-      ),
-      terminals: merge(
-        "terminals",
-        [...terminals, ...components].map((row) => row.id),
-      ),
-      terminalFlows: merge(
-        "terminalFlows",
-        terminalFlows.map((row) => row.id),
-      ),
-      equipmentFlows: merge(
-        "equipmentFlows",
-        equipmentFlows.map((row) => row.id),
-      ),
+      instances: merge("instances", fittings),
+      terminals: merge("terminals", [...sent.terminals, ...sent.components]),
+      terminalFlows: merge("terminalFlows", sent.terminalFlows),
+      equipmentFlows: merge("equipmentFlows", sent.equipmentFlows),
       roles: {
         ...store?.roles,
         ...Object.fromEntries(

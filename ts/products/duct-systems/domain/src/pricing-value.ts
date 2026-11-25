@@ -7,6 +7,7 @@
 import { ductsPricingData } from "@pe/duct-systems-contract/ducts-read";
 import { serveSetting, type SettingTierRead } from "@pe/agent-contracts";
 import { stagedValues, type DuctsDesign } from "@pe/duct-systems-contract/ducts";
+import { fanSubjectCells } from "@pe/fans-contract/product";
 import { DEFAULT_DESIGN_FRICTION_RATE } from "./equivalent-length.ts";
 import { healPlan } from "@pe/ducts-domain/heal";
 import { inferJoints } from "@pe/ducts-domain/proximity";
@@ -17,6 +18,19 @@ import { systemNotes } from "./system-list-search.ts";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { workElementId } from "@pe/ducts-domain/work-subject";
 import { z } from "zod";
+
+/**
+ * Whether a staged value on an element this acquisition did not read refuses the whole read. Only a
+ * drop does. `tsc` refuses a new per-element Fans cell until it is ruled here.
+ */
+const REFUSES_OUTSIDE = {
+  terminalDrops: true,
+  componentDrops: true,
+  flows: false,
+  equipmentFlows: false,
+  ratedEsp: false,
+  roles: false,
+} satisfies Record<(typeof fanSubjectCells)[number], boolean>;
 
 export function pricingValue(
   snapshot: DuctSnapshot,
@@ -30,8 +44,9 @@ export function pricingValue(
   const edit = stagedValues(stored, stored);
   // A staged drop whose subject this acquisition did not read refuses the whole read, as it always
   // has (`workElementId` throws): Work outside the network never reads as a current, unpriced answer.
-  for (const key of [...Object.keys(edit.terminalDrops), ...Object.keys(edit.componentDrops)])
-    workElementId(snapshot, key);
+  for (const cell of fanSubjectCells)
+    if (REFUSES_OUTSIDE[cell])
+      for (const key of Object.keys(edit[cell])) workElementId(snapshot, key);
   return {
     calcs,
     survey: {

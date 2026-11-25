@@ -85,15 +85,17 @@ const settingsCells = Object.fromEntries(
 );
 
 export const losses = documentRecord(ownerBlob("ductLosses"));
+/** A parameter home is one of the named slots: kernel `familyParameter` takes any string, so the slot key is typed here. */
+const slot = (key: (typeof DUCT_PARAMETER_KEYS)[number]) => familyParameter(key);
 export const lossWrites = {
   losses,
   fittingResults: revitEntity(entity("ductLossResults")),
   specificCoefficient: revitEntity(entity("specificCoefficient")),
   specificLoss: revitEntity(entity("specificLoss")),
-  requiredEsp: familyParameter("requiredEsp"),
-  fanFlow: familyParameter("fanFlow"),
-  terminalFlow: familyParameter("terminalFlow"),
-  terminalDrop: familyParameter("terminalDrop"),
+  requiredEsp: slot("requiredEsp"),
+  fanFlow: slot("fanFlow"),
+  terminalFlow: slot("terminalFlow"),
+  terminalDrop: slot("terminalDrop"),
 };
 const snapshotOps = ["ducts.snapshot.walk", "ducts.snapshot.roster", "ducts.tables"] as const;
 export const lossSheetNative = {

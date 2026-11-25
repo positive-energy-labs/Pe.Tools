@@ -1,6 +1,11 @@
 import { nativeResponseDefinitionSchema } from "@pe/host-contracts/native-schemas";
 import type { DuctsApplyPlan } from "@pe/host-contracts/generated";
-import { ductsDocumentSchema, type DuctsRouteDocument } from "@pe/ducts-contract/system-work";
+import {
+  ductsDocumentSchema,
+  ductSystemNameCells,
+  type DuctsRouteDocument,
+} from "@pe/ducts-contract/system-work";
+import { fanSubjectCells } from "@pe/fans-contract/product";
 import { z } from "zod";
 import { uniqueIdSchema } from "@pe/agent-contracts";
 import { cellPatches } from "@pe/agent-contracts/draft";
@@ -41,14 +46,14 @@ export const ductsDesign = (ducts: DuctsRouteDocument | null, fans: FansDocument
 export type StagedCell<V> = { value: V; by: "human" | "pea"; ref: string } | InvalidStagedCell;
 /** A stored cell the host could not read (`{ invalid: reason }`), at its Work location: handed on so the resolver blocks fallback (P-040). */
 export type InvalidStagedCell = { invalid: string; ref: string };
-const stagedOf = <V>(
-  work: "fans" | "duct-systems",
-  segment: string,
-  cells: Record<
-    string,
-    { invalid?: string; edit?: { value?: V; by?: Author; ref?: string } | null } | undefined
-  >,
-) =>
+type Work = "fans" | "duct-systems";
+type Stored<V = unknown> = {
+  invalid?: string;
+  edit?: { value?: V; by?: Author; ref?: string } | null;
+};
+type Segment<V = unknown> = Readonly<Record<string, Stored<V> | undefined>>;
+type ValueIn<S> = S extends Segment<infer V> ? V : never;
+export const stagedOf = <V>(work: Work, segment: string, cells: Segment<V>) =>
   Object.fromEntries<StagedCell<V>>(
     Object.entries(cells).flatMap(([key, cell]): [string, StagedCell<V>][] => {
       if (cell?.invalid)
@@ -68,25 +73,45 @@ const stagedOf = <V>(
           ];
     }),
   );
+// Every staged value, stamped or not: the model's stored rulings are laid under Work as cells no
+// caller wrote (`withStoredRulings`), and `stagedValues` prices them without naming anyone.
+const bareOf = <V>(_work: Work, _segment: string, cells: Segment<V>) =>
+  Object.fromEntries(
+    Object.entries(cells).flatMap(([key, cell]): [string, V][] =>
+      cell?.edit?.value === undefined ? [] : [[key, cell.edit.value]],
+    ),
+  );
+
+/** One entry per declared cell family of a Work, so a cell added to the declaration is staged with no list here. */
+export function families<D, K extends keyof D & string>(
+  read: typeof stagedOf,
+  work: Work,
+  doc: D | null,
+  names: readonly K[],
+): { [S in K]: Record<string, StagedCell<ValueIn<D[S]>>> };
+export function families<D, K extends keyof D & string>(
+  read: typeof bareOf,
+  work: Work,
+  doc: D | null,
+  names: readonly K[],
+): { [S in K]: Record<string, ValueIn<D[S]>> };
+export function families(
+  read: (work: Work, segment: string, cells: Segment) => unknown,
+  work: Work,
+  doc: Readonly<Record<string, Segment>> | null,
+  names: readonly string[],
+) {
+  return Object.fromEntries(names.map((name) => [name, read(work, name, doc?.[name] ?? {})]));
+}
 
 /** Staged edits only, per segment, each as a `StagedCell`. */
 export function stagedDucts(doc: DuctsRouteDocument | null, fans: FansDocument) {
   return {
-    rules: stagedOf("duct-systems", "rules", doc?.rules ?? {}),
     criteria: criteriaLayer(doc ?? {}),
     /** Who staged each criterion and its ref; without it a staged criterion has no author and cannot resolve. */
     criteriaMeta: criteriaMeta(doc ?? {}),
-    kinds: stagedOf("duct-systems", "kinds", doc?.kinds ?? {}),
-    assumptions: stagedOf("duct-systems", "assumptions", doc?.assumptions ?? {}),
-    catalogs: stagedOf("duct-systems", "catalogs", doc?.catalogs ?? {}),
-    ruleAssignments: stagedOf("duct-systems", "ruleAssignments", doc?.ruleAssignments ?? {}),
-    terminalDrops: stagedOf("fans", "terminalDrops", fans.terminalDrops),
-    componentDrops: stagedOf("fans", "componentDrops", fans.componentDrops),
-    ratedEsp: stagedOf("fans", "ratedEsp", fans.ratedEsp),
-    equipmentFlows: stagedOf("fans", "equipmentFlows", fans.equipmentFlows),
-    roles: stagedOf("fans", "roles", fans.roles),
-    flows: stagedOf("fans", "flows", fans.flows),
-    subject: stagedOf("duct-systems", "subject", doc?.subject ?? {}),
+    ...families(stagedOf, "duct-systems", doc, ductSystemNameCells),
+    ...families(stagedOf, "fans", fans, fanSubjectCells),
     labelParameter: doc?.labelParameter?.edit?.value ?? null,
     workingPhase: doc?.workingPhase?.edit?.value ?? null,
   };
@@ -99,28 +124,10 @@ export function stagedDucts(doc: DuctsRouteDocument | null, fans: FansDocument) 
  * resolver, and anything that names an author, reads `stagedDucts`.
  */
 export function stagedValues(doc: DuctsRouteDocument | null, fans: FansDocument) {
-  // Every staged value, stamped or not: the model's stored rulings are laid under Work as cells no
-  // caller wrote (`withStoredRulings`), and this reader prices them without naming anyone.
-  const bare = <V>(cells: Record<string, { edit?: { value?: V } | null } | undefined>) =>
-    Object.fromEntries(
-      Object.entries(cells).flatMap(([key, cell]) =>
-        cell?.edit?.value === undefined ? [] : [[key, cell.edit.value]],
-      ),
-    ) as Record<string, V>;
   return {
     ...stagedDucts(doc, fans),
-    rules: bare(doc?.rules ?? {}),
-    kinds: bare(doc?.kinds ?? {}),
-    assumptions: bare(doc?.assumptions ?? {}),
-    catalogs: bare(doc?.catalogs ?? {}),
-    ruleAssignments: bare(doc?.ruleAssignments ?? {}),
-    terminalDrops: bare(fans.terminalDrops),
-    componentDrops: bare(fans.componentDrops),
-    ratedEsp: bare(fans.ratedEsp),
-    equipmentFlows: bare(fans.equipmentFlows),
-    roles: bare(fans.roles),
-    flows: bare(fans.flows),
-    subject: bare(doc?.subject ?? {}),
+    ...families(bareOf, "duct-systems", doc, ductSystemNameCells),
+    ...families(bareOf, "fans", fans, fanSubjectCells),
   };
 }
 
@@ -133,8 +140,8 @@ export const workingPhaseOf = (doc: DuctsRouteDocument | null) =>
 
 /**
  * What `sheet.plan` and `sheet.apply` send; the host calls the native
- * `ducts.apply.plan` (Read) or `ducts.apply` (ModelWrite). Mirrors the generated `DuctsApply.Req.Request` field for field (the web
- * test pins the two types to each other). Built by the web from the edited cells and Pe's own
+ * `ducts.apply.plan` (Read) or `ducts.apply` (ModelWrite). Mirrors the generated `DuctsApply.Req.Request` field for field
+ * (`tests/product.typecheck.ts` pins the two key sets to each other). Built by the web from the edited cells and Pe's own
  * lookup: one fitting row per instance of an edited rule under the rule's chosen table; the
  * equipment rows carry the complete claim, through the `requiredEsp` slot, and the flow rows the resolved
  * terminal flows (`terminalFlow` slot) and edited `equipmentFlows` (`fanFlow` slot).

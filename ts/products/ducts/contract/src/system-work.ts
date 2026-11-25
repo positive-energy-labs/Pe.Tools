@@ -147,6 +147,17 @@ export const ductSystemCells = {
     record: named,
   }),
 };
+type NameCell = {
+  [K in keyof typeof ductSystemCells]: (typeof ductSystemCells)[K]["per"] extends "name"
+    ? K
+    : never;
+}[keyof typeof ductSystemCells];
+function nameCells(cells: typeof ductSystemCells): NameCell[];
+function nameCells(cells: Readonly<Record<string, { per: string }>>) {
+  return Object.keys(cells).filter((name) => cells[name]?.per === "name");
+}
+/** The keyed cell families, from the declaration: what pricing reads as staged /duct-systems Work. */
+export const ductSystemNameCells = nameCells(ductSystemCells);
 export const ductsDocumentSchema = workSchema(ductSystemCells);
 export type DuctsRouteDocument = z.infer<typeof ductsDocumentSchema>;
 
