@@ -39,7 +39,9 @@ internal static class FamilySnapshotStore {
             var entries = new List<StoredFamilySnapshot>();
             foreach (var record in records) {
                 // Stamp per-family VersionGuid now — we are inside a save-boundary handler, the only
-                // context where the guid is a valid identity (it does not tick per transaction).
+                // context where the guid is a valid identity.
+                // FOOTGUN: A second unsaved edit can change geometry without changing Element.VersionGuid.
+                // See SecondUnsavedWallMoveReusesDocumentGuidAndRollbackRestoresSavedVersion.
                 string versionGuid;
                 try {
                     if (document.GetElement(record.FamilyId.ToElementId()) is not Family family)
