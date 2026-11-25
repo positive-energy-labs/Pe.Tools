@@ -74,6 +74,10 @@ export const LOOK = defineKnobs("scene", "ts/packages/web-kernel/src/scene/groun
     edgeWidth: num("Envelope outline width", 1.1, [0, 4, 0.1], "live", "px"),
     edgeAngle: num("Envelope crease angle", 35, [1, 90, 1], "live", "deg"),
   },
+  obstacle: {
+    // What a subject ran into: never the shell's ink (envelope) nor hover's (lit).
+    colour: colour("Obstacle ink", "caution"),
+  },
   ports: {
     width: num("Port stroke", 2, [0.5, 6, 0.25], "live", "px"),
     opacity: num("Port alpha", 0.95, [0, 1, 0.01]),
@@ -197,6 +201,7 @@ export function sceneGrounds(mount: Element, look: Look) {
     ink,
     subject,
     shell: inkOr(look.shell.colour, mount, () => inkOf("ink-2", mount)),
+    obstacle: inkOr(look.obstacle.colour, mount, () => inkOf("caution", mount)),
     context: inkOr(look.veil.colour, mount, () => inkOf("ink-mute", mount).offsetHSL(0, -1, 0)),
     damage: inkOr(look.damage.colour, mount, () => inkOf("alarm", mount)),
     lights: {

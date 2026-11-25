@@ -44,8 +44,9 @@ export type SceneInstance = {
 };
 
 /** How the picture treats one instance. Default (no paintOf): focus → subject, else context.
- * The closed set the scene owns; damage and selection are scene states, not paint. */
-export type Tier = "subject" | "stub" | "envelope" | "context";
+ * The closed set the scene owns; damage and selection are scene states, not paint. `obstacle` is
+ * an element a subject ran into (2026-11-24 ruling): drawn solid like a subject, in its own ink. */
+export type Tier = "subject" | "stub" | "envelope" | "obstacle" | "context";
 /** Kind picks the hue (the `kinds` table), tier picks the rung, `key` is the instance-ish
  * identity within a kind (a Revit system name) that orders rungs among same-kind systems. */
 export type Paint = {
