@@ -106,7 +106,7 @@ async function readFamiliesProgressively(
       // Cancel bypasses the per-session FIFO; the owning calls settle before cleanup.
       await Promise.allSettled(
         [...active].map(([requestId, target]) =>
-          runEffect(bridge.invoke(CANCEL_OPERATION_KEY, { requestId }, null, target.session)),
+          runEffect(bridge.invoke(CANCEL_OPERATION_KEY, { requestId }, null, target.session, undefined, undefined, { kind: "unkeyed" })),
         ),
       );
     },
@@ -154,7 +154,7 @@ async function readFamiliesProgressively(
     active.set(requestId, target);
     try {
       const reply = await runEffect(
-        bridge.invoke(OP, input, null, target.session, target.openId, requestId),
+        bridge.invoke(OP, input, null, target.session, target.openId, requestId, { kind: "unkeyed" }),
       );
       assertFresh(marks, document, capturedAt);
       return reply.value as Matrix;

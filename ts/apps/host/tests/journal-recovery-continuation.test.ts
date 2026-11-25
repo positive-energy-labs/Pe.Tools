@@ -32,6 +32,9 @@ test.each([
   { later: null, pea: false, crash: true, cut: "after" },
   // The attempt's own retirement throws once: no crash, and a healthy boot still drains it.
   { later: null, pea: false, crash: false, cut: "attempt" },
+  { later: null, pea: false, crash: false, cut: "later-throw" },
+  { later: null, pea: false, crash: true, cut: "later-throw" },
+  { later: null, pea: false, crash: true, cut: "partial" },
 ] as const)(
   "registered settings.write retires its Work at boot after a crash: %j",
   async ({ later, pea, crash, cut }) => {
@@ -97,6 +100,45 @@ test.each([
         observed.revision,
       );
       if (!staged.ok) throw Error(JSON.stringify(staged));
+      if (cut === "later-throw") {
+        const bind = owner.bindCommands.bind(owner);
+        vi.spyOn(owner, "bindCommands").mockImplementation((environment) =>
+          bind({
+            ...environment,
+            resolve: (commandKey) => {
+              const executor = environment.resolve(commandKey);
+              if (commandKey !== "settings.write") return executor;
+              return {
+                ...executor,
+                run: (_context, execution) =>
+                  Effect.gen(function* () {
+                    for (const key of ["first.write", "second.write"])
+                      yield* execution.step("native", key, {}, (id) =>
+                        Effect.promise(async () => {
+                          await owner.markDispatched(id, "bridge");
+                          return { ok: true };
+                        }),
+                      );
+                    return null;
+                  }),
+                retire: (_prepared, outcomes) => {
+                  if (outcomes.length > 1) throw Error("second declaration failed");
+                  return [
+                    {
+                      work: key,
+                      route: "pods",
+                      paths: [
+                        ["fields", "/width"],
+                        ["fields", "/height"],
+                      ],
+                    },
+                  ];
+                },
+              };
+            },
+          }),
+        );
+      }
       bindCommandRuntime(
         owner,
         bridge,
@@ -110,9 +152,12 @@ test.each([
         if (receipt.body.kind !== "action") return;
         const row = receipt.body.value;
         if (
+          !crashBytes &&
           row.state === "running" &&
-          row.steps.length === 1 &&
-          row.steps[0]?.state === "succeeded"
+          (cut === "later-throw"
+            ? row.steps.filter((step) => step.kind === "native" && step.state === "succeeded")
+                .length === 2
+            : row.steps.length === 1 && row.steps[0]?.state === "succeeded")
         ) {
           crashBytes = readFileSync(path);
           workBytes = readdirSync(workDir).map(
@@ -135,27 +180,79 @@ test.each([
       await owner.invoke(admission, { caller, basis: null });
       const attempt = await owner.wait("once");
       refuse.mockRestore();
-      expect(attempt.state).toBe(cut === "attempt" ? "incomplete" : "succeeded");
+      expect(attempt.state).toBe(
+        cut === "attempt" || cut === "later-throw" ? "incomplete" : "succeeded",
+      );
+      if (cut === "later-throw") {
+        expect(attempt.retirements).toEqual([
+          {
+            work: key,
+            route: "pods",
+            paths: [
+              ["fields", "/width"],
+              ["fields", "/height"],
+            ],
+          },
+        ]);
+        expect(attempt.steps).toContainEqual(
+          expect.objectContaining({
+            key: "work.retirement-declaration",
+            state: "failed",
+            error: "second declaration failed",
+          }),
+        );
+      }
       unsubscribe();
       // A settled-incomplete attempt carries no success snapshot.
       const originalSnapshot = (await owner.list(undefined, "once"))[0]!.snapshots?.[0];
       await owner.close();
-      expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ width: 13, height: 14 });
+      const expectedFile = cut === "later-throw" ? { width: 1 } : { width: 13, height: 14 };
+      expect(JSON.parse(await readFile(file, "utf8"))).toEqual(expectedFile);
       const landed = await stat(file, { bigint: true });
       if (crash) {
         expect(crashBytes).toBeDefined();
         expect(workBytes.length).toBeGreaterThan(0);
         // Exact producer bytes at the file commit, before either retirement or basis publication.
         const bytes =
-          cut === "legacy"
+          cut === "legacy" || cut === "partial"
             ? crashBytes
                 ?.toString()
                 .split("\n")
                 .map((line) => {
                   if (!line) return line;
                   const entry = JSON.parse(line);
-                  if (entry.receipt?.body?.kind === "action")
-                    delete entry.receipt.body.value.retirements;
+                  if (entry.receipt?.body?.kind === "action") {
+                    const row = entry.receipt.body.value;
+                    if (cut === "legacy") delete row.retirements;
+                    if (
+                      cut === "partial" &&
+                      row.steps.some((step: { state: string }) => step.state === "succeeded")
+                    ) {
+                      row.state = "incomplete";
+                      row.error = "Interrupted while retiring";
+                      row.status = 503;
+                      row.result = null;
+                      const first = {
+                        ...key,
+                        work: memberWork({ pod: "design", path: "other.json" }),
+                      };
+                      row.retirements = [
+                        { work: first, route: "pods", paths: [["fields", "/width"]] },
+                        { work: key, route: "pods", paths: [["fields", "/height"]] },
+                      ];
+                      row.steps.push({
+                        id: "retired-width",
+                        kind: "publication",
+                        key: "work.retire",
+                        state: "succeeded",
+                        input: row.retirements[0],
+                        result: {
+                          retired: [["fields", "/width"]],
+                          fulfilled: [["fields", "/width"]],
+                        },
+                      });
+                    }
+                  }
                   return JSON.stringify(entry);
                 })
                 .join("\n")
@@ -271,6 +368,7 @@ test.each([
                 kind: "publication",
                 key: "work.retire",
                 state: "succeeded",
+                ...(cut === "partial" ? { input: { paths: [["fields", "/height"]] } } : {}),
               });
               expect(row.state).not.toBe("running");
               return row;
@@ -278,7 +376,20 @@ test.each([
             { timeout: 10_000 },
           )
         : (await restarted.list(undefined, "once"))[0]!;
-      expect(recovered.state).toBe(drains ? "incomplete" : "succeeded");
+      expect(recovered.state).toBe(drains || cut === "later-throw" ? "incomplete" : "succeeded");
+      if (cut === "later-throw")
+        expect(recovered.steps).toContainEqual(
+          expect.objectContaining({
+            key: "work.retirement-declaration",
+            state: "failed",
+            error: "second declaration failed",
+          }),
+        );
+      if (cut === "partial")
+        expect(recovered.steps.at(-1)).toMatchObject({
+          key: "work.retire",
+          input: { paths: [["fields", "/height"]] },
+        });
       expect(reentries).not.toHaveBeenCalled();
       if (cut !== "declaration") expect(retire).not.toHaveBeenCalled();
       if (drains) {
@@ -288,13 +399,16 @@ test.each([
       const retired = settingsRouteState.schema.parse((await restoredWork.read(key, "pods"))!.doc);
       expect(retired.fields["/height"]?.edit).toBeNull();
       if (later) expect(retired.fields["/width"]?.edit).toMatchObject({ value: 21, by: later });
-      else if (cut === "after") expect(retired.fields["/width"]?.edit).toMatchObject({ value: 13 });
+      else if (cut === "after" || cut === "partial")
+        expect(retired.fields["/width"]?.edit).toMatchObject({ value: 13 });
       else expect(retired.fields["/width"]?.edit).toBeNull();
       // The file was written once, before the crash; finishing never writes it again.
-      expect(recovered.steps.filter((step) => step.key === "pod.member.save")).toHaveLength(1);
-      expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ width: 13, height: 14 });
+      expect(recovered.steps.filter((step) => step.key === "pod.member.save")).toHaveLength(
+        cut === "later-throw" ? 0 : 1,
+      );
+      expect(JSON.parse(await readFile(file, "utf8"))).toEqual(expectedFile);
       expect((await stat(file, { bigint: true })).mtimeNs).toBe(landed.mtimeNs);
-      if (cut !== "attempt")
+      if (cut !== "attempt" && cut !== "later-throw")
         expect(originalSnapshot).toMatchObject({ address: key, workRevision: staged.revision });
       // Its one retirement is spent: two further boots neither retire it again nor add a revision.
       await restarted.reconcile();
@@ -311,7 +425,7 @@ test.each([
         );
         await restarted.reconcile();
         expect((await restarted.list(undefined, "once"))[0]!.state).toBe(
-          drains ? "incomplete" : "succeeded",
+          drains || cut === "later-throw" ? "incomplete" : "succeeded",
         );
         await restarted.close();
         expect(await readFile(path)).toEqual(settledBytes);

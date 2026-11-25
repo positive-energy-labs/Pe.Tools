@@ -15,6 +15,7 @@ const partialIdentity =
   /\bPartial\s*<.*(?:DocumentActTarget|DocumentKey|OpenFence|HostSessionScope|["'](?:key|documentKey|documentAct|identity|fence|basis)["'])/;
 const optionalIdentityType =
   /\?\s*:\s*(?:DocumentKey\b|OpenFence\b|HostSessionScope\[["']documentKey["']\])/;
+const implicitBridgeIdentity = /\bPick\s*<\s*HostSessionScope\b|:\s*BridgeReadSelection\s*=/;
 const fenceFallback = /\?\?\s*document\??\.fence\b/;
 const retainedPermission = /^\/\/ Greenfield exception: no writer emits this kind/;
 const retainedText = /"Legacy Full-access approval is historical evidence only/;
@@ -85,6 +86,7 @@ test("compatibility comments and optional identity allowances can only shrink", 
         partialSchema.test(line) ||
         partialIdentity.test(line) ||
         optionalIdentityType.test(line) ||
+        implicitBridgeIdentity.test(line) ||
         fenceFallback.test(line) ||
         retainedPermission.test(line) ||
         retainedText.test(line) ||

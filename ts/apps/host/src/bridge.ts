@@ -82,7 +82,7 @@ export function readBridge<A = unknown>(
   input: unknown,
   requestId?: string,
 ) {
-  return bridge.invoke(key, input, null, target.session, target.openId ?? null, requestId).pipe(
+  return bridge.invoke(key, input, null, target.session, target.openId ?? null, requestId, { kind: "unkeyed" }).pipe(
     Effect.map(({ value }) => value as A),
     Effect.mapError((error) => {
       switch (error._tag) {

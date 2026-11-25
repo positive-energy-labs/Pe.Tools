@@ -1409,9 +1409,9 @@ export const pagesRoute = (
         }
       });
       // One registration claims the bare `/pages` too (a second `add` is refused at boot; see captures).
-      const files = requireHostMount("*", "/pages/*");
+      const files = requireHostMount("*", "/pages/*", "File");
       yield* router.add(files.method, files.path, handler);
-      const legacyExport = requireHostMount("GET", peRoutes["page.export"].path);
+      const legacyExport = requireHostMount("GET", peRoutes["page.export"].path, "File");
       yield* router.add(legacyExport.method, legacyExport.path, handler);
       for (const route of Object.values(httpRoutes)) {
         if (route.owner !== "pages") continue;

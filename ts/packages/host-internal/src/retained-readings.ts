@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   canonicalRouteInput,
   documentRefSchema,
+  type DocumentActTarget,
   type RetainedReadingEnvelope,
 } from "@pe/agent-contracts";
 import type { ProductDeclaration } from "@pe/agent-contracts/product";
@@ -124,11 +125,13 @@ export function retainedCallSubject(input: NativeReadInput): RetainedRequest {
 const readingKey = (request: RetainedRequest) => canonicalRouteInput(request);
 
 export type NativeResult = Effect.Success<ReturnType<RevitBridge["Service"]["invoke"]>>;
+type RetainedTarget = Omit<NativeResult["target"], "documentKey">;
 export type RetainedBody = {
   json: string;
   version: string;
   nativeRequestId: string;
-  target: NativeResult["target"];
+  target: RetainedTarget;
+  ranOn: DocumentActTarget | null;
   nativeTakingId?: string;
 };
 export type RetainedReadOptions = {
@@ -261,7 +264,13 @@ export class RetainedReadings {
     this: RetainedReadings,
     request: RetainedRequest,
     acquire: Effect.Effect<
-      NativeResult & { nativeRequestId: string; nativeTakingId?: string },
+      {
+        value: unknown;
+        target: RetainedTarget;
+        nativeRequestId: string;
+        nativeTakingId?: string;
+        ranOn?: DocumentActTarget | null;
+      },
       E,
       R
     >,
@@ -323,7 +332,7 @@ export class RetainedReadings {
           "Reading exceeds the shared reading byte budget; the body was not clipped",
         );
       const { value: _, ...native } = result;
-      const body: RetainedBody = { ...native, json, version: revision };
+      const body: RetainedBody = { ...native, json, version: revision, ranOn: native.ranOn ?? null };
       // Acquisition readers keep their own taking; only cache hits above reuse a peer's body.
       yield* options.source?.beforeReady?.(body) ?? Effect.void;
       // Metadata capture can await disk; a change still retires this revision.

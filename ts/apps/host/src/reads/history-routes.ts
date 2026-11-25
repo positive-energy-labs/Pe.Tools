@@ -32,7 +32,7 @@ export const historyRoutes = (history?: History) =>
           });
         return history;
       };
-      const reading = requireHostMount("GET", "/pe/history");
+      const reading = requireHostMount("GET", "/pe/history", "Reading");
       yield* router.add(reading.method, reading.path, (request) =>
         Effect.andThen(
           local,
@@ -47,7 +47,7 @@ export const historyRoutes = (history?: History) =>
           }),
         ).pipe(Effect.map(HttpServerResponse.jsonUnsafe)),
       );
-      const act = requireHostMount("POST", "/pe/history");
+      const act = requireHostMount("POST", "/pe/history", "Act");
       yield* router.add(act.method, act.path, (request) =>
         Effect.gen(function* () {
           yield* local;

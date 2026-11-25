@@ -137,7 +137,7 @@ effectTest("dispatcher records only the open confirmed by the script reply", () 
             { scriptContent: "Result(1);", permissionMode: "ReadOnly" },
             selectedAct,
             target.session,
-            target.openId,
+            target.openId, undefined, { kind: "unkeyed" },
           )
           .pipe(Effect.provideService(NativeReadRecorder, recorded)),
       );
@@ -200,7 +200,7 @@ async function withCall(
             key === "revit.detail.elements"
               ? { documentTitle: "Other", entries: [] }
               : { status: "Succeeded" },
-          target: { session: "bridge-a", document: null },
+          target: { session: "bridge-a", document: null, documentKey: null },
         };
       }),
   });

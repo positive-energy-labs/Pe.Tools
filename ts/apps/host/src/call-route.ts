@@ -25,7 +25,7 @@ import { NATIVE_BODY_VERSION_HEADER } from "@pe/agent-contracts";
 import { readingBasisHeaders } from "@pe/mcps/product-contracts";
 import { receiptsForWork } from "@pe/agent-contracts";
 import { commandTool } from "@pe/mcps/product-actions";
-import type { Caller } from "@pe/agent-contracts";
+import type { Caller, DocumentActTarget } from "@pe/agent-contracts";
 import { ADMISSION_RESEND_HEADER, actionAdmissionSchema, workKeySchema } from "@pe/agent-contracts";
 import { addressSchema, documentRefSchema, actionStatusSchema } from "@pe/agent-contracts";
 
@@ -558,7 +558,7 @@ function callRoutes(
                   bridgeSessionId,
                   openDocumentId,
                   requestId,
-                  openDocumentId === null ? undefined : scope.documentKey,
+                  (openDocumentId === null ? undefined : scope.documentKey) ?? { kind: "unkeyed" },
                 );
       // A joined Read names the dispatch that actually ran, never this caller's unsent id.
       const nativeRequestId =
@@ -572,7 +572,9 @@ function callRoutes(
       // Every /call response names the target it actually ran against, so a tool card can show
       // what was touched rather than the selector that was typed. Headers, not a payload wrapper.
       // A TS-only op touched no Revit, so it stamps nothing rather than the latest session.
-      const headers = result.target ? resolvedTargetHeaders(result.target) : {};
+      const headers = result.target
+        ? resolvedTargetHeaders({ documentKey: null, ...result.target })
+        : {};
       if (!op.tsOnly && !entry.cancel) headers["x-pe-native-request-id"] = nativeRequestId;
       // One header for both stores: a kept reading's id, or the picture taken by this call.
       if (captureId) headers["x-pe-capture-id"] = captureId;
@@ -608,7 +610,7 @@ function callRoutes(
       }),
     );
   });
-  const familiesDoor = requireHostMount("GET", "/families/readings");
+  const familiesDoor = requireHostMount("GET", "/families/readings", "Reading");
   const familiesReadings = HttpRouter.add(familiesDoor.method, familiesDoor.path, (req) => {
     return RevitBridge.use(() =>
       Effect.tryPromise({
@@ -879,10 +881,10 @@ function callRoutes(
       ? {
           ...bridge,
           invoke: (operation, input, act, session, open, request) =>
-            bridge.invoke(operation, input, act, session, open, request, target.key),
+            bridge.invoke(operation, input, act, session, open, request, target.key ?? { kind: "unkeyed" }),
         }
       : bridge;
-  const familyDoor = requireHostMount("*", "/family/readings");
+  const familyDoor = requireHostMount("*", "/family/readings", "Reading");
   const familyReadings = HttpRouter.add(familyDoor.method, familyDoor.path, (req) =>
     RevitBridge.use((bridge) =>
       Effect.flatMap(req.method === "POST" ? req.json : Effect.succeed<Schema.Json>(null), (body) =>
@@ -917,7 +919,7 @@ function callRoutes(
       ),
     ),
   );
-  const scheduleDoor = requireHostMount("POST", "/schedules/readings");
+  const scheduleDoor = requireHostMount("POST", "/schedules/readings", "Reading");
   const scheduleReadings = HttpRouter.add(scheduleDoor.method, scheduleDoor.path, (req) =>
     RevitBridge.use((bridge) =>
       Effect.flatMap(req.json, (body) =>
@@ -1327,7 +1329,7 @@ const podContext = Effect.fnUntraced(function* (
     invokeBridge: (key, payload) =>
       // Pod composition reads only (`pod.member.compose`, `settings.*`): no act.
       bridge
-        .invoke(key, payload, null, session.sessionId)
+        .invoke(key, payload, null, session.sessionId, undefined, undefined, { kind: "unkeyed" })
         .pipe(Effect.map((result) => result.value)),
   } satisfies PodContext;
 });
@@ -1477,6 +1479,7 @@ function executeGatewayLocal(
 const nativeReadDoor = requireHostMount(
   nativeReadResolveEndpoint.method,
   nativeReadResolveEndpoint.path,
+  "Reading",
 );
 export const nativeReadResolveRoute = HttpRouter.add(
   nativeReadDoor.method,
@@ -1533,6 +1536,8 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
   },
 ) {
   const native = yield* HostNativeRead;
+  const { caller } = yield* RequestIdentity;
+  const recorder = yield* NativeReadRecorder;
   const input: NativeReadInput = { ...rawInput, scope: JSON.parse(JSON.stringify(rawInput.scope)) };
   // Replay admits the caller before reading a failed basis; it has no native acquisition to resolve.
   const replaying = source.basis?.replaying;
@@ -1555,7 +1560,12 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
     .read(
       subject,
       Effect.gen(function* () {
-        const answer = yield* native.read(input);
+        let ranOn: DocumentActTarget | null = null;
+        const answer = yield* native.read(input).pipe(
+          Effect.provideService(NativeReadRecorder, (act) => {
+            ranOn = act;
+          }),
+        );
         if (canonicalRouteInput(answer.actualTarget) !== canonicalRouteInput(target))
           return yield* new InvalidRead({
             message: "Retained response changed its admitted target",
@@ -1578,6 +1588,7 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
           value: answer.value,
           nativeRequestId: answer.nativeRequestId,
           nativeTakingId,
+          ranOn,
           target: capturedTarget ?? {
             session: input.scope.bridgeSessionId!,
             document: document?.address ?? null,
@@ -1611,10 +1622,11 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
     try: () => owner.assertCurrent(subject, shared.version),
     catch: retainedReadFailure,
   });
+  if (!replaying && shared.ranOn) (recorder ?? ((act) => recordRead(caller, act)))(shared.ranOn);
   return Response.text(shared.json, {
     headers: {
       "content-type": "application/json",
-      ...resolvedTargetHeaders(shared.target),
+      ...resolvedTargetHeaders({ ...shared.target, documentKey: null }),
       "x-pe-native-request-id": shared.nativeRequestId,
       [NATIVE_BODY_VERSION_HEADER]: shared.version,
       [RETAINED_REUSED_HEADER]: String(shared.reused),

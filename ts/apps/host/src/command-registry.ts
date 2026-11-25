@@ -112,6 +112,8 @@ function localMounts() {
     { ...nativeReadResolveEndpoint, kind: "Reading" },
     { method: "GET", path: peRoutes["page.export"].path, kind: "File" },
     { method: "*", path: "/pages/*", kind: "File" },
+    { method: "GET", path: "/captures/*", kind: "File" },
+    { method: "GET", path: "/captures/:asset", kind: "File" },
     { method: "GET", path: "/instances/readings", kind: "Reading" },
     { method: "GET", path: BRIDGE_PATH, kind: "Act" },
     { method: "GET", path: "/schemas/settings/*", kind: "Reading" },
@@ -119,6 +121,7 @@ function localMounts() {
     { method: "GET", path: "/host/install", kind: "Reading" },
     { method: "GET", path: "/*", kind: "Reading" },
     { method: "*", path: "/*", kind: "Reading" },
+    { method: "*", path: "/*", kind: "File", surface: "recorded-spa" },
     { method: "*", path: BRIDGE_PATH, kind: "Reading" },
     { method: "*", path: "/schemas/settings/*", kind: "Reading" },
     { method: "*", path: "/host/install", kind: "Reading" },
@@ -142,12 +145,21 @@ export function requirePeMount(method: string, path: string, expected?: HostDoor
 export function requireHostMount(
   method: Parameters<HttpRouter.HttpRouter["add"]>[0],
   path: Parameters<HttpRouter.HttpRouter["add"]>[1],
-  expected?: HostDoorKind,
+  expected: HostDoorKind,
+  surface?: "recorded-spa",
 ) {
-  const local = localMounts().find((route) => route.method === method && route.path === path);
-  if (!local)
+  if (!expected) throw Error(`Host route ${method} ${path} needs a mount kind`);
+  const local = localMounts().find(
+    (route) =>
+      route.method === method &&
+      route.path === path &&
+      ("surface" in route ? route.surface : undefined) === surface,
+  );
+  if (!local) {
+    if (surface) throw Error(`Undeclared host route: ${surface} ${method} ${path}`);
     return { ...requirePeMount(method, path, expected), address: [method, path] as const };
-  if (expected && local.kind !== expected) {
+  }
+  if (local.kind !== expected) {
     const article = local.kind === "Act" ? "an" : "a";
     throw Error(
       `Host route ${method} ${path} declares ${article} ${local.kind}, expected ${expected}`,
@@ -285,7 +297,7 @@ export function commandRegistry(
   // `cancelled: false` says only that Revit holds no in-flight request by this id (done, or not yet
   // sent); the saved Stop still fences the next step, so it is an answer, not a failure.
   const cancel = (requestId: string) =>
-    Effect.map(bridge.invoke(CANCEL_OPERATION_KEY, { requestId }, null), ({ value }) => value);
+    Effect.map(bridge.invoke(CANCEL_OPERATION_KEY, { requestId }, null, undefined, undefined, undefined, { kind: "unkeyed" }), ({ value }) => value);
   const complete = (entry: CommandExecutor, key?: string): CommandExecutor => {
     const definition = entry.definition;
     return {

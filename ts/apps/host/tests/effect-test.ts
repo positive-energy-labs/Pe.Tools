@@ -119,8 +119,41 @@ export const registryService = (): RunRegistry["Service"] => {
 };
 
 /** {@link RevitBridgeDetached} as a value, built in a scope the running test closes. */
-export const detachedBridge = (overrides?: Partial<RevitBridge["Service"]>) =>
-  Context.get(testScoped(RevitBridgeDetached(overrides)), RevitBridge);
+type BridgeFixture = RevitBridge["Service"];
+type InvokeFixture = BridgeFixture["invoke"];
+type InvokeResult = Effect.Success<ReturnType<InvokeFixture>>;
+type FixtureTarget = Omit<InvokeResult["target"], "documentKey"> &
+  Partial<Pick<InvokeResult["target"], "documentKey">>;
+export const detachedBridge = ({
+  invoke,
+  ...overrides
+}: Partial<Omit<BridgeFixture, "invoke">> & {
+  invoke?: (
+    ...args: Parameters<InvokeFixture>
+  ) => Effect.Effect<
+    { value: unknown; target: FixtureTarget },
+    Effect.Error<ReturnType<InvokeFixture>>
+  >;
+} = {}) =>
+  Context.get(
+    testScoped(
+      RevitBridgeDetached({
+        ...overrides,
+        ...(invoke
+          ? {
+              invoke: (...args) =>
+                invoke(...args).pipe(
+                  Effect.map(({ value, target }) => ({
+                    value,
+                    target: { ...target, documentKey: target.documentKey ?? null },
+                  })),
+                ),
+            }
+          : {}),
+      }),
+    ),
+    RevitBridge,
+  );
 
 type DocumentView = BridgeStateSnapshot["openDocuments"][number];
 const emptyState = {
