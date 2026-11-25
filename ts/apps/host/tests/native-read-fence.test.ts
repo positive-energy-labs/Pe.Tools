@@ -1,13 +1,11 @@
 import { Context, Deferred, Effect, Fiber, Layer, Schema } from "effect";
 import { expect } from "vite-plus/test";
-import { addressSchema, type DocumentActTarget } from "@pe/agent-contracts";
+import type { DocumentActTarget } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
 import type { DoorFailure, NativeAnswer } from "@pe/host-internal/request-contracts";
-import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
-import { HostNativeRead } from "@pe/host-internal/native-read";
-import { RetainedReadings } from "@pe/host-internal/retained-readings";
+import { admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import {
   fixtureDocumentKey,
   fixtureFence,
@@ -17,7 +15,6 @@ import { NativeReads } from "../src/native-reads.ts";
 import { recordRead, writeAct } from "../src/read-fences.ts";
 import { pea } from "./callers.ts";
 import { detachedBridge, effectTest } from "./effect-test.ts";
-import { retainedNativeRead } from "../src/call-route.ts";
 
 // PU-11: a shared NativeReads flight records, per joined caller, the open its reply ran on.
 const ref = { session: "session", openId: "open-a" };
@@ -77,66 +74,14 @@ const harness = Effect.gen(function* () {
   return { reads: Context.get(services, NativeReads), claims, reply, read };
 });
 
-effectTest("a retained cache hit fences the agent's write unless recording is suppressed", () =>
+effectTest("a native read refuses an open without a document key", () =>
   Effect.gen(function* () {
-    const owner = new RetainedReadings();
-    const actualTarget = {
-      processIncarnation: descriptor.processIncarnation,
-      openDocumentLifetime: descriptor.openDocumentLifetime,
-    };
-    let reads = 0;
-    const read = retainedNativeRead(
-      owner,
-      {
-        key: "ducts.snapshot.roster",
-        input: { selector: { kind: "roster" } },
-        scope: { bridgeSessionId: ref.session, openDocumentId: ref.openId },
-      },
-      {},
-      {
-        document: () =>
-          Effect.succeed({ ...ref, key: ranOn.key, address: addressSchema.parse("C:/model.rvt") }),
-        basis: undefined,
-      },
-    ).pipe(
-      Effect.provideService(HostNativeRead, {
-        resolve: () => Effect.succeed({ ...descriptor, normalizedInput: "{}" }),
-        read: () =>
-          Effect.gen(function* () {
-            const identity = yield* RequestIdentity;
-            const recorder = yield* NativeReadRecorder;
-            (recorder ?? ((act) => recordRead(identity.caller, act)))(ranOn);
-            return {
-              value: {},
-              nativeRequestId: `native-${++reads}`,
-              actualTarget,
-              freshness: { freshnessGeneration: "generation:0" },
-              cost: {},
-              outcome: "committed" as const,
-            };
-          }),
-      }),
-    );
-    const agent = pea("retained-fence");
-    yield* read.pipe(
-      Effect.provideService(
-        RequestIdentity,
-        admittedRequestIdentity({ kind: "human", via: "local" }, {}),
-      ),
-    );
-    const cached = yield* read.pipe(
-      Effect.provideService(RequestIdentity, admittedRequestIdentity(agent, {})),
-    );
-    expect(cached.headers["x-pe-reading-reused"]).toBe("true");
-    expect(reads).toBe(1);
-    expect(writeAct(agent, target, false)).toEqual(ranOn);
-
-    const noRecord = pea("retained-no-record");
-    yield* read.pipe(
-      Effect.provideService(RequestIdentity, admittedRequestIdentity(noRecord, {})),
-      Effect.provideService(NativeReadRecorder, null),
-    );
-    expect(() => writeAct(noRecord, target, false)).toThrow("Read this document before writing it");
+    const { reads, reply, read } = yield* harness;
+    yield* reply;
+    const failure = yield* reads
+      .join(read, ref.session, null, admittedRequestIdentity(pea("keyless-open"), {}))
+      .pipe(Effect.flip);
+    expect(failure).toMatchObject({ status: 409, problem: "read.target" });
   }),
 );
 

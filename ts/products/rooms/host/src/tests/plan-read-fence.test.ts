@@ -1,7 +1,8 @@
+import { z } from "zod";
 import { memoryLanding } from "@pe/runtime";
-import { selectedAct } from "../bridge-fixture.ts";
-import { fixtureFence } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
-import { mkdtemp } from "../../../../tests/isolated-home/storage.ts";
+import { selectedAct } from "../../../../../apps/host/tests/bridge-fixture.ts";
+import { fixtureFence } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
+import { mkdtemp } from "../../../../../tests/isolated-home/storage.ts";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,15 +10,25 @@ import { Effect, Queue } from "effect";
 import { expect, test, vi } from "vite-plus/test";
 import { RouteWorkspace } from "@pe/runtime";
 import { regionCode, roomsWork } from "@pe/rooms-contract/product";
-import { captureStore, settle, testRegistry, testDocumentMarks } from "../effect-test.ts";
-import { fixtureNative } from "../fixture-native.ts";
-import { withRoomsSheet } from "@pe/rooms-host/tests/rooms-sheet";
-import { nativeRecordingRequest } from "../native-recordings.ts";
+import {
+  captureStore,
+  settle,
+  testRegistry,
+  testDocumentMarks,
+} from "../../../../../apps/host/tests/effect-test.ts";
+import { fixtureNative } from "../../../../../apps/host/tests/fixture-native.ts";
+import { withRoomsSheet } from "./rooms-sheet.ts";
+import { nativeRecordingRequest } from "../../../../../apps/host/tests/native-recordings.ts";
 import { receiptStampSchema } from "@pe/agent-contracts";
 import { randomUUID } from "node:crypto";
-import { journalAt } from "../effect-test.ts";
-import { writeAct } from "../../src/read-fences.ts";
-import { bindControl } from "../../src/control.ts";
+import { journalAt } from "../../../../../apps/host/tests/effect-test.ts";
+import { writeAct } from "../../../../../apps/host/src/read-fences.ts";
+import { bindControl } from "../../../../../apps/host/src/control.ts";
+
+const recordedRegions = () =>
+  z
+    .array(z.object({ uniqueId: z.string(), name: z.string() }))
+    .parse(nativeRecordingRequest("fresh-rooms.write").regions);
 
 // Owner ruling 5: Pea's own plan read, never a seeded one, fences its write.
 test.each(["live", "reopened"] as const)(
@@ -28,10 +39,7 @@ test.each(["live", "reopened"] as const)(
     try {
       const socket = await native.connect();
       const key = { binding: "document" as const, target: selectedAct.key, route: "rooms" };
-      const regions = nativeRecordingRequest("fresh-rooms.write").regions as {
-        uniqueId: string;
-        name: string;
-      }[];
+      const regions = recordedRegions();
       native.reportTrackedRooms(regions.map(({ uniqueId }) => uniqueId));
       let state: unknown;
       const work = withRoomsSheet(
@@ -66,7 +74,9 @@ test.each(["live", "reopened"] as const)(
         value: { edit: { value: r.name } },
       }));
       await work.publish(key, "rooms", updates, 0);
-      const revision = (await work.read(key, "rooms"))!.revision;
+      const staged = await work.read(key, "rooms");
+      if (!staged) throw Error("Missing staged Work");
+      const revision = staged.revision;
       const submit = async (
         id: string,
         command: string,
@@ -100,7 +110,8 @@ test.each(["live", "reopened"] as const)(
       // plan still binds (a new openId is refused earlier, preview.stale). The client sends the live fence.
       // The plan seal also refuses this (it did at a3346240); the recorded read must not admit it.
       const reopened = { ...selectedAct, fence: fixtureFence({ openId: "open-2" }) };
-      const live = (await settle(native.bridge.snapshot(socket.target.session))).state!;
+      const live = (await settle(native.bridge.snapshot(socket.target.session))).state;
+      if (!live) throw Error("Missing open document inventory");
       const openDocuments = live.openDocuments.map((row) =>
         row.openId === "selected-open" ? { ...row, fence: reopened.fence } : row,
       );
@@ -112,7 +123,7 @@ test.each(["live", "reopened"] as const)(
       );
       await vi.waitFor(async () =>
         expect(
-          (await settle(native.bridge.snapshot(socket.target.session))).state!.openDocuments.some(
+          (await settle(native.bridge.snapshot(socket.target.session))).state?.openDocuments.some(
             (row) => row.fence?.openId === "open-2",
           ),
         ).toBe(true),
@@ -169,10 +180,7 @@ async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
   try {
     let socket = await native.connect();
     const key = { binding: "document" as const, target: selectedAct.key, route: "rooms" };
-    const regions = nativeRecordingRequest("fresh-rooms.write").regions as {
-      uniqueId: string;
-      name: string;
-    }[];
+    const regions = recordedRegions();
     native.reportTrackedRooms(regions.map(({ uniqueId }) => uniqueId));
     let state: unknown;
     const work = withRoomsSheet(
@@ -202,7 +210,9 @@ async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
       });
       return native.journal.wait(id);
     };
-    const a = regionCode(regions[0]!.uniqueId);
+    const [region] = regions;
+    if (!region) throw Error("Missing recorded region");
+    const a = regionCode(region.uniqueId);
     await work.publish(
       key,
       "rooms",
@@ -212,7 +222,9 @@ async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
       })),
       0,
     );
-    const revision = (await work.read(key, "rooms"))!.revision;
+    const staged = await work.read(key, "rooms");
+    if (!staged) throw Error("Missing staged Work");
+    const revision = staged.revision;
     expect(await submit("plan", "sheet.plan", revision)).toMatchObject({ state: "succeeded" });
     const executor = binding.mock.lastCall?.[0].resolve("sheet.apply");
     if (!executor?.retire) throw Error("No retirement declaration");
@@ -305,7 +317,8 @@ async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
     }
     const drained = await owner.recover("apply");
     expect(drained.steps.at(-1)).toMatchObject({ key: "work.retire", state: "succeeded" });
-    const after = (await work.read(key, "rooms"))!;
+    const after = await work.read(key, "rooms");
+    if (!after) throw Error("Missing retired Work");
     expect(roomsWork.schema.parse(after.doc).name[a]?.edit).toBeNull();
     expect(declare).toHaveBeenCalledTimes(scenario === "second-boot" ? 0 : 1);
     if (scenario === "second-boot" || crashes) await owner.close();
