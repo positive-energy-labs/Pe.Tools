@@ -131,7 +131,6 @@
   padding: 0.35rem 0.6rem;
   /* The kit's card material, in its tokens (the Place card owns the element): laid askew at rest,
      straightened and lifted under the pointer, pressed flat, held when picked up. */
-  background: var(--pe-page);
   box-shadow: var(--card-edge), var(--elevation-1);
   cursor: grab;
   transition:
@@ -139,9 +138,12 @@
     translate var(--motion-release) var(--ease-settle),
     box-shadow var(--motion-release) var(--ease-settle);
 }
+[data-timetable] button[data-tool-card] {
+  background-color: var(--card-paper, var(--pe-page));
+}
 [data-tool-card][data-fresh] {
+  --card-paper: var(--pe-desk);
   box-shadow: var(--card-edge);
-  background: var(--pe-desk);
 }
 [data-tool-card][data-tilt="0"] {
   transform: rotate(-1.1deg);
