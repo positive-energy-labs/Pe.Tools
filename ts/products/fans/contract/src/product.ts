@@ -11,7 +11,7 @@ import {
 import { schemaOf, type Domain, type DomainValue } from "@pe/agent-contracts/slots/sheet";
 import type { Immutable, RouteStatePatch } from "@pe/agent-contracts";
 import { DUCT_UNIT_ROLES, elementSubjectRecord } from "@pe/ducts-contract/duct-inputs";
-import { lossWrites, lossSheetNative, product as ducts } from "@pe/ducts-contract/product";
+import { lossSheetNative, product as ducts, type LossHome } from "@pe/ducts-contract/product";
 import { admissionPreflight } from "./admission.ts";
 import { peaGuide } from "./pea/ducts-skill.ts";
 import { contract } from "@pe/agent-contracts/handle";
@@ -218,7 +218,7 @@ const writes = {
   fanFlow: ["equipmentFlows"],
   terminalFlow: ["flows"],
   terminalDrop: ["terminalDrops"],
-} as const satisfies Record<keyof typeof lossWrites, readonly string[]>;
+} as const satisfies Record<LossHome, readonly string[]>;
 export const product = declare({
   id: "fans",
   says: "Inspect fan paths, inputs and pressure requirements",
@@ -294,7 +294,7 @@ export const product = declare({
     },
   },
   guide: peaGuide,
-  preflights: [admissionPreflight(workSchema(fanCells, elementSubjectRecord))],
+  preflights: [admissionPreflight((): FansWorkSchema => product.work.schema)],
 });
 export const fanWriteSegments = Object.values(writes).flat();
 

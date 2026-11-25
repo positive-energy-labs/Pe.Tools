@@ -13,10 +13,15 @@ assertUniqueProductKeys("call policy", callPolicies);
 assertUniqueProductKeys("named read", reads.map(read => read.inputs));
 assertUniqueProductKeys("HTTP read", [product0.http, product1.http, product2.http, product3.http]);
 const http = { ...product0.http, ...product1.http, ...product2.http, ...product3.http };
-const catalog = createPeCatalog(hostActions, tsOnlyOperationCatalog, {
-  inputs: Object.assign({}, ...reads.map(read => read.inputs)),
-  help: reads.map(read => read.help).filter(Boolean).join(" "),
-}, Object.assign({}, ...callPolicies), http);
+const catalog = createPeCatalog(hostActions, {
+  local: tsOnlyOperationCatalog,
+  reads: {
+    inputs: Object.assign({}, ...reads.map(read => read.inputs)),
+    help: reads.map(read => read.help).filter(Boolean).join(" "),
+  },
+  policies: Object.assign({}, ...callPolicies),
+  http,
+});
 export const peRoutes: PeCatalog<typeof http>["peRoutes"] = catalog.peRoutes;
 export const linkedCatalog: PeCatalog<typeof http>["linkedCatalog"] = catalog.linkedCatalog;
 export const matchPeRoute: PeCatalog<typeof http>["matchPeRoute"] = catalog.matchPeRoute;

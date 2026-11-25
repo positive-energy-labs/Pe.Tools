@@ -61,9 +61,11 @@ effectTest("S5: replay the frozen base catalog scope without recapturing", () =>
       bounds,
     );
     const files = yield* service(HomeFiles, HomeFiles.recorded(open));
-    expect(yield* files.home("catalogs", undefined)).toEqual(catalogs);
-    expect(yield* files.home("catalogs", null)).toEqual(catalogs);
-    expect(yield* problem(files.home("catalogs", "Projects/Other"))).toBe("recording.scope");
+    expect(yield* files.home("home-file:Catalogs", undefined)).toEqual(catalogs);
+    expect(yield* files.home("home-file:Catalogs", null)).toEqual(catalogs);
+    expect(yield* problem(files.home("home-file:Catalogs", "Projects/Other"))).toBe(
+      "recording.scope",
+    );
   }),
 );
 
@@ -100,10 +102,10 @@ effectTest(
         HomeFiles,
         HomeFiles.capturing(writer).pipe(Layer.provide(liveFiles)),
       );
-      expect(yield* files.home("catalogs", undefined)).toEqual(catalogs);
+      expect(yield* files.home("home-file:Catalogs", undefined)).toEqual(catalogs);
       expect(writer.coverage()).toEqual(["files"]);
       const recorded = yield* service(HomeFiles, HomeFiles.recorded(yield* reader(dir)));
-      expect(yield* recorded.home("catalogs", undefined)).toEqual(catalogs);
+      expect(yield* recorded.home("home-file:Catalogs", undefined)).toEqual(catalogs);
       expect(yield* problem(recorded.firm("ducts"))).toBe("recording.miss");
       yield* files.firm("ducts");
       const again = yield* service(HomeFiles, HomeFiles.recorded(yield* reader(dir)));
@@ -232,8 +234,8 @@ effectTest(
         HomeFiles,
         HomeFiles.capturing(full).pipe(Layer.provide(liveFiles)),
       );
-      yield* kept.home("catalogs", undefined);
-      expect(yield* kept.home("catalogs", undefined)).toEqual(catalogs);
+      yield* kept.home("home-file:Catalogs", undefined);
+      expect(yield* kept.home("home-file:Catalogs", undefined)).toEqual(catalogs);
       expect(full.capture.truncated()).toEqual({
         at: 2,
         stoppedAt: expect.any(Number),
@@ -262,7 +264,7 @@ effectTest(
       );
       yield* files.firm("ducts");
       yield* files.firm("ducts");
-      yield* files.home("catalogs", undefined);
+      yield* files.home("home-file:Catalogs", undefined);
       const [first, second, catalog] = seen;
       expect(first!.id).not.toBe(second!.id);
       const open = yield* reader(dir);

@@ -302,7 +302,6 @@ export type ReadingFrame = z.infer<typeof readingFrameSchema>;
 /** Named resources invalidated by shared actions; route-local aliases are typed by each manifest. */
 export type ActionReadingKey =
   | "snapshot"
-  | "views"
   | "receipts"
   | "pods"
   | "family"

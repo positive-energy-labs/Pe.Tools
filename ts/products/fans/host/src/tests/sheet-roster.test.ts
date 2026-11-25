@@ -50,7 +50,7 @@ test("All prices 112 ports inside the evaluator budget without reading a workshe
           return { refused: "no-shared-root" };
         case "file:settings":
           return [];
-        case "file:catalogs":
+        case "file:home-file:Catalogs":
           return { tables: {}, findings: [] };
         case "document-mark":
           return { observedSince: 0, changedAt: null, generation: 0 };

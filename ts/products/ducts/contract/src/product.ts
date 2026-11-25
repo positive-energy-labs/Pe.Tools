@@ -84,7 +84,9 @@ const settingsCells = Object.fromEntries(
   Object.entries(settings).map(([name, { cell }]) => [name, cell]),
 );
 
-export const lossWrites = {
+/** The loss homes by name. Another product reaches the homes only through `product.homes`. */
+export type LossHome = keyof typeof lossWrites;
+const lossWrites = {
   losses: documentRecord(ownerBlob("ductLosses")),
   fittingResults: revitEntity(entity("ductLossResults")),
   specificCoefficient: revitEntity(entity("specificCoefficient")),

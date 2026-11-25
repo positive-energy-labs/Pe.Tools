@@ -1,8 +1,7 @@
 import { expect, test } from "vite-plus/test";
-import { createPeCatalog } from "./pe-api.ts";
+import { createPeCatalog, noProducts } from "./pe-api.ts";
 import { builtinHostActions } from "./semantic-actions.ts";
-import { builtinLocalCatalog } from "@pe/host-contracts/operation-types";
-const { linkedCatalog } = createPeCatalog(builtinHostActions, builtinLocalCatalog);
+const { linkedCatalog } = createPeCatalog(builtinHostActions, noProducts);
 const catalogEntries = [...linkedCatalog().entries.values()];
 import { link, requireLinkedCatalog, type CatalogLink } from "./catalog.ts";
 

@@ -2,12 +2,13 @@
 import { NATIVE_BODY_VERSION_HEADER, readingRequestSchema } from "@pe/agent-contracts";
 import type { SettingOwner } from "@pe/agent-contracts/setting-owners";
 import { z } from "zod";
-import { assertUniqueProductKeys } from "./assembly-checks.ts";
+import { assertOneHomeOwner, assertUniqueProductKeys } from "./assembly-checks.ts";
 import { product as product0 } from "@pe/duct-systems-contract/product";
 import { product as product1 } from "@pe/ducts-contract/product";
 import { product as product2 } from "@pe/fans-contract/product";
 import { product as product3 } from "@pe/rooms-contract/product";
 const products = [product0, product1, product2, product3] as const;
+assertOneHomeOwner(products);
 export const timelineReads: Readonly<Record<string, string>> = Object.assign({}, ...products.map(product => product.timelineReads));
 export const resourceReadingSchema = z.union([readingRequestSchema, ...products.flatMap(product => [...product.resourceInputs])]);
 type Declared = z.infer<(typeof product0)["resourceInputs"][number]> | z.infer<(typeof product1)["resourceInputs"][number]> | z.infer<(typeof product2)["resourceInputs"][number]> | z.infer<(typeof product3)["resourceInputs"][number]>;
