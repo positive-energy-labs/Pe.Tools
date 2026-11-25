@@ -104,7 +104,6 @@
   "apps/web/src/integration/products/fans/work-invalidation.test.ts",
   "apps/web/src/integration/products/fans/work-reading.test.ts",
   "apps/web/src/integration/products/fans/write-action.test.tsx",
-  "apps/web/src/navigation/chrome-settings.test.tsx",
   "apps/web/src/navigation/destination.test.tsx",
   "apps/web/src/navigation/route-controls.test.tsx",
   "apps/web/src/route-contract.test.ts",
