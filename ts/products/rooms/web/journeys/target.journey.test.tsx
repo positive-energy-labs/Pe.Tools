@@ -155,6 +155,7 @@ test.each([
     const j = await targetJourney(screenModule, rooms.reads, rooms.native, {
       open: [from],
       machinePending,
+      sentence: true,
       search: new URLSearchParams({ [field]: JSON.stringify(selection) }),
     });
     try {
@@ -162,7 +163,13 @@ test.each([
       expect(first.page.read()).toMatchObject({ [field]: selection });
       expect(j.search().has("target")).toBe(false);
       await j.openInventory([]);
-      expect(await screen.findByRole("button", { name: "Choose a document" }, slow)).toBeTruthy();
+      expect(
+        await screen.findByRole(
+          "button",
+          { name: "Document: No document open; choose this window's document" },
+          slow,
+        ),
+      ).toBeTruthy();
       // The live inventory reports the replacement before the broader Machine census catches up.
       await j.openInventory([to]);
       const live = await j.bound(to, false);
@@ -215,6 +222,7 @@ test("NoLossWhileLoading: a direct link in the same Place holds the destination 
   const plans = delayedSnowdonPlans();
   const j = await targetJourney(module, rooms.reads, plans.native, {
     open: ["chadds", "snowdon"],
+    sentence: true,
     search: roomsEntry("chadds", FLOOR),
   });
   try {
