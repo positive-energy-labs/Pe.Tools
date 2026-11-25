@@ -4,6 +4,7 @@ using Pe.Shared.RevitData.Serialization;
 
 namespace Pe.Takeoff.Tests;
 
+[WritesHomes("runTraces")]
 public class RoomsRunTracesTests
 {
     [Test]
@@ -190,5 +191,124 @@ public class RoomsRunTracesTests
             Assert.That(RoomsRunTraces.Find(root, doc, view, runId, committed), Is.Empty);
         }
         finally { Directory.Delete(root, true); }
+    }
+}
+
+/// <summary>One failing test for each door check on the trace home and for the door's own rules.</summary>
+public class RoomsTraceDoorTests
+{
+    private const string Doc = "project-a", View = "view-a", Zone = "zone-00000042", Json = "{\"rooms\":1}";
+    private static IDisposable Op(string key, params string[] writes) => Pe.Shared.Product.HomeDoor.Enter(key, writes);
+    private static NUnit.Framework.Constraints.IResolveConstraint Refused(string words) =>
+        Throws.InvalidOperationException.With.Message.Contains(words).And.Message.Contains("'machine-file:rooms'");
+
+    private static void InRoot(Action<string> test)
+    {
+        var root = Directory.CreateTempSubdirectory("pe-rooms-door-").FullName;
+        try { test(root); }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Test]
+    public void WithNoOperationRunningADeclaredHomeIsNotWritten() => InRoot(root =>
+    {
+        Assert.That(() => RoomsRunTraces.KeepOriginal(root, Doc, Json), Refused("No operation is running"));
+        Assert.That(() => new RoomsRunTraces.Pending(root, Doc, View, "run").Write(Zone, new JObject()), Refused("No operation is running"));
+        Assert.That(Directory.EnumerateFileSystemEntries(root), Is.Empty);
+        Assert.DoesNotThrow(() => Pe.Shared.Product.HomeDoor.Require("owner-blob", Guid.NewGuid()), "a blob no [NativeHome] declares is not a home");
+    });
+
+    [Test]
+    public void AnOperationThatDidNotDeclareTracesCannotStageMoveOrDiscardThem() => InRoot(root =>
+    {
+        using (Op("rooms.draw", "regionRecord"))
+            Assert.That(() => new RoomsRunTraces.Pending(root, Doc, View, "run").Write(Zone, new JObject()), Refused("'rooms.draw'"));
+        Assert.That(Directory.EnumerateFileSystemEntries(root), Is.Empty);
+
+        RoomsRunTraces.Pending pending;
+        using (Op("rooms.partition", "runTraces"))
+        {
+            pending = new RoomsRunTraces.Pending(root, Doc, View, "run");
+            pending.Write(Zone, new JObject());
+        }
+        var staged = Directory.EnumerateDirectories(root, ".pending-*", SearchOption.AllDirectories).Single();
+        using (Op("rooms.draw", "regionRecord"))
+        {
+            Assert.That(pending.Dispose, Refused("'rooms.draw'"));
+            pending.MarkCommitted();
+            Assert.That(pending.Publish, Refused("'rooms.draw'"));
+        }
+        Assert.That(Directory.Exists(staged), Is.True, "a refused discard and a refused publish leave the staged trace");
+    });
+
+    [Test]
+    public void AReadFindsACommittedTraceWhereItLiesAndMovesNothing() => InRoot(root =>
+    {
+        RoomsRunTraces.Pending pending;
+        using (Op("rooms.partition", "runTraces"))
+        {
+            pending = new RoomsRunTraces.Pending(root, Doc, View, "run");
+            pending.Write(Zone, new JObject());
+            pending.MarkCommitted();
+        }
+        var staged = Directory.EnumerateDirectories(root, ".pending-*", SearchOption.AllDirectories).Single();
+        using (Op("rooms.trace"))
+            Assert.That(RoomsRunTraces.Find(root, Doc, View, "run", pending.Reference), Has.Count.EqualTo(1));
+        Assert.That(Directory.Exists(staged), Is.True);
+        using (Op("rooms.partition", "runTraces")) pending.Publish();
+        Assert.That(Directory.Exists(staged), Is.False);
+        using (Op("rooms.trace"))
+            Assert.That(RoomsRunTraces.Find(root, Doc, View, "run", pending.Reference), Has.Count.EqualTo(1));
+    });
+
+    [Test]
+    public void ADelegateQueuedToAnotherThreadCarriesItsOperation() => InRoot(root =>
+    {
+        Exception? Run(Action queued)
+        {
+            Exception? thrown = null;
+            var thread = new Thread(() => { try { queued(); } catch (Exception ex) { thrown = ex; } });
+            thread.Start();
+            thread.Join();
+            return thrown;
+        }
+        Action write = () => RoomsRunTraces.KeepOriginal(root, Doc, Json);
+        Action undeclared, declared;
+        using (Op("scripting.execute")) undeclared = Pe.Shared.Product.HomeDoor.Carry(write);
+        using (Op("rooms.partition", "runTraces")) declared = Pe.Shared.Product.HomeDoor.Carry(write);
+
+        Assert.That(Run(undeclared)?.Message, Does.Contain("'scripting.execute'").And.Contain("'machine-file:rooms'"));
+        Assert.That(Run(write)?.Message, Does.Contain("No operation is running"), "a queue that carries nothing is refused too");
+        Assert.That(Directory.EnumerateFileSystemEntries(root), Is.Empty);
+        Assert.That(Run(declared), Is.Null);
+        Assert.That(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Count(), Is.EqualTo(1));
+    });
+
+    [Test]
+    public void RecoveryIsReachedOnlyInsideADocumentRecordWrite() => InRoot(root =>
+    {
+        Assert.That(() => Pe.Shared.StorageRuntime.StoredFile.KeepModelRecord(root, "test-owner", "Fixture model", "unreadable", "why"),
+            Throws.InvalidOperationException.With.Message.Contains("document record write"));
+        Assert.That(Directory.EnumerateFileSystemEntries(root), Is.Empty);
+        using (Op("rooms.draw", "regionRecord"))
+            Assert.That(() => Pe.Shared.Product.HomeDoor.RecordWrite(SystemRegistry.Owner.Guid),
+                Throws.InvalidOperationException.With.Message.Contains("'rooms.draw'"));
+    });
+
+    [Test]
+    public void AStoredRowNeverCarriesASolverAnswer()
+    {
+        var owner = RoomsRegionRecord.Owner;
+        OwnerBlobRead Stored(JObject? partition)
+        {
+            var provenance = new JObject { ["runId"] = "run", ["flags"] = new JArray() };
+            if (partition != null) provenance["partition"] = partition;
+            var row = new JObject { ["role"] = TakeoffRecords.RoleRoomRegion, ["fields"] = new JObject(), ["provenance"] = provenance };
+            var data = new JObject { ["traceId"] = Guid.NewGuid().ToString("N"), ["regions"] = new JObject { ["region-a"] = row } };
+            return OwnerBlob.Decode(owner, new JObject { ["owner"] = owner.Owner, ["version"] = owner.Version, ["data"] = data }.ToString());
+        }
+        Assert.That(Stored(null).Status, Is.EqualTo(OwnerBlobStatus.Ok), Stored(null).Error);
+        Assert.That(Stored(new JObject()).Status, Is.EqualTo(OwnerBlobStatus.Invalid));
+        Assert.That(Stored(new JObject()).Error, Does.Contain("Invalid Rooms row 'region-a'"));
     }
 }

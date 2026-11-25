@@ -16,6 +16,8 @@ public sealed class DuctTypeFootprintTests {
 
     [Test]
     public void Type_owned_static_refuses_an_unnamed_peer_and_writes_nothing_while_instance_statics_write(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var application = uiApplication.Application;
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(application, BuiltInCategory.OST_MechanicalEquipment, "PeTypeFootprintFan");
         var project = RevitFamilyFixtureHarness.CreateProjectDocument(application);

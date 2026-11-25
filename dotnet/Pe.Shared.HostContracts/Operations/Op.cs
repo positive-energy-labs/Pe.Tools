@@ -124,7 +124,8 @@ public sealed class Op {
         if (this._method.GetParameters().Last().ParameterType == typeof(CancellationToken))
             arguments.Add(cancellationToken);
         object? result;
-        // Set inside this async method, so the declaration reaches the handler and never leaks to the caller.
+        // Set inside this async method, so it never leaks to the caller. It reaches the handler on this thread
+        // only: a handler that queues work to another thread wraps the delegate in HomeDoor.Carry.
         using var door = Pe.Shared.Product.HomeDoor.Enter(this.Key, this.Definition.Writes);
         try {
             result = this._method.Invoke(this._target, arguments.ToArray());

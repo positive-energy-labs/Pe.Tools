@@ -74,24 +74,16 @@ internal static class RoomsRunTraces
             || !Guid.TryParseExact(committed.Attempt, "N", out _))
             return [];
         var folder = Folder(root, document, view, runId);
-        var destination = Path.Combine(folder, committed.Attempt);
-        Promote(folder, committed.Attempt);
-        if (!Directory.Exists(destination)) return [];
+        // A read never moves a file. A committed attempt whose publish failed is read where it lies.
+        var destination = new[] { committed.Attempt, PendingPrefix + committed.Attempt }
+            .Select(name => Path.Combine(folder, name)).FirstOrDefault(Directory.Exists);
+        if (destination == null) return [];
         var files = Files(destination);
         return files.Count == committed.Zones ? files : [];
     }
 
     private static List<FileInfo> Files(string folder) => new DirectoryInfo(folder)
         .EnumerateFiles("*.json").OrderBy(file => file.Name, StringComparer.Ordinal).ToList();
-
-    private static void Promote(string folder, string attempt)
-    {
-        var from = Path.Combine(folder, PendingPrefix + attempt);
-        var to = Path.Combine(folder, attempt);
-        if (!Directory.Exists(from) || Directory.Exists(to)) return;
-        try { Directory.Move(from, to); }
-        catch (IOException) when (Directory.Exists(to) && !Directory.Exists(from)) { }
-    }
 
     internal sealed class Pending(string root, string document, string view, string runId) : IDisposable
     {
@@ -118,12 +110,17 @@ internal static class RoomsRunTraces
         internal void Publish()
         {
             if (!this._committed) throw new InvalidOperationException("Only a committed Rooms run can publish its trace.");
-            Promote(this._folder, this._attempt);
+            var to = Path.Combine(this._folder, this._attempt);
+            if (!Directory.Exists(this.Staged) || Directory.Exists(to)) return;
+            Pe.Shared.Product.HomeDoor.Require("machine-file", TraceDirectory);
+            try { Directory.Move(this.Staged, to); }
+            catch (IOException) when (Directory.Exists(to) && !Directory.Exists(this.Staged)) { }
         }
 
         public void Dispose()
         {
             if (this._committed || !Directory.Exists(this.Staged)) return;
+            Pe.Shared.Product.HomeDoor.Require("machine-file", TraceDirectory);
             try { Directory.Delete(this.Staged, true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

@@ -15,6 +15,8 @@ public sealed class TakeoffOwnerCropProofTests {
 
     [Test]
     public void Adoption_flags_a_duplicated_region_outside_the_views_crop(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             ViewPlan duplicate;

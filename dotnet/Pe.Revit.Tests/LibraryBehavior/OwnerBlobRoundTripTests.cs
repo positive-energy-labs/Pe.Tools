@@ -41,6 +41,8 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void Rooms_record_round_trips_on_Project_Information_after_save_and_reopen(UIApplication ui) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         string? path = null;
         try {
@@ -92,6 +94,7 @@ public sealed class OwnerBlobRoundTripTests {
         CheckUnreadableRoomsRecord(ui, newerEnvelope: false);
 
     private static void CheckUnreadableRoomsRecord(UIApplication ui, bool newerEnvelope) {
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         string? path = null;
         var owner = RoomsRegionRecord.Owner;
@@ -170,6 +173,8 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void Takeoff_adopt_replaces_an_unreadable_registry_with_its_preview(UIApplication ui) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         try {
             using var isolated = new OwnerBlobRecoveryFixture();
@@ -226,6 +231,8 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void Every_owner_blob_round_trips_through_the_envelope_and_survives_save_and_reopen(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         string? path = null;
         try {
@@ -288,6 +295,8 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void An_old_unenveloped_blob_opens_reads_as_absent_and_the_first_write_overwrites_it(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         const string old = """{"version":1,"enabled":true,"workRevision":2,"Systems":[]}""";
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         string? path = null;
@@ -345,6 +354,8 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void An_operation_writes_only_a_record_it_declared_and_a_refusal_keeps_the_bytes_and_the_binding(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             var owner = EnclosureDeclaration.Owner;
@@ -379,6 +390,8 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void A_v2_duct_record_previews_without_writing_and_apply_keeps_one_copy_and_notice(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             var owner = DuctLossStore.Owner;
@@ -476,6 +489,8 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void AutoTag_save_recovers_once_and_element_writes_enforce_the_seal(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         using var isolated = new OwnerBlobRecoveryFixture();
         try {
@@ -523,6 +538,7 @@ public sealed class OwnerBlobRoundTripTests {
     }
 
     private static void RefusesAndKeeps(Application application, OwnerBlobStatus expected, Func<OwnerDescriptor, string> plant, bool newer = false) {
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(application);
         string? path = null;
         try {

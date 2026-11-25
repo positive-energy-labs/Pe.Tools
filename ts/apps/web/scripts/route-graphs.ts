@@ -1,4 +1,8 @@
-import { productDependencyChanges, renderProductAssembly } from "./product-assembly.ts";
+import {
+  assertProductDoors,
+  productDependencyChanges,
+  renderProductAssembly,
+} from "./product-assembly.ts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { registerHooks } from "node:module";
 import { icons } from "lucide-react";
@@ -107,6 +111,7 @@ async function emit(destination: URL, text: string) {
 }
 // A product can author a route with its own handles. Its command rows must exist before loading that route.
 if (!closureOnly) {
+  await assertProductDoors(checkout);
   const assembly = renderProductAssembly(checkout);
   for (const [file, text] of Object.entries(assembly.outputs))
     await emit(pathToFileURL(join(checkout, file)), text);

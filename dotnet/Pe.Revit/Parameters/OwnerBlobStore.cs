@@ -79,7 +79,7 @@ public static class OwnerBlobStore {
 
     private static bool Write(Parameter parameter, Document document, OwnerDescriptor owner, JObject data,
         OwnerBlobReplacement? replacing = null) {
-        HomeDoor.Require("owner-blob", owner.Guid);
+        using var write = HomeDoor.RecordWrite(owner.Guid);
         var raw = parameter.AsString();
         var stored = OwnerBlob.Decode(owner, raw);
         if (OwnerBlob.Replace(stored, data, (replacement, replacedRaw) => {

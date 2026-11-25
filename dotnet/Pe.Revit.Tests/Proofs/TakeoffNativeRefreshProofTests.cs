@@ -12,6 +12,8 @@ public sealed class TakeoffNativeRefreshProofTests
     [Test]
     public void NativeEditRefreshAndRerunPreserveIdentityAndGeometry(UIApplication uiApplication)
     {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var scratch = Directory.CreateTempSubdirectory("pe-takeoff-refresh-");
         try

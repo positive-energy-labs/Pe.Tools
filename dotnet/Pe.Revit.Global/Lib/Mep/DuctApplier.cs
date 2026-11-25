@@ -291,10 +291,22 @@ public static class DuctApplier {
             ? value
             : null;
 
+    /// <summary>
+    ///     The write door for one apply. Revit's own loss servers are homes by server id, and the Pe server's home is
+    ///     its results schema.
+    /// </summary>
+    internal static void RequireHomes(IEnumerable<Guid> servers, bool store) {
+        foreach (var server in servers)
+            HomeDoor.Require("entity", server == PeLossServer.Id ? DuctLossResult.Owner.Guid : server);
+        if (store) HomeDoor.Require("owner-blob", DuctLossStore.Owner.Guid);
+    }
+
     /// <summary>Runs the stages in one group; returns the failed stage's name, or null when all committed.</summary>
     private static string? Execute(Document doc, List<Item> items) {
         var planned = items.Where(i => i.Outcome == "planned").ToList();
         var lossy = planned.Where(i => i.Loss is not null).ToList();
+        // Before the first stage: each stage commits alone, so a later refusal would leave one behind.
+        RequireHomes(lossy.Select(i => i.Loss!.Value.Server).Distinct(), planned.Any(i => i.Kind == "store"));
         var stages = new List<(string Name, Action Run)>();
         if (lossy.Count > 0)
             stages.Add(("not-defined", () => {
@@ -308,8 +320,6 @@ public static class DuctApplier {
             foreach (var i in planned.Where(i => i.Loss is null)) Write(i);
             foreach (var i in lossy) {
                 var (server, schema, fields) = i.Loss!.Value;
-                // Revit's own servers are homes by server id. The Pe server's home is its results schema.
-                HomeDoor.Require("entity", server == PeLossServer.Id ? DuctLossResult.Owner.Guid : server);
                 var entity = new Entity(schema);
                 foreach (var (field, value) in fields) entity.Set(field, value);
                 i.Element!.SetEntity(entity);

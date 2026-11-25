@@ -106,7 +106,8 @@ public sealed class OpRegistryTests {
         Assert.That(OpRegistry.TryGet("test.door.undeclared", out var op), Is.True);
         var refusal = Assert.ThrowsAsync<InvalidOperationException>(() => op.ExecuteAsync("{}", null, null, CancellationToken.None))!;
         Assert.That(refusal.Message, Does.Contain("'test.door.undeclared'").And.Contain("'machine-file:rooms'"));
-        Assert.DoesNotThrow(() => Pe.Shared.Product.HomeDoor.Require("machine-file", "rooms"), "the declaration ends with the call");
+        Assert.That(() => Pe.Shared.Product.HomeDoor.Require("machine-file", "rooms"),
+            Throws.InvalidOperationException.With.Message.Contains("No operation is running"), "the declaration ends with the call");
     }
 
     [Test]

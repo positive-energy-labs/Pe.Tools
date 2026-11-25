@@ -16,6 +16,8 @@ namespace Pe.Revit.Tests;
 public sealed class TakeoffNativeFixtureRecorder {
     [Test]
     public void Record_takeoff_native_DTOs_on_an_owned_project_copy(UIApplication ui) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var output = Environment.GetEnvironmentVariable("PE_NATIVE_FIXTURE_OUTPUT")
             ?? Path.Combine(Path.GetTempPath(), "pe-takeoff-native-fixture");
         Directory.CreateDirectory(output);
@@ -132,6 +134,8 @@ public sealed class TakeoffNativeFixtureRecorder {
     [Test]
     public void Rooms_trace_survives_Save_As_and_deletion_of_its_first_zone(UIApplication ui)
     {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         var root = Directory.CreateTempSubdirectory("pe-rooms-save-as-traces-");
         var previousTraceRoot = RoomsRunTraces.RootOverride.Value;
@@ -207,6 +211,8 @@ public sealed class TakeoffNativeFixtureRecorder {
     [Test]
     public void Rooms_over_cap_Draw_Merge_and_Partition_leave_the_model_and_record_untouched(UIApplication ui)
     {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         var traces = Directory.CreateTempSubdirectory("pe-rooms-cap-");
         var previousTraceRoot = RoomsRunTraces.RootOverride.Value;
@@ -311,6 +317,8 @@ public sealed class TakeoffNativeFixtureRecorder {
     [Test]
     public void Rooms_record_commits_cells_and_rolls_back_a_refused_batch(UIApplication ui)
     {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         var traces = Directory.CreateTempSubdirectory("pe-rooms-record-proof-");
         try

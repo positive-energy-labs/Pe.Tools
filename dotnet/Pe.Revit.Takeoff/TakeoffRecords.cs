@@ -96,7 +96,10 @@ public sealed class RoomsRegionRecord
         {
             var row = property.Value.ToObject<RegionRow>();
             if (row?.Role is not (TakeoffRecords.RoleZoningRegion or TakeoffRecords.RoleRoomRegion or TakeoffRecords.RoleHeldResidue)
-                || string.IsNullOrWhiteSpace(row.Provenance.RunId) || row.Provenance.Flags is null)
+                || string.IsNullOrWhiteSpace(row.Provenance.RunId) || row.Provenance.Flags is null
+                // Only a partition run holds a solver answer in memory, and Save archives it to runTraces. A stored
+                // row never carries one, so no other operation's Save can reach that home.
+                || row.Provenance.Partition is not null)
                 throw new InvalidOperationException($"Invalid Rooms row '{property.Name}'");
             result.Regions.Add(property.Name, row);
         }

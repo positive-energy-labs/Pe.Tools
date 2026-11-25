@@ -12,6 +12,8 @@ namespace Pe.Revit.Tests;
 public sealed class DuctStoreOverlayReadbackTests {
     [Test]
     public void A_sparse_apply_keeps_every_stored_sentinel_and_removes_only_the_named_delete(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             var now = DateTimeOffset.UnixEpoch;

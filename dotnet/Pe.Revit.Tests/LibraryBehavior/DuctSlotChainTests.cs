@@ -9,7 +9,37 @@ namespace Pe.Revit.Tests;
 [TestFixture]
 public sealed class DuctSlotChainTests {
     [Test]
+    public void An_apply_passes_the_write_door_for_every_home_before_its_first_stage(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
+        var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        try {
+            var request = new DuctApplyRequest(null, [], [], [], [], [], [], new DuctLossStore {
+                Roles = new() { [document.ProjectInformation.UniqueId] = new DuctRoleRecord("passive", DateTimeOffset.UnixEpoch) }
+            });
+            using (Pe.Shared.Product.HomeDoor.Enter("ducts.heal", [])) {
+                Assert.That(() => DuctApplier.Apply(document, request, false), Throws.InvalidOperationException
+                    .With.Message.Contains("'ducts.heal'").And.Message.Contains($"'owner-blob:{DuctLossStore.Owner.Guid:D}'"));
+                Assert.That(document.ProjectInformation.get_Parameter(DuctLossStore.Owner.Guid), Is.Null, "nothing was bound or written");
+            }
+            using (Pe.Shared.Product.HomeDoor.Enter("ducts.heal", ["ductLosses"])) {
+                Assert.DoesNotThrow(() => DuctApplier.RequireHomes([], store: true));
+                foreach (var (server, home) in new[] {
+                             (DuctLossEntities.SpecificCoefficient, DuctLossEntities.SpecificCoefficient),
+                             (DuctLossEntities.SpecificLoss, DuctLossEntities.SpecificLoss),
+                             (PeLossServer.Id, DuctLossResult.Owner.Guid) })
+                    Assert.That(() => DuctApplier.RequireHomes([server], store: false), Throws.InvalidOperationException
+                        .With.Message.Contains("'ducts.heal'").And.Message.Contains($"'entity:{home:D}'"));
+            }
+        } finally {
+            RevitFamilyFixtureHarness.CloseDocument(document);
+        }
+    }
+
+    [Test]
     public void Null_snapshot_overrides_use_defaults_instead_of_stored_slot_receipts(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             Assert.That(document.IsWorkshared, Is.False);
@@ -37,6 +67,8 @@ public sealed class DuctSlotChainTests {
 
     [Test]
     public void Applied_slot_receipts_do_not_override_next_request_defaults(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             Assert.That(document.IsWorkshared, Is.False, "Writes require a disposable non-workshared document");

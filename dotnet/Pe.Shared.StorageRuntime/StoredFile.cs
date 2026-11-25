@@ -67,6 +67,10 @@ public static class StoredFile {
     ///     replaces nothing. A notice already in the feed is not posted again.
     /// </summary>
     public static void KeepModelRecord(string stateRoot, string owner, string document, string raw, string reason) {
+        // Exception to the write door: no operation names the modelRecovery home in its Writes, because ADR 0057
+        // rule 4 makes recovery one shared path of every record replacement. The boundary that still holds: this
+        // runs only inside a document record write that itself passed the door.
+        HomeDoor.RequireRecordWrite("Keeping an unreadable model record");
         var bytes = ModelRecordBytes(raw);
         var sha256 = Hash(bytes);
         var suffix = bytes.Length > 0 && bytes[0] == 0xff ? ".utf16le" : ".txt";
