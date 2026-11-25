@@ -124,6 +124,7 @@ test("a framed press collapses its resting shadow", async () => {
 test.each(["Left", "Right"])("the %s ear stays flush when folded and open", async (name) => {
   const measure = (label: string) =>
     page.evaluate((label) => {
+      if (document.documentElement.hasAttribute("data-move")) return null;
       const ear = document.querySelector(`[aria-label="${label}"]`);
       const pane = ear?.closest('[data-slot="pane"]');
       if (!ear || !pane) return null;
@@ -148,4 +149,5 @@ test.each(["Left", "Right"])("the %s ear stays flush when folded and open", asyn
   expect(await gestures(page).click({ role: "button", name: `Expand ${name}` })).toMatchObject({
     outcome: "done",
   });
+  await vi.waitFor(async () => expect(await measure(`Fold ${name}`)).toEqual(open));
 });

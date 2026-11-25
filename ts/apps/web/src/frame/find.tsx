@@ -4,6 +4,7 @@ import { Button } from "@pe/kit/lang/button";
 import { FindSheet } from "@pe/kit/lang/find-sheet";
 import { KeyHint } from "@pe/kit/lang/key-hint";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { OpenControlScope } from "#/machine/context";
 import { admittedDestination, locationLabel } from "#/navigation/model";
 import { isUnseen } from "#/navigation/notice-feed";
@@ -266,9 +267,9 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
       head={
         (outcome || !link) && (
           <div data-find-link="" className="t-small">
-            <code className="face-mono" title={here}>
-              {here}
-            </code>
+            <TooltipHint content={here}>
+              <code className="face-mono">{here}</code>
+            </TooltipHint>
             {outcome ? (
               <OutcomeLine kind={outcome.kind} label={outcome.label} />
             ) : (
