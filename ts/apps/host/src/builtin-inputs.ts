@@ -1,3 +1,4 @@
+import { requireHostMount } from "./command-registry.ts";
 import { documentKeySchema, documentRequestSchema, valueReadRequest } from "@pe/agent-contracts";
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { stateScope } from "@pe/host-contracts/service-identity";
@@ -1563,7 +1564,7 @@ export const readInputRoutes = (
 ) =>
   Layer.mergeAll(
     readCoreRoutes(inputs, options),
-    HttpRouter.add("*", "/*", () => recordingCoverage),
+    HttpRouter.add(...requireHostMount("*", "/*", "Reading").address, () => recordingCoverage),
   ).pipe(Layer.provide(httpProblems));
 
 /** Built-in domain registration lives here; the HTTP kernel composes this module without route knowledge. */

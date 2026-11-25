@@ -7,7 +7,7 @@ import {
   ContentHomeUnavailable,
 } from "./content-roots.ts";
 import { targetHomes } from "@pe/host-internal/target-homes";
-import { readSessionScope } from "./sdk-session.ts";
+import { runSdkBoundary, readSessionScope } from "./sdk-session.ts";
 import { httpRoutes, peRouteUrl } from "@pe/agent-contracts/pe-api";
 import { servePeRoute, peClientScript, matchPeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
@@ -256,7 +256,7 @@ const inventoryOf = (sessions: readonly LiveSession[]): TargetInventory => ({
               openId: doc.openId,
               address: addressSchema.safeParse(doc.address).data ?? null,
               key: documentKeySchema.safeParse(doc.key).data ?? null,
-              fence: doc.fence,
+              fence: doc.fence ?? null,
               kind: doc.isFamilyDocument ? ("family" as const) : ("project" as const),
             })),
           },
@@ -1336,8 +1336,7 @@ export const pagesRoute = (
       const live: PageLive = {
         sessions: async () =>
           bridge
-            ? // effect-edge: island, phase 5
-              (await Effect.runPromise(bridge.list)).flatMap((s) =>
+            ? (await runSdkBoundary(bridge.list)).flatMap((s) =>
                 s.connected && s.sessionId
                   ? [{ session: s.sessionId, documents: s.state?.openDocuments ?? null }]
                   : [],
@@ -1376,8 +1375,7 @@ export const pagesRoute = (
         });
         const resolvePage = async () => {
           const scope = readSessionScope(Object.fromEntries(request.headers));
-          // effect-edge: island, phase 5
-          const { pointer } = bridge ? await Effect.runPromise(targetHomes(bridge, scope)) : {};
+          const { pointer } = bridge ? await runSdkBoundary(targetHomes(bridge, scope)) : {};
           if (root === productPagesRoots || pods === productPodsRoots) {
             await contentRootsReady(pointer);
             if (!contentHomes().some((home) => home.tier === "user")) {

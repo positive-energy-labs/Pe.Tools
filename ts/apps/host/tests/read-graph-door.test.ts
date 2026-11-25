@@ -28,7 +28,7 @@ test("the Pod read door imports only zod and effect-free subpaths", () => {
     "@pe/agent-contracts/target",
     "@pe/agent-contracts/tiered-setting", // Imports only zod, already admitted by this door.
     "@pe/agent-contracts/native-output-read",
-    "@pe/host-contracts/catalog",
+    "../native-declaration.ts",
   ]);
   expect(door.href).toBe(
     new URL("../../../packages/host-internal/src/reads/door.ts", import.meta.url).href,

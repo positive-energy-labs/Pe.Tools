@@ -56,7 +56,7 @@ effectTest("a reconnect after a drop never resets or reuses the bridge epoch", (
       });
     const first = yield* socket();
     const call = (key: string) =>
-      Effect.forkScoped(first.bridge.invoke(key, {}, null, first.target.session, first.target.openId));
+      Effect.forkScoped(first.bridge.invoke(key, {}, null, first.target.session, null));
 
     const a = yield* call("test.a");
     const runningA = yield* first.sent;

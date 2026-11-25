@@ -1,3 +1,5 @@
+import { writeAct } from "../src/read-fences.ts";
+import { nativeDispatchDeclaration } from "../src/command-registry.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
@@ -25,7 +27,7 @@ import { httpProblems } from "../src/http-problems.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { replay } from "./sdk-replay.ts";
 import type { ActionJournal } from "../src/action-journal.ts";
-import { completeBridgeRequest, makeDispatcher } from "@pe/host-internal/dispatch";
+import { completeBridgeRequest, makeDispatcher, NativeReadRecorder } from "@pe/host-internal/dispatch";
 import type { BridgeFrame } from "@pe/host-contracts/contracts";
 import { Publications } from "../src/reads/publications.ts";
 import {
@@ -51,7 +53,12 @@ for (const stale of s3Cases)
       const atWrite = yield* Deferred.make<void>();
       const resume = yield* Deferred.make<void>();
       const sent = yield* Queue.unbounded<BridgeFrame>();
+      const declarations: string[] = [];
       const dispatcher = yield* makeDispatcher({
+        nativeDispatchDeclaration: (key) => {
+          declarations.push(key);
+          return key === "revit.detail.elements" ? undefined : nativeDispatchDeclaration(key);
+        },
         command: () => undefined,
         commandLeafRefusal: () => null,
         bridgeValidateDispatch: async () => null,
@@ -107,6 +114,16 @@ for (const stale of s3Cases)
           buildStamp: null,
         },
       });
+      for (const operation of ["revit.detail.elements", "test.undeclared"]) {
+        const admission = yield* Effect.result(
+          dispatcher.invokeHandle(operation, {}, "s3", fence.openId),
+        );
+        expect(admission).toMatchObject({
+          _tag: "Failure",
+          failure: { message: `'${operation}' has no catalog declaration for document dispatch` },
+        });
+        expect(declarations.at(-1)).toBe(operation);
+      }
       const pending = yield* Effect.forkScoped(
         dispatcher.invoke(
           "revit.apply.parameter-links",
@@ -221,6 +238,7 @@ for (const supersedes of ["queued", "at-claim"] as const)
       const atClaim = Promise.withResolvers<void>(),
         resume = Promise.withResolvers<void>();
       const dispatcher = yield* makeDispatcher({
+        nativeDispatchDeclaration,
         command: () => undefined,
         commandLeafRefusal: () => null,
         bridgeValidateDispatch: async () => null,
@@ -918,6 +936,11 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
 
   const dir = await mkdtemp(join(tmpdir(), "pe-ducts-reading-"));
   const target = { session: "bridge-a", openId: "open-a" };
+  const confirmedAct = {
+    key: fixtureDocumentKey("C:/HVAC.rvt"),
+    fence: fixtureFence(target),
+  };
+  const reader = pea("recorder-witness");
   const listeners = new Set<(event: HostBridgeEvent) => void>();
   const nativeIds: string[] = [];
   let observedStart = 1000;
@@ -938,6 +961,7 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
             {
               openId: target.openId,
               address: "C:/HVAC.rvt",
+              ...confirmedAct,
               title: "HVAC",
               isFamilyDocument: false,
               projectHome: null,
@@ -954,6 +978,7 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
     },
     invokeHandle: (key, _input, _session, openId, id) =>
       Effect.gen(function* () {
+        expect(yield* NativeReadRecorder).toBeNull();
         nativeIds.push(id!);
         const pending = wait;
         const start = wrongAnswer ? 2000 : observedStart;
@@ -973,7 +998,7 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
               freshness: { freshnessGeneration: null, freshnessEvidence: "unavailable" as const },
               cost: {},
               outcome: "native-acknowledged" as const,
-              ranOn: null,
+              ranOn: openId ? confirmedAct : null,
             };
           }),
         );
@@ -1024,7 +1049,7 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
       const cold = Promise.withResolvers<void>();
       wait = cold.promise;
       release = cold.resolve;
-      const firstRead = post(key);
+      const firstRead = post(key, reader);
       const joinedRead = post(key);
       await expect.poll(() => nativeIds.length).toBe(before + 1);
       cold.resolve();
@@ -1041,6 +1066,11 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
       ).toEqual(["false", "false"]);
       wait = Promise.resolve();
       expect(first.status, await first.clone().text()).toBe(200);
+      if (key === "ducts.snapshot.walk") {
+        expect(writeAct(reader, { kind: "document", ref: target, ...confirmedAct }, false)).toEqual(
+          confirmedAct,
+        );
+      }
       expect(first.headers.get("x-pe-reading-reused")).toBe("false");
       expect(first.headers.get("x-pe-native-request-id")).toBe(nativeIds[before]);
       const version = first.headers.get(NATIVE_BODY_VERSION_HEADER)!;

@@ -36,7 +36,7 @@ const connected = Effect.gen(function* () {
   );
   // One request, sent and answered: the host has read its reply and released it.
   const running = yield* Effect.forkScoped(
-    bridge.invoke("test.write", {}, null, target.session, target.openId, "write-1"),
+    bridge.invoke("test.write", {}, null, target.session, null, "write-1"),
   );
   const sent: BridgeFrame = yield* Queue.take(outgoing);
   yield* Queue.offer(incoming, response(sent.request!.requestId));

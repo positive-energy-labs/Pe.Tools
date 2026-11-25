@@ -117,7 +117,7 @@ const inventoryDocument = z.strictObject({
   address: addressSchema.nullable(),
   kind: z.enum(["project", "family"]),
   key: documentKeySchema.nullable(),
-  fence: z.union([openFenceSchema, z.null(), z.undefined()]),
+  fence: openFenceSchema.nullable(),
 });
 
 // An open reference on its own can request a read but carries no document act.

@@ -28,7 +28,7 @@ import {
   type CommandExecutor,
 } from "@pe/host-internal/command-executor";
 import { scratchPageDirectory } from "./page-libraries.ts";
-import { sdkSession, SdkSession } from "./sdk-session.ts";
+import { runSdkBoundary, sdkSession, SdkSession } from "./sdk-session.ts";
 import {
   freezeScript,
   requireScriptSuccess,
@@ -137,8 +137,7 @@ export function gatewayExecutor(
     const session =
       admission.target.kind === "host" || isTsOnlyOperationKey(key)
         ? undefined
-        : // effect-edge: island, phase 5
-          await Effect.runPromise(
+        : await runSdkBoundary(
             sdkSession(
               bridge,
               {
@@ -254,8 +253,7 @@ export function gatewayExecutor(
         switch (key) {
           case "settings.tiers.write": {
             // Host-owned settings use the document pointer, without dispatching a native operation.
-            // effect-edge: island, phase 5
-            const { pointer } = await Effect.runPromise(
+            const { pointer } = await runSdkBoundary(
               targetHomes(bridge, { openDocumentId: target?.openId }),
             );
             const tier = readSettingTiers(String(authored.owner), pointer).find(
@@ -575,8 +573,7 @@ function temporarySucceeded(value: unknown): boolean {
 /** The bridge session now serving the original's SDK session, whatever process it runs in. */
 async function successorOf(bridge: RevitBridge["Service"] | undefined, sdkSession: unknown) {
   if (!bridge || typeof sdkSession !== "string") return undefined;
-  // effect-edge: island, phase 5
-  const view = await Effect.runPromise(
+  const view = await runSdkBoundary(
     SdkSession.resolve(bridge, { sdkSession }).pipe(Effect.orElseSucceed(() => undefined)),
   );
   return view?.processId !== undefined

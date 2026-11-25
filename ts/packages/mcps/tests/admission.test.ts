@@ -1,4 +1,4 @@
-import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey, fixtureFence } from "../../agent-contracts/tests/document-fixture.ts";
 import { machineFixture } from "../../agent-contracts/tests/machine-fixture.ts";
 import { readOutbox, withInvocationContext } from "@pe/runtime/context";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -62,7 +62,8 @@ const operations: HostOperationDefinition[] = [
 ];
 const ref = { session: "A", openId: "open-A" };
 const target = { kind: "document", key: fixtureDocumentKey(ref) } as const;
-const destination = { ...target, ref };
+const fence = fixtureFence(ref);
+const destination = { ...target, ref, fence };
 const receipt = (admission: Record<string, unknown>) => {
   return {
     ...admission,
@@ -122,7 +123,13 @@ function host(
               sdkSessionId,
               connected: true,
               openDocuments: [
-                { openId: "open-A", key: target.key, address: "C:/A.rvt", isFamilyDocument: false },
+                {
+                  openId: ref.openId,
+                  key: target.key,
+                  fence,
+                  address: "C:/A.rvt",
+                  isFamilyDocument: false,
+                },
               ],
             },
           ],

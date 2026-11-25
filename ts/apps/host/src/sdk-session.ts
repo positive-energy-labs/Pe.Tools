@@ -1,4 +1,3 @@
-import { BridgeError as DispatchBridgeError } from "@pe/host-internal/dispatch";
 import type { DoorFailure, ResolvedSdkSession } from "@pe/host-internal/request-contracts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { sdkSessionTargetSchema } from "@pe/agent-contracts";
@@ -23,10 +22,15 @@ import type { SdkReceiptReader } from "./native-receipts.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import { hostServiceName, runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
 
+/** Promise boundary for the host's SDK and native-read adapters. */
+export function runSdkBoundary<A, E>(effect: Effect.Effect<A, E>, options?: Effect.RunOptions) {
+  // effect-edge: island, phase 5
+  return Effect.runPromise(effect, options);
+}
+
 /** Transitional: phase 5 I deletes readSdk with its remaining consumers. Do not add imports. */
 export const readSdk: SdkReceiptReader = (args, signal) =>
-  // effect-edge: island, phase 5
-  Effect.runPromise(
+  runSdkBoundary(
     runPeRevitCli(args).pipe(Effect.provide(NodeServices.layer), Effect.timeout("30 seconds")),
     { signal },
   );
@@ -337,53 +341,46 @@ const SdkSessionLayer = Layer.effect(
       (release) => Effect.sync(release),
     );
     yield* Effect.addFinalizer(() => Effect.sync(clear));
-    const resolve = Effect.fn("SdkSession.resolve")(
-      function* (scope: Readonly<HostSessionScope>) {
-        yield* RequestIdentity;
-        // A bridge frame mid-resolution makes the evidence stale, not wrong. Admission dispatches
-        // nothing, so re-admit once from scratch: every bridge, SDK, incarnation, ownership and
-        // document check reruns. A second change during that pass still refuses.
-        let observed = generation;
-        let resolved = yield* resolveSdkCore(bridge, scope, driver, cache);
-        if (generation !== observed) {
-          cache.clear(); // the first pass may have cached its stale answer after the frame cleared it
-          observed = generation;
-          resolved = yield* resolveSdkCore(bridge, scope, driver, cache);
-        }
-        if (generation !== observed) {
-          cache.clear();
-          return yield* refuse("SDK attachment changed during resolution; retry admission");
-        }
-        while (
-          cache.size &&
-          (cache.size > limits.entries ||
-            Buffer.byteLength(JSON.stringify([...cache])) > limits.bytes)
-        )
-          cache.delete(cache.keys().next().value!);
-        return {
-          ...resolved,
-          processIncarnation: {
-            pid: resolved.processId,
-            startedAt: resolved.processStartUtcUnixMs,
-          },
-          openDocumentLifetime: resolved.openDocumentId
-            ? { openId: resolved.openDocumentId }
-            : { kind: "session-only" as const },
-        };
-      },
-      Effect.mapError(
-        (error) => new DispatchBridgeError(error.message, error.statusCode, error.evidence),
-      ),
-    );
+    const resolve = Effect.fn("SdkSession.resolve")(function* (scope: Readonly<HostSessionScope>) {
+      yield* RequestIdentity;
+      // A bridge frame mid-resolution makes the evidence stale, not wrong. Admission dispatches
+      // nothing, so re-admit once from scratch: every bridge, SDK, incarnation, ownership and
+      // document check reruns. A second change during that pass still refuses.
+      let observed = generation;
+      let resolved = yield* resolveSdkCore(bridge, scope, driver, cache);
+      if (generation !== observed) {
+        cache.clear(); // the first pass may have cached its stale answer after the frame cleared it
+        observed = generation;
+        resolved = yield* resolveSdkCore(bridge, scope, driver, cache);
+      }
+      if (generation !== observed) {
+        cache.clear();
+        return yield* refuse("SDK attachment changed during resolution; retry admission");
+      }
+      while (
+        cache.size &&
+        (cache.size > limits.entries ||
+          Buffer.byteLength(JSON.stringify([...cache])) > limits.bytes)
+      )
+        cache.delete(cache.keys().next().value!);
+      return {
+        ...resolved,
+        processIncarnation: {
+          pid: resolved.processId,
+          startedAt: resolved.processStartUtcUnixMs,
+        },
+        openDocumentLifetime: resolved.openDocumentId
+          ? { openId: resolved.openDocumentId }
+          : { kind: "session-only" as const },
+      };
+    });
     return {
       resolve,
       resolveAttachment: Effect.fn("SdkSession.resolveAttachment")(function* (
         target: AttachmentTarget,
       ) {
         const attachment = yield* resolveAttachment(bridge, target).pipe(
-          Effect.mapError(
-            (error) => new DispatchBridgeError(error.message, 409, { notDispatched: true }),
-          ),
+          Effect.mapError((error) => new BridgeError(error.message, 409, { notDispatched: true })),
         );
         return yield* resolve({ bridgeSessionId: attachment.sessionId });
       }),

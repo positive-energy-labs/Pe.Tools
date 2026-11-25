@@ -581,7 +581,11 @@ function callRoutes(
       return Response.jsonUnsafe(result.value ?? null, { headers });
     }).pipe(
       Effect.catch((error) => {
-        if (isDoorFailure(error)) return Effect.fail(error);
+        if (
+          isDoorFailure(error) &&
+          !(error instanceof BridgeError || error instanceof NoRevitSession)
+        )
+          return Effect.fail(error);
         const problem = toProblem(error);
         if (op) recordOperation(op, { ok: false, problem });
         else if (problem.status >= 500)
@@ -1375,6 +1379,7 @@ function toProblem(error: unknown): {
   if (
     error &&
     typeof error === "object" &&
+    !(error instanceof BridgeError || error instanceof NoRevitSession) &&
     "problem" in error &&
     "status" in error &&
     "message" in error
@@ -1420,7 +1425,7 @@ function toProblem(error: unknown): {
       return {
         kind:
           error.statusCode === 423 &&
-          (error.evidence.notDispatched || error.nativeOutcome === "RefusedQueueUnresponsive")
+          (error.evidence.notDispatched || error.nativeCode === "RefusedQueueUnresponsive")
             ? "BridgeBusy"
             : error.statusCode === 503
               ? "Disconnected"
@@ -1429,7 +1434,7 @@ function toProblem(error: unknown): {
                 : "HostFailure",
         message: error.message,
         status: error.statusCode,
-        nativeOutcome: error.nativeOutcome,
+        nativeOutcome: error.nativeCode,
         issues: error.evidence.issues,
         notDispatched: error.evidence.dispatched ? undefined : error.evidence.notDispatched,
         result: error.evidence.result,

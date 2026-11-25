@@ -1,75 +1,19 @@
-import { Context, type Effect, type PubSub, Schema } from "effect";
+import { Context, type Effect, type PubSub } from "effect";
 import type { HttpServerRequest, HttpServerResponse } from "effect/http";
-import type { BridgeStateSnapshot, Lane, ValidationIssue } from "@pe/host-contracts/contracts";
+import type { BridgeStateSnapshot, Lane } from "@pe/host-contracts/contracts";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { DocumentActTarget, DocumentRef } from "@pe/agent-contracts";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import type {
-  BridgeError as DispatchError,
+  BridgeError,
+  NoRevitSession,
   NativeDispatchHandle,
   ShellDispatchPort,
 } from "./dispatch.ts";
 import type { ReadingDemand } from "./native-read.ts";
 import type { DoorFailure } from "./request-contracts.d.ts";
 
-export type BridgeEvidence = {
-  readonly uncertainty?: "lost-response" | "process-exit";
-  /** Opaque: bridge.ts reads only `code` and `instancePath` (see rootOutcome). */
-  readonly issues?: ReadonlyArray<ValidationIssue> | null;
-  readonly nativeOutcome?: string;
-  /** Revit never saw the request. */
-  readonly notDispatched?: true;
-  /** Revit answered the request with a settled verdict, so its outcome is known. */
-  readonly dispatched?: true;
-  readonly result?: unknown;
-  readonly resolvedTarget?: { readonly session: string; readonly document: string | null };
-};
-
-/** Native outcomes in which Revit refused the request before running it. */
-const REFUSED_OUTCOMES = new Set([
-  "CancelledBeforeDispatch",
-  "RefusedQueueUnresponsive",
-  "RefusedQueueDisposed",
-]);
-
-/** A bridge operation failed on the Revit side (statusCode mirrors the C# BridgeOperationException). */
-export class BridgeError extends Schema.TaggedError<BridgeError>()("BridgeError", {
-  message: Schema.String,
-  statusCode: Schema.Number,
-  evidence: Schema.Any,
-}) {
-  declare readonly evidence: BridgeEvidence;
-  // Positional, so the 30 construction sites across the host stay one line each.
-  constructor(message: string, statusCode: number, evidence: BridgeEvidence = {}) {
-    super({ message, statusCode, evidence });
-  }
-  get nativeOutcome(): string | undefined {
-    return this.evidence.nativeOutcome ?? rootOutcome(this.evidence.issues);
-  }
-  /** What happened to the action, decided from typed fields only, never from message text. */
-  get outcome(): "refused" | "cancelled" | "failed" | "unknown" {
-    if (this.evidence.notDispatched || REFUSED_OUTCOMES.has(this.nativeOutcome ?? ""))
-      return "refused";
-    if (!this.evidence.dispatched) return "unknown";
-    return this.statusCode === 499 ? "cancelled" : "failed";
-  }
-}
-
-/** BridgeAgent emits one root issue for a RevitTaskOutcome or a typed refusal; preserve unknown future codes. */
-const rootOutcome = (issues: ReadonlyArray<ValidationIssue> | null | undefined) =>
-  issues?.length === 1 && issues[0]?.instancePath === "$" ? issues[0].code : undefined;
-
-/** No attached Revit answers what was asked: `asked` names it, `attached` lists what is there. */
-export class NoRevitSession extends Schema.TaggedError<NoRevitSession>()("NoRevitSession", {
-  asked: Schema.optional(Schema.String),
-  attached: Schema.optional(Schema.Array(Schema.String)),
-}) {
-  override get message() {
-    return this.asked
-      ? `No attached Revit session is ${this.asked} (attached: ${this.attached?.length ? this.attached.join(", ") : "none"}).`
-      : "No Revit session is connected to the bridge.";
-  }
-}
+export { BridgeError, NoRevitSession, type BridgeEvidence } from "./dispatch.ts";
 
 export type BridgeSessionView = {
   readonly connected: boolean;
@@ -182,8 +126,8 @@ export class RevitBridge extends Context.Service<
     readonly documentAddress: (ref: DocumentRef) => string | null | undefined;
     /** Retire only a host-queued request; never send op.cancel to Revit. */
     readonly cancelQueued: (
-      requestIds: Effect.Effect<readonly string[], DispatchError>,
-    ) => Effect.Effect<void, DispatchError>;
+      requestIds: Effect.Effect<readonly string[], BridgeError>,
+    ) => Effect.Effect<void, BridgeError>;
     readonly snapshot: (bridgeSessionId?: string) => Effect.Effect<BridgeSessionView>;
     readonly list: Effect.Effect<readonly BridgeSessionView[]>;
     readonly lastRegistrationRefusal: Effect.Effect<string | null>;
