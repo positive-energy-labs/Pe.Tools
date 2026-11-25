@@ -31,7 +31,13 @@ import { pendingRulings, storeRulings, withStoredRulings } from "@pe/ducts-domai
 import { suggestRoster } from "@pe/ducts-domain/roster";
 import { workLayer } from "@pe/ducts-host/ducts-inputs";
 
-import { scopeApplyRequest, appliedCellPaths, fanWriteCells } from "@pe/ducts-domain/staged";
+import {
+  scopeApplyRequest,
+  appliedCellPaths,
+  fanApplyRows,
+  fanWriteCells,
+  type FanApplyRows,
+} from "@pe/ducts-domain/staged";
 import type { DuctsApply } from "@pe/host-contracts/generated";
 
 import { ductActionBody, type DuctActionPreparation } from "@pe/ducts-host/action-runtime";
@@ -92,22 +98,15 @@ export function fanWriteRequest(input: BuildCalcInput, context: FanWriteContext)
 }
 
 export function unwrittenCells(
-  request: Pick<
-    DuctsApplyInput,
-    "terminals" | "components" | "equipment" | "terminalFlows" | "equipmentFlows"
-  >,
+  request: Pick<DuctsApplyInput, FanApplyRows>,
   cells: readonly (readonly [string, string])[],
   snapshot: Pick<DuctSnapshot, "nodes" | "segments">,
 ): (readonly [string, string])[] {
-  const written: Record<string, readonly { id: number }[]> = {
-    terminalDrops: request.terminals,
-    componentDrops: request.components,
-    flows: request.terminalFlows,
-    equipmentFlows: request.equipmentFlows,
-  };
-  return cells.filter(
-    ([segment, key]) =>
-      written[segment] && !written[segment]!.some((row) => row.id === workElementId(snapshot, key)),
+  return cells.filter(([segment, key]) =>
+    fanApplyRows.some(
+      ({ cell, rows }) =>
+        cell === segment && !request[rows].some((row) => row.id === workElementId(snapshot, key)),
+    ),
   );
 }
 
@@ -245,7 +244,8 @@ async function prepareLosses(p: DuctActionPreparation) {
     );
   // Out-of-band rule evidence selects only fittings whose rule cells are in scope.
   // A fitting write can use only a table already saved by /duct-systems.
-  const cells = [...(doc.writeIntent.edit?.value?.cells ?? []), ...fanWriteCells(fans, snapshot)];
+  const staged = fanWriteCells(fans, snapshot);
+  const cells = [...(doc.writeIntent.edit?.value?.cells ?? []), ...staged];
   // Timestamp is authored-revision stable; wall time would invalidate an identical preview.
   const { claim, legs, request, fittingRules } = fanWriteRequest(input, {
     appliedAt: appliedAt ?? "",
@@ -274,13 +274,8 @@ async function prepareLosses(p: DuctActionPreparation) {
   const label = elementLabeler(snapshot, { unique: true });
   return {
     cells,
-    subjects: Object.fromEntries(
-      cells
-        .filter(([s]) =>
-          ["terminalDrops", "componentDrops", "flows", "equipmentFlows", "roles"].includes(s),
-        )
-        .map(([, k]) => [k, String(workElementId(snapshot, k))]),
-    ),
+    // Every cell the declared `writes` lands, so a retirement finds its element with no list here.
+    subjects: Object.fromEntries(staged.map(([, k]) => [k, String(workElementId(snapshot, k))])),
     input: scoped as unknown as Record<string, unknown>,
     // The required ESP has no Work cell (R1): a complete claim's equipment rows are a write on their own.
     // D9: only what this apply sends counts; a staged /duct-systems cell is not a fans write.

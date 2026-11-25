@@ -218,7 +218,7 @@ const writes = {
   fanFlow: ["equipmentFlows"],
   terminalFlow: ["flows"],
   terminalDrop: ["terminalDrops"],
-} as const satisfies Record<keyof typeof lossWrites, readonly string[]>;
+} as const satisfies Record<keyof typeof lossWrites, readonly (keyof typeof fanCells)[]>;
 const declaration = declare({
   id: "fans",
   says: "Inspect fan paths, inputs and pressure requirements",
@@ -300,11 +300,19 @@ export const product = {
   ...declaration,
   admissionPreflight: admissionPreflight(declaration.work.schema),
 };
+/** The cells a /fans apply lands, from the declared `writes`; every list of written cells derives from this one. */
 export const fanWriteSegments = Object.values(writes).flat();
+export type FanWriteCell = (typeof fanWriteSegments)[number];
 
 type SubjectCell = {
   [K in keyof typeof fanCells]: (typeof fanCells)[K]["per"] extends "subject" ? K : never;
 }[keyof typeof fanCells];
+function subjectCells(cells: typeof fanCells): SubjectCell[];
+function subjectCells(cells: Readonly<Record<string, Cell>>) {
+  return Object.keys(cells).filter((name) => cells[name]?.per === "subject");
+}
+/** The per-element cells, from the declaration: what pricing reads as staged Fans Work. */
+export const fanSubjectCells = subjectCells(fanCells);
 type EditableValue<D extends Domain> = D extends {
   kind: "object";
   fields: infer F extends Readonly<Record<string, Domain>>;

@@ -2,6 +2,7 @@ import { appliedTableOf, tableOf, type Priced } from "@pe/ducts-web/priced";
 /** proto: copied from losses-view.tsx (round 3, E2 Rules section). */
 import { cellPatches, type RouteStatePatch } from "@pe/agent-contracts";
 import { type DuctsDesign } from "@pe/duct-systems-contract/ducts";
+import { fanWriteSegments } from "@pe/fans-contract/product";
 import { LOSS_RULES, ruleByKey } from "@pe/ducts-domain/loss-rules";
 import { Button } from "@pe/kit/lang/button";
 import { cellFromDraft, StateCell } from "@pe/kit/lang/cell";
@@ -121,17 +122,7 @@ export function StagedRules({ priced, work }: { priced: Priced; work: LossesWork
     const doc = work.doc;
     if (!doc) return;
     void work.write(
-      (
-        [
-          "rules",
-          "catalogs",
-          "terminalDrops",
-          "componentDrops",
-          "flows",
-          "equipmentFlows",
-          "roles",
-        ] as const
-      ).flatMap((segment) =>
+      (["rules", "catalogs", ...fanWriteSegments] as const).flatMap((segment) =>
         Object.entries(doc[segment] ?? {}).flatMap(([key, cell]) =>
           cell?.edit ? cellPatches([segment], key, cell, { kind: "clear" }) : [],
         ),

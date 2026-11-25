@@ -23,6 +23,7 @@ export const INBOX_LABELS: Record<InboxGroup, string> = {
   diagnostics: "Diagnostics",
 };
 
+import { fanWriteSegments } from "@pe/fans-contract/product";
 import type { CellRef, CellSegment } from "@pe/ducts-domain/stage-issue";
 export type { CellRef, CellSegment } from "@pe/ducts-domain/stage-issue";
 
@@ -729,7 +730,13 @@ const ELEMENT_WORD: Record<string, string> = {
   terminalDrops: "Drop",
   componentDrops: "Drop",
 };
-const FOCUSABLE = new Set(["flows", "equipmentFlows", "esp", "roles", "terminalDrops"]);
+const FOCUSABLE = new Set<string>([
+  "flows",
+  "equipmentFlows",
+  "esp",
+  "roles",
+  "terminalDrops",
+] satisfies CellSegment[]);
 
 const valueWord = (segment: string, value: unknown) => {
   const v = value as Record<string, unknown> | undefined;
@@ -889,16 +896,12 @@ export function inboxRows(input: TriageInput & { write: WriteState }) {
   };
 }
 
-const FOCUS_SEGMENTS = new Set([
+const FOCUS_SEGMENTS = new Set<string>([
   "assumptions",
   "rules",
   "catalogs",
-  "terminalDrops",
-  "componentDrops",
-  "flows",
   "esp",
-  "equipmentFlows",
-  "roles",
+  ...fanWriteSegments,
 ]);
 
 export const cellFocus = (segment: string, key: string) => `${segment}:${key}`;

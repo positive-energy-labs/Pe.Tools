@@ -1,10 +1,7 @@
-export type CellSegment =
-  | "flows"
-  | "terminalDrops"
-  | "equipmentFlows"
-  | "esp"
-  | "roles"
-  | "componentDrops";
+import type { FanWriteCell } from "@pe/fans-contract/product";
+
+/** A written Fans cell, or the required ESP, which a claim writes and no Work cell holds. */
+export type CellSegment = FanWriteCell | "esp";
 export interface CellRef {
   segment: CellSegment;
   id: number;

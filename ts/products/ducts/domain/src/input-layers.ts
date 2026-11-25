@@ -1,5 +1,6 @@
 import { DUCTS_DEFAULT_CRITERIA, type DuctsFirm } from "@pe/ducts-contract/duct-inputs";
 import { stagedDucts, type DuctsDesign, type StagedCell } from "@pe/duct-systems-contract/ducts";
+import type { fanSubjectCells } from "@pe/fans-contract/product";
 import type { WorkLayer } from "./calc/inputs.ts";
 // The engine default: what a criterion runs on when no home tier states it. Velocity limits are
 // Manual D's rules of thumb (trunk 900 supply, 700 return); 0.03 in-wg is the grille placeholder;
@@ -34,5 +35,6 @@ export function workLayer(design: DuctsDesign): WorkLayer {
     ruleAssignments: cells(staged.ruleAssignments, (v) => v.rule),
     catalogs: cells(staged.catalogs, (v) => v.table),
     assumptions: staged.assumptions as WorkLayer["assumptions"],
-  };
+    // Every per-element Fans cell reaches the resolver: `tsc` refuses a declared cell with no entry.
+  } satisfies WorkLayer & Record<(typeof fanSubjectCells)[number], unknown>;
 }

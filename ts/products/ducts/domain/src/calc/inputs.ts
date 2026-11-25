@@ -7,6 +7,7 @@ import {
   type ValueSource,
 } from "@pe/agent-contracts";
 /** Duct-specific acquisition feeds the shared Work resolver; observed parameters and catalogs belong to the model layer. */
+import type { FanWriteCell } from "@pe/fans-contract/product";
 import type { DuctUnitKind } from "@pe/host-contracts/generated";
 import type {
   DuctsCriteriaLayer,
@@ -162,7 +163,7 @@ const WRITTEN = {
     ),
   equipmentFlows: (n: Node, slots: Slots, store: StoreLayer) =>
     writtenFlow(slots.fanFlow, factOf(n, "fanFlow"), store.equipmentFlows?.[n.uniqueId]),
-};
+} satisfies Partial<Record<FanWriteCell, unknown>>;
 
 /** Drift: the one place a receipt is compared with the live parameter. Null where Pe never wrote or the two agree; else what the cell says beside its value. Shown, never blocking, and no write re-asserts it. */
 export function receiptDrift(
