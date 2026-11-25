@@ -5,7 +5,7 @@ import { recordRead } from "./read-fences.ts";
  * `prepareNativeRead`. Generated operation metadata is the only authority: a live `host.ops.catalog`
  * answer never admits an operation, including itself.
  */
-import { Effect, Layer } from "effect";
+import { Context, Effect, Layer } from "effect";
 import { HostNativeRead, type NativeReadInput } from "@pe/host-internal/native-read";
 import { prepareRead } from "../../../packages/host-internal/src/read-admission.ts";
 import { gatewayTarget } from "./gateway-catalog.ts";
@@ -82,7 +82,7 @@ export const HostNativeReadLive = Layer.effect(
           Effect.flatMap(({ prepared, session, documentKey }) =>
             Effect.gen(function* () {
               const identity = yield* RequestIdentity;
-              const recorder = yield* NativeReadRecorder;
+              const recorder = Context.getOrUndefined(yield* Effect.context(), NativeReadRecorder);
               return yield* reads
                 .join(
                   prepared,
@@ -96,7 +96,7 @@ export const HostNativeReadLive = Layer.effect(
                 .pipe(
                   Effect.provideService(
                     NativeReadRecorder,
-                    recorder ?? ((act) => recordRead(identity.caller, act)),
+                    recorder === undefined ? (act) => recordRead(identity.caller, act) : recorder,
                   ),
                 );
             }),

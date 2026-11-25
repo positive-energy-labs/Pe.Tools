@@ -421,7 +421,7 @@ async function observeLifecycle(
         throw refused("The SDK document lifetime is not open in the original process");
     }
   }
-  return { target, effects, consumes, basis };
+  return { target, effects, consumes, refinement: { basis } };
 }
 
 /**

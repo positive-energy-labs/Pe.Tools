@@ -111,7 +111,7 @@ import {
 } from "./page-libraries.ts";
 import { PackageDiscoveryExceeded, requirePackageAvailable } from "./pod-capture.ts";
 import { userRoot } from "@pe/host-contracts/product-paths";
-import { graphRouteIds, requirePeMount } from "./command-registry.ts";
+import { graphRouteIds, peMountKind, requirePeMount } from "./command-registry.ts";
 import { type AgentReportContext, type ReceiptExporter } from "./receipt-export.ts";
 import { readSessionScope } from "./sdk-session.ts";
 import type { DocumentRow } from "./session-inventory.ts";
@@ -1224,7 +1224,11 @@ export const addPeHttpRoutes = (
     for (const route of Object.values(peRoutes)) {
       const handle = handlers[route.owner];
       if (!handle) continue;
-      const { id, method, path } = requirePeMount(route.method, route.path);
+      const { id, method, path } = requirePeMount(
+        route.method,
+        route.path,
+        peMountKind(route.method, route.path),
+      );
       yield* router.add(method, path, (request) =>
         Effect.gen(function* () {
           const context = yield* Effect.context<RequestIdentityKey>();

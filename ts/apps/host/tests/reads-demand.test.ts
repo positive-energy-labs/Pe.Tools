@@ -20,6 +20,7 @@ import { ActionJournalService } from "../src/receipt-services.ts";
 import { unreadLeg } from "../src/update-reader.ts";
 import {
   detachedBridge,
+  effectTest,
   liftLegs,
   machineOwner,
   registryService,
@@ -102,101 +103,112 @@ test("a Machine sampling tick moves only the sample; an actionable change moves 
   }
 });
 
-test("one Machine census builds its rows once, purely, and commits frame and rows atomically", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "pe-notice-census-"));
-  const previousLocalAppData = process.env.LOCALAPPDATA;
-  process.env.LOCALAPPDATA = directory;
-  try {
-    // effect-edge: island, phase 5
-    await Effect.runPromise(
-      Effect.scoped(
-        Effect.gen(function* () {
-          const events = yield* PubSub.unbounded<HostBridgeEvent>();
-          const bridge = detachedBridge({
-            events,
-            list: Effect.succeed([]),
-            snapshot: () => Effect.succeed({ connected: false }),
-            subscribe: () => () => {},
-          });
-          const telemetry = createReceiptExport({
-            journal: yield* ActionJournalService,
-            root: stateFixture(directory),
-            stamps: { host: null, web: null },
-          });
-          yield* Effect.addFinalizer(() => Effect.promise(() => telemetry.close()));
-          const { notices, machineSpec, shell } = yield* makeHostPeRoutes(
-            "http://127.0.0.1:0",
-            bridge,
-            registryService(),
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            telemetry,
-          ).pipe(
-            Effect.provide(HostDocumentMarks.none),
-            Effect.provide(HomeFiles.layer(hostState().home)),
-            Effect.provide(PictureCaptureStore.layer()),
-          );
-          const census = { failing: false };
-          const live = Context.get(
-            yield* Layer.build(
-              MachineOwner.layer(liftLegs(sources(census)), {
-                ...machineSpec.options,
-                periodMs: 60_000,
-              }),
-            ),
-            MachineOwner,
-          );
-          const deps = feedDeps.at(-1)!;
-          const project = vi.spyOn(shell, "project");
-          notices.start();
-          yield* live.refresh;
-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 120)));
-          // The builder is pure: building the feed touches no shell state.
-          project.mockClear();
-          deps.build();
-          expect(project).not.toHaveBeenCalled();
-          const before = shell.read();
-          vi.mocked(noticeRows).mockClear();
-          census.failing = true;
-          vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-          try {
-            yield* live.refresh;
-            // Inside the 50 ms settle the census has committed nothing: frame and rows are both old.
+effectTest(
+  "one Machine census builds its rows once, purely, and commits frame and rows atomically",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* Effect.tryPromise(() =>
+        mkdtemp(join(tmpdir(), "pe-notice-census-")),
+      );
+      const previousLocalAppData = process.env.LOCALAPPDATA;
+      process.env.LOCALAPPDATA = directory;
+      try {
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const events = yield* PubSub.unbounded<HostBridgeEvent>();
+            const bridge = detachedBridge({
+              events,
+              list: Effect.succeed([]),
+              snapshot: () => Effect.succeed({ connected: false }),
+              subscribe: () => () => {},
+            });
+            const telemetry = createReceiptExport({
+              journal: yield* ActionJournalService,
+              root: stateFixture(directory),
+              stamps: { host: null, web: null },
+            });
+            yield* Effect.addFinalizer(() => Effect.promise(() => telemetry.close()));
+            const { notices, machineSpec, shell } = yield* makeHostPeRoutes(
+              "http://127.0.0.1:0",
+              bridge,
+              registryService(),
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              telemetry,
+            ).pipe(
+              Effect.provide(HostDocumentMarks.none),
+              Effect.provide(HomeFiles.layer(hostState().home)),
+              Effect.provide(PictureCaptureStore.layer()),
+            );
+            const census = { failing: false };
+            const live = Context.get(
+              yield* Layer.build(
+                MachineOwner.layer(liftLegs(sources(census)), {
+                  ...machineSpec.options,
+                  periodMs: 60_000,
+                }),
+              ),
+              MachineOwner,
+            );
+            const deps = feedDeps.at(-1)!;
+            const project = vi.spyOn(shell, "project");
+            yield* Effect.addFinalizer(() => Effect.sync(notices.close));
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+              notices.start();
+              yield* live.refresh;
+              vi.advanceTimersByTime(60);
+            } finally {
+              vi.useRealTimers();
+            }
+            // The builder is pure: building the feed touches no shell state.
+            project.mockClear();
+            deps.build();
             expect(project).not.toHaveBeenCalled();
-            expect(shell.read().Machine).toBe(before.Machine);
-            expect(shell.read().Attention).toBe(before.Attention);
-            vi.advanceTimersByTime(60);
-          } finally {
-            vi.useRealTimers();
-          }
-          expect(vi.mocked(noticeRows)).toHaveBeenCalledTimes(1);
-          // One commit carries the new frame and the rows built for it.
-          expect(project).toHaveBeenCalledTimes(1);
-          const [, rows, frame] = project.mock.calls[0]!;
-          expect(frame?.kind).toBe("success");
-          expect(rows).toEqual(vi.mocked(noticeRows).mock.results[0]!.value);
-          const after = shell.read();
-          expect(after.Machine).not.toBe(before.Machine);
-          expect(after.Machine.outcome).toMatchObject({
-            kind: "success",
-            value: { legs: { sessions: { error: "Error: census unavailable" } } },
-          });
-          notices.close();
-        }),
-      ).pipe(
-        Effect.provide(ActionJournalService.live(null, stateFixture(directory))),
-        Effect.provide(Spawner.live),
-        Effect.provide(NodeServices.layer),
-      ),
-    );
-  } finally {
-    if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
-    else process.env.LOCALAPPDATA = previousLocalAppData;
-    await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(
-      () => {},
-    );
-  }
-}, 30_000);
+            const before = shell.read();
+            vi.mocked(noticeRows).mockClear();
+            census.failing = true;
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+            try {
+              yield* live.refresh;
+              // Inside the 50 ms settle the census has committed nothing: frame and rows are both old.
+              expect(project).not.toHaveBeenCalled();
+              expect(shell.read().Machine).toBe(before.Machine);
+              expect(shell.read().Attention).toBe(before.Attention);
+              vi.advanceTimersByTime(60);
+            } finally {
+              vi.useRealTimers();
+            }
+            expect(vi.mocked(noticeRows)).toHaveBeenCalledTimes(1);
+            // One commit carries the new frame and the rows built for it.
+            expect(project).toHaveBeenCalledTimes(1);
+            const [, rows, frame] = project.mock.calls[0]!;
+            expect(frame?.kind).toBe("success");
+            expect(rows).toEqual(vi.mocked(noticeRows).mock.results[0]!.value);
+            const after = shell.read();
+            expect(after.Machine).not.toBe(before.Machine);
+            expect(after.Machine.outcome).toMatchObject({
+              kind: "success",
+              value: { legs: { sessions: { error: "Error: census unavailable" } } },
+            });
+          }),
+        ).pipe(
+          Effect.provide(ActionJournalService.live(null, stateFixture(directory))),
+          Effect.provide(Spawner.live),
+          Effect.provide(NodeServices.layer),
+        );
+      } finally {
+        if (previousLocalAppData === undefined) delete process.env.LOCALAPPDATA;
+        else process.env.LOCALAPPDATA = previousLocalAppData;
+        yield* Effect.promise(() =>
+          rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(
+            () => {},
+          ),
+        );
+      }
+    }),
+  30_000,
+);

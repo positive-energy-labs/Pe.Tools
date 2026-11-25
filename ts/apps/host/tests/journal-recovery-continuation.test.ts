@@ -35,6 +35,7 @@ test.each([
   { later: null, pea: false, crash: false, cut: "later-throw" },
   { later: null, pea: false, crash: true, cut: "later-throw" },
   { later: null, pea: false, crash: true, cut: "partial" },
+  { later: null, pea: false, crash: true, cut: "same-path-other-route" },
 ] as const)(
   "registered settings.write retires its Work at boot after a crash: %j",
   async ({ later, pea, crash, cut }) => {
@@ -209,12 +210,14 @@ test.each([
       const expectedFile = cut === "later-throw" ? { width: 1 } : { width: 13, height: 14 };
       expect(JSON.parse(await readFile(file, "utf8"))).toEqual(expectedFile);
       const landed = await stat(file, { bigint: true });
+      const otherRoute = cut === "same-path-other-route";
+      const partial = cut === "partial" || otherRoute;
       if (crash) {
         expect(crashBytes).toBeDefined();
         expect(workBytes.length).toBeGreaterThan(0);
         // Exact producer bytes at the file commit, before either retirement or basis publication.
         const bytes =
-          cut === "legacy" || cut === "partial"
+          cut === "legacy" || partial
             ? crashBytes
                 ?.toString()
                 .split("\n")
@@ -225,19 +228,25 @@ test.each([
                     const row = entry.receipt.body.value;
                     if (cut === "legacy") delete row.retirements;
                     if (
-                      cut === "partial" &&
+                      partial &&
                       row.steps.some((step: { state: string }) => step.state === "succeeded")
                     ) {
                       row.state = "incomplete";
                       row.error = "Interrupted while retiring";
                       row.status = 503;
                       row.result = null;
-                      const first = {
-                        ...key,
-                        work: memberWork({ pod: "design", path: "other.json" }),
-                      };
+                      const first = otherRoute
+                        ? { work: key, route: "other", paths: [["fields", "/height"]] }
+                        : {
+                            work: {
+                              ...key,
+                              work: memberWork({ pod: "design", path: "other.json" }),
+                            },
+                            route: "pods",
+                            paths: [["fields", "/width"]],
+                          };
                       row.retirements = [
-                        { work: first, route: "pods", paths: [["fields", "/width"]] },
+                        first,
                         { work: key, route: "pods", paths: [["fields", "/height"]] },
                       ];
                       row.steps.push({
@@ -247,8 +256,8 @@ test.each([
                         state: "succeeded",
                         input: row.retirements[0],
                         result: {
-                          retired: [["fields", "/width"]],
-                          fulfilled: [["fields", "/width"]],
+                          retired: first.paths,
+                          fulfilled: first.paths,
                         },
                       });
                     }
@@ -368,7 +377,7 @@ test.each([
                 kind: "publication",
                 key: "work.retire",
                 state: "succeeded",
-                ...(cut === "partial" ? { input: { paths: [["fields", "/height"]] } } : {}),
+                ...(partial ? { input: { route: "pods", paths: [["fields", "/height"]] } } : {}),
               });
               expect(row.state).not.toBe("running");
               return row;
@@ -385,10 +394,10 @@ test.each([
             error: "second declaration failed",
           }),
         );
-      if (cut === "partial")
+      if (partial)
         expect(recovered.steps.at(-1)).toMatchObject({
           key: "work.retire",
-          input: { paths: [["fields", "/height"]] },
+          input: { route: "pods", paths: [["fields", "/height"]] },
         });
       expect(reentries).not.toHaveBeenCalled();
       if (cut !== "declaration") expect(retire).not.toHaveBeenCalled();
@@ -399,7 +408,7 @@ test.each([
       const retired = settingsRouteState.schema.parse((await restoredWork.read(key, "pods"))!.doc);
       expect(retired.fields["/height"]?.edit).toBeNull();
       if (later) expect(retired.fields["/width"]?.edit).toMatchObject({ value: 21, by: later });
-      else if (cut === "after" || cut === "partial")
+      else if (cut === "after" || partial)
         expect(retired.fields["/width"]?.edit).toMatchObject({ value: 13 });
       else expect(retired.fields["/width"]?.edit).toBeNull();
       // The file was written once, before the crash; finishing never writes it again.

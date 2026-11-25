@@ -558,7 +558,7 @@ function callRoutes(
                   bridgeSessionId,
                   openDocumentId,
                   requestId,
-                  (openDocumentId === null ? undefined : scope.documentKey) ?? { kind: "unkeyed" },
+                  { kind: "unkeyed" },
                 );
       // A joined Read names the dispatch that actually ran, never this caller's unsent id.
       const nativeRequestId =
@@ -663,7 +663,7 @@ function callRoutes(
   // Every `http` route a product declares, mounted from its declaration: the body gets the declared
   // input, the query and the bridge target headers, and a thrown error is a 400.
   const declared = productHttp.map(({ route, run }) => {
-    const door = requirePeMount(route.method, route.path);
+    const door = requirePeMount(route.method, route.path, "Reading");
     return HttpRouter.add(door.method, door.path, (req) =>
       Effect.gen(function* () {
         const body = route.method === "GET" ? undefined : yield* req.json;
@@ -881,7 +881,7 @@ function callRoutes(
       ? {
           ...bridge,
           invoke: (operation, input, act, session, open, request) =>
-            bridge.invoke(operation, input, act, session, open, request, target.key ?? { kind: "unkeyed" }),
+            bridge.invoke(operation, input, act, session, open, request, target.key),
         }
       : bridge;
   const familyDoor = requireHostMount("*", "/family/readings", "Reading");
@@ -1537,7 +1537,8 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
 ) {
   const native = yield* HostNativeRead;
   const { caller } = yield* RequestIdentity;
-  const recorder = yield* NativeReadRecorder;
+  // An absent override records for the caller. An explicitly supplied null suppresses recording.
+  const recorder = Context.getOrUndefined(yield* Effect.context(), NativeReadRecorder);
   const input: NativeReadInput = { ...rawInput, scope: JSON.parse(JSON.stringify(rawInput.scope)) };
   // Replay admits the caller before reading a failed basis; it has no native acquisition to resolve.
   const replaying = source.basis?.replaying;
@@ -1622,7 +1623,10 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
     try: () => owner.assertCurrent(subject, shared.version),
     catch: retainedReadFailure,
   });
-  if (!replaying && shared.ranOn) (recorder ?? ((act) => recordRead(caller, act)))(shared.ranOn);
+  if (!replaying && shared.ranOn) {
+    if (recorder === undefined) recordRead(caller, shared.ranOn);
+    else recorder?.(shared.ranOn);
+  }
   return Response.text(shared.json, {
     headers: {
       "content-type": "application/json",

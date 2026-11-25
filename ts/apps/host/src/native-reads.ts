@@ -105,6 +105,15 @@ export class NativeReads extends Context.Service<
       ) {
         const recorder = yield* NativeReadRecorder;
         const descriptor = read.descriptor;
+        const lifetime = descriptor.openDocumentLifetime;
+        if ("openId" in lifetime && documentKey === null)
+          return yield* new InvalidRead({
+            message: "The selected open has no exact document key",
+            status: 409,
+            problem: "read.target",
+          });
+        const selection =
+          "openId" in lifetime && documentKey !== null ? documentKey : { kind: "unkeyed" as const };
         const identity = canonicalJson(
           Schema.decodeUnknownSync(Schema.Json)([descriptor, documentKey]),
         );
@@ -171,7 +180,7 @@ export class NativeReads extends Context.Service<
                       },
                     },
                     label,
-                    documentKey ?? { kind: "unkeyed" },
+                    selection,
                   ),
                 );
                 if (Exit.isFailure(acquired)) {

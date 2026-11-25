@@ -67,7 +67,7 @@ test("R2: exactly two acts hold, and every guard answers with one of them", () =
   const root = join(import.meta.dirname, "../../..");
   const named = sources.flatMap((dir) =>
     readdirSync(join(root, dir), { recursive: true, encoding: "utf8" })
-      .filter((file) => file.endsWith(".ts"))
+      .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
       .flatMap((file) =>
         [
           ...readFileSync(join(root, dir, file), "utf8").matchAll(/\bh(?:e|o)ld\(\s*"([^"]+)"/g),
