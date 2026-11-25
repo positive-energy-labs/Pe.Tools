@@ -475,17 +475,28 @@ export function gatewayExecutor(
                 );
               }
               const target = admission.target;
-              const document =
-                target.kind === "document" ? target.ref : undefined;
+              const document = target.kind === "document" ? target.ref : undefined;
               const step = document
                 ? key === "scripting.execute"
                   ? runPodScript(bridge, { ...document, act: ctx.act() }, input, requestId)
-                  : nativeStep(bridge, { ...document, act: actFor(ctx, key) }, key, input, requestId)
+                  : nativeStep(
+                      bridge,
+                      { ...document, act: actFor(ctx, key) },
+                      key,
+                      input,
+                      requestId,
+                    )
                 : target.kind !== "session"
                   ? Effect.fail(refused("Native target required"))
                   : key === "scripting.execute"
                     ? Effect.fail(refused(scriptNeedsDocument))
-                    : nativeStep(bridge, { session: target.session, act: null }, key, input, requestId);
+                    : nativeStep(
+                        bridge,
+                        { session: target.session, act: null },
+                        key,
+                        input,
+                        requestId,
+                      );
               // A capture command (the focused view image) keeps its picture as the read door does, so
               // its result names the capture and never a path on the host's disk.
               return isViewImage(key)

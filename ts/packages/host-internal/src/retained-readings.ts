@@ -332,7 +332,12 @@ export class RetainedReadings {
           "Reading exceeds the shared reading byte budget; the body was not clipped",
         );
       const { value: _, ...native } = result;
-      const body: RetainedBody = { ...native, json, version: revision, ranOn: native.ranOn ?? null };
+      const body: RetainedBody = {
+        ...native,
+        json,
+        version: revision,
+        ranOn: native.ranOn ?? null,
+      };
       // Acquisition readers keep their own taking; only cache hits above reuse a peer's body.
       yield* options.source?.beforeReady?.(body) ?? Effect.void;
       // Metadata capture can await disk; a change still retires this revision.

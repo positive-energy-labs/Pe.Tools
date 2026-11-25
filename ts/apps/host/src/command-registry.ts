@@ -309,7 +309,12 @@ export function commandRegistry(
   // `cancelled: false` says only that Revit holds no in-flight request by this id (done, or not yet
   // sent); the saved Stop still fences the next step, so it is an answer, not a failure.
   const cancel = (requestId: string) =>
-    Effect.map(bridge.invoke(CANCEL_OPERATION_KEY, { requestId }, null, undefined, undefined, undefined, { kind: "unkeyed" }), ({ value }) => value);
+    Effect.map(
+      bridge.invoke(CANCEL_OPERATION_KEY, { requestId }, null, undefined, undefined, undefined, {
+        kind: "unkeyed",
+      }),
+      ({ value }) => value,
+    );
   const complete = (entry: CommandExecutor, key?: string): CommandExecutor => {
     const definition = entry.definition;
     return {

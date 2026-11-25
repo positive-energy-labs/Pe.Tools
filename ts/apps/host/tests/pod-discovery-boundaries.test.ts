@@ -1,4 +1,7 @@
-import { fixtureDocumentKey, fixtureFence } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -19,7 +22,10 @@ import {
 import { serveRoutes } from "./real-server.ts";
 import { actAs, contextHeaders, human, serviceHeaders } from "./callers.ts";
 import { documentActTargetSchema } from "@pe/agent-contracts";
-const act = documentActTargetSchema.parse({ key: "project:unsaved:draft-1", fence: { incarnationId: "i", openId: "o", keyEpoch: 0 } });
+const act = documentActTargetSchema.parse({
+  key: "project:unsaved:draft-1",
+  fence: { incarnationId: "i", openId: "o", keyEpoch: 0 },
+});
 
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),

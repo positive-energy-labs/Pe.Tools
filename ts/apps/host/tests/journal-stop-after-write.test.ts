@@ -62,27 +62,27 @@ async function fixture(shape: Shape) {
     probe: async () => null,
     readOwnership:
       shape.requestStop || shape.holdSettle
-      ? {
-          open: ({ ownership }) => {
-            const terminal = { kind: "settled", requiredDescendants: [], evidence: [] } as const;
-            return {
-              ownership,
-              native: async () => {
-                throw Error("unused");
-              },
-              requestStop: shape.requestStop ?? (async () => {}),
-              state: () => terminal,
-              settle: async () => {
-                await shape.holdSettle;
-                return terminal;
-              },
-            };
-          },
-          flight: () => {
-            throw Error("unused");
-          },
-        }
-      : undefined,
+        ? {
+            open: ({ ownership }) => {
+              const terminal = { kind: "settled", requiredDescendants: [], evidence: [] } as const;
+              return {
+                ownership,
+                native: async () => {
+                  throw Error("unused");
+                },
+                requestStop: shape.requestStop ?? (async () => {}),
+                state: () => terminal,
+                settle: async () => {
+                  await shape.holdSettle;
+                  return terminal;
+                },
+              };
+            },
+            flight: () => {
+              throw Error("unused");
+            },
+          }
+        : undefined,
     resolve: () =>
       command(
         {
@@ -326,9 +326,9 @@ test("PU-51a: a first declaration failure is stored with its step and 'unrecorde
     // Settlement is held: a crash here leaves exactly these bytes for the next boot.
     await vi.waitFor(async () => {
       const stored = await f.stored(id);
-      expect(stored.steps.map((each: { key: string; state: string }) => `${each.key}:${each.state}`)).toEqual(
-        ["test.write:succeeded", "work.retirement-declaration:failed"],
-      );
+      expect(
+        stored.steps.map((each: { key: string; state: string }) => `${each.key}:${each.state}`),
+      ).toEqual(["test.write:succeeded", "work.retirement-declaration:failed"]);
       expect(stored.retirements).toBe("unrecorded");
       expect(stored.state).toBe("running");
     });

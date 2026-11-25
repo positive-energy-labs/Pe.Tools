@@ -21,7 +21,8 @@ function typeWitness() {
 void typeWitness;
 
 test("wire publishes pane gates and stage roles without a route tree", () => {
-  for (const route of [ducts, chat, pods, settings]) expect(route.data).not.toHaveProperty("layout");
+  for (const route of [ducts, chat, pods, settings])
+    expect(route.data).not.toHaveProperty("layout");
   expect(chat.data.panes.threads?.width).toBe(300);
   expect(pods.data.panes.members?.width).toBe(300);
   expect(settings.data.panes.sheet?.width).toBe(320);

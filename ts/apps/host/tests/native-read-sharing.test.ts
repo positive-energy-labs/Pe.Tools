@@ -28,7 +28,11 @@ import { httpProblems } from "../src/http-problems.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import { replay } from "./sdk-replay.ts";
 import type { ActionJournal } from "../src/action-journal.ts";
-import { completeBridgeRequest, makeDispatcher, NativeReadRecorder } from "@pe/host-internal/dispatch";
+import {
+  completeBridgeRequest,
+  makeDispatcher,
+  NativeReadRecorder,
+} from "@pe/host-internal/dispatch";
 import type { BridgeFrame } from "@pe/host-contracts/contracts";
 import { Publications } from "../src/reads/publications.ts";
 import {
@@ -117,7 +121,16 @@ for (const stale of s3Cases)
       });
       for (const operation of ["revit.detail.elements", "test.undeclared"]) {
         const admission = yield* Effect.result(
-          dispatcher.invokeHandle(operation, {}, "s3", fence.openId, undefined, undefined, undefined, { kind: "unkeyed" }),
+          dispatcher.invokeHandle(
+            operation,
+            {},
+            "s3",
+            fence.openId,
+            undefined,
+            undefined,
+            undefined,
+            { kind: "unkeyed" },
+          ),
         );
         expect(admission).toMatchObject({
           _tag: "Failure",
@@ -132,7 +145,8 @@ for (const stale of s3Cases)
           { key, fence },
           "s3",
           fence.openId,
-          "s3-write", { kind: "unkeyed" },
+          "s3-write",
+          { kind: "unkeyed" },
         ),
       );
       yield* Deferred.await(atWrite);
@@ -296,7 +310,9 @@ for (const supersedes of ["queued", "at-claim"] as const)
       );
       const enqueue = (id: string, generation: number) => {
         const demand = publications.admission("reading", generation);
-        return dispatcher.invokeHandle("rooms.roster", {}, "plans", null, id, demand, undefined, { kind: "unkeyed" });
+        return dispatcher.invokeHandle("rooms.roster", {}, "plans", null, id, demand, undefined, {
+          kind: "unkeyed",
+        });
       };
       const a = yield* enqueue("A", 1);
       expect((yield* Queue.take(sends)).requestId).toBe("A");
@@ -335,7 +351,10 @@ const descriptor = {
   representation: "overview" as const,
   responseSchemaVersion: "1",
 };
-const sharedDocumentKey = fixtureDocumentKey({ session: "session", ...descriptor.openDocumentLifetime });
+const sharedDocumentKey = fixtureDocumentKey({
+  session: "session",
+  ...descriptor.openDocumentLifetime,
+});
 const prepare = (input: Schema.Json = {}, overrides = {}) =>
   prepareRead({ ...descriptor, ...overrides }, input, Schema.Json, Schema.Json);
 const until = (ready: () => boolean): Effect.Effect<void> =>
@@ -388,7 +407,10 @@ const makeHarness = (holdCancel = false) =>
               ),
             );
           }
-          return { value: {}, target: { ranOn: null, session: "session", document: null, documentKey: null } };
+          return {
+            value: {},
+            target: { ranOn: null, session: "session", document: null, documentKey: null },
+          };
         }),
     });
     const services = yield* Layer.build(
@@ -514,7 +536,9 @@ effectTest(
         .nativeRead!.read({ key: "revit.detail.space-scene", input: {}, scope: {} })
         .pipe(Effect.provideService(RequestIdentity, identity), Effect.forkScoped);
       yield* until(() => jobs.length === 1);
-      const other = yield* reads.join(prepared, "session", sharedDocumentKey, peer).pipe(Effect.forkScoped);
+      const other = yield* reads
+        .join(prepared, "session", sharedDocumentKey, peer)
+        .pipe(Effect.forkScoped);
       yield* Effect.yieldNow;
       expect((yield* reads.retained).joiners).toBe(2);
       yield* Effect.promise(() => owner.requestStop());
@@ -572,7 +596,9 @@ effectTest(
     Effect.gen(function* () {
       const { reads, jobs } = yield* harness;
       const input = { nested: { b: 2, a: 1 }, ids: [1, 2] };
-      yield* reads.join(yield* prepare(input), "session", sharedDocumentKey).pipe(Effect.forkScoped);
+      yield* reads
+        .join(yield* prepare(input), "session", sharedDocumentKey)
+        .pipe(Effect.forkScoped);
       yield* until(() => jobs.length === 1);
       yield* reads
         .join(yield* prepare({ ids: [1, 2], nested: { a: 1, b: 2 } }), "session", sharedDocumentKey)
@@ -644,12 +670,17 @@ effectTest("entry, joiner, encoded key and result bounds refuse without duplicat
   Effect.gen(function* () {
     const { reads, jobs, answer } = yield* harness;
     const read = yield* prepare();
-    const waiting = yield* reads.join(read, "session", sharedDocumentKey).pipe(Effect.result, Effect.forkScoped);
+    const waiting = yield* reads
+      .join(read, "session", sharedDocumentKey)
+      .pipe(Effect.result, Effect.forkScoped);
     yield* until(() => jobs.length === 1);
-    expect((yield* reads.join(read, "session", sharedDocumentKey).pipe(Effect.result))._tag).toBe("Failure");
+    expect((yield* reads.join(read, "session", sharedDocumentKey).pipe(Effect.result))._tag).toBe(
+      "Failure",
+    );
     expect(
-      (yield* reads.join(yield* prepare({ other: true }), "session", sharedDocumentKey).pipe(Effect.result))
-        ._tag,
+      (yield* reads
+        .join(yield* prepare({ other: true }), "session", sharedDocumentKey)
+        .pipe(Effect.result))._tag,
     ).toBe("Failure");
     expect(
       (yield* reads
@@ -1194,7 +1225,10 @@ test.each([false, true])(
         Effect.sync(() => {
           expect(key).toBe(CANCEL_OPERATION_KEY);
           cancels++;
-          return { value: {}, target: { ranOn: null, session: "session", document: null, documentKey: null } };
+          return {
+            value: {},
+            target: { ranOn: null, session: "session", document: null, documentKey: null },
+          };
         }),
     });
     const decorated = Layer.effect(

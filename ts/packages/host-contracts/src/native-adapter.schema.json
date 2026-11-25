@@ -12,9 +12,7 @@
               "const": "chrome-ready"
             }
           },
-          "required": [
-            "type"
-          ],
+          "required": ["type"],
           "additionalProperties": false
         },
         {
@@ -28,10 +26,7 @@
               "type": "boolean"
             }
           },
-          "required": [
-            "type",
-            "pinned"
-          ],
+          "required": ["type", "pinned"],
           "additionalProperties": false
         },
         {
@@ -45,10 +40,7 @@
               "type": "boolean"
             }
           },
-          "required": [
-            "type",
-            "unpinnedOnly"
-          ],
+          "required": ["type", "unpinnedOnly"],
           "additionalProperties": false
         },
         {
@@ -60,16 +52,10 @@
             },
             "direction": {
               "type": "string",
-              "enum": [
-                "back",
-                "forward"
-              ]
+              "enum": ["back", "forward"]
             }
           },
-          "required": [
-            "type",
-            "direction"
-          ],
+          "required": ["type", "direction"],
           "additionalProperties": false
         },
         {
@@ -83,10 +69,7 @@
               "$ref": "#/$defs/__schema0"
             }
           },
-          "required": [
-            "type",
-            "url"
-          ],
+          "required": ["type", "url"],
           "additionalProperties": false
         },
         {
@@ -102,10 +85,7 @@
               "maximum": 2147483647
             }
           },
-          "required": [
-            "type",
-            "height"
-          ],
+          "required": ["type", "height"],
           "additionalProperties": false
         },
         {
@@ -116,9 +96,7 @@
               "const": "notice-hide"
             }
           },
-          "required": [
-            "type"
-          ],
+          "required": ["type"],
           "additionalProperties": false
         },
         {
@@ -132,9 +110,7 @@
               "$ref": "#/$defs/__schema0"
             }
           },
-          "required": [
-            "type"
-          ],
+          "required": ["type"],
           "additionalProperties": false
         }
       ]
@@ -152,10 +128,7 @@
               "type": "boolean"
             }
           },
-          "required": [
-            "type",
-            "pinned"
-          ],
+          "required": ["type", "pinned"],
           "additionalProperties": false
         },
         {
@@ -172,11 +145,7 @@
               "type": "boolean"
             }
           },
-          "required": [
-            "type",
-            "canGoBack",
-            "canGoForward"
-          ],
+          "required": ["type", "canGoBack", "canGoForward"],
           "additionalProperties": false
         },
         {
@@ -190,10 +159,7 @@
               "$ref": "#/$defs/__schema0"
             }
           },
-          "required": [
-            "type",
-            "url"
-          ],
+          "required": ["type", "url"],
           "additionalProperties": false
         },
         {
@@ -207,19 +173,13 @@
               "type": "null"
             }
           },
-          "required": [
-            "type",
-            "notice"
-          ],
+          "required": ["type", "notice"],
           "additionalProperties": false
         }
       ]
     }
   },
-  "required": [
-    "renderer",
-    "native"
-  ],
+  "required": ["renderer", "native"],
   "additionalProperties": false,
   "$defs": {
     "__schema0": {
