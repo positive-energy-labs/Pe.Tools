@@ -301,7 +301,7 @@ effectTest(
             freshnessGeneration: "g1",
             representation: "overview" as const,
           }),
-        read: () => reads.join(prepared, ref.session, null),
+        read: () => reads.join(prepared, ref.session, row.key),
       });
       // Both exact takings must be indexed before either link: choosing first/latest cannot pass.
       const observed = (taking: Taking) =>

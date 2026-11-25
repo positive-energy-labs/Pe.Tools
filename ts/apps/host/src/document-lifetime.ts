@@ -1,4 +1,3 @@
-import { Effect } from "effect";
 import type { DocumentRef } from "@pe/agent-contracts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { refused } from "@pe/host-internal/command-executor";

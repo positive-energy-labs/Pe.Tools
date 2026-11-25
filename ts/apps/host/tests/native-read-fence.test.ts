@@ -77,7 +77,7 @@ const harness = Effect.gen(function* () {
   return { reads: Context.get(services, NativeReads), claims, reply, read };
 });
 
-effectTest("a retained cache hit admits the agent's subsequent write", () =>
+effectTest("a retained cache hit fences the agent's write unless recording is suppressed", () =>
   Effect.gen(function* () {
     const owner = new RetainedReadings();
     const actualTarget = {
@@ -130,6 +130,13 @@ effectTest("a retained cache hit admits the agent's subsequent write", () =>
     expect(cached.headers["x-pe-reading-reused"]).toBe("true");
     expect(reads).toBe(1);
     expect(writeAct(agent, target, false)).toEqual(ranOn);
+
+    const noRecord = pea("retained-no-record");
+    yield* read.pipe(
+      Effect.provideService(RequestIdentity, admittedRequestIdentity(noRecord, {})),
+      Effect.provideService(NativeReadRecorder, null),
+    );
+    expect(() => writeAct(noRecord, target, false)).toThrow("Read this document before writing it");
   }),
 );
 

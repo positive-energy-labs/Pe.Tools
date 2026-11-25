@@ -1,4 +1,4 @@
-import { requireHostMount, requirePeMount } from "./command-registry.ts";
+import { peMountKind, requireHostMount, requirePeMount } from "./command-registry.ts";
 import { stateScope } from "@pe/host-contracts/service-identity";
 import {
   acquireContentRoots,
@@ -1415,7 +1415,7 @@ export const pagesRoute = (
       yield* router.add(legacyExport.method, legacyExport.path, handler);
       for (const route of Object.values(httpRoutes)) {
         if (route.owner !== "pages") continue;
-        const declared = requirePeMount(route.method, route.path);
+        const declared = requirePeMount(route.method, route.path, peMountKind(route.method, route.path));
         yield* router.add(declared.method, declared.path, handler);
       }
     }),

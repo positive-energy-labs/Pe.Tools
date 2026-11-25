@@ -76,21 +76,24 @@ const routeKinds: Readonly<Partial<Record<keyof typeof peRoutes, HostDoorKind>>>
 const readEffect = (route: (typeof peRoutes)[keyof typeof peRoutes]) =>
   route.catalog.effect === "Read" || route.catalog.effect === "TransactRead";
 
-function sealPeDoor(id: keyof typeof peRoutes, expected?: HostDoorKind) {
+function peDoorKind(id: keyof typeof peRoutes): HostDoorKind {
+  const route = peRoutes[id];
+  return (
+    routeKinds[id] ?? (route.format === "asset" ? "File" : readEffect(route) ? "Reading" : "Act")
+  );
+}
+
+function sealPeDoor(id: keyof typeof peRoutes, expected: HostDoorKind) {
   const route = peRoutes[id];
   if (!linkedCatalog().entries.has(`route:${id}`)) throw Error(`Unsealed host route: ${id}`);
   const isRead = readEffect(route);
-  const kind = routeKinds[id] ?? (route.format === "asset" ? "File" : isRead ? "Reading" : "Act");
+  const kind = peDoorKind(id);
   // File mounts still require their existing linked policy. They have no v1 Reading/Act/Command admission.
-  if (
-    kind !== "File" &&
-    ((kind === "Reading") !== isRead || (expected && (expected === "Reading") !== isRead))
-  ) {
-    const checked = expected ?? kind;
-    const article = checked === "Act" ? "an" : "a";
-    throw Error(`Host route '${id}' declares ${route.catalog.effect} for ${article} ${checked}`);
+  if (kind !== "File" && ((kind === "Reading") !== isRead || (expected === "Reading") !== isRead)) {
+    const article = expected === "Act" ? "an" : "a";
+    throw Error(`Host route '${id}' declares ${route.catalog.effect} for ${article} ${expected}`);
   }
-  if (expected && kind !== expected)
+  if (kind !== expected)
     throw Error(`Host route '${id}' declares a ${kind}, expected a ${expected}`);
   return { id, ...route, kind };
 }
@@ -136,10 +139,19 @@ function localMounts() {
   ] as const;
 }
 
-export function requirePeMount(method: string, path: string, expected?: HostDoorKind) {
+function peMountId(method: string, path: string) {
   const match = matchPeRoute(method, path);
   if (match?.route.path !== path) throw Error(`Undeclared host route: ${method} ${path}`);
-  return sealPeDoor(match.id, expected);
+  return match.id;
+}
+
+/** Mixed owner mounts choose the lifetime declared by each linked route. */
+export function peMountKind(method: string, path: string): HostDoorKind {
+  return peDoorKind(peMountId(method, path));
+}
+
+export function requirePeMount(method: string, path: string, expected: HostDoorKind) {
+  return sealPeDoor(peMountId(method, path), expected);
 }
 
 export function requireHostMount(

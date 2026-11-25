@@ -22,7 +22,7 @@ import {
   createRouteRegistrations,
   peaAgentInstructions,
 } from "@pe/mcps";
-import { Effect } from "effect";
+import { Cause, Effect, Exit, FiberSet, Scheduler } from "effect";
 import { unwatchFile, watchFile } from "node:fs";
 import { notices as storedNotices } from "@pe/host-contracts/kinds";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -80,12 +80,15 @@ function* hostPeRoutes(
   telemetry: ReceiptExporter = missingTelemetry(),
 ) {
   const runtime = yield* Effect.context<never>();
+  // Promise-shaped route callbacks share the route scope, including in-flight bridge reads.
+  const callbacks = yield* FiberSet.make();
+  const forkCallback = yield* FiberSet.runtime(callbacks)();
+  const runCallback = yield* FiberSet.runtimePromise(callbacks)();
   const log = (entry: Effect.Effect<void>) => {
-    // effect-edge: island, phase 5
-    Effect.runSync(entry);
+    forkCallback(entry);
   };
   const flushPackageScanLog = bindPackageScanLogger(
-    (message) => log(Effect.logInfo(message).pipe(Effect.provide(runtime))),
+    (message) => log(Effect.logInfo(message)),
     packageScanLog.in(hostState().directory("host", hostOwnership.serviceName, "log")),
   );
   yield* Effect.addFinalizer(() => Effect.promise(flushPackageScanLog));
@@ -126,8 +129,7 @@ function* hostPeRoutes(
     );
   const shellPath = () =>
     captureUserShellPath().then((captured) => {
-      // effect-edge: island, phase 5
-      Effect.runSync(
+      log(
         captured
           ? Effect.logInfo(`user shell PATH captured (${captured.split(";").length} entries)`)
           : Effect.logWarning(
@@ -155,8 +157,17 @@ function* hostPeRoutes(
     // Cached bridge metadata only. Remembered labels/addresses never admit a native operation.
     observeDocument: (request) => {
       if (!bridge) return null;
-      // effect-edge: island, phase 5
-      const matches = Effect.runSync(bridge.list).flatMap(({ connected, sessionId, state }) =>
+      // This cached observation feeds synchronous thread bookkeeping. Drain the scoped
+      // fiber inline so a large roster can yield without returning a partial snapshot.
+      const fiber = forkCallback(bridge.list, { scheduler: new Scheduler.MixedScheduler("sync") });
+      fiber.currentDispatcher.flush();
+      const exit = fiber.pollUnsafe();
+      if (!exit) {
+        fiber.interruptUnsafe();
+        throw new Error("Cached bridge directory suspended");
+      }
+      if (Exit.isFailure(exit)) throw Cause.squash(exit.cause);
+      const matches = exit.value.flatMap(({ connected, sessionId, state }) =>
         connected && sessionId
           ? (state?.openDocuments ?? []).flatMap((doc) => {
               const address = addressSchema.safeParse(doc.address).data ?? null;
@@ -220,8 +231,7 @@ function* hostPeRoutes(
     },
     documents: async () => {
       if (!bridge) throw new Error("No Revit bridge metadata is available");
-      // effect-edge: island, phase 5
-      const sessions = await Effect.runPromise(bridge.list);
+      const sessions = await runCallback(bridge.list);
       return sessions.flatMap(({ connected, sessionId, state }) =>
         connected && sessionId
           ? (state?.openDocuments ?? []).map((document) => ({
@@ -433,8 +443,11 @@ function* hostPeRoutes(
     turnElementNames: (request) =>
       threads.readTurnElementNames(request, (operation, input, ref) => {
         if (!bridge) return Promise.reject(new Error("No Revit bridge is available"));
-        // effect-edge: island, phase 5
-        return Effect.runPromise(bridge.invoke(operation, input, null, ref.session, ref.openId, undefined, { kind: "unkeyed" }));
+        return runCallback(
+          bridge.invoke(operation, input, null, ref.session, ref.openId, undefined, {
+            kind: "unkeyed",
+          }),
+        );
       }),
     navigation: navigationSources,
     capabilityCatalog: catalog,
