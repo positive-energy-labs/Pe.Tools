@@ -1084,18 +1084,21 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
               {
                 openId: "a",
                 key: fixtureDocumentKey({ session: "b1", openId: "a" }),
+                fence: fixtureFence({ openId: "a" }),
                 address: "C:\\Models\\A.rvt",
                 isFamilyDocument: false,
               },
               {
                 openId: "b",
                 key: fixtureDocumentKey({ session: "b1", openId: "b" }),
+                fence: fixtureFence({ openId: "b" }),
                 address: "C:\\Models\\B.rvt",
                 isFamilyDocument: false,
               },
               {
                 openId: "outside",
                 key: fixtureDocumentKey({ session: "b1", openId: "outside" }),
+                fence: fixtureFence({ openId: "outside" }),
                 address: "C:\\Models\\Other.rvt",
                 isFamilyDocument: false,
               },
@@ -1272,10 +1275,17 @@ test("the live head follows a reopened key; host and session reads need no docum
             sdkSessionId: "dev",
             connected: true,
             openDocuments: [
-              { openId, key: project, address: "C:\\Models\\A.rvt", isFamilyDocument: false },
+              {
+                openId,
+                key: project,
+                fence: fixtureFence({ openId }),
+                address: "C:\\Models\\A.rvt",
+                isFamilyDocument: false,
+              },
               {
                 openId: "family",
                 key: family,
+                fence: fixtureFence({ openId: "family" }),
                 address: "C:\\Models\\F.rfa",
                 isFamilyDocument: true,
               },
