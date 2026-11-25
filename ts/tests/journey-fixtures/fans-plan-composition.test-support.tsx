@@ -8,16 +8,7 @@ import { Context, Effect, Layer, Queue, Option } from "effect";
 import { expect, vi } from "vite-plus/test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { StandaloneBand } from "../../apps/web/src/shell/band.test-support.tsx";
-import {
-  browserWorkPorts,
-  createWorkFeedClient,
-} from "../../apps/web/src/shell/work-feed-client.ts";
-import {
-  createRootRoute,
-  createRouter,
-  createMemoryHistory,
-  RouterProvider,
-} from "@tanstack/react-router";
+import { createRootRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -45,10 +36,12 @@ import { sdkSessions } from "../../apps/host/tests/native-receipt-fixture.ts";
 import { bootHost } from "../../apps/host/tests/real-server.ts";
 import { connectTestBridge } from "../../apps/host/tests/bridge-fixture.ts";
 import { admittedReceiptStamps } from "../../apps/host/src/receipt-export.ts";
-import { canonicalRouteInput, actionStatusSchema } from "@pe/agent-contracts";
+import { canonicalRouteInput, actionStatusSchema, shellWorkSchema } from "@pe/agent-contracts";
 import "@pe/fans-web/mount";
 import { TypedShell } from "../../apps/web/src/shell/typed-shell.tsx";
-import { withTestHistory } from "../../apps/web/src/shell/route-address.test-support.ts";
+import { ShellKernelRoot, useKernelFrame } from "../../apps/web/src/shell/kernel-root.tsx";
+import { createMemoryEntryHistory } from "../../apps/web/src/shell/router-entry-history.ts";
+import { searchCodec } from "../../apps/web/src/route/address-transport.ts";
 import { module as fans } from "@pe/fans-web/route";
 import { routeRegistry } from "../../apps/web/src/route/registry.ts";
 import { peReadings, bindActionReadings } from "../../apps/web/src/host/resource-stream.ts";
@@ -499,7 +492,7 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
     dirties.push({ request, scope });
     originalDirty(request, scope);
   };
-  let search = new URLSearchParams({
+  const search = new URLSearchParams({
     target: trace.documentKey,
     thread: "f05-probe",
     fan: JSON.stringify({
@@ -512,32 +505,28 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
       ],
     }),
   });
-  const listeners = new Set<() => void>();
-  const address = withTestHistory({
-    read: () => new URLSearchParams(search),
-    write: (next: URLSearchParams) => {
-      search = new URLSearchParams(next);
-      listeners.forEach((f) => f());
-    },
-    subscribe: (f: () => void) => {
-      listeners.add(f);
-      return () => {
-        listeners.delete(f);
-      };
-    },
-  });
+  let workCensus: ReturnType<typeof shellWorkSchema.parse> | undefined;
+  function WorkCensus() {
+    const outcome = useKernelFrame()?.snapshot.cut?.Work.outcome;
+    workCensus = outcome?.kind === "success" ? shellWorkSchema.parse(outcome.value) : undefined;
+    return null;
+  }
   const root = createRootRoute({
     validateSearch: (s: Record<string, unknown>) => s,
     component: () => (
-      <TypedShell module={fans} fingerprint={routeRegistry.fans!.fingerprint} address={address} />
+      <ShellKernelRoot>
+        <WorkCensus />
+        <TypedShell module={fans} fingerprint={routeRegistry.fans!.fingerprint} />
+      </ShellKernelRoot>
     ),
   });
   const router = createRouter({
     routeTree: root,
-    history: createMemoryHistory({ initialEntries: ["/?thread=f05-probe"] }),
+    history: createMemoryEntryHistory({ initialEntries: [`/fans?${search}`] }),
+    ...searchCodec,
   });
+  await router.load();
   let before: any, after: any, firstSettlement: any;
-  let stopReceiptWitness = () => {};
   const sample = () => {
     const { gate, options } = trace.gates.at(-1);
     const state = gate.read();
@@ -571,14 +560,6 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
       { timeout: 20000 },
     );
     await mount.whenReady();
-    // ADR 0042 removed the browser journal's implicit receipt subscription; this transport witness owns its consumer.
-    if (journey === "watched publications")
-      stopReceiptWitness = createWorkFeedClient(peReadings, browserWorkPorts)
-        .receipts(mount.owner().scope)
-        .subscribe(
-          () => {},
-          () => {},
-        );
     // An open posts its pose once the host has published the Page, never before (gate-c80e644a: every open logged POST 409 /pe/history).
     const poses = () =>
       trace.http.filter((row) => row.url === "/pe/history" && row.request?.kind === "page");
@@ -586,7 +567,7 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
       timeout: 10000,
     });
     expect(poses().filter((row) => row.status !== 200)).toEqual([]);
-    expect(mount.startAction()).toBeTruthy();
+    expect(mount.owner()).toMatchObject({ absent: true, handle: null });
     if (journey === "external Fans edit") {
       const edited = await act(async () =>
         forward(
@@ -644,8 +625,10 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
       expect(screen.queryByRole("button", { name: "Start" })).toBeNull();
       // Ruling 2026-11-10 (no cross-route write): /fans opens no /ducts Work and draws no /ducts criterion.
       expect(workFrames).toEqual([]);
-      const beforeEdit = await (await forward("/pe/navigation")).json();
-      expect(beforeEdit.works.some((row: any) => row.route === "duct-systems")).toBe(false);
+      await vi.waitFor(() =>
+        expect(workCensus?.works.some((row) => row.route === "fans")).toBe(true),
+      );
+      expect(workCensus!.works.some((row) => row.route === "duct-systems")).toBe(false);
       expect(screen.queryByLabelText("Velocity limit supply fpm")).toBeNull();
       await trace.mounts.at(-1).whenWritable();
       expect(screen.getByRole("region", { name: "Situation" }).textContent).not.toContain(
@@ -673,8 +656,7 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
               row.probe.handle.revision === 1,
           ),
       ).toBe(true);
-      // Slice 6: the recorded-point verbs live in the Timeline popover, the topbar's history door.
-      fireEvent.click(screen.getByRole("button", { name: "Open the Timeline" }));
+      fireEvent.click(screen.getByRole("button", { name: "Timeline controls" }));
       fireEvent.click(await screen.findByRole("button", { name: "Capture point" }));
       await vi.waitFor(
         () =>
@@ -966,7 +948,6 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
           2,
         ),
       );
-    stopReceiptWitness();
     cleanup();
     unbind();
     peReadings.dirty = originalDirty;
