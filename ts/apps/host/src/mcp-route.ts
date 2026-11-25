@@ -1,3 +1,4 @@
+import { requireHostMount } from "./command-registry.ts";
 import { randomUUID } from "node:crypto";
 import { Effect, Option } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
@@ -181,8 +182,7 @@ export const mcpRoute = (base: () => string, telemetry?: ReceiptExporter) =>
       );
       yield* Effect.addFinalizer(() => Effect.promise(() => door.close()));
       yield* router.add(
-        "*",
-        "/mcp",
+        ...requireHostMount("*", "/mcp", "Command").address,
         HttpEffect.fromWebHandler((request) => door.fetch(request)),
       );
     }),

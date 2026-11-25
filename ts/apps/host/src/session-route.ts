@@ -1,3 +1,4 @@
+import { requireHostMount } from "./command-registry.ts";
 import { readHoldings } from "./holdings-reading.ts";
 import { Effect, Option } from "effect";
 import { NodeServices } from "@effect/platform-node";
@@ -195,7 +196,7 @@ export function observeSdkReading(
 }
 
 export const instancesReadingsRoute = (readMachine: () => Machine) =>
-  HttpRouter.add("GET", "/instances/readings", (req) =>
+  HttpRouter.add(...requireHostMount("GET", "/instances/readings", "Reading").address, (req) =>
     Effect.tryPromise(async () => {
       const { sdkReadingSchema } = await import("@pe/agent-contracts");
       const query = new URL(req.url, "http://host").searchParams;

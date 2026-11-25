@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { Ajv } from "ajv";
 import { Context, Effect, Layer, Schema } from "effect";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { nativeDispatchDeclaration } from "./command-registry.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 
 export class ResourceConnectionOwner extends Context.Service<
@@ -32,7 +32,7 @@ export class ReadFreshness extends Context.Service<
 /** The generated C# contract remains authority. Effect Schema owns decoding/encoding;
  * the existing Ajv engine evaluates its draft-04 constraints without a lossy translation. */
 export const readSchemas = Effect.fn("ReadAdmission.schemas")(function* (key: string) {
-  const operation = hostOpCatalog.find((entry) => entry.key === key);
+  const operation = nativeDispatchDeclaration(key);
   if (!operation)
     return yield* new InvalidRead({
       message: "Native read has no generated contract",

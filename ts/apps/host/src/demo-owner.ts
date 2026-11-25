@@ -1,3 +1,4 @@
+import { requireHostMount } from "./command-registry.ts";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { Effect } from "effect";
@@ -79,7 +80,7 @@ export function demoRoutes(parent = resolve(".artifacts/tmp/demos")) {
           return json({ error: String(error) }, 409);
         }
       });
-      yield* router.add("*", "/demo/instances/*", handler);
+      yield* router.add(...requireHostMount("*", "/demo/instances/*", "Act").address, handler);
     }),
   );
 }

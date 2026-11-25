@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { nativeDispatchDeclaration } from "./command-registry.ts";
 import {
   type Caller,
   type ExecutionTarget,
@@ -86,7 +86,7 @@ export async function operationDefinition(
 ) {
   const local = tsOnlyOperationCatalog.find((row) => row.key === key);
   if (local) return local;
-  const generated = hostOpCatalog.find((row) => row.key === key);
+  const generated = nativeDispatchDeclaration(key);
   if (!generated) throw refused(`Generated metadata unavailable for '${key}'`);
   if (!target) throw refused("An SDK-resolved attachment is required");
   const rows = await operationRows(bridge, target);

@@ -1,7 +1,8 @@
+import { requireHostMount } from "../src/command-registry.ts";
 import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
 import { admittedRequestIdentity, RequestIdentity } from "@pe/host-internal/request-identity";
 import { memoryLanding } from "@pe/runtime";
-import { HttpRouter, HttpServer } from "effect/http";
+import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 import { NetAddress } from "effect/net";
 import { linkedCatalog, peRoutes } from "@pe/mcps/product-catalog";
 import { pagesRoute } from "../src/pages-route.ts";
@@ -34,6 +35,39 @@ vi.mock("../src/pe-revit-launch.ts", async (original) => ({
  * real `makeHttpLive` composition on an ephemeral port, then asserts the whole seam: service file,
  * status, static SPA fallback, the host-owned `/pe` routes, and graceful token-authorized shutdown.
  */
+
+const bootHostMount = (
+  method: "GET" | "POST",
+  path: `/${string}`,
+  kind: "Reading" | "Act" | "File",
+) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Layer.build(
+        HttpRouter.use((router) =>
+          Effect.gen(function* () {
+            const mount = requireHostMount(method, path, kind);
+            yield* router.add(mount.method, mount.path, HttpServerResponse.empty());
+          }),
+        ).pipe(Layer.provide(HttpRouter.layer)),
+      ),
+    ),
+  );
+
+test("host mount boot refuses both local Reading and Act kind mismatches", async () => {
+  await expect(bootHostMount("GET", "/pe/history", "Reading")).resolves.toBeDefined();
+  await expect(bootHostMount("POST", "/pe/history", "Act")).resolves.toBeDefined();
+  await expect(bootHostMount("GET", "/pe/history", "Act")).rejects.toThrow("declares a Reading");
+  await expect(bootHostMount("POST", "/pe/history", "Reading")).rejects.toThrow("declares an Act");
+});
+
+test("host mount boot refuses planted capture routes outside the registry", async () => {
+  for (const path of ["/captures/*", "/captures/:asset"] as const) {
+    await expect(bootHostMount("GET", path, "File")).rejects.toThrow(
+      `Undeclared host route: GET ${path}`,
+    );
+  }
+});
 
 async function waitFor<T>(fn: () => Promise<T | null>, timeoutMs = 10_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -260,9 +294,9 @@ test("boot refuses an undeclared Pe route", async () => {
 test("boot refuses a declared Pe route without a linked policy", async () => {
   const entries = linkedCatalog().entries;
   const has = entries.has.bind(entries);
-  const policy = vi.spyOn(entries, "has").mockImplementation((key) =>
-    key === "route:work.list" ? false : has(key),
-  );
+  const policy = vi
+    .spyOn(entries, "has")
+    .mockImplementation((key) => (key === "route:work.list" ? false : has(key)));
   try {
     await expectBootRefusal(HttpRouter.toWebHandler(peMounts()), "Unsealed host route: work.list");
   } finally {

@@ -1,6 +1,6 @@
 import { inputKinds, type InputKind, type SourceProvenance } from "@pe/agent-contracts";
 import { linkedCatalog } from "@pe/mcps/product-catalog";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { nativeDispatchDeclaration } from "./command-registry.ts";
 import { Context, Layer } from "effect";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import type { HostInputLane } from "@pe/host-internal/input-recording";
@@ -41,7 +41,7 @@ function check(lane: HostInputLane, use: InputUse): InvalidRead | null {
     case "input":
       return uncovered(lane.recordingStore.coverage(), [use.input], "this view");
     case "native": {
-      const operation = hostOpCatalog.find((entry) => entry.key === use.key);
+      const operation = nativeDispatchDeclaration(use.key);
       if (!operation) return refused("read.contract", `${use.key} has no generated contract`);
       // The effect is the op's scope, so it alone decides: a read or a rollback inspection replays
       // its kept output and never opens a transaction.
