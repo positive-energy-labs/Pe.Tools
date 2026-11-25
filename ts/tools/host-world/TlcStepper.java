@@ -7,8 +7,11 @@ import java.lang.reflect.InvocationTargetException;
 import java.net.InetSocketAddress;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayDeque;
@@ -54,10 +57,11 @@ import util.UniqueString;
 public final class TlcStepper {
 
   private static final Set<String> EXHIBIT_MODELS = Set.of(
-      "HostWorld", "DocumentIdentity", "DocumentIdentityConsumer",
+      "HostWorld", "DocumentIdentity", "DocumentIdentityConsumer", "SdkQueueLadder",
       "WorkCommit", "WorkLineage", "ShellReadings");
   private static final Pattern AUDIENCE_TAG =
       Pattern.compile("^\\s*\\\\\\*\\s*@audience\\s+(exhibit|dev-internal)\\s*$");
+  private static final Pattern MODULE_NAME = Pattern.compile("[A-Za-z0-9_-]+");
 
   private static final class ModelEntry {
     final String id;
@@ -81,6 +85,7 @@ public final class TlcStepper {
 
   private final List<ModelEntry> catalog = new ArrayList<>();
   private final Map<String, ModelEntry> byId = new LinkedHashMap<>();
+  private final Map<String, Path> modelDirs = new LinkedHashMap<>();
   private final Random rng = new Random(42);
 
   private ModelEntry currentModel;
@@ -136,19 +141,22 @@ public final class TlcStepper {
   public static void main(String[] args) throws Exception {
     int port = 4781;
     Path repoRoot = Paths.get("").toAbsolutePath();
+    String sdkModelsOverride = System.getenv("PE_SDK_MODELS_DIR");
     String selfTestModel = null;
     for (int i = 0; i < args.length; i++) {
       if ("--port".equals(args[i]) && i + 1 < args.length) {
         port = Integer.parseInt(args[++i]);
       } else if ("--repo".equals(args[i]) && i + 1 < args.length) {
         repoRoot = Paths.get(args[++i]).toAbsolutePath();
+      } else if ("--sdk-models".equals(args[i]) && i + 1 < args.length) {
+        sdkModelsOverride = args[++i];
       } else if ("--selftest".equals(args[i]) && i + 1 < args.length) {
         selfTestModel = args[++i];
       }
     }
 
     TlcStepper stepper = new TlcStepper();
-    stepper.scanCatalog(repoRoot);
+    stepper.scanCatalog(repoRoot, sdkModelsOverride);
 
     if (selfTestModel != null) {
       try {
@@ -202,16 +210,52 @@ public final class TlcStepper {
     System.out.println(toJson(report));
   }
 
-  private synchronized void scanCatalog(Path repoRoot) throws IOException {
+  private static Path resolveSdkModelsDir(Path repoRoot, String override) throws IOException {
+    if (override != null && !override.isEmpty()) {
+      try {
+        Path dir = Paths.get(override).toAbsolutePath().normalize();
+        if (Files.isDirectory(dir)) return dir;
+      } catch (InvalidPathException ignored) {
+        // Continue with discovery when the override cannot name a directory.
+      }
+    }
+
+    String sibling = "../Pe.Revit.Sdk/docs/models";
+    Path sdkModelsDir = repoRoot.resolve(sibling).normalize();
+    if (Files.isDirectory(sdkModelsDir)) return sdkModelsDir;
+
+    Path gitFile = repoRoot.resolve(".git");
+    if (!Files.isRegularFile(gitFile)) return null;
+    String pointer = Files.readString(gitFile).strip();
+    if (!pointer.startsWith("gitdir:")) return null;
+    Path gitDir = repoRoot.resolve(pointer.substring("gitdir:".length()).strip()).normalize();
+    Path commonDirFile = gitDir.resolve("commondir");
+    if (Files.isRegularFile(commonDirFile)) {
+      gitDir = gitDir.resolve(Files.readString(commonDirFile).strip()).normalize();
+    }
+    for (Path dir = gitDir; dir.getParent() != null; dir = dir.getParent()) {
+      if (!dir.getFileName().toString().equals(".git")) continue;
+      Path mainSibling = dir.getParent().resolve(sibling).normalize();
+      return Files.isDirectory(mainSibling) ? mainSibling : null;
+    }
+    return null;
+  }
+
+  private synchronized void scanCatalog(Path repoRoot, String sdkModelsOverride) throws IOException {
     catalog.clear();
     byId.clear();
-    scanRoot("host-world", repoRoot.resolve("ts/tools/host-world/models"));
-    scanRoot("kernel-tla", repoRoot.resolve("ts/tools/kernel-tla/models"));
-    scanRoot("sdk", repoRoot.resolve("../Pe.Revit.Sdk/docs/models").normalize());
+    modelDirs.clear();
+    modelDirs.put("host-world", repoRoot.resolve("ts/tools/host-world/models"));
+    modelDirs.put("kernel-tla", repoRoot.resolve("ts/tools/kernel-tla/models"));
+    Path sdkModelsDir = resolveSdkModelsDir(repoRoot, sdkModelsOverride);
+    if (sdkModelsDir != null) modelDirs.put("sdk", sdkModelsDir);
+    modelDirs.values().removeIf(dir -> !Files.isDirectory(dir));
+    for (var root : modelDirs.entrySet()) {
+      scanRoot(root.getKey(), root.getValue());
+    }
   }
 
   private void scanRoot(String group, Path dir) throws IOException {
-    if (!Files.isDirectory(dir)) return;
     List<Path> tlas = new ArrayList<>();
     try (var stream = Files.list(dir)) {
       stream
@@ -284,8 +328,8 @@ public final class TlcStepper {
     try {
       Class<?> workerType = loader.loadClass(TlcClassLoader.WORKER);
       Object worker = workerType
-          .getConstructor(String.class, Path.class, Path.class, String.class, int.class, Random.class)
-          .newInstance(modelId, entry.dir, entry.tlaPath, chosenCfg, initIndex, rng);
+          .getConstructor(String.class, Path.class, Path.class, String.class, int.class, Random.class, List.class)
+          .newInstance(modelId, entry.dir, entry.tlaPath, chosenCfg, initIndex, rng, List.copyOf(modelDirs.values()));
       nextSession = new WorkerSession(loader, worker);
       snapshot = nextSession.call("buildSnapshot", new Class<?>[0]);
       mtime = Files.getLastModifiedTime(entry.tlaPath).toMillis();
@@ -401,11 +445,8 @@ public final class TlcStepper {
         response = session.call("findShortestViolation", new Class<?>[] {List.class, Set.class, int.class, int.class},
             skipPasses, ignore, maxStates, maxDepth);
       } else if ("/api/source".equals(path)) {
-        String text = Files.readString(currentModel.tlaPath, StandardCharsets.UTF_8);
-        response = Map.of(
-            "modelId", currentModel.id,
-            "sourcePath", currentModel.tlaPath.toAbsolutePath().toString(),
-            "source", text);
+        handleSource(ex);
+        return;
       } else {
         sendJson(ex, 404, Map.of("error", "Not found: " + path));
         return;
@@ -415,6 +456,60 @@ public final class TlcStepper {
       e.printStackTrace(System.err);
       sendJson(ex, 500, Map.of("error", e.getClass().getSimpleName() + ": " + e.getMessage()));
     }
+  }
+
+  private void handleSource(HttpExchange ex) throws IOException {
+    String query = ex.getRequestURI().getRawQuery();
+    String modelId = queryParam(query, "modelId");
+    String module = queryParam(query, "module");
+    if (modelId == null && module == null && currentModel != null) {
+      sendJson(ex, 200, sourcePayload(currentModel.id, currentModel.tlaPath));
+      return;
+    }
+
+    String group = null;
+    if (modelId != null) {
+      String[] parts = modelId.split("/", 2);
+      if (parts.length != 2 || module != null) {
+        sendJson(ex, 400, Map.of("error", "Use either modelId=<group>/<module> or module=<name>"));
+        return;
+      }
+      group = parts[0];
+      module = parts[1];
+    }
+    if (module != null && !MODULE_NAME.matcher(module).matches()) {
+      sendJson(ex, 400, Map.of("error", "Invalid module name"));
+      return;
+    }
+    if (module != null) {
+      for (var root : modelDirs.entrySet()) {
+        if (group != null && !group.equals(root.getKey())) continue;
+        Path tlaPath = root.getValue().resolve(module + ".tla");
+        if (Files.isRegularFile(tlaPath, LinkOption.NOFOLLOW_LINKS)) {
+          sendJson(ex, 200, sourcePayload(root.getKey() + "/" + module, tlaPath));
+          return;
+        }
+      }
+    }
+    sendJson(ex, 404, Map.of("error", "Model source not found"));
+  }
+
+  private static String queryParam(String query, String name) {
+    if (query == null) return null;
+    for (String param : query.split("&")) {
+      String[] pair = param.split("=", 2);
+      if (URLDecoder.decode(pair[0], StandardCharsets.UTF_8).equals(name)) {
+        return pair.length == 2 ? URLDecoder.decode(pair[1], StandardCharsets.UTF_8) : "";
+      }
+    }
+    return null;
+  }
+
+  private static Map<String, String> sourcePayload(String modelId, Path tlaPath) throws IOException {
+    return Map.of(
+        "modelId", modelId,
+        "sourcePath", tlaPath.toAbsolutePath().toString(),
+        "source", Files.readString(tlaPath, StandardCharsets.UTF_8));
   }
 
   private static String asString(Object o, String fallback) {
@@ -456,11 +551,17 @@ public final class TlcStepper {
     private List<Transition> currentTransitions;
     private boolean transitionsTruncated;
 
-    public TlcWorker(String modelId, Path dir, Path tlaPath, String chosenCfg, int initIndex, Random rng) {
+    public TlcWorker(
+        String modelId, Path dir, Path tlaPath, String chosenCfg, int initIndex, Random rng, List<Path> libraryDirs) {
       long t0 = System.nanoTime();
       this.rng = rng;
       String dirStr = dir.toAbsolutePath().toString();
-      SimpleFilenameToStream resolver = new SimpleFilenameToStream(new String[] {dirStr});
+      List<String> searchPaths = new ArrayList<>();
+      searchPaths.add(dirStr);
+      for (Path libraryDir : libraryDirs) {
+        if (!libraryDir.equals(dir)) searchPaths.add(libraryDir.toAbsolutePath().toString());
+      }
+      SimpleFilenameToStream resolver = new SimpleFilenameToStream(searchPaths.toArray(String[]::new));
       String specBase = tlaPath.toAbsolutePath().toString();
       String cfgBase = dir.resolve(chosenCfg).toAbsolutePath().toString();
       if (specBase.endsWith(".tla")) specBase = specBase.substring(0, specBase.length() - 4);

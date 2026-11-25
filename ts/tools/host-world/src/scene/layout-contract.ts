@@ -25,7 +25,9 @@ export interface WorldLayout {
   dispose(): void;
 }
 
-export function isHostWorldState(state: Record<string, unknown>): boolean {
+export function isHostWorldState(
+  state: Record<string, unknown>,
+): state is Record<string, unknown> & HostWorldState {
   return (
     typeof state.hostPhase === "string" &&
     typeof state.actors === "object" &&
@@ -33,7 +35,9 @@ export function isHostWorldState(state: Record<string, unknown>): boolean {
     typeof state.revitPhase === "object" &&
     state.revitPhase !== null &&
     typeof state.docs === "object" &&
-    typeof state.ops === "object"
+    state.docs !== null &&
+    typeof state.ops === "object" &&
+    state.ops !== null
   );
 }
 

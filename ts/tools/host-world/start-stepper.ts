@@ -26,6 +26,10 @@ if (needsCompile) {
 
 const cp = [buildDir, tlcJar].join(delimiter);
 const extraArgs = process.argv.slice(2);
+const sdkModelsDir = process.env.PE_SDK_MODELS_DIR;
+if (sdkModelsDir && !extraArgs.includes("--sdk-models")) {
+  extraArgs.push("--sdk-models", sdkModelsDir);
+}
 const child = spawn(
   javaBin,
   ["-XX:+UseParallelGC", "-cp", cp, "TlcStepper", "--repo", repoRoot, ...extraArgs],

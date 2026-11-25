@@ -687,6 +687,33 @@ select:hover {
   gap: 4px;
   margin-top: 4px;
 }
+.hw-refine-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 4px;
+}
+.hw-refine-card .hw-slice-links,
+.hw-refine-card .hw-refine-bridge {
+  grid-column: 1 / -1;
+}
+.hw-refine-bridge {
+  font: 10.5px/1.4 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.hw-refine-pill--proven,
+.hw-refine-pill--pending {
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font: 600 10px var(--font-mono);
+}
+.hw-refine-pill--proven {
+  color: var(--pe-done);
+}
+.hw-refine-pill--pending {
+  color: var(--pe-caution);
+}
 
 /* Transitions list */
 .hw-transitions-list {

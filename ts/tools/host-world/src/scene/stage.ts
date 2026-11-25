@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { getPalette, type ThemePalette } from "../palette";
-import type { HostWorldState, PickableInfo, TlcSnapshot } from "../types";
+import type { PickableInfo, TlcSnapshot } from "../types";
 import {
   hostWorldTopologyKey,
   isHostWorldState,
@@ -11,6 +11,11 @@ import {
 import { createGenericTlaLayout } from "./variant-generic";
 import { createSwitchyardLayout } from "./variant-switchyard";
 import { canRenderDocIdentityStation, createDocIdentityStation } from "./station-doc-identity";
+import {
+  canRenderQueueLadderStation,
+  createQueueLadderStation,
+  queueLadderTopologyKey,
+} from "./station-queue-ladder";
 import { canRenderWorkCommitStation, createWorkCommitStation } from "./station-work-commit";
 import {
   canRenderShellReadingsStation,
@@ -257,10 +262,12 @@ export class HostWorldStage {
 
   updateSnapshot(snapshot: TlcSnapshot) {
     const desiredTopology = isHostWorldState(snapshot.state)
-      ? hostWorldTopologyKey(snapshot.state as unknown as HostWorldState)
+      ? hostWorldTopologyKey(snapshot.state)
       : canRenderDocIdentityStation(snapshot)
         ? `doc-identity:${snapshot.modelId}`
-        : `generic:${snapshot.modelId}:${Object.keys(snapshot.state).sort().join(",")}`;
+        : canRenderQueueLadderStation(snapshot)
+          ? queueLadderTopologyKey(snapshot)
+          : `generic:${snapshot.modelId}:${Object.keys(snapshot.state).sort().join(",")}`;
     const needsRebuild =
       !this.layout ||
       this.layout.topologyKey !== desiredTopology ||
@@ -283,14 +290,13 @@ export class HostWorldStage {
     this.labelDom.clear();
 
     if (isHostWorldState(snapshot.state)) {
-      this.layout = createSwitchyardLayout(
-        snapshot.state as unknown as HostWorldState,
-        this.palette,
-      );
+      this.layout = createSwitchyardLayout(snapshot.state, this.palette);
     } else if (canRenderDocIdentityStation(snapshot)) {
       this.layout = createDocIdentityStation(snapshot, this.palette);
     } else if (canRenderWorkCommitStation(snapshot)) {
       this.layout = createWorkCommitStation(snapshot, this.palette);
+    } else if (canRenderQueueLadderStation(snapshot)) {
+      this.layout = createQueueLadderStation(snapshot, this.palette);
     } else if (canRenderShellReadingsStation(snapshot)) {
       this.layout = createShellReadingsStation(snapshot, this.palette);
     } else {

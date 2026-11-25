@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -22,6 +23,29 @@ const repoDir = resolve(suiteDir, "../../..");
 const artifactsDir = join(repoDir, ".artifacts");
 const budgetSeconds = 180;
 const minimumBaselineStates = 25;
+
+function resolveSdkModelsDir(): string | undefined {
+  const override = process.env.PE_SDK_MODELS_DIR;
+  if (override && statSync(override, { throwIfNoEntry: false })?.isDirectory()) {
+    return resolve(override);
+  }
+
+  const sibling = "../Pe.Revit.Sdk/docs/models";
+  const sdkModelsDir = resolve(repoDir, sibling);
+  if (statSync(sdkModelsDir, { throwIfNoEntry: false })?.isDirectory()) return sdkModelsDir;
+  if (!statSync(join(repoDir, ".git"), { throwIfNoEntry: false })?.isFile()) return undefined;
+
+  const commonDir = execFileSync(
+    "git",
+    ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    {
+      cwd: repoDir,
+      encoding: "utf8",
+    },
+  ).trim();
+  const mainSibling = resolve(dirname(commonDir), sibling);
+  return statSync(mainSibling, { throwIfNoEntry: false })?.isDirectory() ? mainSibling : undefined;
+}
 
 interface Check {
   model: string;
@@ -108,13 +132,14 @@ function lintMutants(
   javaBin: string,
   classPath: string,
   scratch: string,
+  libraryFlag: string,
 ): Map<string, string[]> {
   const args = checks.flatMap(({ cfg, target }) => (target ? [cfg, target] : []));
   const findings = new Map<string, string[]>();
   if (!args.length) return findings;
   const lines = execFileSync(
     javaBin,
-    [`-Djava.io.tmpdir=${scratch}`, "-cp", classPath, "MutantLint", ...args],
+    [`-Djava.io.tmpdir=${scratch}`, libraryFlag, "-cp", classPath, "MutantLint", ...args],
     {
       cwd: modelsDir,
       encoding: "utf8",
@@ -155,12 +180,20 @@ function lintKill(run: Run, target: string, baseline: Run | undefined): string[]
   return findings;
 }
 
-function invokeTlc(check: Check, javaBin: string, classPath: string, workers: number, sha: string) {
+function invokeTlc(
+  check: Check,
+  javaBin: string,
+  classPath: string,
+  workers: number,
+  sha: string,
+  libraryFlag: string,
+) {
   const metaDir = mkdtempSync(join(tmpdir(), "pe-tlc-"));
   const args = [
     "-XX:+UseParallelGC",
     "-Xmx2g",
     `-Djava.io.tmpdir=${metaDir}`,
+    libraryFlag,
     "-Dtlc2.tool.fp.FPSet.impl=tlc2.tool.fp.OffHeapDiskFPSet",
     "-cp",
     classPath,
@@ -246,6 +279,12 @@ async function main() {
 
   const checks = selectChecks(names, values.mutants ?? false);
   if (!checks.length) throw new Error("No TLC configs found");
+  const hostWorldModelsDir = resolve(suiteDir, "../host-world/models");
+  const sdkModelsDir = resolveSdkModelsDir();
+  const libDirs = [modelsDir, hostWorldModelsDir, sdkModelsDir].filter(
+    (dir) => dir !== undefined && existsSync(dir),
+  );
+  const libraryFlag = `-DTLA-Library=${libDirs.join(delimiter)}`;
   const requestedWorkers = Number(
     process.env.PE_TLA_WORKERS ?? Math.min(24, availableParallelism()),
   );
@@ -278,11 +317,18 @@ async function main() {
       },
     );
     const classPath = [classes, tlcJar].join(delimiter);
-    const staticFindings = lintMutants(checks, javaBin, classPath, classes);
+    const staticFindings = lintMutants(checks, javaBin, classPath, classes, libraryFlag);
     const baselines = new Map<string, Run>();
     const lintRows = ["cfg\tverdict\ttarget\tdepth\treasons"];
     for (const check of checks) {
-      const { run, output } = invokeTlc(check, javaBin, classPath, requestedWorkers, sha);
+      const { run, output } = invokeTlc(
+        check,
+        javaBin,
+        classPath,
+        requestedWorkers,
+        sha,
+        libraryFlag,
+      );
       const findings = check.target
         ? [
             ...(staticFindings.get(run.cfg) ?? []),

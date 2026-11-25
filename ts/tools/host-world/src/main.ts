@@ -1,43 +1,22 @@
 import "@pe/kit/base.css";
 import "./styles.css";
 import { TlcClient } from "./client";
+import { renderPartInspector } from "./inspector";
 import {
   ACTION_GROUPS,
   describeEvent,
   groupForAction,
   isMisrouted,
   isRefused,
-  lineageKindLabel,
   maturityLabel,
   nameActor,
   nameDoc,
   nameJob,
   nameRevit,
-  PART_GUIDES,
 } from "./parts-catalog";
 import { isHostWorldState } from "./scene/layout-contract";
 import { HostWorldStage } from "./scene/stage";
-import type { HostWorldState, Maturity, ModelInfo, TlcSnapshot } from "./types";
-
-const HOST_WORLD = "host-world/HostWorld";
-
-/**
- * Station -> real production TLA+ specs for 1-click drilldown from Switchyard.
- */
-const STATION_SLICES: Record<string, Array<{ label: string; modelId: string }>> = {
-  "fence-gate": [
-    { label: "SDK DocumentIdentity.tla", modelId: "sdk/DocumentIdentity" },
-    { label: "DocumentIdentityConsumer.tla", modelId: "kernel-tla/DocumentIdentityConsumer" },
-  ],
-  "journal-drum": [
-    { label: "WorkCommit.tla", modelId: "kernel-tla/WorkCommit" },
-    { label: "WorkLineage.tla", modelId: "kernel-tla/WorkLineage" },
-  ],
-  "host-kernel": [
-    { label: "ShellReadings.tla", modelId: "kernel-tla/ShellReadings" },
-    { label: "KernelComposition.tla", modelId: "kernel-tla/KernelComposition" },
-  ],
-};
+import type { Maturity, ModelInfo, TlcSnapshot } from "./types";
 
 function buildHostWorldWeights(chaos: number): Record<string, number> {
   return {
@@ -74,11 +53,6 @@ function buildHostWorldWeights(chaos: number): Record<string, number> {
   };
 }
 
-// Action groups carry the category; the only hue on an action button is "this step would break an invariant".
-function toneForAction(_name: string, wouldBreak: boolean): string {
-  return wouldBreak ? "bug" : "";
-}
-
 const client = new TlcClient();
 let models: ModelInfo[] = [];
 let snapshot: TlcSnapshot | null = null;
@@ -91,48 +65,54 @@ let dark = false;
 let stepping = false;
 let bugPlaybackQueue: number[] = [];
 
+function mustEl<T extends HTMLElement>(id: string, Ctor: { new (): T }): T {
+  const el = document.getElementById(id);
+  if (el instanceof Ctor) return el;
+  throw new Error("Missing or invalid element #" + id);
+}
+
 const els = {
-  engineBadge: document.getElementById("engine-badge")!,
-  modelSelect: document.getElementById("model-select") as HTMLSelectElement,
-  internalSpecs: document.getElementById("internal-specs") as HTMLInputElement,
-  cfgSelect: document.getElementById("cfg-select") as HTMLSelectElement,
-  initWrap: document.getElementById("init-wrap") as HTMLElement,
-  initSelect: document.getElementById("init-select") as HTMLSelectElement,
-  btnReload: document.getElementById("btn-reload") as HTMLButtonElement,
-  btnFindBug: document.getElementById("btn-find-bug") as HTMLButtonElement,
-  tlcLatency: document.getElementById("tlc-latency")!,
-  btnTheme: document.getElementById("btn-theme") as HTMLButtonElement,
-  btnFrame: document.getElementById("btn-frame") as HTMLButtonElement,
-  invariantList: document.getElementById("invariant-list")!,
-  lastEventBanner: document.getElementById("last-event-banner")!,
-  readout: document.getElementById("event-readout")!,
-  readoutTag: document.getElementById("event-readout-tag")!,
-  maturity: document.getElementById("event-maturity")!,
-  stepCounter: document.getElementById("step-counter")!,
-  btnPlay: document.getElementById("btn-play") as HTMLButtonElement,
-  btnBack: document.getElementById("btn-back") as HTMLButtonElement,
-  btnStep: document.getElementById("btn-step") as HTMLButtonElement,
-  btnReset: document.getElementById("btn-reset") as HTMLButtonElement,
-  tempoSlider: document.getElementById("tempo-slider") as HTMLInputElement,
-  tempoVal: document.getElementById("tempo-val")!,
-  chaosSlider: document.getElementById("chaos-slider") as HTMLInputElement,
-  chaosVal: document.getElementById("chaos-val")!,
-  actionCount: document.getElementById("action-count")!,
-  injectGrid: document.getElementById("inject-grid")!,
-  inspectTitle: document.getElementById("inspect-title")!,
-  inspectTag: document.getElementById("inspect-tag")!,
-  inspectBody: document.getElementById("inspect-body")!,
-  transCount: document.getElementById("trans-count")!,
-  transitionsList: document.getElementById("transitions-list")!,
-  sourceDialog: document.getElementById("source-dialog") as HTMLDialogElement,
-  sourceTitle: document.getElementById("source-dialog-title")!,
-  sourceCode: document.getElementById("source-dialog-code")!,
-  sourceClose: document.getElementById("source-dialog-close") as HTMLButtonElement,
+  engineBadge: mustEl("engine-badge", HTMLElement),
+  modelSelect: mustEl("model-select", HTMLSelectElement),
+  internalSpecs: mustEl("internal-specs", HTMLInputElement),
+  cfgSelect: mustEl("cfg-select", HTMLSelectElement),
+  initWrap: mustEl("init-wrap", HTMLElement),
+  initSelect: mustEl("init-select", HTMLSelectElement),
+  btnReload: mustEl("btn-reload", HTMLButtonElement),
+  btnFindBug: mustEl("btn-find-bug", HTMLButtonElement),
+  tlcLatency: mustEl("tlc-latency", HTMLElement),
+  btnTheme: mustEl("btn-theme", HTMLButtonElement),
+  btnFrame: mustEl("btn-frame", HTMLButtonElement),
+  invariantList: mustEl("invariant-list", HTMLElement),
+  lastEventBanner: mustEl("last-event-banner", HTMLElement),
+  readout: mustEl("event-readout", HTMLElement),
+  readoutTag: mustEl("event-readout-tag", HTMLElement),
+  maturity: mustEl("event-maturity", HTMLElement),
+  stepCounter: mustEl("step-counter", HTMLElement),
+  btnPlay: mustEl("btn-play", HTMLButtonElement),
+  btnBack: mustEl("btn-back", HTMLButtonElement),
+  btnStep: mustEl("btn-step", HTMLButtonElement),
+  btnReset: mustEl("btn-reset", HTMLButtonElement),
+  tempoSlider: mustEl("tempo-slider", HTMLInputElement),
+  tempoVal: mustEl("tempo-val", HTMLElement),
+  chaosSlider: mustEl("chaos-slider", HTMLInputElement),
+  chaosVal: mustEl("chaos-val", HTMLElement),
+  actionCount: mustEl("action-count", HTMLElement),
+  injectGrid: mustEl("inject-grid", HTMLElement),
+  inspectTitle: mustEl("inspect-title", HTMLElement),
+  inspectTag: mustEl("inspect-tag", HTMLElement),
+  inspectBody: mustEl("inspect-body", HTMLElement),
+  transCount: mustEl("trans-count", HTMLElement),
+  transitionsList: mustEl("transitions-list", HTMLElement),
+  sourceDialog: mustEl("source-dialog", HTMLDialogElement),
+  sourceTitle: mustEl("source-dialog-title", HTMLElement),
+  sourceCode: mustEl("source-dialog-code", HTMLElement),
+  sourceClose: mustEl("source-dialog-close", HTMLButtonElement),
 };
 
 const stage = new HostWorldStage(
-  document.getElementById("stage-canvas-host")!,
-  document.getElementById("stage-labels")!,
+  mustEl("stage-canvas-host", HTMLElement),
+  mustEl("stage-labels", HTMLElement),
   {
     onSelectPart(partId) {
       selectedPart = partId;
@@ -244,7 +224,7 @@ function renderSnapshot(snap: TlcSnapshot) {
         : state === "broken"
           ? `Violated: ${inv.name}`
           : `TLC could not evaluate: ${inv.error}`;
-    chip.addEventListener("click", () => openSourceModal(inv.name));
+    chip.addEventListener("click", () => openSourceModal({ highlightToken: inv.name }));
     els.invariantList.appendChild(chip);
   }
 
@@ -275,8 +255,8 @@ function renderSnapshot(snap: TlcSnapshot) {
     for (const [actionName, info] of actions) {
       const btn = document.createElement("button");
       btn.type = "button";
-      const tone = toneForAction(actionName, breakKnown && info.wouldBreak);
-      btn.className = `hw-inject-btn${tone ? ` hw-inject-btn--${tone}` : ""}`;
+      btn.className =
+        breakKnown && info.wouldBreak ? "hw-inject-btn hw-inject-btn--bug" : "hw-inject-btn";
       btn.textContent = actionName;
       if (info.count > 1) {
         const n = document.createElement("span");
@@ -331,7 +311,7 @@ function renderReadout(snap: TlcSnapshot, violated: string[]) {
     );
     return;
   }
-  const s = snap.state as unknown as HostWorldState;
+  const s = snap.state;
   const le = s.lastEvent;
   const op = le.opSlot ? s.ops[String(le.opSlot)] : undefined;
   const { tone, text } = describeEvent({
@@ -367,172 +347,39 @@ function setReadout(tone: string, tag: string, text: string, maturity?: Maturity
 
 function renderInspector() {
   if (!snapshot) return;
-  const partId = selectedPart ?? "host-kernel";
-  els.inspectBody.replaceChildren();
-
-  if (!isHostWorldState(snapshot.state)) {
-    const varName = partId.startsWith("var:") ? partId.slice(4) : "__beacon__";
-    els.inspectTitle.textContent = varName === "__beacon__" ? snapshot.modelName : varName;
-    els.inspectTag.textContent = varName === "__beacon__" ? "TLA+ SPEC" : "TLA+ VARIABLE";
-    const backBtn = document.createElement("button");
-    backBtn.type = "button";
-    backBtn.className = "hw-btn";
-    backBtn.textContent = "Return to HostWorld Switchyard";
-    backBtn.addEventListener("click", () => openModel(HOST_WORLD, "HostWorld.cfg"));
-    els.inspectBody.appendChild(backBtn);
-    const value = varName === "__beacon__" ? snapshot.invariants : snapshot.state[varName];
-    appendInspectorValue("LIVE TLC VALUE", value);
-    return;
-  }
-
-  const s = snapshot.state as unknown as HostWorldState;
-  const guide = PART_GUIDES[partId];
-  const docId = partId.startsWith("doc-") ? partId.slice(4) : null;
-  const op = partId.startsWith("op-") ? s.ops[partId.slice(3)] : undefined;
-  els.inspectTitle.textContent = docId
-    ? nameDoc(docId)
-    : op
-      ? `Operation #${op.seq}`
-      : (guide?.title ?? partId);
-  els.inspectTag.textContent =
-    (docId ? s.docs[docId]?.role : (op?.kind ?? guide?.role ?? "TLC ENTITY"))?.toUpperCase() ?? "";
-
-  const held = Object.values(s.ops).filter((item) => item.stage === "held_for_human");
-  if (partId === "human-hold" || held.length) {
-    const review = document.createElement("div");
-    review.className = "hw-slice-links";
-    const status = document.createElement("span");
-    status.textContent = `Human Hold · ${held.length} awaiting review`;
-    review.appendChild(status);
-    for (const [label, action] of [
-      ["Approve", "ApproveHeldAct"],
-      ["Reject", "RejectHeldAct"],
-    ]) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "hw-btn";
-      btn.textContent = label;
-      btn.disabled = !snapshot.transitions.some((t) => t.action === action);
-      btn.addEventListener("click", () => {
-        bugPlaybackQueue = [];
-        runStep(() => client.stepAction(action));
-      });
-      review.appendChild(btn);
-    }
-    els.inspectBody.appendChild(review);
-  }
-
-  if (guide) {
-    const b1 = document.createElement("div");
-    b1.className = "hw-inspect-block";
-    b1.innerHTML = `<strong>FOR MEP ENGINEERS</strong><p>${escapeHtml(guide.engineerSummary)}</p>`;
-    const b2 = document.createElement("div");
-    b2.className = "hw-inspect-block";
-    b2.innerHTML = `<strong>SAFETY NET</strong><p>${escapeHtml(guide.safetyNet)}</p>`;
-    els.inspectBody.append(b1, b2);
-  }
-
-  // Station drilldown into real production kernel/SDK TLA+ models
-  const slices = STATION_SLICES[partId];
-  if (slices && slices.length) {
-    const sliceBlock = document.createElement("div");
-    sliceBlock.className = "hw-inspect-block";
-    sliceBlock.innerHTML = `<strong>OPEN REAL PRODUCTION TLA+ SLICE</strong>`;
-    const row = document.createElement("div");
-    row.className = "hw-slice-links";
-    for (const sl of slices) {
-      if (!models.some((m) => m.id === sl.modelId)) continue;
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "hw-btn";
-      btn.textContent = sl.label;
-      btn.addEventListener("click", () => openModel(sl.modelId));
-      row.appendChild(btn);
-    }
-    sliceBlock.appendChild(row);
-    els.inspectBody.appendChild(sliceBlock);
-  }
-
-  // Live TLA+ state readout for this part
-  let slice: unknown = { hostPhase: s.hostPhase, cutRev: s.cutRev, offThread: s.offThread };
-  if (docId) {
-    const doc = s.docs[docId];
-    if (doc) slice = { ...doc, activeTab: s.activeDoc[doc.revit] === docId, work: s.work[docId] };
-  } else if (op) {
-    slice = { ...op, target: nameDoc(op.doc), appliedTo: nameDoc(op.appliedDoc) };
-  } else if (partId.startsWith("revit-")) {
-    const rId = partId.slice(6);
-    const rDocs = Object.fromEntries(
-      Object.entries(s.docs)
-        .filter(([, d]) => d.revit === rId)
-        .map(([k, d]) => [
-          nameDoc(k),
-          { open: d.open, openId: d.openId, epoch: d.epoch, role: d.role, work: s.work[k] },
-        ]),
-    );
-    slice = {
-      phase: s.revitPhase[rId],
-      incarnation: s.revitInc[rId],
-      activeTab: nameDoc(s.activeDoc[rId]),
-      runningOp: s.revitRunning[rId],
-      queue: s.revitQueue[rId],
-      documents: rDocs,
-    };
-  } else if (partId === "human-hold") {
-    slice = held.map(({ seq, kind, doc, baseRev }) => ({ seq, kind, doc: nameDoc(doc), baseRev }));
-  } else if (partId === "fence-bin") {
-    slice = Object.values(s.ops).filter((item) => isRefused(item.stage));
-  } else if (partId === "consumers-rail") {
-    slice = { hostCut: s.cutRev, consumers: s.consumers };
-  } else if (partId === "lineage-rail") {
-    for (const maturity of ["live", "vision"] as const) {
-      const edges = s.lineage
-        .filter((edge) => edge.maturity === maturity)
-        .map(
-          ({ from, to, kind }) => `${nameDoc(from)} → ${nameDoc(to)} · ${lineageKindLabel[kind]}`,
-        );
-      appendInspectorValue(maturityLabel(maturity), edges.length ? edges.join("\n") : "No edges");
-    }
-    return;
-  } else if (partId.startsWith("actor-")) {
-    const aId = partId.slice(6);
-    slice = { actor: aId, state: s.actors[aId] };
-  } else if (partId === "offthread-bay") {
-    slice = s.offThread;
-  } else if (partId === "journal-drum") {
-    slice = { receipts: s.receipts, work: s.work };
-  }
-  appendInspectorValue("LIVE TLA+ STATE", slice);
-}
-
-function appendInspectorValue(label: string, value: unknown) {
-  const block = document.createElement("div");
-  block.className = "hw-inspect-block";
-  const reading =
-    typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? "Unavailable");
-  block.innerHTML = `<strong>${escapeHtml(label)}</strong><pre class="hw-inspect-kv">${escapeHtml(reading)}</pre>`;
-  els.inspectBody.appendChild(block);
+  renderPartInspector(els, snapshot, selectedPart ?? "host-kernel", models, {
+    openModel,
+    openSource: openSourceModal,
+    stepAction(action) {
+      bugPlaybackQueue = [];
+      runStep(() => client.stepAction(action));
+    },
+  });
 }
 
 function escapeHtml(s: string): string {
   return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-async function openSourceModal(highlightToken?: string) {
+async function openSourceModal(opts?: { module?: string; highlightToken?: string }) {
   try {
-    const data = await client.getSource();
+    const data = await client.getSource(opts);
+    const highlightToken = opts?.highlightToken;
     els.sourceTitle.textContent = `${data.modelId} (${data.sourcePath})`;
     const lines = data.source.split(/\r?\n/);
     els.sourceCode.textContent = lines
       .map((l, i) => `${String(i + 1).padStart(4)}  ${l}`)
       .join("\n");
-    els.sourceDialog.showModal();
+    if (!els.sourceDialog.open) els.sourceDialog.showModal();
+    els.sourceCode.scrollTop = 0;
     if (highlightToken) {
       const idx = lines.findIndex((l) => l.includes(highlightToken));
       if (idx > 0) els.sourceCode.scrollTop = Math.max(0, (idx - 4) * 16.5);
     }
   } catch (e) {
-    console.error(e);
+    els.sourceTitle.textContent = opts?.module ?? "TLA+ source";
+    els.sourceCode.textContent = "Could not load source. " + String(e);
+    if (!els.sourceDialog.open) els.sourceDialog.showModal();
   }
 }
 
@@ -690,12 +537,16 @@ els.sourceClose.addEventListener("click", () => els.sourceDialog.close());
 
 document.querySelectorAll<HTMLButtonElement>(".hw-cam-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
-    stage.applyCameraPreset(btn.dataset.cam as "iso" | "top" | "front" | "revits");
+    const preset = btn.dataset.cam;
+    if (preset === "iso" || preset === "top" || preset === "front" || preset === "revits") {
+      stage.applyCameraPreset(preset);
+    }
   });
 });
 
 window.addEventListener("keydown", (e) => {
-  const tag = (e.target as HTMLElement | null)?.tagName;
+  if (els.sourceDialog.open) return;
+  const tag = e.target instanceof HTMLElement ? e.target.tagName : undefined;
   if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
   if (e.key === "f" || e.key === "F") stage.frameSelection();
   else if (e.key === " ") {
@@ -710,8 +561,8 @@ setInterval(() => {
   const now = performance.now();
   if (now - lastTickAt < 1000 / Math.max(0.2, tempo)) return;
   lastTickAt = now;
-  if (bugPlaybackQueue.length > 0) {
-    const nextIdx = bugPlaybackQueue.shift()!;
+  const nextIdx = bugPlaybackQueue.shift();
+  if (nextIdx !== undefined) {
     runStep(() => client.jump(nextIdx));
   } else {
     runStep(stepAutoNow);

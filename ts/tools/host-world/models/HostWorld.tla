@@ -319,8 +319,9 @@ RefusalAction == [refused_closed |-> "RefuseClosed", refused_stale |-> "RefuseSt
 
 DispatchHead(r) ==
     /\ HostUp
-    /\ revitPhase[r] = "ready"
-    /\ revitRunning[r] = NO_OP
+    \* dispatch_while_hung starts the next call while a hung one still owns the API thread.
+    /\ \/ revitPhase[r] = "ready" /\ revitRunning[r] = NO_OP
+       \/ Drift = "dispatch_while_hung" /\ revitPhase[r] = "hung"
     /\ Len(revitQueue[r]) > 0
     /\ LET s == Head(revitQueue[r])
            op == ops[s]

@@ -74,7 +74,13 @@ export class TlcClient {
     return jsonPost<BugSearchResult>("/api/find-bug", opts ?? {});
   }
 
-  async getSource(): Promise<{ modelId: string; sourcePath: string; source: string }> {
-    return jsonGet("/api/source");
+  async getSource(opts?: {
+    modelId?: string;
+    module?: string;
+  }): Promise<{ modelId: string; sourcePath: string; source: string }> {
+    const query = new URLSearchParams();
+    if (opts?.module !== undefined) query.set("module", opts.module);
+    if (opts?.modelId !== undefined) query.set("modelId", opts.modelId);
+    return jsonGet(query.size ? `/api/source?${query}` : "/api/source");
   }
 }
