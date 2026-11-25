@@ -53,7 +53,7 @@ type Stored<V = unknown> = {
 };
 type Segment<V = unknown> = Readonly<Record<string, Stored<V> | undefined>>;
 type ValueIn<S> = S extends Segment<infer V> ? V : never;
-const stagedOf = <V>(work: Work, segment: string, cells: Segment<V>) =>
+export const stagedOf = <V>(work: Work, segment: string, cells: Segment<V>) =>
   Object.fromEntries<StagedCell<V>>(
     Object.entries(cells).flatMap(([key, cell]): [string, StagedCell<V>][] => {
       if (cell?.invalid)
@@ -83,19 +83,19 @@ const bareOf = <V>(_work: Work, _segment: string, cells: Segment<V>) =>
   );
 
 /** One entry per declared cell family of a Work, so a cell added to the declaration is staged with no list here. */
-function families<D, K extends keyof D & string>(
+export function families<D, K extends keyof D & string>(
   read: typeof stagedOf,
   work: Work,
   doc: D | null,
   names: readonly K[],
 ): { [S in K]: Record<string, StagedCell<ValueIn<D[S]>>> };
-function families<D, K extends keyof D & string>(
+export function families<D, K extends keyof D & string>(
   read: typeof bareOf,
   work: Work,
   doc: D | null,
   names: readonly K[],
 ): { [S in K]: Record<string, ValueIn<D[S]>> };
-function families(
+export function families(
   read: (work: Work, segment: string, cells: Segment) => unknown,
   work: Work,
   doc: Readonly<Record<string, Segment>> | null,

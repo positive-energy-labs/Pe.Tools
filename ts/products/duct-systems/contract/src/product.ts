@@ -100,6 +100,9 @@ const actions = {
   ),
 } as const satisfies Record<string, ProductCommand>;
 
+const writes = { losses: ["rules", "assumptions"] } as const;
+/** The cells a /duct-systems apply lands, from the declared `writes`; `rulingsRequest` holds one handler per cell. */
+export const ductSystemWriteSegments = Object.values(writes).flat();
 const derive = (work: unknown): DuctsRouteDocument => product.work.schema.parse(work);
 export const product = define({
   id: DUCT_SYSTEMS_ROUTE,
@@ -130,7 +133,7 @@ export const product = define({
   cells: ductSystemCells,
   sheetWrites: {
     route: "duct-systems",
-    writes: { losses: ["rules", "assumptions"] },
+    writes,
     native: lossSheetNative,
   },
   readings: {

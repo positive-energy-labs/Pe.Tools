@@ -146,8 +146,12 @@ const written = (
 };
 const writtenFlow = (at: string, read: number | null, receipt: FlowReceipt | undefined) =>
   written(at, read, receipt && receipt.parameter === at ? receipt.cfm : undefined, "cfm");
+/** Each written Fans cell's receipt reader, keyed by the Work segment that stages it; null is a named exemption. */
 const WRITTEN = {
-  // keyed by the Work segment that stages each value
+  // A role is a store ruling, read back from the store itself: no parameter can drift from it.
+  roles: null,
+  // A component drop lands in the `specificLoss` entity, which the snapshot does not read back.
+  componentDrops: null,
   flows: (n: Node, slots: Slots, store: StoreLayer) =>
     writtenFlow(
       slots.terminalFlow,
@@ -163,12 +167,15 @@ const WRITTEN = {
     ),
   equipmentFlows: (n: Node, slots: Slots, store: StoreLayer) =>
     writtenFlow(slots.fanFlow, factOf(n, "fanFlow"), store.equipmentFlows?.[n.uniqueId]),
-} satisfies Partial<Record<FanWriteCell, unknown>>;
+} satisfies Record<FanWriteCell, unknown>;
+type Drifting = {
+  [K in FanWriteCell]: (typeof WRITTEN)[K] extends null ? never : K;
+}[FanWriteCell];
 
 /** Drift: the one place a receipt is compared with the live parameter. Null where Pe never wrote or the two agree; else what the cell says beside its value. Shown, never blocking, and no write re-asserts it. */
 export function receiptDrift(
   snapshot: Pick<CalcSnapshot, "nodes" | "slots"> & { store?: StoreLayer | null },
-  segment: keyof typeof WRITTEN,
+  segment: Drifting,
   id: number,
 ): string | null {
   const node = snapshot.nodes.find((n) => n.id === id);

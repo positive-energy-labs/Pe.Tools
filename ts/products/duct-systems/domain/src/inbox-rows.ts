@@ -722,7 +722,7 @@ const KIND_TITLE: Record<string, string> = {
   "implausible-loss": "Implausible fitting loss, not priced",
 };
 
-const ELEMENT_WORD: Record<string, string> = {
+const ELEMENT_WORD: Record<CellSegment, string> = {
   flows: "Flow",
   equipmentFlows: "Unit flow",
   esp: "ESP",
@@ -792,11 +792,11 @@ function checks(input: TriageInput): InboxItem[] {
         select(ids),
       ],
     });
-  for (const segment of Object.keys(ELEMENT_WORD))
+  for (const [segment, word] of Object.entries(ELEMENT_WORD))
     for (const [key, cell] of awaiting(segments?.[segment])) {
       const id = Number(key);
       if (scope && !scope.members.has(id)) continue;
-      suggestion(segment, key, `${ELEMENT_WORD[segment]} · ${name(id)}`, cell.edit!.value, [id]);
+      suggestion(segment, key, `${word} · ${name(id)}`, cell.edit!.value, [id]);
     }
   for (const [key, cell] of awaiting(segments?.rules)) {
     const rule = ruleByKey(key);

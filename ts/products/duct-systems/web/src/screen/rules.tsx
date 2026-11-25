@@ -109,28 +109,39 @@ export function Chips({
     </span>
   );
 }
+/** Every segment the panel counts and discards beside the rules: the catalog links and each written Fans cell. */
+const COUNTED = ["catalogs", ...fanWriteSegments] as const;
+/** The word each is counted under, in the order shown; `tsc` refuses a written cell with no word. */
+const STAGED_WORD: Record<(typeof COUNTED)[number], string> = {
+  terminalDrops: "terminal drop",
+  componentDrops: "component drop",
+  catalogs: "catalog link",
+  flows: "terminal flow",
+  equipmentFlows: "unit flow",
+  roles: "unit role",
+};
 /** proto: copied from losses-view.tsx (`StagedLosses`, reduced): each edit rule as applied → edit, the edit drops and unit statics with the fan they move, and discard. */
 export function StagedRules({ priced, work }: { priced: Priced; work: LossesWork }) {
   const keys = Object.keys(priced.effective.rules).sort();
-  const terminals = Object.keys(priced.effective.terminalDrops).length;
-  const components = Object.keys(priced.effective.componentDrops).length;
-  const catalogs = Object.keys(priced.effective.catalogs).length;
-  const flows = Object.keys(priced.effective.flows).length;
-  const unitFlows = Object.keys(priced.effective.equipmentFlows).length;
-  const roles = Object.keys(priced.effective.roles).length;
+  const staged = new Map<string, number>(
+    COUNTED.map((segment) => [segment, Object.keys(priced.effective[segment]).length]),
+  );
+  const counts = Object.entries(STAGED_WORD).flatMap(([segment, word]) => {
+    const count = staged.get(segment) ?? 0;
+    return count ? [`${count} ${word}${count === 1 ? "" : "s"}`] : [];
+  });
   const discard = () => {
     const doc = work.doc;
     if (!doc) return;
     void work.write(
-      (["rules", "catalogs", ...fanWriteSegments] as const).flatMap((segment) =>
+      (["rules", ...COUNTED] as const).flatMap((segment) =>
         Object.entries(doc[segment] ?? {}).flatMap(([key, cell]) =>
           cell?.edit ? cellPatches([segment], key, cell, { kind: "clear" }) : [],
         ),
       ),
     );
   };
-  if (!keys.length && !terminals && !components && !catalogs && !flows && !unitFlows && !roles)
-    return <p className="text-ink-2 t-small">None edit</p>;
+  if (!keys.length && !counts.length) return <p className="text-ink-2 t-small">None edit</p>;
   return (
     <div className="flex flex-col gap-0.5 t-small" data-e-edit="">
       {keys.map((key) => {
@@ -148,20 +159,7 @@ export function StagedRules({ priced, work }: { priced: Priced; work: LossesWork
           </div>
         );
       })}
-      {terminals || components || catalogs || flows || unitFlows || roles ? (
-        <div>
-          {[
-            terminals ? `${terminals} terminal drop${terminals === 1 ? "" : "s"}` : "",
-            components ? `${components} component drop${components === 1 ? "" : "s"}` : "",
-            catalogs ? `${catalogs} catalog link${catalogs === 1 ? "" : "s"}` : "",
-            flows ? `${flows} terminal flow${flows === 1 ? "" : "s"}` : "",
-            unitFlows ? `${unitFlows} unit flow${unitFlows === 1 ? "" : "s"}` : "",
-            roles ? `${roles} unit role${roles === 1 ? "" : "s"}` : "",
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </div>
-      ) : null}
+      {counts.length ? <div>{counts.join(" · ")}</div> : null}
       <div className="flex items-baseline gap-2">
         <Button
           label="Discard every edit rule, drop, catalog link, flow and role"

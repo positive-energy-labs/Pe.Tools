@@ -1,7 +1,6 @@
 import type { DUCT_PARAMETER_KEYS, DuctsCriteriaCell } from "@pe/ducts-contract/duct-inputs";
-import type { product as fans } from "@pe/fans-contract/product";
 import type { DuctsApply } from "@pe/host-contracts/generated";
-import type { DuctsApplyInput, stagedDucts } from "../ducts.ts";
+import { families, stagedOf, type DuctsApplyInput, type StagedCell } from "../ducts.ts";
 import type { product } from "../product.ts";
 
 type WorkCell =
@@ -43,18 +42,14 @@ export type DeleteMirror = Pin<SameKeys<Deletes, DuctsApply.Req.DuctStoreDeletes
 // @ts-expect-error A request field the C# request lacks is refused.
 export type DriftedMirror = Pin<SameKeys<DuctsApplyInput & { noise: 1 }, DuctsApply.Req.Request>>;
 
-/* Every declared cell family is staged for pricing with no list: a cell added to either declaration appears here. */
-type Staged = ReturnType<typeof stagedDucts>;
-type FanCell = Exclude<keyof typeof fans.work.schema.shape, "writeIntent">;
-export type UnstagedFanCells = AssertNever<Exclude<FanCell, keyof Staged>>;
-// @ts-expect-error A cell the Fans declaration lacks is not staged.
-export type UndeclaredStaged = AssertNever<Exclude<FanCell | "noiseLimit", keyof Staged>>;
-export const stagedShapes = (staged: Staged) => {
-  const inWg: number | undefined =
-    staged.terminalDrops.x && "value" in staged.terminalDrops.x
-      ? staged.terminalDrops.x.value.inWg
-      : undefined;
-  const table: string | undefined =
-    staged.rules.x && "value" in staged.rules.x ? staged.rules.x.value.table : undefined;
-  return [inWg, table];
-};
+/*
+ * Staging reads the declared cell families through `families`, which the hand list it replaced had
+ * no equivalent of: a family named to it is staged under its own name with its own value type.
+ */
+declare const mutant: {
+  noiseLimit: Readonly<Record<string, { edit?: { value?: number } | null } | undefined>>;
+} | null;
+const staged = families(stagedOf, "fans", mutant, ["noiseLimit"]);
+export const sones: Record<string, StagedCell<number>> = staged.noiseLimit;
+// @ts-expect-error A family the declaration does not name is not staged.
+export const absent = staged.terminalDrops;
