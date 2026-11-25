@@ -194,6 +194,149 @@ window.kernelModel = {
     "tla2tools-1.7.4.jar": "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
   },
   "scenarios": {
+    "clean": {
+      "title": "Uninterrupted write",
+      "steps": [
+        {
+          "action": "Init",
+          "call": "Init /\\ hop = \"move\" /\\ store[\"r2\"].to = NONE",
+          "label": "Work is staged",
+          "note": "The draft contains value a at edit version 1.",
+          "line": 48,
+          "raw": {
+            "workVersion": 1,
+            "workValue": "a",
+            "workRetired": false,
+            "rowPhase": "none",
+            "consumedVersion": 0,
+            "consumedValue": "unset",
+            "native": "none",
+            "retirementVersion": 0,
+            "executor": "idle",
+            "executorEntries": 0,
+            "revitWrites": 0,
+            "crashes": 0,
+            "retirementQueued": false,
+            "retirementStarted": false
+          }
+        },
+        {
+          "action": "Admit",
+          "call": "Admit",
+          "label": "Command takes version 1",
+          "note": "The host arms the durable row and enters the executor once.",
+          "line": 200,
+          "raw": {
+            "workVersion": 1,
+            "workValue": "a",
+            "workRetired": false,
+            "rowPhase": "armed",
+            "consumedVersion": 1,
+            "consumedValue": "a",
+            "native": "none",
+            "retirementVersion": 0,
+            "executor": "running",
+            "executorEntries": 1,
+            "revitWrites": 0,
+            "crashes": 0,
+            "retirementQueued": false,
+            "retirementStarted": false
+          }
+        },
+        {
+          "action": "Dispatch",
+          "call": "Dispatch",
+          "label": "Command dispatches to Revit",
+          "note": "The host checks that Work still matches version 1 before sending the native write.",
+          "line": 208,
+          "raw": {
+            "workVersion": 1,
+            "workValue": "a",
+            "workRetired": false,
+            "rowPhase": "dispatched",
+            "consumedVersion": 1,
+            "consumedValue": "a",
+            "native": "running",
+            "retirementVersion": 0,
+            "executor": "running",
+            "executorEntries": 1,
+            "revitWrites": 1,
+            "crashes": 0,
+            "retirementQueued": false,
+            "retirementStarted": false
+          }
+        },
+        {
+          "action": "NativeAnswer",
+          "call": "NativeAnswer",
+          "label": "Revit returns success",
+          "note": "The running executor records native success and version 1 as the retirement target.",
+          "line": 223,
+          "raw": {
+            "workVersion": 1,
+            "workValue": "a",
+            "workRetired": false,
+            "rowPhase": "answered",
+            "consumedVersion": 1,
+            "consumedValue": "a",
+            "native": "succeeded",
+            "retirementVersion": 1,
+            "executor": "running",
+            "executorEntries": 1,
+            "revitWrites": 1,
+            "crashes": 0,
+            "retirementQueued": false,
+            "retirementStarted": false
+          }
+        },
+        {
+          "action": "LiveRetire",
+          "call": "LiveRetire",
+          "label": "Executor retires version 1",
+          "note": "The recorded target is still current, so the running executor retires that edit.",
+          "line": 268,
+          "raw": {
+            "workVersion": 1,
+            "workValue": "a",
+            "workRetired": true,
+            "rowPhase": "answered",
+            "consumedVersion": 1,
+            "consumedValue": "a",
+            "native": "succeeded",
+            "retirementVersion": 1,
+            "executor": "running",
+            "executorEntries": 1,
+            "revitWrites": 1,
+            "crashes": 0,
+            "retirementQueued": false,
+            "retirementStarted": true
+          }
+        },
+        {
+          "action": "RecordRetire",
+          "call": "RecordRetire",
+          "label": "Host records retirement complete",
+          "note": "The row records retirement complete after the conditional check. There has been one executor entry and one native dispatch.",
+          "line": 261,
+          "raw": {
+            "workVersion": 1,
+            "workValue": "a",
+            "workRetired": true,
+            "rowPhase": "retired",
+            "consumedVersion": 1,
+            "consumedValue": "a",
+            "native": "succeeded",
+            "retirementVersion": 1,
+            "executor": "idle",
+            "executorEntries": 1,
+            "revitWrites": 1,
+            "crashes": 0,
+            "retirementQueued": false,
+            "retirementStarted": false
+          }
+        }
+      ]
+    },
     "unchanged": {
       "title": "Original edit still staged",
       "steps": [

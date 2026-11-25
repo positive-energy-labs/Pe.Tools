@@ -1,0 +1,44 @@
+* { box-sizing: border-box }
+:root { color-scheme: light }
+body { margin: 0; color: #323531; background: #fafaf8; font: 15px/1.5 "Segoe UI", system-ui, sans-serif }
+main { max-width: 980px; margin: 0 auto; padding: clamp(18px, 5vw, 56px) }
+header, nav, footer, .controls, .toolbar, .readout, .readback, .counts { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+header, .tag, small, dt, footer, .mono { font: 11px/1.5 Consolas, monospace; letter-spacing:.055em }
+header { border-bottom:1px solid #c8cbc4; padding-bottom:14px }
+a { color:inherit; text-underline-offset:3px }
+h1 { margin:32px 0 5px; font: 480 clamp(34px,5vw,58px)/1.04 "Segoe UI", sans-serif; letter-spacing:-.055em }
+.intro, .lead { max-width:64ch; color:#565a54; margin:10px 0 24px }
+.plot, .panel { border:1px solid #cccec8; background:#fff }
+.plot { overflow-x:auto }
+svg { display:block; width:100%; min-width:640px }
+.controls,.toolbar { margin:10px 0; padding:3px 0 }
+.controls label { display:flex; flex:auto; align-items:center; gap:12px }
+input { accent-color:#796c48; flex:1; min-width:50px }
+button { background:#fff; border:1px solid #c5c8c1; border-radius:3px; color:#353833; min-height:36px; padding:5px 12px; cursor:pointer; font:13px system-ui }
+button:disabled { opacity:.45; cursor:default }
+:focus-visible { outline:2px solid #73643b; outline-offset:3px }
+.readout,.readback { margin-top:16px; border-top:1px solid #d6d8d2; padding:18px 0; align-items:start }
+.readout strong,.readback h2 { letter-spacing:-.025em; font:500 23px/1.2 "Segoe UI",sans-serif; margin:5px 0 }
+.readout p,.readback p { margin:5px 0; max-width:58ch }
+footer { border-top:1px solid #d6d8d2; color:#60635d; padding:12px 0 }
+svg text { fill:#494e46; font:12px Consolas,monospace }
+svg .lane { font:500 14px system-ui }
+svg .changed { fill:#534720 }
+.cursor { fill:#d7cdb0; opacity:.34 }
+.point { fill:#837246 }
+.wire { stroke:#797d72; stroke-width:1.6; fill:none }
+.grid { stroke:#d2d5cf; stroke-dasharray:2 4 }
+.cycle { cursor:pointer }
+.panel { padding:clamp(15px,3vw,28px) }
+.rail { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:clamp(10px,3vw,26px) }
+.ticket { border:1px solid #d5d3c7; background:#f8f7f0; padding:clamp(12px,2.3vw,25px); box-shadow:1px 3px 3px #3435290b }
+.ticket h2 { font:500 clamp(30px,5vw,49px)/1 Consolas,monospace; margin:16px 0 10px; letter-spacing:-.08em }
+.pair { font:12px Consolas,monospace; color:#54554e }
+.statusPlate { display:block; margin:9px 0; font:500 clamp(16px,3vw,24px) Consolas,monospace }
+.ticket dl { border-top:1px dashed #c6c6ba; margin:14px 0 0; padding-top:10px }
+.ticket dd { margin:2px 0; font:20px Consolas,monospace }
+.pilot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#cbcfc6; border:1px solid #a0a399; margin-right:6px }
+.ticket[data-landed="true"] .pilot { background:#a88941; border-color:#76663c }
+.record { font-size:12px }
+.counts { padding:14px 0 0 }
+.counts b { margin-left:10px; font:15px Consolas,monospace }
