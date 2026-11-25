@@ -59,7 +59,7 @@ test("the Rooms table lists the commands that commit to each home, and no plan",
     ],
     enclosure: ["takeoffs.adopt"],
     registry: ["takeoffs.adopt"],
-    traces: ["rooms.partition"],
+    traces: ["rooms.partition", "takeoffs.partition"],
     r10: ["takeoffs.sync"],
   };
   for (const [home, keys] of Object.entries(writers))
