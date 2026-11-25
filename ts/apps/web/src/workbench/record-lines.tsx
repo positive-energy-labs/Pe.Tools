@@ -81,7 +81,7 @@ export function ActionLine({
                   : "caution"
             }
           >
-            {state === "refused" ? "Blocked" : state === "reading" ? "Checking status…" : state}
+            {state === "reading" ? "Checking status…" : state}
           </span>
         </span>
         {place?.ok ? (

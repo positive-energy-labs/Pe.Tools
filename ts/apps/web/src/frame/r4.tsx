@@ -9,6 +9,7 @@ import { chipRecipe } from "@pe/kit/lang/chip";
 import { PaneFloorBoundary } from "@pe/kit/lang/pane-resize";
 import { moveGroup, placeMove } from "@pe/kit/lang/move";
 import { paneFrame } from "@pe/web-kernel/route/body";
+import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { TypedShell } from "#/shell/typed-shell";
 import { leasedRoute } from "#/shell/builtin-contributions";
 import { admittedRouterAddress } from "#/shell/typed-address";
@@ -159,7 +160,7 @@ function useDockParts(
   const { pea, standalone } = useRouterState({
     select: (state) => ({
       pea: state.location.pathname === routeAddress("chat").path || state.location.pathname === "/",
-      standalone: state.location.search.fixture != null || state.location.search.at != null,
+      standalone: fixtureName(state.location.search) !== null || state.location.search.at != null,
     }),
   });
   // A Work pressed on a closed document: its tool says what was kept and how to reconnect, while
@@ -186,6 +187,8 @@ function useDockParts(
     needs !== "host" &&
     (noRevit || !tabs.document.busy) &&
     !tabs.document.bound &&
+    !tabs.target &&
+    !tabs.currentWork &&
     !allDocuments.some((doc) =>
       needs === "project" ? !doc.family : needs === "family" ? doc.family : true,
     );

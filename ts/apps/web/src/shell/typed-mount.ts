@@ -77,7 +77,10 @@ import { absentLine, failureLine, retainedLine } from "./reading-line";
 import { cancelAction } from "../../../../packages/mcps/src/shared/action-client";
 import { observeSubject, subjectScopeKey, type SubjectState } from "@pe/web-kernel/shell/subject";
 
-export type RouteReadiness = { kind: "ready" } | { kind: "pending" | "blocked"; reason: string };
+export type RouteReadiness =
+  | { kind: "ready" }
+  | { kind: "pending"; reason: string; holder?: string }
+  | { kind: "blocked"; reason: string };
 
 type Publication = DrawContext<any, any, any, any>["value"]["publication"];
 /** A read as the mount holds it: its state, the publication it came from, and the hash of a ready value. */
@@ -961,7 +964,7 @@ export function mountTypedRoute(
         if (value.state !== "ready" && (!waiting || (all && pending)))
           waiting = { kind: pending ? "pending" : "blocked", reason: reasonOf(value) };
       }
-      if (holder && waiting?.kind !== "blocked") return { kind: "pending", reason: holder };
+      if (holder && waiting?.kind !== "blocked") return { kind: "pending", reason: holder, holder };
       if (waiting) return waiting;
       const admitted = actionable();
       if (typeof admitted === "string") return { kind: "pending", reason: admitted };

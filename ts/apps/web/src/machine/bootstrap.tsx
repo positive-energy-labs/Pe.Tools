@@ -96,9 +96,7 @@ export function BootstrapAlignment({
           label={
             receipt.state === "succeeded"
               ? "Revit add-in installed."
-              : receipt.state === "refused"
-                ? "The add-in installation didn’t start."
-                : "The add-in installation stopped."
+              : "The add-in installation stopped."
           }
           detail={JSON.stringify(receipt, null, 2)}
         />

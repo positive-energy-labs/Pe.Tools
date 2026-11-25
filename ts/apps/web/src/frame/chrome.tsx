@@ -288,6 +288,7 @@ export function bandStatus(mount: BandMount, folded: readonly string[]) {
       : hasPaneData
         ? `Some information for ${name} may be out of date.`
         : `${name} couldn’t confirm that its information is current.`;
+  else if (readiness.kind === "pending" && readiness.holder) says = readiness.holder;
   else if (refreshing)
     says = pea
       ? "Pea is waiting for updated connection information."
@@ -431,7 +432,7 @@ export function TypedPane({
   const observation = { ...observed, scope };
   // The tool reports freshness. A held value still draws, with native observation disabled.
   const stale = ctx.value?.state === "refreshing" || ctx.value?.state === "stale";
-  const paneContext = {
+  const paneContext: typeof ctx = {
     ...ctx,
     absent: (state: Parameters<typeof ctx.absent>[0]) =>
       state.state === "not-yet-run" ? ctx.absent(state) : null,

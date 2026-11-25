@@ -1,7 +1,39 @@
 import { expect, test } from "vite-plus/test";
-import { module as ducts } from "@pe/duct-systems-web/route";
+import { z } from "zod";
+import { workFingerprintSchema } from "@pe/agent-contracts";
+import { contract } from "@pe/agent-contracts/handle";
+import { hostRead } from "@pe/agent-contracts/route";
+import { route, scrollBody } from "@pe/web-kernel/route";
 import { module as chat } from "#/chat/route";
+import { placeInput, testAddress } from "#/shell/route-address.test-support";
+import { mountTypedRoute } from "#/shell/typed-mount";
 import { bandStatus } from "./chrome";
+
+const probeRead = (key: string) => ({
+  ...hostRead(contract(key, { input: z.object({}), data: z.object({}), uses: [] })),
+  args: () => ({}),
+});
+const coreRead = probeRead("probe.core");
+const rosterRead = probeRead("probe.roster");
+const probe = route({
+  key: "status-probe",
+  name: "Probe",
+  needs: "host",
+  directory: chat.spec.directory,
+  fields: {},
+  core: coreRead,
+  reads: { roster: rosterRead },
+  panes: {
+    results: {
+      title: "Results",
+      purpose: "Read results",
+      body: "scroll",
+      read: rosterRead,
+      draw: () => scrollBody(null),
+    },
+  },
+});
+const fingerprint = workFingerprintSchema.parse("builtin-closure:" + "a".repeat(64));
 
 type BandMount = Parameters<typeof bandStatus>[0];
 type State = ReturnType<BandMount["value"]>["state"];
@@ -20,30 +52,30 @@ type Case = {
 
 const cases: Case[] = [
   {
-    label: "Ducts has rows and the saved-work feed failed",
+    label: "Probe has rows and the saved-work feed failed",
     roster: "ready",
     failure: "WorkFeedFailed",
     readiness: "blocked",
-    says: "Ducts couldn’t load saved changes. Editing is unavailable.",
+    says: "Probe couldn’t load saved changes. Editing is unavailable.",
   },
   {
-    label: "Ducts has no results and the saved-work feed failed",
+    label: "Probe has no results and the saved-work feed failed",
     failure: "WorkFeedFailed",
     readiness: "blocked",
-    says: "Ducts couldn’t load saved changes.",
+    says: "Probe couldn’t load saved changes.",
   },
   {
-    label: "one Ducts read failed, another has results on screen",
+    label: "one Probe read failed, another has results on screen",
     core: "refused",
     roster: "ready",
-    says: "Some information for Ducts didn’t load.",
+    says: "Some information for Probe didn’t load.",
   },
   {
-    label: "the only Ducts result is folded and the other read failed",
+    label: "the only Probe result is folded and the other read failed",
     core: "refused",
     roster: "ready",
-    folded: ["e-systems"],
-    says: "Ducts couldn’t load the information it needs.",
+    folded: ["results"],
+    says: "Probe couldn’t load the information it needs.",
   },
   {
     label: "Pea’s context request failed",
@@ -52,15 +84,15 @@ const cases: Case[] = [
     says: "Pea couldn’t load connection information.",
   },
   {
-    label: "Ducts can still show an earlier result",
+    label: "Probe can still show an earlier result",
     roster: "stale",
-    says: "Some information for Ducts may be out of date.",
+    says: "Some information for Probe may be out of date.",
   },
   {
-    label: "Ducts has an incomplete result in a folded pane",
+    label: "Probe has an incomplete result in a folded pane",
     roster: "stale",
-    folded: ["e-systems"],
-    says: "Ducts couldn’t confirm that its information is current.",
+    folded: ["results"],
+    says: "Probe couldn’t confirm that its information is current.",
   },
   {
     label: "Pea kept connection information after a failed request",
@@ -69,9 +101,9 @@ const cases: Case[] = [
     says: "Pea’s connection information may be out of date.",
   },
   {
-    label: "Ducts is updating a held result",
+    label: "Probe is updating a held result",
     roster: "refreshing",
-    says: "Ducts is waiting for updated results.",
+    says: "Probe is waiting for updated results.",
   },
   {
     label: "Pea is updating its context",
@@ -80,15 +112,15 @@ const cases: Case[] = [
     says: "Pea is waiting for updated connection information.",
   },
   {
-    label: "Ducts is loading its first result",
+    label: "Probe is loading its first result",
     core: "reading",
-    says: "Loading Ducts…",
+    says: "Loading Probe…",
   },
   {
-    label: "Ducts is loading one result while holding another",
+    label: "Probe is loading one result while holding another",
     core: "reading",
     roster: "ready",
-    says: "Ducts is loading more information…",
+    says: "Probe is loading more information…",
   },
   {
     label: "Pea is loading its first context",
@@ -97,17 +129,17 @@ const cases: Case[] = [
     says: "Pea is loading connection information…",
   },
   {
-    label: "Ducts is still opening with no visible results",
+    label: "Probe is still opening with no visible results",
     readiness: "pending",
-    says: "Opening Ducts…",
+    says: "Opening Probe…",
   },
   {
-    label: "Ducts is still preparing with results available",
+    label: "Probe is still preparing with results available",
     roster: "ready",
     readiness: "pending",
-    says: "Ducts is getting ready…",
+    says: "Probe is getting ready…",
   },
-  { label: "the Place is inactive", readiness: "blocked", says: "Ducts is unavailable." },
+  { label: "the Place is inactive", readiness: "blocked", says: "Probe is unavailable." },
   {
     label: "the saved-work feed reports no saved changes",
     absent: true,
@@ -117,7 +149,7 @@ const cases: Case[] = [
   {
     label: "the recorded view is ready without edit authority",
     problem: "needs live Revit",
-    says: "Editing is unavailable in Ducts.",
+    says: "Editing is unavailable in Probe.",
   },
   { label: "all reads settled and no problem remains", core: "ready", roster: "ready", says: null },
 ];
@@ -125,8 +157,14 @@ const cases: Case[] = [
 test.each(cases)(
   "$label",
   ({ pea, core, roster, folded = [], failure, problem, absent, readiness, says }) => {
-    const { spec } = pea ? chat : ducts;
-    const page = { selected: [] } as ReturnType<BandMount["page"]["read"]>;
+    const { spec } = pea ? chat : probe;
+    const mount = mountTypedRoute(
+      probe,
+      placeInput(testAddress({}), { target: null }),
+      fingerprint,
+    );
+    const page = mount.page.read();
+    mount.dispose();
     const status = bandStatus(
       {
         spec,
