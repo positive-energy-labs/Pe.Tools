@@ -13,6 +13,8 @@ import {
   type InputPort,
   type Read,
 } from "@pe/host-internal/reads/evaluator";
+import { SHELL_TIMELINE_READ } from "@pe/agent-contracts";
+import { shellTimelineRead } from "./shell-timeline.ts";
 import type { Publication, Publications } from "./publications.ts";
 import { withTimelineCaller, workTimelineRead } from "./work-timeline.ts";
 import { WORK_TIMELINE_READ, admittedRouteEntries, type WorkAuthor } from "@pe/agent-contracts";
@@ -107,7 +109,7 @@ function bind<I, O>(
 export const registeredReads: HostReadRegistry = readRegistry([
   ...productReads,
   ...Object.values(routeRegistry).map((route) => route.host),
-  { reads: { [WORK_TIMELINE_READ]: workTimelineRead } },
+  { reads: { [WORK_TIMELINE_READ]: workTimelineRead, [SHELL_TIMELINE_READ]: shellTimelineRead } },
 ]);
 registeredReads.register(
   Object.fromEntries(

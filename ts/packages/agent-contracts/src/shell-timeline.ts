@@ -1,7 +1,9 @@
-﻿import { z } from "zod";
-import { callerSchema } from "./caller.ts";
+import { z } from "zod";
+import { shellTimelineActorSchema } from "./caller.ts";
 import { documentKeySchema } from "./document-key.ts";
 import { workKeySchema } from "./route-state.ts";
+
+export type { ShellTimelineActor } from "./caller.ts";
 
 export const SHELL_TIMELINE_READ = "shell.timeline";
 export const SHELL_TIMELINE_LIMIT = 500;
@@ -38,6 +40,7 @@ export const shellTimelineEventSchema = z.strictObject({
     "run-failed",
     "run-cancelled",
     "run-unknown",
+    "run-incomplete",
     "document-opened",
     "document-closed",
     "document-moved",
@@ -53,7 +56,7 @@ export const shellTimelineEventSchema = z.strictObject({
   /** Document at the time of the event. */
   scope: shellTimelineArgsSchema,
   /** Null when the owner did not record a Caller for this event. */
-  actor: callerSchema.nullable(),
+  actor: shellTimelineActorSchema.nullable(),
   label: z.string(),
   detail: z.string().nullable(),
   target: targetSchema.nullable(),

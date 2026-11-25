@@ -16,6 +16,12 @@ import {
 } from "@pe/host-internal/reads/evaluator";
 import { workBinding } from "@pe/host-internal/reads/work";
 import type { RouteWorkspace, WorkReadContext } from "@pe/runtime";
+import {
+  projectShellTimeline,
+  shellTimelineInput,
+  shellTimelineLogFact,
+} from "./shell-timeline.ts";
+import type { HostLog } from "../host-log.ts";
 import { workTimelineInput } from "./work-timeline.ts";
 import type { HostMarks } from "../document-marks.ts";
 import type { WorkInputRunner } from "../work-inputs.ts";
@@ -54,6 +60,7 @@ export function inputPort(options: {
   revision: InputPort["revision"];
   leaves?: import("@pe/agent-contracts").HostRouteModule["leaves"];
   /** Absent on a lane with no action journal: the Timeline is then refused, never built without receipts. */
+  shellLog?: HostLog;
   timeline?: ReturnType<typeof import("./work-timeline.ts").hostTimeline>;
 }): InputPort {
   const port: InputPort = {
@@ -89,6 +96,27 @@ export function inputPort(options: {
             target &&
             ("kind" in target ? (target.kind === "document" ? target.ref : null) : target);
         return ref ? source.workKey(ref, request.route) : bindWork(request.route, null);
+      }
+      if (name === shellTimelineInput.name) {
+        if (!options.shellLog) throw Error("The Timeline needs the host log");
+        const { document } = shellTimelineInput.input.parse(raw);
+        const { entries } = options.shellLog.read(0, (entry) => shellTimelineLogFact(entry));
+        // Work can move to another key. Follow recorded moves to find the retained acks,
+        // then filter by their original event scope in the projection.
+        const keys = new Set([document]);
+        for (const { event } of entries) {
+          if (
+            event.kind === "document-lifecycle" &&
+            event.action === "document-moved" &&
+            event.next &&
+            keys.has(event.document)
+          )
+            keys.add(event.next);
+        }
+        const history = await Promise.all(
+          [...keys].map((key) => options.workspace.documentWorkHistory(key)),
+        );
+        return projectShellTimeline(document, history.flat(), entries);
       }
       if (name === "work-timeline") {
         if (!options.timeline) throw Error("The Timeline needs the host's action journal");

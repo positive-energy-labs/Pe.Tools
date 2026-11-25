@@ -3,11 +3,14 @@ import {
   documentRefSchema,
   workKey,
   workKeySchema,
+  shellTimelineArgsSchema,
+  type HostLogEntry,
 } from "@pe/agent-contracts";
 import type { ClockStamp, RouteWorkspace } from "@pe/runtime";
 import type { HostMarks } from "../document-marks.ts";
 import { workInput } from "@pe/host-internal/reads/evaluator";
 import type { Publications } from "./publications.ts";
+import { shellTimelineLogFact } from "./shell-timeline.ts";
 import { settingsFile } from "@pe/host-internal/read-graph";
 
 const machineInput = canonicalRouteInput({ kind: "machine" });
@@ -24,6 +27,7 @@ export function readInvalidations(
   subscribeReceipts?: (changed: () => void) => () => void,
   /** The Machine's InputClock (machine.ts `publish`): typed stamps, never parsed output. */
   subscribeMachine?: (stamped: (clock: ClockStamp) => void) => () => void,
+  subscribeShellLog?: (changed: (entry: HostLogEntry) => void) => () => void,
 ) {
   // Keep at most 4096 recently read inputs. A reintroduced key gets a fresh basis.
   const revisions = new Map<string, number>();
@@ -45,6 +49,14 @@ export function readInvalidations(
       input.success && input.data.owner === owner && identity(input.data.scope) === identity(scope)
     );
   };
+  const stopShellLog = subscribeShellLog?.((entry) => {
+    if (!shellTimelineLogFact(entry)) return;
+    changed(
+      (name, args) =>
+        name === "shell-timeline" &&
+        shellTimelineLogFact(entry, shellTimelineArgsSchema.parse(args).document),
+    );
+  });
   let stopWork = () => {},
     stopMarks = () => {},
     stopMachine = () => {};
@@ -68,13 +80,17 @@ export function readInvalidations(
     }
   };
   const readRevision = (name: string, args: unknown) => {
-    if ((name === "work" || name === "work-timeline") && !watchingWork) {
+    if (
+      (name === "work" || name === "work-timeline" || name === "shell-timeline") &&
+      !watchingWork
+    ) {
       watchingWork = true;
       // ponytail: any Work write moves every Timeline input; match its Works if that proves noisy.
       const stopWrites = workspace.subscribeUncaptured((event) =>
         changed(
           (name, args) =>
             name === "work-timeline" ||
+            name === "shell-timeline" ||
             (name === "work" && workMatches(args, event.route, event.scope)),
         ),
       );
@@ -141,6 +157,7 @@ export function readInvalidations(
     close: () => {
       stopFiles?.();
       stopWork();
+      stopShellLog?.();
       stopMarks();
       stopMachine();
       revisions.clear();

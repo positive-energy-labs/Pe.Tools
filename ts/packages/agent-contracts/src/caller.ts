@@ -210,3 +210,25 @@ export const pageTargetReadingSchema = z.object({
     .nullable(),
 });
 export type PageTargetReading = z.output<typeof pageTargetReadingSchema>;
+
+export const shellTimelineActorSchema = z.discriminatedUnion("kind", [
+  callerSchema.options[0],
+  callerSchema.options[1].omit({ context: true }),
+  callerSchema.options[2].omit({ context: true }),
+  callerSchema.options[3],
+  callerSchema.options[4],
+  callerSchema.options[5],
+]);
+export type ShellTimelineActor = z.infer<typeof shellTimelineActorSchema>;
+
+export function shellTimelineActor(caller: z.infer<typeof callerSchema>): ShellTimelineActor {
+  if (caller.kind === "pea") {
+    const { context: _, ...actor } = caller;
+    return actor;
+  }
+  if (caller.kind === "external-mcp") {
+    const { context: _, ...actor } = caller;
+    return actor;
+  }
+  return caller;
+}

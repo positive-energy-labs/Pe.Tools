@@ -37,6 +37,7 @@ import {
   type TurnElementNamesObservation,
   type Caller,
   HOST_LOG_PAGE_MAX,
+  shellTimelineActor,
 } from "@pe/agent-contracts";
 import { receiptQuerySchema } from "@pe/agent-contracts";
 
@@ -316,7 +317,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     "work.apply": {
       schema: applyBody,
       hint: "expected { patches, expectedRevision, press, kind? }",
-      run: (scope: WorkKey, route: string, by: "pea" | "human", body: unknown) => {
+      run: (scope: WorkKey, route: string, by: "pea" | "human", body: unknown, caller: Caller) => {
         // A host-authored Work (findings, ADR 0035 rule 9) has no generic door: its spec names the one command.
         const hostAuthored = hostAuthoredRefusal(work.spec(route));
         if (hostAuthored) throw Error(hostAuthored);
@@ -329,6 +330,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
           by,
           write,
           write.kind === "restore" ? receiptsNow : undefined,
+          shellTimelineActor(caller),
         );
       },
     },

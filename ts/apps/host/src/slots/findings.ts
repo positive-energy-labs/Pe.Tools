@@ -6,6 +6,7 @@ import {
   documentKeySchema,
   bindWork,
   refusalText,
+  shellTimelineActor,
   workHandle,
   workHandleSchema,
   type ActionAdmission,
@@ -43,8 +44,6 @@ import { currentDocument } from "../document-lifetime.ts";
  * `verdict`; `retract` removes the record; `list` is a Read. None is a ModelWrite. Every write is one
  * `workspace.write` apply with a press of its own, so the findings Work is an ordinary Timeline member.
  */
-
-type Leaves = Pick<CommandContext, "clock" | "ids">;
 
 /** Only a person or Pea writes a finding. Exhaustive: a new caller kind must be ruled on here. */
 function author(caller: Caller): Stamp["by"] {
@@ -93,17 +92,24 @@ async function write(
   workspace: RouteWorkspace,
   handle: z.output<typeof workHandleSchema>,
   by: Stamp["by"],
-  { ids }: Leaves,
+  { ids, caller }: Pick<CommandContext, "ids" | "caller">,
   label: string,
   patch: RouteStatePatch,
 ): Promise<{ readonly revision: number }> {
-  const result = await workspace.write(handle.key, FINDINGS_OWNER, by, {
-    kind: "apply",
-    press: `finding:${ids.mint()}`,
-    label,
-    expectedRevision: handle.revision,
-    patches: [patch],
-  });
+  const result = await workspace.write(
+    handle.key,
+    FINDINGS_OWNER,
+    by,
+    {
+      kind: "apply",
+      press: `finding:${ids.mint()}`,
+      label,
+      expectedRevision: handle.revision,
+      patches: [patch],
+    },
+    undefined,
+    shellTimelineActor(caller),
+  );
   if (!result.ok) throw new StepFailure(refusalText(result), 409, "refused", result);
   return { revision: result.revision };
 }

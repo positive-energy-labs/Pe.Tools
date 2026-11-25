@@ -5,6 +5,7 @@ import {
   traitOptionSchema,
 } from "./provider.ts";
 import { z } from "zod";
+import { shellTimelineActorSchema } from "./caller.ts";
 import { callerSchema } from "./caller.ts";
 import { mentionSchema } from "./mention.ts";
 import { documentRequestSchema, threadHeadSchema } from "./target.ts";
@@ -174,6 +175,8 @@ export const harnessEventSchema = z.discriminatedUnion("kind", [
     text: z.string(),
     attachments: z.array(promptAttachmentSchema).optional(),
     mentions: z.array(mentionSchema).optional(),
+    actor: shellTimelineActorSchema.optional(),
+    runActor: shellTimelineActorSchema.optional(),
     /** The thread's targets as of delivery; absent when it targeted none. */
     targets: z.array(promptTargetSchema).optional(),
     /** Absent on legacy prompts. Exact refs live in the immediately following chunk group. */

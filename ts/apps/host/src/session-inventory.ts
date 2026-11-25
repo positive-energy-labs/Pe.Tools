@@ -27,6 +27,7 @@ import {
 import { listBridgeSessions } from "./local-ops.ts";
 import type { DoorFailure, RequestIdentity } from "@pe/host-internal/request-contracts";
 import { RevitBridge, type BridgeSessionView } from "@pe/host-internal/bridge";
+import type { HostLog } from "./host-log.ts";
 import type { ShellRoster, ShellState } from "./shell-state.ts";
 import { SaveAsOccupied, type RouteWorkspace } from "@pe/runtime";
 import { InvalidRead } from "@pe/host-internal/read-errors";
@@ -236,12 +237,43 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
     moves: ReturnType<typeof lineageWorkMoves>,
     commit: Parameters<NonNullable<Parameters<ShellState["ingest"]>[1]>>[1],
   ) => ReturnType<RouteWorkspace["applyDocumentLineage"]>,
+  log: HostLog,
 ) {
   const release = bridge.subscribe((event) => {
     if (event.kind !== "event") inventoryInput.current = event;
   });
   yield* Effect.addFinalizer(() => Effect.sync(release));
   let rollover = false;
+  // Diff committed, fenced census observations at their owner. A failed read never closes a document.
+  let observed = new Map<string, DocumentKey>();
+  const recordDocuments = ({ documents }: ShellRoster) => {
+    const current = new Map(
+      documents.flatMap(({ fence, key }) =>
+        fence ? [[JSON.stringify([fence.incarnationId, fence.openId]), key] as const] : [],
+      ),
+    );
+    for (const [lifetime, document] of current) {
+      const prior = observed.get(lifetime);
+      if (prior === document) continue;
+      log.append({
+        kind: "document-lifecycle",
+        action: prior ? "document-moved" : "document-opened",
+        document: prior ?? document,
+        next: document,
+        lifetime,
+      });
+    }
+    for (const [lifetime, document] of observed)
+      if (!current.has(lifetime))
+        log.append({
+          kind: "document-lifecycle",
+          action: "document-closed",
+          document,
+          next: null,
+          lifetime,
+        });
+    observed = current;
+  };
   const refresh = (roll: boolean) =>
     Effect.suspend(() => {
       rollover ||= roll;
@@ -272,6 +304,7 @@ export const bindShellInventory = Effect.fn("ShellInventory.bind")(function* (
                 inventoryInput.committed = previous;
                 throw error;
               }
+              recordDocuments(snapshot);
             },
             // A Save As refusal stays typed data, so Inventory names the occupied routes.
             catch: (error) =>

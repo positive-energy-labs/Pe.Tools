@@ -1,4 +1,4 @@
-import { authorSchema } from "@pe/agent-contracts";
+import { authorSchema, shellTimelineActor } from "@pe/agent-contracts";
 import {
   actionStatusSchema,
   refuse,
@@ -117,7 +117,14 @@ export function hostTimeline(
       if (next.candidate.refusal)
         return refuse("refused", next.candidate.refusal, "Re-read the Timeline.");
       return next.source === 0
-        ? workspace.step(members, by, request.direction, request.expected, receiptsNow)
+        ? workspace.step(
+            members,
+            by,
+            request.direction,
+            request.expected,
+            receiptsNow,
+            shellTimelineActor(caller),
+          )
         : [...sources][next.source - 1]!.step(request.direction, request.expected, caller);
     },
   };

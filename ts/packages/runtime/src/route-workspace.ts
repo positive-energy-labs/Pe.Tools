@@ -19,6 +19,7 @@ import {
   refuse,
   refusalText,
   type WorkAuthor,
+  type ShellTimelineActor,
   type RouteEnvelope,
   type RouteStatePatch,
   type RouteStateWriteResult,
@@ -680,6 +681,7 @@ export class RouteWorkspace {
     by: WorkAuthor,
     input: WorkWrite,
     receipts?: TimelineReceipts,
+    actor?: ShellTimelineActor,
   ) {
     this.#authorize("edit");
     if (by === "human" && input.kind === "apply" && !input.press)
@@ -693,7 +695,7 @@ export class RouteWorkspace {
       input.patches,
       input.expectedRevision,
       false,
-      input,
+      { ...input, actor },
       receipts,
     );
   }
@@ -707,6 +709,7 @@ export class RouteWorkspace {
     trusted = false,
     context: Pick<WorkWrite, "press" | "kind" | "restoreOf" | "label" | "meta"> & {
       receiptId?: string;
+      actor?: ShellTimelineActor;
     } = {
       press: null,
       kind: "apply",
@@ -829,6 +832,8 @@ export class RouteWorkspace {
         key: workHandle(scope, 0).key,
         kind,
         by,
+        ...(context.actor ? { actor: context.actor } : {}),
+        ...(scope.binding === "document" ? { eventDocument: scope.target } : {}),
         press,
         ...(kind === "apply" && context.label ? { label: context.label } : {}),
         ...(kind === "apply" && meta !== undefined ? { meta } : {}),
@@ -918,6 +923,14 @@ export class RouteWorkspace {
     return read;
   }
 
+  /** Retained, owner-written revisions for the shell's document history. */
+  async documentWorkHistory(document: import("@pe/agent-contracts").DocumentKey) {
+    const works = await this.#timelineWorks(
+      this.list().map(({ route }) => ({ binding: "document", route, target: document })),
+    );
+    return works.flatMap(({ acks }) => acks);
+  }
+
   /**
    * The Timeline's admission of one restore (ADR 0042): it must be the caller's own next step on
    * this Work, in either direction, and no Revit write may hold it. Runs on the write tail.
@@ -986,6 +999,7 @@ export class RouteWorkspace {
     expected: StepRef,
     /** Read once here to choose the step, and again inside each restore's write boundary. */
     receipts: TimelineReceipts,
+    actor?: ShellTimelineActor,
   ): Promise<RouteStateWriteResult> {
     this.#authorize(direction);
     const read = await this.#timelineWorks(works);
@@ -1008,7 +1022,7 @@ export class RouteWorkspace {
     let accepted: RouteStateWriteResult | undefined;
     const result = await journals[index]![direction](
       async (write) => {
-        accepted = await this.write(scope, scope.route, by, write, receipts);
+        accepted = await this.write(scope, scope.route, by, write, receipts, actor);
         return accepted;
       },
       undefined,

@@ -221,7 +221,7 @@ const RECEIPT_GROUP: Partial<Record<ActionReceipt["state"], NoticeDraft["group"]
   failed: "failed",
 };
 
-function receiptHold(receipt: ActionReceipt) {
+export function receiptHold(receipt: ActionReceipt) {
   const scriptResult =
     "result" in receipt
       ? receipt.result

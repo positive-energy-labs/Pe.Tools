@@ -1,3 +1,5 @@
+import { HostLog } from "../src/host-log.ts";
+import { HostLogService } from "../src/receipt-services.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
@@ -139,6 +141,7 @@ export async function fixture(
       ),
     ),
   );
+  const timelineLog = new HostLog(stateFixture(join(dir, "timeline-log")), Date.now);
   const journal = journalAt(join(dir, "actions.jsonl"), Date.now);
   let reads!: Effect.Success<ReturnType<typeof makeReadOwner>>;
   const fixtureRoutes = (options: Parameters<typeof makeReadOwner>[1]) =>
@@ -275,7 +278,14 @@ export async function fixture(
             }),
         }),
       },
-    }).pipe(Layer.provide(CaptureStore.layer(stateFixture(join(dir, "captures"))))),
+    }).pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          CaptureStore.layer(stateFixture(join(dir, "captures"))),
+          Layer.succeed(HostLogService, timelineLog),
+        ),
+      ),
+    ),
     { disableLogger: true },
   );
   // Initialize the lazy owner before tests install input-open barriers. These fixtures hold
@@ -345,15 +355,16 @@ export async function fixture(
     },
     inputs,
     journal,
+    timelineLog,
     request: (request: Request) =>
       actAs(who, () =>
         web.handler(request, Context.make(RequestIdentity, admittedRequestIdentity(who, scope))),
       ),
-    publicationEvent: async (generation: number) => {
+    publicationEvent: async (generation: number, subscription = "sheet") => {
       const url = new URL(peRouteUrl("resources.stream", {}), "http://host");
       url.searchParams.set(
         "keys",
-        JSON.stringify([{ kind: "publication", subscription: "sheet", generation }]),
+        JSON.stringify([{ kind: "publication", subscription, generation }]),
       );
       const response = await actAs(who, () =>
         web.handler(

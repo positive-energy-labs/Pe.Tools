@@ -1,3 +1,4 @@
+import { shellTimelineActor, type ShellTimelineActor } from "@pe/agent-contracts";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { classifyEndpointFailure } from "./endpoint-failure.ts";
 import { claudeInit, claudeSessionMeta, undeclaredContext } from "./manifest.ts";
@@ -127,6 +128,7 @@ import {
 type Live = { conn: ClientSideConnection; sessionId: string; configOptions: SessionConfigOption[] };
 /** A prompt waiting its turn; `turnId` is the client's prompt id. */
 type Prompt = {
+  actor?: ShellTimelineActor;
   turnId: string;
   text: string;
   attachments?: PromptAttachment[];
@@ -270,13 +272,13 @@ function transcript(events: HarnessEvent[]): string {
   }
   flush();
   const body = lines.join("\n\n");
-  const kept = body.length > REFEED_CHARS ? `…${body.slice(-REFEED_CHARS)}` : body;
+  const kept = body.length > REFEED_CHARS ? `â€¦${body.slice(-REFEED_CHARS)}` : body;
   return `[Pea resumed this thread from its own record; the earlier harness session is gone. The transcript so far, oldest first. Continue from it; do not repeat it.]\n\n${kept}\n\n[End of transcript.]`;
 }
 
 /** A mention for a harness that reads no embedded context: one line, the pointer and its facts. */
 const mentionLine = (m: Mention) =>
-  `[@${m.title} → ${m.key}, ${Object.entries(m.facts)
+  `[@${m.title} â†’ ${m.key}, ${Object.entries(m.facts)
     .map(([name, value]) => `${name}: ${value}`)
     .join(", ")}, taken ${m.takenAt}]`;
 
@@ -349,7 +351,7 @@ function bounded(event: Append): Append {
   const cut = (value: unknown): unknown =>
     typeof value === "string"
       ? value.length > KEEP_CHARS
-        ? `${value.slice(0, KEEP_CHARS)}… [${value.length - KEEP_CHARS} characters not kept]`
+        ? `${value.slice(0, KEEP_CHARS)}â€¦ [${value.length - KEEP_CHARS} characters not kept]`
         : value
       : Array.isArray(value)
         ? value.map(cut)
@@ -379,7 +381,7 @@ function bounded(event: Append): Append {
  */
 function redactKeys<T>(value: T, keys: readonly string[]): T {
   const text = (s: string) =>
-    keys.reduce((out, key) => out.replaceAll(key, `…${key.slice(-4)}`), s);
+    keys.reduce((out, key) => out.replaceAll(key, `â€¦${key.slice(-4)}`), s);
   const walk = (v: unknown): unknown =>
     typeof v === "string"
       ? text(v)
@@ -865,7 +867,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     events: t.events,
   });
 
-  /* ── The thread head: `meta.head` on a harness thread, else `.heads/<sha256>.json` ── */
+  /* â”€â”€ The thread head: `meta.head` on a harness thread, else `.heads/<sha256>.json` â”€â”€ */
 
   const headFile = (threadId: string) =>
     join(headsDir, `${createHash("sha256").update(threadId).digest("hex")}.json`);
@@ -1464,6 +1466,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     text: string,
     attachments?: PromptAttachment[],
     mentions?: Mention[],
+    actor?: ShellTimelineActor,
   ) {
     clearIdle(t);
     t.running = turnId;
@@ -1490,6 +1493,8 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       kind: "prompt",
       turnId,
       text,
+      ...(actor ? { actor } : {}),
+      runActor: { kind: "pea", thread: t.meta.id, run: runRef, root: t.meta.consentRoot ?? runRef },
       elementNames: { targetParts: targetChunks.length, targetDigest: elementDigest(pins) },
       ...(attachments ? { attachments } : {}),
       ...(mentions ? { mentions } : {}),
@@ -1594,7 +1599,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
   /** Deliver the oldest queued prompt once nothing runs and no steer is waiting. */
   function drain(t: Thread) {
     const next = !t.running && !t.steers && !t.stopped ? t.queue.shift() : undefined;
-    if (next) t.turn = run(t, next.turnId, next.text, next.attachments, next.mentions);
+    if (next) t.turn = run(t, next.turnId, next.text, next.attachments, next.mentions, next.actor);
   }
 
   /** A human message reopens a settled, snoozed or archived-then-restored thread. */
@@ -1645,7 +1650,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     }
     if (t.stopped) return json({ error: `No thread ${t.meta.id}` }, 404);
     reopen(t);
-    t.turn = run(t, prompt.turnId, prompt.text, prompt.attachments, prompt.mentions);
+    t.turn = run(t, prompt.turnId, prompt.text, prompt.attachments, prompt.mentions, prompt.actor);
     return json(turnState(t, prompt.turnId));
   }
 
@@ -1996,6 +2001,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
         const attachments = sent?.length ? sent : undefined;
         const mentions = named?.length ? named : undefined;
         const prompt: Prompt = {
+          actor: shellTimelineActor(caller),
           turnId,
           text,
           ...(attachments ? { attachments } : {}),

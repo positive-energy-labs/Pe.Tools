@@ -47,7 +47,7 @@ import { makeHttpLive, resolveWebRoot } from "./app.ts";
 import { hostCapabilities, hostOwnership, hostState } from "./host-ownership.ts";
 import { trayOwnerArguments } from "@pe/host-contracts/service-identity";
 import { makeInstalledUpdateReader } from "./update-route.ts";
-import { ActionJournalService } from "./receipt-services.ts";
+import { ActionJournalService, HostLogService } from "./receipt-services.ts";
 import { installedForeignAddins } from "./foreign-addins.ts";
 
 export type HostInputSelection =
@@ -482,12 +482,18 @@ export const peRoutesLayer = (
           refusal: (fence) => shell.dispatch(fence, () => undefined),
         });
         if (unbindDispatch) yield* Effect.addFinalizer(() => Effect.sync(unbindDispatch));
-        yield* bindShellInventory(bridge, shell, inventoryInput, (moves, commit) =>
-          routes.workspace.applyDocumentLineage(moves, () => {
-            const notify = threads.heads.rekey(moves);
-            commit(threads.shellSnapshot());
-            notify();
-          }),
+        const log = yield* HostLogService;
+        yield* bindShellInventory(
+          bridge,
+          shell,
+          inventoryInput,
+          (moves, commit) =>
+            routes.workspace.applyDocumentLineage(moves, () => {
+              const notify = threads.heads.rekey(moves);
+              commit(threads.shellSnapshot());
+              notify();
+            }),
+          log,
         );
       } else
         yield* Effect.promise(() =>

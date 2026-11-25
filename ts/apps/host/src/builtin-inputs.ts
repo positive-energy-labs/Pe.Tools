@@ -55,7 +55,8 @@ import type { QueueHolder } from "@pe/agent-contracts/value";
 import { History, localHistory } from "./reads/history.ts";
 import { historyRoutes } from "./reads/history-routes.ts";
 import { historyPoseSchema, addressSchema } from "@pe/agent-contracts";
-import { ActionJournalService } from "./receipt-services.ts";
+import type { HostLogEntry } from "@pe/agent-contracts";
+import { ActionJournalService, HostLogService } from "./receipt-services.ts";
 import { hostTimeline } from "./reads/work-timeline.ts";
 import { readInvalidations } from "./reads/invalidations.ts";
 import { settingsFile } from "@pe/host-internal/read-graph";
@@ -265,6 +266,9 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
   }
   // The Timeline reads receipts from the action journal; a lane built before the journal opens has no Timeline.
   const timelineJournal = Option.getOrUndefined(yield* Effect.serviceOption(ActionJournalService));
+  const shellLog = recorded
+    ? undefined
+    : Option.getOrUndefined(yield* Effect.serviceOption(HostLogService));
   let settingWatches: ReturnType<typeof watchSettingTiers> | undefined;
   const invalidations = readInvalidations(
     workspace,
@@ -287,6 +291,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     },
     timelineJournal && ((changed) => timelineJournal.subscribe({ kinds: ["action"] }, changed)),
     options.machine ?? hostMachineClock,
+    shellLog && ((changed: (entry: HostLogEntry) => void) => shellLog.subscribe(changed)),
   );
   yield* Effect.addFinalizer(() => Effect.sync(invalidations.close));
   const json = (value: unknown) =>
@@ -1198,6 +1203,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                 const evaluatorPort = inputPort({
                   leaves: registeredReads.leaves,
                   timeline,
+                  shellLog,
                   source,
                   workspace,
                   marks,

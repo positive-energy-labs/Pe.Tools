@@ -5,6 +5,7 @@ import type { GraphJsonValue as JsonValue } from "./route-graph.ts";
  * belong to ActionJournal; observations and readback use trusted host publication contracts.
  */
 import { z } from "zod";
+import { shellTimelineActorSchema, type ShellTimelineActor } from "./caller.ts";
 import { documentKeySchema, type DocumentKey } from "./document-key.ts";
 
 export interface RouteStateSpec<TSchema extends z.ZodType> {
@@ -148,6 +149,9 @@ export type WorkWriteAck = {
   key: WorkKey;
   kind: "apply" | "restore" | "publish";
   by: import("./route-doc.ts").WorkAuthor;
+  actor?: ShellTimelineActor;
+  /** Document at commit, independent of the Work address after relocation. */
+  eventDocument?: DocumentKey;
   press: string | null;
   /** Host-issued step identity and exact transition restored, never inferred from patch equality. */
   step?: string;
@@ -177,6 +181,8 @@ export const workWriteAckSchema: z.ZodType<WorkWriteAck> = z.object({
   key: workKeySchema,
   kind: z.enum(["apply", "restore", "publish"]),
   by: authorSchema,
+  actor: z.lazy(() => shellTimelineActorSchema).optional(),
+  eventDocument: documentKeySchema.optional(),
   press: z.string().min(1).nullable(),
   step: z.string().min(1).optional(),
   label: z.string().trim().min(1).optional(),

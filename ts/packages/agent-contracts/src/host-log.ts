@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { machineNoticeSchema } from "@pe/host-contracts/native-adapter";
 import { harnessEventSchema } from "./harness-thread.ts";
+import { documentKeySchema } from "./document-key.ts";
 import { receiptSchema } from "./receipts.ts";
 
 /**
@@ -19,6 +20,13 @@ export const HOST_LOG_MAX_ENTRY_BYTES = 256 * 1024;
 export const hostEventSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("thread"), thread: z.string(), event: harnessEventSchema }),
   z.strictObject({ kind: z.literal("receipt"), receipt: receiptSchema }),
+  z.strictObject({
+    kind: z.literal("document-lifecycle"),
+    action: z.enum(["document-opened", "document-closed", "document-moved"]),
+    document: documentKeySchema,
+    next: documentKeySchema.nullable(),
+    lifetime: z.string(),
+  }),
   /**
    * A card item from the retired receipt-to-card projection (deleted in slice 6: the notice feed
    * replaces it and appends nothing). Kept so retained log segments still decode.
