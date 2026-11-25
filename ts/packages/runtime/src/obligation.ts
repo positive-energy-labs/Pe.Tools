@@ -7,8 +7,11 @@ type Terminal<T> = ObligationFailure | { readonly kind: "resolve"; readonly valu
 export type ObligationEvent = "opened" | "waiting" | Terminal<never>["kind"];
 
 /** Retiring settles the observation. The producer may still complete and must reconcile itself. */
-export function settleOnce<T>(execute: () => T | PromiseLike<T>, timeoutMs: number) {
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)
+export function settleOnce<T>(execute: () => T | PromiseLike<T>, timeoutMs?: number) {
+  if (
+    timeoutMs !== undefined &&
+    (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)
+  )
     throw new RangeError("Obligation deadline must be a positive timer interval");
 
   let state: { readonly kind: "pending" } | Terminal<T> = Object.freeze({ kind: "pending" });
@@ -38,7 +41,8 @@ export function settleOnce<T>(execute: () => T | PromiseLike<T>, timeoutMs: numb
     result,
     retire: () => settle({ kind: "retire" }),
   };
-  const deadline = setTimeout(() => settle({ kind: "timeout" }), timeoutMs);
+  const deadline =
+    timeoutMs === undefined ? undefined : setTimeout(() => settle({ kind: "timeout" }), timeoutMs);
   queueMicrotask(() => {
     if (state.kind !== "pending") return;
     try {

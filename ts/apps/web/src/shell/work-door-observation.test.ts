@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vite-plus/test";
-import { observeWorkWrite, settleWork } from "./work-door-observation";
+import { observeJournalResult, observeWorkWrite, settleWork } from "./work-door-observation";
 
 test.each(["throw", "reject", "hang"] as const)(
   "Work delivers a refusal and ends after %s",
@@ -44,3 +44,21 @@ test.each(["throw", "reject", "hang"] as const)(
     }
   },
 );
+
+test("a journal receipt can arrive after 30 seconds", async () => {
+  vi.useFakeTimers();
+  try {
+    const receipt = { kind: "accepted-native", outcome: "committed", receiptId: "plan" } as const;
+    const host = Promise.withResolvers<typeof receipt>();
+    const observation = observeJournalResult(() => host.promise);
+    const deliver = vi.fn();
+    observation.subscribe(deliver, vi.fn());
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(deliver.mock.calls).toEqual([[{ kind: "pending" }]]);
+    host.resolve(receipt);
+    expect(await observation.result).toEqual(receipt);
+    expect(deliver.mock.calls).toEqual([[{ kind: "pending" }], [receipt]]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

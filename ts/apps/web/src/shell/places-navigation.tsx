@@ -257,8 +257,7 @@ function useNavigationInput() {
     setFailure(error instanceof Error ? error.message : String(error));
   const commit = async (next: ThreadTab[]) => {
     await root.replacePlaces(next);
-    if (next.length < THREAD_TABS_MAX)
-      setFailure((prior) => (prior === PLACE_LIMIT ? null : prior));
+    setFailure((prior) => (prior === PLACE_LIMIT && next.length >= THREAD_TABS_MAX ? prior : null));
     return next;
   };
   const put = (id: string, tabRoute: string, tabLink: string) => {

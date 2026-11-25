@@ -1438,9 +1438,13 @@ test("JZ Fans native before: stage, Plan, inspect method and unset pressure; unr
   }
 });
 
-test.each([false, true])(
-  "JZ Plan pane/pose: pending Fans review stays Apply-eligible without Work revisions (oversized reading: %s)",
-  async (large) => {
+test.each([
+  { large: false, stale: false },
+  { large: true, stale: false },
+  { large: false, stale: true },
+])(
+  "JZ late Fans plan receipt reconciles against current Work ($large oversized reading, $stale stale Work)",
+  async ({ large, stale }) => {
     native.retained.length = 0;
     const capture = structuredClone(realMuas);
     if (large) capture.document.title = "large-model-evidence".repeat(65536);
@@ -1531,11 +1535,17 @@ test.each([false, true])(
     expect(document.querySelector("[data-write-outcome=refused]")?.textContent).toBe(refusedText);
     expect(screen.queryByRole("button", { name: "Write to Revit" })).toBeNull();
     const trigger = screen.getByRole("button", { name: "plan Write to Revit" });
+    const stagedRevision = f.fans.work()!.revision;
+    const setTimeout = globalThis.setTimeout;
+    let expireObservation: (() => void) | undefined;
+    using clock = vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, ms, ...args) => {
+      if (ms === 30_000) expireObservation = () => callback(...args);
+      return setTimeout(callback, ms, ...args);
+    });
     await act(async () => fireEvent.click(trigger));
     await act(async () => fireEvent.click(trigger));
     expect(f.fans.reviewRefusal("losses")).toBeNull();
     expect(document.body.textContent).not.toContain(refusedText);
-    const stagedRevision = f.fans.work()!.revision;
     const beforeSwitch = f.typed.value().publication!.evaluation;
     const beforeReads = f.calls.get("fans:fans.calc");
     // The shell releases the retained typed mount while another pane is expanded.
@@ -1548,7 +1558,31 @@ test.each([false, true])(
     expect(f.calls.get("fans:fans.calc")).toBeGreaterThan(beforeReads!);
     await waitFor(() => expect(f.typed.value().state === "ready").toBe(true));
     expect(f.typed.value().publication!.evaluation).toBe(beforeSwitch);
-    await act(async () =>
+    if (stale) {
+      await act(async () => {
+        await f.ws.apply(
+          key,
+          "fans",
+          "human",
+          [
+            {
+              path: [
+                "equipmentFlows",
+                elementSubject(realMuas.nodes.find((node) => node.id === 14577391)!),
+                "edit",
+              ],
+              value: { value: 950 },
+            },
+          ],
+          stagedRevision,
+        );
+      });
+      await waitFor(() => expect(f.fans.work()!.revision).toBeGreaterThan(stagedRevision));
+    }
+    await act(async () => {
+      // The journal is still running when the browser's former 30 s deadline elapses.
+      clock.mockRestore();
+      expireObservation?.();
       plan({
         id: "plan-retention",
         state: "succeeded",
@@ -1582,8 +1616,13 @@ test.each([false, true])(
             counts: { planned: 1, written: 0, refused: 0, unchanged: 0 },
           },
         },
-      }),
-    );
+      });
+    });
+    if (stale) {
+      expect(f.fans.reviewRefusal("losses")?.message).toMatch(/stale/i);
+      expect(screen.queryByRole("button", { name: "Write to Revit" })).toBeNull();
+      return;
+    }
     expect(f.fans.review("losses")).toMatchObject({
       stale: false,
       // Amendment 2 item 1: the review author is the Work cell's host-stamped `by`, and Pea staged this cell.
@@ -1927,6 +1966,55 @@ test("JZ E8-12 close a Place clears a capacity refusal and permits another Place
     vi.unstubAllGlobals();
     conversation.value = null;
   }
+});
+
+test("a successful Places write clears a stale-basis refusal", async () => {
+  const { hostList } = await import("#/shell/kernel-places.test-support");
+  const { ShellNavigation, useShellNavigation } = await import("../shell/kernel-root");
+  const host = hostList();
+  const tab = {
+    id: crypto.randomUUID(),
+    route: "families",
+    link: "/families",
+    at: new Date().toISOString(),
+  };
+  host.seed([tab]);
+  let race = true;
+  const savePlaces: typeof host.savePlaces = async (next, basis) => {
+    if (race) {
+      race = false;
+      host.seed([tab]);
+    }
+    return host.savePlaces(next, basis);
+  };
+  function Controls() {
+    const nav = useShellNavigation()!;
+    return (
+      <>
+        <button onClick={() => void nav.close(tab)}>Close Place</button>
+        {nav.failure && <p role="alert">{nav.failure}</p>}
+      </>
+    );
+  }
+  const root = createRootRoute({
+    component: () => (
+      <KernelRoot readings={host.readings} savePlaces={savePlaces}>
+        <ShellNavigation>
+          <Controls />
+        </ShellNavigation>
+      </KernelRoot>
+    ),
+  });
+  const router = createRouter({ routeTree: root, history: createMemoryEntryHistory() });
+  render(<RouterProvider router={router} />);
+  const close = await screen.findByRole("button", { name: "Close Place" });
+  fireEvent.click(close);
+  expect((await screen.findByRole("alert")).textContent).toBe(
+    "Places update refused (stale-basis).",
+  );
+  fireEvent.click(close);
+  await waitFor(() => expect(host.read()).toEqual([]));
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("JZ E8-03 a typed Fans refused Plan explains the atomic Apply hold at the action area", async () => {

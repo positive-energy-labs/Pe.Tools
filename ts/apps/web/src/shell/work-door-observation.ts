@@ -6,15 +6,16 @@ import type {
   WorkWriteOutcome,
 } from "../../../../packages/agent-contracts/src/work-journal-door";
 
-const OBSERVATION_DEADLINE_MS = 30_000;
+const WORK_WRITE_DEADLINE_MS = 30_000;
 
 /** One execution, replayed to observers. Departure releases observation, never the write. */
 function observe<A>(
   pending: A,
   execute: () => A | PromiseLike<A>,
   failed: (error: unknown) => A,
+  timeoutMs?: number,
 ): Observation<A> & { readonly result: Promise<A> } {
-  const obligation = settleOnce(execute, OBSERVATION_DEADLINE_MS);
+  const obligation = settleOnce(execute, timeoutMs);
   const project = (terminal: Awaited<typeof obligation.result>) =>
     terminal.kind === "resolve" ? terminal.value : failed(observationError(terminal));
   const result = obligation.result.then(project);
@@ -63,8 +64,9 @@ function errorText(error: unknown): string {
 }
 
 export const observeWorkWrite = (execute: () => WorkWriteOutcome | PromiseLike<WorkWriteOutcome>) =>
-  observe<WorkWriteOutcome>({ kind: "pending" }, execute, failedWrite);
+  observe<WorkWriteOutcome>({ kind: "pending" }, execute, failedWrite, WORK_WRITE_DEADLINE_MS);
 
+// The host journal owns command completion. A local deadline would drop a late receipt.
 export const observeJournalResult = (execute: () => AcceptedResult | PromiseLike<AcceptedResult>) =>
   observe<AcceptedResult>({ kind: "pending" }, execute, (error) => ({
     kind: "rejected",
