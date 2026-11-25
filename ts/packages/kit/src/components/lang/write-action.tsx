@@ -171,11 +171,10 @@ export function PreviewAction({
         label,
         says: "Apply the changes shown here.",
         refusal: refusal
-          ? "This plan can’t be applied."
+          ? `Apply is held: ${refusal}`
           : sealed
             ? null
             : "Plan the current changes first.",
-        detail: refusal,
         run: () => run(() => handle.apply()),
         done: `${label} sent`,
       }}
@@ -208,7 +207,6 @@ export interface WriteActionProps {
     says: string;
     /** Why apply is not armed even with a plan held. */
     refusal?: string | null;
-    detail?: string | null;
     run: () => WriteRun;
     /** What the popover says once it went through. */
     done: string;
@@ -358,12 +356,9 @@ export function WriteAction({
             Applying…
           </p>
         ) : armed && apply.refusal ? (
-          <>
-            <p role="status" data-tone="caution" className="t-small">
-              {apply.refusal}
-            </p>
-            <OutcomeDetails detail={apply.detail} />
-          </>
+          <p role="status" data-tone="caution" className="t-small">
+            {apply.refusal}
+          </p>
         ) : null}
         {(armed || applying) && outcome?.kind !== "done" ? (
           <div className="mt-2 flex items-center justify-between gap-2">
