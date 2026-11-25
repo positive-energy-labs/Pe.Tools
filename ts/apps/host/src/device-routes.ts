@@ -1,3 +1,4 @@
+import { requireHostMount } from "./command-registry.ts";
 import { Effect } from "effect";
 import { HttpEffect, HttpRouter } from "effect/http";
 import { servePeRoute } from "@pe/mcps/product-catalog";
@@ -18,7 +19,9 @@ export const deviceRoutes = (devices: Devices) =>
         "device.claim",
         "device.environment",
       ] as const) {
-        const route = peRoutes[id];
+        const { method, path } = peRoutes[id];
+        const kind = id === "device.list" || id === "device.environment" ? "Reading" : "Act";
+        const route = requireHostMount(method, path, kind);
         yield* router.add(
           route.method,
           route.path,

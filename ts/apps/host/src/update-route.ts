@@ -1,4 +1,5 @@
-﻿import { spawn } from "node:child_process";
+import { requireHostMount } from "./command-registry.ts";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
@@ -76,7 +77,7 @@ export const makeInstalledUpdateReader = (
   });
 
 export const updateRoutes = Layer.mergeAll(
-  HttpRouter.add("GET", "/host/update", (request) =>
+  HttpRouter.add(...requireHostMount("GET", "/host/update", "Reading").address, (request) =>
     Effect.gen(function* () {
       const reader = yield* UpdateReader;
       // Ordinary readers share Machine's clock; Recheck explicitly reads the feed and plan.
@@ -89,7 +90,7 @@ export const updateRoutes = Layer.mergeAll(
       );
     }),
   ),
-  HttpRouter.add("POST", "/host/update/automatic", (request) =>
+  HttpRouter.add(...requireHostMount("POST", "/host/update/automatic", "Act").address, (request) =>
     Effect.gen(function* () {
       const body = yield* request.json.pipe(Effect.catch(() => Effect.succeed(null)));
       const enabled = (body as { enabled?: unknown } | null)?.enabled;
@@ -104,7 +105,7 @@ export const updateRoutes = Layer.mergeAll(
       );
     }),
   ),
-  HttpRouter.add("POST", "/host/update", (request) =>
+  HttpRouter.add(...requireHostMount("POST", "/host/update", "Command").address, (request) =>
     Effect.gen(function* () {
       if (hostOwnership.lane !== "installed")
         return Response.jsonUnsafe(

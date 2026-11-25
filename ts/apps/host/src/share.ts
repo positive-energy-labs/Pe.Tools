@@ -1,3 +1,4 @@
+import { requireHostMount } from "./command-registry.ts";
 import { servePeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { execFile } from "node:child_process";
@@ -296,8 +297,7 @@ export type ShareOwner = ReturnType<typeof createShare>;
 
 export const shareRoute = (share: ShareOwner) =>
   HttpRouter.add(
-    peRoutes["share.set"].method,
-    peRoutes["share.set"].path,
+    ...requireHostMount(peRoutes["share.set"].method, peRoutes["share.set"].path, "Act").address,
     HttpEffect.fromWebHandler((request) =>
       servePeRoute(request, async (request) => {
         const body = peRoutes["share.set"].body.parse(await request.json());

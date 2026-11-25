@@ -1,3 +1,6 @@
+import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
+import { BRIDGE_PATH, hostProcessIdentity } from "@pe/host-contracts/contracts";
+import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
 import type { HostRouteModule } from "@pe/agent-contracts";
 import { usesOf } from "@pe/agent-contracts/handle";
@@ -38,13 +41,11 @@ import { pageLibrary } from "./pages-route.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import { readNativeReceipt } from "./native-receipts.ts";
 import { Effect } from "effect";
+import type { HttpRouter } from "effect/http";
 import { CANCEL_OPERATION_KEY } from "./bridge.ts";
 import { commandCatalogAxes } from "../../../packages/agent-contracts/src/command-axes.ts";
 import { catalogWorkSpecs, type WriteBoundaryBinding } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
-import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
-import { hostProcessIdentity } from "@pe/host-contracts/contracts";
 
 type HostDoorKind = "Reading" | "Act" | "Command" | "File";
 
@@ -78,8 +79,7 @@ const readEffect = (route: (typeof peRoutes)[keyof typeof peRoutes]) =>
 
 function sealPeDoor(id: keyof typeof peRoutes, expected?: HostDoorKind) {
   const route = peRoutes[id];
-  if (!linkedCatalog().entries.has(`route:${id}`))
-    throw Error(`Unsealed host route: ${id}`);
+  if (!linkedCatalog().entries.has(`route:${id}`)) throw Error(`Unsealed host route: ${id}`);
   const isRead = readEffect(route);
   const kind = routeKinds[id] ?? (route.format === "asset" ? "File" : isRead ? "Reading" : "Act");
   // File mounts still require their existing linked policy. They have no v1 Reading/Act/Command admission.
@@ -103,35 +103,64 @@ export function hostDoor(id: string, kind: HostDoorKind) {
 }
 
 // Host-only mounts have no generated Pe policy. File is an explicit exemption from v1.
-const localMounts = [
-  { method: "GET", path: "/pe/history", kind: "Reading" },
-  { method: "POST", path: "/pe/history", kind: "Act" },
-  { method: "GET", path: "/families/readings", kind: "Reading" },
-  { method: "*", path: "/family/readings", kind: "Reading" },
-  { method: "POST", path: "/schedules/readings", kind: "Reading" },
-  { ...nativeReadResolveEndpoint, kind: "Reading" },
-  { method: "GET", path: peRoutes["page.export"].path, kind: "File" },
-  { method: "*", path: "/pages/*", kind: "File" },
-  { method: "GET", path: "/captures/*", kind: "File" },
-  { method: "GET", path: "/captures/:asset", kind: "File" },
-] as const;
-
-export function requirePeMount(method: string, path: string) {
-  const match = matchPeRoute(method, path);
-  if (match?.route.path !== path) throw Error(`Undeclared host route: ${method} ${path}`);
-  return sealPeDoor(match.id);
+function localMounts() {
+  return [
+    { method: "GET", path: "/pe/history", kind: "Reading" },
+    { method: "POST", path: "/pe/history", kind: "Act" },
+    { method: "GET", path: "/families/readings", kind: "Reading" },
+    { method: "*", path: "/family/readings", kind: "Reading" },
+    { method: "POST", path: "/schedules/readings", kind: "Reading" },
+    { ...nativeReadResolveEndpoint, kind: "Reading" },
+    { method: "GET", path: peRoutes["page.export"].path, kind: "File" },
+    { method: "*", path: "/pages/*", kind: "File" },
+    { method: "GET", path: "/instances/readings", kind: "Reading" },
+    { method: "GET", path: BRIDGE_PATH, kind: "Act" },
+    { method: "GET", path: "/schemas/settings/*", kind: "Reading" },
+    { method: "GET", path: hostProcessIdentity.healthPath, kind: "Reading" },
+    { method: "GET", path: "/host/install", kind: "Reading" },
+    { method: "GET", path: "/*", kind: "Reading" },
+    { method: "*", path: BRIDGE_PATH, kind: "Reading" },
+    { method: "*", path: "/schemas/settings/*", kind: "Reading" },
+    { method: "*", path: "/host/install", kind: "Reading" },
+    { method: "GET", path: "/host/update", kind: "Reading" },
+    { method: "POST", path: "/host/update/automatic", kind: "Act" },
+    { method: "POST", path: "/host/update", kind: "Command" },
+    { method: "POST", path: hostProcessIdentity.shutdownPath, kind: "Act" },
+    { method: "POST", path: "/admin/window", kind: "Act" },
+    { method: "GET", path: "/ops", kind: "Reading" },
+    { method: "*", path: "/mcp", kind: "Command" },
+    { method: "*", path: "/demo/instances/*", kind: "Act" },
+  ] as const;
 }
 
-export function requireHostMount(method: string, path: string) {
-  const local = localMounts.find((route) => route.method === method && route.path === path);
-  if (local) return local;
-  throw Error(`Undeclared host route: ${method} ${path}`);
+export function requirePeMount(method: string, path: string, expected?: HostDoorKind) {
+  const match = matchPeRoute(method, path);
+  if (match?.route.path !== path) throw Error(`Undeclared host route: ${method} ${path}`);
+  return sealPeDoor(match.id, expected);
+}
+
+export function requireHostMount(
+  method: Parameters<HttpRouter.HttpRouter["add"]>[0],
+  path: Parameters<HttpRouter.HttpRouter["add"]>[1],
+  expected?: HostDoorKind,
+) {
+  const local = localMounts().find((route) => route.method === method && route.path === path);
+  if (!local)
+    return { ...requirePeMount(method, path, expected), address: [method, path] as const };
+  if (expected && local.kind !== expected) {
+    const article = local.kind === "Act" ? "an" : "a";
+    throw Error(
+      `Host route ${method} ${path} declares ${article} ${local.kind}, expected ${expected}`,
+    );
+  }
+  return { method, path, kind: local.kind, address: [method, path] as const };
 }
 
 export const graphRouteIds: readonly string[] = ["reads.value"];
 
-export const nativeDispatchDeclaration = (key: string) =>
-  hostOpCatalog.find((operation) => operation.key === key);
+export function nativeDispatchDeclaration(key: string) {
+  return hostOpCatalog.find((operation) => operation.key === key);
+}
 
 export const operationDeclaration = (key: string) => linkedCatalog().entries.get(key)?.call;
 

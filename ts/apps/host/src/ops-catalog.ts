@@ -1,3 +1,4 @@
+import { requireHostMount } from "./command-registry.ts";
 import { readSessionScope, SdkSession } from "./sdk-session.ts";
 import { Effect } from "effect";
 import { HttpRouter, type HttpServerRequest, HttpServerResponse as Response } from "effect/http";
@@ -17,7 +18,7 @@ export const isNavigation = (req: HttpServerRequest.HttpServerRequest) =>
   (req.headers.accept ?? "").includes("text/html");
 
 export const opsCatalogRoute = (spa: SpaFallback) =>
-  HttpRouter.add("GET", "/ops", (req) =>
+  HttpRouter.add(...requireHostMount("GET", "/ops", "Reading").address, (req) =>
     Effect.gen(function* () {
       if (isNavigation(req)) return yield* spa(req);
       const sessionParam =

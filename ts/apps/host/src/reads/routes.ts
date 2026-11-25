@@ -1,4 +1,9 @@
-import { graphRouteIds, readRegistry, type HostReadRegistry } from "../command-registry.ts";
+import {
+  graphRouteIds,
+  nativeDispatchDeclaration,
+  readRegistry,
+  type HostReadRegistry,
+} from "../command-registry.ts";
 import { productReads } from "../product-executors.generated.ts";
 import { routeRegistry } from "../routes.generated.ts";
 import { valueReadRequest, type DocumentRef, type HostRouteModule } from "@pe/agent-contracts";
@@ -12,7 +17,6 @@ import type { Publication, Publications } from "./publications.ts";
 import { withTimelineCaller, workTimelineRead } from "./work-timeline.ts";
 import { WORK_TIMELINE_READ, admittedRouteEntries, type WorkAuthor } from "@pe/agent-contracts";
 import { z } from "zod";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { linkedCatalog } from "@pe/mcps/product-catalog";
 import { read } from "@pe/host-internal/read-graph";
 import { FINDINGS_DOORS, findingsGuide, findingsCommands } from "@pe/agent-contracts/slots";
@@ -49,7 +53,7 @@ export function projectRouteRead(module: Pick<HostRouteModule, "data" | "schemas
     verbs: Object.fromEntries(
       Object.entries(data.verbs).map(([id, verb]) => {
         const entry = catalog.get(`command:${verb.entry}`) ?? catalog.get(verb.entry);
-        const native = hostOpCatalog.find((op) => op.key === verb.entry);
+        const native = nativeDispatchDeclaration(verb.entry);
         const admitted = [...admittedRouteEntries.values()]
           .filter((row) => row.available())
           .map((row) => row.entries[verb.entry])

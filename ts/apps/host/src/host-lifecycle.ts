@@ -1,3 +1,4 @@
+import { requireHostMount } from "./command-registry.ts";
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { readdir } from "node:fs/promises";
@@ -451,17 +452,20 @@ export const ServiceFileLive = Layer.effectDiscard(
  * No dev-lane header guard: the installed-lane C# supervisor no longer evicts a healthy dev host (D4),
  * so the token alone is the authority.
  */
-export const adminShutdownRoute = HttpRouter.add("POST", hostProcessIdentity.shutdownPath, () => {
-  const caller = currentCaller();
-  return Effect.gen(function* () {
-    if (caller.kind !== "service" || caller.service !== hostOwnership.serviceName)
-      return yield* Response.json({ error: "Forbidden" }, { status: 403 });
-    const { latch } = yield* HostLifecycle;
+export const adminShutdownRoute = HttpRouter.add(
+  ...requireHostMount("POST", hostProcessIdentity.shutdownPath, "Act").address,
+  () => {
+    const caller = currentCaller();
+    return Effect.gen(function* () {
+      if (caller.kind !== "service" || caller.service !== hostOwnership.serviceName)
+        return yield* Response.json({ error: "Forbidden" }, { status: 403 });
+      const { latch } = yield* HostLifecycle;
 
-    yield* Effect.forkDetach(Deferred.succeed(latch, undefined));
-    return yield* Response.json({ shuttingDown: true, lane: hostOwnership.lane });
-  });
-});
+      yield* Effect.forkDetach(Deferred.succeed(latch, undefined));
+      return yield* Response.json({ shuttingDown: true, lane: hostOwnership.lane });
+    });
+  },
+);
 
 /** The native launcher owns PWA identity, registration and the browser's install flow. */
 export async function openWindow(port: number): Promise<void> {
@@ -506,21 +510,24 @@ export async function openWindow(port: number): Promise<void> {
 }
 
 /** Same installed-PWA/install flow as the tray and --open, authorized by the claim token. */
-export const adminWindowRoute = HttpRouter.add("POST", "/admin/window", () => {
-  const caller = currentCaller();
-  return Effect.gen(function* () {
-    if (caller.kind !== "service" || caller.service !== hostOwnership.serviceName)
-      return yield* Response.json({ error: "Forbidden" }, { status: 403 });
-    const handle = yield* Deferred.await((yield* HostLifecycle).handle);
-    const opened = yield* Effect.tryPromise(() => openWindow(handle.serviceFile.port)).pipe(
-      Effect.map(() => true),
-      Effect.catch(() => Effect.succeed(false)),
-    );
-    if (!opened)
-      return yield* Response.json(
-        { error: "Could not open the PWA or its install page." },
-        { status: 502 },
+export const adminWindowRoute = HttpRouter.add(
+  ...requireHostMount("POST", "/admin/window", "Act").address,
+  () => {
+    const caller = currentCaller();
+    return Effect.gen(function* () {
+      if (caller.kind !== "service" || caller.service !== hostOwnership.serviceName)
+        return yield* Response.json({ error: "Forbidden" }, { status: 403 });
+      const handle = yield* Deferred.await((yield* HostLifecycle).handle);
+      const opened = yield* Effect.tryPromise(() => openWindow(handle.serviceFile.port)).pipe(
+        Effect.map(() => true),
+        Effect.catch(() => Effect.succeed(false)),
       );
-    return yield* Response.json({ opened: true });
-  });
-});
+      if (!opened)
+        return yield* Response.json(
+          { error: "Could not open the PWA or its install page." },
+          { status: 502 },
+        );
+      return yield* Response.json({ opened: true });
+    });
+  },
+);

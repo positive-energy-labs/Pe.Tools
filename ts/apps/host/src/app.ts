@@ -1,3 +1,4 @@
+import { requireHostMount } from "./command-registry.ts";
 import {
   builtinFileLayer,
   defaultReadOwner,
@@ -75,89 +76,101 @@ import { makeInstalledUpdateReader, updateRoutes } from "./update-route.ts";
 
 export { resolveWebRoot } from "./static-spa.ts";
 
-const bridgeWsRoute = HttpRouter.add("GET", BRIDGE_PATH, (req) =>
-  Effect.flatMap(RevitBridge, (bridge) => bridge.handleConnection(req)),
+const bridgeWsRoute = HttpRouter.add(
+  ...requireHostMount("GET", BRIDGE_PATH, "Act").address,
+  (req) => Effect.flatMap(RevitBridge, (bridge) => bridge.handleConnection(req)),
 );
 
 // Live settings authoring schema, straight from the connected session, at the
 // library path settings documents store as $schema.
 // Never persisted: value-domain samples inside are derived from the open document.
-export const settingsSchemaRoute = HttpRouter.add("GET", "/schemas/settings/*", (req) =>
-  Effect.gen(function* () {
-    const identity = yield* RequestIdentity;
-    const schemaUrl = settingsSchemaPath(req.url);
-    if (!schemaUrl)
-      return Response.jsonUnsafe({ error: `No schema at ${req.url}` }, { status: 404 });
-    const result = yield* Effect.result(
-      (yield* HostNativeRead).read({
-        key: "settings.schema",
-        input: { schemaUrl },
-        scope: identity.scope,
-      }),
-    );
-    if (result._tag === "Failure")
-      return Response.jsonUnsafe(
-        { error: String(result.failure.message ?? result.failure) },
-        { status: result.failure.status },
+export const settingsSchemaRoute = HttpRouter.add(
+  ...requireHostMount("GET", "/schemas/settings/*", "Reading").address,
+  (req) =>
+    Effect.gen(function* () {
+      const identity = yield* RequestIdentity;
+      const schemaUrl = settingsSchemaPath(req.url);
+      if (!schemaUrl)
+        return Response.jsonUnsafe({ error: `No schema at ${req.url}` }, { status: 404 });
+      const result = yield* Effect.result(
+        (yield* HostNativeRead).read({
+          key: "settings.schema",
+          input: { schemaUrl },
+          scope: identity.scope,
+        }),
       );
-    const value = result.success.value;
-    const schemaJson =
-      value && typeof value === "object" && "schemaJson" in value ? value.schemaJson : undefined;
-    if (typeof schemaJson !== "string" || !schemaJson)
-      return Response.jsonUnsafe({ error: `No schema at ${schemaUrl}` }, { status: 404 });
-    return Response.text(schemaJson, {
-      headers: { "content-type": "application/json", "cache-control": "no-cache" },
-    });
-  }),
+      if (result._tag === "Failure")
+        return Response.jsonUnsafe(
+          { error: String(result.failure.message ?? result.failure) },
+          { status: result.failure.status },
+        );
+      const value = result.success.value;
+      const schemaJson =
+        value && typeof value === "object" && "schemaJson" in value ? value.schemaJson : undefined;
+      if (typeof schemaJson !== "string" || !schemaJson)
+        return Response.jsonUnsafe({ error: `No schema at ${schemaUrl}` }, { status: 404 });
+      return Response.text(schemaJson, {
+        headers: { "content-type": "application/json", "cache-control": "no-cache" },
+      });
+    }),
 );
 
-export const hostStatusRoute = HttpRouter.add("GET", hostProcessIdentity.healthPath, () =>
-  Effect.gen(function* () {
-    const bridge = yield* RevitBridge;
-    const sessions = yield* bridge.list;
-    return yield* Response.json(
-      yield* getHostStatus(
-        {
-          connected: sessions.length > 0,
-          runtimeMatch: sessions.every((session) => session.runtimeMatch === "verified")
-            ? "verified"
-            : "unknown",
-        },
-        undefined,
-        yield* bridge.lastRegistrationRefusal,
-        contentHomesFound(),
-      ),
-    );
-  }),
+export const hostStatusRoute = HttpRouter.add(
+  ...requireHostMount("GET", hostProcessIdentity.healthPath, "Reading").address,
+  () =>
+    Effect.gen(function* () {
+      const bridge = yield* RevitBridge;
+      const sessions = yield* bridge.list;
+      return yield* Response.json(
+        yield* getHostStatus(
+          {
+            connected: sessions.length > 0,
+            runtimeMatch: sessions.every((session) => session.runtimeMatch === "verified")
+              ? "verified"
+              : "unknown",
+          },
+          undefined,
+          yield* bridge.lastRegistrationRefusal,
+          contentHomesFound(),
+        ),
+      );
+    }),
 );
 
-const noRevitHostStatusRoute = HttpRouter.add("GET", hostProcessIdentity.healthPath, () =>
-  Effect.flatMap(
-    getHostStatus({ connected: false }, { revit: false }, null, contentHomesFound()),
-    Response.json,
-  ),
+const noRevitHostStatusRoute = HttpRouter.add(
+  ...requireHostMount("GET", hostProcessIdentity.healthPath, "Reading").address,
+  () =>
+    Effect.flatMap(
+      getHostStatus({ connected: false }, { revit: false }, null, contentHomesFound()),
+      Response.json,
+    ),
 );
 
 const emptyNotFound = Effect.succeed(Response.empty({ status: 404 }));
 
 const noRevitBoundary = () =>
   Layer.mergeAll(
-    HttpRouter.add("*", BRIDGE_PATH, emptyNotFound),
-    HttpRouter.add("*", "/schemas/settings/*", emptyNotFound),
-    HttpRouter.add("*", "/host/install", emptyNotFound),
+    HttpRouter.add(...requireHostMount("*", BRIDGE_PATH, "Reading").address, emptyNotFound),
+    HttpRouter.add(
+      ...requireHostMount("*", "/schemas/settings/*", "Reading").address,
+      emptyNotFound,
+    ),
+    HttpRouter.add(...requireHostMount("*", "/host/install", "Reading").address, emptyNotFound),
   );
 
 // Installed-version readout for the web release chip. The installed layout is fixed (no receipt,
 // no pointer), so the only truth about "which release is this" is the version baked into this
 // bundle at pack time.
-const hostInstallRoute = HttpRouter.add("GET", "/host/install", () =>
-  Effect.sync(() => {
-    const installed = hostOwnership.lane === "installed";
-    return Response.jsonUnsafe({
-      installed,
-      releaseVersion: installed ? resolveHostVersion() : null,
-    });
-  }),
+const hostInstallRoute = HttpRouter.add(
+  ...requireHostMount("GET", "/host/install", "Reading").address,
+  () =>
+    Effect.sync(() => {
+      const installed = hostOwnership.lane === "installed";
+      return Response.jsonUnsafe({
+        installed,
+        releaseVersion: installed ? resolveHostVersion() : null,
+      });
+    }),
 );
 
 function makeRevitComposition(spa: SpaFallback = () => emptyNotFound, origin?: () => string) {
@@ -402,7 +415,9 @@ function liveHttpLive(options: HttpLiveOptions) {
         peRoutesLayer(options.routeRegistrations, share, work, reads.invocation),
         demoRoutes(),
         webUrl
-          ? HttpRouter.add("GET", "/*", (req) => (isNavigation(req) ? spa(req) : emptyNotFound))
+          ? HttpRouter.add(...requireHostMount("GET", "/*", "Reading").address, (req) =>
+              isNavigation(req) ? spa(req) : emptyNotFound,
+            )
           : staticSpaLayer(options.webRoot),
       );
 
