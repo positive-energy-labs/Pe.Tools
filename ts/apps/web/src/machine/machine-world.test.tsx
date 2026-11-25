@@ -243,7 +243,7 @@ test("F8: web rows and pe_find preserve the same Machine identities, access and 
   expect(machineInventory(map.machine)).toMatchObject({
     sessions: { "foreign-bridge": { kind: "failed", message: "Foreign runtime" } },
   });
-  expect(screen.getAllByText("outside this host’s scope")).toHaveLength(2);
+  expect(screen.getAllByText("Unavailable to this copy of Tools")).toHaveLength(2);
   expect(map.machine.revit.sessions![2]!.attachment).toBeNull();
   expect(map.machine.revit.sessions![3]!.documents![0]!.persistence).toBeNull();
   expect(screen.getByText("persistence unknown")).toBeTruthy();

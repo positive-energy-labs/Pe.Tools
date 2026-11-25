@@ -79,13 +79,13 @@ export function SettingsBody({
   const refusal = fixture
     ? SEED_REFUSAL
     : gap
-      ? "The machine reading is not current; wait for the host."
+      ? "Settings are out of date. This action is unavailable."
       : null;
   const unread = (key: GroupKey, label: string): AccordionGroup => ({
     key,
     label,
     tone: "caution",
-    state: reading.state === "failed" ? "read failed" : "reading",
+    state: reading.state === "failed" ? "Unavailable" : "Loading…",
     body:
       reading.state === "failed" ? (
         <div>
@@ -139,9 +139,7 @@ export function SettingsBody({
           body: (
             <div className="flex flex-col gap-3">
               <HostGroup machine={machine} surface={shell} fixture={fixture} stale={gap} />
-              <HomesSettings
-                refusal={fixture ? SEED_REFUSAL : gap ? "The host is not answering." : null}
-              />
+              <HomesSettings refusal={refusal} />
               <StartupSettings machine={machine} fixture={fixture} />
             </div>
           ),
@@ -188,18 +186,18 @@ export function SettingsBody({
       <p className="m-0" data-tone={gap || waits.length ? "caution" : undefined} role="status">
         {!machine
           ? reading.state === "failed"
-            ? "This machine could not be read; its groups wait for the host."
-            : "Reading this machine."
+            ? "Tools couldn’t load settings for this computer."
+            : "Loading settings for this computer…"
           : disconnected(reading)
-            ? `The host stopped answering after ${hhmm(machine.observedAtUtc)}; this is its last reading.`
+            ? `Tools lost its connection. These settings were last checked at ${hhmm(machine.observedAtUtc)} UTC.`
             : gap
-              ? "This machine reading is not current; repair actions wait for the host."
+              ? "These settings may be out of date. Some actions are unavailable."
               : waits.length
                 ? `${waits.join(". ")}.`
                 : "Nothing waits on you."}
       </p>
       <Accordion
-        label="settings groups"
+        label="Settings sections"
         open={open}
         onOpen={(key) => {
           onGroup?.(key as GroupKey | null);

@@ -48,9 +48,7 @@ export function AutomaticUpdates({
         says="Installs a new version once no Revit has been open for two minutes and Pea is idle"
         checked={machine.update.automatic}
         onCheckedChange={(enabled) => toggle.mutate(enabled)}
-        refusal={
-          fixture ? SEED_REFUSAL : disconnected(reading) ? "The host is disconnected." : null
-        }
+        refusal={fixture ? SEED_REFUSAL : disconnected(reading) ? "Tools is disconnected." : null}
       />
       {toggle.error ? (
         <OutcomeLine
@@ -75,7 +73,7 @@ function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
         (leg.name.startsWith("reopen:") || leg.name === "relaunch") && leg.status === "failed",
     );
   return (
-    <div className="flex flex-col gap-1 pt-1" aria-label="update receipt">
+    <div className="flex flex-col gap-1 pt-1" aria-label="Update progress">
       <LegStrip
         legs={receipt?.legs ?? []}
         unobserved={gap ? "Waiting for Tools to reconnect." : undefined}
@@ -141,13 +139,13 @@ export function UpdateGroup({
       <Button
         label="recheck"
         reason={
-          fixture ? SEED_REFUSAL : "read the update feed again and re-plan against every Revit"
+          fixture ? SEED_REFUSAL : "Check for updates and check which Revit windows are open."
         }
         refusal={
           fixture || gap
             ? fixture
               ? SEED_REFUSAL
-              : "read the update feed again and re-plan against every Revit"
+              : "Check for updates and check which Revit windows are open."
             : null
         }
         busy={check.isPending}
@@ -185,7 +183,7 @@ export function UpdateGroup({
               <span className="text-ink-2">checked {hhmm(plan.observedAtUtc)}</span>
             </>
           ) : status.state === "idle" ? (
-            <span className="text-ink-2">The update feed has not been read yet.</span>
+            <span className="text-ink-2">Tools hasn’t checked for updates yet.</span>
           ) : null}
           <span className="ml-auto">{recheck}</span>
         </span>

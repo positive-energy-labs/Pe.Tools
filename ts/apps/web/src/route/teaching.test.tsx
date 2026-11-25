@@ -391,7 +391,7 @@ test("described hidden controls do not downgrade observed workspace geometry", (
   expect(screen.getByRole("button", { name: "Read Inputs controls" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Read Inputs controls" }));
   expect(screen.getByRole("region", { name: "Inputs controls" }).textContent).toContain(
-    "Open this part of the tool",
+    "Shortcut availability depends on what is open.",
   );
   expect(view.container.textContent).toContain("Folded in workspace");
   expect(view.container.textContent).toContain("Choose a system");

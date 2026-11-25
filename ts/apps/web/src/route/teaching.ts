@@ -12,7 +12,7 @@ export const SHELL_REGIONS = {
   workspace: {
     id: "workspace",
     label: "Workspace",
-    purpose: "Choose a tool, then connect this device to work with a Revit document.",
+    purpose: "Choose a tool. For document tools, open a document in a connected Revit window.",
   },
 } as const;
 const SHELL_LAYOUT = {

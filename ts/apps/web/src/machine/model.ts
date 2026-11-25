@@ -78,7 +78,7 @@ export function installing(reading: Reading<Machine>, accepting: boolean): Insta
     version: machine?.host?.version ?? null,
     // A leg waiting on this person (the SDK stub's Load Once prompt) says its own words.
     leg: gone
-      ? "Waiting for the new host"
+      ? "Waiting for Tools to restart"
       : last?.status === "waiting" && last.detail
         ? last.detail
         : last
@@ -93,15 +93,18 @@ export function runtimeIdentity(reading: Reading<Machine>, fixture = false) {
   // runtime. A reading without a host identity keeps the door open and says why in its detail.
   if (!host)
     return reading.state === "absent"
-      ? { text: "", detail: "Reading this machine." }
+      ? { text: "", detail: "Loading settings for this computer…" }
       : {
           text: "This machine",
-          detail: reading.state === "failed" ? reading.message : "Host identity is unread.",
+          detail:
+            reading.state === "failed"
+              ? reading.message
+              : "Tools build information is unavailable.",
         };
   if (fixture)
     return {
       text: `Fixture · ${host.version}`,
-      detail: "Simulated machine; no runtime identity is verified.",
+      detail: "This example shows a simulated build.",
     };
   const checkout = host.sourceRoot
     ?.replace(/[\\/]+$/, "")

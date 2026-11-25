@@ -88,9 +88,9 @@ export function ShareSettings({
   const unavailable = fixture
     ? SEED_REFUSAL
     : stale
-      ? "The host is not answering; the switch waits for it."
+      ? "Sharing status is out of date. This switch is unavailable."
       : !local
-        ? "Open Settings on the host to change this control."
+        ? "Change this setting on the computer running Tools."
         : null;
   const change = (action: Promise<void>) => {
     setError(null);
@@ -107,19 +107,19 @@ export function ShareSettings({
             (share.state === "needs-tailscale" || share.state === "refused") &&
             share.desired !== "on"
           }
-          says="serve this host over the tailnet; host control also requires device pairing"
+          says="Makes Tools available on your Tailscale network. Pair a device to control Tools from it."
           onCheckedChange={(on) => change(switchShare(on))}
         />
         <SwitchRow
           label="Allow remote machine administration"
           checked={share.allowRemoteAdministration}
           refusal={unavailable}
-          says="local switch; paired remote browsers may administer this host and add its documents to threads when on"
+          says="Lets paired devices manage Tools and add Revit documents to conversations."
           onCheckedChange={(allowed) => change(switchRemoteAdministration(allowed))}
         />
         <span className="text-ink-2">
           A remote browser adds documents to threads only with remote administration on. Shared
-          Pages and captures grant no host control.
+          Pages and captures can be viewed without remote administration.
         </span>
       </div>
       <ShareStatus machine={machine} />

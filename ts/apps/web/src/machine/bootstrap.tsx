@@ -42,8 +42,8 @@ export function BootstrapAlignment({
     >
       <span className="font-semibold">Align Revit add-ins with this build</span>
       <p className="text-ink-2">
-        Installs this host's pinned SDK <span className="face-mono">{GENERATED_FROM}</span> for the
-        selected Revit year. All Revit sessions must be closed.
+        Installs add-ins from SDK <span className="face-mono">{GENERATED_FROM}</span> for the
+        selected Revit year. Close all Revit windows before installing.
       </p>
       <div className="flex flex-wrap gap-2">
         {machine.revit.years?.map((value) => (

@@ -37,7 +37,7 @@ test("a gone host keeps the scrim, polls, and reloads once a different build ans
     />,
   );
   await settle();
-  expect(screen.getByRole("dialog").textContent).toContain("Waiting for the new host");
+  expect(screen.getByRole("dialog").textContent).toContain("Waiting for Tools to restart");
   expect(probe).toHaveBeenCalledWith("0.7.0");
   expect(reload).not.toHaveBeenCalled();
   await tick(SUCCESSOR_POLL_MS);
@@ -63,7 +63,7 @@ test("a successor that never comes ends the wait honestly, with reload and dismi
   await settle();
   await tick(SUCCESSOR_WAIT_MS);
   expect(screen.getByRole("dialog").textContent).toContain(
-    "The new host has not answered in 10 minutes",
+    "Tools hasn’t reconnected after 10 minutes.",
   );
   const calls = probe.mock.calls.length;
   await tick(SUCCESSOR_POLL_MS * 5);

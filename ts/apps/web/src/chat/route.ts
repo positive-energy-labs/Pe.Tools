@@ -29,7 +29,7 @@ export const module = route({
     summary: "The Pea agent workbench.",
     label: "Workbench",
     exposure: "Main",
-    runtimeNeed: "Host for conversation; Revit depends on the requested capability",
+    runtimeNeed: "Chat requires Tools. Some tasks also require Revit.",
     icon: "MessageSquare",
     aliases: ["chat", "agent", "assistant", "threads"],
     listed: true,

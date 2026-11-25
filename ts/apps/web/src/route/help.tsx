@@ -187,9 +187,7 @@ export function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
       data-teach-source={regions.some((f) => f.source === "reference") ? "reference" : "measured"}
     >
       {regions.some((f) => f.source === "reference") ? (
-        <p className="mb-4 t-small text-ink-2">
-          This guide shows the usual controls while the tool is unavailable.
-        </p>
+        <p className="mb-4 t-small text-ink-2">This guide shows the tool’s standard controls.</p>
       ) : null}
       <div
         data-teach-legend=""
@@ -270,7 +268,7 @@ export function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
               <h2 className="mb-2 t-small t-upper">{selected.label}</h2>
               {local.some((fact) => fact.source === "reference") ? (
                 <p className="mb-2 t-small text-ink-2">
-                  Open this part of the tool to see which shortcuts are available.
+                  Shortcut availability depends on what is open.
                 </p>
               ) : null}
               <Details facts={local} />

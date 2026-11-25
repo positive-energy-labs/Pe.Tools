@@ -38,9 +38,9 @@ export function HostGroup({
   const refusal = fixture
     ? SEED_REFUSAL
     : stale
-      ? "The host is not answering."
+      ? "Settings are out of date. This action is unavailable."
       : surface !== "tray" || !capability.native
-        ? "Host lifecycle controls need this native tray's service token."
+        ? "Use the Tools tray to open a window or quit Tools."
         : null;
   const run = (verb: "window" | "shutdown") =>
     void hostAdmin(verb).then(
@@ -49,7 +49,7 @@ export function HostGroup({
       (caught: unknown) => setSaid({ text: "The action didn’t finish.", detail: message(caught) }),
     );
   return (
-    <div className="flex flex-col gap-2" aria-label="Host runtime">
+    <div className="flex flex-col gap-2" aria-label="Tools build information">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-semibold">Pe.Tools</span>
         <span className="face-mono">
@@ -66,14 +66,14 @@ export function HostGroup({
       </p>
       {host.redirectionTrust === "enforced" && (
         <p data-tone="caution">
-          Windows RedirectionGuard is enforced on this host (inherited from its launcher): harness
-          CLIs it starts cannot traverse user junctions.
+          Windows RedirectionGuard is active. Command-line tools that Pea starts cannot follow
+          folder junctions created by users.
         </p>
       )}
       {host.runtimeRefusal && (
         <OutcomeLine
           kind="advisory"
-          label="This copy of Tools can’t connect to Revit. Open Revit with the matching add-in."
+          label="This copy of Tools couldn’t connect to Revit."
           detail={host.runtimeRefusal}
         />
       )}
@@ -82,12 +82,12 @@ export function HostGroup({
           open window
         </Button>
         <Button
-          label="quit host"
-          reason="Stop this host; every Revit keeps running."
+          label="Quit Tools"
+          reason="Quits Tools and leaves Revit running."
           refusal={refusal}
           onClick={() => run("shutdown")}
         >
-          quit host
+          Quit Tools
         </Button>
       </div>
       {said && <OutcomeLine kind="advisory" label={said.text} detail={said.detail} />}
@@ -185,7 +185,7 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
       <div className="flex flex-wrap gap-2">
         <Button
           label="save homes"
-          refusal={refusal ?? (pending ? "Waiting for the host." : null)}
+          refusal={refusal ?? (pending ? "Saving folders…" : null)}
           onClick={save}
         >
           save homes

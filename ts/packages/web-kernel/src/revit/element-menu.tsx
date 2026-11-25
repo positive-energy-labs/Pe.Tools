@@ -90,7 +90,7 @@ export async function showInRevit(
           kind: "refused",
           code: "ObservationChanged",
           message:
-            "The displayed family reading changed while placements were resolving; nothing was selected or boxed.",
+            "The family information changed before Tools could find its placements. The selection and crop box are unchanged.",
         };
       prepared = prepareFamilyPlacements(reading.data, captured.request, scope, selectOnly);
       if (prepared.kind !== "ready")

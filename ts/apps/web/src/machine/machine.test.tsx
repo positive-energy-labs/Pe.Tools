@@ -114,7 +114,7 @@ test("frozen Settings does not open a host transport for lifecycle controls", as
   vi.stubGlobal("fetch", fetch);
   render(<SettingsBody reading={MACHINE_SEEDS["blocked-plan"]} fixture shell="tray" />);
   await Promise.resolve();
-  expect(screen.getByRole("group", { name: "settings groups" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Settings sections" })).toBeTruthy();
   expect(source).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -143,7 +143,7 @@ describe("consent", () => {
         fixture={false}
       />,
     );
-    const receipt = within(screen.getByLabelText("update receipt"));
+    const receipt = within(screen.getByLabelText("Update progress"));
     expect(receipt.getByRole("alert").textContent).toContain("Tools couldn’t confirm the update.");
     const details = receipt.getByText("Technical details").closest("details");
     expect(details?.open).toBe(false);
@@ -180,7 +180,7 @@ describe("consent", () => {
         fixture={false}
       />,
     );
-    expect(screen.getByLabelText("update receipt").textContent).toContain(
+    expect(screen.getByLabelText("Update progress").textContent).toContain(
       "Updated. Some documents or the app did not reopen",
     );
   });
@@ -229,18 +229,18 @@ describe("shells", () => {
   test("only a native tray capability can quit the host and open a window", () => {
     body(MACHINE_SEEDS["no-revit"], "tray");
     fireEvent.click(header("Host"));
-    for (const name of ["open window", "quit host"])
+    for (const name of ["open window", "Quit Tools"])
       expect(screen.getByRole("button", { name }).getAttribute("aria-disabled")).toBe("true");
     cleanup();
     surface.native = true;
     body(MACHINE_SEEDS["no-revit"], "tray");
     fireEvent.click(header("Host"));
-    for (const name of ["open window", "quit host"])
+    for (const name of ["open window", "Quit Tools"])
       expect(screen.getByRole("button", { name }).getAttribute("aria-disabled")).toBeNull();
     cleanup();
     body(MACHINE_SEEDS["no-revit"], "web");
     fireEvent.click(header("Host"));
-    for (const name of ["open window", "quit host"])
+    for (const name of ["open window", "Quit Tools"])
       expect(screen.getByRole("button", { name }).getAttribute("aria-disabled")).toBe("true");
   });
 });

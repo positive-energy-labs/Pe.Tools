@@ -170,7 +170,7 @@ function PatchBayBody({
   const inHand: LaunchDraft =
     draft.doc === null && arrowed && visible[0] ? { ...draft, doc: visible[0].key } : draft;
   const plan = launchPlan(inHand, machine, allRows);
-  const refusal = fixture ? "Fixture: nothing on this page reaches a host." : shellRefusal;
+  const refusal = fixture ? "Actions are unavailable in this example." : shellRefusal;
   const jobs = useMemo(() => jobsOf(threads, sessions), [threads, sessions]);
 
   const unplug = () => {
@@ -661,7 +661,7 @@ function LaunchStrip({
               {caution.text}{" "}
             </span>
           ))}
-          <TooltipHint content="what the host runs">
+          <TooltipHint content="What this action does">
             <span className="block face-mono" data-argv>
               {plan.argv.join("  then  ")}
             </span>
@@ -704,7 +704,7 @@ function LaunchStrip({
                 {
                   value: "allow",
                   label: "links: allow",
-                  title: "open without missing links; the receipt names them",
+                  title: "Opens the document and lists any missing links.",
                 },
               ]}
             />

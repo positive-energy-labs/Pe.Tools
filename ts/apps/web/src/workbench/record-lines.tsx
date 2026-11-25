@@ -64,7 +64,7 @@ export function ActionLine({
   const key = row?.key ?? call.key;
   const route = receiptRoute(key, row);
   const place = route ? actionPlace(route, row) : null;
-  const state = row?.state ?? (reading.state === "failed" ? "receipt unread" : "reading");
+  const state = row?.state ?? (reading.state === "failed" ? "Status unavailable" : "reading");
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <div className={line} data-action={call.id}>
@@ -81,7 +81,7 @@ export function ActionLine({
                   : "caution"
             }
           >
-            {state}
+            {state === "refused" ? "Blocked" : state === "reading" ? "Checking status…" : state}
           </span>
         </span>
         {place?.ok ? (
@@ -96,7 +96,7 @@ export function ActionLine({
           // Why there is no `open ›` is the link's hint, not a second toned line under it.
           <TooltipHint content={place && !place.ok ? place.refusal : undefined}>
             <Link to="/$route" params={{ route: "ops" }} search={{ actionId: call.id }}>
-              receipt ›
+              Action details ›
             </Link>
           </TooltipHint>
         )}
