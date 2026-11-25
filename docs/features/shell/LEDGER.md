@@ -106,6 +106,7 @@ The app shell owns the sentence line, desk, Find, control panel, Places, pane ar
 
 ## Owed
 
+- Journeys press a document control the shell no longer draws, seen at `5ed72edd` (2026-11-25). `ts/apps/web/src/shell/target-journey.test-support.tsx:312` clicks a button named `Document: ...; change` or `Choose a document`. Since `0092ba6e` promoted the sentence frame, only a design-system specimen draws that name. Three cases fail alone: both Fans cases in `ts/products/fans/web/journeys/target.journey.test.tsx` and the Rooms picker case in `ts/products/rooms/web/journeys/target.journey.test.tsx`. Four more Rooms cases in that file failed in the suite with the same message and have no focused rerun. Three web cases also fail alone on a missing button and have no traced cause: `kernel-journeys-geometry.test.tsx:727` ("None"), `fixture-picture-loading.test.tsx:69` ("centrelines") and `integration/products/duct-systems/fixture-navigation.test.tsx:79` ("Duct settings"). These are the tests for what a Place keeps when its document changes, so they are red where the shell is changing.
 - knip, `ts/apps/web/src/frame/pane-press.test.fixture.tsx:1`. The pane-press HTML fixture loads this module directly. Knip does not follow that HTML entry.
 - Product names guard, `ts/tests/repo-guards/src/product-names.baseline.json:106`. The guard found a stale allowance for `chrome-settings.test.tsx` after checking the repaired scene sources. That test is outside this cleanup and the product-names guard has no tighten command.
 
