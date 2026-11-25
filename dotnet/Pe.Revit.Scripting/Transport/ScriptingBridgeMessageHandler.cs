@@ -239,17 +239,18 @@ public sealed class ScriptingBridgeMessageHandler : IExternalEventHandler, IDisp
             string operationName,
             Func<T> action,
             TaskCompletionSource<T> completion
-        ) => new(
-            handler => {
+        ) {
+            // Revit raises the ExternalEvent without this caller's context, so the op's home declaration rides along.
+            var run = Pe.Shared.Product.HomeDoor.Carry(() => {
                 try {
                     _ = completion.TrySetResult(action());
                 } catch (Exception ex) {
                     Log.Error(ex, "Revit scripting request failed: Operation={Operation}", operationName);
                     _ = completion.TrySetException(ex);
                 }
-            },
-            () => _ = completion.TrySetCanceled()
-        );
+            });
+            return new(_ => run(), () => _ = completion.TrySetCanceled());
+        }
 
         public void Execute(ScriptingBridgeMessageHandler handler) => this._execute(handler);
         public bool Cancel() {

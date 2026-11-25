@@ -170,7 +170,6 @@ public static class DuctApplier {
 
         // Other writes can change which provenance lands. Recheck against their actual outcomes.
         store.Outcome = "planned";
-        var notices = new OwnerBlobNotices();
         store.Write = () => {
             // Composed at write time: terminals and equipment ran first in this stage, so a refused write is not recorded.
             next = Compose(request, stored, items, now, slots, storeRevision + 1);
@@ -179,7 +178,7 @@ public static class DuctApplier {
                 return $"revision {storeRevision}";
             }
             if (request.Replacement is { } replacing) {
-                _ = OwnerBlobStore.Write(doc, DuctLossStore.Owner, next.ToData(), replacing, notices);
+                _ = OwnerBlobStore.Write(doc, DuctLossStore.Owner, next.ToData(), replacing);
             } else {
                 if (!string.Equals(OwnerBlobStore.Read(doc, DuctLossStore.Owner).Raw, blob.Raw, StringComparison.Ordinal))
                     throw new InvalidOperationException("The duct loss store changed after planning; re-read ducts.snapshot.");
@@ -195,7 +194,6 @@ public static class DuctApplier {
             return Result(false, items, null, storeRevision);
         }
 
-        notices.Publish();
         foreach (var i in items.Where(i => i.Outcome == "written" && i.Element is { IsValidObject: true } && i.Loss is not null))
             if (Pressure(i.Element!.get_Parameter(BuiltInParameter.RBS_DUCT_PRESSURE_DROP)) is { } effective)
                 i.After += $"; reported effective pressure {effective:0.#####} in-wg";
@@ -293,10 +291,23 @@ public static class DuctApplier {
             ? value
             : null;
 
+    /// <summary>
+    ///     The write door for one apply. Revit's own loss servers are homes by server id, and the Pe server's home is
+    ///     its results schema.
+    /// </summary>
+    internal static void RequireHomes(IEnumerable<Guid> servers, bool store) {
+        foreach (var server in servers)
+            HomeDoor.Require("entity", server == PeLossServer.Id ? DuctLossResult.Owner.Guid : server);
+        if (store) HomeDoor.Require("owner-blob", DuctLossStore.Owner.Guid);
+    }
+
     /// <summary>Runs the stages in one group; returns the failed stage's name, or null when all committed.</summary>
     private static string? Execute(Document doc, List<Item> items) {
         var planned = items.Where(i => i.Outcome == "planned").ToList();
         var lossy = planned.Where(i => i.Loss is not null).ToList();
+        // Before the first effect. A door refusal is not caught by a stage below, so the group rolls the model back.
+        // Refused later, a store replacement would already have kept its recovery file and posted its notice, which no rollback undoes.
+        RequireHomes(lossy.Select(i => i.Loss!.Value.Server).Distinct(), planned.Any(i => i.Kind == "store"));
         var stages = new List<(string Name, Action Run)>();
         if (lossy.Count > 0)
             stages.Add(("not-defined", () => {

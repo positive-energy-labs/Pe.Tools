@@ -41,6 +41,8 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void Rooms_record_round_trips_on_Project_Information_after_save_and_reopen(UIApplication ui) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         string? path = null;
         try {
@@ -92,6 +94,7 @@ public sealed class OwnerBlobRoundTripTests {
         CheckUnreadableRoomsRecord(ui, newerEnvelope: false);
 
     private static void CheckUnreadableRoomsRecord(UIApplication ui, bool newerEnvelope) {
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         string? path = null;
         var owner = RoomsRegionRecord.Owner;
@@ -147,17 +150,15 @@ public sealed class OwnerBlobRoundTripTests {
             Assert.That(() => Rooms.Write(document, new([new("unavailable", Name: "Office")], evidence)),
                 Throws.InvalidOperationException.With.Message.Contains(evidence.Reason).And.Message.Contains("rooms.draw"));
 
-            var recoveryNotices = new OwnerBlobNotices();
             using (var tx = new Transaction(document, "Apply the Rooms replacement preview")) {
                 Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
                 Assert.That(() => Rooms.Draw(document, draw),
                     Throws.InvalidOperationException.With.Message.Contains("Preview before"));
                 Assert.That(Raw(document, owner), Is.EqualTo(planted));
-                _ = Rooms.Draw(document, draw with { Replacing = evidence }, recoveryNotices);
+                _ = Rooms.Draw(document, draw with { Replacing = evidence });
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
 
-            recoveryNotices.Publish();
             Assert.That(TakeoffRecords.Replacements(document).Regions, Is.Null);
             Assert.That(Rooms.Snapshot(document, viewId).Regions.Single().Name, Is.EqualTo("Recovered"));
             var backup = Path.Combine(isolated.Root, "model-recovery", "owner-rooms-regions", evidence.RawUtf8Sha256 + ".txt");
@@ -172,6 +173,8 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void Takeoff_adopt_replaces_an_unreadable_registry_with_its_preview(UIApplication ui) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         try {
             using var isolated = new OwnerBlobRecoveryFixture();
@@ -191,17 +194,15 @@ public sealed class OwnerBlobRoundTripTests {
             Assert.That(OwnerBlobStore.Read(document, owner).Status, Is.EqualTo(OwnerBlobStatus.Invalid));
             var evidence = TakeoffRecords.Replacements(document).Registry!;
             Assert.That(Directory.GetFileSystemEntries(isolated.Root), Is.Empty);
-            var recoveryNotices = new OwnerBlobNotices();
             using (var tx = new Transaction(document, "Apply adoption with registry replacement")) {
                 Assert.That(tx.Start(), Is.EqualTo(TransactionStatus.Started));
                 Assert.That(() => TakeoffAtlas.AdoptZones(document, request),
                     Throws.InvalidOperationException.With.Message.Contains("Preview before"));
                 Assert.That(Raw(document, owner), Is.EqualTo(raw));
-                Assert.That(TakeoffAtlas.AdoptZones(document, request with { ReplacingRegistry = evidence }, recoveryNotices).Adopted, Has.Count.EqualTo(1));
+                Assert.That(TakeoffAtlas.AdoptZones(document, request with { ReplacingRegistry = evidence }).Adopted, Has.Count.EqualTo(1));
                 Assert.That(tx.Commit(), Is.EqualTo(TransactionStatus.Committed));
             }
 
-            recoveryNotices.Publish();
             Assert.That(TakeoffRecords.ReadRegistry(document).Systems.Single().Tag, Is.EqualTo("FC-8"));
             var backup = Path.Combine(isolated.Root, "model-recovery", "owner-takeoff-systems", evidence.RawUtf8Sha256 + ".txt");
             Assert.That(File.ReadAllBytes(backup), Is.EqualTo(Encoding.UTF8.GetBytes(raw)));
@@ -230,6 +231,8 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void Every_owner_blob_round_trips_through_the_envelope_and_survives_save_and_reopen(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         string? path = null;
         try {
@@ -242,7 +245,7 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(OwnerBlobStore.Write(document, DuctLossStore.Owner, new DuctLossStore { WorkRevision = 3 }.ToData()), Is.True);
                 Assert.That(storage.Write(document, new ParameterLinkProfile { Definitions = [], Assignments = [] }), Is.True);
                 system = AdoptRegistry(document);
-                EnclosureDeclaration.Write(document, Enclosure.Default, new OwnerBlobNotices());
+                EnclosureDeclaration.Write(document, Enclosure.Default);
                 Assert.That(OwnerBlobStore.Write(document, ProjectHomePointer.Owner, pointer.ToData()), Is.True);
                 Assert.That(OwnerBlobStore.Write(document, ProjectHomePointer.Owner, pointer.ToData()), Is.False, "an unchanged value is a no-op");
                 _ = transaction.Commit();
@@ -292,6 +295,8 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void An_old_unenveloped_blob_opens_reads_as_absent_and_the_first_write_overwrites_it(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         const string old = """{"version":1,"enabled":true,"workRevision":2,"Systems":[]}""";
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         string? path = null;
@@ -329,7 +334,7 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(OwnerBlobStore.Write(document, DuctLossStore.Owner, new DuctLossStore { WorkRevision = 1 }.ToData()), Is.True);
                 Assert.That(storage.Write(document, new ParameterLinkProfile { Definitions = [], Assignments = [] }), Is.True);
                 _ = AdoptRegistry(document);
-                EnclosureDeclaration.Write(document, Enclosure.Default, new OwnerBlobNotices());
+                EnclosureDeclaration.Write(document, Enclosure.Default);
                 Assert.That(OwnerBlobStore.Write(document, ProjectHomePointer.Owner, ProjectHomePointer.Create("Projects/Chadds").Pointer!.ToData()), Is.True);
                 _ = transaction.Commit();
             }
@@ -348,7 +353,45 @@ public sealed class OwnerBlobRoundTripTests {
     }
 
     [Test]
+    public void An_operation_writes_only_a_record_it_declared_and_a_refusal_keeps_the_bytes_and_the_binding(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
+        var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+        try {
+            var owner = EnclosureDeclaration.Owner;
+            void Transact(string name, Action work) {
+                using var transaction = new Transaction(document, name);
+                _ = transaction.Start();
+                work();
+                Assert.That(transaction.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            void Refused(Action write) {
+                using var running = HomeDoor.Enter("rooms.draw", ["regionRecord"]);
+                Assert.That(() => write(), Throws.InvalidOperationException
+                    .With.Message.Contains("'rooms.draw'").And.Message.Contains($"'owner-blob:{owner.Guid:D}'"));
+            }
+
+            Transact("Undeclared first write", () => Refused(() => EnclosureDeclaration.WriteDefaultIfAbsent(document)));
+            Assert.That(document.ProjectInformation.get_Parameter(owner.Guid), Is.Null, "a refused first write binds nothing");
+
+            Transact("Declared write", () => {
+                using var running = HomeDoor.Enter("takeoffs.adopt", ["partitionEnclosure"]);
+                EnclosureDeclaration.WriteDefaultIfAbsent(document);
+            });
+            var stored = Raw(document, owner);
+            Assert.That(OwnerBlobStore.Read(document, owner).Status, Is.EqualTo(OwnerBlobStatus.Ok));
+
+            Transact("Undeclared overwrite", () => Refused(() => OwnerBlobStore.Write(document, owner, new JObject { ["other"] = 1 })));
+            Assert.That(Raw(document, owner), Is.EqualTo(stored));
+        } finally {
+            RevitFamilyFixtureHarness.CloseDocument(document);
+        }
+    }
+
+    [Test]
     public void A_v2_duct_record_previews_without_writing_and_apply_keeps_one_copy_and_notice(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         try {
             var owner = DuctLossStore.Owner;
@@ -398,12 +441,19 @@ public sealed class OwnerBlobRoundTripTests {
             Directory.CreateDirectory(notices);
             using (var transaction = new Transaction(document, "Force a recovery notice failure")) {
                 _ = transaction.Start();
-                Assert.That(() => OwnerBlobStore.Write(document, owner, request.Store.ToData(), replacement, new OwnerBlobNotices()), Throws.Exception);
+                Assert.That(() => OwnerBlobStore.Write(document, owner, request.Store.ToData(), replacement), Throws.Exception);
                 Assert.That(Raw(document, owner), Is.EqualTo(raw));
                 _ = transaction.RollBack();
             }
             Directory.Delete(notices);
             Assert.That(File.ReadAllBytes(backup), Is.EqualTo(Encoding.UTF8.GetBytes(raw)));
+            using (var transaction = new Transaction(document, "A replacement posts its notice before it can commit")) {
+                _ = transaction.Start();
+                Assert.That(OwnerBlobStore.Write(document, owner, request.Store.ToData(), replacement), Is.True);
+                Assert.That(NoticeCount(), Is.EqualTo(1), "ADR 0057 rule 3: no replacement stands without its notice");
+                _ = transaction.RollBack();
+            }
+            Assert.That(Raw(document, owner), Is.EqualTo(raw));
 
             foreach (var retry in new[] { false, true }) {
                 if (retry) Plant(document, raw);
@@ -439,6 +489,8 @@ public sealed class OwnerBlobRoundTripTests {
 
     [Test]
     public void AutoTag_save_recovers_once_and_element_writes_enforce_the_seal(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         using var isolated = new OwnerBlobRecoveryFixture();
         try {
@@ -474,10 +526,10 @@ public sealed class OwnerBlobRoundTripTests {
             using var edit = new Transaction(document, "Check the sealed element writer");
             _ = edit.Start();
             Assert.That(() => OwnerBlobStore.Write(anchor, owner, settings.ToData(),
-                    OwnerBlob.Decode(owner with { Version = owner.Version + 1 }, readable.Raw).Replacement!, new OwnerBlobNotices()),
+                    OwnerBlob.Decode(owner with { Version = owner.Version + 1 }, readable.Raw).Replacement!),
                 Throws.InvalidOperationException.With.Message.Contains("is readable"));
             Assert.That(anchor.get_Parameter(owner.Guid).Set(raw), Is.True);
-            Assert.That(OwnerBlobStore.Write(anchor, owner, settings.ToData(), evidence, new OwnerBlobNotices()), Is.True);
+            Assert.That(OwnerBlobStore.Write(anchor, owner, settings.ToData(), evidence), Is.True);
             Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
             _ = edit.RollBack();
         } finally {
@@ -486,6 +538,7 @@ public sealed class OwnerBlobRoundTripTests {
     }
 
     private static void RefusesAndKeeps(Application application, OwnerBlobStatus expected, Func<OwnerDescriptor, string> plant, bool newer = false) {
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "parameterLinks", "regionRecord", "takeoffRegistry", "partitionEnclosure", "runTraces"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(application);
         string? path = null;
         try {

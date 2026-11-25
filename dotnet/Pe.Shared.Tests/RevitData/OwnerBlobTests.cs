@@ -269,8 +269,10 @@ public sealed class OwnerBlobTests {
             Assert.That(File.Exists(notices), Is.False, "preview posts no notice");
 
             void Apply() => modelText = OwnerBlob.Replace(OwnerBlob.Decode(Owner, modelText), NewData,
-                (replacement, kept) => StoredFile.KeepModelRecord(state, replacement.Owner, "Fixture model",
-                    kept, replacement.Reason), decoded.Replacement) ?? modelText;
+                (replacement, kept) => {
+                    using var write = HomeDoor.RecordWrite(Owner.Guid);
+                    StoredFile.KeepModelRecord(state, replacement.Owner, "Fixture model", kept, replacement.Reason);
+                }, decoded.Replacement) ?? modelText;
 
             Assert.That(() => OwnerBlob.Replace(decoded, NewData, (_, _) => Assert.Fail("must not recover")),
                 Throws.InvalidOperationException.With.Message.Contains("Preview before replacing"));
@@ -308,8 +310,10 @@ public sealed class OwnerBlobTests {
             var read = OwnerBlob.Decode(Owner, new string('\ud800', 1));
             var seal = read.Replacement!;
             foreach (var key in new[] { "project:a", "project:b", "project:a" })
-                Assert.That(OwnerBlob.Replace(read, NewData, (evidence, kept) =>
-                    StoredFile.KeepModelRecord(root, evidence.Owner, key, kept, evidence.Reason), seal), Is.Not.Null);
+                Assert.That(OwnerBlob.Replace(read, NewData, (evidence, kept) => {
+                    using var write = HomeDoor.RecordWrite(Owner.Guid);
+                    StoredFile.KeepModelRecord(root, evidence.Owner, key, kept, evidence.Reason);
+                }, seal), Is.Not.Null);
             var backup = Directory.GetFiles(root, "*.utf16le", SearchOption.AllDirectories).Single();
             Assert.That(File.ReadAllBytes(backup), Is.EqualTo(new byte[] { 0xff, 0xfe, 0, 0xd8 }));
             var rows = File.ReadLines(Path.Combine(root, ProductPathNames.StoredNoticesFileName)).Select(JObject.Parse).ToList();

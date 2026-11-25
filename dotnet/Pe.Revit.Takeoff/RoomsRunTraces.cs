@@ -16,7 +16,9 @@ internal static class RoomsRunTraces
 
     internal const string OriginalUnavailable = "original not on this machine";
     internal static readonly AsyncLocal<string?> RootOverride = new();
-    internal static string Root => RootOverride.Value ?? new ModuleStorage(TraceDirectory).State().DirectoryPath;
+    // Resolved, never created: a read asks for this path too. Each writer creates the folder it writes.
+    internal static string Root => RootOverride.Value
+        ?? Pe.Shared.Product.ProductRuntimeLayout.Current.State.ResolveModuleStatePath(TraceDirectory);
 
     // Create-only evidence. Its digest in a committed region row is the authority to read it.
     internal static string KeepOriginal(string root, string document, string json)
@@ -24,9 +26,10 @@ internal static class RoomsRunTraces
         var bytes = new UTF8Encoding(false, true).GetBytes(json);
         var digest = Hash(json);
         var path = OriginalPath(root, document, digest);
+        if (File.Exists(path) && File.ReadAllText(path) == json) return digest;
+        Pe.Shared.Product.HomeDoor.Require("machine-file", TraceDirectory);
         if (File.Exists(path))
         {
-            if (File.ReadAllText(path) == json) return digest;
             try { File.Move(path, path + ".damaged-" + Guid.NewGuid().ToString("N")); }
             catch (FileNotFoundException) { }
         }
@@ -73,9 +76,10 @@ internal static class RoomsRunTraces
             || !Guid.TryParseExact(committed.Attempt, "N", out _))
             return [];
         var folder = Folder(root, document, view, runId);
-        var destination = Path.Combine(folder, committed.Attempt);
-        Promote(folder, committed.Attempt);
-        if (!Directory.Exists(destination)) return [];
+        // A read never moves a file. A committed attempt whose publish failed is read where it lies.
+        var destination = new[] { committed.Attempt, PendingPrefix + committed.Attempt }
+            .Select(name => Path.Combine(folder, name)).FirstOrDefault(Directory.Exists);
+        if (destination == null) return [];
         var files = Files(destination);
         return files.Count == committed.Zones ? files : [];
     }
@@ -83,13 +87,21 @@ internal static class RoomsRunTraces
     private static List<FileInfo> Files(string folder) => new DirectoryInfo(folder)
         .EnumerateFiles("*.json").OrderBy(file => file.Name, StringComparer.Ordinal).ToList();
 
-    private static void Promote(string folder, string attempt)
+    /// <summary>
+    ///     Moves each committed attempt out of its pending name. A read never does this, so a publish that failed
+    ///     after its commit is finished by the next operation that writes traces.
+    /// </summary>
+    internal static void PublishCommitted(string root, string document, IEnumerable<RoomsTraceRun> committed)
     {
-        var from = Path.Combine(folder, PendingPrefix + attempt);
-        var to = Path.Combine(folder, attempt);
-        if (!Directory.Exists(from) || Directory.Exists(to)) return;
-        try { Directory.Move(from, to); }
-        catch (IOException) when (Directory.Exists(to) && !Directory.Exists(from)) { }
+        foreach (var run in committed)
+        {
+            var folder = Folder(root, document, run.View, run.RunId);
+            var (from, to) = (Path.Combine(folder, PendingPrefix + run.Attempt), Path.Combine(folder, run.Attempt));
+            if (!Directory.Exists(from) || Directory.Exists(to)) continue;
+            Pe.Shared.Product.HomeDoor.Require("machine-file", TraceDirectory);
+            try { Directory.Move(from, to); }
+            catch (IOException) when (Directory.Exists(to) && !Directory.Exists(from)) { }
+        }
     }
 
     internal sealed class Pending(string root, string document, string view, string runId) : IDisposable
@@ -105,6 +117,7 @@ internal static class RoomsRunTraces
 
         internal void Write(string zone, JObject trace)
         {
+            Pe.Shared.Product.HomeDoor.Require("machine-file", TraceDirectory);
             Directory.CreateDirectory(this.Staged);
             trace["runId"] = runId;
             File.WriteAllText(Path.Combine(this.Staged, Hash(zone) + ".json"), trace.ToString(Newtonsoft.Json.Formatting.None));
@@ -116,12 +129,13 @@ internal static class RoomsRunTraces
         internal void Publish()
         {
             if (!this._committed) throw new InvalidOperationException("Only a committed Rooms run can publish its trace.");
-            Promote(this._folder, this._attempt);
+            PublishCommitted(root, document, [this.Reference]);
         }
 
         public void Dispose()
         {
             if (this._committed || !Directory.Exists(this.Staged)) return;
+            Pe.Shared.Product.HomeDoor.Require("machine-file", TraceDirectory);
             try { Directory.Delete(this.Staged, true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

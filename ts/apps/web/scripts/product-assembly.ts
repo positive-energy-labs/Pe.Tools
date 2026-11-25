@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
@@ -88,7 +89,7 @@ export function renderProductAssembly(checkout: string) {
       ),
       [productAssemblyPaths.actions]: source(
         'import { builtinCommands, builtinTools, targetForCommand, withHostActions } from "@pe/agent-contracts/semantic-actions";',
-        'import { assertProductCatalogKeys } from "@pe/agent-contracts/pe-api";',
+        'import { assertProductCatalogKeys, assertProductDoor } from "@pe/agent-contracts/pe-api";',
         'import { SHEET_COMMANDS } from "@pe/agent-contracts/slots";',
         'import type { DocumentRef, Tool } from "@pe/agent-contracts";',
         'import type { ProductDeclaration } from "@pe/agent-contracts/product";',
@@ -99,6 +100,8 @@ export function renderProductAssembly(checkout: string) {
           ({ contract }, i) =>
             `assertProductCatalogKeys("${contract}", "call policy", product${i}.callPolicies);`,
         ),
+        "// The write door: a command's native homes equal the homes its native operations declare in C#.",
+        ...declared.map(({ contract }, i) => `assertProductDoor("${contract}", product${i});`),
         `assertUniqueProductKeys("tool", [${tools.join(", ")}]);`,
         `assertUniqueProductKeys("command", [${commands.join(", ")}]);`,
         `export const tools: ${tools.map((table) => "typeof " + table).join(" & ")} = { ${spread(tools)} };`,
@@ -201,6 +204,26 @@ export function renderProductAssembly(checkout: string) {
       ]),
     },
   };
+}
+
+/**
+ * The write door, read from the declarations themselves. `codegen:routes` awaits it before it writes
+ * a file, so a command whose `writes` contradicts its native operations leaves no generated output.
+ */
+export async function assertProductDoors(checkout: string) {
+  const { assertProductDoor } = await import("@pe/agent-contracts/pe-api");
+  const root = join(checkout, "ts/products");
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const file = join(root, entry.name, "contract/package.json");
+    if (!entry.isDirectory() || !existsSync(file)) continue;
+    const contract = manifest.parse(JSON.parse(readFileSync(file, "utf8")));
+    const source = contract.exports?.["./product"];
+    if (typeof source !== "string") continue;
+    const module: { product: Parameters<typeof assertProductDoor>[1] } = await import(
+      pathToFileURL(join(root, entry.name, "contract", source)).href
+    );
+    assertProductDoor(contract.name, module.product);
+  }
 }
 
 const dependenciesSchema = z

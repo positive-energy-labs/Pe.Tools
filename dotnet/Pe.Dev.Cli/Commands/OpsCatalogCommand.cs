@@ -3,7 +3,6 @@ using Newtonsoft.Json.Converters;
 using Newtonsoft.Json.Serialization;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.Product;
-using Pe.Shared.RevitData.Serialization;
 using System.Reflection;
 
 namespace Pe.Dev.Cli;
@@ -49,8 +48,16 @@ internal static class OpsCatalogCommand {
             .Select(HostOpsCatalogEntry.FromDefinition)
             .OrderBy(entry => entry.Key, StringComparer.Ordinal)
             .ToArray();
+        // Each writing op with the identities of the homes it names. A name no [NativeHome] carries stops the catalog.
+        var homeKeys = nativeHomes.Values.SelectMany(homes => homes).ToDictionary(home => home.Key, home => home.Value);
+        var operationWrites = definitions.Where(definition => definition.Writes.Count > 0)
+            .OrderBy(definition => definition.Key, StringComparer.Ordinal)
+            .ToDictionary(definition => definition.Key, definition => definition.Writes
+                .Select(name => homeKeys.TryGetValue(name, out var key) ? key
+                    : throw new InvalidOperationException($"[Op({definition.Key})] writes '{name}', which no [NativeHome] declares."))
+                .OrderBy(key => key, StringComparer.Ordinal).ToArray());
         var json = JsonConvert.SerializeObject(
-            new { operations, constants = HostOpsCatalogData.ReadConstants(), nativeHomes, commands },
+            new { operations, constants = HostOpsCatalogData.ReadConstants(), nativeHomes, operationWrites, commands },
             Formatting.Indented,
             JsonSettings
         );
@@ -125,13 +132,7 @@ internal static class OpsCatalogCommand {
     private static string HomeKey(string kind, FieldInfo field) {
         var value = field.IsLiteral ? field.GetRawConstantValue()
             : ResolveRuntimeType(field.DeclaringType!).GetField(field.Name, HomeFields)!.GetValue(null);
-        var id = (kind, value) switch {
-            ("owner-blob" or "entity", OwnerDescriptor owner) => owner.Guid.ToString("D"),
-            ("entity", Guid guid) => guid.ToString("D"),
-            ("machine-file", string path) => path,
-            _ => throw new InvalidOperationException($"Invalid native home '{kind}' on {field.DeclaringType}.{field.Name}.")
-        };
-        return $"{kind}:{id}";
+        return NativeHomeAttribute.Key(kind, value);
     }
 
     private static Type ResolveRuntimeType(Type metadataType) {

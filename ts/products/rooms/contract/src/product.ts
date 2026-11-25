@@ -459,7 +459,7 @@ export const product = define({
         runId: z.string().optional(),
       }),
       native: ["takeoffs.record-replacements", "takeoffs.partition"],
-      writes: { regions: [] },
+      writes: { regions: [], traces: [] },
     }),
     // The selected RHVAC file is an external application document with its own authority.
     ...workWriteCommands("takeoffs", "takeoffs.sync", {

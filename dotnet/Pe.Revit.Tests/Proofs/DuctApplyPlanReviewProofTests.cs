@@ -24,6 +24,8 @@ public sealed class DuctApplyPlanReviewProofTests {
 
     [Test]
     public void Systems_reach_reports_failed_peer_reads_instead_of_claiming_complete(UIApplication ui) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var app = ui.Application;
         var doc = app.NewProjectDocument(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             $"Autodesk\\RVT {app.VersionNumber}\\Templates\\English-Imperial\\Mechanical-Default.rte"));
@@ -64,6 +66,8 @@ public sealed class DuctApplyPlanReviewProofTests {
 
     [Test]
     public void Accessory_method_unset_existing_loss_and_reported_pressure_are_native(UIApplication ui) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var path = Environment.GetEnvironmentVariable("PE_DUCT_REVIEW_FIXTURE");
         Assert.That(File.Exists(path), Is.True, "PE_DUCT_REVIEW_FIXTURE must name an owned copy of the existing duct model");
         using var info = BasicFileInfo.Extract(path);
@@ -143,6 +147,8 @@ public sealed class DuctApplyPlanReviewProofTests {
 
     [Test]
     public void Fan_instance_and_type_parameters_publish_identity_scope_values_and_missing_parameter_refusals(UIApplication ui) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
         var family = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_MechanicalEquipment, "NativeReviewFan");
         var doc = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
         try {

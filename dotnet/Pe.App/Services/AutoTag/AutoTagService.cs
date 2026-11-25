@@ -37,11 +37,9 @@ public class AutoTagService {
     public void SaveSettingsForDocument(Document doc, AutoTagSettings settings) {
         using (var transaction = new Transaction(doc, "Save AutoTag Settings")) {
             _ = transaction.Start();
-            var notices = new OwnerBlobNotices();
-            _ = OwnerBlobStore.WriteWithoutPreview(doc, AutoTagSettings.Owner, settings.ToData(), notices);
+            _ = OwnerBlobStore.WriteWithoutPreview(doc, AutoTagSettings.Owner, settings.ToData());
             if (transaction.Commit() != TransactionStatus.Committed)
                 throw new InvalidOperationException("Revit did not commit AutoTag settings.");
-            notices.Publish();
         }
         var tracked = this._documents?.Find(doc);
         if (tracked != null)

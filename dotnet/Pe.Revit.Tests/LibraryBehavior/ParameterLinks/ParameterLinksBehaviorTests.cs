@@ -12,6 +12,8 @@ public sealed class ParameterLinksBehaviorTests {
     public void Electrical_equipment_values_resolve_to_circuit_defaults_and_target_overrides(
         UIApplication uiApplication
     ) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["parameterLinks"]);
         var template = Directory.GetFiles(
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                     $"Autodesk\\RVT {uiApplication.Application.VersionNumber}\\Templates"),
@@ -240,6 +242,8 @@ public sealed class ParameterLinksBehaviorTests {
 
     [Test]
     public void Same_storage_different_specs_are_rejected(UIApplication uiApplication) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["parameterLinks"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var sourceGuid = Guid.NewGuid();
         var targetGuid = Guid.NewGuid();
@@ -281,6 +285,8 @@ public sealed class ParameterLinksBehaviorTests {
     public void Updater_rolls_back_all_link_writes_when_a_later_write_fails(
         UIApplication uiApplication
     ) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["parameterLinks"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var sourceGuid = Guid.NewGuid();
         var targetGuid = Guid.NewGuid();
@@ -399,7 +405,8 @@ public sealed class ParameterLinksBehaviorTests {
                 Assert.That(document.ProjectInformation.get_Parameter(targetGuid).AsDouble(), Is.Zero);
                 Assert.That(document.ProjectInformation.get_Parameter(owner.Guid).AsString(), Is.EqualTo(raw));
                 Assert.That(File.ReadAllText(backup), Is.EqualTo(raw));
-                Assert.That(File.Exists(notices), Is.False);
+                // ADR 0057 rule 3: the notice is durable before the replacement can commit, so this rollback leaves it.
+                Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
             });
             Assert.That(service.Apply(document, sealedRequest with { Reconcile = false }, preview: false).ProfileChanged, Is.True);
             Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
@@ -414,6 +421,8 @@ public sealed class ParameterLinksBehaviorTests {
     public void Stored_profile_and_same_element_reconcile_round_trip_in_project(
         UIApplication uiApplication
     ) {
+        // No operation runs in a test, so it names the homes it writes for the write door.
+        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["parameterLinks"]);
         var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
         var sourceGuid = Guid.NewGuid();
         var targetGuid = Guid.NewGuid();
