@@ -9,6 +9,9 @@ ToKey == "toKey"
 DocumentKeys == {FromKey, ToKey}
 \* `stamp` is shell-state.ts fieldOrder: the newest write stamp of the slot's field.
 EmptyField == [rev |-> 0, text |-> "", stamp |-> 0]
+RunIds == {"run"}
+RunRevision == 1
+EmptyMarks == [id \in RunIds |-> 0]
 InitValues ==
     [Machine   |-> "success",
      Inventory |-> [roster |-> {FromKey}, lineage |-> "none", sample |-> FALSE, open |-> 0],
@@ -18,7 +21,7 @@ InitValues ==
                                  THEN [rev |-> 1, text |-> "parked", stamp |-> 1] ELSE EmptyField],
                     work   |-> [k \in DocumentKeys |-> IF k = FromKey THEN "old" ELSE ""]],
      Work |-> [revision |-> 0],
-     Runs |-> [seen |-> FALSE],
+     Runs |-> [delivered |-> EmptyMarks, seen |-> EmptyMarks],
      Threads   |-> [target |-> FromKey]]
 
 Snapshot(values, bases) == [values |-> values, bases |-> bases]
@@ -117,12 +120,22 @@ PublishOpen ==
     /\ Host.values.Inventory.open # nativeOpen
     /\ Update([Host.values EXCEPT !.Inventory.open = nativeOpen])
 
-See ==
+Unread(runs, id) == runs.seen[id] < RunRevision
+Due(runs, id) == runs.delivered[id] < RunRevision /\ Unread(runs, id)
+
+See(mark, id) ==
     /\ ~applying
     /\ Ready
     /\ browser.shown.Runs.basis = Host.bases.Runs
-    /\ ~Host.values.Runs.seen
-    /\ Update([Host.values EXCEPT !.Runs.seen = TRUE])
+    /\ IF mark = "delivered" THEN Due(Host.values.Runs, id) ELSE Unread(Host.values.Runs, id)
+    /\ LET next == [Host.values EXCEPT !.Runs[mark][id] = RunRevision]
+       IN Update(IF Mutant = "delivery_marks_seen" /\ mark = "delivered"
+                 THEN [next EXCEPT !.Runs.seen[id] = RunRevision]
+                 ELSE next)
+
+DeliveryKeepsUnread ==
+    [] [Host'.values.Runs.delivered # Host.values.Runs.delivered =>
+            Host'.values.Runs.seen = Host.values.Runs.seen]_vars
 
 Rollover(reason) == ~applying /\ Commit(Host.values, reason)
 
@@ -188,7 +201,8 @@ EditFields(key) ==
            [rev |-> @.rev + 1, text |-> "second", stamp |-> Newest(Host.values.Places.fields) + 1]])
 
 HostStep ==
-    /\ \/ /\ \/ PollMachine \/ SampleInventory \/ PublishOpen \/ See \/ Detach
+    /\ \/ /\ \/ PollMachine \/ SampleInventory \/ PublishOpen \/ Detach
+             \/ \E mark \in {"delivered", "seen"}, id \in RunIds : See(mark, id)
              \/ \E reason \in {"incarnation", "epoch"} : Rollover(reason)
              \/ \E key \in DocumentKeys : EditFields(key)
           /\ UNCHANGED applying

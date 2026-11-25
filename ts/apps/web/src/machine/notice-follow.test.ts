@@ -35,7 +35,13 @@ const row: RegisterRow = {
 test("two tray followers observe each id and revision once, including after reconnect", async () => {
   shell = createShellState({
     incarnation: 1,
-    initial: { places: { places: [], fields: {} }, seen: {}, selected: null, lineage: {} },
+    initial: {
+      places: { places: [], fields: {} },
+      delivered: {},
+      seen: {},
+      selected: null,
+      lineage: {},
+    },
     persist() {},
   });
   const first = vi.fn();
@@ -60,9 +66,19 @@ test("two tray followers observe each id and revision once, including after reco
       publish([{ ...row, revision: 10 }]);
       await vi.waitFor(() => expect(first.mock.calls.length + second.mock.calls.length).toBe(2));
       publish([{ ...row, revision: 11 }], ["typed-thread"]);
-      expect(shell.read().Runs.outcome).toMatchObject({ value: { seen: { "action:run": 11 } } });
+      expect(shell.read().Runs.outcome).toMatchObject({
+        value: { delivered: { "action:run": 10 } },
+      });
       await Promise.resolve();
       expect(first.mock.calls.length + second.mock.calls.length).toBe(2);
+      publish([{ ...row, revision: 11 }]);
+      await vi.waitFor(() => expect(first.mock.calls.length + second.mock.calls.length).toBe(3));
+      expect(shell.read().Runs.outcome).toMatchObject({
+        value: { delivered: { "action:run": 11 } },
+      });
+      expect(shell.read().Runs.outcome).not.toMatchObject({
+        value: { seen: { "action:run": 11 } },
+      });
     } finally {
       stopAgain();
     }

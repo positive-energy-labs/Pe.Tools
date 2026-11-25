@@ -1,6 +1,5 @@
 /** The Situation's marks: a sentence slot and its choice (dotted = operable, dashed = empty). */
 import type { ReactNode } from "react";
-import { HotkeyCommand } from "#/components/lang/hotkey-command";
 
 /** A slot in the sentence: an operable value with its io mark (`r`, `w`, `rw`) as a superscript. */
 export function SituationCell({
@@ -25,18 +24,5 @@ export function SituationCell({
         children
       )}
     </span>
-  );
-}
-
-export function PagePaletteButton({ open }: { open: () => void }) {
-  return (
-    <HotkeyCommand
-      label="Open page palette"
-      word="Page"
-      hotkey="Mod+K"
-      invoke={open}
-      bind={false}
-      reason="Switch what this page shows"
-    />
   );
 }

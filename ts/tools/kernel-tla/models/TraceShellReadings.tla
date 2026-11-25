@@ -156,7 +156,7 @@ ActRefusal(input, cut) ==
               THEN "missing" ELSE ""
       [] input.kind = "see" ->
            LET runs == cut.Runs.outcome.value
-           IN SeeRefusal(input.items, runs.rows, runs.seen)
+           IN SeeRefusal(input.items, runs.rows, runs[input.mark])
       [] OTHER -> ""
 ActMatches(event, i) ==
     LET input == event.act
@@ -187,8 +187,13 @@ ActMatches(event, i) ==
                                 /\ \A k \in 1..Len(tabs) : /\ tabs[k].id = input.places[k].id
                                                           /\ tabs[k].route = input.places[k].route
                         [] input.kind = "see" ->
-                             LET seenItems == after.Runs.outcome.value.seen
-                             IN \A k \in 1..Len(input.items) : seenItems[input.items[k].id] = input.items[k].revision
+                             LET prior == old.Runs.outcome.value
+                                 runs == after.Runs.outcome.value
+                                 marks == [id \in {input.items[k].id : k \in 1..Len(input.items)} |->
+                                     input.items[CHOOSE k \in 1..Len(input.items) : input.items[k].id = id].revision]
+                                 other == IF input.mark = "seen" THEN "delivered" ELSE "seen"
+                             IN /\ runs[input.mark] = marks @@ prior[input.mark]
+                                /\ runs[other] = prior[other]
                         [] OTHER -> TRUE
 
 DispatchMatches(event) ==

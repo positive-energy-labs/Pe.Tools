@@ -7,7 +7,6 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   useContext,
   type CSSProperties,
 } from "react";
@@ -25,11 +24,8 @@ import {
   ComposerWork,
   useChatSituation,
 } from "#/chat/composer-head";
-import { PagePaletteButton } from "#/route/situation-marks";
-import { PrimaryRouteControls, usePublishPagePalette } from "#/navigation/route-controls";
 import { useSurfaceHost } from "#/navigation/surface-host";
-import { Ledger } from "#/navigation/ledger";
-import { LEDGER_PRESENTATIONS } from "#/navigation/ledger-model";
+import { RegisterTray } from "#/frame/register-rows";
 import { PaneActions } from "#/shell/contributions";
 import { useRevealPane } from "@pe/kit/lang/pane-reveal";
 
@@ -61,7 +57,6 @@ function useNewThread() {
 /** The route's threads pane, the one thread navigator. Its count and New go in the kernel's head. */
 export function ThreadsDrawing({ ctx: handle }: { ctx: ChatHandle }) {
   const navigation = useShellNavigation();
-  const docked = Boolean(navigation?.route);
   const {
     store,
     threads,
@@ -92,21 +87,8 @@ export function ThreadsDrawing({ ctx: handle }: { ctx: ChatHandle }) {
     () => threads.map((thread) => readThreadTarget(thread, situation.inventory)),
     [threads, situation.inventory],
   );
-  // N3: the thread list is the one thread navigator. Its "palette" is its own search, revealed and
-  // focused in place, never a second list.
-  const [searchSerial, setSearchSerial] = useState(0);
-  const findThread = () => {
-    reveal("threads");
-    setSearchSerial((serial) => serial + 1);
-  };
-  usePublishPagePalette("chat", false, (open) => open && findThread());
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {!docked && (
-        <PrimaryRouteControls route="chat" slot="palette">
-          <PagePaletteButton open={findThread} />
-        </PrimaryRouteControls>
-      )}
       <PaneActions pane="threads">
         <small className="t-small text-ink-mute">{rosterRead ? threads.length : "…"}</small>
         <Button kind="quiet" label="New thread" onClick={() => void newThread()}>
@@ -121,7 +103,6 @@ export function ThreadsDrawing({ ctx: handle }: { ctx: ChatHandle }) {
         }
         primary
         reading={!rosterRead}
-        searchSerial={searchSerial}
         address={threadListAddress}
         threads={sidebarThreads}
         providers={providers.list ?? []}
@@ -238,8 +219,7 @@ function ChatSurface({ target, handle }: { target?: string; handle: ChatHandle }
       className="flex min-h-0 min-w-0 flex-1 flex-col font-sans text-ink"
     >
       {activity ? (
-        <Ledger
-          presentation={LEDGER_PRESENTATIONS.tray}
+        <RegisterTray
           head={
             <p className="m-0 flex justify-end px-2 py-1 hairline-b">
               <Button kind="quiet" label="Start a new Pea thread" onClick={() => void newThread()}>

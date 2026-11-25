@@ -41,6 +41,7 @@ test("an existing tab-only file opens and the new state survives restart", () =>
     kind: "success",
     value: { places, fields: {} },
   });
+  expect(restarted.read().Runs.outcome).toMatchObject({ value: { delivered: {} } });
   const current = restarted.read().Places.basis;
   expect(current.incarnation).toBeGreaterThan(shell.read().Places.basis.incarnation);
   expect(restarted.act({ kind: "replace-tabs", reads: { Places: current }, places: [] }).kind).toBe(
@@ -52,7 +53,7 @@ test("an existing tab-only file opens and the new state survives restart", () =>
   });
 });
 
-test("attention reads the same Register seen cursor after host restart", () => {
+test("the Register persists delivery and opening separately across host restarts", () => {
   const root = machine();
   const shell = openShellState(root);
   shell.project([], {
@@ -78,15 +79,21 @@ test("attention reads the same Register seen cursor after host restart", () => {
       },
     ],
   });
-  expect(
+  const mark = (mark: "delivered" | "seen") =>
     shell.act({
       kind: "see",
+      mark,
       reads: { Runs: shell.read().Runs.basis },
       items: [{ id: "notice", revision: 1 }],
-    }).kind,
-  ).toBe("committed");
+    }).kind;
+  expect(mark("delivered")).toBe("committed");
+  expect(openShellState(root).read().Runs.outcome).toEqual({
+    kind: "success",
+    value: { rows: [], delivered: { notice: 1 }, seen: {}, delivery: { tray: false, looking: [] } },
+  });
+  expect(mark("seen")).toBe("committed");
   expect(openShellState(root).read().Runs.outcome).toMatchObject({
-    value: { seen: { notice: 1 } },
+    value: { delivered: { notice: 1 }, seen: { notice: 1 } },
   });
 });
 

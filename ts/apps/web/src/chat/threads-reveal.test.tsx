@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 /**
  * Under Pea's floor the threads and chat panes trade one rail. Picking a thread reveals the chat
- * pane, and the palette shortcut reveals the threads pane, through the frame's solve and pose,
+ * pane through the frame's solve and pose,
  * never a store atom.
  */
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, act } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { GraphLayoutView } from "../../../../packages/kit/src/components/lang/graph-layout";
 import { useFrameSolve } from "#/frame/pose";
@@ -42,27 +42,13 @@ vi.mock("#/chat/composer-head", () => ({ useChatSituation: () => ({ inventory: [
 vi.mock("@pe/web-kernel/route/activity", () => ({
   useRouteSearchSlice: () => ({ threadSearch: undefined, threadSort: "" }),
 }));
-let palette: (open: boolean) => void = () => {};
-vi.mock("#/navigation/route-controls", () => ({
-  PrimaryRouteControls: () => null,
-  usePublishPagePalette: (_route: string, _open: boolean, set: (open: boolean) => void) => {
-    palette = set;
-  },
-}));
 vi.mock("#/chat/thread-palette", () => ({
   NewThreadButton: () => null,
-  ThreadsSidebar: ({
-    onSelect,
-    searchSerial,
-  }: {
-    onSelect(id: string): void;
-    searchSerial: number;
-  }) => (
+  ThreadsSidebar: ({ onSelect }: { onSelect(id: string): void }) => (
     <nav aria-label="Threads">
       <div role="option" aria-selected={false} onClick={() => onSelect("office")}>
         Office model
       </div>
-      <output aria-label="search serial">{searchSerial}</output>
     </nav>
   ),
 }));
@@ -127,13 +113,4 @@ test("picking a thread while the chat pane is folded reveals the chat pane", asy
   fireEvent.click(screen.getByRole("option", { name: "Office model" }));
   expect(openThread).toHaveBeenCalledWith("office");
   expect(draft.closest(".hidden"), "the picked thread's chat pane is shown").toBeNull();
-});
-
-test("the palette shortcut unfolds a folded threads pane and focuses its search", async () => {
-  await mount();
-  const office = () => screen.getByRole("option", { name: "Office model", hidden: true });
-  expect(office().closest(".hidden"), "threads start folded under the floor").toBeTruthy();
-  act(() => palette(true));
-  expect(office().closest(".hidden"), "the palette shows the thread list").toBeNull();
-  expect(screen.getByRole("status", { name: "search serial", hidden: true }).textContent).toBe("1");
 });

@@ -5,6 +5,8 @@ import { hostState } from "./host-ownership.ts";
 import { createShellState } from "./shell-state.ts";
 
 const storedSchema = placesFileSchema.extend({
+  // The required map defaults only when loading old files, so existing Places survive.
+  delivered: z.record(z.string(), z.int().nonnegative()).default({}),
   seen: z.record(z.string(), z.int().nonnegative()).optional(),
   disposition: z
     .record(
@@ -39,8 +41,17 @@ export function openShellState(root: StateRoot = hostState()) {
   const previous = read(stamp);
   const incarnation = Math.max(Date.now(), previous.kind === "ok" ? previous.value + 1 : 1);
   writeState(stamp, JSON.stringify(incarnation));
-  const { seen, disposition, selected, lineage, lineageThrough, saveAs, fieldOrder, ...places } =
-    saved.kind === "ok" ? saved.value : storedSchema.parse({ places: [] });
+  const {
+    delivered,
+    seen,
+    disposition,
+    selected,
+    lineage,
+    lineageThrough,
+    saveAs,
+    fieldOrder,
+    ...places
+  } = saved.kind === "ok" ? saved.value : storedSchema.parse({ places: [] });
   return createShellState({
     incarnation,
     initial: {
@@ -50,6 +61,7 @@ export function openShellState(root: StateRoot = hostState()) {
       lineageThrough,
       saveAs,
       fieldOrder,
+      delivered,
       seen:
         seen ??
         Object.fromEntries(
@@ -63,6 +75,7 @@ export function openShellState(root: StateRoot = hostState()) {
         file,
         JSON.stringify({
           ...state.places,
+          delivered: state.delivered,
           seen: state.seen,
           selected: state.selected,
           lineage: state.lineage,

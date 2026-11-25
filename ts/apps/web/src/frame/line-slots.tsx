@@ -15,11 +15,11 @@ import { KeyHint } from "@pe/kit/lang/key-hint";
 import { ListPopup } from "@pe/kit/lang/list-popup";
 import { moveGroup } from "@pe/kit/lang/move";
 import { RecordedSourceChip } from "#/machine/devices";
-import { ChromeSettings } from "#/navigation/chrome-settings";
+import { PanelSettingsButton } from "./panel";
+import { useOpenRegisterRow } from "./register-rows";
 import { RouteControlsOutlet, useRouteControlPresence } from "#/navigation/route-controls";
 import { locationLabel } from "#/navigation/model";
 import { RouteHelpButton } from "#/route/help";
-import { useDestination } from "#/navigation/state";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { useShellLine } from "#/shell/line-scope";
 import type { Mark, Slot } from "#/shell/sentence";
@@ -189,7 +189,6 @@ export function SubjectSlot({ slot }: { slot: Slot }) {
 export function DocumentSlot({ slot }: { slot: Slot }) {
   const line = useLine();
   const picker = usePicker(slot);
-  const go = useDestination();
   return (
     <span
       className="contents"
@@ -219,7 +218,7 @@ export function DocumentSlot({ slot }: { slot: Slot }) {
         })}
         onPick={(row) => line.chooseDocument(row.key)}
         footer={
-          <Button kind="quiet" label="Open a document in Revit" onPress={() => void go("/open")}>
+          <Button kind="quiet" label="Open a document in Revit" onPress={() => line.desk()}>
             Open in Revit…
           </Button>
         }
@@ -265,7 +264,10 @@ export function PageSlot({ slot }: { slot: Slot }) {
 }
 
 export function LineMark({ mark }: { mark: Mark }) {
-  const go = useDestination();
+  const line = useLine();
+  const open = useOpenRegisterRow(
+    line.state.panel || line.state.find ? line.closePanel : undefined,
+  );
   const [drop] = useState(useContext(Arrived));
   const attributes = {
     "data-line-mark": mark.name,
@@ -285,13 +287,17 @@ export function LineMark({ mark }: { mark: Mark }) {
       {mark.word}
     </>
   );
-  const url = mark.row.url;
-  return url ? (
-    <Button {...attributes} kind="quiet" label={mark.word} onPress={() => void go(url)}>
+  const row = mark.row;
+  return (
+    <Button
+      {...attributes}
+      kind="quiet"
+      label={mark.word}
+      refusal={row.refusal}
+      onPress={() => open(row)}
+    >
       {copy}
     </Button>
-  ) : (
-    <span {...attributes}>{copy}</span>
   );
 }
 
@@ -317,7 +323,6 @@ export function LineActions() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   return (
     <div data-line-doors="">
-      <RouteControlsOutlet slot="palette" />
       <RouteControlsOutlet />
       {!hasRouteControls && (
         <RouteHelpButton
@@ -327,7 +332,7 @@ export function LineActions() {
       )}
       <RecordedSourceChip />
       <span id="pe-feedback-cancel" />
-      <ChromeSettings word={compact} />
+      <PanelSettingsButton compact={compact} />
     </div>
   );
 }

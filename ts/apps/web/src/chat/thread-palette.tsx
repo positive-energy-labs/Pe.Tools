@@ -637,7 +637,6 @@ export function ThreadsSidebar({
   onWork,
   address,
   compactRows: compactRowsOverride,
-  searchSerial = 0,
   reading = false,
   ...verbs
 }: ThreadVerbs & {
@@ -654,14 +653,8 @@ export function ThreadsSidebar({
   primary?: boolean;
   /** The roster has not been read yet: empty means unknown, not "no threads". */
   reading?: boolean;
-  /** Bumped by Mod+K: focus this list's search (also on mount, for the narrow dialog). */
-  searchSerial?: number;
 }) {
   const navRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (searchSerial)
-      navRef.current?.querySelector<HTMLInputElement>("[data-list-bar] input")?.focus();
-  }, [searchSerial]);
   const host = useSurfaceHost();
   const works = useThreadWorks();
   const partial = partialWork(works.snapshot);

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import { useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import { pane, routeAddress, split } from "@pe/agent-contracts";
 import { GraphLayoutView, type GraphFrameAct } from "@pe/kit";
 import { EmptyState } from "@pe/kit/lang/empty";
@@ -12,7 +12,7 @@ import { TypedShell } from "#/shell/typed-shell";
 import { leasedRoute } from "#/shell/builtin-contributions";
 import { admittedRouterAddress } from "#/shell/typed-address";
 import { RetainedRoutes, useKernelFrame, useShellNavigation } from "#/shell/kernel-root";
-import { ShellLineScope } from "#/shell/line-scope";
+import { ShellLineScope, useShellLine } from "#/shell/line-scope";
 import { routeRegistry } from "#/route/registry";
 import { dockChatAddress } from "#/workbench/hosted-route";
 import { useThreadWorks } from "#/workbench/thread-work";
@@ -22,6 +22,8 @@ import { SHELL_REGIONS } from "#/route/teaching";
 import { FrameCompact, useCaptionVariables } from "./measure";
 import { useFrameSolve } from "./pose";
 import { SentenceLine } from "./line-sentence";
+import { ControlPanel } from "./panel";
+import { RegisterFind } from "./find";
 import { TrayChrome } from "#/navigation/window-chrome";
 import "./frame.css";
 import "./r4.css";
@@ -62,13 +64,18 @@ export function R4Frame(props: FrameProps) {
         <div ref={root.host} className="flex h-dvh min-h-0 min-w-0 flex-col">
           <TrayChrome />
           <SentenceLine />
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-app-content>
+          <div
+            className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden relative"
+            data-app-content
+          >
             {failure && (
               <p role="status" className="m-0 px-3 py-1">
                 {failure}
               </p>
             )}
             <Page {...props} />
+            <ControlPanel />
+            <RegisterFind />
           </div>
         </div>
       </ShellLineScope>
@@ -80,6 +87,8 @@ function Page(props: FrameProps) {
   const frame = useFrameSolve(SHEETS, "frame:r4");
   const parts = useDockParts(props, frame.dispatch);
   const place = useShellNavigation()?.active?.id;
+  const line = useShellLine();
+  const covered = !line.onTool || !!line.state.panel;
   const sheet = (content: ReactNode, block: ReactNode, id?: string | null) =>
     [
       <div className="flex min-h-0 min-w-0 flex-1 flex-col" style={placeMove(id)}>
@@ -92,7 +101,8 @@ function Page(props: FrameProps) {
     <div
       data-r4-desk=""
       data-surface="desk"
-      style={{ viewTransitionName: moveGroup.desk }}
+      inert={covered || !!line.state.find}
+      style={covered ? undefined : { viewTransitionName: moveGroup.desk }}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <div
@@ -146,7 +156,7 @@ function useDockParts(
   // A Work pressed on a closed document: its tool says what was kept and how to reconnect, while
   // the source row's remembered Work still finds that document closed. It follows the Place the
   // press opened, whatever conversation is selected.
-  const navigate = useNavigate();
+  const { desk } = useShellLine();
   const closed = tabs.closedWork;
   const works = useThreadWorks();
   const reconnect =
@@ -171,12 +181,7 @@ function useDockParts(
     peaHead: <div ref={setPeaHead} className="contents" />,
     tools: (
       <>
-        {reconnect && (
-          <ClosedWorkBand
-            closed={reconnect}
-            onOpen={() => void navigate({ to: "/$route", params: { route: "open" } })}
-          />
-        )}
+        {reconnect && <ClosedWorkBand closed={reconnect} onOpen={() => desk()} />}
         <BandDestination value={{ node: toolHead }}>
           <RetainedRoutes {...tabs} renderRoute={renderRoute} />
         </BandDestination>

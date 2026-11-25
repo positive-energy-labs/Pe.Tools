@@ -59,6 +59,7 @@ export function useThreadPresence(thread: string | null) {
   }, [thread]);
 }
 
+import { markSeen } from "#/navigation/notice-feed";
 import { cardOf, followNotices } from "./notice-follow";
 const ENABLED = "pe.notices.os";
 const BODY = 240;
@@ -100,7 +101,12 @@ export function OsNotices() {
       });
       os.onclick = () => {
         window.focus();
-        if (notice.href) window.location.assign(notice.href);
+        const href = notice.href;
+        void markSeen(notice.id, notice.revision)
+          .catch(console.error)
+          .finally(() => {
+            if (href) window.location.assign(href);
+          });
         os.close();
       };
     });

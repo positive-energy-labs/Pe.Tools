@@ -178,6 +178,7 @@ test.each(["live", "cold", "reordered", "gap"] as const)(
     let persisted: Parameters<typeof createShellState>[0]["initial"] = {
       places: { places: [tab], fields: { [first]: field } },
       selected: null,
+      delivered: {},
       seen: {},
       lineage: {},
     };

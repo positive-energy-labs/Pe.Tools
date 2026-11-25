@@ -305,7 +305,13 @@ test("HTTP unsaved Work survives workspace recreation under its SDK key", async 
     const store = fileRouteDocumentStore(stateFixture(join(directory, "work")));
     const shell = createShellState({
       incarnation: 1,
-      initial: { places: { places: [], fields: {} }, lineage: {}, selected: null, seen: {} },
+      initial: {
+        places: { places: [], fields: {} },
+        lineage: {},
+        selected: null,
+        delivered: {},
+        seen: {},
+      },
       persist: () => {},
     });
     const app = createPeRoutes({

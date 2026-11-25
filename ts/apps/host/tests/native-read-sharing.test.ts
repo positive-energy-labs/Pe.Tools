@@ -81,6 +81,7 @@ for (const stale of s3Cases)
           places: { places: [], fields: {} },
           lineage: {},
           selected: null,
+          delivered: {},
           seen: {},
         },
         persist: () => {},

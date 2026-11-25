@@ -39,6 +39,7 @@ type Threads = {
 };
 type Shared = {
   places: PlacesFile;
+  delivered: ShellRuns["delivered"];
   seen: ShellRuns["seen"];
   selected: string | null;
   lineage: Readonly<Record<string, number>>;
@@ -144,7 +145,12 @@ export function createShellState({ incarnation, initial, persist }: Options) {
     Inventory: { kind: "failure", error: "Inventory has not published" },
     Places: ok(shared.places),
     Work: { kind: "failure", error: "Work census has not published" },
-    Runs: ok({ rows: [], seen: shared.seen, delivery: { tray: false, looking: [] } }),
+    Runs: ok({
+      rows: [],
+      delivered: shared.delivered,
+      seen: shared.seen,
+      delivery: { tray: false, looking: [] },
+    }),
     Threads: ok({ heads: [], selected: shared.selected }),
   };
   let cut = cutOf((domain) => makeFrame(domain, bases, outcomes[domain]));
@@ -372,17 +378,17 @@ export function createShellState({ incarnation, initial, persist }: Options) {
       }
       case "see": {
         const runs = value(cut.Runs.outcome);
-        const records = new Map(Object.entries(shared.seen));
+        const records = new Map(Object.entries(shared[act.mark]));
         for (const { id, revision } of act.items) {
           if (!runs.rows.some((row) => row.key === id && row.revision === revision))
             return refuse("missing");
           if ((records.get(id) ?? -1) >= revision) return refuse("stale-revision");
           records.set(id, revision);
         }
-        const seen = Object.fromEntries(records);
+        const mark = { [act.mark]: Object.fromEntries(records) };
         return {
           kind: "committed",
-          bases: commit({ Runs: ok({ ...runs, seen }) }, { ...shared, seen }),
+          bases: commit({ Runs: ok({ ...runs, ...mark }) }, { ...shared, ...mark }),
         };
       }
     }
@@ -434,6 +440,7 @@ export function createShellState({ incarnation, initial, persist }: Options) {
         Threads: ok({ heads, selected: shared.selected, directory }),
         Runs: ok({
           rows: moved ? rows.filter((row) => Machine || !row.key.startsWith("machine:")) : rows,
+          delivered: shared.delivered,
           seen: shared.seen,
           delivery,
         }),

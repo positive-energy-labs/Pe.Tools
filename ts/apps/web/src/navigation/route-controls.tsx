@@ -2,7 +2,6 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -11,10 +10,9 @@ import {
 import { createPortal } from "react-dom";
 import { useRouterState } from "@tanstack/react-router";
 import { routePath } from "./model";
-import { useKernelFrame } from "#/shell/kernel-root";
 import { attachLeaseChild } from "#/shell/contributions";
 
-export type RouteControlName = "controls" | "lamp" | "palette" | "inspector";
+export type RouteControlName = "controls" | "lamp" | "inspector";
 type Slot = {
   band: HTMLElement | null;
   setBand: (node: HTMLElement | null) => void;
@@ -23,29 +21,12 @@ type Slot = {
   claim: (slot: RouteControlName, owner: symbol) => void;
   release: (slot: RouteControlName, owner: symbol) => void;
   setElement: (slot: RouteControlName, element: HTMLElement | null) => void;
-  /** The primary route's page palette (Ctrl+K): its open state and its own setter. */
-  pagePalette: PagePalette | null;
-  setPagePalette: (palette: PagePalette) => void;
-  clearPagePalette: (owner: symbol) => void;
-  /** The shell's global palette (Ctrl+Shift+K). */
-  globalOpen: boolean;
-  setGlobalOpen: (open: boolean) => boolean;
-  drawerOpen: boolean;
-  setDrawerOpen: (open: boolean) => void;
-  dockHost: HTMLDivElement | null;
-  setDockHost: (host: HTMLDivElement | null) => void;
-  pinned: boolean;
-  setPinned: (pinned: boolean | ((prior: boolean) => boolean)) => void;
 };
-type PagePalette = { owner: symbol; open: boolean; set: (open: boolean) => void };
 const Context = createContext<Slot | null>(null);
 export const BandDestination = createContext<{ node: HTMLElement | null } | null>(null);
 /** The shell owns the band outlet. Routes cannot claim or replace the Situation slot. */
 export function BandOutlet({ className }: { className?: string }) {
   return <div ref={useContext(Context)?.setBand} className={className} />;
-}
-export function useHasBand() {
-  return useContext(Context)?.band != null;
 }
 export function RouteBand({ route, children }: { route: string; children: ReactNode }) {
   const shell = useContext(Context),
@@ -72,46 +53,9 @@ export function RouteBand({ route, children }: { route: string; children: ReactN
   return target && host ? createPortal(children, host) : null;
 }
 export function RouteControlsProvider({ children }: { children: ReactNode }) {
-  const shell = useKernelFrame();
-  // Chrome state has one owner, the kernel frame; there is no local second spelling (wave 5, C4).
-  if (!shell) throw Error("Route controls are outside the shell kernel");
-  const { frame, view } = shell;
-  const chrome = shell.snapshot.chrome;
   const [band, setBand] = useState<HTMLElement | null>(null);
   const [elements, setElements] = useState<Slot["elements"]>({});
   const [owners, setOwners] = useState<Slot["owners"]>({});
-  const setDrawerOpen = useCallback(
-    (value: boolean) => {
-      frame.dispatch(frame.view(), { kind: "drawer", value });
-    },
-    [frame],
-  );
-  const [pagePalette, setPagePalette] = useState<PagePalette | null>(null);
-  const clearPagePalette = useCallback(
-    (owner: symbol) => setPagePalette((prior) => (prior?.owner === owner ? null : prior)),
-    [],
-  );
-  const setGlobalOpen = useCallback(
-    (value: boolean) => {
-      return frame.dispatch(view, { kind: "palette", value }).kind === "applied";
-    },
-    [frame, view],
-  );
-  // One palette at a time: a page palette opening by its own key closes the global one.
-  const pageOpen = pagePalette?.open ?? false;
-  useEffect(() => {
-    if (pageOpen && chrome.palette) setGlobalOpen(false);
-  }, [pageOpen, chrome.palette, setGlobalOpen]);
-  const [dockHost, setDockHost] = useState<HTMLDivElement | null>(null);
-  const setPinned: Slot["setPinned"] = useCallback(
-    (next) => {
-      frame.dispatch(view, {
-        kind: "pinned",
-        value: typeof next === "function" ? next(chrome.pinned) : next,
-      });
-    },
-    [frame, view, chrome.pinned],
-  );
   const setElement = useCallback(
     (slot: RouteControlName, element: HTMLElement | null) =>
       setElements((prior) => (prior[slot] === element ? prior : { ...prior, [slot]: element })),
@@ -137,93 +81,16 @@ export function RouteControlsProvider({ children }: { children: ReactNode }) {
         owners,
         claim,
         release,
-        pagePalette,
-        setPagePalette,
-        clearPagePalette,
-        globalOpen: chrome.palette,
-        setGlobalOpen,
-        drawerOpen: chrome.drawer,
-        setDrawerOpen,
-        dockHost,
-        setDockHost,
-        pinned: chrome.pinned,
-        setPinned,
       }}
     >
       {children}
     </Context>
   );
 }
-export function SituationPinnedControl() {
-  const context = useContext(Context);
-  return <div ref={context?.setDockHost} className="pe-situation-dock" />;
-}
-export function useSituationDock() {
-  const context = useContext(Context);
-  if (!context) throw new Error("SituationDrawer requires RouteControlsProvider");
-  return { dockHost: context.dockHost, pinned: context.pinned, setPinned: context.setPinned };
-}
-export function usePagePaletteOpen() {
-  return useContext(Context)?.pagePalette?.open ?? false;
-}
-/**
- * Publish the real picker: its lifecycle and its setter, so the shell can open it from the bar
- * and close it when the global palette opens. Hidden Activities release the primary route claim.
- */
-export function usePublishPagePalette(route: string, open: boolean, set: (open: boolean) => void) {
-  const context = useContext(Context);
-  const primary = useIsPrimaryRoute(route);
-  const owner = useRef(Symbol(route)).current;
-  const setter = useRef(set);
-  setter.current = set;
-  const publish = context?.setPagePalette;
-  const clear = context?.clearPagePalette;
-  useEffect(() => {
-    if (!primary || !publish || !clear) return;
-    // Lease gate FIRST: attach before publishing, so a retired route's
-    // effect can never republish its palette into the shell.
-    const detach = attachLeaseChild(route, "palette:page", () => clear(owner));
-    if (detach === null) return;
-    publish({ owner, open, set: (next) => setter.current(next) });
-    return () => {
-      detach?.();
-      clear(owner);
-    };
-  }, [primary, open, publish, clear, owner, route]);
-}
-/** The shell's one palette state: at most one of the page palette and the global palette is open. */
-export function usePalette() {
-  const context = useContext(Context);
-  if (!context) throw new Error("usePalette requires RouteControlsProvider");
-  const { pagePalette, globalOpen, setGlobalOpen } = context;
-  const open: "page" | "global" | null = pagePalette?.open ? "page" : globalOpen ? "global" : null;
-  return {
-    open,
-    /** The current route publishes a page palette the bar may open. */
-    hasPage: pagePalette != null,
-    show(kind: "page" | "global") {
-      if (setGlobalOpen(kind === "global")) pagePalette?.set(kind === "page");
-    },
-    hide() {
-      if (setGlobalOpen(false)) pagePalette?.set(false);
-    },
-  };
-}
 export function useSituationPresentation(route: string) {
   const slot = useContext(Context);
   const primary = useIsPrimaryRoute(route);
-  return !primary || !slot?.band || slot.drawerOpen;
-}
-export function useDrawerPresentation(requested: boolean) {
-  const slot = useContext(Context);
-  const setOpen = slot?.setDrawerOpen;
-  useEffect(() => {
-    setOpen?.(requested);
-  }, [requested, setOpen]);
-  useEffect(() => {
-    return () => setOpen?.(false);
-  }, [setOpen]);
-  return slot?.drawerOpen ?? requested;
+  return !primary || !slot?.band;
 }
 export function useRouteControlPresence(slot: RouteControlName) {
   return Boolean(useContext(Context)?.owners[slot]);

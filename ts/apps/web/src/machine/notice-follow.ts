@@ -1,7 +1,7 @@
 import type { MachineNotice, RegisterRow } from "@pe/agent-contracts";
 import { peClient } from "#/host/pe-client";
 import { shellReadings } from "#/host/resource-stream";
-import { currentRegister, isUnseen } from "#/navigation/notice-feed";
+import { cardDue, currentRegister } from "#/navigation/notice-feed";
 
 export function followNotices(surface: "tray" | "browser", onRow: (row: RegisterRow) => void) {
   const readings = shellReadings();
@@ -20,22 +20,23 @@ export function followNotices(surface: "tray" | "browser", onRow: (row: Register
         const current = currentRegister(readings.read());
         if (!active || !current || current.delivery.tray !== (surface === "tray")) return;
         const rows = current.rows
-          .filter((row) => isUnseen(current, row))
+          .filter(
+            (row) =>
+              cardDue(current, row) &&
+              (row.threadId === null || !current.delivery.looking.includes(row.threadId)),
+          )
           .sort((a, b) => Number(b.delivery === "ask") - Number(a.delivery === "ask"))
           .slice(0, 200);
         if (!rows.length) return;
         const result = await peClient.call("places.put", {
           body: {
             kind: "see",
+            mark: "delivered",
             reads: { Runs: current.basis },
             items: rows.map(({ key, revision }) => ({ id: key, revision })),
           },
         });
-        if (active && result.kind === "committed") {
-          for (const row of rows)
-            if (row.threadId === null || !current.delivery.looking.includes(row.threadId))
-              onRow(row);
-        }
+        if (active && result.kind === "committed") rows.forEach((row) => onRow(row));
       } while (active && dirty);
     } finally {
       running = false;

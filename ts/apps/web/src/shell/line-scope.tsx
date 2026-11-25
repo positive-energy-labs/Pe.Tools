@@ -3,6 +3,7 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
   documentKeyCodec,
   placeCarry,
+  navigationSnapshotSchema,
   routeOf,
   shellWorkSchema,
   type ThreadTab,
@@ -16,10 +17,11 @@ import { publicRoutes } from "#/route/route-discovery";
 import { rawQuery } from "#/route/url";
 import { useShellNavigation } from "./places-navigation";
 import { useKernelFrame } from "./kernel-scope";
-import { line, LINE_START } from "./line";
+import { chordOf, line, lineMove, LINE_START, type LineEvent, type PanelPage } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
 import { admittedRouterAddress } from "./typed-address";
 import { stagesOf, tabTitle } from "./places";
+import { DeskAct } from "./desk-act";
 
 const LineContext = createContext<ReturnType<typeof useLineValue> | null>(null);
 export function useShellLine() {
@@ -30,13 +32,25 @@ export function useShellLine() {
 
 export function ShellLineScope({ compact, children }: { compact: boolean; children: ReactNode }) {
   const value = useLineValue(compact);
-  return <LineContext value={value}>{children}</LineContext>;
+  return (
+    <LineContext value={value}>
+      <DeskAct value={value.desk}>{children}</DeskAct>
+    </LineContext>
+  );
 }
 
 function useLineValue(compact: boolean) {
   const [state, send] = useReducer(line, LINE_START);
   const nav = useShellNavigation();
   const cut = useKernelFrame()?.snapshot.cut ?? null;
+  const threads = cut?.Threads.outcome;
+  const threadState =
+    threads?.kind === "success" && typeof threads.value === "object" ? threads.value : null;
+  const thread = threadState && "selected" in threadState ? threadState.selected : null;
+  const directory =
+    threadState && "directory" in threadState
+      ? (navigationSnapshotSchema.shape.threads.safeParse(threadState.directory).data ?? [])
+      : [];
   const router = useRouter();
   const location = useRouterState({ select: (s) => s.location });
   const { remote } = useEnvironmentAccess();
@@ -78,6 +92,7 @@ function useLineValue(compact: boolean) {
   );
   const revits = sessions.map((session) => ({
     id: session.sessionId,
+    year: session.year,
     title: session.year ? "Revit " + session.year : "Revit",
     label:
       session.sdkSessionId ?? (session.processId === null ? undefined : "pid " + session.processId),
@@ -95,7 +110,7 @@ function useLineValue(compact: boolean) {
     work?.kind === "success" ? (shellWorkSchema.safeParse(work.value).data?.works ?? []) : [];
   const workRow = works.find((row) => row.id === nav?.currentWork);
   const pea = register?.rows.find(
-    (row) => row.threadId === location.search.thread && row.key.startsWith("thread:"),
+    (row) => thread != null && row.threadId === thread && row.key.startsWith("thread:"),
   );
   const damage = register?.rows.find(
     (row) => row.key.startsWith("machine:") && row.group === "failed",
@@ -154,16 +169,19 @@ function useLineValue(compact: boolean) {
         : null,
   });
 
-  const tools = publicRoutes.entries().flatMap(({ manifest }) => {
+  const allTools = publicRoutes.entries().flatMap(({ manifest }) => {
     const route = routeOf(manifest.key);
     return route &&
       route !== "chat" &&
       route !== "home" &&
+      route !== "open" &&
+      route !== "settings" &&
       manifest.directory?.listed !== false &&
-      !nav?.tabs.some((tab) => tab.route === route)
-      ? [{ route, name: manifest.name }]
+      manifest.directory?.exposure === "Main"
+      ? [{ route, name: manifest.name, needs: manifest.needs }]
       : [];
   });
+  const tools = allTools.filter(({ route }) => !nav?.tabs.some((tab) => tab.route === route));
   const places = [...(nav?.tabs ?? [])]
     .sort(
       (a, b) =>
@@ -184,37 +202,51 @@ function useLineValue(compact: boolean) {
     });
   const refusal = (slot: SlotName) =>
     slot === "subject" && !subject ? "The subject list is still opening" : null;
+  const onTool = location.pathname !== "/";
+  const act = (event: LineEvent) => {
+    const step = lineMove(state, event, onTool);
+    if (step) move(step.move, () => send(event), { way: step.way });
+    else send(event);
+  };
   const openPicker = (slot: SlotName) => {
     setPickerRevit(null);
-    send({ kind: "slot", slot, refusal: refusal(slot) });
+    act({ kind: "slot", slot, refusal: refusal(slot) });
   };
   const hasSubject = sentence.parts.some(
     (part) => part.kind === "slot" && part.slot.name === "subject",
   );
   useEffect(() => {
-    if (!hasSubject) return;
     const onKey = (event: KeyboardEvent) => {
-      if (
-        event.key.toLowerCase() !== "k" ||
-        !(event.ctrlKey || event.metaKey) ||
-        event.altKey ||
-        event.shiftKey ||
-        event.defaultPrevented
-      )
+      if (event.defaultPrevented) return;
+      const chord = chordOf(event);
+      if (!chord && (event.key !== "Escape" || state.picker || (!state.panel && !state.find)))
         return;
       event.preventDefault();
       event.stopPropagation();
-      send({
-        kind: "slot",
-        slot: "subject",
-        refusal: subject ? null : "The subject list is still opening",
-      });
+      if (chord === "desk") act({ kind: "desk" });
+      else if (chord === "link") act({ kind: "find-open", text: window.location.href });
+      else if (chord === "find") act({ kind: state.find ? "find-close" : "find-open" });
+      else if (chord === "subject" && hasSubject) openPicker("subject");
+      else if (chord === "subject") act({ kind: "find-open" });
+      else act({ kind: "escape" });
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [hasSubject, subject]);
+  });
+  const openPanel = (page: PanelPage, focus?: string | null) => act({ kind: "panel", page, focus });
   return {
     state,
+    onTool,
+    register,
+    works,
+    directory,
+    allTools,
+    document: picked,
+    allDocuments: documents.map((doc) => ({ ...doc, here: doc.key === key })),
+    openPanel,
+    closePanel: () => act({ kind: "address" }),
+    closeFind: () => act({ kind: "find-close" }),
+    desk: (focus?: string | null) => openPanel("documents", focus),
     sentence,
     places,
     tools,
@@ -262,10 +294,27 @@ function useLineValue(compact: boolean) {
       search.set("stage", id);
       address.write(search, "push");
     },
-    select: (tab: ThreadTab) => move("open", () => void nav?.select(tab), { settle: true }),
+    select: (tab: ThreadTab) =>
+      move(
+        "open",
+        () => {
+          send({ kind: "address" });
+          void nav?.select(tab);
+        },
+        { settle: true },
+      ),
     closePlace: (tab: ThreadTab) => void nav?.close(tab),
     duplicate: () => void nav?.duplicate(),
-    openTool: (route: NonNullable<ReturnType<typeof routeOf>>) =>
-      move("open", () => void nav?.open(route), { settle: true }),
+    openTool: (route: NonNullable<ReturnType<typeof routeOf>>, target?: string) =>
+      move(
+        "open",
+        () => {
+          send({ kind: "address" });
+          void nav?.open(route, undefined, target ? { target } : undefined);
+        },
+        { settle: true },
+      ),
   };
 }
+
+export type ShellLine = ReturnType<typeof useShellLine>;

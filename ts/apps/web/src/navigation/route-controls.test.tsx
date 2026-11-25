@@ -10,7 +10,7 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
-import { RouteBand, BandOutlet, RouteControlsProvider, usePalette } from "./route-controls";
+import { RouteBand, BandOutlet, RouteControlsProvider } from "./route-controls";
 import { ShellKernelRoot } from "#/shell/kernel-root";
 import { TypedShell } from "../shell/typed-shell";
 import { route, paneLayout, scrollBody } from "@pe/web-kernel/route";
@@ -18,35 +18,6 @@ import { module as families } from "../families/route";
 import { workFingerprintSchema } from "@pe/agent-contracts";
 
 afterEach(cleanup);
-
-test("the frame refuses a palette command retained from an older chrome view", async () => {
-  let commands: ReturnType<typeof usePalette> | undefined;
-  function Probe() {
-    const palette = usePalette();
-    commands = palette;
-    return <output>{palette.open ?? "closed"}</output>;
-  }
-  const root = createRootRoute({
-    component: () => (
-      <ShellKernelRoot>
-        <RouteControlsProvider>
-          <Probe />
-        </RouteControlsProvider>
-      </ShellKernelRoot>
-    ),
-  });
-  const router = createRouter({ routeTree: root, history: createMemoryEntryHistory() });
-  await router.load();
-  const view = render(<RouterProvider router={router} />);
-  const original = commands;
-  if (!original) throw Error("The chrome view did not mount");
-  act(() => original.show("global"));
-  expect(view.getByText("global")).toBeDefined();
-  act(() => original.hide());
-  expect(view.getByText("global")).toBeDefined();
-  act(() => commands?.hide());
-  expect(view.getByText("closed")).toBeDefined();
-});
 
 test("two mounted typed routes publish only the addressed route's band", async () => {
   const modules = ["duct-systems", "fans"].map((key) =>
@@ -84,7 +55,7 @@ test("two mounted typed routes publish only the addressed route's band", async (
   );
   const bands = view.container.querySelectorAll('[data-slot="situation-band"]');
   expect(bands).toHaveLength(1);
-  expect(bands[0]!.textContent).toContain("duct-systems");
+  expect(bands[0]?.getAttribute("aria-label")).toBe("Situation");
   expect(view.container.querySelector('[data-slot="timeline-head"]')).toBeNull();
 });
 
@@ -94,7 +65,9 @@ test("the shell attaches only its current owner's host across retained route swi
     return (
       <ShellKernelRoot>
         <RouteControlsProvider>
-          <BandOutlet />
+          <div data-testid="band">
+            <BandOutlet />
+          </div>
           {(["duct-systems", "fans"] as const).map((route) => (
             <Activity key={route} mode={path === `/${route}` ? "visible" : "hidden"}>
               <RouteBand route={route}>
@@ -116,7 +89,8 @@ test("the shell attaches only its current owner's host across retained route swi
   });
   await router.load();
   const view = render(<RouterProvider router={router} />);
-  const outlet = view.container.querySelector(".pe-appbar-situation")!;
+  const outlet = view.getByTestId("band").firstElementChild;
+  if (!outlet) throw Error("The band outlet did not mount");
   expect(outlet.textContent).toBe("duct-systems controls");
   expect(view.container.querySelectorAll('[data-slot="situation-band"]')).toHaveLength(1);
   const firstHost = outlet.firstElementChild!;
@@ -174,9 +148,7 @@ test("a host route with no Work draws one band and no Timeline", async () => {
   await waitFor(() =>
     expect(view.container.querySelectorAll('[data-slot="situation-band"]')).toHaveLength(1),
   );
-  expect(view.container.querySelector('[data-slot="situation-band"]')!.textContent).toContain(
-    "Pea",
-  );
+  expect(view.getByRole("region", { name: "Situation" })).toBeTruthy();
   expect(view.container.querySelector('[data-slot="timeline-head"]')).toBeNull();
   expect(view.container.textContent).not.toContain("No activity yet");
 });

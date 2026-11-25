@@ -43,8 +43,8 @@ export type RouteInvocation = Readonly<{ [invocation]: true }>;
 export type PlacePublication = Parameters<typeof useRouteViewBridge>[0];
 type FrameDispatch = Readonly<{ kind: "applied" | "stale" }>;
 
-type ChromeInput = Readonly<{ drawer: boolean; pinned: boolean; palette: boolean }>;
-type FrameAct = { kind: "drawer" | "pinned" | "palette"; value: boolean };
+type ChromeInput = Readonly<{ drawer: boolean; pinned: boolean }>;
+type FrameAct = { kind: "drawer" | "pinned"; value: boolean };
 type NativeBasis = Readonly<{ cut: ShellCut | null; fresh: boolean }>;
 const inventoryKeys = z.object({
   documents: z.array(z.object({ key: documentKeySchema })),
@@ -198,7 +198,7 @@ export function createShellKernel(options: {
   let error: string | null = null;
   let saving = false;
   let hasSecondary = false;
-  let chrome: ChromeInput = { drawer: false, pinned: false, palette: false };
+  let chrome: ChromeInput = { drawer: false, pinned: false };
   let current: VersionedFrameView;
   let version = 0;
   let entry: Readonly<{ id: string }> = Object.freeze({ id: "" });

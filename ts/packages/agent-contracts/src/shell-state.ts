@@ -20,6 +20,7 @@ const reads = z.partialRecord(domain, shellBasisSchema);
 
 export const shellRunsSchema = z.strictObject({
   rows: z.array(registerRowSchema),
+  delivered: z.record(z.string(), counter),
   seen: z.record(z.string(), counter),
   delivery: z.strictObject({ tray: z.boolean(), looking: z.array(z.string()) }),
 });
@@ -40,6 +41,7 @@ export const shellActSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("select-thread"), reads, thread: z.string().min(1).nullable() }),
   z.strictObject({
     kind: z.literal("see"),
+    mark: z.enum(["delivered", "seen"]),
     reads,
     items: z
       .array(z.strictObject({ id: z.string().min(1), revision: counter }))

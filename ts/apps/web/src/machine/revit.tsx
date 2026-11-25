@@ -3,7 +3,7 @@ import type { Machine, MachineSession } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 import { PidChip } from "#/components/lang/process";
 import { useLifecycle } from "./lifecycle";
-import { useDestination } from "#/navigation/state";
+import { useDesk } from "#/shell/desk-act";
 import { BootstrapAlignment } from "./bootstrap";
 import {
   custodyOf,
@@ -57,15 +57,17 @@ export function RevitGroup({
   refusal: string | null;
   session?: string;
 }) {
-  const go = useDestination();
+  const desk = useDesk();
   const sessions = machine.revit.sessions;
   const selected = session ? sessions?.filter((entry) => keyOf(entry) === session) : sessions;
   return (
     <div className="flex flex-col gap-2" aria-label="Revit runtime">
       <BootstrapAlignment machine={machine} refusal={refusal} />
-      <Button kind="quiet" label="Open documents and binding" onClick={() => go("/open")}>
-        Open documents and binding
-      </Button>
+      {desk && (
+        <Button kind="quiet" label="Show the desk" onClick={() => desk(session)}>
+          Show the desk
+        </Button>
+      )}
       {sessions === null ? (
         <p data-tone="caution">
           {machine.legs.sessions?.error ?? "The Revit census has not been read."}

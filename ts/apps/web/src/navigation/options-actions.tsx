@@ -13,9 +13,9 @@ export function SettingsActions({ close }: { close?: () => void }) {
   };
   return (
     <div className="flex flex-col gap-1" aria-label="Settings commands">
-      <RouteControlsOutlet slot="inspector" className="pe-settings-row" />
+      <RouteControlsOutlet slot="inspector" />
       {!inspector && (
-        <span className="pe-settings-row">
+        <span>
           <Button
             kind="quiet"
             label="Inspector"
@@ -26,7 +26,7 @@ export function SettingsActions({ close }: { close?: () => void }) {
           </Button>
         </span>
       )}
-      <span className="pe-settings-row">
+      <span>
         <HotkeyCommand
           bind={false}
           label="Feedback"

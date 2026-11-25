@@ -22,6 +22,7 @@ import { useAction } from "#/actions/use-action";
 import { followBeat } from "#/host/resource-stream";
 import { peClient } from "#/host/pe-client";
 import { cardOf, followNotices } from "./notice-follow";
+import { markSeen } from "#/navigation/notice-feed";
 import { AutomaticUpdates } from "./update";
 import { NoticePreview } from "./notice-preview";
 
@@ -133,13 +134,17 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
     setElapsed(0);
     setError(null);
   };
-  const open = () =>
+  const see = () => void markSeen(item.id, item.revision).catch(console.error);
+  const open = () => {
+    see();
     close(
       item.href && openFullWindow(item.href) ? { type: "notice-hide" } : { type: "notice-panel" },
     );
+  };
   const act = item.act;
   /** A failure's door opens in the tray panel at that route; the card steps aside. */
   const door = (href: string) => {
+    see();
     close({ type: "notice-panel", url: href });
   };
   return (

@@ -76,6 +76,7 @@ export function SettingsBody({
   group,
   session,
   onGroup,
+  appearance = true,
 }: {
   reading: Reading<Machine>;
   fixture: boolean;
@@ -83,6 +84,7 @@ export function SettingsBody({
   /** The addressed group; `null` is every group folded, absent is no address (the tray). */
   group?: GroupKey | null;
   session?: string;
+  appearance?: boolean;
   onGroup?: (group: GroupKey | null) => void;
 }) {
   const machine = machineOf(reading);
@@ -173,12 +175,16 @@ export function SettingsBody({
             body: <OsNoticeSettings />,
           },
         ]),
-    {
-      key: "appearance",
-      label: "Appearance",
-      state: "theme",
-      body: <SettingsProjection />,
-    },
+    ...(appearance
+      ? [
+          {
+            key: "appearance",
+            label: "Appearance",
+            state: "theme",
+            body: <SettingsProjection />,
+          },
+        ]
+      : []),
   ];
   // An address names the group (`null`: all folded); without one (the tray), what waits opens, else
   // the first header that disagrees. The Page owns every subsequent choice.
@@ -210,7 +216,7 @@ export function SettingsBody({
         groups={groups}
       />
       <Diagnostics />
-      <SettingsActions />
+      {appearance && <SettingsActions />}
     </div>
   );
 }

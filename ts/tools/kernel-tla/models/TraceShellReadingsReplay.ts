@@ -28,7 +28,13 @@ const shellEvents = z
     z.looseObject({
       kind: z.string(),
       applying: z.boolean().optional(),
-      act: z.looseObject({ kind: z.string(), places: z.array(z.unknown()).optional() }).optional(),
+      act: z
+        .looseObject({
+          kind: z.string(),
+          mark: z.enum(["delivered", "seen"]).optional(),
+          places: z.array(z.unknown()).optional(),
+        })
+        .optional(),
       lineage: z
         .array(z.looseObject({ kind: z.string(), toKey: z.string().optional() }))
         .optional(),
@@ -83,7 +89,10 @@ const abort = events.findIndex(
 );
 const see = events.findIndex(
   (event) =>
-    event.kind === "shell-act" && event.act?.kind === "see" && event.result?.kind === "committed",
+    event.kind === "shell-act" &&
+    event.act?.kind === "see" &&
+    event.act.mark === "delivered" &&
+    event.result?.kind === "committed",
 );
 const runsCommit = events.findLastIndex(
   (event, index) =>
@@ -111,7 +120,7 @@ if (
   fullTabs === undefined
 )
   throw Error(
-    "Shell capture needs a refused act and dispatch inside a Save As window, an aborted window, committed empty and non-empty tab lists, and a committed see",
+    "Shell capture needs a refused act and dispatch inside a Save As window, an aborted window, committed empty and non-empty tab lists, and a committed delivery mark",
   );
 // The unchecked mutants flip a success to a refusal the code can give, but only inside a
 // pending Save As: a model that accepts it anywhere is the P0-12 false green.
@@ -164,7 +173,8 @@ const model = [
     (runsCommit + 1) +
     "].transfer.frames[" +
     (runsFrame + 1) +
-    "].outcome.value.seen = [k \\in {} |-> k]]",
+    "].outcome.value.delivered = [k \\in {} |-> k]]",
+  `DeliveryMarksSeen == [Events EXCEPT ![${runsCommit + 1}].transfer.frames[${runsFrame + 1}].outcome.value.seen = Events[${runsCommit + 1}].transfer.frames[${runsFrame + 1}].outcome.value.delivered]`,
   `UnwrittenTabs == [Events EXCEPT ![${emptyTabs + 1}].act.places = Events[${fullTabs + 1}].act.places]`,
   ...(chain ? [`MissingIntermediate == [Events EXCEPT ![${index + 1}].lineage = Tail(@)]`] : []),
   ...(delta >= 0 ? [gap] : []),
@@ -202,6 +212,7 @@ const files = {
       "UnbumpedMerge",
       "UnwrittenTabs",
       "UnwrittenSee",
+      "DeliveryMarksSeen",
       "OpenWindow",
     ].map((mutant) => [
       name + "__Mutant_" + mutant + ".cfg",

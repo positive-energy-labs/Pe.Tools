@@ -1,0 +1,229 @@
+[data-r4-panel] {
+  --panel-measure: 920px;
+  --panel-side: 16px;
+  padding-top: calc(var(--gutter) * 1.5);
+  background: var(--pe-desk);
+}
+
+/* -- the index tabs, aligned to the sheet's left edge ------------------------------------------ */
+[data-panel-tabs] {
+  flex: none;
+  width: min(100% - var(--panel-side) * 2, var(--panel-measure));
+  margin-inline: auto;
+  padding-inline-start: 10px;
+}
+/* On the Desk the pressed tab is the desk ground itself: there is no sheet to join. */
+[data-panel="documents"] [data-panel-tabs] [data-index-tabs] {
+  --index-tab-on: var(--pe-desk);
+}
+[data-panel="documents"] [data-panel-tabs] {
+  /* The Desk keeps its own full-width body; its tabs align with the desk's table. */
+  width: min(100% - var(--panel-side) * 2, 76rem);
+  border-bottom: 1px solid var(--pe-edge);
+}
+[data-panel-body] {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* -- one page: the sheet, centred, and the desk gutter on its left ---------------------------- */
+[data-panel-page] {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, var(--panel-measure)) minmax(0, 1fr);
+  padding-inline: var(--panel-side);
+}
+[data-panel-sheet] {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+[data-panel-scroll] {
+  overscroll-behavior: contain;
+}
+[data-panel-sheet] [data-r4-tutorial] {
+  padding: 24px 32px 40px;
+}
+
+[data-timetable] {
+  --tt-cols: minmax(9rem, 15rem) minmax(0, 1fr) 4.5rem minmax(0, auto);
+  display: flex;
+  flex-direction: column;
+  max-width: 76rem;
+  width: 100%;
+  margin-inline: auto;
+}
+[data-tt-row] {
+  display: grid;
+  grid-template-columns: var(--tt-cols);
+  align-items: center;
+  column-gap: calc(var(--gutter) * 2);
+  min-height: 2.75rem;
+  padding-inline: var(--gutter);
+}
+[data-tt-group] {
+  display: flex;
+  flex-direction: column;
+  padding-top: calc(var(--gutter) * 1.5);
+}
+[data-tt-head] {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--gutter) * 1.5);
+  min-height: 2.25rem;
+  padding-inline: var(--gutter) 0;
+  border-bottom: 1px solid var(--pe-edge);
+}
+[data-tt-head] b {
+  font-family: var(--font-display);
+  font-size: var(--type-title-size);
+  font-weight: var(--weight-strong);
+}
+[data-tt-row] {
+  border-bottom: 1px solid color-mix(in oklab, var(--pe-edge) 60%, transparent);
+}
+[data-tt-row][data-here] {
+  background: var(--pe-select);
+}
+[data-tt-doc] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-tt-verbs] {
+  display: flex;
+  justify-content: flex-end;
+}
+[data-timetable] [data-mono] {
+  font-family: var(--font-mono);
+  font-weight: var(--weight-mono);
+  font-size: var(--type-small-size);
+  color: var(--pe-ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-cards] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gutter);
+  min-width: 0;
+  padding-block: 6px;
+}
+/* A tool on the table is a card: page, lifted, laid a little askew. */
+[data-tool-card] {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0;
+  width: 9.5rem;
+  min-height: 3.25rem;
+  padding: 0.35rem 0.6rem;
+  /* The kit's card material, in its tokens (the Place card owns the element): laid askew at rest,
+     straightened and lifted under the pointer, pressed flat, held when picked up. */
+  background: var(--pe-sheet);
+  box-shadow: var(--edge-ring), var(--elevation-1);
+  cursor: grab;
+  transition:
+    transform var(--motion-control) var(--ease-settle),
+    translate var(--motion-release) var(--ease-settle),
+    box-shadow var(--motion-release) var(--ease-settle);
+}
+[data-tool-card][data-fresh] {
+  box-shadow: var(--edge-ring);
+  background: var(--pe-desk);
+}
+[data-tool-card][data-tilt="0"] {
+  transform: rotate(-1.1deg);
+}
+[data-tool-card][data-tilt="1"] {
+  transform: rotate(0.8deg) translateY(2px);
+}
+[data-tool-card][data-tilt="2"] {
+  transform: rotate(-0.4deg) translateY(-1px);
+}
+[data-tool-card]:is(:hover, :focus-visible) {
+  transform: none;
+  translate: 0 var(--lift-travel);
+  transition-duration: var(--motion-control);
+}
+[data-tool-card]:hover {
+  box-shadow: var(--edge-ring), var(--elevation-2);
+}
+[data-tool-card]:active {
+  translate: 0 var(--press-travel);
+  box-shadow: var(--edge-ring), var(--elevation-0);
+  transition-duration: var(--motion-press);
+}
+[data-tool-card][aria-pressed="true"] {
+  transform: rotate(-2deg);
+  translate: 0 -5px;
+  box-shadow:
+    0 0 0 1.5px var(--pe-ink),
+    var(--elevation-3);
+}
+[data-tool-card] > b {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-card-page],
+[data-card-subject] {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-small-size);
+  color: var(--pe-ink-2);
+}
+[data-tt-back] {
+  align-self: center;
+}
+[data-timetable] {
+  padding: var(--gutter);
+}
+[data-run-row] {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1.2fr) minmax(4rem, 0.4fr) minmax(0, 0.8fr) minmax(0, 2fr);
+  align-items: center;
+  gap: var(--gutter);
+  padding-inline: var(--gutter);
+  border-bottom: 1px solid var(--pe-line);
+}
+[data-unread-word] {
+  color: var(--pe-ink-2);
+  margin-inline-start: var(--gutter);
+}
+[data-settings-page] {
+  display: grid;
+  gap: calc(var(--gutter) * 2);
+  padding: calc(var(--gutter) * 2);
+}
+[data-settings-page] h2 {
+  margin: 0 0 var(--gutter);
+}
+@media (max-width: 720px) {
+  [data-timetable] {
+    --tt-cols: minmax(5rem, 1fr) minmax(0, 2fr) auto;
+  }
+  [data-run-row] {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  [data-run-row] > :nth-child(3) {
+    display: none;
+  }
+  [data-run-row] > :nth-child(4) {
+    grid-column: 1 / -1;
+    padding-bottom: 0.25rem;
+  }
+}
