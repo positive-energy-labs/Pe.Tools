@@ -1,4 +1,4 @@
-import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey, fixtureFence } from "../../agent-contracts/tests/document-fixture.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { buildCapabilities } from "../src/pea/capabilities.ts";
@@ -23,6 +23,12 @@ test.each(["read", "do"])(
     vi.stubEnv("PE_CONTEXT", "test-context");
     const key = "script:@demo/src/Run.cs";
     const ref = { session: "s", openId: "brodie-lifetime" };
+    const destination = {
+      kind: "document",
+      ref,
+      key: fixtureDocumentKey(ref),
+      fence: fixtureFence(ref),
+    };
     const operations = hostOpCatalog.filter((op) => op.key === "scripting.execute");
     let helperVersion = 1;
     const bundle = (version: number) => ({
@@ -125,6 +131,7 @@ test.each(["read", "do"])(
                 {
                   openId: "chadds-lifetime",
                   key: fixtureDocumentKey({ session: "s", openId: "chadds-lifetime" }),
+                  fence: fixtureFence({ session: "s", openId: "chadds-lifetime" }),
                   title: "Chadds",
                   isActive: true,
                   isFamilyDocument: false,
@@ -132,6 +139,7 @@ test.each(["read", "do"])(
                 {
                   key: fixtureDocumentKey(ref),
                   openId: ref.openId,
+                  fence: destination.fence,
                   title: "Brodie",
                   isActive: false,
                   isFamilyDocument: false,
@@ -146,7 +154,7 @@ test.each(["read", "do"])(
           slot: "default",
           binding: { kind: "pinned", key: fixtureDocumentKey(ref) },
           resolution: pageResolved
-            ? { kind: "resolved", target: { kind: "document", ref, key: fixtureDocumentKey(ref) } }
+            ? { kind: "resolved", target: destination }
             : { kind: "choose", reason: "document-closed" },
           document: { ...ref, title: "Brodie" },
           write: { kind: "pea" },
@@ -181,7 +189,7 @@ test.each(["read", "do"])(
     const exact = await run({ target: { kind: "document", key: fixtureDocumentKey(ref) } });
     expect(exact).toMatchObject({ ok: true, target: { session: "s", openId: ref.openId } });
     expect(admitted.at(-1)).toMatchObject({
-      target: { kind: "document", ref, key: fixtureDocumentKey(ref) },
+      target: destination,
     });
     if (door === "do")
       expect(
@@ -200,7 +208,7 @@ test.each(["read", "do"])(
       target: { session: "s", openId: ref.openId },
     });
     expect(admitted.at(-1)).toMatchObject({
-      target: { kind: "document", ref, key: fixtureDocumentKey(ref) },
+      target: destination,
     });
     helperVersion = 2;
     const fresh = await run({ target: { kind: "document", key: fixtureDocumentKey(ref) } });
