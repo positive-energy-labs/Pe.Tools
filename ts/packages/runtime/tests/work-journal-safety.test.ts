@@ -66,7 +66,7 @@ function fixture() {
   const requests: WorkWrite[] = [];
   const writer: JournalWriter = (write) => {
     requests.push(structuredClone(write));
-    return workspace.write(key, key.route, "human", write, async () => []);
+    return workspace.write(key, key.route, { kind: "human", via: "local" }, write, async () => []);
   };
   const apply = async (
     patches: RouteStatePatch[],
@@ -74,12 +74,17 @@ function fixture() {
     by: WorkAuthor = "human",
   ) => {
     const current = await workspace.view(key, key.route);
-    const result = await workspace.write(key, key.route, by, {
-      patches,
-      press,
-      kind: "apply",
-      expectedRevision: current!.revision,
-    });
+    const result = await workspace.write(
+      key,
+      key.route,
+      by === "human" ? { kind: "human", via: "local" } : { kind: "pea", thread: "test-thread" },
+      {
+        patches,
+        press,
+        kind: "apply",
+        expectedRevision: current!.revision,
+      },
+    );
     if (!result.ok) throw Error("Expected admitted fixture write");
     return result.write;
   };
@@ -94,6 +99,9 @@ test("undoing a Pea edit still refuses when its path changed elsewhere", async (
     key: f.key,
     kind: "publish",
     by: "human",
+    actor: { kind: "human", via: "local" },
+    eventScope: null,
+    at: 1,
     press: null,
     base: 1,
     revision: 2,
@@ -338,6 +346,9 @@ test("explicit verb labels survive move, late describe and repeated namer regist
       key,
       kind: "apply",
       by: "human",
+      actor: { kind: "human", via: "local" },
+      eventScope: null,
+      at: 1,
       base: 0,
       revision: 1,
       press: "verb",

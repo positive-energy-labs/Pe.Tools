@@ -90,7 +90,7 @@ it.each(["connect", "ignore"] as const)(
     const staged = await workspace.apply(
       key,
       "duct-systems",
-      "human",
+      { kind: "human", via: "local" },
       encounterPatches(issue, choice, null),
       0,
     );

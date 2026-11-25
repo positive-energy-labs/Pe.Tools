@@ -122,6 +122,8 @@ test("lifecycle transitions persist, reject stale windows, and keep the exact ta
 test("archive and restore keep history", async () => {
   const event: HarnessEvent = {
     kind: "prompt",
+    actor: { kind: "human", via: "local" },
+    runActor: { kind: "pea", thread: "test-thread" },
     turnId: "t1",
     text: "Choose",
     seq: 1,

@@ -605,7 +605,7 @@ test("F2 Work, same-version firm criteria and document mark changes during a mul
         const staged = await f.workspace.apply(
           key("fans"),
           "fans",
-          "human",
+          { kind: "human", via: "local" },
           [
             {
               path: [

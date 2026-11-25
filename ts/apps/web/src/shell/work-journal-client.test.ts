@@ -27,6 +27,12 @@ const ack = {
   key: scope.key,
   kind: "apply" as const,
   by: "human" as const,
+  actor:
+    ("human" as const) === "human"
+      ? { kind: "human", via: "local" }
+      : { kind: "pea", thread: "test-thread" },
+  eventScope: null,
+  at: 1,
   press: "p",
   base: 0,
   revision: 1,

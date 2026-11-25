@@ -85,7 +85,7 @@ test("JZ recorded bridge rejects obsolete native DTOs behind actual Adopt admiss
   const socket = await native.connect();
   let state: unknown;
   const workspace = new RouteWorkspace({
-    publicationAuthor: () => "human",
+    publicationActor: () => ({ kind: "human", via: "local" }),
     registrations: [{ spec: takeoffsWork }],
     store: {
       ...memoryLanding(),
@@ -170,7 +170,7 @@ test.each([
     let saved: unknown;
     const workspace = withRoomsSheet(
       new RouteWorkspace({
-        publicationAuthor: () => "human",
+        publicationActor: () => ({ kind: "human", via: "local" }),
         registrations: [{ spec: works[route] }],
         store: {
           ...memoryLanding(),

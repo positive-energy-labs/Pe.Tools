@@ -56,7 +56,7 @@ test.each([snapshot.slots.requiredEsp, null])(
       const staged = await f.saved.apply(
         f.key,
         "duct-systems",
-        "human",
+        { kind: "human", via: "local" },
         patches,
         before?.revision ?? 0,
       );
@@ -164,7 +164,7 @@ test("a capped verdict staged over a stored ignore removes the stored one, and i
   const staged = await f.saved.apply(
     f.key,
     "duct-systems",
-    "human",
+    { kind: "human", via: "local" },
     [
       {
         path: ["assumptions", VERDICT, "edit"],
@@ -202,14 +202,14 @@ test("a /fans plan made between a /duct-systems plan and its apply refuses that 
   const fans = await f.saved.apply(
     fansKey,
     "fans",
-    "human",
+    { kind: "human", via: "local" },
     [{ path: ["writeIntent", "edit"], value: { value: { walk: { unitId: 100, portIndex: 0 } } } }],
     0,
   );
   const ducts = await f.saved.apply(
     f.key,
     "duct-systems",
-    "human",
+    { kind: "human", via: "local" },
     [
       {
         path: ["assumptions", VERDICT, "edit"],

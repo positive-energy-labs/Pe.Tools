@@ -66,13 +66,18 @@ test("Ducts and Fans own independent canonical host Work registrations", async (
     const view = await f.workspace.view(bindWork("duct-systems", null), "duct-systems");
     expect(view!.revision).toBe(0);
     expect(
-      await f.workspace.write(bindWork("duct-systems", null), "duct-systems", "human", {
-        kind: "apply",
-        press: "criteria",
-        label: "Return allowance",
-        expectedRevision: 0,
-        patches: [{ path: ["allowanceReturnInWg"], value: { edit: { value: 0.35 } } }],
-      }),
+      await f.workspace.write(
+        bindWork("duct-systems", null),
+        "duct-systems",
+        { kind: "human", via: "local" },
+        {
+          kind: "apply",
+          press: "criteria",
+          label: "Return allowance",
+          expectedRevision: 0,
+          patches: [{ path: ["allowanceReturnInWg"], value: { edit: { value: 0.35 } } }],
+        },
+      ),
     ).toMatchObject({ ok: true });
     expect(
       (await f.workspace.view(bindWork("duct-systems", null), "duct-systems"))!.doc,
@@ -151,17 +156,22 @@ test("Pea's catalog lists admitted Work; the constructor guard keeps one registr
     // The same owner answers the browser pane and Pea's work.* doors: a write lands one revision both read.
     const key = bindWork("fans", null);
     expect(
-      await ws.write(key, "fans", "pea", {
-        kind: "apply",
-        press: null,
-        expectedRevision: 0,
-        patches: [
-          {
-            path: ["writeIntent"],
-            value: { edit: { value: { walk: { unitId: 1, portIndex: 0 } } } },
-          },
-        ],
-      }),
+      await ws.write(
+        key,
+        "fans",
+        { kind: "pea", thread: "test-thread" },
+        {
+          kind: "apply",
+          press: null,
+          expectedRevision: 0,
+          patches: [
+            {
+              path: ["writeIntent"],
+              value: { edit: { value: { walk: { unitId: 1, portIndex: 0 } } } },
+            },
+          ],
+        },
+      ),
     ).toMatchObject({ ok: true });
     expect((await ws.view(key, "fans"))!.revision).toBe(1);
   } finally {

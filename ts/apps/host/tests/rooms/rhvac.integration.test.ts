@@ -51,7 +51,7 @@ test.skipIf(process.env.PE_DEMO_JET !== "1")(
       const captures = captureStore(join(root, "captures"));
       let state: unknown;
       const workspace = new RouteWorkspace({
-        publicationAuthor: () => "human",
+        publicationActor: () => ({ kind: "human", via: "local" }),
         registrations: [{ spec: takeoffsWork }],
         store: {
           ...memoryLanding(),

@@ -21,7 +21,7 @@ const patch = { op: "set", path: ["one"], value: 1 } as const;
 const ack = (revision: number, kind: WorkWriteAck["kind"], key = work): WorkWriteAck => ({
   kind,
   key,
-  ...(key.binding === "document" ? { eventScope: { document: key.target } } : {}),
+  eventScope: key.binding === "document" ? { document: key.target } : null,
   revision,
   base: revision - 1,
   at: revision,
@@ -62,6 +62,8 @@ describe("shell Timeline replay", () => {
         seq: 1,
         at,
         kind: "prompt",
+        actor: { kind: "human", via: "local" },
+        runActor: { kind: "pea", thread: "test-thread" },
         turnId: "turn",
         text: "private",
         targets: [{ request: { kind: "document", key: document } }],
@@ -97,9 +99,7 @@ it("holds the original Work event scope after its actionable address moves", () 
     source: { id: expect.stringContaining(document) },
   });
   expect(projectShellTimeline(other, [moved], []).events).toEqual([]);
-  expect(projectShellTimeline(document, [{ ...moved, eventScope: undefined }], []).events).toEqual(
-    [],
-  );
+  expect(projectShellTimeline(document, [{ ...moved, eventScope: null }], []).events).toEqual([]);
 });
 
 it("replays the held, resumed, incomplete, and terminal receipt revisions once", () => {
@@ -241,7 +241,7 @@ it("refreshes both subscribers through the read door and replays to a new subscr
       const result = await host.workspace.write(
         work,
         work.route,
-        "human",
+        actor,
         workWriteSchema.parse({
           patches: [
             {
@@ -258,21 +258,12 @@ it("refreshes both subscribers through the read door and replays to a new subscr
           expectedRevision: revision,
           press: `timeline-${revision}`,
         }),
-        undefined,
-        actor,
       );
       expect(result.ok, JSON.stringify(result)).toBe(true);
     }
     const edit = (await host.workspace.timeline([work], "human", [])).undo;
     expect(edit).not.toBeNull();
-    const restored = await host.workspace.step(
-      [work],
-      "human",
-      "undo",
-      edit!.ref,
-      async () => [],
-      actor,
-    );
+    const restored = await host.workspace.step([work], actor, "undo", edit!.ref, async () => []);
     expect(restored.ok, JSON.stringify(restored)).toBe(true);
     expect(await host.publicationEvent(1, left)).toMatchObject({ state: "refresh-needed" });
     expect(await host.publicationEvent(1, right)).toMatchObject({ state: "refresh-needed" });

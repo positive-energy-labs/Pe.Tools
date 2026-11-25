@@ -1,5 +1,5 @@
 import { memoryLanding } from "../src/route-workspace.ts";
-import { bindWork } from "@pe/agent-contracts";
+import { bindWork, workWriteAckSchema } from "@pe/agent-contracts";
 import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import {
   observeResources,
@@ -8,6 +8,10 @@ import {
 } from "../src/resource-stream.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { isDeepStrictEqual } from "node:util";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { z } from "zod";
 import {
   address,
@@ -100,7 +104,10 @@ test("trusted publish requires a resolvable caller and stamps the resolved autho
   expect(() => new RouteWorkspace(options).publish(documentA, "test-route", [], 0)).toThrow(
     "admitted caller",
   );
-  const routes = new RouteWorkspace({ ...options, publicationAuthor: () => "pea" });
+  const routes = new RouteWorkspace({
+    ...options,
+    publicationActor: () => ({ kind: "pea", thread: "test-thread" }),
+  });
   expect(
     await routes.publish(
       documentA,
@@ -162,7 +169,15 @@ function bind(module: RouteWorkspace, scope: WorkKey = documentA) {
   return {
     read: () => module.read(scope, "test-route"),
     apply: (actor: WorkAuthor, patches: RouteStatePatch[], revision: number) =>
-      module.apply(scope, "test-route", actor, patches, revision),
+      module.apply(
+        scope,
+        "test-route",
+        actor === "human"
+          ? { kind: "human", via: "local" }
+          : { kind: "pea", thread: "test-thread" },
+        patches,
+        revision,
+      ),
   };
 }
 
@@ -515,13 +530,18 @@ test.each([
       workHistoryLimits: { maxCount, maxBytes },
     });
     for (let revision = 0; revision < 4; revision++)
-      await module.write(documentA, documentA.route, "human", {
-        kind: "apply",
-        press: `p${revision}`,
-        expectedRevision: revision,
-        patches: [{ path: ["count"], value: revision + 1 }],
-        label: `Count ${revision + 1}`,
-      });
+      await module.write(
+        documentA,
+        documentA.route,
+        { kind: "human", via: "local" },
+        {
+          kind: "apply",
+          press: `p${revision}`,
+          expectedRevision: revision,
+          patches: [{ path: ["count"], value: revision + 1 }],
+          label: `Count ${revision + 1}`,
+        },
+      );
     const acquired = await feedSnapshot(module);
     expect(acquired).toMatchObject({ value: { revision: 4, history: { from } } });
     if (!("value" in acquired) || !acquired.value?.history) throw Error("Missing history");
@@ -533,7 +553,7 @@ test.each([
   },
 );
 
-test("host refuses a persisted history hole before emitting a snapshot", async () => {
+test("a history gap keeps valid display rows and bounds undo to the contiguous suffix", async () => {
   const store = memoryStore();
   const module = workspace(store.store);
   const write = bind(module);
@@ -543,9 +563,13 @@ test("host refuses a persisted history hole before emitting a snapshot", async (
   const saved = raw as { history: unknown[] };
   saved.history.splice(1, 1);
   store.state.set(key, saved);
-  expect(await feedSnapshot(workspace(store.store))).toMatchObject({
-    error: "Work history is not contiguous through its snapshot",
+  const reopened = workspace(store.store);
+  expect(await feedSnapshot(reopened)).toMatchObject({
+    value: { revision: 3, doc: { count: 3 }, history: { from: 3, acks: [{ revision: 3 }] } },
   });
+  expect(
+    (await reopened.documentWorkHistory(documentA.target)).map(({ revision }) => revision),
+  ).toEqual([1, 3]);
 });
 
 test("an admitted live-only ack subscription never floods the transport with historical events", async () => {
@@ -603,13 +627,18 @@ test("metadata without an admitted schema is refused before creating Work", asyn
   const { store } = memoryStore();
   const module = workspace(store);
   expect(
-    await module.write(documentA, "test-route", "human", {
-      kind: "apply",
-      press: "untyped-meta",
-      expectedRevision: 0,
-      patches: [{ path: ["count"], value: 1 }],
-      meta: { row: "one" },
-    }),
+    await module.write(
+      documentA,
+      "test-route",
+      { kind: "human", via: "local" },
+      {
+        kind: "apply",
+        press: "untyped-meta",
+        expectedRevision: 0,
+        patches: [{ path: ["count"], value: 1 }],
+        meta: { row: "one" },
+      },
+    ),
   ).toMatchObject({ ok: false, kind: "refused", code: "invalid_meta" });
   expect(await module.read(documentA, "test-route")).toBeNull();
 });
@@ -641,23 +670,80 @@ test("a publish seed cannot name its own author: every seeded cell is stamped wi
     { by: "pea", supplied: false },
   ] as const) {
     const routes = workspace(memoryStore().store, { registration: { spec: cellSpec } });
+    const actor =
+      by === "human"
+        ? ({ kind: "human", via: "local" } as const)
+        : ({ kind: "pea", thread: "test-thread" } as const);
     const seed = {
       esp: { a: { edit: { value: { inWg: 1 }, ...(supplied ? { by: "human" } : {}) } } },
     };
     if (supplied) {
-      await expect(routes.start(documentA, seed, by)).rejects.toThrow();
+      await expect(routes.start(documentA, seed, actor)).rejects.toThrow();
       expect(await routes.readUncaptured(documentA, "test-route")).toBeNull();
       continue;
     }
     // work.start preflights this same seed before publishing with its admitted caller.
     routes.validateSeed(documentA, seed);
-    expect(await routes.start(documentA, seed, by)).toMatchObject({
+    expect(await routes.start(documentA, seed, actor)).toMatchObject({
       ok: true,
       doc: { esp: { a: { edit: { by, base: 0 } } } },
+      write: { kind: "publish", actor: { kind: by }, eventScope: { document: documentA.target } },
     });
     expect(await routes.readUncaptured(documentA, "test-route")).toMatchObject({
       doc: { esp: { a: { edit: { by } } } },
     });
+  }
+});
+
+test("a legacy history row leaves the stored document and its staged edits intact", async () => {
+  const doc = { esp: { a: { edit: { value: { inWg: 1 }, by: "human", base: 0 } } } };
+  const current = {
+    key: documentA,
+    kind: "apply",
+    by: "human",
+    actor: { kind: "human", via: "local" },
+    eventScope: { document: documentA.target },
+    press: "p2",
+    base: 1,
+    revision: 2,
+    patches: [],
+    inverse: [],
+    undoable: true,
+    at: 100,
+  };
+  const { actor: _, ...missingActor } = current;
+  const { eventScope: __, ...old } = missingActor;
+  const bytes = JSON.stringify({
+    version: 1,
+    schemaVersion: 1,
+    revision: 2,
+    doc,
+    history: [
+      { write: { ...old, base: 0, revision: 1 }, after: doc },
+      { write: current, after: doc },
+    ],
+  });
+  const dir = mkdtempSync(join(tmpdir(), "pe-work-history-"));
+  try {
+    const file = join(dir, "work.json");
+    writeFileSync(file, bytes);
+    const routes = workspace(
+      {
+        ...memoryStore().store,
+        getState: async () => JSON.parse(readFileSync(file, "utf8")),
+      },
+      { registration: { spec: cellSpec } },
+    );
+    expect(await routes.viewUncaptured(documentA, documentA.route)).toMatchObject({
+      revision: 2,
+      doc,
+      history: { from: 2, acks: [current] },
+    });
+    expect(await routes.documentWorkHistory(documentA.target)).toEqual([current]);
+    expect(workWriteAckSchema.safeParse(missingActor).success).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe(bytes);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -776,7 +862,7 @@ test.each([{ value: { inWg: 0.4 } }, { value: { cfm: 100, source: "legacy" }, by
       await routes.apply(
         documentA,
         "test-route",
-        "pea",
+        { kind: "pea", thread: "test-thread" },
         [{ path: ["esp", "stamped", "edit"], value: { value: { inWg: 2 } } }],
         3,
       ),
@@ -791,16 +877,28 @@ test("caller seeds, edits and trusted publication cannot forge invalid cells", a
   const routes = new RouteWorkspace({
     registrations: [{ spec: cellSpec }],
     store: memoryStore().store,
-    publicationAuthor: () => "pea",
+    publicationActor: () => ({ kind: "pea", thread: "test-thread" }),
   });
   await expect(
-    routes.start(documentA, { esp: { a: { invalid: "forged" } } }, "pea"),
+    routes.start(
+      documentA,
+      { esp: { a: { invalid: "forged" } } },
+      { kind: "pea", thread: "test-thread" },
+    ),
   ).rejects.toThrow("invalid markers");
   for (const patch of [
     { path: ["esp", "a"], value: { invalid: "forged" } },
     { path: ["esp", "a", "invalid"], value: "forged" },
   ]) {
-    expect(await routes.apply(documentA, "test-route", "pea", [patch], 0)).toMatchObject({
+    expect(
+      await routes.apply(
+        documentA,
+        "test-route",
+        { kind: "pea", thread: "test-thread" },
+        [patch],
+        0,
+      ),
+    ).toMatchObject({
       ok: false,
     });
     expect(await routes.publish(documentA, "test-route", [patch], 0)).toMatchObject({ ok: false });

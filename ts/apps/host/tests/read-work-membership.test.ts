@@ -85,7 +85,7 @@ test("document Timeline reaches registered Works at that document without route 
       await workspace.write(
         key,
         key.route,
-        "human",
+        { kind: "human", via: "local" },
         {
           kind: "apply",
           expectedRevision: 0,

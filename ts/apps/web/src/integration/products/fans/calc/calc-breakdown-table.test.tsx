@@ -45,7 +45,7 @@ it("a breakdown edit reaches UniqueId Work and reprices the recorded fan", async
     const run = [...ws.supply.runs, ...ws.return.runs].find((r) => r.end.kind === "terminal")!;
     const node = snapshot.nodes.find((n) => n.id === run.end.elementId)!;
     const subject = elementSubject(node);
-    await host.workspace.start(workKey("fans"), before.fansWork, "human");
+    await host.workspace.start(workKey("fans"), before.fansWork, { kind: "human", via: "local" });
     let pending: Promise<unknown> | undefined;
     const { container } = render(
       <CalcBreakdown
@@ -59,7 +59,7 @@ it("a breakdown edit reaches UniqueId Work and reprices the recorded fan", async
             pending = host.workspace.apply(
               workKey("fans"),
               "fans",
-              "human",
+              { kind: "human", via: "local" },
               Object.entries(flows).map(([key, value]) => ({
                 path: ["flows", key, "edit"],
                 value: { value },

@@ -9,7 +9,12 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { HOST_LOG_MAX_ENTRY_BYTES, type HostEvent, type HostLogEntry } from "@pe/agent-contracts";
+import {
+  HOST_LOG_MAX_ENTRY_BYTES,
+  hostLogEntrySchema,
+  type HostEvent,
+  type HostLogEntry,
+} from "@pe/agent-contracts";
 import { stateKind, writeState, type StateDirectory } from "@pe/host-contracts/kinds";
 import { z } from "zod";
 const segmentKind = stateKind({
@@ -70,7 +75,8 @@ export class HostLog {
       .sort((a, b) => a.first - b.first);
     const tail = this.segments.at(-1);
     if (!tail) return;
-    this.lastId = this.entries(tail.first).at(-1)?.id ?? tail.first - 1;
+    this.lastId = tail.first - 1;
+    for (const { id } of this.rows(tail.first)) this.lastId = Math.max(this.lastId, id);
     // A crash can leave a torn last line; the next append must start a line of its own.
     const file = join(dir, segmentName(tail.first));
     if (tail.bytes && !readFileSync(file, "utf8").endsWith("\n")) appendFileSync(file, "\n");
@@ -140,7 +146,7 @@ export class HostLog {
     // A fresh tail named past the last id keeps that id when every kept entry is gone.
     this.open(this.lastId + 1);
     for (const segment of this.segments) {
-      const kept = this.entries(segment.first).filter((entry) => !match(entry));
+      const kept = [...this.entries(segment.first)].filter((entry) => !match(entry));
       const text = kept.map((entry) => `${JSON.stringify(entry)}\n`).join("");
       writeState(segmentKind.in(this.storage, segment.first), text);
       segment.bytes = Buffer.byteLength(text);
@@ -156,18 +162,27 @@ export class HostLog {
     return this.segments.at(-1)!;
   }
 
-  private entries(first: number): HostLogEntry[] {
+  private *entries(first: number): Iterable<HostLogEntry> {
+    for (const { entry } of this.rows(first)) if (entry) yield entry;
+  }
+
+  private *rows(first: number): Iterable<{ id: number; entry: HostLogEntry | undefined }> {
     const file = join(this.dir, segmentName(first));
-    if (!existsSync(file)) return [];
-    return readFileSync(file, "utf8")
-      .split("\n")
-      .flatMap((line) => {
-        if (!line) return [];
-        try {
-          return [JSON.parse(line) as HostLogEntry];
-        } catch {
-          return []; // a torn last line from a crash
-        }
-      });
+    if (!existsSync(file)) return;
+    for (const line of readFileSync(file, "utf8").split("\n")) {
+      if (!line) continue;
+      let raw: unknown;
+      try {
+        raw = JSON.parse(line);
+      } catch {
+        continue; // a torn last line from a crash
+      }
+      // Skipped events still reserve their ids so existing readers can resume.
+      const header = hostLogHeaderSchema.safeParse(raw);
+      if (header.success)
+        yield { id: header.data.id, entry: hostLogEntrySchema.safeParse(raw).data };
+    }
   }
 }
+
+const hostLogHeaderSchema = hostLogEntrySchema.pick({ id: true }).strip();

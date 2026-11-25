@@ -33,7 +33,7 @@ test.each([
       await f.ws.apply(
         key,
         "fans",
-        "human",
+        { kind: "human", via: "local" },
         [
           {
             path: ["writeIntent"],

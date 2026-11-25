@@ -143,7 +143,8 @@ export async function hosted(
     dirty() {},
   };
   const feed = createWorkFeedClient(readings, {
-    write: (key, write) => host.workspace.write(key, key.route, "human", write, async () => []),
+    write: (key, write) =>
+      host.workspace.write(key, key.route, { kind: "human", via: "local" }, write, async () => []),
     submit: async (command) => {
       const response = await host.request(
         new Request("http://host/actions", {
@@ -229,7 +230,9 @@ export async function seedMountedWork(
       owner === mount.owner()
         ? edits.seed!(mount.page.read(), mount.target())
         : owner.config.state.schema.parse({});
-    expect(await workspace.start(owner.scope.key, seed, "human")).toMatchObject({ ok: true });
+    expect(
+      await workspace.start(owner.scope.key, seed, { kind: "human", via: "local" }),
+    ).toMatchObject({ ok: true });
   }
 }
 

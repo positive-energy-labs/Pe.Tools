@@ -149,9 +149,9 @@ export type WorkWriteAck = {
   key: WorkKey;
   kind: "apply" | "restore" | "publish";
   by: import("./route-doc.ts").WorkAuthor;
-  actor?: ShellTimelineActor;
+  actor: ShellTimelineActor;
   /** Document at commit, independent of the Work address after relocation. */
-  eventScope?: { document: DocumentKey };
+  eventScope: { document: DocumentKey } | null;
   press: string | null;
   /** Host-issued step identity and exact transition restored, never inferred from patch equality. */
   step?: string;
@@ -170,7 +170,7 @@ export type WorkWriteAck = {
   inverse: RouteStatePatch[];
   undoable: boolean;
   /** When the host accepted it (ms); a reloaded tab's History reads this, not its own clock. */
-  at?: number;
+  at: number;
   /** Sent from the host's retained window when a reader subscribed: history it inherits, not a live edit. */
   replay?: true;
   /** Recovery keeps the unparsed envelope at this host-owned location. */
@@ -181,8 +181,8 @@ export const workWriteAckSchema: z.ZodType<WorkWriteAck> = z.object({
   key: workKeySchema,
   kind: z.enum(["apply", "restore", "publish"]),
   by: authorSchema,
-  actor: z.lazy(() => shellTimelineActorSchema).optional(),
-  eventScope: z.strictObject({ document: documentKeySchema }).optional(),
+  actor: z.lazy(() => shellTimelineActorSchema),
+  eventScope: z.strictObject({ document: documentKeySchema }).nullable(),
   press: z.string().min(1).nullable(),
   step: z.string().min(1).optional(),
   label: z.string().trim().min(1).optional(),
@@ -196,7 +196,7 @@ export const workWriteAckSchema: z.ZodType<WorkWriteAck> = z.object({
   patches: z.array(routeStatePatchSchema),
   inverse: z.array(routeStatePatchSchema),
   undoable: z.boolean(),
-  at: z.number().optional(),
+  at: z.number(),
   replay: z.literal(true).optional(),
 });
 

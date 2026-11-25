@@ -108,7 +108,8 @@ export function witnessFactory(dependencies: FixtureDependencies) {
     const connected = createWorkFeedClient(
       { subscribe: observe, dirty() {} },
       {
-        write: (key, write) => ws.write(key, key.route, "human", write, async () => []),
+        write: (key, write) =>
+          ws.write(key, key.route, { kind: "human", via: "local" }, write, async () => []),
         submit: async (command) => {
           const call = `fans:${command.key}`;
           inputs.set(call, command.input);

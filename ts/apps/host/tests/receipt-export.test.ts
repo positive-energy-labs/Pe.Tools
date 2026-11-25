@@ -298,6 +298,8 @@ test("thread and update adapters keep opaque joins and honest endings", async ()
         seq: 1,
         at: "2026-10-13T16:00:00.000Z",
         kind: "prompt" as const,
+        actor: { kind: "human", via: "local" } as const,
+        runActor: { kind: "pea", thread: id } as const,
         turnId: "private-turn",
         text: "private prompt",
       },

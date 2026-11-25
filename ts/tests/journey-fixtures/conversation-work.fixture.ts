@@ -116,7 +116,9 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
               const result = await workspace.apply(
                 key,
                 "fans",
-                actor,
+                actor === "human"
+                  ? { kind: "human", via: "local" }
+                  : { kind: "pea", thread: CONVERSATION_THREADS.office },
                 patches.map((patch) => ({ ...patch, path: [...patch.path] })),
                 revision,
               );
@@ -220,6 +222,8 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
             seq: 1,
             at,
             kind: "prompt",
+            actor: { kind: "human", via: "local" },
+            runActor: { kind: "pea", thread: id },
             turnId: NAMES_TURN,
             text: "Inspect the retained elements",
             targets: [],

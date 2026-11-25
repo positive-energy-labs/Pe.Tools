@@ -37,7 +37,7 @@ async function plan(peerSupplyFt: number) {
   const staged = await f.saved.apply(
     key,
     "fans",
-    "human",
+    { kind: "human", via: "local" },
     [{ path: ["writeIntent", "edit"], value: { value: { walk: { unitId: 100, portIndex: 0 } } } }],
     0,
   );

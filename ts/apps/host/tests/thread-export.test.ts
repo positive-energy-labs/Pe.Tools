@@ -56,6 +56,8 @@ test("public export pins the full durable thread, including tool results, withou
       seq: 1,
       at: "2026-10-13T00:00:00.000Z",
       kind: "prompt",
+      actor: { kind: "human", via: "local" },
+      runActor: { kind: "pea", thread: "test-thread" },
       turnId: "turn-1",
       text: "Check duct 42",
     },
@@ -148,11 +150,23 @@ test("public export pins the full durable thread, including tool results, withou
     );
     const download = () =>
       servePeRoute(new Request("http://host/pe/threads/thread-1/export"), host.fetch);
-    for (const invalid of [
-      log + "{",
-      log + "{\n",
-      JSON.stringify({ ...events[0], seq: 2 }) + "\n",
-    ]) {
+    const legacy =
+      log +
+      JSON.stringify({
+        seq: 5,
+        at: events[0]!.at,
+        kind: "prompt",
+        turnId: "legacy",
+        text: "Legacy prompt",
+      }) +
+      "\n";
+    writeFileSync(join(dir, "events.jsonl"), legacy);
+    const legacyArchive = await (await download()).json();
+    expect(legacyArchive).toMatchObject({ lastSeq: 5, events });
+    expect(
+      legacyArchive.sources.find((file: { path: string }) => file.path === "events.jsonl"),
+    ).toMatchObject({ bytesBase64: Buffer.from(legacy).toString("base64") });
+    for (const invalid of [log + "{", log + "{\n", log + JSON.stringify(events[0]) + "\n"]) {
       writeFileSync(join(dir, "events.jsonl"), invalid);
       expect((await download()).status).toBe(422);
       expect(readFileSync(join(dir, "events.jsonl"), "utf8")).toBe(invalid);
@@ -189,6 +203,8 @@ test("export reports host retention gaps and oversize pointers without truncatin
     });
     const events: HarnessEvent[] = [1, 2].map((seq) => ({
       kind: "prompt",
+      actor: { kind: "human", via: "local" },
+      runActor: { kind: "pea", thread: "test-thread" },
       seq,
       at: new Date().toISOString(),
       turnId: `turn-${seq}`,
@@ -228,6 +244,8 @@ test("a T3-shaped thread id round-trips: hashed in every path, itself in the arc
     const log = new HostLog(stateFixture(join(root, ".log")), Date.now);
     const event: HarnessEvent = {
       kind: "prompt",
+      actor: { kind: "human", via: "local" },
+      runActor: { kind: "pea", thread: "test-thread" },
       seq: 1,
       at: new Date().toISOString(),
       turnId: "turn-1",

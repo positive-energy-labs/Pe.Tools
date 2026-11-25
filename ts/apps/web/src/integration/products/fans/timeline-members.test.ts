@@ -73,7 +73,7 @@ test("D25: /fans Timeline names Fans, Ducts, Ducts for undo, undo, redo", async 
       await f.ws.write(
         key,
         key.route,
-        "human",
+        { kind: "human", via: "local" },
         {
           kind: "apply",
           expectedRevision: view!.revision,
@@ -107,7 +107,7 @@ test("D25: /fans Timeline names Fans, Ducts, Ducts for undo, undo, redo", async 
     await f.ws.write(
       schedules,
       "schedules",
-      "human",
+      { kind: "human", via: "local" },
       {
         kind: "apply",
         expectedRevision: 0,

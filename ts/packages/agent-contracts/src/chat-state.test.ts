@@ -26,7 +26,15 @@ const chunk = (seq: number, sessionUpdate: string, text: string) =>
 /** One turn with thought, speech and one tool call, then a second turn left running. The
  * fixture parses through the contract, so it is a log the host could have written. */
 const LOG: HarnessEvent[] = z.array(harnessEventSchema).parse([
-  { seq: 1, at, kind: "prompt", turnId: "t1", text: "Read the schedule." },
+  {
+    seq: 1,
+    at,
+    kind: "prompt",
+    actor: { kind: "human", via: "local" },
+    runActor: { kind: "pea", thread: "test-thread" },
+    turnId: "t1",
+    text: "Read the schedule.",
+  },
   chunk(2, "agent_thought_chunk", "Need the file "),
   chunk(3, "agent_thought_chunk", "first."),
   chunk(4, "agent_message_chunk", "Reading "),
@@ -49,7 +57,15 @@ const LOG: HarnessEvent[] = z.array(harnessEventSchema).parse([
   update(11, "t1", { sessionUpdate: "some_future_update", whatever: true }),
   { seq: 12, at, kind: "turn_end", turnId: "t1", stopReason: "end_turn" },
   { seq: 13, at, kind: "session", state: "detached", acpSessionId: null },
-  { seq: 14, at, kind: "prompt", turnId: "t2", text: "Now write it." },
+  {
+    seq: 14,
+    at,
+    kind: "prompt",
+    actor: { kind: "human", via: "local" },
+    runActor: { kind: "pea", thread: "test-thread" },
+    turnId: "t2",
+    text: "Now write it.",
+  },
   update(15, "t2", {
     sessionUpdate: "tool_call",
     toolCallId: "c2",
@@ -146,7 +162,7 @@ describe("harness event projection", () => {
   });
 });
 
-/** Real host logs from the 2026-10-01 drive, one per harness: a pe_find call and its answer. */
+/** Captured pe_find calls from the 2026-10-01 drive, with fixture actors for the prompts. */
 describe.each(["claude", "codex"])("%s fixture log", (harness) => {
   const events = readFileSync(
     join(import.meta.dirname, "fixtures", `${harness}-pe-find.events.jsonl`),
@@ -154,7 +170,16 @@ describe.each(["claude", "codex"])("%s fixture log", (harness) => {
   )
     .split(/\r?\n/)
     .filter((line) => line.trim())
-    .map((line) => harnessEventSchema.parse(JSON.parse(line)));
+    .map((line) => {
+      const row = JSON.parse(line);
+      if (row.kind !== "prompt") return harnessEventSchema.parse(row);
+      const run = { thread: `fixture-${harness}`, turn: row.turnId };
+      return harnessEventSchema.parse({
+        ...row,
+        actor: { kind: "human", via: "local" },
+        runActor: { kind: "pea", thread: run.thread, run, root: run },
+      });
+    });
   const logged = state(events);
 
   it("folds a pe_find call with its IN and pretty OUT, then the answer naming the key", () => {

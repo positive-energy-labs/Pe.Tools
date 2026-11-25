@@ -344,7 +344,13 @@ test("JZ Families History offers published values and marks ambiguous publicatio
       { subscribe: () => () => {}, dirty() {} },
       {
         write: (key, write) =>
-          j.host.workspace.write(key, key.route, "human", write, async () => []),
+          j.host.workspace.write(
+            key,
+            key.route,
+            { kind: "human", via: "local" },
+            write,
+            async () => [],
+          ),
         submit() {
           throw Error("This lifecycle journey writes through HTTP");
         },
@@ -818,7 +824,8 @@ test("JZ Fans undo after apply: public write journey leaves an honest toolbar re
   const connected = createWorkFeedClient(
     { subscribe: read, dirty() {} },
     {
-      write: (key, write) => f.saved.write(key, key.route, "human", write, async () => []),
+      write: (key, write) =>
+        f.saved.write(key, key.route, { kind: "human", via: "local" }, write, async () => []),
       submit: async (command) => {
         const response = await f.post("/actions", command);
         expect(response.ok, await response.clone().text()).toBe(true);
@@ -1301,7 +1308,7 @@ test("JZ Fans native before: stage, Plan, inspect method and unset pressure; unr
     await f.ws.apply(
       f.fans.workBasis()!.token.scope.identity.work!,
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [
         {
           path: ["writeIntent"],
@@ -1488,7 +1495,7 @@ test.each([
     await f.ws.apply(
       key,
       "fans",
-      "pea",
+      { kind: "pea", thread: "test-thread" },
       [
         {
           path: ["writeIntent"],
@@ -1563,7 +1570,7 @@ test.each([
         await f.ws.apply(
           key,
           "fans",
-          "human",
+          { kind: "human", via: "local" },
           [
             {
               path: [
@@ -2044,7 +2051,7 @@ test("JZ E8-03 a typed Fans refused Plan explains the atomic Apply hold at the a
   await f.ws.apply(
     key,
     "fans",
-    "human",
+    { kind: "human", via: "local" },
     [
       {
         path: ["writeIntent"],
@@ -2485,7 +2492,7 @@ test("JZ Plan refusal marker holds a valid sealed ancillary-only review at the t
   await f.ws.apply(
     f.fans.workBasis()!.token.scope.identity.work!,
     "fans",
-    "human",
+    { kind: "human", via: "local" },
     [
       {
         path: ["writeIntent"],

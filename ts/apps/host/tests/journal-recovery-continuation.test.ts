@@ -15,7 +15,7 @@ import { type ActionJournal } from "../src/action-journal.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { RevitBridgeLive } from "../src/bridge.ts";
 import { bindCommandRuntime } from "../src/command-registry.ts";
-import { bindControl, currentCaller, workAuthorOf } from "../src/control.ts";
+import { bindControl, currentCaller, workActorOf } from "../src/control.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { captureStore, settle, testRegistry, journalAt, testOffer } from "./effect-test.ts";
 
@@ -72,7 +72,7 @@ test.each([
       const original = '{"width":1}';
       await writeFile(file, original);
       const work = new RouteWorkspace({
-        publicationAuthor: () => "human",
+        publicationActor: () => ({ kind: "human", via: "local" }),
         registrations: [{ spec: settingsRouteState }],
         store: fileRouteDocumentStore(stateFixture(workDir)),
       });
@@ -95,7 +95,7 @@ test.each([
       const staged = await work.apply(
         key,
         "pods",
-        "human",
+        { kind: "human", via: "local" },
         [
           { path: ["fields", "/width"], value: { edit: { value: 13 } } },
           { path: ["fields", "/height"], value: { edit: { value: 14 } } },
@@ -243,13 +243,13 @@ test.each([
                         : outsideInput
                           ? { work: key, route: "pods", paths: [["fields", "/width"]] }
                           : {
-                            work: {
-                              ...key,
-                              work: memberWork({ pod: "design", path: "other.json" }),
-                            },
-                            route: "pods",
-                            paths: [["fields", "/width"]],
-                          };
+                              work: {
+                                ...key,
+                                work: memberWork({ pod: "design", path: "other.json" }),
+                              },
+                              route: "pods",
+                              paths: [["fields", "/width"]],
+                            };
                       row.retirements = [
                         first,
                         { work: key, route: "pods", paths: [["fields", "/height"]] },
@@ -280,7 +280,7 @@ test.each([
       // The production author, as pe-routes builds it: the retirement must carry a real caller,
       // because boot's reconcile runs outside any request.
       const restoredWork = new RouteWorkspace({
-        publicationAuthor: () => workAuthorOf(currentCaller()),
+        publicationActor: () => workActorOf(currentCaller()),
         registrations: [{ spec: settingsRouteState }],
         store: fileRouteDocumentStore(stateFixture(workDir)),
       });
@@ -289,7 +289,9 @@ test.each([
         const edited = await restoredWork.apply(
           key,
           "pods",
-          later,
+          later === "human"
+            ? { kind: "human", via: "local" }
+            : { kind: "pea", thread: "test-thread" },
           [{ path: ["fields", "/width"], value: { edit: { value: 21 } } }],
           current!.revision,
         );
@@ -321,7 +323,7 @@ test.each([
             await restoredWork.apply(
               key,
               "pods",
-              "human",
+              { kind: "human", via: "local" },
               [{ path: ["fields", "/width"], value: { edit: { value: 13 } } }],
               current!.revision,
             )

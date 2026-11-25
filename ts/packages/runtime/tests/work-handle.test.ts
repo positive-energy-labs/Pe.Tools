@@ -48,7 +48,7 @@ test("a Page-less catalog owner returns its one canonical handle after the store
   const staged = await module.apply(
     unsaved,
     "parameter-links",
-    "pea",
+    { kind: "pea", thread: "test-thread" },
     [{ path: ["assignments", "a1"], value: { edit: { value: { definitionId: "d1" } } } }],
     0,
   );
@@ -89,7 +89,7 @@ test("a Page-less catalog owner returns its one canonical handle after the store
   await reloaded.apply(
     saved,
     "parameter-links",
-    "pea",
+    { kind: "pea", thread: "test-thread" },
     [{ path: ["assignments", "a2"], value: { edit: { value: { definitionId: "d1" } } } }],
     1,
   );

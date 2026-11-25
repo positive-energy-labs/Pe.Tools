@@ -195,7 +195,7 @@ export type RouteWorkspaceOptions = {
   /** Root-fixed source policy, checked before reads or writes at a mutation boundary. */
   authorizeMutation?: (verb: "edit" | "undo" | "redo" | "publish" | "retire") => void;
   /** Required for trusted publication; the host resolves the admitted caller at invocation time. */
-  publicationAuthor?: () => WorkAuthor;
+  publicationActor?: () => WorkActor;
   workHistoryLimits?: { readonly maxCount: number; readonly maxBytes: number };
 } & (
   | { store: RouteDocumentStore; capture?: WorkReadCapture; recorded?: never }
@@ -224,6 +224,8 @@ export class SaveAsOccupied extends Error {
     super(`Save As Work destination is occupied for '${routes.join("', '")}'.`);
   }
 }
+
+type WorkActor = Extract<ShellTimelineActor, { kind: WorkAuthor }>;
 
 export class RouteWorkspace {
   readonly #registry = new Map<string, RouteWorkspaceRegistration>();
@@ -653,7 +655,10 @@ export class RouteWorkspace {
       this.#serialized(async () => {
         const envelope = await this.#load(scope, spec, orEmpty);
         if (!envelope) return null;
-        const records = this.#retain(this.#inverses.get(workKey(scope)) ?? [], envelope.revision);
+        const records = this.#restorableHistory(
+          this.#inverses.get(workKey(scope)) ?? [],
+          envelope.revision,
+        );
         return {
           ...(withHistory && {
             history: {
@@ -678,24 +683,23 @@ export class RouteWorkspace {
   write(
     scope: WorkKey,
     route: string,
-    by: WorkAuthor,
+    actor: WorkActor,
     input: WorkWrite,
     receipts?: TimelineReceipts,
-    actor?: ShellTimelineActor,
   ) {
     this.#authorize("edit");
-    if (by === "human" && input.kind === "apply" && !input.press)
+    if (actor.kind === "human" && input.kind === "apply" && !input.press)
       return Promise.resolve(
         refuse("refused", "a human edit needs a press", "Mint a press before dispatch."),
       );
     return this.apply(
       scope,
       route,
-      by,
+      actor,
       input.patches,
       input.expectedRevision,
       false,
-      { ...input, actor },
+      { ...input },
       receipts,
     );
   }
@@ -703,13 +707,12 @@ export class RouteWorkspace {
   async apply(
     scope: WorkKey,
     route: string,
-    by: WorkAuthor,
+    actor: WorkActor,
     patches: RouteStatePatch[],
     expectedRevision: number,
     trusted = false,
     context: Pick<WorkWrite, "press" | "kind" | "restoreOf" | "label" | "meta"> & {
       receiptId?: string;
-      actor?: ShellTimelineActor;
     } = {
       press: null,
       kind: "apply",
@@ -718,6 +721,7 @@ export class RouteWorkspace {
     receipts?: TimelineReceipts,
   ): Promise<RouteStateWriteResult> {
     this.#authorize("edit");
+    const by = actor.kind;
     if (scope.route !== route)
       return refuse(
         "refused",
@@ -756,14 +760,16 @@ export class RouteWorkspace {
       const kind = trusted ? "publish" : context.kind;
       const press = kind === "apply" ? context.press : null;
       const records = this.#inverses.get(workKey(scope)) ?? [];
+      const restorable =
+        kind === "restore" ? this.#restorableHistory(records, envelope.revision) : [];
       const recorded =
         kind === "restore"
-          ? records.findLast((entry) => entry.write.revision === context.restoreOf)
+          ? restorable.findLast((entry) => entry.write.revision === context.restoreOf)
           : undefined;
       if (
         kind === "restore" &&
         (!recorded ||
-          records.some(
+          restorable.some(
             (entry) =>
               entry.write.revision > recorded.write.revision &&
               entry.write.kind === "publish" &&
@@ -791,7 +797,7 @@ export class RouteWorkspace {
           by,
           context.restoreOf,
           envelope,
-          records,
+          restorable,
           receipts,
         );
         if (refusal) return refusal;
@@ -832,8 +838,8 @@ export class RouteWorkspace {
         key: workHandle(scope, 0).key,
         kind,
         by,
-        ...(context.actor ? { actor: context.actor } : {}),
-        ...(scope.binding === "document" ? { eventScope: { document: scope.target } } : {}),
+        actor,
+        eventScope: scope.binding === "document" ? { document: scope.target } : null,
         press,
         ...(kind === "apply" && context.label ? { label: context.label } : {}),
         ...(kind === "apply" && meta !== undefined ? { meta } : {}),
@@ -925,10 +931,16 @@ export class RouteWorkspace {
 
   /** Retained, owner-written revisions for the shell's document history. */
   async documentWorkHistory(document: import("@pe/agent-contracts").DocumentKey) {
-    const works = await this.#timelineWorks(
-      this.list().map(({ route }) => ({ binding: "document", route, target: document })),
-    );
-    return works.flatMap(({ acks }) => acks);
+    return this.#serialized(async () => {
+      const writes: WorkWriteAck[] = [];
+      for (const { spec } of this.#registry.values()) {
+        const key = bindWork(spec.route, document);
+        await this.#load(key, spec, false);
+        const records = this.#inverses.get(workKey(key)) ?? [];
+        writes.push(...records.map(({ write }) => structuredClone(write)));
+      }
+      return writes;
+    });
   }
 
   /**
@@ -994,14 +1006,14 @@ export class RouteWorkspace {
    */
   async step(
     works: readonly WorkKey[],
-    by: WorkAuthor,
+    actor: WorkActor,
     direction: "undo" | "redo",
     expected: StepRef,
     /** Read once here to choose the step, and again inside each restore's write boundary. */
     receipts: TimelineReceipts,
-    actor?: ShellTimelineActor,
   ): Promise<RouteStateWriteResult> {
     this.#authorize(direction);
+    const by = actor.kind;
     const read = await this.#timelineWorks(works);
     const sampled = await receipts();
     const journals = read.map((work) => timelineJournal(work, sampled));
@@ -1022,7 +1034,7 @@ export class RouteWorkspace {
     let accepted: RouteStateWriteResult | undefined;
     const result = await journals[index]![direction](
       async (write) => {
-        accepted = await this.write(scope, scope.route, by, write, receipts, actor);
+        accepted = await this.write(scope, scope.route, actor, write, receipts);
         return accepted;
       },
       undefined,
@@ -1061,10 +1073,11 @@ export class RouteWorkspace {
   async start(
     scope: WorkKey,
     seed: unknown,
-    by: WorkAuthor,
+    actor: WorkActor,
     receiptId?: string,
   ): Promise<RouteStateWriteResult> {
     this.#authorize("publish");
+    const by = actor.kind;
     const input = this.validateSeed(scope, seed);
     const registration = this.#registry.get(scope.route);
     if (!registration) throw Error(`Unknown Work route ${scope.route}`);
@@ -1077,6 +1090,8 @@ export class RouteWorkspace {
         key: workHandle(scope, 1).key,
         kind: "publish",
         by,
+        actor,
+        eventScope: scope.binding === "document" ? { document: scope.target } : null,
         press: null,
         base: 0,
         revision: 1,
@@ -1123,14 +1138,21 @@ export class RouteWorkspace {
     receiptId?: string,
   ) {
     this.#authorize("publish");
-    if (!this.options.publicationAuthor)
+    if (!this.options.publicationActor)
       throw Error("Trusted publication requires an admitted caller");
-    const by = this.options.publicationAuthor();
-    return this.apply(scope, route, by, patches, expectedRevision, true, {
-      kind: "apply",
-      press: null,
-      receiptId,
-    });
+    return this.apply(
+      scope,
+      route,
+      this.options.publicationActor(),
+      patches,
+      expectedRevision,
+      true,
+      {
+        kind: "apply",
+        press: null,
+        receiptId,
+      },
+    );
   }
 
   observe(
@@ -1200,7 +1222,10 @@ export class RouteWorkspace {
       );
       if (disposed) return;
       if (replay)
-        for (const { write } of this.#inverses.get(key) ?? [])
+        for (const { write } of this.#restorableHistory(
+          this.#inverses.get(key) ?? [],
+          decoded?.envelope.revision ?? 0,
+        ))
           listener({ ...structuredClone(write), replay: true });
       const listeners = this.#acceptedListeners.get(key) ?? new Set();
       this.#acceptedListeners.set(key, listeners);
@@ -1250,7 +1275,7 @@ export class RouteWorkspace {
         return;
       }
       state = "ready";
-      const records = this.#retain(this.#inverses.get(key) ?? [], envelope.revision);
+      const records = this.#restorableHistory(this.#inverses.get(key) ?? [], envelope.revision);
       snapshot({
         doc: structuredClone(envelope.doc),
         revision: envelope.revision,
@@ -1632,34 +1657,54 @@ export class RouteWorkspace {
 
   /** Persisted history crosses into the host here; its detail is decoded once, under the admitted
    * schema. Stored bytes stay as saved: a step whose detail no longer decodes is marked, not rewritten. */
-  #stored(history: unknown, scope: WorkKey): z.infer<typeof historySchema> {
+  #stored(history: unknown, scope: WorkKey): HistoryRecord[] {
     const schema = this.#registry.get(scope.route)?.historyDetail;
-    return historySchema
-      .parse(history ?? [])
-      .map(({ write: { detail: _, ...write }, ...record }) => ({
-        ...record,
-        write: {
-          ...write,
-          key: workHandle(scope, 0).key,
-          ...(write.meta !== undefined &&
-            !schema?.safeParse(write.meta).success && { detail: "unavailable" as const }),
+    if (!Array.isArray(history)) return [];
+    return history.flatMap((row: unknown) => {
+      // Drop rows outside the current schema one at a time so a person's staged Work always loads.
+      const decoded = historyRecordSchema.safeParse(row);
+      if (!decoded.success) return [];
+      const {
+        write: { detail: _, ...write },
+        ...record
+      } = decoded.data;
+      return [
+        {
+          ...record,
+          write: {
+            ...write,
+            key: workHandle(scope, 0).key,
+            ...(write.meta !== undefined &&
+              !schema?.safeParse(write.meta).success && { detail: "unavailable" as const }),
+          },
         },
-      }));
+      ];
+    });
   }
 
-  #retain(records: z.infer<typeof historySchema>, revision: number) {
+  #restorableHistory(records: HistoryRecord[], revision: number) {
+    // A missing row can hide a publish barrier. Undo may only use the chain ending at the snapshot.
+    let start = records.length;
+    while (records[start - 1]?.write.revision === revision) {
+      start--;
+      revision--;
+    }
+    return records.slice(start);
+  }
+
+  #retain(records: HistoryRecord[], revision: number) {
     const suffix = records;
-    // Refuse corrupt canonical history inside the host, before any ready can escape.
+    // Gaps may follow a skipped row. Reordered or overlapping history is still corrupt.
     if (
       suffix.length &&
-      (suffix.at(-1)!.write.revision !== revision ||
+      (suffix.at(-1)!.write.revision > revision ||
         suffix.some(
           ({ write }, i) =>
             write.base !== write.revision - 1 ||
-            (i > 0 && write.base !== suffix[i - 1]!.write.revision),
+            (i > 0 && write.base < suffix[i - 1]!.write.revision),
         ))
     )
-      throw Error("Work history is not contiguous through its snapshot");
+      throw Error("Work history is out of revision order");
     const limits = this.options.workHistoryLimits ?? DEFAULT_WORK_HISTORY_LIMITS;
     let bytes = 2; // JSON array brackets; records include their after-values.
     let start = suffix.length;
@@ -1713,12 +1758,11 @@ function valueAt(doc: unknown, path: RouteStatePatch["path"]): unknown {
   return { exists: true, value };
 }
 
-const historySchema = z.array(
-  z.object({
-    write: workWriteAckSchema,
-    after: z.unknown(),
-  }),
-);
+const historyRecordSchema = z.object({
+  write: workWriteAckSchema,
+  after: z.unknown(),
+});
+type HistoryRecord = z.infer<typeof historyRecordSchema>;
 
 const envelopeSchema = z.object({
   version: z.literal(ENVELOPE_VERSION),

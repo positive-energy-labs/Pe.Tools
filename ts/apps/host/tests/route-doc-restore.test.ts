@@ -189,12 +189,17 @@ test("restore refuses forged inverses, another Work's inverse and stale revision
     target: null,
   };
   expect(
-    await h.app.workspace.write(other, other.route, "human", {
-      patches: edited.write.inverse,
-      expectedRevision: 0,
-      press: null,
-      kind: "restore",
-    }),
+    await h.app.workspace.write(
+      other,
+      other.route,
+      { kind: "human", via: "local" },
+      {
+        patches: edited.write.inverse,
+        expectedRevision: 0,
+        press: null,
+        kind: "restore",
+      },
+    ),
   ).toMatchObject({ ok: false });
   expect(await h.stored()).toEqual(before);
 });

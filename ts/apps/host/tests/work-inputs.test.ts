@@ -166,7 +166,7 @@ test("a recorded workspace with no store serves the delivered Work, feed and his
       await live.apply(
         key,
         "fans",
-        "human",
+        { kind: "human", via: "local" },
         [{ path: ["flows", terminalSubject, "edit"], value: { value: cfm } }],
         revision,
       ),
@@ -214,7 +214,7 @@ test("a recorded workspace with no store serves the delivered Work, feed and his
     recorded.apply(
       key,
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [{ path: ["flows", terminalSubject, "edit"], value: { value: 1 } }],
       2,
     ),
@@ -290,7 +290,7 @@ async function instrumented(capture: import("@pe/runtime").WorkReadCapture) {
       await workspace.apply(
         key,
         "fans",
-        "human",
+        { kind: "human", via: "local" },
         [{ path: ["flows", terminalSubject, "edit"], value: { value: 100 + revision } }],
         revision++,
       ),
@@ -586,7 +586,7 @@ test("two request contexts cross the Work queue with reverse capture completion;
   await live.apply(
     key,
     "fans",
-    "human",
+    { kind: "human", via: "local" },
     [{ path: ["flows", terminalSubject, "edit"], value: { value: 7 } }],
     0,
   );

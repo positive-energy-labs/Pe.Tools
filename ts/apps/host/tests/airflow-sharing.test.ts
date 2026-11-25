@@ -94,7 +94,7 @@ test.each(["coverage", "apply"] as const)(
       const staged = await f.saved.apply(
         key,
         "fans",
-        "human",
+        { kind: "human", via: "local" },
         [
           {
             path: ["writeIntent", "edit"],

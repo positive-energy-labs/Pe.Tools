@@ -87,7 +87,7 @@ test.each(["current", "moved", "unreadable", "save-as-during-read"] as const)(
     const socket = await native.connect();
     let state: unknown;
     const workspace = new RouteWorkspace({
-      publicationAuthor: () => "human",
+      publicationActor: () => ({ kind: "human", via: "local" }),
       registrations: [{ spec: catalogWorkSpecs["parameter-links"] }],
       store: {
         ...memoryLanding(),
@@ -230,7 +230,7 @@ test("data-table governor refuses the real plan before any native request", asyn
   const socket = await native.connect();
   let state: unknown;
   const workspace = new RouteWorkspace({
-    publicationAuthor: () => "human",
+    publicationActor: () => ({ kind: "human", via: "local" }),
     registrations: [{ spec: catalogWorkSpecs["data-tables"] }],
     store: {
       ...memoryLanding(),

@@ -64,7 +64,9 @@ test.each(["host-key", "mounted-handle", "canonical-handle", "wire-key"] as cons
         fans: initial.value!.data.fansWork,
         "duct-systems": initial.value!.data.ductSystemsWork,
       }))
-        expect((await host.workspace.start(key(owner), doc, "human")).ok).toBe(true);
+        expect(
+          (await host.workspace.start(key(owner), doc, { kind: "human", via: "local" })).ok,
+        ).toBe(true);
       const door = createFixtureWorkDoor(fansRouteState, {});
       const work = {
         ...door,
@@ -155,7 +157,7 @@ test.each(["host-key", "mounted-handle", "canonical-handle", "wire-key"] as cons
         const result = await host.workspace.apply(
           scope,
           "fans",
-          "pea",
+          { kind: "pea", thread: "test-thread" },
           [
             {
               path: ["ratedEsp", `UniqueId:${fan.uniqueId}`, "edit"],

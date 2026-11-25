@@ -45,7 +45,7 @@ async function fixture() {
   await workspace.apply(
     key,
     "families",
-    "human",
+    { kind: "human", via: "local" },
     [
       {
         path: ["scope", "edit"],
@@ -179,7 +179,7 @@ async function fixture() {
       await workspace.apply(
         key,
         "families",
-        "human",
+        { kind: "human", via: "local" },
         [
           {
             path: ["writeIntent", "families.apply", "edit"],
@@ -208,7 +208,10 @@ async function fixture() {
   };
   // Each thread read open-B before it writes (owner ruling 5): its write carries that read's fence.
   const newTurn: typeof turns.newTurn = (thread, root) => {
-    recordRead({ kind: "pea", context: "c", thread }, { key: fixtureDocumentKey(ref), fence: fixtureFence(ref) });
+    recordRead(
+      { kind: "pea", context: "c", thread },
+      { key: fixtureDocumentKey(ref), fence: fixtureFence(ref) },
+    );
     return turns.newTurn(thread, root);
   };
   return { ...turns, newTurn, source, stage, invoke, dispatched, journal };

@@ -75,6 +75,26 @@ test("a torn last line from a crash is skipped, not fatal", async () => {
   ]);
 });
 
+test("a legacy prompt is skipped without reusing its host log id", async () => {
+  const path = dir();
+  const log = new HostLog(stateFixture(path), Date.now);
+  const { at } = log.append(said("a", 1));
+  const { appendFileSync } = await import("node:fs");
+  const legacy = {
+    id: 2,
+    at,
+    event: {
+      kind: "thread",
+      thread: "a",
+      event: { seq: 2, at, kind: "prompt", turnId: "old", text: "old" },
+    },
+  };
+  appendFileSync(join(path, readdirSync(path)[0]!), JSON.stringify(legacy) + "\n");
+  const reopened = new HostLog(stateFixture(path), Date.now);
+  expect(reopened.read(0).entries.map((entry) => entry.id)).toEqual([1]);
+  expect(reopened.append(said("a", 3)).id).toBe(3);
+});
+
 test("GET /pe/log pages the log after a cursor, by kind and thread", async () => {
   const log = new HostLog(stateFixture(dir()), Date.now);
   for (let seq = 1; seq <= 3; seq++) log.append(said("a", seq));

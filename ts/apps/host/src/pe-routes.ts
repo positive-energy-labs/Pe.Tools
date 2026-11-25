@@ -37,7 +37,6 @@ import {
   type TurnElementNamesObservation,
   type Caller,
   HOST_LOG_PAGE_MAX,
-  shellTimelineActor,
 } from "@pe/agent-contracts";
 import { receiptQuerySchema } from "@pe/agent-contracts";
 
@@ -77,6 +76,7 @@ import {
   currentCaller,
   refusalHeaders,
   workAuthorOf,
+  workActorOf,
   threadHead,
 } from "./control.ts";
 import { familySpecAsset } from "./family-spec.ts";
@@ -210,7 +210,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     new RouteWorkspace({
       registrations: options.registrations,
       store: options.store!,
-      publicationAuthor: () => workAuthorOf(currentCaller()),
+      publicationActor: () => workActorOf(currentCaller()),
     });
   async function routeWorkKey(
     url: URL,
@@ -317,7 +317,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     "work.apply": {
       schema: applyBody,
       hint: "expected { patches, expectedRevision, press, kind? }",
-      run: (scope: WorkKey, route: string, by: "pea" | "human", body: unknown, caller: Caller) => {
+      run: (scope: WorkKey, route: string, _by: "pea" | "human", body: unknown, caller: Caller) => {
         // A host-authored Work (findings, ADR 0035 rule 9) has no generic door: its spec names the one command.
         const hostAuthored = hostAuthoredRefusal(work.spec(route));
         if (hostAuthored) throw Error(hostAuthored);
@@ -327,10 +327,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
         return work.write(
           scope,
           route,
-          by,
+          workActorOf(caller),
           write,
           write.kind === "restore" ? receiptsNow : undefined,
-          shellTimelineActor(caller),
         );
       },
     },

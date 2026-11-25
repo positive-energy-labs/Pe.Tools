@@ -23,7 +23,7 @@ export async function familiesRecorded() {
   const reader = await familiesReader();
   let state: unknown;
   const workspace = new RouteWorkspace({
-    publicationAuthor: () => "human",
+    publicationActor: () => ({ kind: "human", via: "local" }),
     registrations: [{ spec: tools.families.work }],
     store: {
       ...memoryLanding(),

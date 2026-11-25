@@ -7,6 +7,8 @@ const edit = (revision: number, value: number): WorkWriteAck => ({
   key,
   kind: "apply",
   by: "pea",
+  actor: { kind: "pea", thread: "test-thread" },
+  eventScope: null,
   base: revision - 1,
   revision,
   at: revision,

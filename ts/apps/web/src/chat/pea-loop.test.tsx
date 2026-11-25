@@ -84,6 +84,8 @@ test("the real chat breakdown and cache snapshot settle after a Codex usage even
   expect(mounted.result.current.chat.breakdown?.totalTokens).toBe(9400);
   const prompt = harnessEventSchema.parse({
     kind: "prompt",
+    actor: { kind: "human", via: "local" },
+    runActor: { kind: "pea", thread: "test-thread" },
     seq: 2,
     turnId: "turn-2",
     at: usage.at,

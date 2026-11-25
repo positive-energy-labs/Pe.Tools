@@ -621,7 +621,13 @@ test("JM H27 interleave a second writer, refuse the original undo and keep its n
     await j.ready();
     const before = structuredClone(j.m.owner()!.doc),
       revision = j.m.owner()!.handle!.revision;
-    const undo = await j.host.workspace.step([j.key()], "human", "undo", step, async () => []);
+    const undo = await j.host.workspace.step(
+      [j.key()],
+      { kind: "human", via: "local" },
+      "undo",
+      step,
+      async () => [],
+    );
     expect(undo, "H27: a changed affected path refuses its original inverse").toMatchObject({
       ok: false,
     });

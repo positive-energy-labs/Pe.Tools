@@ -61,7 +61,7 @@ export function fixtureTimeline(
     async step(request) {
       const result = await workspace.step(
         request.works,
-        "human",
+        { kind: "human", via: "local" },
         request.direction,
         request.expected,
         async () => receipts(),
@@ -208,7 +208,13 @@ export function createFixtureWorkDoor(
         // A fixture runs no command, so no Revit write exists to hold a step; a restore still meets
         // the Timeline's own-step admission in the workspace.
         return workOutcome(
-          await workspace.write(scope.key, scope.key.route, "human", write, async () => []),
+          await workspace.write(
+            scope.key,
+            scope.key.route,
+            { kind: "human", via: "local" },
+            write,
+            async () => [],
+          ),
         );
       }),
     submit: (command) => ({

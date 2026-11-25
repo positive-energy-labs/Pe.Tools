@@ -124,7 +124,7 @@ test("W07/X01: a new workspace reacquires Pea history and never replays an old v
     await f.ws.apply(
       key,
       "fans",
-      "pea",
+      { kind: "pea", thread: "test-thread" },
       [{ path: ["componentDrops", terminal], value: { edit: { value: { inWg: 0.25 } } } }],
       0,
       false,

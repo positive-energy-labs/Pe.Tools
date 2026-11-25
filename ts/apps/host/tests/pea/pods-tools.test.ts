@@ -1,5 +1,5 @@
 import { memoryLanding } from "@pe/runtime";
-import { currentCaller, workAuthorOf } from "../../src/control.ts";
+import { currentCaller, workActorOf } from "../../src/control.ts";
 import { machineFixture } from "../../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { withInvocationContext } from "@pe/runtime/context";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -25,7 +25,7 @@ test("Pea enumerates Pod members and proposes revision-checked Work without rout
       const rows = new Map<string, unknown>();
       const runtime = new RouteWorkspace({
         registrations,
-        publicationAuthor: () => workAuthorOf(currentCaller()),
+        publicationActor: () => workActorOf(currentCaller()),
         store: {
           ...memoryLanding(),
           moveState: async () => {
@@ -109,7 +109,9 @@ test("Pea enumerates Pod members and proposes revision-checked Work without rout
         if (url.pathname === "/pe/route-state/pods/apply") {
           const body = workWriteSchema.parse(JSON.parse(await bodyText(init)));
           expect(body).toMatchObject({ press: null, kind: "apply" });
-          return Response.json(await runtime.write(scope, "pods", "pea", body));
+          return Response.json(
+            await runtime.write(scope, "pods", { kind: "pea", thread: "test-thread" }, body),
+          );
         }
         throw Error(`Unexpected ${url.href}`);
       });

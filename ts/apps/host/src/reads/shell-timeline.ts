@@ -11,6 +11,7 @@ import {
   type HarnessEvent,
   type HostLogEntry,
   type ShellTimeline,
+  type ShellTimelineActor,
   type ShellTimelineEvent,
   type WorkWriteAck,
 } from "@pe/agent-contracts";
@@ -115,14 +116,14 @@ export function projectShellTimeline(
         id: workKey({ ...ack.key, target: document }),
         revision: ack.revision,
       },
-      at: ack.at ?? 0,
-      actor: ack.actor ?? null,
+      at: ack.at,
+      actor: ack.actor,
       label: restore ? "Restore Work" : (ack.label ?? (path ? `Edit ${path}` : "Edit Work")),
       detail: ack.restoreOf === undefined ? null : `Restored revision ${ack.restoreOf}`,
       target: { kind: "work", work: ack.key, revision: ack.revision },
     });
   }
-  const turns = new Map<string, ShellTimelineEvent["actor"]>();
+  const turns = new Map<string, ShellTimelineActor>();
   const runPhases = new Map<string, ShellTimelineEvent["kind"]>();
   for (const entry of entries) {
     const { event } = entry;
@@ -131,9 +132,10 @@ export function projectShellTimeline(
       if (!("turnId" in fact) || !fact.turnId) continue;
       const turn = JSON.stringify([thread, fact.turnId]);
       if (fact.kind === "prompt" && fact.targets?.some(({ request }) => request.key === document))
-        turns.set(turn, fact.runActor ?? null);
+        turns.set(turn, fact.runActor);
       const mark = threadMarks.get(fact.kind);
-      if (!turns.has(turn) || !mark) continue;
+      const runActor = turns.get(turn);
+      if (!runActor || !mark) continue;
       const [kind, label] = mark;
       events.push({
         kind,
@@ -146,8 +148,8 @@ export function projectShellTimeline(
           fact.kind === "cancel_requested"
             ? shellTimelineActor(fact.by)
             : fact.kind === "prompt"
-              ? (fact.actor ?? null)
-              : (turns.get(turn) ?? null),
+              ? fact.actor
+              : runActor,
         detail: fact.kind === "turn_end" ? fact.stopReason : null,
         target: { kind: "thread", thread },
       });

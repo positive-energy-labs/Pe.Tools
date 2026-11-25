@@ -32,6 +32,8 @@ const ack = (
   base: revision - 1,
   kind: "apply",
   by: "human",
+  actor: { kind: "human", via: "local" },
+  eventScope: null,
   press: `press-${revision}`,
   patches: [{ path: ["amount"], value: amount }],
   inverse: [{ path: ["amount"], value: amount - 1 }],

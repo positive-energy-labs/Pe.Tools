@@ -141,7 +141,7 @@ async function ProjectAWork(familyNames: string[], categoryNames = ["Air Termina
       work.apply(
         at,
         "families",
-        "human",
+        { kind: "human", via: "local" },
         [{ path: ["scope", "edit"], value: { value: scoped } }],
         0,
       ),
@@ -151,12 +151,18 @@ async function ProjectAWork(familyNames: string[], categoryNames = ["Air Termina
 test("F-J1-12: the live catalog loopback admits a key for a type past the tenth, as Pea and as the person", async () => {
   const { work, at, author } = await ProjectAWork(["Price LBP15A Exhaust"]);
   expect(await author()).toMatchObject({ ok: true, revision: 1 });
-  const landed = await work.apply(at, "families", "pea", [propose("Price LBP15A Exhaust")], 1);
+  const landed = await work.apply(
+    at,
+    "families",
+    { kind: "pea", thread: "test-thread" },
+    [propose("Price LBP15A Exhaust")],
+    1,
+  );
   expect(landed).toMatchObject({ ok: true, revision: 2 });
   const cleared = await work.apply(
     at,
     "families",
-    "human",
+    { kind: "human", via: "local" },
     [
       {
         path: [
@@ -188,7 +194,7 @@ test("both authors stage the one family scope; the last writer wins", async () =
     await work.apply(
       scope,
       "families",
-      "human",
+      { kind: "human", via: "local" },
       [{ path: ["scope", "edit"], value: { value: casework(["Casework"]) } }],
       0,
     ),
@@ -197,7 +203,7 @@ test("both authors stage the one family scope; the last writer wins", async () =
     await work.apply(
       scope,
       "families",
-      "pea",
+      { kind: "pea", thread: "test-thread" },
       [{ path: ["scope", "edit"], value: { value: casework([]), note: "all casework" } }],
       1,
     ),
@@ -206,7 +212,7 @@ test("both authors stage the one family scope; the last writer wins", async () =
     await work.apply(
       scope,
       "families",
-      "pea",
+      { kind: "pea", thread: "test-thread" },
       [{ path: ["scope", "edit"], value: { value: casework([]) } }],
       2,
     ),
@@ -249,12 +255,18 @@ test("M13-2 (d): Pea proposes a scope, then cells in it, with nothing edit; the 
   const scoped = await work.apply(
     at,
     "families",
-    "pea",
+    { kind: "pea", thread: "test-thread" },
     [{ path: ["scope", "edit"], value: { value: exhaustScope } }],
     1,
   );
   expect(scoped).toMatchObject({ ok: true, revision: 2 });
-  const cells = await work.apply(at, "families", "pea", [propose("Price LBP15A Exhaust")], 2);
+  const cells = await work.apply(
+    at,
+    "families",
+    { kind: "pea", thread: "test-thread" },
+    [propose("Price LBP15A Exhaust")],
+    2,
+  );
   expect(cells).toMatchObject({ ok: true, revision: 3 });
   expect(calls.length).toBeGreaterThan(0);
   for (const request of calls) expect(request.filter).toBeDefined();
@@ -265,7 +277,7 @@ test("M13-2 (d): Pea proposes a scope, then cells in it, with nothing edit; the 
     await one.work.apply(
       one.at,
       "families",
-      "pea",
+      { kind: "pea", thread: "test-thread" },
       [
         { path: ["scope", "edit"], value: { value: exhaustScope } },
         propose("Price LBP15A Exhaust"),
@@ -295,7 +307,7 @@ test("item 3: every door refusal names its code and its structured parts, and ke
         (await workspace()).work.apply(
           scope,
           "families",
-          "human",
+          { kind: "human", via: "local" },
           [
             {
               path: ["scope", "edit"],
@@ -310,14 +322,26 @@ test("item 3: every door refusal names its code and its structured parts, and ke
       "no-scope",
       async () => {
         const f = await seededWork({});
-        return f.work.apply(f.at, "families", "pea", [exhaustCell], 1);
+        return f.work.apply(
+          f.at,
+          "families",
+          { kind: "pea", thread: "test-thread" },
+          [exhaustCell],
+          1,
+        );
       },
       {},
     ],
     [
       "unknown-family-type",
       async () =>
-        (await workspace()).work.apply(scope, "families", "pea", [propose("Casework 2")], 0),
+        (await workspace()).work.apply(
+          scope,
+          "families",
+          { kind: "pea", thread: "test-thread" },
+          [propose("Casework 2")],
+          0,
+        ),
       { cells: [{ familyName: "Casework 2", typeName: "12 X 4", parameter: "View Description" }] },
     ],
     [
@@ -334,7 +358,7 @@ test("item 3: every door refusal names its code and its structured parts, and ke
           },
           catalogOf([]),
         );
-        return work.apply(at, "families", "pea", [exhaustCell], 1);
+        return work.apply(at, "families", { kind: "pea", thread: "test-thread" }, [exhaustCell], 1);
       },
       {},
     ],
@@ -342,7 +366,7 @@ test("item 3: every door refusal names its code and its structured parts, and ke
       "scope-truncated",
       async () => {
         const { work, at } = await seededWork(stagedExhaust, catalogOf([], true));
-        return work.apply(at, "families", "pea", [exhaustCell], 1);
+        return work.apply(at, "families", { kind: "pea", thread: "test-thread" }, [exhaustCell], 1);
       },
       {},
     ],
@@ -353,7 +377,7 @@ test("item 3: every door refusal names its code and its structured parts, and ke
           stagedExhaust,
           catalogOf([{ ...exhaust, typeCount: 13, types: exhaust.types }]),
         );
-        return work.apply(at, "families", "pea", [exhaustCell], 1);
+        return work.apply(at, "families", { kind: "pea", thread: "test-thread" }, [exhaustCell], 1);
       },
       { families: ["Price LBP15A Exhaust"] },
     ],
@@ -364,7 +388,7 @@ test("item 3: every door refusal names its code and its structured parts, and ke
           stagedExhaust,
           casing((key) => (key === "bridge.sessions.list" ? { sessions: [] } : undefined)),
         );
-        return work.apply(at, "families", "pea", [exhaustCell], 1);
+        return work.apply(at, "families", { kind: "pea", thread: "test-thread" }, [exhaustCell], 1);
       },
       {},
     ],
@@ -377,7 +401,7 @@ test("item 3: every door refusal names its code and its structured parts, and ke
             if (key === "revit.catalog.loaded-families") throw Error("socket hang up");
           }),
         );
-        return work.apply(at, "families", "pea", [exhaustCell], 1);
+        return work.apply(at, "families", { kind: "pea", thread: "test-thread" }, [exhaustCell], 1);
       },
       {},
     ],

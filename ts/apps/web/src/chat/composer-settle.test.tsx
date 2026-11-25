@@ -32,6 +32,8 @@ afterEach(cleanup);
 test("D26 the real composer goes from working to settled, or failed at its refusal line", async () => {
   const prompt = harnessEventSchema.parse({
     kind: "prompt",
+    actor: { kind: "human", via: "local" },
+    runActor: { kind: "pea", thread: "test-thread" },
     seq: 1,
     turnId: "turn",
     at: "2026-11-13T00:00:00Z",

@@ -198,15 +198,17 @@ test.each([
     expect((await invoke("invalid", { count: "wrong" })).state).toBe("failed");
     expect(await workspace.readRaw(key, "sample")).toBeNull();
     // Pea's start asks nobody (ADR 0038); it loses to a person's start that landed first.
-    expect(await workspace.start(key, { count: 2 }, "human")).toMatchObject({
-      ok: true,
-      revision: 1,
-    });
+    expect(await workspace.start(key, { count: 2 }, { kind: "human", via: "local" })).toMatchObject(
+      {
+        ok: true,
+        revision: 1,
+      },
+    );
     expect((await invoke("race", { count: 1 })).state).toBe("failed");
     expect((await workspace.readRaw(key, "sample"))?.doc).toEqual({ count: 2 });
     const results = await Promise.all([
-      workspace.start(key, { count: 3 }, "human"),
-      workspace.start(key, { count: 4 }, "human"),
+      workspace.start(key, { count: 3 }, { kind: "human", via: "local" }),
+      workspace.start(key, { count: 4 }, { kind: "human", via: "local" }),
     ]);
     expect(results.every((result) => !result.ok)).toBe(true);
   } finally {

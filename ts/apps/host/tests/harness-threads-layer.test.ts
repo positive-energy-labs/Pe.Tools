@@ -40,7 +40,15 @@ const meta = (id: string) => ({
   acpSessionId: null,
   models: [],
 });
-const prompt = { seq: 1, at: "2026-10-01T00:00:00.000Z", kind: "prompt", turnId: "t1", text: "hi" };
+const prompt = {
+  seq: 1,
+  at: "2026-10-01T00:00:00.000Z",
+  kind: "prompt",
+  actor: { kind: "human", via: "local" },
+  runActor: { kind: "pea", thread: "test-thread" },
+  turnId: "t1",
+  text: "hi",
+};
 const turnEnd = {
   seq: 2,
   at: "2026-10-01T00:00:01.000Z",

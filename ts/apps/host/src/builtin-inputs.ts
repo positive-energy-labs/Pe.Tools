@@ -2,7 +2,7 @@ import { requireHostMount } from "./command-registry.ts";
 import { documentKeySchema, documentRequestSchema, valueReadRequest } from "@pe/agent-contracts";
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { stateScope } from "@pe/host-contracts/service-identity";
-import { currentCaller, workAuthorOf } from "./control.ts";
+import { currentCaller, workActorOf } from "./control.ts";
 import { contentHomes, contentRootsReady, contentFirmHome } from "./content-roots.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
 import { join } from "node:path";
@@ -209,7 +209,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
   const run = <A, E>(effect: Effect.Effect<A, E>) => runPods({}, Effect.provide(effect, provided));
   const registrations = options.registrations ?? createRouteRegistrations();
   const workspace = new RouteWorkspace({
-    publicationAuthor: () => workAuthorOf(currentCaller()),
+    publicationActor: () => workActorOf(currentCaller()),
     registrations: constructorWorkRegistrations(registrations),
     ...(recorded
       ? { recorded: recordedWorkSource(lane.recordingStore) }
@@ -1536,20 +1536,23 @@ const readCoreRoutes = (
       const reads = yield* makeReadOwner(inputs, options);
       return Layer.mergeAll(
         inputs.lane.kind === "recording"
-          ? HttpRouter.add(...requireHostMount("GET", "/captures/:asset", "File").address, (req) => {
-              const sha =
-                new URL(req.url, "http://host").pathname
-                  .split("/")
-                  .at(-1)
-                  ?.replace(/\.png$/, "") ?? "";
-              return reads
-                .asset(sha)
-                .pipe(
-                  Effect.map((bytes) =>
-                    HttpServerResponse.uint8Array(bytes, { contentType: "image/png" }),
-                  ),
-                );
-            })
+          ? HttpRouter.add(
+              ...requireHostMount("GET", "/captures/:asset", "File").address,
+              (req) => {
+                const sha =
+                  new URL(req.url, "http://host").pathname
+                    .split("/")
+                    .at(-1)
+                    ?.replace(/\.png$/, "") ?? "";
+                return reads
+                  .asset(sha)
+                  .pipe(
+                    Effect.map((bytes) =>
+                      HttpServerResponse.uint8Array(bytes, { contentType: "image/png" }),
+                    ),
+                  );
+              },
+            )
           : Layer.empty,
         recordedPeRoutes(reads.work, reads.invocation, inputs),
         historyRoutes(reads.history),

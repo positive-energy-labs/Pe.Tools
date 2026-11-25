@@ -71,7 +71,9 @@ for (const [spec, staged] of [
       expect(posted(path)).toHaveLength(1);
       // The route then starts fresh at the current stamp.
       const fresh = open();
-      expect(await fresh.start(key, {}, "human")).toMatchObject({ ok: true });
+      expect(await fresh.start(key, {}, { kind: "human", via: "local" })).toMatchObject({
+        ok: true,
+      });
       expect(await fresh.readUncaptured(key, spec.route)).toMatchObject({
         schemaVersion: spec.schemaVersion,
         revision: 1,
@@ -156,7 +158,7 @@ test("Work that cannot be read is kept: it still exists, one notice posted, and 
     expect(await readFile(join(path, "inside.txt"), "utf8")).toBe("kept");
     expect(posted(path)).toMatchObject([{ class: "keep", sha256: null }]);
     // No fresh Work lands over what was kept.
-    await expect(workspace.start(key, {}, "human")).rejects.toThrow();
+    await expect(workspace.start(key, {}, { kind: "human", via: "local" })).rejects.toThrow();
     expect(await readFile(join(path, "inside.txt"), "utf8")).toBe("kept");
   } finally {
     await rm(dir, { recursive: true, force: true });

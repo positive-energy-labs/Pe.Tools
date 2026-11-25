@@ -49,7 +49,7 @@ export function timelineJournal(
   const journal = createWorkJournal(work.key);
   // An ack stored without a stamp sorts first. The journal would otherwise read the clock, and the
   // same history would then project differently on each read.
-  for (const ack of work.acks) journal.accept({ ...ack, at: ack.at ?? 0, replay: true });
+  for (const ack of work.acks) journal.accept({ ...ack, replay: true });
   if (work.snapshot) journal.observe(work.snapshot);
   for (const receipt of receipts)
     journal.record({
@@ -112,7 +112,7 @@ export function projectWorks(
           : receipt
             ? { blockedBy: { receipt, label: named(receipt)?.key ?? receipt } }
             : {}),
-        at: ack.at ?? 0,
+        at: ack.at,
       });
     }
     for (const direction of ["undo", "redo"] as const) {

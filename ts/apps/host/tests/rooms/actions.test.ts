@@ -47,7 +47,7 @@ test.each([null, unreadableRooms])(
     let state: unknown;
     const workspace = withRoomsSheet(
       new RouteWorkspace({
-        publicationAuthor: () => "human",
+        publicationActor: () => ({ kind: "human", via: "local" }),
         registrations: [{ spec: roomsWork }],
         store: {
           ...memoryLanding(),
@@ -137,7 +137,7 @@ test.each(["adopt", "partition"] as const)(
     const socket = await native.connect();
     let state: unknown;
     const workspace = new RouteWorkspace({
-      publicationAuthor: () => "human",
+      publicationActor: () => ({ kind: "human", via: "local" }),
       registrations: [{ spec: takeoffsWork }],
       store: {
         ...memoryLanding(),
@@ -257,7 +257,7 @@ test.each([
     let state: unknown;
     const work = withRoomsSheet(
       new RouteWorkspace({
-        publicationAuthor: () => "human",
+        publicationActor: () => ({ kind: "human", via: "local" }),
         registrations: [{ spec: roomsWork }],
         store: {
           ...memoryLanding(),
@@ -491,7 +491,7 @@ test("a room field under a key that is no region is refused by Work before any n
   let state: unknown;
   const work = withRoomsSheet(
     new RouteWorkspace({
-      publicationAuthor: () => "human",
+      publicationActor: () => ({ kind: "human", via: "local" }),
       registrations: [{ spec: roomsWork }],
       store: {
         ...memoryLanding(),
@@ -537,7 +537,7 @@ test("foreign Rooms Work is refused by real action admission before native prepa
   let state: unknown;
   const workspace = withRoomsSheet(
     new RouteWorkspace({
-      publicationAuthor: () => "human",
+      publicationActor: () => ({ kind: "human", via: "local" }),
       registrations: [{ spec: roomsWork }],
       store: {
         ...memoryLanding(),
@@ -609,7 +609,7 @@ test.each(["live", "reopened"] as const)(
       let state: unknown;
       const work = withRoomsSheet(
         new RouteWorkspace({
-          publicationAuthor: () => "human",
+          publicationActor: () => ({ kind: "human", via: "local" }),
           registrations: [{ spec: roomsWork }],
           store: {
             ...memoryLanding(),
@@ -750,7 +750,7 @@ async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
     let state: unknown;
     const work = withRoomsSheet(
       new RouteWorkspace({
-        publicationAuthor: () => "human",
+        publicationActor: () => ({ kind: "human", via: "local" }),
         registrations: [{ spec: roomsWork }],
         store: {
           ...memoryLanding(),
@@ -835,10 +835,7 @@ async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
           retirements: "unrecorded",
           error: "retirement declaration failed",
           // PU-51a: the failure is stored with the answer, so the next boot reads why.
-          steps: [
-            { state: "succeeded" },
-            { key: "work.retirement-declaration", state: "failed" },
-          ],
+          steps: [{ state: "succeeded" }, { key: "work.retirement-declaration", state: "failed" }],
         });
         expect(declare).toHaveBeenCalledTimes(1);
         expect(

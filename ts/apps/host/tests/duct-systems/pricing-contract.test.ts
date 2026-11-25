@@ -73,7 +73,9 @@ test("ducts.pricing resolves a staged Work criterion over the firm file, as the 
     const saved = await host.workspace.apply(
       key("duct-systems"),
       "duct-systems",
-      recorded.ductSystemsWork.criteria.autoJoinGapIn.edit.by as "human",
+      (recorded.ductSystemsWork.criteria.autoJoinGapIn.edit.by as "human") === "human"
+        ? { kind: "human", via: "local" }
+        : { kind: "pea", thread: "test-thread" },
       patches,
       0,
     );

@@ -58,7 +58,7 @@ test("Duct Systems Work of another document beside this document's Fans Work is 
   const staged = await f.saved.apply(
     elsewhere,
     "duct-systems",
-    "human",
+    { kind: "human", via: "local" },
     [{ path: ["writeIntent", "edit"], value: { value: { groups: ["group:g8718801"] } } }],
     0,
   );
@@ -87,7 +87,7 @@ async function stage(f: Awaited<ReturnType<typeof nativeFixture>>) {
   const staged = await f.saved.apply(
     { ...f.key, route: "fans" },
     "fans",
-    "human",
+    { kind: "human", via: "local" },
     [{ path: ["writeIntent", "edit"], value: { value: { walk: { unitId: 100, portIndex: 0 } } } }],
     0,
   );
@@ -95,7 +95,7 @@ async function stage(f: Awaited<ReturnType<typeof nativeFixture>>) {
   const ducts = await f.saved.apply(
     f.key,
     "duct-systems",
-    "human",
+    { kind: "human", via: "local" },
     [{ path: ["writeIntent", "edit"], value: { value: { groups: ["group:g8718801"] } } }],
     0,
   );
@@ -327,7 +327,7 @@ test("a stale Fans revision refuses sealed apply before native dispatch", async 
   const changed = await f.saved.apply(
     fansKey,
     "fans",
-    "human",
+    { kind: "human", via: "local" },
     [{ path: ["flows", terminalSubject, "edit"], value: { value: 300 } }],
     fans.revision,
   );
@@ -367,7 +367,7 @@ test("P-096: a stale duct-systems sibling refuses sealed write before native dis
   const changed = await f.saved.apply(
     f.key,
     "duct-systems",
-    "human",
+    { kind: "human", via: "local" },
     [{ path: ["workingPhase", "edit"], value: { value: "Existing" } }],
     sibling.revision,
   );

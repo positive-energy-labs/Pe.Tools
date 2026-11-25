@@ -163,7 +163,7 @@ export const turnElementNamesEventSchema = z.strictObject({
   entries: z.array(turnElementNameSchema).max(256),
 });
 
-/** Append-only per-thread record. `seq` is 1-based and dense per thread. */
+/** Append-only per-thread record. Replay can skip obsolete rows without reusing their sequence. */
 export const harnessEventSchema = z.discriminatedUnion("kind", [
   turnElementTargetsEventSchema,
   turnElementNamesEventSchema,
@@ -175,8 +175,8 @@ export const harnessEventSchema = z.discriminatedUnion("kind", [
     text: z.string(),
     attachments: z.array(promptAttachmentSchema).optional(),
     mentions: z.array(mentionSchema).optional(),
-    actor: shellTimelineActorSchema.optional(),
-    runActor: shellTimelineActorSchema.optional(),
+    actor: shellTimelineActorSchema,
+    runActor: shellTimelineActorSchema,
     /** The thread's targets as of delivery; absent when it targeted none. */
     targets: z.array(promptTargetSchema).optional(),
     /** Absent on legacy prompts. Exact refs live in the immediately following chunk group. */
@@ -202,6 +202,8 @@ export const harnessEventSchema = z.discriminatedUnion("kind", [
     kind: z.literal("prompt_queued"),
     turnId: z.string(),
     text: z.string(),
+    actor: shellTimelineActorSchema,
+    runActor: shellTimelineActorSchema,
     attachments: z.array(promptAttachmentSchema).optional(),
     mentions: z.array(mentionSchema).optional(),
   }),

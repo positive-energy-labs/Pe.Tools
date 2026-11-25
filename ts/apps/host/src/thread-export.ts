@@ -53,18 +53,24 @@ export async function exportThread(root: StateDirectory, threadId: string, hostL
   const log = sources[1]!.bytes.toString("utf8");
   if (log && !log.endsWith("\n")) throw Error("Thread export refuses an incomplete JSONL tail");
   const lines = log ? log.slice(0, -1).split("\n") : [];
-  const events = lines.map((line, index) => {
-    const event = harnessEventSchema.parse(JSON.parse(line));
-    if (event.seq !== index + 1)
-      throw Error("Thread export refuses a discontinuous event sequence");
-    return event;
+  let lastSeq = 0;
+  const events = lines.flatMap((line) => {
+    const raw: unknown = JSON.parse(line);
+    const header = z.object({ kind: z.string(), seq: z.number().int().positive() }).parse(raw);
+    if (header.seq <= lastSeq) throw Error("Thread export refuses an unordered event sequence");
+    lastSeq = header.seq;
+    const event = harnessEventSchema.safeParse(raw);
+    if (event.success) return [event.data];
+    // The event view uses the current schema. Sources keep the original prompt bytes.
+    if (header.kind === "prompt" || header.kind === "prompt_queued") return [];
+    throw event.error;
   });
   const archive = threadExportSchema.parse({
     schemaVersion: 1,
     kind: "pea-thread",
     capturedAt: new Date().toISOString(),
     threadId,
-    lastSeq: events.at(-1)?.seq ?? 0,
+    lastSeq,
     hostLog: {
       cursor: hostLog.last,
       ...hostLog.read(

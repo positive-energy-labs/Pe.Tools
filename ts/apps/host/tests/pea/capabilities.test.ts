@@ -650,7 +650,7 @@ test("Pea discovers the sheet plan, decodes any route's handle, and previews a c
     const staged = await f.saved.apply(
       { ...f.key, route: "fans" },
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [
         {
           path: ["writeIntent", "edit"],

@@ -68,7 +68,12 @@ test.each(
           },
         ];
   const write = { kind: "apply" as const, expectedRevision: 0, press: "gap", patches };
-  const refused = await host.write(key, "families", by, write);
+  const refused = await host.write(
+    key,
+    "families",
+    by === "human" ? { kind: "human", via: "local" } : { kind: "pea", thread: "test-thread" },
+    write,
+  );
   expect(refused).toMatchObject({
     ok: false,
     code,

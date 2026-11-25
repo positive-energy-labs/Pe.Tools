@@ -46,13 +46,18 @@ function place() {
     path: "a" | "b",
     value: number,
   ) => {
-    const result = await host.write(key, key.route, by, {
-      kind: "apply",
-      press,
-      label: press,
-      expectedRevision: (await host.view(key, key.route))!.revision,
-      patches: [{ path: [path], value }],
-    });
+    const result = await host.write(
+      key,
+      key.route,
+      by === "human" ? { kind: "human", via: "local" } : { kind: "pea", thread: "test-thread" },
+      {
+        kind: "apply",
+        press,
+        label: press,
+        expectedRevision: (await host.view(key, key.route))!.revision,
+        patches: [{ path: [path], value }],
+      },
+    );
     if (!result.ok) throw Error(refusalText(result));
     // Host stamps are milliseconds; the order across Works is their order.
     await new Promise((resolve) => setTimeout(resolve, 3));
@@ -67,7 +72,13 @@ function place() {
   ) => {
     const next = (await read(by, receipts))[direction];
     if (!next) throw Error(`The read offers no ${direction}`);
-    const result = await host.step(works, by, direction, next, async () => receipts);
+    const result = await host.step(
+      works,
+      by === "human" ? { kind: "human", via: "local" } : { kind: "pea", thread: "test-thread" },
+      direction,
+      next,
+      async () => receipts,
+    );
     await new Promise((resolve) => setTimeout(resolve, 3));
     return { next, result };
   };
@@ -155,7 +166,13 @@ test.each(["human", "pea"] as const)(
 
     // A client that still holds the step it was shown before the write landed is refused too.
     const shown = (await f.read(by)).undo!;
-    const refused = await f.host.step(f.works, by, "undo", shown, async () => receipts);
+    const refused = await f.host.step(
+      f.works,
+      by === "human" ? { kind: "human", via: "local" } : { kind: "pea", thread: "test-thread" },
+      "undo",
+      shown,
+      async () => receipts,
+    );
     if (refused.ok) throw Error("The door restored a step a Revit write consumed");
     expect(refusalText(refused)).toContain("receipt-1");
     expect((await f.host.view(f.ducts, f.ducts.route))!.doc).toMatchObject({ a: 5 });
@@ -176,7 +193,9 @@ test("undo is per author on every Work, and a stale expected step is refused", a
   expect((await f.read("pea")).undo).toMatchObject({ label: "pea's" });
   const shown = (await f.read("human")).undo!;
   await f.edit(f.fans, "human", "newer", "a", 3);
-  expect(await f.host.step(f.works, "human", "undo", shown, async () => [])).toMatchObject({
+  expect(
+    await f.host.step(f.works, { kind: "human", via: "local" }, "undo", shown, async () => []),
+  ).toMatchObject({
     ok: false,
     code: "stale_revision",
   });
@@ -187,13 +206,13 @@ test("undo is per author on every Work, and a stale expected step is refused", a
   expect((await f.press("human", "undo")).result).toMatchObject({ ok: true, doc: { a: 0, b: 2 } });
 });
 
-test("T4: the projection never reads the clock: an ack stored without a stamp projects at 0", async () => {
+test("T4: the projection uses the stored timestamp", async () => {
   const f = place();
-  const { at: _at, ...unstamped } = (await f.edit(f.ducts, "human", "old", "a", 1)).write;
-  const work = { key: f.ducts, snapshot: { revision: 1, doc: { a: 1, b: 0 } }, acks: [unstamped] };
+  const { write } = await f.edit(f.ducts, "human", "old", "a", 1);
+  const work = { key: f.ducts, snapshot: { revision: 1, doc: { a: 1, b: 0 } }, acks: [write] };
   const part = projectWorks([work], [], "human");
-  expect(part.undo).toMatchObject({ at: 0, ref: { label: "old" } });
-  expect(part.rows).toMatchObject([{ at: 0 }]);
+  expect(part.undo).toMatchObject({ at: write.at, ref: { label: "old" } });
+  expect(part.rows).toMatchObject([{ at: write.at }]);
 });
 
 test("a rejected Pea write marks consumed human edits not written and Pea edits rejected", async () => {

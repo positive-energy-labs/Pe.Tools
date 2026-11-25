@@ -34,8 +34,6 @@ const bodyEvents = new Set<HarnessEvent["kind"]>([
 /** Events that change what the thread list says (title, `provider · model` line). */
 const listEvents = new Set<HarnessEvent["kind"]>(["model_changed", "title_changed", "session"]);
 
-const lastSeq = (events: readonly HarnessEvent[]) => events.at(-1)?.seq ?? 0;
-
 /**
  * Whether the chat is still waiting for its thread body. A failed host status ends the wait; until
  * the host status Reading lands there is no thread fetch either.
@@ -111,7 +109,7 @@ export function useThreadStream(options: {
     return streamThread({
       threadId,
       cursor,
-      lastSeq: lastSeq(storedRef.current?.events ?? []),
+      lastSeq: storedRef.current?.lastSeq ?? 0,
       onReread: invalidate,
       onEvent: (event) => {
         setLive((previous) => ({ ...previous, events: [...previous.events, event], fault: null }));
@@ -131,8 +129,7 @@ export function useThreadStream(options: {
         const body = get(bodyAtom);
         if (body._tag !== "Success") return EMPTY;
         const stored = body.value;
-        const after = lastSeq(stored.events);
-        const tail = get(liveAtom).events.filter((event) => event.seq > after);
+        const tail = get(liveAtom).events.filter((event) => event.seq > stored.lastSeq);
         return tail.length ? { ...stored, events: [...stored.events, ...tail] } : stored;
       }),
     [bodyAtom, liveAtom],

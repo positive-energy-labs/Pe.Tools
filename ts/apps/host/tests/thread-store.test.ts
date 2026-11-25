@@ -9,6 +9,11 @@ import {
 import { captureLogs, effectTest } from "./effect-test.ts";
 
 const prompt = { seq: 1, at: "2026-11-02T00:00:00.000Z", kind: "prompt", turnId: "t1", text: "hi" };
+const currentPrompt = {
+  ...prompt,
+  actor: { kind: "human", via: "local" },
+  runActor: { kind: "pea", thread: "t" },
+};
 const turnEnd = {
   seq: 3,
   at: "2026-11-02T00:00:01.000Z",
@@ -23,7 +28,7 @@ effectTest(
     Effect.gen(function* () {
       const logs = captureLogs();
       const text = [
-        JSON.stringify(prompt),
+        JSON.stringify(currentPrompt),
         '{"seq":2,"kind":"prompt","text":', // torn write
         JSON.stringify({ ...prompt, seq: 2, kind: "no_such_kind" }), // stale kind from another build
         JSON.stringify(turnEnd),
@@ -39,6 +44,16 @@ effectTest(
         { path: "C:/threads/t/events.jsonl", line: 3 },
       ]);
     }),
+);
+
+effectTest("legacy prompt replay skips the row and preserves its sequence", () =>
+  Effect.gen(function* () {
+    const replay = yield* replayThreadEvents(
+      "C:/threads/t/events.jsonl",
+      [currentPrompt, { ...prompt, seq: 2 }].map((row) => JSON.stringify(row)).join("\n"),
+    );
+    expect(replay).toEqual({ events: [currentPrompt], skipped: [2], lastSeq: 2 });
+  }),
 );
 
 effectTest(

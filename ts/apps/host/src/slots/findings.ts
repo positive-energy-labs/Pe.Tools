@@ -6,7 +6,6 @@ import {
   documentKeySchema,
   bindWork,
   refusalText,
-  shellTimelineActor,
   workHandle,
   workHandleSchema,
   type ActionAdmission,
@@ -37,6 +36,7 @@ import {
 import type { ActionExecution } from "@pe/host-internal/action-execution";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import { currentDocument } from "../document-lifetime.ts";
+import { workActorOf } from "../control.ts";
 
 /*
  * The host side of findings (ADR 0035 rule 9, ADR 0042 rule 5): four catalog doors over one Work per
@@ -91,25 +91,17 @@ async function one(
 async function write(
   workspace: RouteWorkspace,
   handle: z.output<typeof workHandleSchema>,
-  by: Stamp["by"],
   { ids, caller }: Pick<CommandContext, "ids" | "caller">,
   label: string,
   patch: RouteStatePatch,
 ): Promise<{ readonly revision: number }> {
-  const result = await workspace.write(
-    handle.key,
-    FINDINGS_OWNER,
-    by,
-    {
-      kind: "apply",
-      press: `finding:${ids.mint()}`,
-      label,
-      expectedRevision: handle.revision,
-      patches: [patch],
-    },
-    undefined,
-    shellTimelineActor(caller),
-  );
+  const result = await workspace.write(handle.key, FINDINGS_OWNER, workActorOf(caller), {
+    kind: "apply",
+    press: `finding:${ids.mint()}`,
+    label,
+    expectedRevision: handle.revision,
+    patches: [patch],
+  });
   if (!result.ok) throw new StepFailure(refusalText(result), 409, "refused", result);
   return { revision: result.revision };
 }
@@ -204,7 +196,6 @@ export const findingsExecutors = (
           const { revision } = await write(
             workspace,
             work,
-            by,
             ctx,
             `${finding.kind} on ${subjectName(finding.subject)}`,
             { path: ["findings", finding.id], value: finding },
@@ -225,26 +216,19 @@ export const findingsExecutors = (
                 : `A ${finding.kind} is ruled ${FINDING_KINDS[finding.kind].join(", ")}, not ${value}`,
             );
           // The patch names `verdict` alone: `said` is out of a ruling's reach.
-          return write(
-            workspace,
-            work,
-            by,
-            ctx,
-            `${value ?? "no ruling"} on ${finding.kind} ${id}`,
-            {
-              path: ["findings", id, "verdict"],
-              ...(value === null ? {} : { value: { by, at: ctx.clock.now(), value } }),
-            },
-          );
+          return write(workspace, work, ctx, `${value ?? "no ruling"} on ${finding.kind} ${id}`, {
+            path: ["findings", id, "verdict"],
+            ...(value === null ? {} : { value: { by, at: ctx.clock.now(), value } }),
+          });
         }),
     }),
     [retract]: command(commands[retract], commands[retract].input.required({ work: true }), {
       bind: (ctx) => binding(ctx, ctx.admission),
       run: (ctx, execution) =>
-        step(retract, ctx, execution, async (workspace, by) => {
+        step(retract, ctx, execution, async (workspace) => {
           const { work, id } = execution.prepared;
           const finding = await one(ctx.work, work.key, id);
-          return write(workspace, work, by, ctx, `retract ${finding.kind} ${id}`, {
+          return write(workspace, work, ctx, `retract ${finding.kind} ${id}`, {
             path: ["findings", id],
           });
         }),

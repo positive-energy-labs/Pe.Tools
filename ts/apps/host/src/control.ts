@@ -11,7 +11,7 @@ import {
 import { invocationContext, type RequestPrincipal } from "@pe/runtime/context";
 import type { RunRegistry } from "./run-registry.ts";
 import { hostOwnership } from "./host-ownership.ts";
-import { pageKeyOf, parseContributionKey } from "@pe/agent-contracts";
+import { pageKeyOf, parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
 import type {
   Basis,
   Caller,
@@ -299,15 +299,16 @@ export function admitAnonymousCall(caller: Caller, key: string): void {
 }
 
 /** Only authenticated human and Pea invocations author shared Work. */
-export const workAuthorOf = (caller: Caller): "human" | "pea" => {
-  if (caller.kind === "human") return "human";
-  if (caller.kind === "pea") return "pea";
+export const workActorOf = (caller: Caller) => {
+  const actor = shellTimelineActor(caller);
+  if (actor.kind === "human" || actor.kind === "pea") return actor;
   throw refuse(
     caller.kind === "page" ? "page.use-page-door" : "context.missing",
     "/pe/route-state",
     "Shared Work edits require a human or Pea invocation; trust-adapter callers cannot author as Pea",
   );
 };
+export const workAuthorOf = (caller: Caller): "human" | "pea" => workActorOf(caller).kind;
 
 /**
  * The caller of the current invocation context: the one the identity middleware minted for a

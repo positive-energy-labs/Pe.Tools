@@ -204,7 +204,7 @@ function settingsDoor() {
   };
   const rows = new Map<string, unknown>();
   const work = new RouteWorkspace({
-    publicationAuthor: () => "human",
+    publicationActor: () => ({ kind: "human", via: "local" }),
     registrations: [{ spec: settingsRouteState }],
     store: {
       ...memoryLanding(),
@@ -256,7 +256,7 @@ test("settings.write saves reviewed member Work and republishes the new basis", 
   const authored = await work.apply(
     scope,
     settingsRouteState.route,
-    "human",
+    { kind: "human", via: "local" },
     [{ path: ["fields"], value: { "/width": { edit: { value: 5 } } } }],
     observed.revision,
   );
@@ -294,7 +294,7 @@ test("settings.write refuses a save from member Work that has no saved basis", a
   const authored = await work.apply(
     scope,
     settingsRouteState.route,
-    "human",
+    { kind: "human", via: "local" },
     [{ path: ["fields"], value: { "/width": { edit: { value: 5 } } } }],
     0,
   );

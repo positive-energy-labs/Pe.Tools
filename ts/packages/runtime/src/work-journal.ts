@@ -257,7 +257,7 @@ export function createWorkJournal(key: WorkKey) {
         back.revision = ack.revision;
         if (--undone.cursor === 0) {
           redo.push(...undo.splice(undo.indexOf(undone), 1));
-          move("undo", undone, ack.by, ack.at ?? Date.now());
+          move("undo", undone, ack.by, ack.at);
         }
         return;
       }
@@ -270,7 +270,7 @@ export function createWorkJournal(key: WorkKey) {
         ahead.revision = ack.revision;
         if (++redone.cursor === redone.transitions.length) {
           undo.push(...redo.splice(redo.indexOf(redone), 1));
-          move("redo", redone, ack.by, ack.at ?? Date.now());
+          move("redo", redone, ack.by, ack.at);
         }
         return;
       }
@@ -348,11 +348,11 @@ export function createWorkJournal(key: WorkKey) {
         id: ack.step ?? ack.press,
         press: ack.press,
         by: pea ? "pea" : "human",
-        at: ack.at ?? Date.now(),
+        at: ack.at,
         transitions: [transition],
         cursor: 1,
       });
-    move("apply", undo.at(-1)!, pea ? "pea" : "human", ack.at ?? Date.now());
+    move("apply", undo.at(-1)!, pea ? "pea" : "human", ack.at);
   };
 
   // Receipts outlive the visible revision and undo branch.
@@ -503,7 +503,7 @@ export function createWorkJournal(key: WorkKey) {
             message: "Work history changed while restoring; re-read Work",
           };
         }
-        acceptedAt = result.write.at ?? Date.now();
+        acceptedAt = result.write.at;
         acceptedBy = result.write.by === "pea" ? "pea" : "human";
         accept(result.write);
         if (Object.hasOwn(result, "doc") && (!current || result.write.revision >= current.revision))

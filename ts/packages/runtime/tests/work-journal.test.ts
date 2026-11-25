@@ -15,7 +15,7 @@ function fixture(limits?: { maxCount: number; maxBytes: number }) {
   const key = bindWork("history-proof", null, "one");
   let saved: unknown = null;
   const options = {
-    publicationAuthor: (): "human" => "human",
+    publicationActor: () => ({ kind: "human", via: "local" }) as const,
     workHistoryLimits: limits,
     registrations: [
       {
@@ -42,12 +42,20 @@ function fixture(limits?: { maxCount: number; maxBytes: number }) {
   let host = new RouteWorkspace(options);
   const edit = async (by: "human" | "pea", press: string | null, a: number, b?: number) => {
     const current = await host.view(key, key.route);
-    const result = await host.write(key, key.route, by, {
-      kind: "apply",
-      press,
-      expectedRevision: current!.revision,
-      patches: [{ path: ["a"], value: a }, ...(b === undefined ? [] : [{ path: ["b"], value: b }])],
-    });
+    const result = await host.write(
+      key,
+      key.route,
+      by === "human" ? { kind: "human", via: "local" } : { kind: "pea", thread: "test-thread" },
+      {
+        kind: "apply",
+        press,
+        expectedRevision: current!.revision,
+        patches: [
+          { path: ["a"], value: a },
+          ...(b === undefined ? [] : [{ path: ["b"], value: b }]),
+        ],
+      },
+    );
     if (!result.ok) throw Error(refusalText(result));
     return result;
   };
@@ -55,7 +63,13 @@ function fixture(limits?: { maxCount: number; maxBytes: number }) {
   const step = async (by: "human" | "pea", direction: "undo" | "redo") => {
     const next = (await host.timeline([key], by, []))[direction];
     return next
-      ? host.step([key], by, direction, next.ref, async () => [])
+      ? host.step(
+          [key],
+          by === "human" ? { kind: "human", via: "local" } : { kind: "pea", thread: "test-thread" },
+          direction,
+          next.ref,
+          async () => [],
+        )
       : ({ ok: false, error: `Nothing to ${direction}` } as const);
   };
   return {
@@ -157,12 +171,17 @@ test("restore identity is exact even when inverse patches repeat; missing identi
   await f.edit("human", "two", 0);
   const third = await f.edit("human", "three", 1);
   expect(third.write.inverse).toEqual(first.write.inverse);
-  const unknown = await f.host.write(f.key, f.key.route, "pea", {
-    kind: "restore",
-    press: null,
-    patches: third.write.inverse,
-    expectedRevision: 3,
-  });
+  const unknown = await f.host.write(
+    f.key,
+    f.key.route,
+    { kind: "pea", thread: "test-thread" },
+    {
+      kind: "restore",
+      press: null,
+      patches: third.write.inverse,
+      expectedRevision: 3,
+    },
+  );
   expect(unknown.ok).toBe(false);
   const result = await f.step("human", "undo");
   expect(result).toMatchObject({
@@ -217,7 +236,9 @@ test("a delayed Work read cannot clear accepted undo history", async () => {
   journal.observe({ revision: written.revision - 1, doc: { a: 0, b: 0 } });
   expect(journal.read().undo).toHaveLength(1);
   expect(
-    await journal.undo((write) => f.host.write(f.key, f.key.route, "human", write, async () => [])),
+    await journal.undo((write) =>
+      f.host.write(f.key, f.key.route, { kind: "human", via: "local" }, write, async () => []),
+    ),
   ).toMatchObject({ ok: true });
 });
 
@@ -304,7 +325,13 @@ test("a fresh history acquisition during undo interrupts the old cursor without 
   });
   journal.restoreView(snapshot, history);
   if (!request || !finish) throw Error("Restore did not dispatch");
-  const accepted = await f.host.write(f.key, f.key.route, "human", request, async () => []);
+  const accepted = await f.host.write(
+    f.key,
+    f.key.route,
+    { kind: "human", via: "local" },
+    request,
+    async () => [],
+  );
   finish(accepted);
   expect(await undo).toMatchObject({ ok: false, code: "interrupted" });
   expect(journal.read().undo).toHaveLength(0);
@@ -317,14 +344,19 @@ test("history metadata survives host restart and counts toward the retained byte
   const f = fixture({ maxCount: 10, maxBytes: 3300 });
   for (let revision = 0; revision < 2; revision++) {
     expect(
-      await f.host.write(f.key, f.key.route, "human", {
-        kind: "apply",
-        press: `meta-${revision}`,
-        label: "Edit row",
-        meta: { row: "x".repeat(2000) },
-        expectedRevision: revision,
-        patches: [{ path: ["a"], value: revision + 1 }],
-      }),
+      await f.host.write(
+        f.key,
+        f.key.route,
+        { kind: "human", via: "local" },
+        {
+          kind: "apply",
+          press: `meta-${revision}`,
+          label: "Edit row",
+          meta: { row: "x".repeat(2000) },
+          expectedRevision: revision,
+          patches: [{ path: ["a"], value: revision + 1 }],
+        },
+      ),
     ).toMatchObject({ ok: true, write: { meta: { row: "x".repeat(2000) } } });
   }
   f.restart();
@@ -348,14 +380,19 @@ test.each([
     const f = fixture();
     await f.edit("human", "retained", 1);
     expect(
-      await f.host.write(f.key, f.key.route, "human", {
-        kind: "apply",
-        press: "bad-meta",
-        label: "Bad detail",
-        meta,
-        expectedRevision: 1,
-        patches: [{ path: ["a"], value: 2 }],
-      }),
+      await f.host.write(
+        f.key,
+        f.key.route,
+        { kind: "human", via: "local" },
+        {
+          kind: "apply",
+          press: "bad-meta",
+          label: "Bad detail",
+          meta,
+          expectedRevision: 1,
+          patches: [{ path: ["a"], value: 2 }],
+        },
+      ),
     ).toMatchObject({ ok: false, kind: "refused", code });
     f.restart();
     const view = await f.snapshot();
@@ -371,12 +408,17 @@ test.each([
 test("per-author undo per document: Pea's and a person's undo each revert only their own edit and leave the other's", async () => {
   const f = fixture();
   await f.edit("human", "mine", 1);
-  const pea = await f.host.write(f.key, f.key.route, "pea", {
-    kind: "apply",
-    press: "yours",
-    expectedRevision: (await f.host.view(f.key, f.key.route))!.revision,
-    patches: [{ path: ["b"], value: 2 }],
-  });
+  const pea = await f.host.write(
+    f.key,
+    f.key.route,
+    { kind: "pea", thread: "test-thread" },
+    {
+      kind: "apply",
+      press: "yours",
+      expectedRevision: (await f.host.view(f.key, f.key.route))!.revision,
+      patches: [{ path: ["b"], value: 2 }],
+    },
+  );
   if (!pea.ok) throw Error(refusalText(pea));
   // The person's step is not last; their own undo still reaches it and leaves Pea's `b`.
   expect(await f.step("human", "undo")).toMatchObject({

@@ -1,5 +1,5 @@
 import { hostState } from "./host-ownership.ts";
-import { workAuthorOf } from "./control.ts";
+import { workActorOf } from "./control.ts";
 import { hostAuthoredRefusal, refusalText } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
 
@@ -26,7 +26,7 @@ export const workStartExecutor = (workspace: RouteWorkspace | undefined) =>
       const { key, seed } = execution.prepared;
       return execution.step("publication", "work.start", { key }, () =>
         io(async () => {
-          const result = await workspace.start(key, seed, workAuthorOf(caller), admission.id);
+          const result = await workspace.start(key, seed, workActorOf(caller), admission.id);
           if (!result.ok) throw new StepFailure(refusalText(result), 409, "refused", result);
           return result;
         }),

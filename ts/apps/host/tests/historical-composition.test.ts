@@ -365,9 +365,23 @@ test("journal, Work and pointer owners refuse before storage or executor access"
   });
   const work = { route: "/fans" } as WorkKey;
   for (const run of [
-    () => workspace.apply(work, "/fans", "human", [], 0),
-    () => workspace.step([work], "human", "undo", { work, revision: 0, label: "" }, async () => []),
-    () => workspace.step([work], "human", "redo", { work, revision: 0, label: "" }, async () => []),
+    () => workspace.apply(work, "/fans", { kind: "human", via: "local" }, [], 0),
+    () =>
+      workspace.step(
+        [work],
+        { kind: "human", via: "local" },
+        "undo",
+        { work, revision: 0, label: "" },
+        async () => [],
+      ),
+    () =>
+      workspace.step(
+        [work],
+        { kind: "human", via: "local" },
+        "redo",
+        { work, revision: 0, label: "" },
+        async () => [],
+      ),
     () => workspace.publish(work, "/fans", [], 0),
   ])
     await expect(

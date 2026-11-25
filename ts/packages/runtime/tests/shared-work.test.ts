@@ -17,7 +17,7 @@ test("connected workspace shares edits, stamps either writer and preserves a rev
   };
   const rows = new Map<string, unknown>();
   const workspace = new RouteWorkspace({
-    publicationAuthor: () => "human",
+    publicationActor: () => ({ kind: "human", via: "local" }),
     registrations: [{ spec }],
     store: {
       ...memoryLanding(),
@@ -35,7 +35,7 @@ test("connected workspace shares edits, stamps either writer and preserves a rev
     await workspace.apply(
       key,
       "shared",
-      "human",
+      { kind: "human", via: "local" },
       [{ path: ["cells", "width", "edit"], value: { value: 200 } }],
       0,
     ),
@@ -44,7 +44,7 @@ test("connected workspace shares edits, stamps either writer and preserves a rev
     await workspace.apply(
       key,
       "shared",
-      "pea",
+      { kind: "pea", thread: "test-thread" },
       // RULES: callers never supply by; the admitted writer is stamped by the host.
       [{ path: ["cells", "width", "edit"], value: { value: 250, base: 0 } }],
       1,
@@ -57,13 +57,19 @@ test("connected workspace shares edits, stamps either writer and preserves a rev
     await workspace.apply(
       key,
       "shared",
-      "human",
+      { kind: "human", via: "local" },
       [{ path: ["cells", "width", "edit"], value: { value: 300 } }],
       1,
     ),
   ).toMatchObject({ ok: false, code: "stale_revision" });
   expect(
-    await workspace.apply(key, "shared", "pea", [{ path: ["basis"], value: { forged: true } }], 2),
+    await workspace.apply(
+      key,
+      "shared",
+      { kind: "pea", thread: "test-thread" },
+      [{ path: ["basis"], value: { forged: true } }],
+      2,
+    ),
   ).toMatchObject({ ok: false });
   expect(
     await workspace.publish(

@@ -225,13 +225,25 @@ test("JZ Plan route switch: Ducts reads preserve the Fans seal; changed Work sta
     )!;
     for (const route of ["fans", "duct-systems"])
       expect(
-        (await j.host.workspace.start(bindWork(route, fixtureDocumentKey(path)), {}, "human")).ok,
+        (
+          await j.host.workspace.start(
+            bindWork(route, fixtureDocumentKey(path)),
+            {},
+            { kind: "human", via: "local" },
+          )
+        ).ok,
       ).toBe(true);
     const work = createWorkFeedClient(
       { subscribe: observeResources(j.host.workspace, { observe: () => () => {} }), dirty() {} },
       {
         write: (key, write) =>
-          j.host.workspace.write(key, key.route, "human", write, async () => []),
+          j.host.workspace.write(
+            key,
+            key.route,
+            { kind: "human", via: "local" },
+            write,
+            async () => [],
+          ),
         // Native preview is recorded; publications and Work use the real host graph.
         submit: async (command) =>
           actionReceiptSchema.parse({
@@ -314,7 +326,7 @@ test("JZ Plan route switch: Ducts reads preserve the Fans seal; changed Work sta
     const staged = await j.host.workspace.apply(
       key,
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [
         {
           path: ["writeIntent"],
@@ -420,7 +432,7 @@ test("JZ Plan route switch: Ducts reads preserve the Fans seal; changed Work sta
     const changed = await j.host.workspace.apply(
       key,
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [
         {
           path: ["equipmentFlows", elementSubject(row), "edit"],
@@ -503,7 +515,14 @@ async function journey(recorded: Parameters<typeof fixture>[1] = {}) {
   const work = createWorkFeedClient(
     { subscribe: observeResources(host.workspace, { observe: () => () => {} }), dirty() {} },
     {
-      write: (key, write) => host.workspace.write(key, key.route, "human", write, async () => []),
+      write: (key, write) =>
+        host.workspace.write(
+          key,
+          key.route,
+          { kind: "human", via: "local" },
+          write,
+          async () => [],
+        ),
       submit: () => {
         throw Error("Unexpected native action in read journey");
       },
@@ -800,7 +819,14 @@ async function compareSystemAnswers() {
   const work = createWorkFeedClient(
     { subscribe: observeResources(host.workspace, { observe: () => () => {} }), dirty() {} },
     {
-      write: (key, write) => host.workspace.write(key, key.route, "human", write, async () => []),
+      write: (key, write) =>
+        host.workspace.write(
+          key,
+          key.route,
+          { kind: "human", via: "local" },
+          write,
+          async () => [],
+        ),
       submit: () => {
         throw Error("Read journey has no native writes");
       },
@@ -826,7 +852,7 @@ async function compareSystemAnswers() {
     const staged = await host.workspace.apply(
       { route: "fans", binding: "document", target: fixtureDocumentKey(path) },
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [
         ...[30, 31].map((id, i) => ({
           path: [
@@ -981,7 +1007,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
   const act = { key: fixtureDocumentKey(path), fence: fixtureFence(target) };
   const key = bindWork("families", act.key);
   const workspace = new RouteWorkspace({
-    publicationAuthor: () => "human",
+    publicationActor: () => ({ kind: "human", via: "local" }),
     registrations: [],
     store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
   });
@@ -996,7 +1022,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
   await workspace.apply(
     key,
     "families",
-    "human",
+    { kind: "human", via: "local" },
     [{ path: ["scope", "edit"], value: { value: filter } }],
     0,
   );
@@ -1195,7 +1221,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
       await workspace.apply(
         key,
         "families",
-        "human",
+        { kind: "human", via: "local" },
         [
           {
             path: ["writeIntent", "families.apply", "edit"],
@@ -1258,7 +1284,8 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
     const door = createWorkFeedClient(
       { subscribe: observeResources(workspace, { observe: () => () => {} }), dirty() {} },
       {
-        write: (key, write) => workspace.write(key, key.route, "human", write, async () => []),
+        write: (key, write) =>
+          workspace.write(key, key.route, { kind: "human", via: "local" }, write, async () => []),
         submit: async (command) => {
           const response = await withInvocationContext({ caller }, () =>
             web.handler(
@@ -1425,7 +1452,7 @@ test("JZ H19 wait beyond the browser budget, then inspect queue and conflict ref
       const changed = await f.saved.apply(
         f.key,
         "duct-systems",
-        "human",
+        { kind: "human", via: "local" },
         [{ path: ["writeIntent", "edit"], value: { value: { groups: ["group:g1"] } } }],
         0,
       );

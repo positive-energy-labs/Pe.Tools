@@ -75,7 +75,7 @@ import {
   onRevoke,
   callerOf,
   currentCaller,
-  workAuthorOf,
+  workActorOf,
   originOf,
   assertRunAdmission,
 } from "../src/control.ts";
@@ -266,7 +266,7 @@ test.each([
     const key = bindWork("fans", documentKey);
     const workspace = new RouteWorkspace({
       registrations: [],
-      publicationAuthor: () => workAuthorOf(currentCaller()),
+      publicationActor: () => workActorOf(currentCaller()),
       store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
     });
     const routes = createPeRoutes({
@@ -739,6 +739,28 @@ async function untilIo<T>(read: () => Promise<T>, done: (value: T) => boolean): 
   }
   throw new Error(`timed out: ${JSON.stringify(await read())}`);
 }
+
+test("a scheduled prompt records its scheduler and its Pea run", async () => {
+  const h = await host();
+  const { threadId, completion } = h.launchScheduled({
+    taskId: "test-task",
+    runId: "scheduled-turn",
+    title: "Scheduled test",
+    prompt: "Scheduled prompt",
+    selection: { providerId: "claude", modelId: null },
+  });
+  await completion;
+  expect((await reader(h)(threadId)).events.find((event) => event.kind === "prompt")).toMatchObject(
+    {
+      actor: { kind: "service", service: "scheduler" },
+      runActor: {
+        kind: "pea",
+        thread: threadId,
+        run: { thread: threadId, turn: "scheduled-turn" },
+      },
+    },
+  );
+});
 
 test("turn children retire while conversation history and model choices survive", async () => {
   process.env.FAKE_ACP_SHAPE = "config";

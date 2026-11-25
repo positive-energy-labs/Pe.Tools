@@ -83,7 +83,9 @@ test("fitting edits land on Work's own keys and read back through the Work layer
         value: { value: { kind: "component-drop", inWg: 0.04 } },
       },
     ]);
-    expect(await workspace.apply(scope, "duct-systems", "human", patches, 0)).toMatchObject({
+    expect(
+      await workspace.apply(scope, "duct-systems", { kind: "human", via: "local" }, patches, 0),
+    ).toMatchObject({
       ok: true,
     });
     const saved = await workspace.readRaw(scope, "duct-systems");
@@ -113,7 +115,13 @@ test("fitting edits land on Work's own keys and read back through the Work layer
       fittingDrops: { [key]: null },
     });
     expect(
-      await workspace.apply(scope, "duct-systems", "human", cleared, saved!.revision),
+      await workspace.apply(
+        scope,
+        "duct-systems",
+        { kind: "human", via: "local" },
+        cleared,
+        saved!.revision,
+      ),
     ).toMatchObject({
       ok: true,
     });

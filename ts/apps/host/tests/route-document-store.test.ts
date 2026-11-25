@@ -87,7 +87,13 @@ async function saveAsFixture(dir: string) {
   ];
   const store = fileRouteDocumentStore(stateFixture(dir));
   const workspace = new RouteWorkspace({ registrations, store });
-  const write = await workspace.apply(source, route, "human", [{ path: ["count"], value: 7 }], 0);
+  const write = await workspace.apply(
+    source,
+    route,
+    { kind: "human", via: "local" },
+    [{ path: ["count"], value: 7 }],
+    0,
+  );
   expect(write).toMatchObject({ ok: true, revision: 1 });
   return { store, workspace, from, to, destination, registrations, move };
 }
@@ -203,7 +209,7 @@ test.each(["destination", "second-record"] as const)(
       await workspace.apply(
         bindWork(second, move.from),
         second,
-        "human",
+        { kind: "human", via: "local" },
         [{ path: ["count"], value: 9 }],
         0,
       );
@@ -242,7 +248,13 @@ test("an occupied Save As is held, never blocks Work, and re-evaluates after a W
   const dir = mkdtempSync(join(tmpdir(), "pe-work-move-held-"));
   try {
     const { store, workspace, destination, from, to, move } = await saveAsFixture(dir);
-    await workspace.apply(destination, to.route, "human", [{ path: ["count"], value: 3 }], 0);
+    await workspace.apply(
+      destination,
+      to.route,
+      { kind: "human", via: "local" },
+      [{ path: ["count"], value: 3 }],
+      0,
+    );
     const lists = vi.spyOn(store, "listState");
     await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toBeInstanceOf(
       SaveAsOccupied,
@@ -251,7 +263,13 @@ test("an occupied Save As is held, never blocks Work, and re-evaluates after a W
     expect(lists).toHaveBeenCalledTimes(1);
     // Unrelated Work keeps landing while the refusal is held.
     await expect(
-      workspace.apply(destination, to.route, "human", [{ path: ["count"], value: 4 }], 1),
+      workspace.apply(
+        destination,
+        to.route,
+        { kind: "human", via: "local" },
+        [{ path: ["count"], value: 4 }],
+        1,
+      ),
     ).resolves.toMatchObject({ ok: true });
     await expect(workspace.applyDocumentLineage([move], () => {})).rejects.toThrow("occupied");
     expect(lists).toHaveBeenCalledTimes(2);
@@ -313,7 +331,13 @@ test("a retry after a failed install keeps its own moved Work, a later write at 
     ).rejects.toThrow("cut before shell install");
     const source = bindWork(from.route, move.from);
     await expect(
-      workspace.apply(source, from.route, "human", [{ path: ["count"], value: 99 }], 0),
+      workspace.apply(
+        source,
+        from.route,
+        { kind: "human", via: "local" },
+        [{ path: ["count"], value: 99 }],
+        0,
+      ),
     ).resolves.toMatchObject({ ok: true });
     const install = vi.fn();
     await workspace.applyDocumentLineage([move], install);
@@ -340,7 +364,7 @@ test("a restart between drain and install keeps the landed move, a later write a
       rebooted.apply(
         bindWork(from.route, move.from),
         from.route,
-        "human",
+        { kind: "human", via: "local" },
         [{ path: ["count"], value: 99 }],
         0,
       ),
@@ -384,7 +408,7 @@ test("a distinct native lineage naming the same pair never consumes another even
     await rebooted.apply(
       bindWork(from.route, move.from),
       from.route,
-      "human",
+      { kind: "human", via: "local" },
       [{ path: ["count"], value: 99 }],
       0,
     );
@@ -409,7 +433,7 @@ test("an extended retry skips its landed hop and moves the next one against the 
     await workspace.apply(
       bindWork(from.route, move.from),
       from.route,
-      "human",
+      { kind: "human", via: "local" },
       [{ path: ["count"], value: 99 }],
       0,
     );
@@ -511,7 +535,13 @@ test("an interrupted shell publish releases Work and can replay the ingest", asy
       }),
     ).rejects.toThrow("interrupted roster commit");
     const edit = () =>
-      workspace.apply(destination, to.route, "human", [{ path: ["count"], value: 8 }], 1);
+      workspace.apply(
+        destination,
+        to.route,
+        { kind: "human", via: "local" },
+        [{ path: ["count"], value: 8 }],
+        1,
+      );
     expect(await store.getState(from)).toBeNull();
     expect(await store.getState(to)).toMatchObject({ revision: 1, doc: { count: 7 } });
     await expect(edit()).resolves.toMatchObject({ ok: true, revision: 2 });

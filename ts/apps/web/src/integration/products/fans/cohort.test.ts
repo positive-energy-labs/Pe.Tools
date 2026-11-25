@@ -27,7 +27,11 @@ test("demo caller seed fields publish with the host's caller stamp", async () =>
     },
   });
   const key = { binding: "workspace" as const, route: "pods", work: "demo", target: null };
-  const result = await workspace.start(key, { fields: DEMO_SPEC.fields }, "human");
+  const result = await workspace.start(
+    key,
+    { fields: DEMO_SPEC.fields },
+    { kind: "human", via: "local" },
+  );
   expect(result).toMatchObject({ ok: true });
   expect(saved).toMatchObject({
     doc: {

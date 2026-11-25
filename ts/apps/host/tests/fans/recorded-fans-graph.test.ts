@@ -446,13 +446,19 @@ test.each([
               await owner.apply(
                 key("fans"),
                 "fans",
-                "human",
+                { kind: "human", via: "local" },
                 [{ path: ["flows", terminalSubject, "edit"], value: { value: cfm } }],
                 revision,
               ),
             ).toMatchObject({ ok: true });
           expect(
-            await owner.apply(key("duct-systems"), "duct-systems", "human", [], 0),
+            await owner.apply(
+              key("duct-systems"),
+              "duct-systems",
+              { kind: "human", via: "local" },
+              [],
+              0,
+            ),
           ).toMatchObject({ ok: true });
         },
       },
@@ -766,7 +772,7 @@ test.each([
             await workspace!.apply(
               key("legacy"),
               "legacy",
-              "human",
+              { kind: "human", via: "local" },
               [{ path: ["count"], value: 1 }],
               0,
             ),
@@ -824,7 +830,7 @@ test.each([
             await workspace!.apply(
               key("legacy"),
               "legacy",
-              "human",
+              { kind: "human", via: "local" },
               [{ path: ["count"], value: 2 }],
               1,
             ),
@@ -843,7 +849,7 @@ test.each([
               await workspace!.apply(
                 key("legacy"),
                 "legacy",
-                "human",
+                { kind: "human", via: "local" },
                 [{ path: ["count"], value: 3 }],
                 2,
               ),
@@ -978,7 +984,7 @@ test.each([
             await workspace!.apply(
               scope,
               "fans",
-              "human",
+              { kind: "human", via: "local" },
               [{ path: ["equipmentFlows", "UniqueId:fixture-fan", "edit"], value: { value: 200 } }],
               0,
             ),
@@ -1253,7 +1259,7 @@ test.each([
         await workspace!.apply(
           key("fans"),
           "fans",
-          "human",
+          { kind: "human", via: "local" },
           [{ path: ["flows", terminalSubject, "edit"], value: { value: 400 } }],
           2,
         ),
@@ -1813,7 +1819,7 @@ test.each(["on", "off", "full", "io"] as const)(
         await workspace!.apply(
           key("fans"),
           "fans",
-          "human",
+          { kind: "human", via: "local" },
           [{ path: ["flows", terminalSubject, "edit"], value: { value: 400 } }],
           0,
         ),

@@ -41,7 +41,7 @@ async function fixture(withPage = false) {
   let socket = await native.connect();
   const makeWorkspace = () =>
     new RouteWorkspace({
-      publicationAuthor: () => "human",
+      publicationActor: () => ({ kind: "human", via: "local" }),
       registrations: [{ spec: catalogWorkSpecs["parameter-links"] }, { spec: roomsWork }],
       store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
     });
@@ -384,7 +384,7 @@ test("R5 a real native rehearsal receipt cannot substitute for the declared Plan
       await f.saved.apply(
         { ...f.key, route: "fans" },
         "fans",
-        "human",
+        { kind: "human", via: "local" },
         [{ path: ["flows", terminalSubject, "edit"], value: { value: 250 } }],
         0,
       ),
@@ -392,7 +392,7 @@ test("R5 a real native rehearsal receipt cannot substitute for the declared Plan
     const staged = await f.saved.apply(
       f.key,
       "duct-systems",
-      "human",
+      { kind: "human", via: "local" },
       [{ path: ["writeIntent", "edit"], value: { value: { groups: ["group:g8718801"] } } }],
       0,
     );

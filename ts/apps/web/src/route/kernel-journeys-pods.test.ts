@@ -51,6 +51,8 @@ test("JP3 reopen a thread's ordered assets and read corrected usage without inve
   const at = "2026-11-07T00:00:00Z";
   const prompt = harnessEventSchema.parse({
     kind: "prompt",
+    actor: { kind: "human", via: "local" },
+    runActor: { kind: "pea", thread: "test-thread" },
     seq: 1,
     turnId: "one",
     at,
@@ -446,7 +448,7 @@ test("JZ H29 raw write RPC and forged, foreign and stale review reuse refuse", a
     const staged = await f.saved.apply(
       key,
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [{ path: ["writeIntent", "edit"], value: { value: sheetScope } }],
       0,
     );
@@ -489,7 +491,7 @@ test("JZ H29 raw write RPC and forged, foreign and stale review reuse refuse", a
     const changed = await f.saved.apply(
       key,
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [
         {
           path: ["writeIntent", "edit"],
@@ -646,7 +648,7 @@ test("JZ route-neutral Plan refusal preserves the reason and holds Apply through
     const fans = await f.saved.apply(
       { ...f.key, route: "fans" },
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [
         {
           path: [
@@ -664,7 +666,7 @@ test("JZ route-neutral Plan refusal preserves the reason and holds Apply through
     const staged = await f.saved.apply(
       key,
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [{ path: ["writeIntent", "edit"], value: { value: sheetScope } }],
       fans.revision,
     );
@@ -749,7 +751,7 @@ test("JZ cold HTTP action inspection discards old journal rows without conversio
     const staged = await first.saved.apply(
       key,
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [{ path: ["writeIntent", "edit"], value: { value: sheetScope } }],
       0,
     );

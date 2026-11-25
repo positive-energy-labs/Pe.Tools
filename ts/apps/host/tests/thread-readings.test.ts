@@ -166,7 +166,13 @@ test.each(["live", "cold", "reordered", "gap"] as const)(
     });
     const scope = (key: typeof first) => bindWork("witness", key);
     expect(
-      await workspace.apply(scope(first), "witness", "human", [{ path: ["count"], value: 7 }], 0),
+      await workspace.apply(
+        scope(first),
+        "witness",
+        { kind: "human", via: "local" },
+        [{ path: ["count"], value: 7 }],
+        0,
+      ),
     ).toMatchObject({ ok: true, revision: 1 });
     const field = { revision: 3, value: { note: "parked" } };
     const tab = {

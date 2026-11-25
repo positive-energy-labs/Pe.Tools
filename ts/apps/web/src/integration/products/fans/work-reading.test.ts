@@ -37,7 +37,7 @@ test("the host refuses cross-route patches, /fans admits no /ducts feed, and rea
   const badFan = await f.ws.apply(
     key,
     "fans",
-    "human",
+    { kind: "human", via: "local" },
     [{ path: ["rules", "foreign"], value: {} }],
     0,
   );
@@ -57,7 +57,7 @@ test("the host refuses cross-route patches, /fans admits no /ducts feed, and rea
   const badDuct = await f.ws.apply(
     ductKey,
     "duct-systems",
-    "human",
+    { kind: "human", via: "local" },
     [
       {
         path: ["flows", elementSubject(workSnapshot.nodes.find((node) => node.id === 4)!)],

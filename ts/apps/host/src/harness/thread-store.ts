@@ -26,6 +26,7 @@ import { fromStandardSchema } from "@pe/host-contracts/contracts";
 export const HarnessEventLine = Schema.fromJsonString(
   fromStandardSchema(harnessEventSchema, "HarnessEvent"),
 );
+const eventSequence = Schema.fromJsonString(Schema.Struct({ seq: Schema.Int }));
 
 const summary = harnessThreadSummarySchema.shape;
 const contract = <T>(schema: Parameters<typeof fromStandardSchema<T>>[0], id: string) =>
@@ -117,18 +118,24 @@ export const replayThreadEvents = Effect.fn("thread.replay")(function* (
   // STORE-EXCEPTION: ADR 0039; T3 replaces this event decode and its logged skipped-line policy.
   const events: HarnessEvent[] = [];
   const skipped: number[] = [];
+  let lastSeq = 0;
   for (const [index, line] of text.split("\n").entries()) {
     if (!line.trim()) continue;
     const decoded = yield* Effect.result(Schema.decodeUnknownEffect(HarnessEventLine)(line));
-    if (decoded._tag === "Success") events.push(decoded.success);
-    else {
+    if (decoded._tag === "Success") {
+      events.push(decoded.success);
+      lastSeq = Math.max(lastSeq, decoded.success.seq);
+    } else {
+      // Skip rows outside the current schema and reserve their cursor. Saved Places live in metadata.
+      const sequence = yield* Effect.result(Schema.decodeUnknownEffect(eventSequence)(line));
+      if (sequence._tag === "Success") lastSeq = Math.max(lastSeq, sequence.success.seq);
       skipped.push(index + 1);
       yield* Effect.logWarning("thread event skipped: it does not decode").pipe(
         Effect.annotateLogs({ path, line: index + 1, issue: String(decoded.failure) }),
       );
     }
   }
-  return { events, skipped };
+  return { events, skipped, lastSeq };
 });
 
 /** One thread directory whose `meta.json` could not be read or decoded; the others still load. */
@@ -151,7 +158,7 @@ class ThreadStoreUnavailable extends Schema.TaggedError<ThreadStoreUnavailable>(
   }
 }
 
-export type LoadedThread = { id: string; meta: Meta; events: HarnessEvent[] };
+export type LoadedThread = { id: string; meta: Meta; events: HarnessEvent[]; lastSeq: number };
 
 /** One thread's `meta.json` and `events.jsonl`. A torn event line is skipped; a bad record is not. */
 export const loadThread = Effect.fn("thread.load")(function* (
@@ -163,10 +170,9 @@ export const loadThread = Effect.fn("thread.load")(function* (
   const dir = join(root, id);
   const unreadable = (cause: unknown) => new ThreadUnreadable({ dir, reason: String(cause) });
   const eventsPath = join(dir, "events.jsonl");
-  const events = yield* fs.exists(eventsPath).pipe(
+  const { events, lastSeq } = yield* fs.exists(eventsPath).pipe(
     Effect.flatMap((present) => (present ? fs.readFileString(eventsPath) : Effect.succeed(""))),
     Effect.flatMap((text) => replayThreadEvents(eventsPath, text)),
-    Effect.map((replay) => replay.events),
     Effect.mapError(unreadable),
   );
   // STORE-EXCEPTION: ADR 0039; T3 replaces this decode and its logged skipped-thread policy.
@@ -174,7 +180,7 @@ export const loadThread = Effect.fn("thread.load")(function* (
     Effect.flatMap((text) => decodeThreadMeta(text, providerName)),
     Effect.mapError(unreadable),
   );
-  return { id, meta, events } satisfies LoadedThread;
+  return { id, meta, events, lastSeq } satisfies LoadedThread;
 });
 
 /**

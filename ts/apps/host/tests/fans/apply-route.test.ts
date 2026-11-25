@@ -64,7 +64,7 @@ test.each([undefined, "CD3-22", "CD3-21"])(
     const staged = await f.saved.apply(
       key,
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [
         {
           path: ["writeIntent", "edit"],
@@ -77,7 +77,7 @@ test.each([undefined, "CD3-22", "CD3-21"])(
     const ducts = await f.saved.apply(
       f.key,
       "duct-systems",
-      "human",
+      { kind: "human", via: "local" },
       [
         { path: ["writeIntent", "edit"], value: { value: { cells: [["rules", RULE]] } } },
         { path: ["rules", RULE, "edit"], value: { value: { table } } },

@@ -19,7 +19,14 @@ async function journey() {
   const work = createWorkFeedClient(
     { subscribe: observeResources(host.workspace, { observe: () => () => {} }), dirty() {} },
     {
-      write: (key, write) => host.workspace.write(key, key.route, "human", write, async () => []),
+      write: (key, write) =>
+        host.workspace.write(
+          key,
+          key.route,
+          { kind: "human", via: "local" },
+          write,
+          async () => [],
+        ),
       submit: () => {
         throw Error("This read journey must never submit a native action");
       },

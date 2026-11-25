@@ -128,13 +128,14 @@ import {
 type Live = { conn: ClientSideConnection; sessionId: string; configOptions: SessionConfigOption[] };
 /** A prompt waiting its turn; `turnId` is the client's prompt id. */
 type Prompt = {
-  actor?: ShellTimelineActor;
+  actor: ShellTimelineActor;
   turnId: string;
   text: string;
   attachments?: PromptAttachment[];
   mentions?: Mention[];
 };
 type Thread = {
+  lastSeq: number;
   meta: Meta;
   child: AdapterChild | null;
   events: HarnessEvent[];
@@ -436,7 +437,7 @@ type Startup = {
 
 function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) {
   const { clock, warn, spawner } = startup;
-  const nextSeq = (t: Thread) => (t.events.at(-1)?.seq ?? 0) + 1;
+  const nextSeq = (t: Thread) => t.lastSeq + 1;
   const nowMs = () => clock.currentTimeMillisUnsafe();
   const stamp = () => DateTime.formatIso(DateTime.makeUnsafe(nowMs()));
   const threads = new Map<string, Thread>();
@@ -451,10 +452,10 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
   };
   /** Heads of ids that are not harness threads: an MCP child or the web may name a thread first. */
   const headsDir = join(options.root.path, ".heads");
-  for (const { id, meta, events } of startup.loaded) {
+  for (const { id, meta, events, lastSeq } of startup.loaded) {
     try {
       const before = JSON.stringify(meta.workContext);
-      threads.set(id, fresh(meta, events));
+      threads.set(id, fresh(meta, events, lastSeq));
       // Backfill only observed context. Work documents and native admission stay untouched.
       if (before !== JSON.stringify(meta.workContext))
         writeJson(
@@ -468,7 +469,11 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     }
   }
 
-  function fresh(meta: Meta, events: HarnessEvent[] = []): Thread {
+  function fresh(
+    meta: Meta,
+    events: HarnessEvent[] = [],
+    lastSeq = events.at(-1)?.seq ?? 0,
+  ): Thread {
     let context = readWorkContext(meta.workContext);
     if (context) {
       for (const { request, label } of meta.head.targets)
@@ -480,6 +485,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
         meta.workContext = context;
     }
     const t: Thread = {
+      lastSeq,
       meta,
       child: null,
       events,
@@ -584,6 +590,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
 `,
     );
     t.events.push(full);
+    t.lastSeq = full.seq;
     projectActivity(t, full);
     options.log.append({ kind: "thread", thread: t.meta.id, event: full });
     options.receiptFact?.(t.meta.id, t.meta.title, full);
@@ -849,7 +856,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     updatedAt: t.events.at(-1)?.at ?? t.meta.updatedAt,
     modelId: t.meta.modelId,
     ...(t.meta.origin ? { origin: t.meta.origin } : {}),
-    lastSeq: t.events.length,
+    lastSeq: t.lastSeq,
     cursor: options.log.last,
     head: t.meta.head,
     lifecycle: t.meta.lifecycle,
@@ -1460,20 +1467,19 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     t.waiting = null;
   }
 
-  async function run(
-    t: Thread,
-    turnId: string,
-    text: string,
-    attachments?: PromptAttachment[],
-    mentions?: Mention[],
-    actor?: ShellTimelineActor,
-  ) {
+  function promptRunActor(t: Thread, turn: string) {
+    const run = { thread: t.meta.id, turn };
+    return { kind: "pea" as const, thread: t.meta.id, run, root: t.meta.consentRoot ?? run };
+  }
+
+  async function run(t: Thread, { turnId, text, attachments, mentions, actor }: Prompt) {
     clearIdle(t);
     t.running = turnId;
-    const runRef = { thread: t.meta.id, turn: turnId };
+    const runActor = promptRunActor(t, turnId);
+    const runRef = runActor.run;
     let runError: unknown;
     try {
-      runs.open(runRef, t.meta.consentRoot ?? runRef);
+      runs.open(runRef, runActor.root);
     } catch (error) {
       runError = error;
     }
@@ -1493,8 +1499,8 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
       kind: "prompt",
       turnId,
       text,
-      ...(actor ? { actor } : {}),
-      runActor: { kind: "pea", thread: t.meta.id, run: runRef, root: t.meta.consentRoot ?? runRef },
+      actor,
+      runActor,
       elementNames: { targetParts: targetChunks.length, targetDigest: elementDigest(pins) },
       ...(attachments ? { attachments } : {}),
       ...(mentions ? { mentions } : {}),
@@ -1599,7 +1605,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
   /** Deliver the oldest queued prompt once nothing runs and no steer is waiting. */
   function drain(t: Thread) {
     const next = !t.running && !t.steers && !t.stopped ? t.queue.shift() : undefined;
-    if (next) t.turn = run(t, next.turnId, next.text, next.attachments, next.mentions, next.actor);
+    if (next) t.turn = run(t, next);
   }
 
   /** A human message reopens a settled, snoozed or archived-then-restored thread. */
@@ -1650,12 +1656,12 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
     }
     if (t.stopped) return json({ error: `No thread ${t.meta.id}` }, 404);
     reopen(t);
-    t.turn = run(t, prompt.turnId, prompt.text, prompt.attachments, prompt.mentions, prompt.actor);
+    t.turn = run(t, prompt);
     return json(turnState(t, prompt.turnId));
   }
 
   /** One prompt's content, so a retry under its id is told apart from other words. */
-  const same = (a: Prompt, b: Prompt) =>
+  const same = (a: Pick<Prompt, "text" | "attachments" | "mentions">, b: Prompt) =>
     JSON.stringify([a.text, a.attachments ?? null, a.mentions ?? null]) ===
     JSON.stringify([b.text, b.attachments ?? null, b.mentions ?? null]);
 
@@ -1901,7 +1907,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
           (state.state === "running" || state.pending)
         )
           return json({ error: "Finish or stop the running turn before archiving" }, 409);
-        if (change.readSeq !== undefined && change.readSeq > t.events.length)
+        if (change.readSeq !== undefined && change.readSeq > t.lastSeq)
           return json({ error: "Cannot mark unseen events as read" }, 400);
         if (change.snoozedUntil && Date.parse(change.snoozedUntil) <= nowMs())
           return json({ error: "Choose a future snooze time" }, 400);
@@ -2015,6 +2021,8 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
           return same(known, prompt)
             ? json(turnState(t, turnId))
             : json({ error: `Prompt ${turnId} was already sent with other content` }, 409);
+        if (t.events.some((event) => "turnId" in event && event.turnId === turnId))
+          return json({ error: `Prompt ${turnId} was already sent` }, 409);
         if (t.admitting.has(turnId))
           return json({ error: `Prompt ${turnId} is already being sent` }, 409);
         if (options.updatePending?.())
@@ -2038,7 +2046,7 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
         // Queue waits behind the running turn and any steer; with nothing running it starts now.
         if (delivery === "queue" && (t.running || t.steers)) {
           reopen(t);
-          append(t, { kind: "prompt_queued", ...prompt });
+          append(t, { kind: "prompt_queued", ...prompt, runActor: promptRunActor(t, turnId) });
           t.queue.push(prompt);
           return json(turnState(t, turnId));
         }
@@ -2351,7 +2359,11 @@ function createHarnessThreads(options: HarnessThreadsOptions, startup: Startup) 
         await ensure(t);
         if (input.selection?.modelId && t.meta.modelId !== input.selection.modelId)
           throw Error("Scheduled model selection was not applied");
-        t.turn = run(t, input.runId, input.prompt);
+        t.turn = run(t, {
+          turnId: input.runId,
+          text: input.prompt,
+          actor: { kind: "service", service: "scheduler" },
+        });
         await t.turn;
         const end = t.events.findLast(
           (e) => (e.kind === "error" || e.kind === "turn_end") && e.turnId === input.runId,

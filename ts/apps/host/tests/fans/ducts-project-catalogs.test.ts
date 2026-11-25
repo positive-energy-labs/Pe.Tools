@@ -132,7 +132,7 @@ test("a losses plan on an incomplete fan calc is refused with the claim's reason
   const fans = await f.saved.apply(
     fanKey,
     "fans",
-    "human",
+    { kind: "human", via: "local" },
     [
       { path: ["flows", subject, "edit"], value: { value: 250 } },
       { path: ["writeIntent", "edit"], value: { value: { walk: { unitId: 100, portIndex: 0 } } } },
@@ -144,7 +144,7 @@ test("a losses plan on an incomplete fan calc is refused with the claim's reason
     await f.saved.apply(
       f.key,
       "duct-systems",
-      "human",
+      { kind: "human", via: "local" },
       [
         {
           path: ["catalogs", catalogLinkKey(terminal.family, terminal.type), "edit"],

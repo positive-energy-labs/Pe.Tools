@@ -168,7 +168,7 @@ test("read and sealed apply request carry the same coverage-chosen slot", async 
     const staged = await f.saved.apply(
       key,
       "fans",
-      "human",
+      { kind: "human", via: "local" },
       [
         {
           path: ["writeIntent", "edit"],
