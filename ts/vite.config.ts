@@ -1,5 +1,7 @@
-// A linked worktree can borrow the formatter without installing its config's dependencies.
-export default {
+// A linked worktree borrows the main checkout's formatter and has no install of its own, so
+// vite-plus may not resolve here. Where it does, defineConfig must still wrap the config,
+// because it injects the Vitest resolver and inline plugins.
+const config = {
   fmt: {
     ignorePatterns: [
       "**/dist/**",
@@ -83,3 +85,6 @@ export default {
     cache: true,
   },
 } satisfies import("vite-plus").UserConfig;
+
+const vitePlus = await import("vite-plus").catch(() => undefined);
+export default vitePlus ? vitePlus.defineConfig(config) : config;
