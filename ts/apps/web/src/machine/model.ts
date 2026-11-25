@@ -208,10 +208,13 @@ export function shareState(machine: Machine): Said {
   if (!share)
     return { text: machine.legs.share?.error ? "read failed" : "unread", tone: "caution" };
   if (share.state === "needs-tailscale") return { text: "needs Tailscale" };
-  if (share.state === "refused") return { text: "Change blocked", tone: "caution" };
-  if (share.state === "unknown") return { text: "unknown", tone: "caution" };
-  if (share.desired !== share.state) return { text: `turning ${share.desired}` };
-  return { text: share.state === "on" && share.url ? `on · ${hostOfUrl(share.url)}` : share.state };
+  if (share.state === "refused")
+    return share.refusal?.code === "share.installed-only"
+      ? { text: "Off" }
+      : { text: "Unknown", tone: "caution" };
+  if (share.state === "unknown") return { text: "Unknown", tone: "caution" };
+  if (share.state === "off") return { text: "Off" };
+  return { text: share.url ? `On · ${hostOfUrl(share.url)}` : "On" };
 }
 
 export function peaState(machine: Machine): Said {

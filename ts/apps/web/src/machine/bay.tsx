@@ -446,8 +446,13 @@ function PatchBayBody({
     >
       {machine && machine.revit.sessions === null ? (
         <OutcomeLine
-          kind="error"
-          label="Tools can’t find a Revit window. Open Revit and try again."
+          kind={machine.legs.sessions?.error ? "error" : "busy"}
+          label={
+            machine.legs.sessions?.error
+              ? "Tools couldn’t check for open Revit windows."
+              : "Checking for open Revit windows…"
+          }
+          detail={machine.legs.sessions?.error}
         />
       ) : null}
       {sessions.map((session) => {

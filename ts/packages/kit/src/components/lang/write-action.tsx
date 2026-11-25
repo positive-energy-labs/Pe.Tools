@@ -171,10 +171,10 @@ export function PreviewAction({
         label,
         says: "Apply the changes shown here.",
         refusal: refusal
-          ? "Revit can’t apply this plan. Check the details and plan again."
+          ? "This plan can’t be applied."
           : sealed
             ? null
-            : "Plan the current Work first.",
+            : "Plan the current changes first.",
         detail: refusal,
         run: () => run(() => handle.apply()),
         done: `${label} sent`,
@@ -235,7 +235,7 @@ export function WriteAction({
   const [open, setOpen] = useState(false);
   const [ran, setOutcome] = useState<Outcome | null>(null);
   const applying = phase === "applying" || apply.pending === true;
-  const planAgain = "The plan can’t complete. Try planning again.";
+  const planAgain = "Couldn’t finish the plan.";
   const outcome: Outcome | null = applying
     ? null
     : (ran ?? (failed ? { kind: "refused", text: planAgain, detail: failed } : null));
@@ -264,7 +264,7 @@ export function WriteAction({
       refused
         ? {
             kind: "refused",
-            text: "Revit can’t apply the changes. Check the details before trying again.",
+            text: "Couldn’t confirm that the changes were applied.",
             detail: refused.message,
           }
         : { kind: "done", text: apply.done },

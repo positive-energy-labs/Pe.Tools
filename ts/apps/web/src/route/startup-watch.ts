@@ -16,7 +16,7 @@ export const startupWatch = `(() => {
       diagnostic = slot.shadowRoot || slot.attachShadow({mode: 'open'});
       const status = document.createElement('p');
       status.setAttribute('role', 'alert');
-      status.textContent = 'The page can’t start. Reload to try again.';
+      status.textContent = 'The page didn’t finish loading.';
       const retry = document.createElement('a');
       retry.href = location.href;
       retry.textContent = 'Reload page';

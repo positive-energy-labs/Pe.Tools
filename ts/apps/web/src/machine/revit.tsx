@@ -75,8 +75,8 @@ export function RevitGroup({
             kind={machine.legs.sessions?.error ? "error" : "busy"}
             label={
               machine.legs.sessions?.error
-                ? "Tools can’t find Revit. Check whether Revit is open."
-                : "Looking for Revit…"
+                ? "Tools couldn’t check for open Revit windows."
+                : "Checking for open Revit windows…"
             }
           />
           <OutcomeDetails detail={machine.legs.sessions?.error} />

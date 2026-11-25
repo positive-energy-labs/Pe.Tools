@@ -55,7 +55,7 @@ export function AutomaticUpdates({
       {toggle.error ? (
         <OutcomeLine
           kind="error"
-          label="Tools can’t save automatic updates. Try again."
+          label="The automatic update setting couldn’t be saved."
           detail={toggle.error.message}
         />
       ) : null}
@@ -78,15 +78,17 @@ function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
     <div className="flex flex-col gap-1 pt-1" aria-label="update receipt">
       <LegStrip
         legs={receipt?.legs ?? []}
-        unobserved={gap ? "Tools checks the update after it restarts." : undefined}
+        unobserved={gap ? "Waiting for Tools to reconnect." : undefined}
       />
       <span className="text-ink-2">
         {gap ? (
-          <>Tools loses its connection during the update. Wait for it to restart.</>
+          <>Tools lost its connection. The update status is unavailable.</>
         ) : receipt?.state === "ok" ? (
-          <span data-tone="done">The update is installed.</span>
+          <span data-tone="done">Update installed.</span>
         ) : receipt?.state === "failed" || receipt?.state === "refused" ? (
-          <span data-tone="caution">The update stops. Check for updates to try again.</span>
+          <span data-tone="caution">
+            {receipt.state === "refused" ? "The update didn’t start." : "The update failed."}
+          </span>
         ) : !receiptLeg.error ? (
           <>
             {last
@@ -96,10 +98,7 @@ function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
         ) : null}
       </span>
       {receiptLeg.error ? (
-        <OutcomeLine
-          kind="refused"
-          label="Tools can’t confirm the update. Check for updates again."
-        />
+        <OutcomeLine kind="refused" label="Tools couldn’t confirm the update." />
       ) : null}
       <OutcomeDetails
         detail={[requestId, last?.name, last?.observedAtUtc, last?.detail, receiptLeg.error]
@@ -157,11 +156,7 @@ export function UpdateGroup({
         recheck
       </Button>
       {check.error ? (
-        <OutcomeLine
-          kind="error"
-          label="Tools can’t check for updates. Try again."
-          detail={check.error.message}
-        />
+        <OutcomeLine kind="error" label="The update check failed." detail={check.error.message} />
       ) : null}
     </>
   );
@@ -178,7 +173,7 @@ export function UpdateGroup({
             status.during === "check" ? (
               <OutcomeLine
                 kind="error"
-                label="Update information is unavailable. Check again."
+                label="Update information is unavailable."
                 detail={status.message}
               />
             ) : null
@@ -197,7 +192,7 @@ export function UpdateGroup({
         {status.state === "idle" && status.checkError ? (
           <OutcomeLine
             kind="error"
-            label="The last update check fails. Check again."
+            label="The last update check failed."
             detail={status.checkError}
           />
         ) : null}
@@ -305,7 +300,7 @@ export function UpdateGroup({
       {consent.error ? (
         <OutcomeLine
           kind="error"
-          label="Tools can’t start the update. Check again before installing."
+          label="The update request failed."
           detail={consent.error.message}
         />
       ) : null}

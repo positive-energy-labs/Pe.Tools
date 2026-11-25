@@ -166,7 +166,7 @@ export class PaneErrorBoundary extends Component<
     return (
       <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-2 p-2">
         <span className="t-small" data-tone="caution">
-          {this.props.what ?? "This pane"} can’t load. Try again.
+          {this.props.what ?? "This pane"} didn’t load.
         </span>
         <OutcomeDetails detail={this.state.message} />
         <Button

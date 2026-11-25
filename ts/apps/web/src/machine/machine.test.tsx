@@ -12,7 +12,7 @@ import { Button } from "@pe/kit/lang/button";
 import { BootstrapAlignment } from "./bootstrap";
 
 import { SettingsBody } from "./body";
-import { machineOf } from "./model";
+import { machineOf, shareState } from "./model";
 import { ShareSettings } from "./share";
 import { UpdateGroup } from "./update";
 import { OpenOwnerContext, type OpenOwner } from "./context";
@@ -63,6 +63,26 @@ const body = (reading: Reading<Machine>, shell: "web" | "tray" = "web") =>
 
 const header = (label: string) =>
   within(screen.getByRole("region", { name: label })).getAllByRole("button")[0]!;
+
+test.each([
+  ["share.installed-only", "Off"],
+  ["share.foreign-config", "Unknown"],
+])("a %s sharing refusal reports the connection state", (code, text) => {
+  const machine = machineOf(MACHINE_SEEDS["no-revit"])!;
+  const share = {
+    ...machine.share!,
+    state: "refused" as const,
+    url: null,
+    refusal: { code, detail: "Sharing status unavailable" },
+  };
+  expect(shareState({ ...machine, share }).text).toBe(text);
+});
+
+test("a requested change does not replace the observed sharing state", () => {
+  const machine = machineOf(MACHINE_SEEDS["no-revit"])!;
+  const share = { ...machine.share!, state: "off" as const, desired: "on" as const, url: null };
+  expect(shareState({ ...machine, share }).text).toBe("Off");
+});
 
 test("the addressed Revit settings group supplies its lifecycle scope", () => {
   const owner = {
@@ -115,7 +135,7 @@ describe("consent", () => {
       />,
     );
     const receipt = within(screen.getByLabelText("update receipt"));
-    expect(receipt.getByRole("alert").textContent).toContain("Tools can’t confirm the update.");
+    expect(receipt.getByRole("alert").textContent).toContain("Tools couldn’t confirm the update.");
     const details = receipt.getByText("Technical details").closest("details");
     expect(details?.open).toBe(false);
     expect(details?.textContent).toContain("exact-request");
@@ -230,7 +250,7 @@ test("Machine installs the selected year only after explicit confirmation of the
     screen.getByRole("button", { name: `Install Revit 2025 add-ins for SDK ${GENERATED_FROM}` }),
   );
   expect(alignRevitBootstrap).toHaveBeenCalledWith("2025", GENERATED_FROM);
-  expect(await screen.findByText("The Revit add-in is installed.")).toBeTruthy();
+  expect(await screen.findByText("Revit add-in installed.")).toBeTruthy();
   const details = screen.getByText("Technical details").closest("details");
   expect(details?.open).toBe(false);
   expect(details?.textContent).toContain('"id": "alignment"');

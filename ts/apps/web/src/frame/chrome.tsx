@@ -364,7 +364,7 @@ export function TypedWrite({ mount, id }: { mount: TypedMount; id: string }) {
         </Button>
         {handle.failure ? (
           <div>
-            <span role="alert">The action stops. Check the tool before trying again.</span>
+            <span role="alert">The action didn’t finish.</span>
             <OutcomeDetails detail={handle.failure} />
           </div>
         ) : null}

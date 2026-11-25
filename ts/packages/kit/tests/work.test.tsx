@@ -144,7 +144,7 @@ it.each(["refused", "error"] as const)(
     );
     fireEvent.click(screen.getByRole("button", { name: "send" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Try again.");
+    expect(alert.textContent).toContain("The action didn’t finish.");
     const details = screen.getByText("Technical details").closest("details");
     expect(details?.open).toBe(false);
     expect(details?.textContent).toContain("cannot send");

@@ -152,7 +152,7 @@ export function useLifecycle({
           target={target}
           facts={facts}
           icon={Square}
-          says={`${said} Tools stops Revit after saving open documents and syncing cloud models.${
+          says={`${said} Tools will save changes and sync cloud models before closing Revit.${
             row.case === "observed-active" ? " Tools takes control of this window to stop it." : ""
           }`}
           state={{ phase: "arming" }}
@@ -198,9 +198,9 @@ export function useLifecycle({
           kind={outcome.kind}
           label={
             outcome.kind === "refused" || outcome.kind === "error"
-              ? "Tools can’t change this Revit window. Check Revit before trying again."
+              ? "Tools couldn’t complete the request for this Revit window."
               : outcome.kind === "receipt"
-                ? "Revit answers the request."
+                ? "The request ended."
                 : "Check the Revit window to confirm the change."
           }
           detail={outcome.detail}

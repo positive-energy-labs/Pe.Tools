@@ -45,7 +45,7 @@ export function updateStatus(machine: Machine, checking: boolean): UpdateStatus 
       during: "apply",
       message:
         receipt.legs.at(-1)?.detail ??
-        (receipt.state === "refused" ? "Tools can’t start the update." : "The update failed."),
+        (receipt.state === "refused" ? "The update didn’t start." : "The update failed."),
     };
   if (checking) return { state: "checking" };
   if (waiting)
@@ -69,7 +69,7 @@ export function updateSaid(machine: Machine, checking = false): Said {
     case "failed":
       return status.during === "check"
         ? { text: "check failed", tone: "caution" }
-        : { text: "Update stops", tone: "caution" };
+        : { text: "Update stopped", tone: "caution" };
     case "available":
       return { text: `${status.plan.latest} · blocked`, tone: "caution" };
     case "ready":

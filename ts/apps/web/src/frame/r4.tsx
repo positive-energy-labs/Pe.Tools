@@ -75,7 +75,7 @@ export function R4Frame(props: FrameProps) {
             {failure && (
               <div className="px-3 py-1">
                 <p role="alert" className="m-0">
-                  This Place can’t open. Choose it again to retry.
+                  This tool didn’t open.
                 </p>
                 <OutcomeDetails detail={failure} />
               </div>

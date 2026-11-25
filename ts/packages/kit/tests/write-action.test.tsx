@@ -187,7 +187,7 @@ test("committing ends in done or refused, in the popover", async () => {
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "plan heal" })));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "apply heal" })));
   expect(document.querySelector('[data-write-outcome="refused"]')?.textContent).toBe(
-    "Revit can’t apply the changes. Check the details before trying again.",
+    "Couldn’t confirm that the changes were applied.",
   );
   const details = screen.getByText("Technical details").closest("details");
   expect(details?.open).toBe(false);

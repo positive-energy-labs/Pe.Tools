@@ -34,14 +34,14 @@ import { SEED_REFUSAL } from "./use-machine";
  */
 function DiagnosticsLine({ state }: { state: DiagnosticsState }) {
   if (state.delivery === "idle")
-    return <OutcomeLine kind="advisory" label="This window reports no problems." />;
+    return <OutcomeLine kind="advisory" label="This window has detected no problems." />;
   if (state.delivery === "delivered" && !state.pending && !state.dropped && !state.refused)
-    return <OutcomeLine kind="receipt" label="This window sends all its problem reports." />;
+    return <OutcomeLine kind="receipt" label="All problem reports were sent." />;
   if (state.delivery === "sending")
     return <OutcomeLine kind="busy" label="This window is sending a problem report." />;
   return (
     <div>
-      <OutcomeLine kind="error" label="Some problem reports don’t reach the host." />
+      <OutcomeLine kind="error" label="Some problem reports weren’t delivered." />
       <OutcomeDetails detail={JSON.stringify(state, null, 2)} />
     </div>
   );

@@ -38,7 +38,7 @@ const tray = (message: TrayMessage) => postRendererMessage(window.chrome?.webvie
 /** How long each item holds before the card walks on. */
 const NOTICE_DRAIN_MS = 8_000;
 const TICK_MS = 100;
-const FIXTURE = "Open Tools to send a reply.";
+const FIXTURE = "Replies are unavailable in this example.";
 export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fixture: boolean }) {
   const [items, setItems] = useState<MachineNotice[]>([]);
   const [at, setAt] = useState(0);
@@ -253,7 +253,7 @@ function Reply({
     reply.mutateAsync(text).catch((caught: unknown) =>
       onError({
         kind: "error",
-        label: "Pea can’t send this reply. Try sending it again.",
+        label: "Pea couldn’t send this reply.",
         detail: String(caught),
       }),
     );
@@ -266,7 +266,7 @@ function Reply({
         (caught: unknown) =>
           onError({
             kind: "error",
-            label: "Pea can’t stop this reply. Try Stop again.",
+            label: "Pea couldn’t stop this reply.",
             detail: String(caught),
           }),
       );

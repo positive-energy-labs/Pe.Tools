@@ -27,12 +27,12 @@ function ShareStatus({ machine }: { machine: Machine }) {
           ? NEEDS_TAILSCALE
           : share.state === "refused"
             ? share.refusal?.code === "share.installed-only"
-              ? "Open the installed app to change sharing."
-              : "Sharing can’t change. Check the details before trying again."
+              ? "Sharing is available in the installed app."
+              : "Tools couldn’t verify sharing."
             : share.state === "unknown"
-              ? "Tools is checking whether sharing is on."
+              ? "Tools hasn’t confirmed whether sharing is on."
               : share.desired !== share.state
-                ? `Sharing is turning ${share.desired}.`
+                ? `Sharing is ${share.state}. A request to turn it ${share.desired} was recorded.`
                 : `Sharing is ${share.state}.`}
       </p>
       {share.state === "refused" && (
@@ -57,12 +57,12 @@ function ShareStatus({ machine }: { machine: Machine }) {
               ))}
           </div>
         ) : (
-          <span className="text-ink-2">No other devices are using this connection yet.</span>
+          <span className="text-ink-2">No connection activity has been recorded.</span>
         ))}
       {share.refused.length > 0 && (
         <div>
           <span data-tone="caution">
-            Tools blocks {share.refused.length} connection request
+            Tools blocked {share.refused.length} connection request
             {share.refused.length === 1 ? "" : "s"}.
           </span>
           <OutcomeDetails detail={JSON.stringify(share.refused, null, 2)} />
@@ -130,7 +130,7 @@ export function ShareSettings({
       />
       {error && (
         <div>
-          <OutcomeLine kind="error" label="Tools can’t change sharing. Try again." />
+          <OutcomeLine kind="error" label="Tools couldn’t change sharing." />
           <OutcomeDetails detail={error} />
         </div>
       )}

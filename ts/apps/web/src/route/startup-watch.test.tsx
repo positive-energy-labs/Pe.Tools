@@ -25,7 +25,7 @@ test.each([
     const consoleError = vi.spyOn(console, "error");
     const recoverable = vi.fn();
     const page = (
-      <LoadingContext name="Tools" says="Connecting to this host…">
+      <LoadingContext name="Tools" says="Connecting to Tools…">
         Guide
       </LoadingContext>
     );
@@ -41,7 +41,7 @@ test.each([
     const diagnostic = container.querySelector("[data-startup-diagnostic]")?.shadowRoot;
     if (timeout) {
       expect(diagnostic?.querySelector('[role="alert"]')?.textContent).toContain(
-        "The page can’t start",
+        "The page didn’t finish loading",
       );
       expect(diagnostic?.querySelector("details")?.textContent).toBe(
         moduleError ? `Technical details${moduleError}` : undefined,

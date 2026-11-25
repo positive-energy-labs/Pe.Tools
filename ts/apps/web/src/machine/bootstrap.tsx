@@ -30,7 +30,7 @@ export function BootstrapAlignment({
   const blocked =
     refusal ??
     (sessionsError || open === undefined
-      ? "Tools can’t tell which Revit windows are open. Wait for Tools to check again."
+      ? "Tools can’t confirm which Revit windows are open."
       : open.length
         ? "Close every Revit window before installing the add-ins."
         : null);
@@ -82,11 +82,11 @@ export function BootstrapAlignment({
           </Button>
         </div>
       )}
-      {install.isPending && <OutcomeLine kind="busy" label="Aligning Revit add-ins" />}
+      {install.isPending && <OutcomeLine kind="busy" label="Installing Revit add-ins…" />}
       {install.error && (
         <OutcomeLine
           kind="error"
-          label="Tools can’t install the Revit add-in. Try again."
+          label="The add-in installation request failed."
           detail={install.error.message}
         />
       )}
@@ -95,8 +95,10 @@ export function BootstrapAlignment({
           kind={receipt.state === "succeeded" ? "receipt" : "refused"}
           label={
             receipt.state === "succeeded"
-              ? "The Revit add-in is installed."
-              : "The add-in installation stops. Check the details before retrying."
+              ? "Revit add-in installed."
+              : receipt.state === "refused"
+                ? "The add-in installation didn’t start."
+                : "The add-in installation stopped."
           }
           detail={JSON.stringify(receipt, null, 2)}
         />

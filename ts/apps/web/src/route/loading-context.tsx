@@ -26,7 +26,7 @@ export function LoadingContext({
       {/* The pre-hydration watchdog owns only this shadow tree, never React's markup. */}
       <div data-startup-diagnostic="" className="contents" />
       <p role={error ? "alert" : "status"} data-tone={error ? "caution" : undefined}>
-        {error ? "Tools can’t connect. Try connecting again." : says}
+        {error ? "Couldn’t connect to Tools." : says}
       </p>
       <OutcomeDetails detail={error} />
       {children}

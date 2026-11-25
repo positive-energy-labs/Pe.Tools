@@ -196,7 +196,7 @@ export function DeviceSettings({
       {error && (
         <OutcomeLine
           kind="error"
-          label="Tools can’t manage paired devices. Try again."
+          label="Tools couldn’t complete the device request."
           detail={error}
         />
       )}
@@ -411,13 +411,7 @@ function DevicePairing({
         <summary>Environment</summary>
         <p className="face-mono break-all">Environment {environmentId}</p>
       </details>
-      {error && (
-        <OutcomeLine
-          kind="error"
-          label="This device can’t pair. Ask for a new code and try again."
-          detail={error}
-        />
-      )}
+      {error && <OutcomeLine kind="error" label="Pairing failed." detail={error} />}
     </section>
   );
 }
@@ -501,7 +495,7 @@ function HostDeviceGate({ name, guidance, children }: DeviceGateProps) {
       <LoadingContext name={name} says="Connecting to Tools…" error={error}>
         {error ? (
           <Button
-            label="Retry host connection"
+            label="Retry connection"
             onClick={() => {
               setError(null);
               setAttempt((value) => value + 1);

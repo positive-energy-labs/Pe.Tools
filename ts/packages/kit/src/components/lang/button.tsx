@@ -101,7 +101,7 @@ export function Button({
   const busy = suppliedBusy || pending;
   useWork(busy, `${label}…`);
   const inert = refusal != null || busy === true;
-  const actionFailed = "The action can’t finish. Try again.";
+  const actionFailed = "The action didn’t finish.";
   const reportError = (error: unknown) =>
     setOutcome({
       kind: "error",

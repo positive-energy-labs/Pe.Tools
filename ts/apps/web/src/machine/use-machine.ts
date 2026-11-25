@@ -53,7 +53,7 @@ export function useUpdateConsent(reading: Reading<Machine>, fixture: boolean) {
         : waiting.blockers.length
           ? "Resolve the blocker above first; the host re-plans when it clears."
           : requestId && machine?.update.requestId === requestId && machine.update.receipt === null
-            ? "Tools is starting the update. Wait for it to finish."
+            ? "Starting the update…"
             : null;
   return {
     plan: waiting,

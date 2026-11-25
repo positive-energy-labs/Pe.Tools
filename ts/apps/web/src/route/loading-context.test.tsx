@@ -64,14 +64,12 @@ test("connection failure retains guidance; retry must still pass admission", asy
       <p>Protected document facts</p>
     </RemoteDeviceGate>,
   );
-  expect((await screen.findByRole("alert")).textContent).toBe(
-    "Tools can’t connect. Try connecting again.",
-  );
+  expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t connect to Tools.");
   expect(screen.getByText("Host offline").closest("details")?.open).toBe(false);
   expect(screen.getByText("Public guide")).toBeTruthy();
   expect(screen.getByRole("region").hasAttribute("aria-busy")).toBe(false);
   host.call.mockResolvedValueOnce({ environmentId: "test", local: false, paired: false });
-  fireEvent.click(screen.getByRole("button", { name: "Retry host connection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
   await waitFor(() => expect(host.call).toHaveBeenCalledTimes(2));
   expect(screen.queryByText("Protected document facts")).toBeNull();
   expect(screen.getByText("Public guide")).toBeTruthy();
@@ -187,7 +185,7 @@ test.each([
         }),
       ),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Retry host connection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
     expect(await screen.findByText("Recorded · read only · partial")).toBeTruthy();
     expect(host.fetch).toHaveBeenCalledTimes(2);
     expect(host.call).not.toHaveBeenCalled();
@@ -206,7 +204,7 @@ test("bootstrap transport failure never infers device authority; retry owns a fr
   const first = host.fetch.mock.calls[0][1].signal as AbortSignal;
   host.fetch.mockResolvedValueOnce(features());
   host.call.mockResolvedValueOnce({ environmentId: "test", local: true, paired: false });
-  fireEvent.click(screen.getByRole("button", { name: "Retry host connection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
   expect(await screen.findByText("Local authority: true")).toBeTruthy();
   expect(first.aborted).toBe(true);
   expect(host.fetch.mock.calls[1][1].signal).not.toBe(first);
@@ -258,6 +256,6 @@ test("the original wait bound fails bootstrap even when a response body stops an
   expect(screen.getByText("No answer from this host after 15s.").closest("details")?.open).toBe(
     false,
   );
-  expect(screen.getByRole("button", { name: "Retry host connection" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry connection" })).toBeTruthy();
   expect(host.call).not.toHaveBeenCalled();
 });

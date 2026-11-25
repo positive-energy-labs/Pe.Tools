@@ -46,8 +46,7 @@ export function HostGroup({
     void hostAdmin(verb).then(
       (detail) =>
         setSaid({ text: verb === "window" ? "Opening a window." : "Closing Tools.", detail }),
-      (caught: unknown) =>
-        setSaid({ text: "Tools can’t complete the action. Try again.", detail: message(caught) }),
+      (caught: unknown) => setSaid({ text: "The action didn’t finish.", detail: message(caught) }),
     );
   return (
     <div className="flex flex-col gap-2" aria-label="Host runtime">
@@ -125,7 +124,7 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
     if (refusal) return;
     void peClient.call("homes.get", {}).then(show, (error: unknown) =>
       setSaid({
-        text: "Tools can’t find the content folders. Check the connection.",
+        text: "Tools couldn’t load the content folder settings.",
         detail: message(error),
       }),
     );
@@ -139,10 +138,10 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
           ...(user.trim() ? { user: user.trim() } : {}),
         };
         show(await peClient.call("homes.put", { body }));
-        setSaid({ text: "Tools saves these folders." });
+        setSaid({ text: "Folders saved." });
       } catch (error) {
         setSaid({
-          text: "Tools can’t save these folders. Check the paths and try again.",
+          text: "Folders couldn’t be saved.",
           detail: message(error),
         });
       }
