@@ -38,6 +38,7 @@ import { HomeFiles } from "@pe/host-internal/home-files";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { Spawner } from "../src/harness/spawner.ts";
 import { MachineOwner } from "../src/machine.ts";
+import { readWorkCensus } from "../src/navigation.ts";
 import { createPeRoutes, fileRouteDocumentStore } from "../src/pe-routes.ts";
 import { makeHostPeRoutes } from "../src/pe-services.ts";
 import { createReceiptExport } from "../src/receipt-export.ts";
@@ -247,10 +248,8 @@ test("HTTP Work shares edits by document key independently of thread targets", a
       },
     });
     expect(await app.workspace.readRaw(key, "duct-systems")).toEqual(before);
-    const navigation = await fetch(`${base}/pe/navigation`, {
-      headers: { "x-test-author": "human" },
-    });
-    expect(await navigation.json()).toMatchObject({
+    // The shell's Work domain publishes this census; the retired `/pe/navigation` route no longer serves it.
+    expect(await readWorkCensus(app.workspace)).toMatchObject({
       works: expect.arrayContaining([
         expect.objectContaining({
           id: workKey(key),
