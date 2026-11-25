@@ -1,8 +1,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { assertProductDoor } from "@pe/agent-contracts/pe-api";
 
 export const productAssemblyPaths = {
   actions: "ts/packages/mcps/src/pea/product-actions.generated.ts",
@@ -211,18 +211,22 @@ export function renderProductAssembly(checkout: string) {
  * The write door, read from the declarations themselves. `codegen:routes` awaits it before it writes
  * a file, so a command whose `writes` contradicts its native operations leaves no generated output.
  */
-export async function assertProductDoors(checkout: string) {
-  const { assertProductDoor } = await import("@pe/agent-contracts/pe-api");
+/**
+ * Checks every product's declared writes against its operations before codegen writes a file.
+ * The caller loads each declaration through its own module loader, so this file holds no
+ * computed import (unification 2, `dynamicModules`).
+ */
+export async function assertProductDoors(
+  checkout: string,
+  load: (source: string) => Promise<{ product: Parameters<typeof assertProductDoor>[1] }>,
+) {
   const root = join(checkout, "ts/products");
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     const file = join(root, entry.name, "contract/package.json");
     const source = join(root, entry.name, "contract", productSource);
     if (!entry.isDirectory() || !existsSync(source) || !existsSync(file)) continue;
     const contract = manifest.parse(JSON.parse(readFileSync(file, "utf8")));
-    const module: { product: Parameters<typeof assertProductDoor>[1] } = await import(
-      pathToFileURL(source).href
-    );
-    assertProductDoor(contract.name, module.product);
+    assertProductDoor(contract.name, (await load(source)).product);
   }
 }
 

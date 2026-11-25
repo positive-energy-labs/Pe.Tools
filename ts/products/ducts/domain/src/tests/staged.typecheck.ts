@@ -1,5 +1,5 @@
 import type { FanWriteCell } from "@pe/fans-contract/product";
-import type { APPLY_ROWS } from "./staged.ts";
+import type { APPLY_ROWS } from "../staged.ts";
 
 type Covers<T extends Record<C, unknown>, C extends string> = [T, C];
 /** Every cell the Fans `writes` map lands has its request rows in the table. */

@@ -1,6 +1,6 @@
 // Compiled by this package's `check`, never run: every `@ts-expect-error` is a call `tsc` must refuse.
-import { createPeCatalog, noProducts } from "./pe-api.ts";
-import { builtinHostActions } from "./semantic-actions.ts";
+import { createPeCatalog, noProducts } from "../pe-api.ts";
+import { builtinHostActions } from "../semantic-actions.ts";
 
 export function productRowsTypecheck() {
   createPeCatalog(builtinHostActions, noProducts);

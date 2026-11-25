@@ -1,6 +1,6 @@
 import { z } from "zod";
-import type { Command } from "./command.ts";
-import { workWriteCommands } from "./write-intent.ts";
+import type { Command } from "../command.ts";
+import { workWriteCommands } from "../write-intent.ts";
 
 const command = <I extends z.ZodType>(input: I) =>
   ({

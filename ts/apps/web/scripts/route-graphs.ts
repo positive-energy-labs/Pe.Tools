@@ -111,7 +111,7 @@ async function emit(destination: URL, text: string) {
 }
 // A product can author a route with its own handles. Its command rows must exist before loading that route.
 if (!closureOnly) {
-  await assertProductDoors(checkout);
+  await assertProductDoors(checkout, (source) => createJiti(import.meta.url).import(source));
   const assembly = renderProductAssembly(checkout);
   for (const [file, text] of Object.entries(assembly.outputs))
     await emit(pathToFileURL(join(checkout, file)), text);
