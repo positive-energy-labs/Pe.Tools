@@ -682,6 +682,7 @@ These rows are byte-for-byte text from `34bd5e17`. The searchable comment preser
 - 2026-11-19, the owner adopted the dock width fix. A split that declares a minimum width for its opposite side uses that exact width. The nested panes can give way before the outer pane folds, so a person can narrow the docked Pea pane. `2ef22341`.
 
 - 2026-11-19, the owner said, “pea is just a helper on a route, the route is meant for the human if its open and they need space. nothing looks right when its only half screen.” The dock sizes Pea at 400 px by default, saves its width in `pe.peaWidth`, and gives the open tool the remaining space. `PaneFloorBoundary` keeps chat’s 643 px reading floor from binding the dock. `7bde5e25` and `fbac8b20`. PROVEN[browser, headless 1600x900 fresh profile, dev server, 2026-11-19]: Pea 400 px with Threads on its rail, tool 1,192 px. Evidence: `.artifacts/runs/tieup-20261119/pea-dock-400-at-1600.png`.
+- 2026-11-24, scene tiers, kaitpw ("definitely 1, this has actually been on my mind for a long time"): the closed tier set gains `obstacle`, an element a subject ran into, with its own token. Shell (`envelope`) and hover (`lit`) keep one meaning each. First consumer: the `/change-picture` route, which picks the obstacle by rule (linked context whose box meets the old position); every clash picture uses it.
 
 ## Tried & rejected
 
