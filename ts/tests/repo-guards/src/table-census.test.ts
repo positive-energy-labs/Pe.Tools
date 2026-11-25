@@ -20,7 +20,6 @@ const PRIMITIVE = new Set([
   "components/master-table/master-table-header.tsx",
 ]);
 const DOMAIN: Record<string, string> = {
-  "design-system/action-demo-catalogue.tsx": "a specimen page's plain seed index",
   "workbench/prose.tsx": "GFM tables in prose; the markdown renderer owns them",
 };
 

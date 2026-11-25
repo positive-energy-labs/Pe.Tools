@@ -1,37 +1,37 @@
 import { handle } from "@pe/agent-contracts/handle";
-import { paneLayout } from "@pe/web-kernel/route";
-import { route } from "@pe/web-kernel/route";
-import { draw } from "@pe/web-kernel/route/draw";
-import { fields, loaded } from "../machine/open-fields";
+import { paneLayout, route } from "@pe/web-kernel/route";
+import { scrollBody } from "@pe/web-kernel/route/body";
+import { fields, loaded } from "../../open-fields";
 export const module = route({
-  key: "open",
-  name: "Open document",
+  key: "machine-controls",
+  name: "Machine",
+  agent: false,
   needs: "host",
   host: "./host.ts",
   directory: {
-    label: "Open document",
-    exposure: "Main",
     group: "Start / open work",
+    summary: "Revit lifecycle and document commands for the Register desk",
+    label: "Machine",
     icon: "Server",
+    exposure: "Main",
+    surfaces: { web: false, pwa: false, tray: false },
+    aliases: [],
     runtimeNeed: "Host document discovery and Revit lifecycle",
-    summary: "Choose a document and its destination Revit",
-    aliases: ["documents", "model", "launcher"],
-    listed: true,
+    listed: false,
     satellites: [],
-    surfaces: { web: "full", pwa: "full", tray: "compact" },
   },
   fields,
   core: loaded,
   panes: {
-    documents: {
-      title: "Documents",
-      purpose: "Choose a model and destination Revit",
+    controls: {
+      title: "Machine",
+      purpose: "Hold the desk’s Revit controls",
       body: "scroll",
-      draw: draw("scroll", () => import("./mount"), "OpenBody"),
-      // Each verb takes the document and session the person chose in this pane.
+      draw: () => scrollBody(null),
       verbs: ["stop", "restart", "start", "open", "close"],
     },
   },
+  layout: paneLayout("controls"),
   verbs: {
     stop: {
       handle: handle("instances.stop"),
@@ -54,5 +54,4 @@ export const module = route({
       label: "Close document",
     },
   },
-  layout: paneLayout("documents"),
 });

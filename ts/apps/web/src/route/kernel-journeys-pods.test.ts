@@ -1,17 +1,12 @@
 import { memoryLanding } from "@pe/runtime";
-import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
 import { closedFan, recordedTables } from "@pe/fans-host/tests/closed-fan.fixture";
 // @vitest-environment jsdom
-import { workFingerprintSchema } from "@pe/agent-contracts";
-import { observeResources } from "@pe/runtime";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
 import { fixture } from "../../../host/tests/host-read-graph.test-support";
-import { mountTypedRoute } from "../shell/typed-mount";
-import { createWorkFeedClient } from "../shell/work-feed-client";
 
 // Recorded harness events enter the same consumers as the conversation and its context ledger.
 import { RegistryContext } from "@effect/atom-react";
@@ -530,19 +525,7 @@ import { machineFixture } from "../../../../packages/agent-contracts/tests/machi
 import { hostResourceObserver } from "../../../host/src/resource-adapters";
 import { machineClock } from "../../../host/src/machine";
 import { journalAt } from "../../../host/tests/effect-test";
-import { OpenBody } from "../open/mount";
-import { module as openRoute } from "../open/route";
-const openNavigation = vi.hoisted(() => ({ bypass: false }));
-vi.mock("../navigation/state", async (original) => {
-  const real = await original<typeof import("../navigation/state")>();
-  return {
-    ...real,
-    useDestination: () => (openNavigation.bypass ? () => true : real.useDestination()),
-  };
-});
-
-test("JZ Open machine census: sampling drift lists documents; content conflict never claims absence", async () => {
-  openNavigation.bypass = true;
+test("JZ machine census reads documents across sampling drift and refuses a content conflict", async () => {
   let samples = 0,
     conflict = false;
   const seed = machineFixture([
@@ -626,16 +609,6 @@ test("JZ Open machine census: sampling drift lists documents; content conflict n
       return () => {};
     },
   });
-  const work = createWorkFeedClient(
-    { subscribe: observeResources(host.workspace, { observe: () => () => {} }), dirty() {} },
-    {
-      write: (key, write) => host.workspace.write(key, key.route, "human", write, async () => []),
-      submit: () => {
-        throw Error("No native actions");
-      },
-    },
-  );
-  let packet: unknown;
   const read = async (subscription: string) => {
     const response = await host.probe({
       read: "open.documents",
@@ -646,71 +619,21 @@ test("JZ Open machine census: sampling drift lists documents; content conflict n
     expect(response.status).toBe(200);
     return response.json();
   };
-  const mounts: ReturnType<typeof mountTypedRoute>[] = [];
-  const draw = async () => {
-    const mount = mountTypedRoute(
-      openRoute,
-      {
-        admission: testAdmission,
-        target: { kind: "host" },
-        fixture: null,
-        work: { address: null, open: null },
-        address: withTestHistory(),
-        custody: { current: () => true },
-      },
-      workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
-      {
-        work,
-        sources: {
-          "open.documents": {
-            kind: "use",
-            open(_ctx, deliver) {
-              deliver({ kind: "complete", revision: 1, value: packet });
-              return () => {};
-            },
-          },
-        },
-      },
-    );
-    mounts.push(mount);
-    mount.subscribe(() => {});
-    return render(
-      createElement(
-        TooltipProvider,
-        null,
-        mount.draw("documents", (ctx: import("../machine/open-fields").OpenContext) =>
-          createElement(OpenBody, { ctx }),
-        ) as React.ReactNode,
-      ),
-    );
-  };
   try {
-    packet = await read("stable");
-    expect(packet, JSON.stringify(packet)).toMatchObject({ state: "current" });
-    let view = await draw();
-    expect(screen.getAllByText("Running model").length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/sdk-0/).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/no Revit is running/i)).toBeNull();
-    view.unmount();
+    const current = await read("stable");
+    expect(current, JSON.stringify(current)).toMatchObject({ state: "current" });
+    expect(JSON.stringify(current)).toContain("Running model");
+    expect(JSON.stringify(current)).toContain("sdk-0");
     samples = 0;
     conflict = true;
-    packet = await read("conflict");
-    expect(packet).toMatchObject({
+    expect(await read("conflict")).toMatchObject({
       state: "refresh-needed",
       value: null,
       reason: "The machine input changed while this was being read.",
     });
-    view = await draw();
-    expect(screen.getByText("The machine input changed while this was being read.")).toBeTruthy();
-    expect(screen.queryByText(/no Revit is running/i)).toBeNull();
-    expect(screen.queryByText(/0 of 0/)).toBeNull();
-    view.unmount();
     conflict = false;
     expect(await read("retry")).toMatchObject({ state: "current" });
   } finally {
-    openNavigation.bypass = false;
-    mounts.forEach((mount) => mount.dispose());
-    cleanup();
     await host.close();
   }
 }, 60_000);

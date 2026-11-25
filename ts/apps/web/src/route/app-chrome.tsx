@@ -24,8 +24,8 @@ function AppChrome() {
   );
 }
 
-function AppDevtools({ pathname, shell }: { pathname: string; shell?: string }) {
-  if (pathname === "/open" || shell === "tray") return null;
+function AppDevtools({ shell }: { shell?: string }) {
+  if (shell === "tray") return null;
   return (
     <TanStackDevtools
       // The bottom corners belong to the product's own chrome (feedback left, machine chip right);
@@ -41,13 +41,12 @@ function AppDevtools({ pathname, shell }: { pathname: string; shell?: string }) 
 }
 
 export function AppUtilities() {
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const shell = useRouterState({ select: (state) => String(state.location.search.shell ?? "") });
   return (
     <>
       <AppChrome />
       <InstallScrim />
-      <AppDevtools pathname={pathname} shell={shell} />
+      <AppDevtools shell={shell} />
     </>
   );
 }

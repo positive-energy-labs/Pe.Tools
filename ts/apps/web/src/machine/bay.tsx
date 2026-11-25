@@ -13,8 +13,8 @@ import type { ReadingState } from "@pe/agent-contracts/route";
  * adapter holds detach (workshared only) and missing links; a patched cable holds
  * reload and close. Window and headless are not human options.
  *
- * Ownership comes from the host's `Machine` reading; Pea's job labels come from the thread list. The same component has three homes: `/open` side by
- * side (`layout="row"`), the machine drawer stacked, and the composer's open mode.
+ * Ownership comes from the host's `Machine` reading; Pea's job labels come from the thread list.
+ * The desk and design specimens share this component.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Plug, Square } from "lucide-react";

@@ -61,7 +61,8 @@ test("S1: fixture transports never branch on operation keys or seed routes", () 
 test("D2: route modules never eagerly import fixture payloads", () => {
   const violations: string[] = [];
   const modules = routeModules();
-  expect(modules.length, "the guard reads route modules; none found").toBeGreaterThanOrEqual(15);
+  expect(modules).toContain("apps/web/src/machine/routes/controls/route.ts");
+  expect(modules).toContain("products/ducts/web/routes/duct-loss/route.ts");
   for (const path of modules) {
     const ast = ts.createSourceFile(
       path,

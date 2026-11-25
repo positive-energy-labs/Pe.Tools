@@ -1,6 +1,6 @@
 /**
  * Machine and Open fixtures: recorded moments of the host's one `Machine` reading and the SDK's
- * recents, in the generated wire shapes, never a second model. Only deterministic tests and design specimens draw these. Typed `/open` has no seed mode. A fixture is a `Reading<Machine>` because the
+ * recents, in the generated wire shapes, never a second model. Only deterministic tests and design specimens draw these. A fixture is a `Reading<Machine>` because the
  * honest gap (the host went away) is a reading state, not a field.
  */
 import {
@@ -10,7 +10,6 @@ import {
   type Machine,
   type MachineSession,
   type Reading,
-  type Seed,
 } from "@pe/agent-contracts";
 import type {
   DocumentInfo,
@@ -20,8 +19,6 @@ import type {
   UpdateReceipt,
   UpdateRevit,
 } from "@pe/host-contracts/pe-revit-contract";
-
-type OpenReading = "machine" | "recents";
 
 const AT = "2026-10-08T17:12:00.000Z";
 const STARTED = "2026-10-08T14:10:00.000Z";
@@ -764,16 +761,3 @@ export const BAY_THREADS: HarnessThreadSummary[] = [
     "2026-10-08T16:20:00.000Z",
   ),
 ];
-
-/** One seed per action key: `refresh` is the only route-level action. */
-export const OPEN_SEEDS: Record<"refresh", Seed<object, OpenReading, object>> = {
-  refresh: {
-    title: "the patch bay: your Revit 2025, two of Pea's, recents 2022 to 2027",
-    work: {},
-    readings: {
-      machine: (MACHINE_SEEDS["patch-bay"] as { observation: Machine }).observation,
-      recents: BAY_RECENTS,
-    },
-    page: {},
-  },
-};

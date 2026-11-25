@@ -106,8 +106,8 @@ export const SURFACE_SHELLS: Readonly<Record<AppSurface, SurfaceShell>> = {
   pwa: { ...fullShell, history: "window" },
   tray: {
     mount: "compact",
-    routes: ["instances", "chat", "settings"],
-    home: { path: "/open", label: "Home / open work" },
+    routes: ["home", "chat", "settings"],
+    home: { path: "/", label: "Register desk" },
     icons: [
       { route: "chat", label: "Pea Inbox", iconKey: "Inbox" },
       { route: "settings", label: "Settings", iconKey: "Settings2" },

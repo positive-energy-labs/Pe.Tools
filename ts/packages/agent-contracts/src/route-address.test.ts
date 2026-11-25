@@ -183,9 +183,8 @@ describe("the thin routes adopt the contract", () => {
     const ops = routeAddress("ops");
     expect(ops.history({ op: oneName("") }, { op: oneName("revit.x") })).toBe("push");
     expect(ops.history({ actionId: "" }, { actionId: "a1" })).toBe("push");
-    const home = routeAddress("home");
-    expect(home.history({ query: "" }, { query: "d" })).toBe("replace");
-    expect(home.history({ exposure: "All" }, { exposure: "Main" })).toBe("push");
+    const chat = routeAddress("chat");
+    expect(chat.history({ prompt: "" }, { prompt: "d" })).toBe("replace");
   });
 
   test("Pea sets what the page shows and nothing the person's press owns", () => {

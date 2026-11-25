@@ -1,4 +1,4 @@
-import { ThreadsSidebar } from "#/chat/thread-palette";
+import { ThreadsSidebar } from "#/chat/threads-sidebar";
 import { demoThreads } from "#/workbench/thread-navigation";
 import { emptyChatState } from "@pe/agent-contracts/chat-state";
 import {

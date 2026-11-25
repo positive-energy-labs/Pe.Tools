@@ -216,7 +216,7 @@ export const routeDirectory: readonly {key: string; product?: string; directory:
       "surfaces": {
         "web": "full",
         "pwa": "full",
-        "tray": false
+        "tray": "compact"
       },
       "aliases": [],
       "runtimeNeed": "Host activity and tool directory",
@@ -229,28 +229,24 @@ export const routeDirectory: readonly {key: string; product?: string; directory:
     }
   },
   {
-    "key": "open",
+    "key": "machine-controls",
     "directory": {
-      "label": "Open document",
+      "label": "Machine",
       "icon": "Server",
       "exposure": "Main",
       "surfaces": {
-        "web": "full",
-        "pwa": "full",
-        "tray": "compact"
+        "web": false,
+        "pwa": false,
+        "tray": false
       },
-      "aliases": [
-        "documents",
-        "model",
-        "launcher"
-      ],
+      "aliases": [],
       "runtimeNeed": "Host document discovery and Revit lifecycle",
-      "listed": true,
+      "listed": false,
       "satellites": [],
-      "path": "/open",
-      "title": "Open document",
+      "path": "/machine-controls",
+      "title": "Machine",
       "category": "Start / open work",
-      "blurb": "Choose a document and its destination Revit"
+      "blurb": "Revit lifecycle and document commands for the Register desk"
     }
   },
   {

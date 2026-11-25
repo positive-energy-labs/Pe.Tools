@@ -99,12 +99,19 @@ test("the census sees every route folder and exempts only the design-system wind
     "chat",
     "products/fans/web",
     "products/duct-systems/web",
-    "open",
-    "sessions",
+    "machine/routes/controls",
     "settings",
   ])
     expect(routes).toContain(name);
-  for (const name of ["design-system", "shell", "route", "navigation", "workbench", "routes"])
+  for (const name of [
+    "design-system",
+    "machine",
+    "shell",
+    "route",
+    "navigation",
+    "workbench",
+    "routes",
+  ])
     expect(routes).not.toContain(name);
 });
 

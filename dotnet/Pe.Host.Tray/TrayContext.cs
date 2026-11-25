@@ -354,7 +354,7 @@ internal sealed class TrayContext : ApplicationContext {
         core.NavigationCompleted += (_, e) => { _noticeNavigating = false; _noticeHasPage = e.IsSuccess; };
     }
 
-    private string NoticeUrl => _service.ViewOrigin + "/open?shell=card";
+    private string NoticeUrl => _service.ViewOrigin + "/?shell=card";
 
     private void DevStage(string stage) {
         if (!_launch.IsDev) return;
@@ -446,7 +446,7 @@ internal sealed class TrayContext : ApplicationContext {
             // The claim can precede HTTP route readiness. Retry only until the first page arrives.
             if (_ready && _connected && !_hasPage && !_navigating) {
                 var path = _pendingPath ?? (_web.Source is { } source && IsViewUrl(source.AbsoluteUri)
-                    ? source.PathAndQuery : "/open?shell=tray");
+                    ? source.PathAndQuery : "/?shell=tray");
                 DevStage("navigate " + _service.ViewOrigin + path);
                 _web.CoreWebView2.Navigate(_service.ViewOrigin + path);
             }

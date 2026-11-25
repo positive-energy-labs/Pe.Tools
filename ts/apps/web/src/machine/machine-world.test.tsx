@@ -2,20 +2,17 @@
 // @vitest-environment jsdom
 import { SessionCard, SessionRow } from "#/components/lang/session";
 import { PHASE_TONE, custodyOf, executionRefusal, phaseOf, pidOf } from "#/machine/session";
-import { discoveryMachine, machineInventory, type DiscoveryMachine } from "@pe/agent-contracts";
+import { discoveryMachine, machineInventory } from "@pe/agent-contracts";
+import { z } from "zod";
+import { discoveryMachineSchema } from "../../../../packages/agent-contracts/src/discovery-machine.ts";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { beforeEach, afterEach, expect, test, vi } from "vite-plus/test";
 import { sdkSchema } from "@pe/host-contracts/decoders";
 import { peFind } from "../../../../packages/mcps/src/pea/capability-tools.ts";
 import { fakeRuntimeHost } from "../../../../packages/mcps/tests/runtime-host-fixture.ts";
 import { machineOwner, type PromiseMachineSources } from "../../../host/tests/effect-test.ts";
-import {
-  BACKGROUND_BOOTING,
-  BAY_YOURS_25,
-  CHECKOUT_HOT,
-  MACHINE_SEEDS,
-} from "../machine/open-examples";
-import { factsOf } from "../machine/lifecycle";
+import { BACKGROUND_BOOTING, BAY_YOURS_25, CHECKOUT_HOT, MACHINE_SEEDS } from "./open-examples";
+import { factsOf } from "./lifecycle";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -205,9 +202,10 @@ test("F8: web rows and pe_find preserve the same Machine identities, access and 
       }),
     ),
   );
-  const map = (await peFind.execute({ limit: 8 }, undefined)) as { machine: DiscoveryMachine };
-  expect(map, JSON.stringify(map)).not.toHaveProperty("isError");
-  expect(map.machine).toEqual(discoveryMachine(machine));
+  const result = await peFind.execute({ limit: 8 }, undefined);
+  expect(result, JSON.stringify(result)).not.toHaveProperty("isError");
+  const map = z.object({ machine: discoveryMachineSchema }).parse(result);
+  expect(map).toMatchObject({ machine: discoveryMachine(machine) });
   for (const [index, session] of machine.revit.sessions!.entries()) {
     const phase = phaseOf(session.row);
     const facts = {

@@ -1,4 +1,4 @@
-import * as contracts from "./contract.ts";
+import * as contracts from "../../open-contract.ts";
 import { body } from "@pe/host-internal/read-graph";
 import { resources } from "@pe/host-internal/builtin-read-handles";
 

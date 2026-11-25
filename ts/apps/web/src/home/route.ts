@@ -1,19 +1,6 @@
-import type { ContextOf } from "@pe/web-kernel/route";
-import { paneLayout } from "@pe/web-kernel/route";
-import { z } from "zod";
-import { field } from "@pe/agent-contracts/route";
-import { route } from "@pe/web-kernel/route";
+import { paneLayout, route } from "@pe/web-kernel/route";
 import { scrollBody } from "@pe/web-kernel/route/body";
-import { threadListFields } from "../../../../packages/agent-contracts/src/routes/shared";
-/** Home has no subject and no slot data: every Page field is route-owned `query` (ADR 0035 rule 1). */
-export const query = {
-  ...threadListFields,
-  query: field(z.string(), "", "query"),
-  exposure: field(z.enum(["All", "Main", "Preview", "Archive"]), "All", "query", "push"),
-  sort: field(z.enum(["workflow", "name"]), "workflow", "query", "push"),
-  folded: field(z.array(z.string()), [], "query"),
-};
-export type HomeContext = ContextOf<typeof query, never, never, never>;
+
 export const module = route({
   key: "home",
   name: "Home",
@@ -29,11 +16,9 @@ export const module = route({
     aliases: [],
     listed: false,
     satellites: [],
-    surfaces: { web: "full", pwa: "full", tray: false },
+    surfaces: { web: "full", pwa: "full", tray: "compact" },
   },
-  // 10a's declaration keeps `fields` required; home has none, every field is `query`.
   fields: {},
-  query,
   panes: {
     main: {
       title: "Home",

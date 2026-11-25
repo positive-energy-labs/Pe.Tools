@@ -6,7 +6,7 @@
 //   3. no route folder reaches the host directly: it neither imports nor calls `peClient`, `callOp`,
 //      `callCompose`, `callHostRpc`, `hostFetch`, nor calls `fetch(`.
 // A route folder is a top-level directory under apps/web/src that holds `route.ts`, or a product's
-// `ts/products/<product>/web` that does (ADR 0046). A web file keeps its src-relative key; a product
+// `ts/products/<product>/web` that does (ADR 0046), or a child of a web area’s `routes/` directory. A web file keeps its src-relative key; a product
 // file is keyed from `ts`, as `products/<product>/web/...`.
 // The edges that stood at f38543da are a frozen list (route-closure.baseline.json) that only shrinks.
 // `node src/route-closure-census.ts` prints the census; `--tighten` rewrites the baseline, refusing growth.
@@ -27,12 +27,13 @@ export const isProduction = (path: string) =>
   /\.tsx?$/.test(path) && !/\.d\.ts$|\.test\.|\.test-support\.|\.fixture\.|\/journeys\//.test(path);
 
 /** Folder of a key: top-level for a web file ("." at the src root), `products/<product>/web` for a product's. */
-const folderOf = (path: string) =>
-  path.startsWith("products/")
-    ? path.split("/", 3).join("/")
-    : path.includes("/")
-      ? path.split("/")[0]!
-      : ".";
+const folderOf = (path: string) => {
+  const parts = path.split("/");
+  const home = parts[0] === "products" ? 3 : 1;
+  return parts.length === 1
+    ? "."
+    : parts.slice(0, home === 1 && parts[home] === "routes" ? 3 : home).join("/");
+};
 
 /** Key of a specifier's target, or null when it leaves both apps/web/src and ts/products. */
 function target(from: string, spec: string): string | null {
@@ -131,14 +132,16 @@ const productWebs = () =>
     .filter((key) => key.startsWith("products/"));
 
 export const routeFolders = (): Set<string> =>
-  new Set([
-    ...readdirSync(WEB, { withFileTypes: true })
-      .filter(
-        (e) => e.isDirectory() && e.name !== EXEMPT && existsSync(join(WEB, e.name, "route.ts")),
+  new Set(
+    routeFolderCandidates(resolve(TS, ".."))
+      .filter((path) => existsSync(join(path, "route.ts")))
+      .map((path) =>
+        relative(TS, path)
+          .replaceAll("\\", "/")
+          .replace(/^apps\/web\/src\//, ""),
       )
-      .map((e) => e.name),
-    ...productWebs().filter((key) => existsSync(join(TS, key, "route.ts"))),
-  ]);
+      .filter((key) => key !== EXEMPT),
+  );
 
 /** Prune installed dependencies before descending, including workspace links on Windows. */
 export function webSourceFiles(root: string, prefix = ""): string[] {

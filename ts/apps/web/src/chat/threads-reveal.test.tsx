@@ -42,7 +42,7 @@ vi.mock("#/chat/composer-head", () => ({ useChatSituation: () => ({ inventory: [
 vi.mock("@pe/web-kernel/route/activity", () => ({
   useRouteSearchSlice: () => ({ threadSearch: undefined, threadSort: "" }),
 }));
-vi.mock("#/chat/thread-palette", () => ({
+vi.mock("#/chat/threads-sidebar", () => ({
   NewThreadButton: () => null,
   ThreadsSidebar: ({ onSelect }: { onSelect(id: string): void }) => (
     <nav aria-label="Threads">

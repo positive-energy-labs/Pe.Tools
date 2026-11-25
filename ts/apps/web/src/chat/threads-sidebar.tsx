@@ -115,6 +115,12 @@ type Action = {
 
 /** T3's snooze presets in local calendar time: 1 h, 3 h, this evening (when > 1 h away),
  *  tomorrow 9 AM, next Monday 9 AM (dropped when it is tomorrow). */
+function threadAction(plan: readonly ThreadAction<RosterThread>[], id: ThreadAction["id"]) {
+  const action = plan.find((verb) => verb.id === id);
+  if (!action) throw Error(`Missing thread action ${id}`);
+  return action;
+}
+
 function snoozePresets(now = new Date()): { id: string; label: string; at: Date }[] {
   const at = (days: number, hour: number) => {
     const day = new Date(now);
@@ -175,13 +181,12 @@ function ThreadActionsMenu({
   // listed and refuse with the reason.
   const group = selection && selection.length > 1 ? selection : [thread];
   const count = group.length;
-  const apply = (
-    verb: ThreadAction<RosterThread>,
-    change: (thread: RosterThread) => UpdateThreadRequest = verb.change!,
-  ) =>
-    count > 1
+  const apply = (verb: ThreadAction<RosterThread>, change = verb.change) => {
+    if (!change) throw Error(`Missing change for thread action ${verb.id}`);
+    return count > 1
       ? onMany?.(verb.targets, change, count)
       : void verbs.onUpdate(thread.id, change(thread));
+  };
   const copy = (text: string, what: string) =>
     void navigator.clipboard.writeText(text).catch(() => setFailure(`Could not copy the ${what}`));
   const lifecycle = thread.lifecycle;
@@ -190,7 +195,11 @@ function ThreadActionsMenu({
     const forks = verbs.providers.filter(isReady);
     const now = new Date();
     const plan = threadActions(group);
-    const verbOf = (id: ThreadAction["id"]) => plan.find((verb) => verb.id === id)!;
+    const verbOf = (id: ThreadAction["id"]) => {
+      const verb = plan.find((verb) => verb.id === id);
+      if (!verb) throw Error(`Missing thread action ${id}`);
+      return verb;
+    };
     const lifecycleAction = (
       id: ThreadAction["id"],
       icon: LucideIcon,
@@ -489,7 +498,7 @@ function ThreadActionsMenu({
                     );
                     return;
                   }
-                  apply(threadActions(group).find((verb) => verb.id === "snooze")!, () => ({
+                  apply(threadAction(threadActions(group), "snooze"), () => ({
                     snoozedUntil: time.toISOString(),
                   }));
                   setForm(null);
@@ -549,8 +558,9 @@ const rowHint = (thread: RosterThread, work: ThreadWork | undefined) =>
 const ThreadActions = memo(ThreadActionsMenu, (before, after) => {
   const { setOpen: _a, onMany: _b, ...was } = before;
   const { setOpen: _d, onMany: _e, ...now } = after;
-  const keys = Object.keys(was) as (keyof typeof was)[];
-  return keys.length === Object.keys(now).length && keys.every((key) => was[key] === now[key]);
+  const next = new Map(Object.entries(now));
+  const entries = Object.entries(was);
+  return entries.length === next.size && entries.every(([key, value]) => value === next.get(key));
 });
 
 function CompactThreadTrail({ thread, now }: { thread: RosterThread; now: number }) {
@@ -573,7 +583,7 @@ function initialShelfState(
       const saved = localStorage.getItem(`pe.shelf.${shelf}`);
       if (saved !== null) return saved !== "open";
     } catch (error) {
-      console.warn("ts/apps/web/src/chat/thread-palette.tsx: fallback after failure", error);
+      console.warn("ts/apps/web/src/chat/threads-sidebar.tsx: fallback after failure", error);
       /* The list still works without storage. */
     }
     return shelf === "snoozed" || shelf === "settled" || shelf === "archived";
@@ -604,9 +614,10 @@ function ThreadActivityMark({
             : woke
               ? AlarmClock
               : null;
+  const wake = thread.lifecycle.snoozedUntil;
   const word =
-    activity === "snoozed"
-      ? wakeLabel(new Date(thread.lifecycle.snoozedUntil!), new Date(now))
+    activity === "snoozed" && wake
+      ? wakeLabel(new Date(wake), new Date(now))
       : (activityWord(thread) ?? (woke ? "Woke" : undefined));
   return word ? (
     <TooltipHint content={word}>
@@ -654,7 +665,6 @@ export function ThreadsSidebar({
   /** The roster has not been read yet: empty means unknown, not "no threads". */
   reading?: boolean;
 }) {
-  const navRef = useRef<HTMLElement>(null);
   const host = useSurfaceHost();
   const works = useThreadWorks();
   const partial = partialWork(works.snapshot);
@@ -664,7 +674,8 @@ export function ThreadsSidebar({
   const pressWork = async (thread: string, work: ThreadWork, item: ThreadWork["works"][number]) => {
     const document = work.documents.find((each) => each.id === item.documentId);
     const resumed = works.demo ? undefined : await resumeWork(item.id);
-    if (resumed?.reason) setUnresumed((was) => new Map(was).set(thread, resumed.reason!));
+    const reason = resumed?.reason;
+    if (reason) setUnresumed((was) => new Map(was).set(thread, reason));
     onWork?.(
       thread,
       item.route,
@@ -791,7 +802,7 @@ export function ThreadsSidebar({
               next.closed.includes(SHELF_WORD[shelf]) ? "closed" : "open",
             );
           } catch (error) {
-            console.warn("ts/apps/web/src/chat/thread-palette.tsx: fallback after failure", error);
+            console.warn("ts/apps/web/src/chat/threads-sidebar.tsx: fallback after failure", error);
             /* Collapse is still held in page state. */
           }
         }
@@ -896,7 +907,8 @@ export function ThreadsSidebar({
             event.stopPropagation();
             const id = event.dataTransfer.getData("text/pe-thread");
             if (!id || id === thread.id) return;
-            const items = list.sections.find((section) => section.key === SHELF_WORD[shelf])!.rows;
+            const items = list.sections.find((section) => section.key === SHELF_WORD[shelf])?.rows;
+            if (!items) return;
             const before = items[items.findIndex((item) => item.key === thread.id) - 1]?.item;
             const order = before
               ? (threadOrder(before) + threadOrder(thread)) / 2
@@ -918,7 +930,6 @@ export function ThreadsSidebar({
   };
   return (
     <nav
-      ref={navRef}
       data-thread-sidebar=""
       data-thread-rows={compactRows ? "compact" : undefined}
       aria-label="Threads"
@@ -949,7 +960,8 @@ export function ThreadsSidebar({
           }
           row={rowParts}
           sectionProps={(section) => {
-            const shelf = SHELF_ORDER.find((key) => SHELF_WORD[key] === section.key)!;
+            const shelf = SHELF_ORDER.find((key) => SHELF_WORD[key] === section.key);
+            if (!shelf) return {};
             const acceptsDrop = shelf === "active" || shelf === "pinned" || shelf === "settled";
             return {
               "data-dim": shelf === "settled" || shelf === "archived",

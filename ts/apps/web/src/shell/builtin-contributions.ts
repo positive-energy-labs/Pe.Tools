@@ -82,7 +82,13 @@ export const leasedRoute = (key: string): RouteContribution | undefined => {
 /** The leased (executable) route row declared at `address`, or undefined. */
 export const leasedRouteAt = (address: string): RouteContribution | undefined => {
   for (const { lease, row } of liveRoutes.values()) {
-    if (row.module.data.address === address && lease.state() === "active") return row;
+    const { address: path, directory } = row.module.data;
+    if (
+      path === address &&
+      lease.state() === "active" &&
+      Object.values(directory.surfaces).some(Boolean)
+    )
+      return row;
   }
   return undefined;
 };

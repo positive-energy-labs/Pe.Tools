@@ -20,6 +20,7 @@ const declarations = import.meta.glob<{
 }>(
   [
     "../*/route.ts",
+    "../*/routes/*/route.ts",
     "../../../../products/*/web/route.ts",
     "../../../../products/*/web/routes/*/route.ts",
   ],
@@ -28,6 +29,7 @@ const declarations = import.meta.glob<{
 const closures = import.meta.glob<unknown>(
   [
     "../*/source-closure.generated.json",
+    "../*/routes/*/source-closure.generated.json",
     "../../../../products/*/web/source-closure.generated.json",
     "../../../../products/*/web/routes/*/source-closure.generated.json",
   ],

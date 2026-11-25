@@ -166,7 +166,8 @@ test("a refused core read shows every pane the same refusal line, and a body tha
     // Reading: no value yet. Both bodies would throw here; the shell draws its own line instead.
     await waitFor(() => expect(panes()).toHaveLength(2));
     expect(mount.value().state).toBe("reading");
-    for (const text of panes()) expect(text).toContain("Reading...");
+    const lines = document.querySelectorAll('[data-reading="reading"]');
+    expect([...lines].map((line) => line.textContent)).toEqual(["Reading...", "Reading..."]);
     // Refused: the same line in every pane.
     await waitFor(() => expect(frames).toHaveLength(1));
     await act(async () => frames[0]!({ kind: "failure", error: "The model is closed" }));

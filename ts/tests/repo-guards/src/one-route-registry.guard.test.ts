@@ -4,7 +4,8 @@
  * the capability inferred from it, and the icon any Lucide name. Each test prints what it found.
  */
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
+import { routeFolderCandidates } from "@pe/web/route-startup";
 import { expect, test } from "vite-plus/test";
 
 const ts = resolve(import.meta.dirname, "../../..");
@@ -83,14 +84,15 @@ test("the generator no longer forces a host read out of its route directory", ()
 
 test("a builtin's host read lives in its directory as host.ts, and apps/host/src/reads/<key>.ts is gone", () => {
   const offenders: string[] = [];
-  for (const folder of dirs("apps/web/src")) {
-    const declaration = at(`apps/web/src/${folder}/route.ts`);
+  for (const folder of routeFolderCandidates(resolve(ts, ".."))) {
+    const declaration = join(folder, "route.ts");
+    const path = relative(ts, declaration).replaceAll("\\", "/");
+    if (!path.startsWith("apps/web/src/")) continue;
     if (!existsSync(declaration)) continue;
     const source = readFileSync(declaration, "utf8");
     const key = source.match(/^\s*key:\s*"([^"]+)"/m)?.[1];
     const host = source.match(/^\s*host:\s*"([^"]+)"/m)?.[1];
-    if (host && host !== "./host.ts")
-      offenders.push(`apps/web/src/${folder}/route.ts names host ${host}`);
+    if (host && host !== "./host.ts") offenders.push(`${path} names host ${host}`);
     if (key && existsSync(at(`apps/host/src/reads/${key}.ts`)))
       offenders.push(`apps/host/src/reads/${key}.ts still exists`);
   }

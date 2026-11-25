@@ -5,14 +5,18 @@ import { reasonOf, type Absent } from "@pe/web-kernel/route/typed-route";
 /** The shell's one line for a value-less reading (routes CONTRACTS.md, "Reading state"): reading, refused,
  *  or not yet run. Every pane, the subject and a body's second reading draw this same line. */
 export function absentLine(state: Absent, label = "Reading") {
+  const reason = reasonOf(state);
+  const repeatsLabel =
+    reason.toLowerCase().startsWith(label.toLowerCase()) &&
+    !/^[\p{L}\p{N}]/u.test(reason.slice(label.length));
   return (
     <div data-reading={state.state}>
       <OutcomeLine
         kind={
           state.state === "reading" ? "busy" : state.state === "refused" ? "refused" : "advisory"
         }
-        label={label}
-        says={reasonOf(state)}
+        label={repeatsLabel ? reason : label}
+        says={repeatsLabel ? undefined : reason}
       />
     </div>
   );

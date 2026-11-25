@@ -7,7 +7,7 @@ export function devManifest<T extends Record<string, unknown>>(manifest: T) {
     id: devManifestId,
     name: "Pe.Tools Dev",
     short_name: "Pe.Tools Dev",
-    start_url: "/open",
+    start_url: "/",
     icons: [
       {
         src: "/favicon.ico",

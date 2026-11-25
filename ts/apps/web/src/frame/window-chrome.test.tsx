@@ -46,7 +46,7 @@ async function mount(entry = "/") {
   });
   const router = createRouter({
     routeTree: root.addChildren(
-      ["/", "/open", "/pea"].map((path) => createRoute({ getParentRoute: () => root, path })),
+      ["/", "/settings", "/pea"].map((path) => createRoute({ getParentRoute: () => root, path })),
     ),
     history: createMemoryHistory({ initialEntries: [entry] }),
   });
@@ -61,7 +61,7 @@ test("the tray chrome pins, hands off and hides through WebView messages", async
   vi.stubGlobal("chrome", {
     webview: { postMessage, addEventListener() {}, removeEventListener() {} },
   });
-  await mount("/open?shell=tray");
+  await mount("/settings?shell=tray");
   fireEvent.click(screen.getByRole("button", { name: "Pin panel" }));
   fireEvent.click(screen.getByRole("button", { name: "Open in window" }));
   fireEvent.click(screen.getByRole("button", { name: "Hide panel" }));
@@ -117,11 +117,11 @@ test("launchQueue admits a local route and refuses a foreign origin", async () =
     },
   });
   const router = await mount();
-  await act(() => consume({ targetURL: "https://example.com/open" }));
+  await act(() => consume({ targetURL: "https://example.com/settings" }));
   expect(router.state.location.pathname).toBe("/");
   await screen.findByText(/The launch destination/);
-  await act(() => consume({ targetURL: window.location.origin + "/open" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/open"));
+  await act(() => consume({ targetURL: window.location.origin + "/settings" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
 });
 
 test("the sentence chrome walks router Back and Forward", async () => {
@@ -131,18 +131,18 @@ test("the sentence chrome walks router Back and Forward", async () => {
     removeEventListener() {},
   }));
   const router = await mount();
-  await act(() => router.history.push("/open"));
+  await act(() => router.history.push("/settings"));
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   await waitFor(() => expect(router.state.location.pathname).toBe("/"));
   fireEvent.click(screen.getByRole("button", { name: "Forward" }));
-  await waitFor(() => expect(router.state.location.pathname).toBe("/open"));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/settings"));
 });
 
 test("the document title follows the current route", async () => {
   const router = await mount();
   expect(document.title).toMatch(/ \/ Tools$/);
-  await act(() => router.history.push("/open"));
-  expect(document.title).toMatch(/ \/ Open/);
+  await act(() => router.history.push("/settings"));
+  expect(document.title).toMatch(/ \/ Settings$/);
 });
 
 test("the feedback chord reaches the feedback owner from the sentence", async () => {

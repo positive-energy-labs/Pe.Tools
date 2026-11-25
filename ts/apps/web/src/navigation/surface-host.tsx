@@ -123,7 +123,7 @@ export function SurfaceHostProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const shell = useRouterState({ select: (state) => state.location.search.shell });
   const navigationRequest = useRef<(destination: string) => void>(() => {});
-  const lastTrayLocation = useRef("/open?shell=tray");
+  const lastTrayLocation = useRef("/?shell=tray");
   const [navigationRefusal, setNavigationRefusal] = useState<string | null>(null);
   const [standalone, setStandalone] = useState(false);
   const browserArea = useTitlebarArea();

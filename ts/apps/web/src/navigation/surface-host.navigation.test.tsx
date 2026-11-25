@@ -42,16 +42,16 @@ test("the tray adapter keeps Pea local and hands router, ordinary-anchor and nat
       </SurfaceHostProvider>
     ),
   });
-  const routes = ["open", "pea", "machine", "families"].map((path) =>
+  const routes = ["/", "pea", "families"].map((path) =>
     createRoute({ getParentRoute: () => root, path, component: () => <p>{path} body</p> }),
   );
   const router = createRouter({
     routeTree: root.addChildren(routes),
-    history: createMemoryHistory({ initialEntries: ["/open?shell=tray"] }),
+    history: createMemoryHistory({ initialEntries: ["/?shell=tray"] }),
   });
   await router.load();
   render(<RouterProvider router={router} />);
-  await screen.findByText("open body");
+  await screen.findByText("/ body");
   await act(() =>
     router.navigate({ to: "/$route", params: { route: "pea" }, search: { shell: "tray" } }),
   );

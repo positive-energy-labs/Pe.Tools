@@ -174,7 +174,6 @@ function useLineValue(compact: boolean) {
     return route &&
       route !== "chat" &&
       route !== "home" &&
-      route !== "open" &&
       route !== "settings" &&
       manifest.directory?.listed !== false &&
       manifest.directory?.exposure === "Main"

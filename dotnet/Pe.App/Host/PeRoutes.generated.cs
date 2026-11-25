@@ -135,17 +135,13 @@ internal static class PeRoutes {
         internal static class Keys {
             public const string ThreadSearch = "threadSearch";
             public const string ThreadSort = "threadSort";
-            public const string Query = "query";
-            public const string Exposure = "exposure";
-            public const string Sort = "sort";
-            public const string Folded = "folded";
             public const string Selected = "selected";
         }
     }
 
-    /// <summary>Open document: <c>/open</c>.</summary>
-    internal static class Open {
-        public const string Path = "/open";
+    /// <summary>Machine: <c>/machine-controls</c>.</summary>
+    internal static class MachineControls {
+        public const string Path = "/machine-controls";
         /// <summary>The URL keys a link may carry.</summary>
         internal static class Keys {
             public const string ThreadSearch = "threadSearch";

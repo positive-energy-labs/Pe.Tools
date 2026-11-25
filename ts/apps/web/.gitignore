@@ -14,3 +14,4 @@ todos.json
 public/proto
 # Builtin closures: build output of scripts/route-graphs.ts, never tracked.
 src/*/source-closure.generated.json
+src/*/routes/*/source-closure.generated.json

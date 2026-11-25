@@ -61,8 +61,6 @@
     "apps/web/src/integration/products/fans/write-action.test.tsx": 2,
     "apps/web/src/machine/machine.test.tsx": 3,
     "apps/web/src/machine/runtime.test.ts": 1,
-    "apps/web/src/open/machine-world.test.tsx": 1,
-    "apps/web/src/open/open.test.tsx": 4,
     "apps/web/src/pages-bind/picker.test.tsx": 1,
     "apps/web/src/route-contract.test.ts": 12,
     "apps/web/src/route/kernel-journeys-focus.test.tsx": 2,

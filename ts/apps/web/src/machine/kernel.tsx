@@ -5,18 +5,19 @@ import { activeRouteLease, attachLeaseChild } from "../shell/contributions";
 import { useOpenTypedOwner, type OpenSource } from "./typed-owner";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { OpenOwnerContext } from "./context";
-/** Companion controls use the same typed actions as the Open route, with private Page pose. */
+/** The machine controls lease the host reads and verbs with private Page pose. */
 export function OpenControls({ children }: { children: ReactNode }) {
   const [mount, setMount] = useState<TypedMount | null>(null);
   useEffect(() => {
-    const open = leasedRoute("open");
-    if (!open) return;
+    const key = "machine-controls";
+    const machine = leasedRoute(key);
+    if (!machine) return;
     let active = true;
     const listeners = new Set<() => void>();
     let search = new URLSearchParams();
     const entry = { token: crypto.randomUUID(), position: 0 };
     const mounted = mountTypedRoute(
-      open.module,
+      machine.module,
       {
         address: {
           historyEntry: () => entry,
@@ -36,7 +37,7 @@ export function OpenControls({ children }: { children: ReactNode }) {
         work: { address: null, open: null },
         custody: { current: () => active },
       },
-      open.fingerprint,
+      machine.fingerprint,
     );
     setMount(mounted);
     let disposed = false;
@@ -46,11 +47,11 @@ export function OpenControls({ children }: { children: ReactNode }) {
       active = false;
       mounted.dispose();
     };
-    // Collapse with the open route's lease: subscribing disposes the mount
+    // Collapse with the machine owner's lease: subscribing disposes the mount
     // the moment the lease leaves active, and the lease child attach makes
     // retire itself run the disposal on the same axis.
-    const lease = activeRouteLease("open");
-    const detach = attachLeaseChild("open", "controls", dispose);
+    const lease = activeRouteLease(key);
+    const detach = attachLeaseChild(key, "controls", dispose);
     const unsubscribe = lease?.subscribe(() => {
       if (lease.state() !== "active") {
         dispose();

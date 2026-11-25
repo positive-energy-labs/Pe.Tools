@@ -11,7 +11,7 @@ import {
   type CSSProperties,
 } from "react";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { NewThreadButton, ThreadsSidebar } from "#/chat/thread-palette";
+import { NewThreadButton, ThreadsSidebar } from "#/chat/threads-sidebar";
 import { useTranscript, useTranscriptAtom, useWorkbench } from "#/workbench/provider";
 import { selectBreakdown, selectTitle } from "@pe/agent-contracts/chat-state";
 import { EmptyState } from "@pe/kit/lang/empty";
@@ -101,7 +101,6 @@ export function ThreadsDrawing({ ctx: handle }: { ctx: ChatHandle }) {
         onSelection={(selected) =>
           handle.selection.set(selected.map((id) => ({ kind: "focus", id })))
         }
-        primary
         reading={!rosterRead}
         address={threadListAddress}
         threads={sidebarThreads}
