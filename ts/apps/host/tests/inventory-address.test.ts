@@ -68,7 +68,7 @@ test.each([
         sessions: {
           S: {
             kind: "ready",
-            values: [{ key, openId: row.openId, address: null, kind: "project", fence: row.fence }],
+            values: [{ key, openId: row.openId, address: null, kind: "project", fence: row.fence ?? null }],
           },
         },
       },

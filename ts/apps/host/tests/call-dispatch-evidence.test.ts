@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import { expect, test } from "vite-plus/test";
-import { BridgeError as DispatchBridgeError } from "@pe/host-internal/dispatch";
 import { BridgeError, RevitBridge } from "@pe/host-internal/bridge";
 import { RevitBridgeLive } from "../src/bridge.ts";
 import { StepFailure } from "@pe/host-internal/command-executor";
@@ -64,7 +63,7 @@ test.each([
   { problem: "unknown", status: 503, message: "unknown provenance" },
   new BridgeError("native failed", 500, { dispatched: true, nativeOutcome: "Failed" }),
   new BridgeError("conflicting evidence", 500, { dispatched: true, notDispatched: true }),
-  new DispatchBridgeError("journal failed after send", 503, { dispatched: true }),
+  new BridgeError("journal failed after send", 503, { dispatched: true }),
   new StepFailure("native failed", 500, "failed", null, { nativeOutcome: "Failed" }),
 ])("/call never claims no dispatch for $message", async (error) => {
   const wire = await failedCall(error);
@@ -72,10 +71,10 @@ test.each([
   expect(wire.body).not.toHaveProperty("notDispatched", true);
 });
 
-test("/call preserves a typed pre-dispatch refusal's status, code and headers", async () => {
+test.each([true, false])("/call projects the refusal code with notDispatched=%s", async (flag) => {
   const wire = await failedCall(
     new BridgeError("queue refused before send", 423, {
-      notDispatched: true,
+      ...(flag ? { notDispatched: true } : {}),
       nativeOutcome: "RefusedQueueUnresponsive",
     }),
   );
@@ -85,7 +84,7 @@ test("/call preserves a typed pre-dispatch refusal's status, code and headers", 
     message: "queue refused before send",
     status: 423,
     nativeOutcome: "RefusedQueueUnresponsive",
-    notDispatched: true,
+    ...(flag ? { notDispatched: true } : {}),
   });
   expect(wire.headers.get("content-type")).toBe("application/problem+json");
   expect(wire.headers.get("retry-after")).toBeNull();

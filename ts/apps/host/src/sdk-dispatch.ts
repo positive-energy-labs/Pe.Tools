@@ -1,3 +1,4 @@
+import { runSdkBoundary } from "./sdk-session.ts";
 import { Effect } from "effect";
 import { z } from "zod";
 import { NodeServices } from "@effect/platform-node";
@@ -25,8 +26,7 @@ export const readSdk = (
   args: readonly string[],
   limit: "2 minutes" | "15 minutes" | AbortSignal = "15 minutes",
 ) =>
-  // effect-edge: island, phase 5
-  Effect.runPromise(
+  runSdkBoundary(
     runPeRevitCli(args).pipe(
       Effect.provide(NodeServices.layer),
       Effect.timeout(typeof limit === "string" ? limit : "15 minutes"),

@@ -1,4 +1,4 @@
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { nativeDispatchDeclaration } from "./native-declaration.ts";
 import { isReadEffect } from "@pe/host-contracts/contracts";
 import type { z } from "zod";
 import type { RouteWorkspace } from "@pe/runtime";
@@ -63,8 +63,10 @@ export const io = <A>(work: () => Promise<A>): Effect.Effect<A, unknown> =>
   });
 
 /** A native step's act: none for a catalogued read, else the action's one fenced act. */
-export const actFor = (ctx: Pick<CommandContext, "act">, key: string) =>
-  hostOpCatalog.some((op) => op.key === key && isReadEffect(op.effect)) ? null : ctx.act();
+export const actFor = (ctx: Pick<CommandContext, "act">, key: string) => {
+  const operation = nativeDispatchDeclaration(key);
+  return operation && isReadEffect(operation.effect) ? null : ctx.act();
+};
 
 /** One native step on the attempt fiber: the bridge's typed failures become the step's outcome. */
 export const nativeStep = <A = unknown>(
@@ -84,7 +86,7 @@ export const nativeStep = <A = unknown>(
     Effect.mapError((error) =>
       error._tag === "BridgeError"
         ? new StepFailure(error.message, error.statusCode, error.outcome, error.evidence.result, {
-            nativeOutcome: error.nativeOutcome,
+            nativeOutcome: error.nativeCode,
             issues: error.evidence.issues ? [...error.evidence.issues] : undefined,
           })
         : new StepFailure(error.message, 503, "refused"),

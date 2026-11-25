@@ -1,6 +1,5 @@
 import { nativeReadResolveEndpoint } from "../../../packages/agent-contracts/src/native-read-endpoint.ts";
 import { BRIDGE_PATH, hostProcessIdentity } from "@pe/host-contracts/contracts";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { isPeRouteId, linkedCatalog, matchPeRoute, peRoutes } from "@pe/mcps/product-catalog";
 import type { HostRouteModule } from "@pe/agent-contracts";
 import { usesOf } from "@pe/agent-contracts/handle";
@@ -119,6 +118,7 @@ function localMounts() {
     { method: "GET", path: hostProcessIdentity.healthPath, kind: "Reading" },
     { method: "GET", path: "/host/install", kind: "Reading" },
     { method: "GET", path: "/*", kind: "Reading" },
+    { method: "*", path: "/*", kind: "Reading" },
     { method: "*", path: BRIDGE_PATH, kind: "Reading" },
     { method: "*", path: "/schemas/settings/*", kind: "Reading" },
     { method: "*", path: "/host/install", kind: "Reading" },
@@ -158,9 +158,7 @@ export function requireHostMount(
 
 export const graphRouteIds: readonly string[] = ["reads.value"];
 
-export function nativeDispatchDeclaration(key: string) {
-  return hostOpCatalog.find((operation) => operation.key === key);
-}
+export { nativeDispatchDeclaration } from "@pe/host-internal/native-declaration";
 
 export const operationDeclaration = (key: string) => linkedCatalog().entries.get(key)?.call;
 

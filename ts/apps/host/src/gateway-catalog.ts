@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Schema } from "effect";
 import { nativeDispatchDeclaration } from "./command-registry.ts";
 import {
   type Caller,
@@ -12,7 +12,7 @@ import { readBridge } from "./bridge.ts";
 import { type RevitBridge } from "@pe/host-internal/bridge";
 import { refused } from "@pe/host-internal/command-executor";
 import { Refused } from "@pe/host-internal/refused";
-import type { SdkSession } from "./sdk-session.ts";
+import { runSdkBoundary, type SdkSession } from "./sdk-session.ts";
 
 type CatalogEntry = { fingerprint: string; rows: Promise<unknown[]> };
 const catalogs = new WeakMap<object, Map<string, CatalogEntry>>();
@@ -20,8 +20,7 @@ const catalogs = new WeakMap<object, Map<string, CatalogEntry>>();
 /** Registry bindings precede bridge registration. Retain metadata, never a native response/receipt. */
 async function operationRows(bridge: RevitBridge["Service"], target: SdkSession) {
   const read = async () => {
-    // effect-edge: island, phase 5
-    const { operations: rows } = await Effect.runPromise(
+    const { operations: rows } = await runSdkBoundary(
       readBridge<{ operations?: unknown[] }>(
         bridge,
         { session: target.sessionId },

@@ -7,7 +7,7 @@ import {
   type NativeProcess,
   type SdkReceiptReader,
 } from "./native-receipts.ts";
-import { sdkSession, SdkSession } from "./sdk-session.ts";
+import { runSdkBoundary, sdkSession, SdkSession } from "./sdk-session.ts";
 
 export async function currentDocument(
   bridge: RevitBridge["Service"],
@@ -15,8 +15,7 @@ export async function currentDocument(
   requiredKind: boolean | "project",
   process?: NativeProcess,
 ) {
-  // effect-edge: island, phase 5
-  const session = await Effect.runPromise(
+  const session = await runSdkBoundary(
     SdkSession.resolve(bridge, { session: target.session }),
   ).catch((error: unknown) => {
     throw refused(error instanceof Error ? error.message : String(error));
@@ -39,8 +38,7 @@ export async function lifetime(
   requiredKind: boolean | "project",
   deps: { sdk?: SdkReceiptReader },
 ) {
-  // effect-edge: island, phase 5
-  const session = await Effect.runPromise(
+  const session = await runSdkBoundary(
     sdkSession(
       bridge,
       { bridgeSessionId: target.session, openDocumentId: target.openId },

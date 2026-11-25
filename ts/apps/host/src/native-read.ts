@@ -1,3 +1,5 @@
+import { NativeReadRecorder } from "@pe/host-internal/dispatch";
+import { recordRead } from "./read-fences.ts";
 /**
  * HostNativeRead's live admission, lifted from call-route's `/pe/reads/resolve` and
  * `prepareNativeRead`. Generated operation metadata is the only authority: a live `host.ops.catalog`
@@ -78,17 +80,26 @@ export const HostNativeReadLive = Layer.effect(
       read: (request) =>
         admit(request).pipe(
           Effect.flatMap(({ prepared, session, documentKey }) =>
-            Effect.flatMap(RequestIdentity, (identity) =>
-              reads.join(
-                prepared,
-                session,
-                documentKey,
-                identity,
-                request.waitForRetirement,
-                request.demand,
-                request.label,
-              ),
-            ),
+            Effect.gen(function* () {
+              const identity = yield* RequestIdentity;
+              const recorder = yield* NativeReadRecorder;
+              return yield* reads
+                .join(
+                  prepared,
+                  session,
+                  documentKey,
+                  identity,
+                  request.waitForRetirement,
+                  request.demand,
+                  request.label,
+                )
+                .pipe(
+                  Effect.provideService(
+                    NativeReadRecorder,
+                    recorder ?? ((act) => recordRead(identity.caller, act)),
+                  ),
+                );
+            }),
           ),
         ),
     };

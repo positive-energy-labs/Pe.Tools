@@ -17,7 +17,7 @@ import type {
 import { documentActTargetSchema } from "@pe/agent-contracts";
 import { resolveDocumentAct } from "@pe/agent-contracts/target";
 import type { QueueHolder } from "@pe/agent-contracts/value";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import type { nativeDispatchDeclaration } from "./native-declaration.ts";
 import type { BridgeReadSelection } from "./bridge.ts";
 import type { ReadingDemand } from "./native-read.ts";
 import { isReadEffect } from "@pe/host-contracts/contracts";
@@ -35,9 +35,10 @@ type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };
  * Owner ruling 5: who remembers a catalogued read's confirmed open. The journal sets it around an
  * action's prepare, so a plan's read (any reader, not only shared flights) fences its caller's write.
  */
-export const NativeReadRecorder = Context.Reference<
-  ((act: DocumentActTarget) => void) | null | undefined
->("NativeReadRecorder", { defaultValue: () => undefined });
+export const NativeReadRecorder = Context.Reference<((act: DocumentActTarget) => void) | null>(
+  "NativeReadRecorder",
+  { defaultValue: () => null },
+);
 
 export type ShellDispatchPort = {
   capture(target: DocumentActTarget): ShellDispatchFence;
@@ -54,6 +55,7 @@ export interface NativeDispatchHandle {
 }
 
 export interface DispatchPorts {
+  nativeDispatchDeclaration: typeof nativeDispatchDeclaration;
   command(): string | undefined;
   commandLeafRefusal(key: string, command: string | undefined): string | null;
   bridgeValidateDispatch(id: string): Promise<DispatchRefusal | null>;
@@ -355,7 +357,9 @@ export class NoRevitSession
     > & { asked?: string; attached?: readonly string[] } = {},
   ) {
     super({
-      message: "No Revit session is connected to the bridge.",
+      message: fields.asked
+        ? `No attached Revit session is ${fields.asked} (attached: ${fields.attached?.length ? fields.attached.join(", ") : "none"}).`
+        : "No Revit session is connected to the bridge.",
       status: 503,
       problem: "no-revit-session",
       ...fields,
@@ -1066,7 +1070,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           }),
         );
       const targetDocumentKey = documentAct?.key ?? document?.key ?? undefined;
-      const definition = hostOpCatalog.find((op) => op.key === operationKey);
+      const definition = ports.nativeDispatchDeclaration(operationKey);
       const writes = !definition || !isReadEffect(definition.effect);
       if (!definition && (selectedDocument !== undefined || targetDocumentKey !== undefined))
         return yield* Effect.fail(
@@ -1363,9 +1367,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           requestId,
           operationKey,
           label:
-            job.label ??
-            hostOpCatalog.find((op) => op.key === operationKey)?.displayName ??
-            operationKey,
+            job.label ?? ports.nativeDispatchDeclaration(operationKey)?.displayName ?? operationKey,
         };
         setHolder(session, holder);
         yield* restore(

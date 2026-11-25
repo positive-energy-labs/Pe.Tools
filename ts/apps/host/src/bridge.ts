@@ -1,4 +1,4 @@
-import { BridgeError as DispatchBridgeError } from "@pe/host-internal/dispatch";
+import { nativeDispatchDeclaration } from "./command-registry.ts";
 import {
   makeDispatcher,
   completeBridgeRequest,
@@ -8,7 +8,6 @@ import {
 export { RevitProcessAlive, CANCEL_OPERATION_KEY } from "@pe/host-internal/dispatch";
 import {
   BridgeError,
-  NoRevitSession,
   RevitBridge,
   type BridgeSessionView,
   type HostBridgeEvent,
@@ -94,7 +93,7 @@ export function readBridge<A = unknown>(
             error.outcome,
             error.evidence.result,
             {
-              nativeOutcome: error.nativeOutcome,
+              nativeOutcome: error.nativeCode,
               issues: error.evidence.issues ? [...error.evidence.issues] : undefined,
             },
           );
@@ -177,6 +176,7 @@ export const RevitBridgeLive = Layer.effect(
     const journal = Option.getOrUndefined(yield* Effect.serviceOption(ActionJournalService));
     // Session workers are forked here, so closing the host closes every line (see `serve`).
     const dispatcher = yield* makeDispatcher({
+      nativeDispatchDeclaration,
       command: () => catalogCommandContext.getStore(),
       commandLeafRefusal,
       bridgeValidateDispatch: validateDispatch,
@@ -188,7 +188,6 @@ export const RevitBridgeLive = Layer.effect(
           : Promise.reject(Error("Receipt owner has not been initialized")),
     });
     const { sessions, attached, settleLoss, endIncarnation, settleTerminal } = dispatcher;
-    // Transitional legacy failure projection; B/C/I retire this with existing consumers.
     const invoke = (...args: Parameters<typeof dispatcher.invoke>) =>
       dispatcher.invoke(...args).pipe(
         Effect.tapError((error) => {
@@ -198,11 +197,6 @@ export const RevitBridgeLive = Layer.effect(
             ? Effect.promise(() => recordNativeUncertainty(id, reason))
             : Effect.void;
         }),
-        Effect.mapError((error) =>
-          error._tag === "BridgeError"
-            ? new BridgeError(error.message, error.statusCode, error.evidence)
-            : new NoRevitSession({ asked: error.asked, attached: error.attached }),
-        ),
       );
 
     const lastRegistrationRefusal = yield* Ref.make<string | null>(null);
@@ -278,9 +272,9 @@ export const RevitBridgeLive = Layer.effect(
       function send(frame: BridgeFrame): Effect.Effect<void>;
       function send(
         frame: BridgeFrame,
-        beforeWrite?: () => DispatchBridgeError | undefined,
-      ): Effect.Effect<void, DispatchBridgeError>;
-      function send(frame: BridgeFrame, beforeWrite?: () => DispatchBridgeError | undefined) {
+        beforeWrite?: () => BridgeError | undefined,
+      ): Effect.Effect<void, BridgeError>;
+      function send(frame: BridgeFrame, beforeWrite?: () => BridgeError | undefined) {
         return Effect.flatMap(Effect.orDie(encodeFrame(frame)), (encoded) =>
           Effect.suspend(() => {
             const refusal = beforeWrite?.();

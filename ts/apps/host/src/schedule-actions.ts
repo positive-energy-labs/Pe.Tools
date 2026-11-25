@@ -1,5 +1,5 @@
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
-import { sdkSession, SdkSession } from "./sdk-session.ts";
+import { runSdkBoundary, sdkSession, SdkSession } from "./sdk-session.ts";
 import { createHash } from "node:crypto";
 import { Effect } from "effect";
 import {
@@ -36,8 +36,7 @@ async function current(
   documentKey: DocumentKey,
   process?: NativeProcess,
 ) {
-  // effect-edge: island, phase 5
-  const session = await Effect.runPromise(
+  const session = await runSdkBoundary(
     SdkSession.resolve(bridge, { session: target.session }).pipe(
       Effect.mapError((error) => refused(error.message)),
     ),
@@ -70,8 +69,7 @@ export async function readSchedule(
     return captures.scheduleWork(scheduleReads[key].input.parse(raw.input).workspaceId);
   if (!raw.target) throw refused("A document key is required for a live Schedule reading");
   const { key: document, ref: target } = raw.target;
-  // effect-edge: island, phase 5
-  await Effect.runPromise(
+  await runSdkBoundary(
     sdkSession(bridge, { documentKey: document, bridgeSessionId: target.session }, deps.sdk),
   );
   const { session } = await current(bridge, target, document);
@@ -85,8 +83,7 @@ export async function readSchedule(
   await current(bridge, target, document, process);
   if (key === "schedule.grid.catalog") {
     scheduleReads[key].input.parse(raw.input ?? {});
-    // effect-edge: island, phase 5
-    const catalog = await Effect.runPromise(
+    const catalog = await runSdkBoundary(
       readBridge<RevitCatalogSchedules.Res.Response>(bridge, target, "revit.catalog.schedules", {
         projection: { view: "Summary" },
         budget: { maxEntries: 500 },
@@ -122,8 +119,7 @@ export async function readSchedule(
     },
     budget: { maxRowsPerEntry: input.maxRows },
   };
-  // effect-edge: island, phase 5
-  const response = await Effect.runPromise(
+  const response = await runSdkBoundary(
     readBridge<RevitDetailSchedules.Res.Response>(bridge, target, "revit.detail.schedules", {
       query,
     }),

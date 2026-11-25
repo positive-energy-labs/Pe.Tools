@@ -16,7 +16,7 @@ import {
   type NativeArgs,
   type NativeValue,
 } from "@pe/agent-contracts/native-output-read";
-import { hostOpCatalog } from "@pe/host-contracts/catalog";
+import { nativeDispatchDeclaration } from "../native-declaration.ts";
 import type { AnyReadHandle, ReadHandle } from "@pe/agent-contracts/handle";
 import type { ReadingLoad } from "@pe/agent-contracts/value";
 import type { HostOperationKey } from "@pe/host-contracts/operation-types";
@@ -65,7 +65,7 @@ export function bodyOf<I, D>(h: Pick<ReadHandle<string, I, D>, "key">): Read<I, 
   return made;
 }
 const isOperation = (key: string): key is HostOperationKey =>
-  hostOpCatalog.some((op) => op.key === key);
+  nativeDispatchDeclaration(key) !== undefined;
 export interface Leaf<I, O> {
   readonly name: string;
   readonly input: z.ZodType<I>;
@@ -111,7 +111,7 @@ export function nativeRead<K extends HostOperationKey>(
   key: K,
 ): Read<NativeArgs<K>, NativeValue<K>> {
   if (natives.has(key)) return natives.get(key) as Read<NativeArgs<K>, NativeValue<K>>;
-  const operation = hostOpCatalog.find((op) => op.key === key);
+  const operation = nativeDispatchDeclaration(key);
   if (!operation || !(operation.effect === "Read" || operation.effect === "TransactRead"))
     throw Error(`Input is not a catalog Read/Read: ${key}`);
   const input = nativeReadInput(key);

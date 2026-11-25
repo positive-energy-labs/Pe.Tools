@@ -21,7 +21,6 @@ import type { HostMarks } from "../document-marks.ts";
 import type { WorkInputRunner } from "../work-inputs.ts";
 import type { InputConsumption } from "@pe/host-internal/input-occurrence";
 import { BridgeError } from "@pe/host-internal/bridge";
-import { BridgeError as InputBridgeError } from "@pe/host-internal/dispatch";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
 
 export interface ReadSources {
@@ -120,10 +119,7 @@ export function inputPort(options: {
             label,
           );
         } catch (error) {
-          if (
-            (error instanceof BridgeError || error instanceof InputBridgeError) &&
-            error.outcome === "refused"
-          )
+          if (error instanceof BridgeError && error.outcome === "refused")
             throw new RefusedPartition(error.message);
           throw error;
         }

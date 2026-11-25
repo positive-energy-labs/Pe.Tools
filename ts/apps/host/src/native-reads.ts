@@ -1,5 +1,4 @@
 import type { DocumentActTarget } from "@pe/agent-contracts";
-import { recordRead } from "./read-fences.ts";
 import { randomUUID } from "node:crypto";
 import { Context, Deferred, Effect, Exit, Layer, Schema } from "effect";
 import type {
@@ -252,7 +251,12 @@ export class NativeReads extends Context.Service<
             const active = { current: () => demand?.current() ?? true };
             joined.demands.add(active);
             joined.callers++;
-            if (start) yield* start.pipe(Effect.forkIn(scope));
+            // The shared flight has no caller. Only a successful join records its confirmed open.
+            if (start)
+              yield* start.pipe(
+                Effect.provideService(NativeReadRecorder, null),
+                Effect.forkIn(scope),
+              );
             return yield* restore(
               Effect.logInfo(
                 `Native read joined op=${descriptor.operationKey} request=${joined.requestId} callers=${joined.callers}`,
@@ -276,14 +280,10 @@ export class NativeReads extends Context.Service<
                   Effect.map((value) => ({ ...answer, value })),
                 ),
               ),
-              // Owner ruling 5: this caller read exactly the open the reply confirmed. A join that
-              // arrived while the flight retired, or one with no identity, reads nothing here.
+              // Owner ruling 5: this caller read exactly the open the reply confirmed.
               Effect.tap(() =>
                 Effect.sync(() => {
-                  if (joined.ranOn && !joined.retiring) {
-                    if (recorder === undefined && owner) recordRead(owner.caller, joined.ranOn);
-                    else recorder?.(joined.ranOn);
-                  }
+                  if (joined.ranOn && !joined.retiring) recorder?.(joined.ranOn);
                 }),
               ),
               Effect.onExit((exit) =>

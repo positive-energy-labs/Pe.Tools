@@ -1231,7 +1231,7 @@ async function operationTarget(
               values: session.openDocuments.map((doc) => ({
                 openId: doc.openId,
                 key: documentKeySchema.safeParse(doc.key).data ?? null,
-                fence: doc.fence,
+                fence: doc.fence ?? null,
                 address: addressSchema.safeParse(doc.address).data ?? null,
                 kind: doc.isFamilyDocument ? ("family" as const) : ("project" as const),
               })),
