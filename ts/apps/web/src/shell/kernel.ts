@@ -40,7 +40,9 @@ const frameVersion: unique symbol = Symbol();
 const invocation: unique symbol = Symbol();
 export type VersionedFrameView = Readonly<{ version: number; [frameVersion]: true }>;
 export type RouteInvocation = Readonly<{ [invocation]: true }>;
-export type PlacePublication = Parameters<typeof useRouteViewBridge>[0];
+export type PlacePublication = Parameters<typeof useRouteViewBridge>[0] & {
+  verbs?: readonly { id: string; label: string; refusal: string | null; open(): void }[];
+};
 type FrameDispatch = Readonly<{ kind: "applied" | "stale" }>;
 
 type ChromeInput = Readonly<{ drawer: boolean; pinned: boolean }>;
@@ -191,6 +193,7 @@ export function createShellKernel(options: {
     for (const listener of routeListeners) listener();
   };
   let host: NativeBasis = { cut: null, fresh: false };
+  let admissionBasis = {};
   let places: readonly ThreadTab[] = Object.freeze([]);
   let documents = new Set<DocumentKey>();
   let focus: string | null = null;
@@ -280,6 +283,7 @@ export function createShellKernel(options: {
     },
     offer(cut, fresh) {
       const priorLineage = lineage().length;
+      const previous = host;
       if (fresh && cut) {
         const newer =
           !host.cut ||
@@ -315,6 +319,16 @@ export function createShellKernel(options: {
         }
       } else if (!host.fresh) return;
       host = { cut: host.cut, fresh: fresh && cut !== null };
+      // Register and Machine refreshes do not change the Place's read set.
+      if (
+        previous.fresh !== host.fresh ||
+        (["Inventory", "Places"] as const).some((domain) => {
+          const before = previous.cut?.[domain].basis;
+          const after = host.cut?.[domain].basis;
+          return before && after ? compareBasis(before, after) !== 0 : before !== after;
+        })
+      )
+        admissionBasis = {};
       const inventory = host.cut?.Inventory.outcome;
       const observed =
         host.fresh && inventory?.kind === "success"
@@ -361,7 +375,7 @@ export function createShellKernel(options: {
       const { localHistory } = port;
       const tickets = new WeakMap<
         RouteInvocation,
-        { reached: typeof entry; entry: string; basis: NativeBasis }
+        { reached: typeof entry; entry: string; basis: object }
       >();
       const active = () =>
         leases.has(route) && entry.id !== "" && port.current() && port.entry() === entry.id;
@@ -391,7 +405,7 @@ export function createShellKernel(options: {
         invocation() {
           if (!active()) return null;
           const token: RouteInvocation = Object.freeze({ [invocation]: true });
-          tickets.set(token, { reached: entry, entry: port.entry(), basis: host });
+          tickets.set(token, { reached: entry, entry: port.entry(), basis: admissionBasis });
           return token;
         },
         accepts(token) {
@@ -400,7 +414,7 @@ export function createShellKernel(options: {
             active() &&
             ticket?.reached === entry &&
             ticket.entry === port.entry() &&
-            ticket.basis === host
+            ticket.basis === admissionBasis
           );
         },
         publish(view) {
@@ -415,6 +429,12 @@ export function createShellKernel(options: {
             page: freezePage(view.page),
             context: freezePage(view.context),
             facts: freezePage(view.facts),
+            verbs: view.verbs?.map((verb) => ({
+              ...verb,
+              open: () => {
+                if (current()) verb.open();
+              },
+            })),
             apply,
           });
           routeViews.set(route, { id, view: owned, current: active });

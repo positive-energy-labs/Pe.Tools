@@ -226,8 +226,11 @@ function useLineValue(compact: boolean) {
       event.preventDefault();
       event.stopPropagation();
       if (chord === "desk") act({ kind: "desk" });
-      else if (chord === "link") act({ kind: "find-open", text: window.location.href });
-      else if (chord === "find") act({ kind: state.find ? "find-close" : "find-open" });
+      else if (chord === "link") {
+        const href = window.location.href;
+        void navigator.clipboard?.writeText(href).catch(() => {});
+        act({ kind: "find-open", text: href });
+      } else if (chord === "find") act({ kind: state.find ? "find-close" : "find-open" });
       else if (chord === "subject" && hasSubject) openPicker("subject");
       else if (chord === "subject") act({ kind: "find-open" });
       else act({ kind: "escape" });
@@ -239,6 +242,7 @@ function useLineValue(compact: boolean) {
   return {
     state,
     onTool,
+    route,
     register,
     works,
     directory,

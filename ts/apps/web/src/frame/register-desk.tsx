@@ -9,7 +9,7 @@ import { previousOf } from "#/host/resource-state";
 import { OpenControlScope, outcomeOf, useOpenOwner } from "#/machine/context";
 import { useLifecycle } from "#/machine/lifecycle";
 import { machineOf } from "#/machine/model";
-import type { Recents } from "#/machine/open-model";
+import { modelRows, type Recents } from "#/machine/open-model";
 import { keyOf, selectionOf } from "#/machine/session";
 import { useMachine } from "#/machine/use-machine";
 import { useDestination } from "#/navigation/state";
@@ -30,7 +30,6 @@ function DeskBody({ focus }: { focus: string | null }) {
   const { sessions, idle, recents } = useDeskReadings();
   const { run, outcome } = useRevitLaunch(sessions);
   const documents = line.allDocuments;
-  const titles = new Set(documents.map(({ title }) => title.toLowerCase()));
   useEffect(() => {
     if (!focus) return;
     const row = [...(table.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])].find(
@@ -97,7 +96,7 @@ function DeskBody({ focus }: { focus: string | null }) {
         )}
         <ClosedWork />
         <RegisterRows register={line.register} focus={focus} afterOpen={line.closePanel} />
-        {(idle.length > 0 || recents.some((recent) => !titles.has(recent.title.toLowerCase()))) && (
+        {(idle.length > 0 || recents.length > 0) && (
           <section data-tt-group="" aria-label="Open in Revit">
             <div data-tt-head="">
               <b>Open in Revit</b>
@@ -113,21 +112,19 @@ function DeskBody({ focus }: { focus: string | null }) {
                 </Button>
               </div>
             ))}
-            {recents
-              .filter((recent) => !titles.has(recent.title.toLowerCase()))
-              .map((recent) => (
-                <div key={recent.path} data-tt-row="">
-                  <Button
-                    kind="quiet"
-                    label={`Open ${recent.title}`}
-                    refusal={recentRefusal(recent)}
-                    onClick={() => run("open", recent.year, recent.path)}
-                  >
-                    {recent.title}
-                  </Button>
-                  <span data-mono="">{recent.path}</span>
-                </div>
-              ))}
+            {recents.map((recent) => (
+              <div key={recent.path} data-tt-row="">
+                <Button
+                  kind="quiet"
+                  label={`Open ${recent.title}`}
+                  refusal={recentRefusal(recent)}
+                  onClick={() => run("open", recent.lastYear, recent.selector)}
+                >
+                  {recent.title}
+                </Button>
+                <span data-mono="">{recent.path}</span>
+              </div>
+            ))}
           </section>
         )}
       </div>
@@ -250,8 +247,10 @@ function RevitVerbs({ session }: { session: MachineSession }) {
 export function useDeskReadings() {
   const machine = machineOf(useMachine().reading);
   const { reading } = useEnvironmentReading<Recents>({ kind: "sdk", read: "recents" });
-  const recents = previousOf(reading)?.result?.recents ?? [];
   const sessions = machine?.revit.sessions ?? [];
+  const recents = modelRows(sessions, previousOf(reading)?.result?.recents ?? []).filter(
+    (row) => row.openIn === null,
+  );
   const { revits } = useShellLine();
   const idle = (machine?.revit.years ?? []).filter(
     (year) =>
@@ -261,8 +260,8 @@ export function useDeskReadings() {
   return { recents, sessions, idle };
 }
 
-export const recentRefusal = (recent: { isCloud: boolean }) =>
-  recent.isCloud
+export const recentRefusal = (recent: { cloud: boolean }) =>
+  recent.cloud
     ? "Reopen this cloud document in Revit. Recent files lack its cloud identity."
     : undefined;
 

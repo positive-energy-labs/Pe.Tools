@@ -116,6 +116,38 @@ test("entry traversal, attachment advance and retirement expire a route invocati
   expect(other.work(document)).not.toBeNull();
 });
 
+test("Register and Machine publications preserve the admitted document fence", () => {
+  const { root } = kernel();
+  const prior = cut(1, 1);
+  root.offer(prior, true);
+  root.reach("a");
+  const route = root.attach("tool", { entry: () => "a", current: () => true }, () => "place-a");
+  const current = route.capture();
+  const next = cut(1, 2);
+  const { vector } = next.Inventory;
+  const reads = {
+    ...vector,
+    Inventory: prior.Inventory.basis,
+    Places: prior.Places.basis,
+    Threads: prior.Threads.basis,
+  };
+  root.offer(
+    {
+      Machine: { ...next.Machine, vector: reads },
+      Inventory: { ...prior.Inventory, vector: reads },
+      Places: { ...prior.Places, vector: reads },
+      Threads: { ...prior.Threads, vector: reads },
+      Work: { ...next.Work, vector: reads },
+      Runs: { ...next.Runs, vector: reads },
+    },
+    true,
+  );
+  expect(root.publications.read()).toEqual([]);
+  expect(current()).toBe(true);
+  root.offer(next, true);
+  expect(current()).toBe(false);
+});
+
 test("an inactive browser checkpoint resolves against the committed Save As cut", () => {
   const { root } = kernel();
   const from = documentKeySchema.parse("project:file:a");

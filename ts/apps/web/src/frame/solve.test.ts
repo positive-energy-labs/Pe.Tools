@@ -90,6 +90,30 @@ const RUNS = 600;
 const seeds = Array.from({ length: RUNS }, (_, index) => 0x5eed + index * 7919);
 const axisOf = (axis: "h" | "v") => (axis === "h" ? "width" : "height");
 
+test("a declared column rail folds the whole pane stack", () => {
+  const given: FrameInput = {
+    ...input(1),
+    tree: split(
+      "columns",
+      {
+        axis: "h",
+        sized: "start",
+        size: 420,
+        minSize: 280,
+        minOtherSize: 360,
+        rails: { start: { title: "Systems" } },
+      },
+      split("systems", { axis: "v", sized: "start", size: 240 }, pane("list"), pane("design")),
+      pane("picture"),
+    ),
+    pose: { sizes: {}, folded: ["systems"] },
+    history: { focused: null, expanded: null },
+  };
+  const solved = solveFrame(given);
+  expect(solved.folded).toContain("systems");
+  expect(solved.splits.columns?.folded).toEqual([true, false]);
+});
+
 test("sizes hold every floor and fill the extent less the rails", () => {
   for (const seed of seeds) {
     const given = input(seed);

@@ -48,7 +48,11 @@ export function SentenceLine() {
               );
             if (part.kind === "mark")
               return (
-                <span key={key} data-part="mark" data-shed={part.shed || undefined}>
+                <span
+                  key={key}
+                  data-part={part.mark.name === "pea" ? "pea-summary" : "mark"}
+                  data-shed={part.shed || undefined}
+                >
                   <LineMark mark={part.mark} />
                 </span>
               );

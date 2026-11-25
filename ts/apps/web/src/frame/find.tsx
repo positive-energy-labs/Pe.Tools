@@ -10,6 +10,7 @@ import { admittedDestination, locationLabel } from "#/navigation/model";
 import { isUnseen } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
 import { useShellLine, type ShellLine } from "#/shell/line-scope";
+import { usePlaceVerbs } from "#/shell/kernel-scope";
 import { groupedRuns, runTitle } from "#/shell/register";
 import { recentRefusal, useDeskReadings, useRevitLaunch } from "./register-desk";
 import { useOpenRegisterRow } from "./register-rows";
@@ -18,6 +19,7 @@ const groups = [
   "Link",
   "Waiting on you",
   "Subject",
+  "Actions",
   "Places",
   "Tools",
   "Documents",
@@ -50,6 +52,7 @@ export function RegisterFind() {
 
 function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> }) {
   const line = useShellLine();
+  const verbs = usePlaceVerbs(line.route);
   const [query, setQuery] = useState(request.text);
   const [select, setSelect] = useState(0);
   useEffect(() => {
@@ -82,6 +85,17 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
     ({ key }) => line.allDocuments.filter((doc) => doc.key === key).length === 1,
   );
   const options: FindRow[] = [
+    ...verbs.map(
+      (verb): FindRow => ({
+        key: `verb:${verb.id}`,
+        group: "Actions",
+        title: verb.label,
+        words: "verb",
+        near: 2,
+        refusal: verb.refusal,
+        open: () => opening(verb.open),
+      }),
+    ),
     ...(line.subject?.options.map(
       (option): FindRow => ({
         key: `subject:${option.id}`,
@@ -219,23 +233,18 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         verb: "starts",
       }),
     ),
-    ...recents
-      .filter(
-        (recent) =>
-          !documents.some((doc) => doc.title.toLowerCase() === recent.title.toLowerCase()),
-      )
-      .map(
-        (recent): FindRow => ({
-          key: `recent:${recent.path}`,
-          group: "Documents",
-          title: recent.title,
-          sub: recent.path,
-          words: "recent document",
-          refusal: recentRefusal(recent),
-          verb: "reopens",
-          open: () => run("open", recent.year, recent.path),
-        }),
-      ),
+    ...recents.map(
+      (recent): FindRow => ({
+        key: `recent:${recent.path}`,
+        group: "Documents",
+        title: recent.title,
+        sub: recent.path,
+        words: "recent document",
+        refusal: recentRefusal(recent),
+        verb: "reopens",
+        open: () => run("open", recent.lastYear, recent.selector),
+      }),
+    ),
   ];
   const held = destination === currentLink;
   const rows: FindRow[] = link

@@ -78,6 +78,17 @@ export function TypedChrome({
         codec,
         visible,
         surface: "route",
+        verbs: mount.placement().band.map((id) => {
+          const handle = mount.verb(id);
+          return {
+            id,
+            label: handle.label,
+            refusal: handle.refusal ?? (handle.pending ? "Action is pending" : null),
+            open: () => {
+              void ("run" in handle ? handle.run() : handle.plan()).catch(() => {});
+            },
+          };
+        }),
         page: mount.page.read(),
         context: {
           document: currentTarget?.kind === "document" ? currentTarget.ref : null,

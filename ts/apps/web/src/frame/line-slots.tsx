@@ -284,7 +284,7 @@ export function LineMark({ mark }: { mark: Mark }) {
   const copy = (
     <>
       {mark.name === "pea" && <i data-lamp="" aria-hidden />}
-      {mark.word}
+      <span className="min-w-0 truncate">{mark.word}</span>
     </>
   );
   const row = mark.row;

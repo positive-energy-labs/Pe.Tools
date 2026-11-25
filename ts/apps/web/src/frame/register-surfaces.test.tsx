@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import type { Machine, Reading, RegisterRow } from "@pe/agent-contracts";
 import type { BridgeSessionListEntry } from "@pe/host-contracts/operation-types";
+import type { Recents } from "#/machine/open-model";
 import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { createShellState, type ShellState } from "../../../host/src/shell-state.ts";
 import { OpenOwnerContext, type OpenOwner } from "#/machine/context";
@@ -23,12 +24,15 @@ import { ControlPanel } from "./panel";
 let shell: ShellState;
 let inventory: BridgeSessionListEntry[];
 let machine: Reading<Machine>;
+let recents: Recents;
+let verbs: { id: string; label: string; refusal: string | null; open(): void }[];
 vi.mock("#/host/resource-state", async (original) => ({
   ...(await original<typeof import("#/host/resource-state")>()),
   useInventory: () => ({ state: "ready", observation: { sessions: inventory } }),
 }));
 vi.mock("#/shell/places-navigation", () => ({ useShellNavigation: () => null }));
 vi.mock("#/shell/kernel-scope", () => ({
+  usePlaceVerbs: () => verbs,
   useKernelFrame: () => ({
     snapshot: { cut: useSyncExternalStore(shell.subscribe, shell.read, shell.read) },
   }),
@@ -47,7 +51,7 @@ vi.mock("#/host/environment-state", () => ({
   useEnvironmentAccess: () => ({ remote: true }),
   useEnvironmentReading: (request: { kind: string }) => ({
     remote: true,
-    reading: request.kind === "machine" ? machine : { state: "absent" },
+    reading: request.kind === "machine" ? machine : { state: "ready", observation: recents },
   }),
   useEnvironmentReadingSlice: (_: unknown, select: (reading: Reading<Machine>) => unknown) => ({
     remote: true,
@@ -97,6 +101,8 @@ const inertOwner: OpenOwner = {
 
 beforeEach(() => {
   inventory = [];
+  recents = {};
+  verbs = [];
   machine = MACHINE_SEEDS["no-revit"];
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
@@ -201,15 +207,51 @@ test.each([true, false])(
   },
 );
 
-test("Ctrl+L opens Find with the full link selected", async () => {
+test("Ctrl+L copies the full Place link and selects it in Find", async () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   mount();
   chord("l");
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(window.location.href);
   const field = await screen.findByRole<HTMLInputElement>("textbox", {
     name: /find across the app/i,
   });
   await waitFor(() => expect(field.value).toBe(window.location.href));
   expect(field.selectionStart).toBe(0);
   expect(field.selectionEnd).toBe(field.value.length);
+});
+
+test("Find reaches the current Place's Write verb", async () => {
+  const open = vi.fn();
+  verbs = [{ id: "write", label: "Write to Revit", refusal: null, open }];
+  mount();
+  chord("k", true);
+  fireEvent.change(await screen.findByRole("textbox", { name: /find across the app/i }), {
+    target: { value: "Write to Revit" },
+  });
+  fireEvent.click(await screen.findByText("Write to Revit"));
+  expect(open).toHaveBeenCalledOnce();
+});
+
+test("the desk keeps one recent row per local document", () => {
+  const recent = {
+    title: "Coordination",
+    path: "C:\\Models\\Coordination.rvt",
+    year: 2025,
+    isCloud: false,
+    modelGuid: null,
+    projectGuid: null,
+    rank: 1,
+    region: null,
+    savedYear: 2025,
+    savedYearFailure: null,
+  };
+  recents = {
+    result: { recents: [recent, { ...recent, year: 2026, path: recent.path.toLowerCase() }] },
+  };
+  mount();
+  chord(".");
+  expect(screen.getAllByRole("button", { name: "Open Coordination" })).toHaveLength(1);
 });
 
 test("a delivered tray card remains unread on the Desk until the row is opened", async () => {

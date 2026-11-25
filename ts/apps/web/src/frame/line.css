@@ -53,6 +53,12 @@
   flex: none;
   min-width: 0;
 }
+[data-sentence] > [data-part="pea-summary"] {
+  flex: 0 1 auto;
+}
+[data-part="pea-summary"] > [data-line-mark="pea"] {
+  max-inline-size: 100%;
+}
 [data-join] {
   display: inline-block;
   white-space: pre;

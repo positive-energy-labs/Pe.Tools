@@ -553,7 +553,7 @@ export function PaneSplit({
     };
     const edge = hidden ?? side;
     const spec =
-      corners && horizontal && bothSides && (hidden !== null || openEars)
+      corners && axis === "horizontal" && bothSides && (hidden !== null || openEars)
         ? resize?.collapse?.[edge]
         : undefined;
     if (!spec)

@@ -64,20 +64,33 @@ function declaredFloor(split: Split, index: number) {
   return index === sized ? own : (split.minOtherSize ?? own);
 }
 
-/** A leaf child folds to a rail when its split names that side's rail, or names none at all. */
+/** A declared rail can fold a group. Implicit rails belong only to individual panes. */
 function railable(split: Split, index: number) {
-  if (split.children[index]?.kind !== "pane") return false;
-  if (!split.rails) return true;
+  if (!split.rails) return split.children[index]?.kind === "pane";
   return (
     (index === 0 && !!split.rails.start) ||
     (index === split.children.length - 1 && !!split.rails.end)
   );
 }
 
+function foldedChild(split: Split, child: LayoutNode, index: number, open: ReadonlySet<string>) {
+  return child.kind !== "gate" && railable(split, index) && !open.has(child.id);
+}
+
 function splits(node: LayoutNode | null): Split[] {
   if (!node || node.kind === "pane") return [];
   if (node.kind === "gate") return splits(node.child);
   return [node, ...node.children.flatMap(splits)];
+}
+
+function openGroups(tree: LayoutNode | null, closed: readonly string[] = []) {
+  return splits(tree).flatMap((split) =>
+    split.children.flatMap((child, index) =>
+      child.kind === "split" && railable(split, index) && !closed.includes(child.id)
+        ? [child.id]
+        : [],
+    ),
+  );
 }
 
 /** The smallest extent `node` holds along `axis` with only `open` leaves drawn. */
@@ -92,7 +105,7 @@ function minimumExtent(
   if (node.kind === "pane")
     return open.has(node.id) ? (measured.minimums[node.id]?.[axis] ?? 0) : 0;
   const children = node.children.map((child, index) =>
-    child.kind === "pane" && !open.has(child.id)
+    foldedChild(node, child, index, open)
       ? axis === along(node)
         ? measured.rail
         : 0
@@ -164,11 +177,12 @@ function leafOrder(input: FrameInput) {
 function openLeaves(input: FrameInput) {
   const { mandatory, order } = leafOrder(input);
   const { expanded } = input.history;
-  const open = new Set(mandatory);
+  // The responsive fit may fold individual panes. A whole column closes only on its ear.
+  const open = new Set([...mandatory, ...openGroups(input.tree, input.pose.folded)]);
   if (expanded && order.includes(expanded)) open.add(expanded);
   const { tree, measured } = input;
   const room =
-    tree && open.size > mandatory.size
+    tree && expanded && open.has(expanded)
       ? {
           width: Math.max(measured.viewport.width, minimumExtent(tree, "width", open, measured)),
           height: Math.max(measured.viewport.height, minimumExtent(tree, "height", open, measured)),
@@ -217,7 +231,7 @@ function layout(
   const cross = across(axis);
   const total = Math.max(0, Math.floor(extent[axis]));
   const n = node.children.length;
-  const folded = node.children.map((child) => child.kind === "pane" && !open.has(child.id));
+  const folded = node.children.map((child, index) => foldedChild(node, child, index, open));
   const minimums = node.children.map((child, index) =>
     folded[index]
       ? measured.rail
@@ -227,16 +241,11 @@ function layout(
   const mode: SplitMode = folded.some(Boolean) ? "rail" : need > total ? "stack" : "fit";
   const sizes = [...minimums];
   if (mode === "stack") {
-    // Stacked children take the whole axis each and scroll across it when they overflow.
+    // The kit draws stacked children in equal rows, with one gutter between them.
+    const row = Math.max(0, (extent.height - measured.gutter * (n - 1)) / n);
     node.children.forEach((child, index) => {
       sizes[index] = Math.max(total, at(minimums, index));
-      layout(
-        child,
-        extentOf(axis, at(sizes, index), Math.max(0, extent[cross] / n)),
-        open,
-        input,
-        out,
-      );
+      layout(child, { width: extent.width, height: row }, open, input, out);
     });
   } else {
     const rails = folded.filter(Boolean).length * measured.rail;
@@ -272,7 +281,13 @@ function layout(
  * stay out; an enclosing frame folds this whole frame's leaf rather than go below this. */
 export function hardFloor(input: FrameInput): number {
   return input.tree
-    ? minimumExtent(input.tree, "width", leafOrder(input).mandatory, input.measured, false)
+    ? minimumExtent(
+        input.tree,
+        "width",
+        new Set([...leafOrder(input).mandatory, ...openGroups(input.tree)]),
+        input.measured,
+        false,
+      )
     : 0;
 }
 
@@ -284,7 +299,9 @@ export function solveFrame(input: FrameInput): FrameSolution {
   if (tree) layout(tree, measured.viewport, open, input, out);
   const leaves = Object.values(out).length
     ? splits(tree).flatMap((split) =>
-        split.children.flatMap((c) => (c.kind === "pane" ? [c.id] : [])),
+        split.children.flatMap((c, i) =>
+          c.kind !== "gate" && foldedChild(split, c, i, open) ? [c.id] : [],
+        ),
       )
     : [];
   const { viewport, caption } = measured;

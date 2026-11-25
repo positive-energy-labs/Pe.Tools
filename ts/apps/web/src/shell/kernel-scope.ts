@@ -1,7 +1,7 @@
 import type { BridgeSessionListEntry } from "@pe/host-contracts/operation-types";
 import type { DocumentRequest, Machine, ExecutionTarget, Reading } from "@pe/agent-contracts";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { createContext, useContext, useMemo, useRef } from "react";
+import { createContext, useContext, useMemo, useRef, useSyncExternalStore } from "react";
 import {
   readingAtom,
   inventoryOf,
@@ -20,6 +20,18 @@ type KernelScope = ShellKernel & {
   view: ReturnType<ShellKernel["frame"]["view"]>;
 };
 export const KernelContext = createContext<KernelScope | null>(null);
+const NO_PUBLICATIONS: ReturnType<ShellKernel["root"]["publications"]["read"]> = [];
+const emptyPublications = () => NO_PUBLICATIONS;
+const noPublicationSubscription = () => () => {};
+export function usePlaceVerbs(route: string | null) {
+  const owner = useContext(KernelContext)?.root.publications;
+  const published = useSyncExternalStore(
+    owner?.subscribe ?? noPublicationSubscription,
+    owner?.read ?? emptyPublications,
+    emptyPublications,
+  );
+  return published.find((entry) => entry.view.route === route && entry.current())?.view.verbs ?? [];
+}
 export function useKernelFrame() {
   const scope = useContext(KernelContext);
   return scope ? { frame: scope.frame, snapshot: scope.snapshot, view: scope.view } : null;
