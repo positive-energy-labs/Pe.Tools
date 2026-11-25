@@ -13,6 +13,7 @@ import { type PictureContent } from "@pe/web-kernel/scene/picture/content";
 import type { Scene3DProps } from "../scene3d";
 import { ductsData as ductsGraph } from "@pe/duct-systems-web/route";
 import { reduceLayout } from "../../../../../packages/kit/src/components/lang/layout-graph";
+import { arrange } from "#/frame/arrange";
 import type { LayoutNode } from "@pe/agent-contracts";
 
 const io = vi.hoisted(
@@ -278,7 +279,7 @@ it("clears capture words when capture settles, then refresh words when the readi
 });
 
 it("reserves the network picture's width at 1600px even with expanded side panes", () => {
-  const layout = reduceLayout(ductsGraph.layout as LayoutNode, (when) => when !== "sheet")!;
+  const layout = reduceLayout(arrange(ductsGraph.panes), () => true)!;
   const find = (
     node: LayoutNode,
     id: string,
@@ -286,8 +287,8 @@ it("reserves the network picture's width at 1600px even with expanded side panes
     if (node.kind !== "split") return undefined;
     return node.id === id ? node : node.children.map((child) => find(child, id)).find(Boolean);
   };
-  const sidebar = find(layout, "sidebar")!;
-  const drawing = find(layout, "drawing")!;
+  const sidebar = find(layout, "column:start")!;
+  const drawing = find(layout, "column:end")!;
   const pictureWidth = (sidebarSize: number, rulingsSize: number) => {
     const remaining = 1600 - Math.min(sidebarSize, 1600 - 8 - (sidebar.minOtherSize ?? 0)) - 8;
     return remaining - Math.min(rulingsSize, remaining - 8 - (drawing.minOtherSize ?? 0)) - 8;

@@ -13,7 +13,7 @@ import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { RouteBand, BandOutlet, RouteControlsProvider } from "./route-controls";
 import { ShellKernelRoot } from "#/shell/kernel-root";
 import { TypedShell } from "../shell/typed-shell";
-import { route, paneLayout, scrollBody } from "@pe/web-kernel/route";
+import { route, scrollBody } from "@pe/web-kernel/route";
 import { module as families } from "../families/route";
 import { workFingerprintSchema } from "@pe/agent-contracts";
 
@@ -28,7 +28,6 @@ test("two mounted typed routes publish only the addressed route's band", async (
       fields: {},
       directory: families.data.directory,
       panes: { main: { title: key, purpose: key, body: "scroll", draw: () => scrollBody(key) } },
-      layout: paneLayout("main"),
     }),
   );
   const fingerprint = workFingerprintSchema.parse(`builtin-closure:${"0".repeat(64)}`);
@@ -126,7 +125,6 @@ test("a host route with no Work draws one band and no Timeline", async () => {
         draw: () => scrollBody("chat"),
       },
     },
-    layout: paneLayout("main"),
   });
   const fingerprint = workFingerprintSchema.parse(`builtin-closure:${"0".repeat(64)}`);
   const root = createRootRoute({

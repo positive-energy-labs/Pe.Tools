@@ -6,7 +6,9 @@ import { GraphLayoutView } from "../../../../packages/kit/src/components/lang/gr
 import type { GraphLayoutState } from "../../../../packages/kit/src/components/lang/graph-layout";
 import { RouterContextProvider, createRouter, createMemoryHistory } from "@tanstack/react-router";
 import { Route as rootRoute } from "../routes/__root";
-import { chatLayout } from "./route";
+import { module as chat } from "./route";
+import { arrange } from "../frame/arrange";
+const chatLayout = arrange(chat.spec.panes);
 vi.mock("../routes/__root", async () => {
   const { createRootRoute } = await import("@tanstack/react-router");
   return { Route: createRootRoute() };
@@ -34,7 +36,7 @@ function Dock() {
   const [panes, onChange] = useState<GraphLayoutState>({});
   return (
     <GraphLayoutView
-      layout={{ ...chatLayout, minOtherSize: 643 }}
+      layout={chatLayout}
       panes={{
         threads: {
           ...{ label: "threads", purpose: "Choose a conversation" },

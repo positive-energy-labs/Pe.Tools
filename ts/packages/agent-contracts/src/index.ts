@@ -46,7 +46,7 @@ export { commandCatalogAxes } from "./command-axes.ts";
 export { threadListFields } from "./routes/shared.ts";
 
 export type { InvocationToken, Many } from "./route-kernel-page.ts";
-export type { LayoutJson } from "./route-kernel-data.ts";
+export type { PaneArrangement } from "./route-kernel-data.ts";
 export type { EntryContract, WorkHistoryPort } from "./route-kernel-bodies.ts";
 export type { WorkJournalDoor, WorkScope } from "./work-journal-door.ts";
 export { workFingerprintSchema, type RouteFingerprint } from "./route-kernel-admission.ts";

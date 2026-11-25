@@ -15,7 +15,6 @@ export * from "./typed-route.ts";
 /** A picture is declared with these; the pose fields (`picturePose`) come from `@pe/agent-contracts/route`. */
 export type { Mark, PictureScope, PictureSlot } from "@pe/agent-contracts/slots";
 
-export const paneLayout = (id: string) => ({ kind: "pane" as const, id });
 type WorkOf<T> = T extends { schema: infer S extends z.ZodType }
   ? z.output<S>
   : T extends z.ZodType

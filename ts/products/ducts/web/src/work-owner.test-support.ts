@@ -45,6 +45,5 @@ export function contractOwner(
       history: editMetaSchema,
       describe: describeInputHistory,
     },
-    layout: { kind: "pane", id: "fixture" },
   });
 }

@@ -5,7 +5,6 @@ import { hostRead, targetFocus } from "@pe/agent-contracts/route";
 import { fansDocumentSchema, fansRouteState, fanWriteScopeMessage } from "@pe/fans-contract/fans";
 import { product, fansCalcEditsSchema, fanEditPatches } from "@pe/fans-contract/product";
 import { FAN_DETAIL_LIMIT, fanDetailLimitMessage } from "@pe/fans-contract/fans-read";
-import { split } from "@pe/web-kernel/route";
 import { screen } from "@pe/web-kernel/route/screen";
 import { draw } from "@pe/web-kernel/route/draw";
 import { fillBody, scrollBody } from "@pe/web-kernel/route/body";
@@ -34,6 +33,10 @@ export type FansDrawContext = ContextOf<
 >;
 const panes = {
   [fansPanes.roster]: {
+    column: "start" as const,
+    width: 420,
+    minWidth: 280,
+    fold: "Fans",
     subjectList: true,
     title: "Fans",
     purpose: "Open fan ports",
@@ -43,6 +46,8 @@ const panes = {
     draw: draw("scroll", () => import("./src/mount.tsx"), "RosterBody"),
   },
   [fansPanes.inputs]: {
+    column: "start" as const,
+    height: 360,
     title: "Inputs",
     purpose: "Edit fan inputs",
     bindings,
@@ -52,6 +57,8 @@ const panes = {
     draw: () => scrollBody(null),
   },
   [fansPanes.picture]: {
+    minWidth: 360,
+    height: 360,
     title: "Picture",
     purpose: "Inspect fan paths",
     bindings,
@@ -137,29 +144,6 @@ export const module = screen(
   {
     panes,
     overlay: overlay(() => import("./src/picture.tsx"), "FanPicture"),
-    layout: split(
-      "h",
-      [
-        split("v", [fansPanes.roster, fansPanes.inputs], {
-          id: "calc-side",
-          size: 360,
-          sized: "end",
-        }),
-        split("v", [fansPanes.picture, fansPanes.ledger], {
-          id: "calc-main",
-          size: 360,
-          sized: "start",
-        }),
-      ],
-      {
-        id: "calc-layout",
-        size: 420,
-        sized: "start",
-        minOtherSize: 360,
-        minSize: 280,
-        rails: { start: { title: "Fans" } },
-      },
-    ),
   },
 );
 export const fansData = module.data;

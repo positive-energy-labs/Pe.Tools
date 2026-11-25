@@ -1,5 +1,5 @@
 import { handle } from "@pe/agent-contracts/handle";
-import { paneLayout, route } from "@pe/web-kernel/route";
+import { route } from "@pe/web-kernel/route";
 import { scrollBody } from "@pe/web-kernel/route/body";
 import { fields, loaded } from "../../open-fields";
 export const module = route({
@@ -31,7 +31,6 @@ export const module = route({
       verbs: ["stop", "restart", "start", "open", "close"],
     },
   },
-  layout: paneLayout("controls"),
   verbs: {
     stop: {
       handle: handle("instances.stop"),

@@ -5,7 +5,7 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { local } from "../sheet/binding.test-support.ts";
-import { route, paneLayout, scrollBody } from "@pe/web-kernel/route";
+import { route, scrollBody } from "@pe/web-kernel/route";
 import {
   subjectCode,
   uniqueIdSchema,
@@ -48,7 +48,6 @@ const pod = route({
   panes: {
     main: { title: "Sizing", purpose: "Size pipes", body: "scroll", draw: () => scrollBody(null) },
   },
-  layout: paneLayout("main"),
 } as never);
 
 test("a Pod sheet mentions a subject row and never a binding slot name", () => {

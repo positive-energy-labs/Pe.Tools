@@ -1,5 +1,5 @@
-import type { LayoutNode } from "@pe/agent-contracts";
 // @vitest-environment jsdom
+import { arrange } from "../frame/arrange";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
@@ -50,21 +50,20 @@ for (const width of [720, 1280, 1920]) {
       );
       const { container } = render(
         <GraphLayoutView
-          layout={ductsGraph.layout as LayoutNode}
+          layout={arrange(ductsGraph.panes)}
           panes={layoutPanes(ductsGraph.panes)}
           active={(key) => key === stage || key === "system"}
           bodies={bodies}
         />,
       );
-      const id = stage === "network" ? "sidebar" : "calc-layout";
       const split = [...container.querySelectorAll<HTMLElement>("[data-layout-split]")].find((el) =>
-        el.dataset.layoutSplit?.startsWith(`["${id}",`),
+        el.dataset.layoutSplit?.startsWith('["column:start",'),
       )!;
       expect(split).toBeTruthy();
       expect(split.dataset.paneStacked).toBeUndefined();
       const size = Number.parseFloat(split.style.getPropertyValue("--pane-size"));
       expect(size).toBeGreaterThanOrEqual(280);
-      expect(width - 8 - size).toBeGreaterThanOrEqual(stage === "network" ? 400 : 360);
+      expect(width - 8 - size).toBeGreaterThanOrEqual(360);
     });
   }
   test(`ops retains its panes at ${width}px`, () => {
@@ -76,7 +75,7 @@ for (const width of [720, 1280, 1920]) {
     );
     const { container } = render(
       <GraphLayoutView
-        layout={opsGraph.layout as LayoutNode}
+        layout={arrange(opsGraph.panes)}
         panes={layoutPanes(opsGraph.panes)}
         active={() => true}
         bodies={bodies}
@@ -97,18 +96,18 @@ test("persisted widths fit around the network drawing floors", () => {
   );
   const { container } = render(
     <GraphLayoutView
-      layout={ductsGraph.layout as LayoutNode}
+      layout={arrange(ductsGraph.panes)}
       panes={layoutPanes(ductsGraph.panes)}
       active={(key) => key === "network" || key === "system"}
       bodies={bodies}
       state={{
-        panes: { "e-inbox": { sizes: { '["drawing","e-inbox"]': 900 } } },
+        panes: { "e-inbox": { sizes: { '["column:end","e-inbox"]': 900 } } },
         onChange: () => {},
       }}
     />,
   );
   const drawing = [...container.querySelectorAll<HTMLElement>("[data-layout-split]")].find(
-    (el) => el.dataset.layoutSplit === '["drawing","e-inbox"]',
+    (el) => el.dataset.layoutSplit === '["column:end","e-inbox"]',
   )!;
   const size = Number.parseFloat(drawing.style.getPropertyValue("--pane-size"));
   expect(size).toBeGreaterThanOrEqual(260);
@@ -121,7 +120,7 @@ test("folding a leaf does not fold its containing support branch", () => {
   );
   const { container } = render(
     <GraphLayoutView
-      layout={ductsGraph.layout as LayoutNode}
+      layout={arrange(ductsGraph.panes)}
       panes={layoutPanes(ductsGraph.panes)}
       active={(key) => key === "network" || key === "system"}
       bodies={Object.fromEntries(
@@ -131,7 +130,7 @@ test("folding a leaf does not fold its containing support branch", () => {
     />,
   );
   const sidebar = [...container.querySelectorAll<HTMLElement>("[data-layout-split]")].find(
-    (node) => node.dataset.layoutSplit === '["sidebar","e-systems"]',
+    (node) => node.dataset.layoutSplit === '["column:start","e-systems"]',
   )!;
   expect(sidebar.dataset.paneFolded).toBeUndefined();
 });

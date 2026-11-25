@@ -42,7 +42,6 @@ const graph = (): RouteGraph<any, any> => ({
   readings: { items: { kind: "use", source: "items", retire: "never" } },
   verbs: {},
   panes: { main: { label: "Items", purpose: "Items", draws: ["items"], verbs: [] } },
-  layout: { kind: "pane", id: "main" },
   stages: { main: { word: "Items", panes: ["main"], verbs: [] } },
 });
 const messages = (value: RouteGraph<any, any>) =>

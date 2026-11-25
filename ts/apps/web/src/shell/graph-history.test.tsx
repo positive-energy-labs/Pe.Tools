@@ -451,7 +451,6 @@ async function chrome(refreshing = false, roundTrip = false) {
           ),
       },
     },
-    layout: { kind: "pane", id: "main" },
   });
   const prior = {
     value: "prior",

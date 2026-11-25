@@ -17,22 +17,6 @@ export const fields = {
   prompt: { ...field(z.string().max(200), "", "query"), share: false as const, codec: textCodec },
 };
 export type ChatHandle = ContextOf<typeof fields, typeof loaded, never, never>;
-/** `minOtherSize` is Pea's floor: the chat column's reading measure (`--chat-measure` in
- * chat-shell.css) between its two side lanes, in px at comfort density. Layout is data, so the
- * token-derived floor is fixed here; dense density folds the threads a little early. */
-export const chatLayout = {
-  kind: "split",
-  axis: "h",
-  id: "chat-threads",
-  sized: "start",
-  size: 300,
-  minSize: 240,
-  minOtherSize: 643,
-  children: [
-    { kind: "pane", id: "threads" },
-    { kind: "pane", id: "chat" },
-  ],
-} as const;
 export const module = route({
   key: "chat",
   agent: false,
@@ -57,19 +41,22 @@ export const module = route({
   // Both bodies own their track (the roster's Scroll, the transcript's scroller), so both fill.
   panes: {
     threads: {
+      column: "start",
+      width: 300,
+      minWidth: 240,
       title: "Threads",
       purpose: "Choose a conversation",
       body: "fill",
       draw: draw("fill", () => import("./chat-drawing.tsx"), "ThreadsDrawing"),
     },
     chat: {
+      minWidth: 643,
       title: "Chat",
       purpose: "Read and compose",
       body: "fill",
       draw: draw("fill", () => import("./chat-drawing.tsx"), "ChatDrawing"),
     },
   },
-  layout: chatLayout,
 });
 
 /** RouteDock retains this ordinary route at /pea, and holds Pea at the composer's floor. */

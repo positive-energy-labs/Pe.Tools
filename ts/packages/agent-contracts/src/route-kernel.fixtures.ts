@@ -156,7 +156,6 @@ export const builtinData = {
       body: "main",
     },
   },
-  layout: { kind: "pane", id: "main" },
   stages: { inspect: { word: "Inspect", panes: ["main"], verbs: ["edit", "apply"] } },
   stageOrder: ["inspect"],
   predicates: {},

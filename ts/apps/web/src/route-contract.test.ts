@@ -3,9 +3,7 @@ import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import {
   cellVerbId,
-  gate,
   graphFieldPolicy,
-  pane,
   projectRouteGraph,
   routeGraphHash,
   validateRouteGraph,
@@ -138,22 +136,16 @@ test("a missing reading and two verbs sharing one chord both refuse admission", 
   ]);
 });
 
-test("stage panes, layout panes, gate predicates, and placed verb ids must exist", () => {
+test("stage panes and placed verb ids must exist", () => {
   const broken = {
     ...ductLoss,
     panes: { ...ductLoss.panes, inputs: { ...ductLoss.panes.inputs!, verbs: ["missing-verb"] } },
-    layout: gate("missing-condition", pane("missing-layout-pane")),
     stages: { calculate: { word: "Calculating", panes: ["missing-stage-pane"], verbs: [] } },
   };
   expect(validateRouteGraph(broken).map((refusal) => refusal.code)).toEqual([
     "missing-verb",
     "missing-pane",
-    "unknown-gate",
-    "missing-pane",
   ]);
-  expect(validateRouteGraph({ ...ductLoss, layout: gate("calculate", ductLoss.layout) })).toEqual(
-    [],
-  );
 });
 
 test("an ordered route retains semantic stage order in its sorted descriptor and refuses invalid orders", async () => {

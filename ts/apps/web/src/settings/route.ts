@@ -4,8 +4,8 @@ import { read, field, hostRead } from "@pe/agent-contracts/route";
 import { z } from "zod";
 import { SETTINGS_SECTIONS } from "../../../../packages/agent-contracts/src/settings-sections.ts";
 import { route } from "@pe/web-kernel/route";
+import { scrollBody } from "@pe/web-kernel/route/body";
 import { draw } from "@pe/web-kernel/route/draw";
-import { split } from "@pe/web-kernel/route/typed-route";
 import {
   settingLayer,
   type SheetSlot,
@@ -75,11 +75,21 @@ export const module = route({
   sheet: settingsSheet,
   panes: {
     settings: {
+      minWidth: 360,
       title: "This machine",
       purpose: "Revit, updates, sharing, providers and appearance on this machine",
       body: "scroll",
       draw: draw("scroll", () => import("./drawing.tsx"), "SettingsDrawing"),
     },
+    sheet: {
+      column: "end",
+      width: 320,
+      minWidth: 280,
+      title: "Settings",
+      purpose: "Read and change settings at their saved home",
+      kernel: "sheet",
+      body: "scroll",
+      draw: () => scrollBody(null),
+    },
   },
-  layout: split("v", ["settings", "sheet"], { id: "settings-layout", size: 320, sized: "end" }),
 });

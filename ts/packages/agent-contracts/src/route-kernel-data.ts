@@ -142,7 +142,19 @@ export const routeVerbJsonSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 const placement = z.union([refs, z.strictObject({ choose: ref, allowed: refs, row: ref })]);
+const paneArrangement = z.object({
+  column: z.enum(["start", "main", "end"]).optional(),
+  width: z.number().positive().optional(),
+  minWidth: z.number().positive().optional(),
+  maxWidth: z.number().positive().optional(),
+  height: z.number().positive().optional(),
+  fold: z.string().optional(),
+  when: gateWhenSchema.optional(),
+});
+export type PaneArrangement = Readonly<z.infer<typeof paneArrangement>>;
+
 const pane = z.strictObject({
+  ...paneArrangement.shape,
   label: z.string(),
   purpose: z.string(),
   draws: refs,
@@ -150,53 +162,6 @@ const pane = z.strictObject({
   body: ref.optional(),
   history: z.strictObject({ receipts: ref.optional() }).optional(),
 });
-export type LayoutJson =
-  | { readonly kind: "pane"; readonly id: string }
-  | { readonly kind: "gate"; readonly when: GateWhen; readonly child: LayoutJson }
-  | {
-      readonly kind: "split";
-      readonly id: string;
-      readonly axis: "h" | "v";
-      readonly size: number;
-      readonly children: readonly LayoutJson[];
-      readonly sized?: "start" | "end";
-      readonly minSize?: number;
-      readonly maxSize?: number;
-      readonly minOtherSize?: number;
-      readonly persist?: string;
-      readonly rails?: Partial<
-        Record<"start" | "end", { readonly title: string; readonly collapseBelow?: number }>
-      >;
-    };
-const layout: z.ZodType<LayoutJson> = z.lazy(() =>
-  z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("pane"), id: ref }),
-    z.strictObject({ kind: z.literal("gate"), when: gateWhenSchema, child: layout }),
-    z.strictObject({
-      kind: z.literal("split"),
-      id: ref,
-      axis: z.enum(["h", "v"]),
-      size: z.number().positive(),
-      children: z.array(layout).min(2),
-      sized: z.enum(["start", "end"]).optional(),
-      minSize: z.number().nonnegative().optional(),
-      maxSize: z.number().positive().optional(),
-      minOtherSize: z.number().nonnegative().optional(),
-      persist: ref.optional(),
-      rails: z
-        .strictObject({
-          start: z
-            .strictObject({ title: z.string(), collapseBelow: z.number().nonnegative().optional() })
-            .optional(),
-          end: z
-            .strictObject({ title: z.string(), collapseBelow: z.number().nonnegative().optional() })
-            .optional(),
-        })
-        .optional(),
-    }),
-  ]),
-);
-
 /** Shape decoding only. A owns semantic reference/slot linking and atomic admission.
  * All references are local table keys, except catalog entry ids and contract refs.
  * No function, schema instance, implicit codec, or inferred catalog axis is data. */
@@ -262,7 +227,6 @@ export const RouteGraphJson = z.strictObject({
   /** Verb ids on the band, the first primary. A verb is on the band or in exactly one pane. */
   band: refs.optional(),
   panes: z.record(ref, pane),
-  layout,
   stages: z.record(ref, z.strictObject({ word: z.string(), panes: refs, verbs: refs })),
   stageOrder: refs,
   predicates: z.record(ref, ref),
@@ -317,7 +281,7 @@ export type RouteGraphWire = Immutable<z.output<typeof RouteGraphWire>>;
 export type RouteStateGraph = Pick<RouteGraphJson, "fields" | "work">;
 /** Keep gate linking neutral: a Pod declaration must not pull in the executable catalog. */
 export function linkRouteGates(
-  data: Pick<RouteGraphWire, "key" | "version" | "layout" | "fields" | "subject" | "panes">,
+  data: Pick<RouteGraphWire, "key" | "version" | "fields" | "subject" | "panes">,
   schemas: Readonly<Record<string, z.ZodType>>,
 ): RouteDiagnostic[] {
   const errors: RouteDiagnostic[] = [];
@@ -332,29 +296,18 @@ export function linkRouteGates(
       source: null,
       code: "reference",
     });
-  const walk = (node: LayoutJson, path: string) => {
-    if (node.kind === "pane") {
-      if (!Object.hasOwn(data.panes, node.id))
-        fail(`${path}.id`, node.id, "declared pane", "Unknown pane");
-    } else if (node.kind === "split")
-      node.children.forEach((child, i) => walk(child, `${path}.children.${i}`));
-    else {
-      const condition = node.when;
-      const field = condition === "subject" ? undefined : data.fields[condition.field];
-      const schema = field && "schema" in field ? schemas[field.schema] : undefined;
-      const valid =
-        condition === "subject" ? !!data.subject : !!schema?.safeParse(condition.value).success;
-      if (!valid)
-        fail(
-          `${path}.when`,
-          condition === "subject" ? "subject" : condition.field,
-          "declared field value",
-          "Gate must name a declared subject or an accepted field value",
-        );
-      walk(node.child, `${path}.child`);
-    }
-  };
-  walk(data.layout, "layout");
+  for (const [id, { when }] of Object.entries(data.panes)) {
+    if (!when) continue;
+    const field = when === "subject" ? undefined : data.fields[when.field];
+    const schema = field && "schema" in field ? schemas[field.schema] : undefined;
+    if (when === "subject" ? !data.subject : !schema?.safeParse(when.value).success)
+      fail(
+        `panes.${id}.when`,
+        when === "subject" ? "subject" : when.field,
+        "declared field value",
+        "Gate must name a declared subject or an accepted field value",
+      );
+  }
   return errors;
 }
 export type FieldJson = RouteGraphJson["fields"][string];

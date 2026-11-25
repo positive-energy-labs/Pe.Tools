@@ -147,7 +147,6 @@ const familiesProbe = declareRoute({
       draw: (ctx) => scrollBody(<output data-families-probe="">{ctx.page.read().focus}</output>),
     },
   },
-  layout: { kind: "pane", id: "probe" },
 });
 function FamiliesProbe() {
   return (

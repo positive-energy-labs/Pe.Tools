@@ -49,37 +49,19 @@ export const module = route({
       draw: draw("scroll", () => import("../../src/duct-loss/panes.tsx"), "WheelBody"),
     },
     inputs: {
+      column: "end",
+      width: 320,
       title: "Inputs",
       purpose: "Type a duct and read its loss",
       body: "scroll",
       draw: draw("scroll", () => import("../../src/duct-loss/panes.tsx"), "InputsBody"),
     },
     charts: {
+      height: 360,
       title: "Charts",
       purpose: "Inspect the friction law",
       body: "scroll",
       draw: draw("scroll", () => import("../../src/duct-loss/panes.tsx"), "ChartsBody"),
     },
-  },
-  layout: {
-    kind: "split",
-    axis: "v",
-    id: "calc",
-    size: 360,
-    sized: "end",
-    children: [
-      {
-        kind: "split",
-        axis: "h",
-        id: "top",
-        size: 320,
-        sized: "end",
-        children: [
-          { kind: "pane", id: "wheel" },
-          { kind: "pane", id: "inputs" },
-        ],
-      },
-      { kind: "pane", id: "charts" },
-    ],
   },
 });

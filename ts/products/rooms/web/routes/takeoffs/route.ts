@@ -2,7 +2,7 @@ import { z } from "zod";
 import { routeStatePatchSchema } from "@pe/agent-contracts";
 import { handle } from "@pe/agent-contracts/handle";
 import { product, takeoffsWork } from "@pe/rooms-contract/product";
-import { paneLayout, type ContextOf, type Verbs } from "@pe/web-kernel/route";
+import { type ContextOf, type Verbs } from "@pe/web-kernel/route";
 import { draw } from "@pe/web-kernel/route/draw";
 import { screen } from "@pe/web-kernel/route/screen";
 
@@ -91,6 +91,5 @@ export const module = screen(
         draw: adoptionBody,
       },
     },
-    layout: paneLayout("adoption"),
   },
 );

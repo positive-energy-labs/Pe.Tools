@@ -8,7 +8,7 @@ import type { PlaneViewport } from "@pe/agent-contracts";
 import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture";
 import { z } from "zod";
 import { localField, picturePose } from "@pe/agent-contracts/route";
-import { route, paneLayout, scrollBody, split } from "@pe/web-kernel/route";
+import { route, scrollBody } from "@pe/web-kernel/route";
 import {
   subjectCode,
   uniqueIdSchema,
@@ -65,6 +65,8 @@ const directory = {
   satellites: [],
 } as const;
 const main = {
+  column: "start",
+  width: 320,
   title: "Pipes",
   purpose: "List pipes",
   body: "scroll",
@@ -83,7 +85,6 @@ const pod = route({
   fields: {},
   picture,
   panes: { main },
-  layout: split("h", ["main", "picture"], { id: "pipes", size: 320, sized: "start" }),
 });
 
 test("a route that declares `picture` gets the kernel's picture pane; one it places itself is not added twice", () => {
@@ -106,7 +107,6 @@ test("a route that declares `picture` gets the kernel's picture pane; one it pla
       fields: { layers: localField(z.string(), "", "query") },
       picture,
       panes: { main },
-      layout: paneLayout("main"),
     }),
   ).toThrow(/layers/);
   const placed = route({
@@ -126,10 +126,9 @@ test("a route that declares `picture` gets the kernel's picture pane; one it pla
         draw: main.draw as never,
       },
     },
-    layout: paneLayout("view"),
   });
   expect(Object.keys(placed.spec.panes)).toEqual(["main", "view"]);
-  // Both author specimens declare `picture` and leave it out of their layout: the pane is still the route's.
+  // A route can leave the picture pane to the kernel.
   const unplaced = route({
     key: "pod-unplaced",
     name: "Pipes",
@@ -138,7 +137,6 @@ test("a route that declares `picture` gets the kernel's picture pane; one it pla
     fields: {},
     picture,
     panes: { main },
-    layout: paneLayout("main"),
   });
   expect(unplaced.data.panes).toHaveProperty("picture");
   // No picture declared, no pane.
@@ -150,7 +148,6 @@ test("a route that declares `picture` gets the kernel's picture pane; one it pla
       directory,
       fields: {},
       panes: { main },
-      layout: paneLayout("main"),
     }).spec.panes,
   ).not.toHaveProperty("picture");
 });

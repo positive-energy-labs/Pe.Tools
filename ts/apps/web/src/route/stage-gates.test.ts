@@ -3,23 +3,32 @@ import { contract } from "@pe/agent-contracts/handle";
 import { expect, test, vi } from "vite-plus/test";
 import { z } from "zod";
 import { field, hostRead } from "@pe/agent-contracts/route";
-import { when, split, route, scrollBody } from "@pe/web-kernel/route";
+import { when, route, scrollBody } from "@pe/web-kernel/route";
 import { mountTypedRoute } from "../shell/typed-mount";
 import { workFingerprintSchema } from "@pe/agent-contracts";
 import { module as ducts } from "@pe/duct-systems-web/route";
+import { module as chat } from "../chat/route";
+import { module as pods } from "../pods/route";
+import { module as settings } from "../settings/route";
 
 const fields = { stage: field(z.enum(["closed", "open"]), "closed", "stage", "push") };
 function typeWitness() {
   // @ts-expect-error the value must belong to this field's enum
-  when(fields, "stage", "nope", "detail");
+  when(fields, "stage", "nope");
   // @ts-expect-error the field must exist
-  when(fields, "missing", "open", "detail");
+  when(fields, "missing", "open");
 }
 void typeWitness;
 
-test("wire preserves the ducts subject gates and declares stage roles", () => {
-  expect(ducts.data.layout).toEqual(ducts.spec.layout);
-  expect(JSON.stringify(ducts.data.layout).match(/"when":"subject"/g)).toHaveLength(2);
+test("wire publishes pane gates and stage roles without a route tree", () => {
+  for (const route of [ducts, chat, pods, settings]) expect(route.data).not.toHaveProperty("layout");
+  expect(chat.data.panes.threads?.width).toBe(300);
+  expect(pods.data.panes.members?.width).toBe(300);
+  expect(settings.data.panes.sheet?.width).toBe(320);
+  expect(Object.keys(ducts.data.panes).filter((id) => ducts.data.panes[id]?.when)).toEqual([
+    "e-sidebar",
+    "e-rules",
+  ]);
   expect(ducts.data.fields.stage?.role).toBe("stage");
   for (const key of ["stages", "stageOrder", "predicates"])
     expect(ducts.data).not.toHaveProperty(key);
@@ -45,20 +54,11 @@ test("closed gates acquire no pane read; closing releases it and shared reads su
     needs: "host",
     directory: ducts.data.directory,
     fields,
-    panes: { always: pane(shared), detail: pane(detail), duplicate: pane(shared) },
-    layout: split(
-      "h",
-      [
-        "always",
-        when(
-          fields,
-          "stage",
-          "open",
-          split("v", ["detail", "duplicate"], { id: "inside", size: 200 }),
-        ),
-      ],
-      { id: "outside", size: 200 },
-    ),
+    panes: {
+      always: pane(shared),
+      detail: { ...pane(detail), when: when(fields, "stage", "open") },
+      duplicate: { ...pane(shared), when: when(fields, "stage", "open") },
+    },
   });
   const stopped = vi.fn(),
     sharedStopped = vi.fn();

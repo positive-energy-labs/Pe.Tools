@@ -20,7 +20,6 @@ import { TypedChrome } from "#/frame/chrome";
 import { settled } from "../test-journey";
 import type { UseSource } from "@pe/agent-contracts/route";
 import { route } from "@pe/web-kernel/route/typed-route";
-import { paneLayout } from "@pe/web-kernel/route";
 import { RouteVisibility } from "@pe/web-kernel/route/activity";
 
 const call = vi.hoisted(() =>
@@ -46,7 +45,6 @@ const roomsProbe = (
         draw: () => scrollBody(<p>Rooms body</p>),
       },
     },
-    layout: paneLayout("roster"),
   });
 /** A Place's mount over a held rooms read: `frames` collects each read's deliver. */
 function held(

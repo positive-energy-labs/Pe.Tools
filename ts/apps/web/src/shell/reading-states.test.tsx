@@ -56,6 +56,8 @@ const probe = route({
   reads: { choices },
   panes: {
     chooser: {
+      column: "start",
+      width: 320,
       title: "Chooser",
       purpose: "Choose what the core reads",
       read: choices,
@@ -82,18 +84,6 @@ const probe = route({
       body: "scroll",
       draw: (ctx: Core) => scrollBody(`two: ${ctx.value.value.rows.length}`),
     },
-  },
-  layout: {
-    kind: "split",
-    axis: "h",
-    id: "probe",
-    size: 320,
-    sized: "end",
-    children: [
-      { kind: "pane", id: "chooser" },
-      { kind: "pane", id: "one" },
-      { kind: "pane", id: "two" },
-    ],
   },
 });
 

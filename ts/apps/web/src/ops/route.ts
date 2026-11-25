@@ -2,7 +2,6 @@ import * as contracts from "./contract.ts";
 import type { ContextOf, Verbs } from "@pe/web-kernel/route";
 import { handle } from "@pe/agent-contracts/handle";
 import { read, localField, subjectSchema, hostRead } from "@pe/agent-contracts/route";
-import { paneLayout } from "@pe/web-kernel/route";
 import { z } from "zod";
 import { route, oneName } from "@pe/web-kernel/route";
 import { draw } from "@pe/web-kernel/route/draw";
@@ -74,5 +73,4 @@ export const module = route({
     "action.read": { handle: handle("action.read"), label: "Read receipt" },
     "action.cancel": { handle: handle("action.cancel"), label: "Cancel action" },
   },
-  layout: paneLayout("main"),
 });

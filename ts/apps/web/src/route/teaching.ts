@@ -1,5 +1,6 @@
 import { declaredTeaching, type TeachingLayout } from "@pe/kit/lang/teach";
 import { graphTeaching } from "@pe/kit";
+import { arrange } from "../frame/arrange";
 import { publicRoutes } from "./route-discovery";
 import { tutorialProducts } from "./tutorial-products.generated";
 export const SHELL_REGIONS = {
@@ -31,5 +32,7 @@ export const tutorialProduct = (pathname: string) => {
 /** Single SPA index knows no requested route. First hydration always matches its public shell. */
 export const referenceTeaching = (pathname: string) => {
   const route = publicRoutes.byAddress(pathname);
-  return route ? graphTeaching(route.typed.data) : STARTUP_TEACHING;
+  return route
+    ? graphTeaching({ ...route.typed.data, layout: arrange(route.typed.spec.panes) })
+    : STARTUP_TEACHING;
 };

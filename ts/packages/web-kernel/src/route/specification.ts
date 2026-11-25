@@ -1,6 +1,6 @@
 import type {
   Immutable,
-  LayoutJson,
+  PaneArrangement,
   RouteGraphWire as RouteGraphJson,
   RouteStatePatch,
   RouteStateSpec,
@@ -121,7 +121,7 @@ export type Specification<
     args(page: AdmittedPage<F & NoInfer<Q>>): unknown;
   };
   /*
-   * ADR 0035 rule 1: the five slots are `subject` (above), `sheet`, `picture`, `goal` and `layout`
+   * ADR 0035 rule 1: the five slots are `subject` (above), `sheet`, `picture`, `goal` and the declared panes
    * (below), plus `query` and `title(ctx)`. Types are inferred from the declaration, never
    * generated (rule 4). The kernel seams that fill each slot live in `./slots/<slot>/`; until a
    * slice lands, a seam throws `not implemented: slice N`. `fields` stands until slice 10 moves the
@@ -176,7 +176,7 @@ export type Specification<
     Record<string, HostRead & { args(page: AdmittedPage<F & NoInfer<Q>>): unknown }>
   >;
   panes: {
-    readonly [K in keyof Reads]: {
+    readonly [K in keyof Reads]: PaneArrangement & {
       title: string;
       purpose: string;
       subjectList?: true;
@@ -197,14 +197,14 @@ export type Specification<
         >,
       ): PaneBindings;
     } & PaneBody<
-      DrawContext<
-        ReadData<Reads[K]>,
-        F & NoInfer<Q>,
-        z.output<W>,
-        z.output<Edit>,
-        HandlesOf<NoInfer<V>>
-      >
-    >;
+        DrawContext<
+          ReadData<Reads[K]>,
+          F & NoInfer<Q>,
+          z.output<W>,
+          z.output<Edit>,
+          HandlesOf<NoInfer<V>>
+        >
+      >;
   };
   edits?: {
     work: W | RouteStateSpec<W>;
@@ -229,5 +229,4 @@ export type Specification<
   };
   /** The verbs the shell draws on the band, the first primary. */
   band?: readonly (keyof NoInfer<V> & string)[];
-  layout: LayoutJson;
 };

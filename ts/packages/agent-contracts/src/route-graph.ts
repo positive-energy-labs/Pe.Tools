@@ -267,7 +267,6 @@ export interface RouteGraph<P = Record<string, unknown>, W = unknown> {
   /** The verb every pane head's refresh runs (a host cache read again); absent, it re-reads the pane's draws. Never a stage verb. */
   refresh?: string;
   panes: Readonly<Record<string, PaneDecl>>;
-  layout: LayoutNode;
   stages: Readonly<Record<string, StageDecl>>;
   /**
    * What Target the kernel resolves before the route acts, with the old manifest's values and
@@ -345,7 +344,6 @@ export interface RouteGraphJson {
   readonly readings: Readonly<Record<string, GraphJsonObject>>;
   readonly verbs: Readonly<Record<string, GraphJsonObject>>;
   readonly panes: Readonly<Record<string, GraphJsonObject>>;
-  readonly layout: GraphJsonObject;
   readonly stages: Readonly<Record<string, GraphJsonObject>>;
   readonly needs?: RouteGraph["needs"];
   readonly optionalTarget?: RouteGraph["optionalTarget"];
@@ -427,7 +425,6 @@ export interface RouteGraphRefusal {
     | "missing-pane"
     | "missing-reading"
     | "missing-verb"
-    | "unknown-gate"
     | "chord-conflict"
     | "missing-segment"
     | "reserved-verb"
@@ -681,46 +678,6 @@ export function validateRouteGraph<P, W>(
       else if (family.segment !== null && unwrapSchema(held).type !== "record")
         refuse("missing-segment", path, `Work '${name}' must be a keyed record of cells`);
     }
-    const seen = new Set<LayoutNode>();
-    const walk = (node: LayoutNode) => {
-      if (seen.has(node)) {
-        refuse(
-          "invalid-graph",
-          "layout",
-          "Layout must be a tree, without repeated nodes or cycles",
-        );
-        return;
-      }
-      seen.add(node);
-      switch (node.kind) {
-        case "pane":
-          if (!Object.hasOwn(graph.panes, node.id))
-            refuse("missing-pane", "layout", `Unknown pane '${node.id}'`);
-          break;
-        case "gate":
-          if (typeof node.when === "object") {
-            const field = graph.fields[node.when.field];
-            if (!field || !("schema" in field) || !field.schema.safeParse(node.when.value).success)
-              refuse("unknown-gate", "layout", `Invalid field gate '${node.when.field}'`);
-          } else if (node.when === "subject" && graph.subjectField) {
-            // The subject gate is data, independent of executable stage/predicate ids.
-          } else if (
-            !Object.hasOwn(graph.stages, node.when) &&
-            !Object.hasOwn(graph.predicates ?? {}, node.when)
-          )
-            refuse("unknown-gate", "layout", `Unknown stage or predicate '${node.when}'`);
-          walk(node.child);
-          break;
-        case "split":
-          if (node.children.length < 2)
-            refuse("invalid-graph", "layout", `Split '${node.id}' needs two children`);
-          for (const child of node.children) walk(child);
-          break;
-        default:
-          refuse("invalid-graph", "layout", "Unknown layout node kind");
-      }
-    };
-    walk(graph.layout);
     const stages = Object.keys(graph.stages);
     const order = graph.stageOrder ?? stages;
     if (

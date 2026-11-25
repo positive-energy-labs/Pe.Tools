@@ -58,12 +58,12 @@ const anchor = (node: TeachingLayout, side: PaneSide): string =>
   "axis" in node ? anchor(node[side], side) : node.id;
 
 function project(
-  layout: LayoutNode | RouteGraphWire["layout"],
+  layout: LayoutNode,
   panes: GraphLayoutViewProps["panes"],
   verbs: RouteGraphWire["verbs"] = {},
 ) {
   const bindings: Binding[] = [];
-  const visit = (node: LayoutNode | RouteGraphWire["layout"]): TeachingLayout => {
+  const visit = (node: LayoutNode): TeachingLayout => {
     if (node.kind === "gate") return visit(node.child); // Only open gates survive reduction.
     if (node.kind === "pane") {
       const declared = panes[node.id];
@@ -140,7 +140,7 @@ export function graphTeaching({
   verbs,
   band,
 }: {
-  layout: LayoutNode | RouteGraphWire["layout"];
+  layout: LayoutNode;
   panes: GraphLayoutViewProps["panes"];
   verbs: RouteGraphWire["verbs"];
   band: readonly string[];

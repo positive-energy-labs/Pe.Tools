@@ -1153,7 +1153,6 @@ test.each(["accepted", "refused"] as const)(
             draw: () => scrollBody(null),
           },
         },
-        layout: { kind: "pane", id: "main" },
       });
       const m = j.mount(false, {}, {}, module);
       await vi.waitFor(() => expect(m.owner()?.absent).toBe(true));
@@ -1237,7 +1236,6 @@ test("JZ audit a read refuses malformed HTTP Value data and recovers without exp
         draw: () => scrollBody(null),
       },
     },
-    layout: { kind: "pane", id: "main" },
   });
   const source: UseSource = {
     kind: "use",

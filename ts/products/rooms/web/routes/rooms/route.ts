@@ -5,7 +5,7 @@ import { targetFocus } from "@pe/agent-contracts/route";
 import { sheetCells } from "@pe/agent-contracts/product";
 import type { SheetBinding } from "@pe/agent-contracts/slots";
 import { product, regionCode, regionId, ROOM_FIELDS, roomsWork } from "@pe/rooms-contract/product";
-import { fillBody, scrollBody, split, type ContextOf, type Verbs } from "@pe/web-kernel/route";
+import { fillBody, scrollBody, type ContextOf, type Verbs } from "@pe/web-kernel/route";
 import { draw } from "@pe/web-kernel/route/draw";
 import { screen } from "@pe/web-kernel/route/screen";
 
@@ -147,6 +147,9 @@ export const module = screen(
   {
     panes: {
       roster: {
+        column: "start",
+        width: 520,
+        minWidth: 320,
         subjectList: true as const,
         title: "Rooms",
         purpose: "Choose a plan and its rooms",
@@ -162,6 +165,8 @@ export const module = screen(
         draw: () => fillBody(null),
       },
       fields: {
+        column: "start",
+        height: 320,
         title: "Fields",
         purpose: "State each room's fields",
         kernel: "sheet" as const,
@@ -169,15 +174,5 @@ export const module = screen(
         draw: () => scrollBody(null),
       },
     },
-    layout: split(
-      "h",
-      [split("v", ["roster", "fields"], { id: "rooms-side", size: 320, sized: "end" }), "plan"],
-      {
-        id: "rooms-layout",
-        size: 520,
-        sized: "start",
-        minSize: 320,
-      },
-    ),
   },
 );

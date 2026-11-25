@@ -135,7 +135,6 @@ test.each([
     },
     picture: undefined,
     title: undefined,
-    layout: { kind: "pane", id: "unused" },
   } as const;
   const module: TypedRoute =
     key === "duct-systems"

@@ -2,7 +2,6 @@ import * as contracts from "./contract.ts";
 import type { ContextOf, Verbs } from "@pe/web-kernel/route";
 import { handle } from "@pe/agent-contracts/handle";
 import { read, field, subjectSchema, hostRead } from "@pe/agent-contracts/route";
-import { paneLayout } from "@pe/web-kernel/route";
 import { z } from "zod";
 import { route, oneName, nameOf } from "@pe/web-kernel/route";
 import { draw } from "@pe/web-kernel/route/draw";
@@ -73,5 +72,4 @@ export const module = route({
       input: ({ page }, binding) => ({ slug: nameOf(page.page), binding }),
     },
   },
-  layout: paneLayout("main"),
 });

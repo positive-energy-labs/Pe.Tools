@@ -40,7 +40,8 @@ test.each(Object.keys(routeRegistry).sort())(
     const module = routeRegistry[key]!.module;
     const declared = RouteGraphJson.parse(module.data);
     const projection = projectRouteRead(hostRoutes[key]!.host);
-    expect(projection.layout).toEqual(declared.layout);
+    expect(projection.panes).toEqual(declared.panes);
+    expect(projection).not.toHaveProperty("layout");
     for (const [id, verb] of Object.entries(module.data.verbs)) {
       const command = Object.entries(commands).find(([key]) => key === verb.entry)?.[1];
       if (command) expect(projection.verbs[id]!.input).toEqual(z.toJSONSchema(command.input));

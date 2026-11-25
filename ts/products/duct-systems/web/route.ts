@@ -8,7 +8,6 @@ import { DUCTS_DETAIL_LIMIT, ductDetailLimitMessage } from "@pe/duct-systems-con
 import { ductSystemsWork, product } from "@pe/duct-systems-contract/product";
 import { ductsCalcEditsSchema } from "@pe/ducts-contract/duct-inputs";
 import { editPatches } from "@pe/ducts-domain/calc/edits";
-import { split, whenSubject } from "@pe/web-kernel/route";
 import { screen } from "@pe/web-kernel/route/screen";
 import { draw } from "@pe/web-kernel/route/draw";
 import { fillBody, scrollBody } from "@pe/web-kernel/route/body";
@@ -61,6 +60,12 @@ const evidence = (
 });
 const panes = {
   "e-systems": {
+    column: "start" as const,
+    width: 420,
+    minWidth: 280,
+    maxWidth: 760,
+    fold: "Systems",
+    height: 240,
     subjectList: true,
     title: "Systems",
     purpose: "Choose a system to inspect",
@@ -70,6 +75,8 @@ const panes = {
     draw: draw("scroll", drawings, "SystemsPane"),
   },
   "e-sidebar": {
+    column: "start" as const,
+    when: "subject" as const,
     title: "System tree",
     purpose: "Inspect the opened systems and their runs",
     bindings,
@@ -77,6 +84,8 @@ const panes = {
     draw: draw("scroll", drawings, "TreePane"),
   },
   "e-rules-all": {
+    column: "start" as const,
+    height: 176,
     title: "All-systems rules",
     purpose: "Price every read fitting type",
     bindings,
@@ -84,6 +93,8 @@ const panes = {
     draw: draw("scroll", drawings, "AllRulesBody"),
   },
   "e-rules": {
+    column: "start" as const,
+    when: "subject" as const,
     title: "This system’s rules",
     purpose: "Review fitting rules for the opened systems",
     bindings,
@@ -91,6 +102,7 @@ const panes = {
     draw: draw("scroll", drawings, "RulesBody"),
   },
   "e-picture": {
+    minWidth: 360,
     title: "Picture",
     purpose: "Inspect the model or schematic",
     bindings,
@@ -100,6 +112,8 @@ const panes = {
     draw: () => fillBody(null),
   },
   design: {
+    column: "start" as const,
+    height: 220,
     title: "Design",
     purpose: "Stage the design criteria and friction rate over the firm file",
     kernel: "sheet",
@@ -107,6 +121,11 @@ const panes = {
     draw: () => scrollBody(null),
   },
   "e-inbox": {
+    column: "end" as const,
+    width: 340,
+    minWidth: 260,
+    maxWidth: 520,
+    fold: "Rulings",
     title: "Rulings",
     purpose: "Review assumptions and planned writes",
     bindings,
@@ -164,52 +183,6 @@ export const module = screen(
   {
     overlay: overlay(drawings, "NetworkPicture"),
     panes,
-    layout: split(
-      "h",
-      [
-        split(
-          "v",
-          [
-            split("v", ["e-systems", whenSubject("e-sidebar")], {
-              id: "scope-upper",
-              size: 240,
-              sized: "start",
-            }),
-            split(
-              "v",
-              [
-                split("v", ["e-rules-all", whenSubject("e-rules")], {
-                  id: "scope-lower",
-                  size: 176,
-                  sized: "start",
-                }),
-                "design",
-              ],
-              { id: "design-lower", size: 220, sized: "end" },
-            ),
-          ],
-          { id: "stack", size: 300, sized: "end" },
-        ),
-        split("h", ["e-picture", "e-inbox"], {
-          id: "drawing",
-          size: 340,
-          sized: "end",
-          minSize: 260,
-          maxSize: 520,
-          minOtherSize: 360,
-          rails: { end: { title: "Rulings" } },
-        }),
-      ],
-      {
-        id: "sidebar",
-        size: 420,
-        sized: "start",
-        minSize: 280,
-        maxSize: 760,
-        minOtherSize: 400,
-        rails: { start: { title: "Systems" } },
-      },
-    ),
   },
 );
 export const ductsData = module.data;

@@ -1,5 +1,5 @@
 // Test-only declarative graph for the retained admitted-kernel contract.
-import { manyField, pane, split, type RouteGraph } from "@pe/agent-contracts";
+import { manyField, type RouteGraph } from "@pe/agent-contracts";
 import { z } from "zod";
 import { field } from "../../../../packages/agent-contracts/src/route-field";
 import type { RouteDeclaration } from "../../../../packages/agent-contracts/src/route-field.ts";
@@ -135,12 +135,6 @@ export const ductLossGraph: RouteGraph<DuctLossPage, null> = {
       verbs: [],
     },
   },
-  layout: split(
-    "calc",
-    { axis: "v", sized: "end", size: 360 },
-    split("top", { axis: "h", sized: "end", size: 320 }, pane("wheel"), pane("inputs")),
-    pane("charts"),
-  ),
   stages: {
     calculate: {
       word: "Calculating",

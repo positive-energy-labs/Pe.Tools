@@ -1,4 +1,3 @@
-import { paneLayout } from "@pe/web-kernel/route";
 import { route } from "@pe/web-kernel/route";
 import { draw } from "@pe/web-kernel/route/draw";
 export const module = route({
@@ -29,5 +28,4 @@ export const module = route({
       draw: draw("scroll", () => import("./mount"), "DesignSystemBody"),
     },
   },
-  layout: paneLayout("main"),
 });

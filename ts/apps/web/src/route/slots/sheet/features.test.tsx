@@ -448,7 +448,6 @@ test.each(["ready", "stale"] as const)(
         },
       },
       sheet: { bindings: { velocity: ductsSettings["setting.ducts.velocitySupplyFpm"]! } },
-      layout: { kind: "pane", id: "sheet" },
     });
     const base = createFixtureWorkDoor(ductSystems.work, {});
     const sent: unknown[] = [];

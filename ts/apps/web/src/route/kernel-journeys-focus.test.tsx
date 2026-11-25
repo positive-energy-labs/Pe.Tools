@@ -133,7 +133,6 @@ test("S6 the route publishes its roster while a declared alone image is held", a
         draw: () => scrollBody(null),
       },
     },
-    layout: { kind: "pane", id: "main" },
   });
   const packet = (data: string) => ({
     key: data,
@@ -967,7 +966,6 @@ test("JM H17 browse an optional host route without a pin, then refuse malformed 
           ),
       },
     },
-    layout: { kind: "pane", id: "main" },
   });
   const stamp = workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`);
   const history = createMemoryEntryHistory({ initialEntries: ["/"] });
@@ -1079,7 +1077,6 @@ test("JZ B02 undo follows focus between typed routes, portal and hidden pane; te
             ),
         },
       },
-      layout: { kind: "pane", id: "main" },
     });
   const a = make("jz-a"),
     b = make("jz-b");
@@ -1884,7 +1881,6 @@ test("JZ E8-12 close a Place clears a capacity refusal and permits another Place
         draw: () => scrollBody(<p>Families body</p>),
       },
     },
-    layout: { kind: "pane", id: "main" },
   });
   const root = createRootRoute({
     component: () => (
@@ -2095,7 +2091,6 @@ test.each(["Fans", "Ducts"] as const)(
             draw: () => scrollBody(<p>Subject detail</p>),
           },
         },
-        layout: { kind: "pane", id: pane },
       });
       const mount = mounts.mountTypedRoute(
         module,
@@ -2169,7 +2164,6 @@ test("JZ audit named subject choices preserve all none add and toggle without ra
         draw: () => scrollBody(<p>Subject choice surface</p>),
       },
     },
-    layout: { kind: "pane", id: "detail" },
   });
   const unknown = stableFanKey({ uniqueId: "unknown-roster-audit", portIndex: 0 });
   let seq = 0,
@@ -2334,7 +2328,6 @@ test("JZ audit optional document pins retain exact source authority and retire r
           ),
       },
     },
-    layout: { kind: "pane", id: "main" },
   });
   const history = createMemoryEntryHistory({ initialEntries: ["/"] });
   const address = admittedRouterAddress(history);

@@ -5,9 +5,9 @@ import { bare } from "./route-field.ts";
 import { canonicalRouteJson } from "./route-graph.ts";
 import {
   RouteGraphJson,
+  linkRouteGates,
   type RouteDiagnostic,
   type ReadingDependencies,
-  type LayoutJson,
 } from "./route-kernel-data.ts";
 import type { SchemaTable } from "./route-kernel-page.ts";
 import { routeWorkSubject } from "./route-work-subject.ts";
@@ -550,32 +550,7 @@ export function linkRouteBodies(
       list(data.verbs, pane.verbs.allowed, `${path}.verbs.allowed`, "verb");
     } else list(data.verbs, pane.verbs, `${path}.verbs`, "verb");
   }
-  const layoutIds = new Set<string>();
-  const layout = (node: LayoutJson, path: string) => {
-    if (node.kind === "pane") reference(data.panes, node.id, `${path}.id`, "pane");
-    else if (node.kind === "gate") {
-      if (node.when === "subject") {
-        if (!data.subject)
-          fail(`${path}.when`, "subject", "subject declaration", "Subject gate requires a subject");
-      } else {
-        const field = data.fields[node.when.field];
-        const schema = field && "schema" in field ? bindings.schemas[field.schema] : undefined;
-        if (!schema?.safeParse(node.when.value).success)
-          fail(
-            `${path}.when`,
-            node.when.field,
-            "declared field value",
-            "Gate must name a field and a value accepted by its schema",
-          );
-      }
-      layout(node.child, `${path}.child`);
-    } else {
-      if (layoutIds.has(node.id)) fail(`${path}.id`, node.id, "unique split", "Duplicate split id");
-      layoutIds.add(node.id);
-      node.children.forEach((child, i) => layout(child, `${path}.children.${i}`));
-    }
-  };
-  layout(data.layout, "layout");
+  errors.push(...linkRouteGates(data, bindings.schemas));
   if (
     canonicalRouteJson([...data.stageOrder].sort()) !==
     canonicalRouteJson(Object.keys(data.stages).sort())

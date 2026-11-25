@@ -29,7 +29,6 @@ const probe = route({
       draw: () => scrollBody(<span data-subject={type}>Type</span>),
     },
   },
-  layout: { kind: "pane", id: "main" },
 });
 
 async function openRoute() {

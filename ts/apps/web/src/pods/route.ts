@@ -4,7 +4,8 @@ import { handle } from "@pe/agent-contracts/handle";
 import { read, field, subjectSchema, hostRead } from "@pe/agent-contracts/route";
 import { z } from "zod";
 import { memberWork, settingsRouteState, type Immutable } from "@pe/agent-contracts";
-import { route, split } from "@pe/web-kernel/route";
+import { route } from "@pe/web-kernel/route";
+import { scrollBody } from "@pe/web-kernel/route/body";
 import { draw } from "@pe/web-kernel/route/draw";
 
 import {
@@ -87,6 +88,8 @@ export const module = route({
       draw: draw("scroll", () => import("./fields.tsx"), "MemberFields"),
     },
     members: {
+      column: "start",
+      width: 300,
       subjectList: true,
       title: "Members",
       purpose: "Browse installed Pod members",
@@ -94,7 +97,17 @@ export const module = route({
       body: "scroll",
       draw: draw("scroll", () => import("./drawing.tsx"), "Members"),
     },
+    goal: {
+      title: "Goal",
+      purpose: "See what remains before a run",
+      kernel: "goal",
+      body: "scroll",
+      height: 240,
+      draw: () => scrollBody(null),
+    },
     runs: {
+      column: "end",
+      width: 320,
       title: "Runs",
       purpose: "Inspect member or Pod runs",
       body: "scroll",
@@ -153,16 +166,4 @@ export const module = route({
     },
   },
   band: ["open", "adopt", "save", "saveNew"],
-  layout: split(
-    "h",
-    [
-      "members",
-      split(
-        "v",
-        ["sheet", split("h", ["goal", "runs"], { id: "pods-results", size: 320, sized: "start" })],
-        { id: "pods-detail", size: 240, sized: "end" },
-      ),
-    ],
-    { id: "pods-main", size: 300, sized: "start" },
-  ),
 });

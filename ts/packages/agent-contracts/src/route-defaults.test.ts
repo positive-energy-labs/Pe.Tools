@@ -1,7 +1,7 @@
 import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { field } from "./route-field.ts";
-import { defineRouteGraph, pane, projectRouteGraph, validateRouteGraph } from "./route-graph.ts";
+import { defineRouteGraph, projectRouteGraph, validateRouteGraph } from "./route-graph.ts";
 
 const declaration = {
   key: "example",
@@ -23,7 +23,6 @@ const declaration = {
   readings: {},
   verbs: {},
   panes: { detail: { label: "Detail", purpose: "Inspect the item", draws: ["item"] } },
-  layout: pane("detail"),
   stages: { inspect: { word: "Inspecting" } },
 } as const;
 

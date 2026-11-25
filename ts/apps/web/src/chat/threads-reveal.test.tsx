@@ -11,7 +11,9 @@ import { GraphLayoutView } from "../../../../packages/kit/src/components/lang/gr
 import { useFrameSolve } from "#/frame/pose";
 import { RouterContextProvider, createRouter, createMemoryHistory } from "@tanstack/react-router";
 import { Route as rootRoute } from "../routes/__root";
-import { chatLayout } from "./route";
+import { module as chat } from "./route";
+import { arrange } from "../frame/arrange";
+const chatLayout = arrange(chat.spec.panes);
 import { ThreadsDrawing } from "./chat-drawing";
 import type { ChatHandle } from "./owner-ports";
 

@@ -2,7 +2,6 @@
 import type { ReadHandle } from "@pe/agent-contracts/handle";
 import { product } from "@pe/agent-contracts/product";
 import { scrollBody } from "../body.ts";
-import { paneLayout } from "../defaults.ts";
 import { screen } from "../screen.ts";
 
 const tinyDeclaration = {
@@ -30,13 +29,12 @@ const pane = {
   body: "scroll",
   draw: () => scrollBody(null),
 } as const;
-const layout = paneLayout("list");
-screen(tiny, { panes: { list: pane, detail: pane }, layout });
+screen(tiny, { panes: { list: pane, detail: pane } });
 
 // @ts-expect-error a named pane with no body
-screen(tiny, { panes: { list: pane }, layout });
+screen(tiny, { panes: { list: pane } });
 // @ts-expect-error a pane the route does not name
-screen(tiny, { panes: { list: pane, detail: pane, extra: pane }, layout });
+screen(tiny, { panes: { list: pane, detail: pane, extra: pane } });
 
 // A route as `product()` returns it is what `screen()` takes: its key, name, directory and built reads.
 declare const roster: ReadHandle<"tiny.roster", { level: string }, number>;
@@ -56,7 +54,7 @@ const declared = product({
   },
 });
 const productRoute = { ...declared.routes.tiny, focus: null };
-const drawn = screen(productRoute, { panes: { list: pane, detail: pane }, layout });
+const drawn = screen(productRoute, { panes: { list: pane, detail: pane } });
 // @ts-expect-error a product route still needs every pane drawn
-screen(productRoute, { panes: { list: pane }, layout });
+screen(productRoute, { panes: { list: pane } });
 export const used = drawn;

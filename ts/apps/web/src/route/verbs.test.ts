@@ -3,7 +3,7 @@ import { expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { module as ops } from "../ops/route";
 import { field } from "@pe/agent-contracts/route";
-import { paneLayout, route, scrollBody } from "@pe/web-kernel/route";
+import { route, scrollBody } from "@pe/web-kernel/route";
 
 /*
  * Map slice 4's falsifiers for verbs (docs/features/routes/MAP.md). The three `@ts-expect-error`
@@ -36,7 +36,6 @@ const declare = (placed: { band?: readonly "read"[]; pane?: readonly "read"[] })
         },
       },
     },
-    layout: paneLayout("main"),
   });
 
 test("a verb is in the band or in exactly one pane, or route() throws", () => {
@@ -72,7 +71,6 @@ test("a verb's handle is a catalog key, and a planned handle says how its review
       panes: {
         main: { title: "Typo", purpose: "Typo", body: "scroll", draw: () => scrollBody(null) },
       },
-      layout: paneLayout("main"),
     });
   expect(typo).toThrow("No command or route: families.reed");
 });

@@ -1,7 +1,6 @@
 import type { ContextOf, Verbs } from "@pe/web-kernel/route";
 import { handle } from "@pe/agent-contracts/handle";
 import { read, field, hostRead } from "@pe/agent-contracts/route";
-import { paneLayout } from "@pe/web-kernel/route";
 import { z } from "zod";
 import {
   familiesRouteState,
@@ -132,7 +131,6 @@ export const module = route({
       }),
     },
   },
-  layout: paneLayout("main"),
 });
 export const familiesData = module.data;
 export const familiesHostModule = module.host;

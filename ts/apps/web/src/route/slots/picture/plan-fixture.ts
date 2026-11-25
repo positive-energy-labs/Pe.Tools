@@ -1,6 +1,6 @@
 import type { PlanPicture } from "@pe/agent-contracts/slots";
 import { subjectCode } from "@pe/agent-contracts/subject-ref";
-import { paneLayout, scrollBody } from "@pe/web-kernel/route";
+import { scrollBody } from "@pe/web-kernel/route";
 import { screen } from "@pe/web-kernel/route/screen";
 
 export const planRoom = subjectCode({ keyKind: "region", key: "room" });
@@ -86,7 +86,6 @@ export function declaredPlan(raster: "ready" | "absent" | "pending" | "refused" 
           draw: () => scrollBody(null),
         },
       },
-      layout: paneLayout("picture"),
     },
   );
 }

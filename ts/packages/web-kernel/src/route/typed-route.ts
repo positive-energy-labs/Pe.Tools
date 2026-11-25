@@ -5,7 +5,6 @@ import type {
   RouteStatePatch,
   ReadingState,
   Present,
-  LayoutJson,
   InvocationToken,
   EntryContract,
   Many,
@@ -62,24 +61,14 @@ export {
   type RouteTargetPolicy,
   type Specification,
 } from "./specification.ts";
-export const whenSubject = (child: string | LayoutJson): LayoutJson => ({
-  kind: "gate",
-  when: "subject",
-  child: typeof child === "string" ? { kind: "pane", id: child } : child,
-});
 /** Field names and values come from the same declaration, never a free-form predicate id. */
 export const when = <const F extends Fields, K extends keyof F & string>(
   fields: F,
   key: K,
   value: NoInfer<z.output<F[K]["schema"]>> & string,
-  child: string | LayoutJson,
-): LayoutJson => {
+) => {
   fields[key]!.schema.parse(value);
-  return {
-    kind: "gate",
-    when: { field: key, value },
-    child: typeof child === "string" ? { kind: "pane", id: child } : child,
-  };
+  return { field: key, value };
 };
 export function gateActive(
   condition: string | import("@pe/agent-contracts").GateWhen,
@@ -99,32 +88,15 @@ export function gateActive(
 /** Only panes surviving gates own demand; shared reads stay alive while any visible pane uses them. */
 export function visibleReads(spec: TypedRoute["spec"], page: AdmittedPage) {
   const active = new Set<HostRead>(Object.values(spec.reads ?? {}));
-  const visit = (node: LayoutJson) => {
-    if (node.kind === "split") node.children.forEach(visit);
-    else if (node.kind === "gate") {
-      if (gateActive(node.when, page, spec.subject?.field)) visit(node.child);
-    } else {
-      const read = spec.panes[node.id]?.read ?? spec.core;
-      if (read) active.add(read);
-    }
-  };
-  visit(spec.layout);
+  for (const pane of Object.values(spec.panes)) {
+    if (pane.when && !gateActive(pane.when, page, spec.subject?.field)) continue;
+    const read = pane.read ?? spec.core;
+    if (read) active.add(read);
+  }
   const subjectRead = spec.subject ? (spec.subject.read ?? spec.core) : undefined;
   if (subjectRead) active.add(subjectRead);
   return active;
 }
-export const split = (
-  axis: "h" | "v",
-  children: readonly (string | LayoutJson)[],
-  options: Omit<Extract<LayoutJson, { kind: "split" }>, "kind" | "axis" | "children">,
-): LayoutJson => ({
-  kind: "split",
-  axis,
-  ...options,
-  children: children.map((child) =>
-    typeof child === "string" ? { kind: "pane", id: child } : child,
-  ),
-});
 /** The text keys of a subject set of plain refs (system name, workspace id); a tuple key, placement or sub is not a name and throws. */
 export const namesOf = (value: Many<SubjectRefCode>): string[] | "all" =>
   value.kind === "all"
@@ -513,6 +485,13 @@ export function route<
       Object.entries(normalized.panes).map(([id, p]) => [
         id,
         {
+          ...(p.column === undefined ? {} : { column: p.column }),
+          ...(p.width === undefined ? {} : { width: p.width }),
+          ...(p.minWidth === undefined ? {} : { minWidth: p.minWidth }),
+          ...(p.maxWidth === undefined ? {} : { maxWidth: p.maxWidth }),
+          ...(p.height === undefined ? {} : { height: p.height }),
+          ...(p.fold === undefined ? {} : { fold: p.fold }),
+          ...(p.when === undefined ? {} : { when: p.when }),
           label: p.title,
           purpose: p.purpose,
           draws: p.read ? [readIds.get(p.read)!] : [],
@@ -524,7 +503,6 @@ export function route<
     readings,
     verbs,
     seeds: {},
-    layout: spec.layout,
     ...(sheet ? { sheet } : {}),
     ...(spec.picture ? { picture: pictureSlotData(spec.picture) } : {}),
     ...(spec.goal ? { goal: readIds.get(spec.goal)! } : {}),

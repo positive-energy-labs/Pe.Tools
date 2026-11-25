@@ -42,32 +42,26 @@ it("links field gates to schema values rather than stage tables", () => {
       ...builtinData.fields,
       stage: { ...builtinData.fields.search, role: "stage" as const, schema: "stage" },
     },
-    layout: {
-      kind: "gate" as const,
-      when: { field: "stage", value: "inspect" },
-      child: builtinData.layout,
+    panes: {
+      ...builtinData.panes,
+      main: { ...builtinData.panes.main!, when: { field: "stage", value: "inspect" } },
     },
   };
   const table = { ...schemas, stage: z.enum(["inspect", "write"]) };
   expect(linkRouteGates(graph, table)).toEqual([]);
+  const gated = (when: NonNullable<RouteGraphJson["panes"][string]["when"]>) => ({
+    ...graph.panes,
+    main: { ...graph.panes.main, when },
+  });
   expect(
-    linkRouteGates(
-      { ...graph, layout: { ...graph.layout, when: { field: "stage", value: "missing" } } },
-      table,
-    ),
-  ).toMatchObject([{ path: "layout.when" }]);
+    linkRouteGates({ ...graph, panes: gated({ field: "stage", value: "missing" }) }, table),
+  ).toMatchObject([{ path: "panes.main.when" }]);
   expect(
-    linkRouteGates(
-      { ...graph, layout: { ...graph.layout, when: { field: "missing", value: "inspect" } } },
-      table,
-    ),
-  ).toMatchObject([{ path: "layout.when" }]);
+    linkRouteGates({ ...graph, panes: gated({ field: "missing", value: "inspect" }) }, table),
+  ).toMatchObject([{ path: "panes.main.when" }]);
   expect(
-    linkRouteGates(
-      { ...graph, subject: undefined, layout: { ...graph.layout, when: "subject" } },
-      table,
-    ),
-  ).toMatchObject([{ path: "layout.when" }]);
+    linkRouteGates({ ...graph, subject: undefined, panes: gated("subject") }, table),
+  ).toMatchObject([{ path: "panes.main.when" }]);
 });
 const contracts = new TextEncoder().encode("kernel, schemas and codecs v1\n");
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");

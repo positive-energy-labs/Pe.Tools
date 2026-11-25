@@ -20,6 +20,7 @@ import { canonicalRouteInput, type LayoutNode } from "@pe/agent-contracts";
 import { RouteVisibility } from "@pe/web-kernel/route/activity";
 import { SituationBand, TimelineHead } from "#/shell/situation-band";
 import { CatalogWorkReviews } from "#/shell/catalog-work-reviews";
+import { arrange, orderedPanes } from "./arrange";
 import { useFrameSolve } from "./pose";
 import { paneFrame } from "@pe/web-kernel/route/body";
 import { GraphHistory } from "#/shell/graph-history";
@@ -36,7 +37,6 @@ import { leasesView } from "#/route/view-bridge";
 import { PlaceView } from "#/shell/kernel-root";
 import { shellSlot, type ShellSlot } from "#/shell/kernel";
 import { type TypedMount } from "#/shell/typed-mount";
-import type { TypedRoute } from "@pe/web-kernel/route/typed-route";
 
 // The picture brings the 3D renderer: loaded with the first picture pane, never with the shell.
 const PicturePane = lazy(() =>
@@ -58,7 +58,7 @@ export function TypedChrome({
   useSyncExternalStore(mount.subscribe, mount.revision, mount.revision);
   const { spec } = mount;
   const visible = useContext(RouteVisibility);
-  const declared = useMemo(() => layout(spec.layout), [spec.layout]);
+  const declared = useMemo(() => arrange(spec.panes), [spec.panes]);
   const active = (when: Parameters<typeof subjectActive>[1]) => subjectActive(mount, when);
   // ponytail: the reduced tree is rebuilt each render; its JSON is the memo key so the solve reruns
   // only when a gate actually opens or closes.
@@ -291,13 +291,6 @@ const paneBusy = (mount: TypedMount, pane: TypedMount["spec"]["panes"][string]) 
   [pane.read ?? mount.spec.core, pane.subjectList ? mount.spec.subject?.read : undefined].some(
     (read) => !!read && ["reading", "refreshing"].includes(mount.value(read).state),
   );
-function layout(node: TypedRoute["spec"]["layout"]): LayoutNode {
-  return node.kind === "split"
-    ? { ...node, sized: node.sized ?? "end", children: node.children.map(layout) }
-    : node.kind === "gate"
-      ? { ...node, child: layout(node.child) }
-      : node;
-}
 
 /** One pane as the shell draws it: the route's bindings as its attention scope, then the kernel's slot pane or the route's body. */
 export function TypedPane({
@@ -400,17 +393,9 @@ function contributionSlot(
 }
 
 /** ADR 0035 rules 1 and 5: `title(ctx)` rides the head of the first pane, in layout order, that is not the subject list. */
-const panesInOrder = (node: TypedRoute["spec"]["layout"]): string[] =>
-  node.kind === "pane"
-    ? [node.id]
-    : node.kind === "split"
-      ? node.children.flatMap(panesInOrder)
-      : node.kind === "gate"
-        ? panesInOrder(node.child)
-        : [];
 export const titlePane = (spec: TypedMount["spec"]) =>
   spec.title
-    ? (panesInOrder(spec.layout).find((id) => !spec.panes[id]?.subjectList) ?? null)
+    ? (orderedPanes(spec.panes).find(([id]) => !spec.panes[id]?.subjectList)?.[0] ?? null)
     : null;
 function PaneTitle({ text, pane }: { text: string | null; pane: string }) {
   return text ? (
