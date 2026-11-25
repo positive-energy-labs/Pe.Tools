@@ -18,7 +18,7 @@ import {
   mergeScenes,
   type MergeRefusal,
 } from "@pe/web-kernel/scene/merge";
-import { boundsOfInstances, type OrbitViewport } from "@pe/web-kernel/scene/orbit";
+import { boundsOfInstances, frame, type OrbitViewport } from "@pe/web-kernel/scene/orbit";
 import type { Layer3D } from "@pe/web-kernel/scene/types";
 import { retainSceneMeshes } from "#/scene/scene-data";
 import { Scene3D } from "#/scene/scene3d";
@@ -99,8 +99,14 @@ function ChangePicture() {
   }, [scene?.meshes]);
   const paint = useMemo(() => (scene ? changePaint(scene.sourceOf) : undefined), [scene]);
   const dimension = useMemo(() => (scene ? dimensionOf(scene) : null), [scene]);
-  const [pose, setPose] = useState<OrbitViewport | null>(null);
-  const orbit = useLiveOrbit(pose, setPose, `${after}:${before}`);
+  const scope = `${after}:${before}`;
+  const [pose, setPose] = useState<{ scope: string; value: OrbitViewport } | null>(null);
+  const fitted = useMemo(() => (scene ? frame(scene.meshes.bounds) : null), [scene]);
+  const orbit = useLiveOrbit(
+    pose?.scope === scope ? pose.value : fitted,
+    (value) => setPose({ scope, value }),
+    scene?.meshes,
+  );
   const still = useRef<(() => Promise<Blob>) | null>(null);
   const [label, setLabel] = useState<[number, number] | null>(null);
 
@@ -134,7 +140,9 @@ function ChangePicture() {
             link.click();
             URL.revokeObjectURL(link.href);
           }}
-        />
+        >
+          PNG
+        </Button>
         {status ? (
           <OutcomeLine kind={error || merged ? "error" : "advisory"} label={status} />
         ) : null}
