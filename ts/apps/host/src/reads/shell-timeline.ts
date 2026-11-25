@@ -4,7 +4,9 @@ import {
   shellTimelineActor,
   shellTimelineArgsSchema,
   shellTimelineSchema,
+  documentKeySchema,
   workKey,
+  type ActionReceipt,
   type DocumentKey,
   type HarnessEvent,
   type HostLogEntry,
@@ -13,6 +15,7 @@ import {
   type WorkWriteAck,
 } from "@pe/agent-contracts";
 import { leaf, read } from "@pe/host-internal/read-graph";
+import { z } from "zod";
 import { receiptHold } from "../runs.ts";
 
 export const shellTimelineInput = leaf(
@@ -36,6 +39,34 @@ const threadMarks = new Map<HarnessEvent["kind"], readonly [ShellTimelineEvent["
   ["cancel_requested", ["pea-cancel", "Turn cancellation requested"]],
 ]);
 
+const savedDocument = z.object({
+  state: z.literal("ok"),
+  key: z.literal("doc.save"),
+  document: z.object({ key: documentKeySchema }),
+});
+
+function receiptMatchesDocument(
+  action: ActionReceipt,
+  document: DocumentKey,
+  { heldRefusal, resultHeld }: ReturnType<typeof receiptHold>,
+) {
+  return (
+    (action.target.kind === "document" && action.target.key === document) ||
+    heldRefusal?.identity.documentKey === document ||
+    resultHeld?.heldDetails?.documents.some(({ documentKey }) => documentKey === document) ||
+    // The SDK session target does not include a document key. A committed save reply does.
+    (action.target.kind === "sdk-session" &&
+      action.key === "instances.save" &&
+      action.steps.some(
+        (step) =>
+          step.kind === "native" &&
+          step.transport === "sdk" &&
+          step.state === "succeeded" &&
+          savedDocument.safeParse(step.result).data?.document.key === document,
+      ))
+  );
+}
+
 /** Only facts this read projects can refresh it. A scoped prompt may affect that document alone. */
 export function shellTimelineLogFact(
   { event }: HostLogEntry,
@@ -51,13 +82,7 @@ export function shellTimelineLogFact(
   if (event.kind === "receipt" && event.receipt.body.kind === "action") {
     if (!document) return true;
     const action = event.receipt.body.value;
-    const { heldRefusal, resultHeld } = receiptHold(action);
-    return (
-      (action.target.kind === "document" && action.target.key === document) ||
-      heldRefusal?.identity.documentKey === document ||
-      (resultHeld?.heldDetails?.documents.some(({ documentKey }) => documentKey === document) ??
-        false)
-    );
+    return !!receiptMatchesDocument(action, document, receiptHold(action));
   }
   return (
     event.kind === "document-lifecycle" &&
@@ -130,13 +155,9 @@ export function projectShellTimeline(
     } else if (event.kind === "receipt" && event.receipt.body.kind === "action") {
       const { receipt } = event;
       const action = event.receipt.body.value;
-      const { heldRefusal, resultHeld } = receiptHold(action);
-      if (
-        !(action.target.kind === "document" && action.target.key === document) &&
-        heldRefusal?.identity.documentKey !== document &&
-        !resultHeld?.heldDetails?.documents.some(({ documentKey }) => documentKey === document)
-      )
-        continue;
+      const hold = receiptHold(action);
+      if (!receiptMatchesDocument(action, document, hold)) continue;
+      const { heldRefusal, resultHeld } = hold;
       const previous = runPhases.get(action.id);
       const kind =
         heldRefusal || resultHeld

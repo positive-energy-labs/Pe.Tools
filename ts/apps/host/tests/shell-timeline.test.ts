@@ -150,6 +150,29 @@ it("replays the held, resumed, incomplete, and terminal receipt revisions once",
     entry(5, { state: "incomplete", error: "recovery", status: 409, result: {} }),
     entry(6, { state: "succeeded", result: {} }),
   ];
+  const savedByPerson = entry(7, {
+    id: "human-save",
+    key: "instances.save",
+    target: { kind: "sdk-session", selection: { id: "s" } },
+    state: "succeeded",
+    result: {},
+    steps: [
+      {
+        id: "native-save",
+        key: "instances.save",
+        kind: "native",
+        transport: "sdk",
+        input: {},
+        state: "succeeded",
+        result: { state: "ok", key: "doc.save", document: { key: document } },
+      },
+    ],
+  });
+  expect(shellTimelineLogFact(savedByPerson, document)).toBe(true);
+  expect(shellTimelineLogFact(savedByPerson, other)).toBe(false);
+  expect(projectShellTimeline(document, [], [savedByPerson]).events).toMatchObject([
+    { kind: "run-succeeded", actor, scope: { document }, source: { id: "human-save" } },
+  ]);
   const history = projectShellTimeline(document, [], log);
   expect(history.events.map(({ kind, source }) => [kind, source.revision])).toEqual([
     ["run-start", 1],
