@@ -130,7 +130,7 @@ test("targets use typed thread, receipt, document and exact Work identity", () =
     timeline.timelineDestination(
       {
         kind: "work",
-        work: bindWork("fans", document, "system-a"),
+        work: bindWork("families", document, "system-a"),
         revision: 2,
       },
       document,

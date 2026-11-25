@@ -37,13 +37,12 @@ export function timelinePositions(events: readonly ShellTimelineEvent[], now: nu
   const right = { work: -timelineHitWidth, pea: -timelineHitWidth, machine: -timelineHitWidth };
   const offsets = new Array<number>(events.length);
   // Start at Now and walk back so a burst expands toward the past.
-  for (let index = events.length - 1; index >= 0; index--) {
-    const event = events[index]!;
+  for (const [reverseIndex, event] of [...events].reverse().entries()) {
     right[event.lane] = Math.max(
       timelineOffset(now - event.at, width),
       right[event.lane] + timelineHitWidth,
     );
-    offsets[index] = right[event.lane];
+    offsets[events.length - 1 - reverseIndex] = right[event.lane];
   }
   return offsets;
 }

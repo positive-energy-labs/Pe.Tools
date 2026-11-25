@@ -10,7 +10,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { draftCellSchema, workFingerprintSchema } from "@pe/agent-contracts";
-import { module as reference } from "@pe/fans-web/route";
+import { module as reference } from "../families/route";
 import { route } from "@pe/web-kernel/route/typed-route";
 import { scrollBody } from "@pe/web-kernel/route/body";
 import { BandOutlet, RouteControlsProvider } from "../navigation/route-controls";

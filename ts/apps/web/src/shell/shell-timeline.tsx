@@ -131,7 +131,11 @@ function Mark({
   );
 }
 
-const lanes = { work: "Work", pea: "Pea", machine: "Machine" } as const;
+const lanes = [
+  ["work", "Work"],
+  ["pea", "Pea"],
+  ["machine", "Machine"],
+] as const;
 const ticks = [
   [86_400_000, "1 d"],
   [3_600_000, "1 h"],
@@ -154,8 +158,8 @@ export function TimelineLanes({
     <div data-slot="shell-timeline-tape">
       <div data-slot="shell-timeline-labels" className="t-small text-ink-2">
         <span aria-hidden />
-        {Object.values(lanes).map((name) => (
-          <span key={name}>{name}</span>
+        {lanes.map(([lane, name]) => (
+          <span key={lane}>{name}</span>
         ))}
       </div>
       <div data-slot="shell-timeline-scroll">
@@ -167,19 +171,21 @@ export function TimelineLanes({
               </span>
             ))}
           </div>
-          {(Object.keys(lanes) as (keyof typeof lanes)[]).map((lane) => (
-            <div key={lane} data-slot="shell-timeline-lane" role="group" aria-label={lanes[lane]}>
-              {events.map(
-                (event, index) =>
-                  event.lane === lane && (
-                    <Mark
-                      key={JSON.stringify([event.source, event.kind, event.scope, event.at])}
-                      event={event}
-                      offset={offsets[index]!}
-                      crowded={offsets[index]! > timelineOffset(now - event.at, 360) + 1}
-                    />
-                  ),
-              )}
+          {lanes.map(([lane, name]) => (
+            <div key={lane} data-slot="shell-timeline-lane" role="group" aria-label={name}>
+              {events.map((event, index) => {
+                if (event.lane !== lane) return null;
+                const scaled = timelineOffset(now - event.at, 360);
+                const offset = offsets[index] ?? scaled;
+                return (
+                  <Mark
+                    key={JSON.stringify([event.source, event.kind, event.scope, event.at])}
+                    event={event}
+                    offset={offset}
+                    crowded={offset > scaled + 1}
+                  />
+                );
+              })}
             </div>
           ))}
         </div>
@@ -250,7 +256,7 @@ export function HistoryControls({
   recorded,
 }: {
   owner: TimelineOwner;
-  document?: DocumentKey;
+  document: DocumentKey | null;
   recorded?: ReactNode;
 }) {
   useSyncExternalStore(owner.subscribe, owner.revision, owner.revision);
@@ -294,7 +300,9 @@ export function HistoryControls({
         <PendingEdits owner={owner} />
         {[...commands.values()].map(({ id, key }) => (
           <div key={id} className="flex items-center justify-between gap-(--gutter)">
-            <a href={routeAddress("ops").link({ actionId: id }, { target: document })}>{key}</a>
+            <a href={routeAddress("ops").link({ actionId: id }, { target: document ?? undefined })}>
+              {key}
+            </a>
             <Button
               label="Stop command"
               onPress={async () => {

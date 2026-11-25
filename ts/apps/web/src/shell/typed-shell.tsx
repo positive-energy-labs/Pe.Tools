@@ -257,7 +257,7 @@ function TypedPlace({
         <TypedChrome
           mount={mount}
           recorded={recorded}
-          document={timelineDocument}
+          timelineScope={{ document: timelineDocument }}
           thread={params.get("thread") ?? undefined}
           place={admission?.place() ?? undefined}
         />

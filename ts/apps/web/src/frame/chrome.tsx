@@ -46,13 +46,13 @@ const PicturePane = lazy(() =>
 export function TypedChrome({
   mount,
   recorded,
-  document,
+  timelineScope,
   thread,
   place,
 }: {
   mount: TypedMount;
   recorded?: ReactNode;
-  document?: DocumentKey | null;
+  timelineScope?: { document: DocumentKey | null };
   thread?: string;
   /** The admitted Place, the pose key; a mount outside a Place keeps one pose per route. */
   place?: string;
@@ -72,7 +72,7 @@ export function TypedChrome({
   const codec = mount.attention;
   const currentTarget = mount.target();
   const timelineDocument =
-    document ?? (currentTarget?.kind === "document" ? currentTarget.key : null);
+    timelineScope?.document ?? (currentTarget?.kind === "document" ? currentTarget.key : null);
   const leases = useMemo(() => leasesView(mount.data), [mount]);
   const view = (
     <PlaceView
@@ -136,7 +136,7 @@ export function TypedChrome({
         ) : mount.spec.edits || currentTarget?.kind === "document" ? (
           <>
             <TimelineButtons owner={mount} />
-            <HistoryControls owner={mount} recorded={recorded} />
+            <HistoryControls owner={mount} document={null} recorded={recorded} />
           </>
         ) : null)
       }
