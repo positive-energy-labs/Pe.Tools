@@ -1,53 +1,69 @@
-/** Source checkpoint: formatting, lint, owner compiler configurations, projections and guards. */
+/** Source checkpoint. --fast runs format, syntax lint, Knip and the catalog hash. */
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
-const steps: [string, string, string[]][] = [
+const fast = process.argv.includes("--fast");
+type Step = [name: string, cwd: string, command: [string, ...string[]], env?: NodeJS.ProcessEnv];
+const steps: Step[] = [
   ["format", root, ["vp", "fmt", "--check"]],
   // Compiler diagnostics run below through each package's actual tsconfig, separately from lint.
-  ["lint", root, ["vp", "lint", "--type-aware"]],
-  // The host compiler imports the ignored closure files on a fresh checkout.
   [
-    "source closures",
-    resolve(root, "apps/web"),
-    [process.execPath, "scripts/route-graphs.ts", "--builtin-closure-only"],
+    "lint",
+    root,
+    fast ? ["vp", "lint"] : ["vp", "lint", "--type-aware"],
+    fast ? { PE_GATE_FAST: "1" } : undefined,
   ],
-];
-for (const folder of ["apps", "packages", "tests"])
-  for (const name of readdirSync(resolve(root, folder)).sort()) {
-    const cwd = resolve(root, folder, name);
-    if (existsSync(resolve(cwd, "tsconfig.json")))
-      steps.push([`types ${folder}/${name}`, cwd, ["pnpm", "exec", "tsc", "--noEmit"]]);
-  }
-steps.push(
-  // Every route projection, PeRoutes.generated.cs (route-links-cs.ts) included.
-  [
-    "route projections",
-    resolve(root, "apps/web"),
-    [process.execPath, "scripts/route-graphs.ts", "--check"],
-  ],
-  [
-    "Page projection",
-    resolve(root, "packages/kit"),
-    [process.execPath, "scripts/page.mjs", "--check"],
-  ],
+  ["knip", root, ["vp", "exec", "knip", "--no-progress"], { PE_KNIP: "1" }],
   [
     "catalog source hash",
     resolve(root, "packages/host-contracts"),
     [process.execPath, "scripts/ops-catalog-hash.ts"],
   ],
-  ["repo guards", resolve(root, "tests/repo-guards"), ["vp", "test", "run"]],
-);
+];
+if (!fast) steps.push(...fullChecks());
+
+function fullChecks(): Step[] {
+  const checks: Step[] = [
+    // The host compiler imports the ignored closure files on a fresh checkout.
+    [
+      "source closures",
+      resolve(root, "apps/web"),
+      [process.execPath, "scripts/route-graphs.ts", "--builtin-closure-only"],
+    ],
+  ];
+  for (const folder of ["apps", "packages", "tests"])
+    for (const name of readdirSync(resolve(root, folder)).sort()) {
+      const cwd = resolve(root, folder, name);
+      if (existsSync(resolve(cwd, "tsconfig.json")))
+        checks.push([`types ${folder}/${name}`, cwd, ["pnpm", "exec", "tsc", "--noEmit"]]);
+    }
+  checks.push(
+    // Every route projection, PeRoutes.generated.cs (route-links-cs.ts) included.
+    [
+      "route projections",
+      resolve(root, "apps/web"),
+      [process.execPath, "scripts/route-graphs.ts", "--check"],
+    ],
+    [
+      "Page projection",
+      resolve(root, "packages/kit"),
+      [process.execPath, "scripts/page.mjs", "--check"],
+    ],
+    ["repo guards", resolve(root, "tests/repo-guards"), ["vp", "test", "run"]],
+  );
+  return checks;
+}
 const failures: string[] = [];
-for (const [name, cwd, [bin, ...args]] of steps) {
+for (const [name, cwd, [bin, ...args], env] of steps) {
   const started = Date.now();
   console.log(`\n== gate: ${name} (${[bin, ...args].join(" ")})`);
-  const result = spawnSync(bin!, args, {
+  const result = spawnSync(bin, args, {
     cwd,
     stdio: "inherit",
     shell: process.platform === "win32",
+    env: env && { ...process.env, ...env },
   });
   if (result.error) console.error(result.error);
   if (result.status !== 0) failures.push(name);

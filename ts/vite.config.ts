@@ -1,6 +1,5 @@
-import { defineConfig } from "vite-plus";
-
-export default defineConfig({
+// A linked worktree can borrow the formatter without installing its config's dependencies.
+export default {
   fmt: {
     ignorePatterns: [
       "**/dist/**",
@@ -64,7 +63,7 @@ export default defineConfig({
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     // ADR 0029 rule 2: every fiber end in product code names its reason on the line.
     overrides: [{ files: ["apps/**", "packages/**"], rules: { "pe/effect-edge": "error" } }],
-    options: { typeAware: true },
+    options: { typeAware: process.env.PE_GATE_FAST !== "1" },
   },
   test: {
     exclude: [
@@ -83,4 +82,4 @@ export default defineConfig({
   run: {
     cache: true,
   },
-});
+} satisfies import("vite-plus").UserConfig;
