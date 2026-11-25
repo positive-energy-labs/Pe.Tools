@@ -1,6 +1,9 @@
 import { withTestHistory } from "#/shell/route-address.test-support";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { host, seedPlaces, shellTestPorts } from "#/shell/kernel-places.test-support";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { route as declareRoute, scrollBody } from "@pe/web-kernel/route/typed-route";
@@ -13,7 +16,9 @@ import type { RouteFingerprint } from "@pe/agent-contracts";
 import { TypedShell } from "../shell/typed-shell";
 // @vitest-environment jsdom
 import { StrictMode, useState } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import type { BridgeSessionsListData } from "@pe/host-contracts/operation-types";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   createRootRoute,
@@ -25,7 +30,7 @@ import {
 import { address, routeAddress, type ThreadTab, type WorkKey } from "@pe/agent-contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { appAtomRegistry, routeSearch } from "#/shell/owner";
-import { Dock } from "#/frame";
+import { R4Frame } from "#/frame/r4";
 import { registerBuiltinContributions } from "../shell/builtin-contributions";
 
 // The dock leases its chat route through the contribution registry, as in __root.
@@ -47,7 +52,6 @@ const ducts: ThreadTab = {
   link: routeAddress("duct-systems").link({ system: { kind: "ids", ids: [systemCode("S1")] } }),
   at: "2026-10-24T00:00:00.000Z",
 };
-const TAB = routeAddress("duct-systems").title;
 // Three Places on the one tool, each on its own document and its own non-default Page.
 const DOC_A = address("C:/Jobs/Level A.rvt"),
   DOC_B = address("C:/Jobs/Level B.rvt");
@@ -112,12 +116,13 @@ vi.mock("#/host/resource-stream", async (actual) => {
       }, [enabled, onEvent]),
   };
 });
+const inventory = vi.hoisted(() => ({ sessions: [] as BridgeSessionsListData["sessions"] }));
 vi.mock("#/host/resource-state", async (actual) => ({
   ...(await actual<typeof import("#/host/resource-state")>()),
   useReading: () => ({ state: "pending" }),
-  previousOf: () => undefined,
+  useInventory: () => ({ state: "ready", observation: inventory }),
 }));
-vi.mock("#/navigation/surface-host", () => ({ useSurfaceHost: () => ({ surface: "web" }) }));
+
 const viewReceipt = { revision: 1, mountEpoch: "77777777-7777-4777-8777-777777777777" };
 const call = vi.hoisted(() =>
   vi.fn(async (door: unknown, ..._: unknown[]) =>
@@ -170,11 +175,13 @@ function DuctsProbe() {
 
 beforeEach(async () => {
   mounts = 0;
+  inventory.sessions = [];
   call.mockReset();
   call.mockImplementation(async (door) =>
     door === "view.mount" || door === "view.publish" ? viewReceipt : {},
   );
   sessionStorage.clear();
+  vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
   await seedPlaces(seeded);
   vi.stubGlobal("matchMedia", () => ({
@@ -217,7 +224,7 @@ async function mount(entry = "/pea?thread=T", strict = false, restore = false, v
         {restore && <RestoreShellPage />}
         <ShellNavigation>
           <CommandsProbe />
-          <Dock renderRoute={(body) => body}>{null}</Dock>
+          <R4Frame renderRoute={(body) => body}>{null}</R4Frame>
         </ShellNavigation>
       </ShellKernelRoot>
     ),
@@ -243,22 +250,76 @@ async function mount(entry = "/pea?thread=T", strict = false, restore = false, v
   await waitFor(() => expect(document.querySelector('[data-pane-id="end"]')).toBeTruthy());
   return router;
 }
+function openPlaces() {
+  fireEvent.click(screen.getByRole("button", { name: /^Tool: / }));
+  return screen.getByRole("listbox", { name: "Places and tools" });
+}
+function pressPlace(name: string) {
+  fireEvent.click(within(openPlaces()).getByRole("option", { name: new RegExp("^" + name) }));
+}
+function pressPlaceId(id: string) {
+  const row = openPlaces().querySelector<HTMLElement>('[data-key="' + id + '"]');
+  if (!row) throw Error("Place picker did not draw " + id);
+  fireEvent.click(row);
+}
+
 const tools = () => document.querySelector<HTMLElement>('[data-pane-id="end"]')!;
 
-test("the dock puts each route band in its pane head and draws no Pea context row", async () => {
+test("the sentence opens the document list, walks to the tool and back, and retargets the Place", async () => {
+  const session = "fixture-session";
+  const entries = ["Level One", "Level Two"].map((title, index) => {
+    const openId = "model-" + index;
+    const ref = { session, openId };
+    return {
+      title,
+      openId,
+      key: fixtureDocumentKey(ref),
+      fence: fixtureFence(ref),
+      isActive: index === 0,
+      isFamilyDocument: false,
+      address: null,
+      projectHome: null,
+    };
+  });
+  inventory.sessions = [
+    {
+      sessionId: session,
+      connected: true,
+      openDocumentCount: entries.length,
+      processId: null,
+      custody: null,
+      openDocuments: entries,
+    },
+  ];
+  const router = await mount("/duct-systems", false, false, true);
+  const person = userEvent.setup();
+  const documentDoor = screen.getByRole("button", { name: "Choose a document" });
+  expect(documentDoor.closest("[data-sentence]")).not.toBeNull();
+  await person.click(documentDoor);
+  const documents = () => screen.getByRole("listbox", { name: /Open documents/ });
+  expect(within(documents()).getByRole("option", { name: /^Level One/ })).toBeTruthy();
+  await person.tab();
+  expect(screen.getByRole("listbox", { name: "Places and tools" })).toBeTruthy();
+  await person.tab({ shift: true });
+  await person.click(within(documents()).getByRole("option", { name: /^Level Two/ }));
+  await waitFor(() => expect(search(router).target).toBe(entries[1]?.key));
+  expect(screen.queryByRole("listbox", { name: /Open documents/ })).toBeNull();
+});
+
+test("the dock puts each route control block at the foot of its sheet and draws no Pea context row", async () => {
   await mount("/fans?fixture=layout");
   const pea = document.querySelector('[data-pane-id="start"]')!;
   const band = pea.querySelector('[data-slot="situation-band"]')!;
   expect(band).not.toBeNull();
-  expect(band.closest('[data-slot="pane-body"]')).toBeNull();
+  expect(band.closest("[data-r4-block]")).not.toBeNull();
   await waitFor(() => expect(tools().querySelector('[data-slot="situation-band"]')).not.toBeNull());
   expect(
-    tools().querySelector('[data-slot="situation-band"]')!.closest('[data-slot="pane-body"]'),
-  ).toBeNull();
+    tools().querySelector('[data-slot="situation-band"]')!.closest("[data-r4-block]"),
+  ).not.toBeNull();
   expect(screen.queryByLabelText("Pea context")).toBeNull();
 });
 
-test("a tab press expands the tools on that Place; a Work press restores its Page without a remount", async () => {
+test("a Place pick expands the tool sheet; a Work press restores its Page without a remount", async () => {
   await seedPlaces([
     {
       ...ducts,
@@ -270,11 +331,11 @@ test("a tab press expands the tools on that Place; a Work press restores its Pag
   ]);
   const router = await mount();
   fireEvent.click(screen.getByRole("button", { name: "Expand tools" }));
-  fireEvent.click(screen.getByRole("button", { name: TAB }));
+  pressPlaceId(ducts.id);
   await waitFor(() => expect(router.state.location.pathname).toBe("/duct-systems"));
   await waitFor(() => expect(screen.getByText("S1")).toBeTruthy());
   expect(tools().closest(".hidden")).toBeNull();
-  expect(tools().querySelector('[role="group"][aria-label="Places"]')).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Tool: / })).toBeTruthy();
   expect(mounts).toBe(1);
 
   await act(() => router.navigate({ to: "/pea", search: { thread: "T" } } as never));
@@ -367,6 +428,7 @@ const settle = () => act(() => new Promise((done) => setTimeout(done, 50)));
 
 test("an actual admitted standalone Fans Place enrolls without a chat or native host call", async () => {
   sessionStorage.clear();
+  vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
   // JSON string codec text (plain, empty, numeric-looking) survives the history tag's state write.
   const strings = {
@@ -408,7 +470,7 @@ test("an actual admitted standalone Fans Place enrolls without a chat or native 
   const placeId = places()[0]!.id;
   await act(() => router.navigate({ to: "/pea", search: { thread: "T" } } as never));
   fireEvent.click(screen.getByRole("button", { name: "Expand tools" }));
-  fireEvent.click(screen.getByRole("button", { name: "Fans" }));
+  pressPlace("Fans");
   await waitFor(() => expect(router.state.location.pathname).toBe("/fans"));
   expect(router.state.location.search).toMatchObject({ thread: "T", contextRadiusFt: 15 });
   expect(
@@ -476,9 +538,9 @@ test("an admitted Place keeps its codec bytes through open, switch, bare URL res
   await act(() => shellCommands().open("fans"));
   await held();
   // Tab switch away and back, then Back and Forward through history.
-  fireEvent.click(screen.getByRole("button", { name: TAB }));
+  pressPlaceId(ducts.id);
   await waitFor(() => expect(router.state.location.pathname).toBe("/duct-systems"));
-  fireEvent.click(screen.getByRole("button", { name: "Fans" }));
+  pressPlace("Fans");
   await held();
   await act(() => router.history.back());
   await waitFor(() => expect(router.state.location.pathname).toBe("/duct-systems"));
@@ -506,6 +568,7 @@ test("(b)(c) switching conversation lands on /pea collapsed, opens no tool, and 
 
 test("(d) first Send from a tool promotes in place: tool stays, one thread.place for it", async () => {
   sessionStorage.clear();
+  vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
   const router = await mount("/duct-systems?target=C%3A%2FModels%2FOffice.rvt");
   await settle();
@@ -605,9 +668,7 @@ test("route-view-open: same binding keeps the Page and tags the command; another
   ).toBe(commandId);
   expect(hostCalls("thread.place")).toHaveLength(1);
   // An ordinary human move clears it.
-  fireEvent.click(
-    screen.getAllByRole("button", { name: TAB })[places().findIndex((tab) => tab.id === tabB.id)]!,
-  );
+  pressPlaceId(tabB.id);
   await waitFor(() => expect(shown(router).tab).toBe("aaaaaaaa-0000-4000-8000-00000000000b"));
   expect(
     (router.state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
@@ -645,9 +706,7 @@ test("the closed-Work band follows the Place a press opened, with no chat select
   );
   await waitFor(() => expect(document.querySelector("[data-closed-work]")).toBeTruthy());
   expect(search(router).thread).toBeUndefined();
-  fireEvent.click(
-    screen.getAllByRole("button", { name: TAB })[places().findIndex((tab) => tab.id === tabB.id)]!,
-  );
+  pressPlaceId(tabB.id);
   await waitFor(() => expect(shown(router).tab).toBe(tabB.id));
   expect(document.querySelector("[data-closed-work]")).toBeNull();
 });
@@ -683,6 +742,7 @@ test("an explicit open's command id clears when the thread association changes",
 
 test("a saved DocumentKey Place keeps its id under StrictMode, /pea and a cross-row Work press", async () => {
   sessionStorage.clear();
+  vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
   // The bytes a writer saves (host navigation.ts resume link); a restore matches saved bytes exactly.
   const key = fixtureDocumentKey("project:file:c:/models/office.rvt");
@@ -800,6 +860,7 @@ test("a Pea open of a new tool keeps its first lease instance, and a set against
 
 test("after first-Send promotion and a chat pick, a Pea open keeps one lease and one Place", async () => {
   sessionStorage.clear();
+  vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
   const router = await mount("/duct-systems?target=C%3A%2FModels%2FOffice.rvt");
   await settle();
@@ -825,7 +886,7 @@ test("after first-Send promotion and a chat pick, a Pea open keeps one lease and
     expect(hostCalls("view.remove")).toEqual([]);
     expect(places().filter((tab) => tab.route === "families")).toHaveLength(1);
     expect(document.querySelector("[data-families-probe]")).not.toBeNull();
-    expect(screen.getAllByRole("button", { name: "Families" }).length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: /^Tool: Families/ })).toBeTruthy();
   } finally {
     act(() => host.seedThreads(["T", "U"]));
   }
@@ -886,6 +947,7 @@ test("fan selection with picture pose preserves Pea open state and width", async
 
 test("N-03 typed Fans retains a newly explicit pin when its resolved target is unchanged", async () => {
   sessionStorage.clear();
+  vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
   const router = await mount("/fans?fixture=layout");
   await waitFor(() => expect(places().some((tab) => tab.route === "fans")).toBe(true));
@@ -905,7 +967,7 @@ test("N-03 typed Fans retains a newly explicit pin when its resolved target is u
   ).toBe(pin);
   await act(() => router.navigate({ to: "/$route", params: { route: "pea" } }));
   fireEvent.click(screen.getByRole("button", { name: "Expand tools" }));
-  fireEvent.click(screen.getByRole("button", { name: "Fans" }));
+  pressPlace("Fans");
   await waitFor(() => expect(router.state.location.pathname).toBe("/fans"));
   expect(
     new URL(router.history.location.href, "http://place.invalid").searchParams.get("target"),
@@ -914,6 +976,7 @@ test("N-03 typed Fans retains a newly explicit pin when its resolved target is u
 
 test("6.1 a reopened Place keeps an exact ?target, and its URL mark witnesses it", async () => {
   sessionStorage.clear();
+  vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
   const pin = fixtureDocumentKey({ session: "s1", openId: "o1" });
   // The app root's search reader and the app router's codec (router.tsx).
@@ -924,9 +987,11 @@ test("6.1 a reopened Place keeps an exact ?target, and its URL mark witnesses it
     true,
   );
   await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(1));
+  openPlaces();
   fireEvent.click(await screen.findByRole("button", { name: "Open another Place on this route" }));
   await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(2));
-  fireEvent.click(screen.getAllByRole("button", { name: /^Close / })[0]!);
+  openPlaces();
+  fireEvent.click(screen.getAllByRole("button", { name: /^Close Fans/ })[0]!);
   await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(1));
   await urlSettled();
   expect(new URLSearchParams(router.history.location.search).get("target")).toBe(pin);
@@ -937,6 +1002,7 @@ test("6.1 a reopened Place keeps an exact ?target, and its URL mark witnesses it
 
 test("6.1 the URL mark appears only after the Place's URL write", async () => {
   sessionStorage.clear();
+  vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
   let search = new URLSearchParams(),
     held: URLSearchParams | null = null;
@@ -1000,11 +1066,13 @@ test("6.1 the URL mark appears only after the Place's URL write", async () => {
 
 test("6.1 two Places, one hidden: the shown copy is the only one that answers its name", async () => {
   sessionStorage.clear();
+  vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
   await mount("/fans?fixture=layout");
   await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(1), {
     timeout: 10_000,
   });
+  openPlaces();
   fireEvent.click(await screen.findByRole("button", { name: "Open another Place on this route" }));
   await waitFor(() => expect(places().filter((tab) => tab.route === "fans")).toHaveLength(2), {
     timeout: 10_000,
@@ -1021,6 +1089,7 @@ test("6.1 two Places, one hidden: the shown copy is the only one that answers it
 
 test("6.1b first open of /fans while the document bind is pending reads as pending, never as unavailable", async () => {
   sessionStorage.clear();
+  vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
   let drew = false;
   const watch = new MutationObserver(() => {
@@ -1041,6 +1110,7 @@ test("6.1b first open of /fans while the document bind is pending reads as pendi
 
 test("6.1b a hidden Place's section carries no aria-busy while the document bind is pending", async () => {
   sessionStorage.clear();
+  vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
   const { admit } = await import("../../../../tests/journey-fixtures/fans-witness.test-support.ts");
   fansRoute = (await admit()).presenter;
@@ -1074,21 +1144,15 @@ test("D10 a folded Pea pane is still folded after a remount, and an expanded one
     getItem: (key: string) => stored.get(key) ?? null,
     setItem: (key: string, value: string) => void stored.set(key, value),
   });
-  // jsdom lays nothing out: give the dock a width so the separator can push Pea under its floor.
-  const rect = vi
-    .spyOn(Element.prototype, "getBoundingClientRect")
-    .mockReturnValue(new DOMRect(0, 0, 800, 600));
   const folded = () => screen.queryByRole("button", { name: "Expand pea" });
-  const separator = () =>
-    [...document.querySelectorAll<HTMLElement>("[data-layout-split]")]
-      .find((el) => el.dataset.layoutSplit === JSON.stringify(["route-dock", "start"]))!
-      .querySelector<HTMLElement>(':scope > [role="separator"], [role="separator"]')!;
   await mount("/fans?fixture=layout");
   await settle();
   expect(folded()).toBeNull();
-  // The person drags Pea narrow enough that it folds to its rail (here, by the arrow keys).
-  for (let step = 0; step < 24 && !folded(); step++)
-    fireEvent.keyDown(separator(), { key: "ArrowLeft" });
+  const seam = [...document.querySelectorAll<HTMLElement>("[data-layout-split]")]
+    .find((node) => node.dataset.layoutSplit === JSON.stringify(["route-dock", "start"]))
+    ?.querySelector<HTMLElement>(':scope > div > [role="separator"]');
+  if (!seam) throw Error("The outer sheet needs a resize seam");
+  for (let step = 0; step < 24 && !folded(); step++) fireEvent.keyDown(seam, { key: "ArrowRight" });
   await waitFor(() => expect(folded()).not.toBeNull());
   cleanup();
   await mount("/fans?fixture=layout");
@@ -1100,5 +1164,4 @@ test("D10 a folded Pea pane is still folded after a remount, and an expanded one
   await mount("/fans?fixture=layout");
   await settle();
   expect(folded(), "a page load keeps Pea expanded").toBeNull();
-  rect.mockRestore();
 }, 60_000);

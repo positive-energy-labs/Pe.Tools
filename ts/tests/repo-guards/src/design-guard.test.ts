@@ -346,9 +346,8 @@ const authoredOwners = (files: Entry[]) => {
 const CONTEXTUAL_OVERRIDES: Record<string, string> = {
   "components/lang/conversation.css:dl-button": "Composer buttons align with its input baseline.",
   "components/lang/hotkey-command.css:dl-button": "Command button reserves its chord affordance.",
-  "navigation/app-bar.css:dl-button": "App bar and settings control geometry follows its rail.",
-  "navigation/app-bar.css:dl-hotkey-command":
-    "App bar commands and settings align their shortcut trail.",
+  "navigation/chrome-settings.css:dl-button": "Settings rows keep controls full-width.",
+  "navigation/chrome-settings.css:dl-hotkey-command": "Settings rows align their shortcut trail.",
   "workbench/lens.css:prose-pe": "Transcript prose fits the shared chat reading measure.",
   "workbench/lens.css:dl-composer-frame": "Chat surface composer shares the transcript inset.",
   "workbench/lens.css:dl-composer-box": "Chat surface composer shares the transcript measure.",

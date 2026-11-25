@@ -45,13 +45,11 @@ const PicturePane = lazy(() =>
 
 export function TypedChrome({
   mount,
-  document,
   recorded,
   thread,
   place,
 }: {
   mount: TypedMount;
-  document: ReactNode;
   recorded?: ReactNode;
   thread?: string;
   /** The admitted Place, the pose key; a mount outside a Place keeps one pose per route. */
@@ -108,8 +106,7 @@ export function TypedChrome({
   );
   const head = (
     <SituationBand
-      name={spec.name}
-      context={<BandContext mount={mount} document={document} />}
+      context={<BandContext mount={mount} />}
       alerts={<BandAlerts mount={mount} />}
       verbs={bandVerbs(mount)}
       timeline={<BandTimeline mount={mount} recorded={recorded} />}
@@ -179,12 +176,11 @@ export function TypedChrome({
 }
 // The band head, one named piece per concern (routes CONTRACTS.md, "Band pieces"). TypedChrome composes
 // them and owns nothing inside one. Each reads the mount at TypedChrome's render: TypedChrome subscribes.
-/** Band context: the document, the subject, the Work revision. */
-function BandContext({ mount, document }: { mount: TypedMount; document: ReactNode }) {
+/** The Work revision and route-owned context. */
+function BandContext({ mount }: { mount: TypedMount }) {
   const work = mount.spec.edits ? mount.work() : null;
   return (
     <>
-      {document}
       <TypedSubject mount={mount} />
       {work ? <span>{`r${work.revision}`}</span> : null}
     </>

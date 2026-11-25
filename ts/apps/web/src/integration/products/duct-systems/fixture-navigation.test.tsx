@@ -68,7 +68,7 @@ async function arrive(href: string) {
     routeTree: createRootRoute({
       component: () => (
         <StandaloneBand>
-          <TypedChrome mount={mount} document={<span>Fixture</span>} />
+          <TypedChrome mount={mount} />
         </StandaloneBand>
       ),
     }),

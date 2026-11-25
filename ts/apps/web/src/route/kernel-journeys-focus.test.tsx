@@ -189,7 +189,7 @@ test("S6 the route publishes its roster while a declared alone image is held", a
   );
   const router = createRouter({
     routeTree: createRootRoute({
-      component: () => <TypedChrome mount={mount} document={<span>Test document</span>} />,
+      component: () => <TypedChrome mount={mount} />,
     }),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
@@ -537,7 +537,7 @@ test("JZ Families History offers published values and marks ambiguous publicatio
       mountsToClose.push(mounted);
       function Recorded() {
         useSyncExternalStore(mounted.subscribe, mounted.revision, mounted.revision);
-        return <TypedChrome mount={mounted} document={<span>Recorded Families</span>} />;
+        return <TypedChrome mount={mounted} />;
       }
       const router = createRouter({
         routeTree: createRootRoute({ component: Recorded }),
@@ -1712,7 +1712,7 @@ async function pendingFamiliesChoice() {
     useSyncExternalStore(mount.subscribe, mount.revision, mount.revision);
     return (
       <KeyScopeHost id="b03-families">
-        <TypedChrome mount={mount} document={<span>Families after Start</span>} />
+        <TypedChrome mount={mount} />
       </KeyScopeHost>
     );
   }
@@ -1796,7 +1796,7 @@ test("the first Family scope edit starts Work through its admitted Place", async
     useSyncExternalStore(j.mount.subscribe, j.mount.revision, j.mount.revision);
     return (
       <KeyScopeHost id="first-family-edit">
-        <TypedChrome mount={j.mount} document={<span>Project document</span>} />
+        <TypedChrome mount={j.mount} />
       </KeyScopeHost>
     );
   }
@@ -1824,26 +1824,23 @@ test("the first Family scope edit starts Work through its admitted Place", async
   }
 }, 60000);
 
-test("JZ E8-12 close Home clears a capacity refusal and permits another Place", async () => {
+test("JZ E8-12 close a Place clears a capacity refusal and permits another Place", async () => {
   const [
     { createRoute },
     { RegistryContext },
     { appAtomRegistry },
-    { Dock },
+    { R4Frame },
     { createChatPageStore },
     { ShellKernelRoot, ShellNavigation },
   ] = await Promise.all([
     import("@tanstack/react-router"),
     import("@effect/atom-react"),
     import("../shell/owner"),
-    import("../frame"),
+    import("../frame/r4"),
     import("../workbench/store"),
     import("../shell/kernel-root"),
   ]);
   await import("../routes/__root");
-  vi.spyOn(await import("../navigation/surface-host"), "useSurfaceHost").mockReturnValue({
-    surface: "web",
-  } as never);
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addEventListener() {},
@@ -1852,8 +1849,8 @@ test("JZ E8-12 close Home clears a capacity refusal and permits another Place", 
   await seedPlaces(
     Array.from({ length: 12 }, (_, i) => ({
       id: `aaaaaaaa-0000-4000-8000-${String(i).padStart(12, "0")}`,
-      route: "home",
-      link: "/",
+      route: "families",
+      link: "/families",
       at: new Date().toISOString(),
     })),
   );
@@ -1864,9 +1861,9 @@ test("JZ E8-12 close Home clears a capacity refusal and permits another Place", 
   conversation.value = { store, threads: [] };
   const module = route({
     ...families.spec,
-    key: "home",
-    address: "/",
-    name: "Home",
+    key: "families",
+    address: "/families",
+    name: "Families",
     needs: "browser",
     core: undefined,
     subject: undefined,
@@ -1881,10 +1878,10 @@ test("JZ E8-12 close Home clears a capacity refusal and permits another Place", 
     title: undefined,
     panes: {
       main: {
-        title: "Home",
+        title: "Families",
         purpose: "Place capacity",
         body: "scroll",
-        draw: () => scrollBody(<p>Home body</p>),
+        draw: () => scrollBody(<p>Families body</p>),
       },
     },
     layout: { kind: "pane", id: "main" },
@@ -1894,7 +1891,7 @@ test("JZ E8-12 close Home clears a capacity refusal and permits another Place", 
       <RegistryContext.Provider value={appAtomRegistry}>
         <ShellKernelRoot {...shellTestPorts}>
           <ShellNavigation>
-            <Dock renderRoute={(body) => body}>{null}</Dock>
+            <R4Frame renderRoute={(body) => body}>{null}</R4Frame>
           </ShellNavigation>
         </ShellKernelRoot>
       </RegistryContext.Provider>
@@ -1904,7 +1901,7 @@ test("JZ E8-12 close Home clears a capacity refusal and permits another Place", 
     routeTree: root.addChildren([
       createRoute({
         getParentRoute: () => root,
-        path: "/",
+        path: "/families",
         component: () => (
           <TypedShell
             module={module}
@@ -1913,15 +1910,17 @@ test("JZ E8-12 close Home clears a capacity refusal and permits another Place", 
         ),
       }),
     ]),
-    history: createMemoryEntryHistory({ initialEntries: ["/"] }),
+    history: createMemoryEntryHistory({ initialEntries: ["/families"] }),
   });
   try {
     await router.load();
     render(<RouterProvider router={router} />);
-    await screen.findByText("Home body");
+    await screen.findByText("Families body");
+    fireEvent.click(screen.getByRole("button", { name: /^Tool: / }));
     fireEvent.click(screen.getByRole("button", { name: "Open another Place on this route" }));
     await screen.findByText("This machine keeps 12 Places; close one first.");
-    fireEvent.click(screen.getAllByRole("button", { name: "Close Home" })[11]!);
+    fireEvent.click(screen.getByRole("button", { name: /^Tool: / }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Close Families" })[11]!);
     await waitFor(() => expect(placesHost.read()).toHaveLength(11));
     expect(screen.queryByText("This machine keeps 12 Places; close one first.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open another Place on this route" }));
@@ -2112,7 +2111,7 @@ test.each(["Fans", "Ducts"] as const)(
       );
       const router = createRouter({
         routeTree: createRootRoute({
-          component: () => <TypedChrome mount={mount} document={<span>Recorded Fans</span>} />,
+          component: () => <TypedChrome mount={mount} />,
         }),
         history: createMemoryHistory({ initialEntries: ["/"] }),
       });
@@ -2210,7 +2209,7 @@ test("JZ audit named subject choices preserve all none add and toggle without ra
   );
   const router = createRouter({
     routeTree: createRootRoute({
-      component: () => <TypedChrome mount={mount} document={<span>Recorded subjects</span>} />,
+      component: () => <TypedChrome mount={mount} />,
     }),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });

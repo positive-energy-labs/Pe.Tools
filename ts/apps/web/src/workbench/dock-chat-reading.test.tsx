@@ -86,7 +86,7 @@ test.each([
       <WorkbenchProvider>
         <StandaloneBand>
           <PaneActionSlots>
-            <TypedChrome mount={displayed} document={null} />
+            <TypedChrome mount={displayed} />
           </PaneActionSlots>
         </StandaloneBand>
       </WorkbenchProvider>

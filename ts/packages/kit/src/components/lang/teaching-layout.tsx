@@ -38,6 +38,7 @@ type TeachingContent = (pane: TeachingPaneRender) => ReactNode;
 type TeachingLayoutState = {
   /** A frame's ground for every split of this tree; nested trees keep the kit's. */
   ground?: Ground;
+  openEars?: boolean;
   solved?: Readonly<Record<string, PaneSolved>>;
   sizes?: Readonly<Record<string, { size?: number; onChange: (size: number) => void }>>;
   conditions?: Readonly<Record<string, { available: boolean; reason?: string }>>;
@@ -236,6 +237,7 @@ export function TeachingLayoutView<const L extends TeachingLayout>({
         id={node.id}
         axis={node.axis}
         corners
+        openEars={state.openEars}
         resize={{
           target: node.target,
           defaultSize: node.size,

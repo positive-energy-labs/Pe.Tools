@@ -94,7 +94,7 @@ test("the shell attaches only its current owner's host across retained route swi
     return (
       <ShellKernelRoot>
         <RouteControlsProvider>
-          <BandOutlet className="pe-appbar-situation" />
+          <BandOutlet />
           {(["duct-systems", "fans"] as const).map((route) => (
             <Activity key={route} mode={path === `/${route}` ? "visible" : "hidden"}>
               <RouteBand route={route}>

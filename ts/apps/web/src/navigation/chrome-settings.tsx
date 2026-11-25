@@ -1,3 +1,4 @@
+import "./chrome-settings.css";
 import { useRef, useState } from "react";
 import {
   Popover,

@@ -6,7 +6,7 @@ import { test, expect, afterEach } from "vite-plus/test";
 import { waitFor } from "@testing-library/react";
 import { z } from "zod";
 import { subjectState } from "@pe/web-kernel/shell/subject";
-import { tabTitle } from "../workbench/route-tabs";
+import { tabTitle } from "./places";
 import { admit } from "../../../../tests/journey-fixtures/fans-witness.test-support.ts";
 import { mountTypedRoute } from "../shell/typed-mount";
 import { nativeTestAdapter } from "../../tests/integration/products/ducts/native.test-support.ts";

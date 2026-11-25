@@ -30,6 +30,7 @@ import {
   type VisibleRow,
 } from "./collection";
 import { Row, RowGroupHead, type RowState } from "./row";
+import { WordInk, WordSlot, wordData, type WordState } from "./list-word";
 import { TooltipHint } from "./tooltip";
 import { focusQuiet } from "../../lib/utils";
 
@@ -342,6 +343,10 @@ type PopupFrameProps = {
   purpose?: PopupPurpose;
   side?: "top" | "bottom";
   align?: "start" | "end";
+  /** Distance from the anchor; a function is measured each time the popup is placed. */
+  sideOffset?: number | (() => number);
+  /** Hung from a line's lower edge: square top corners, and it drops as it arrives. */
+  hang?: boolean;
 };
 
 /** The one popup surface: positioned by Base UI, drawn by the kit. */
@@ -354,6 +359,8 @@ export function PopupFrame({
   purpose = "picker",
   side = "bottom",
   align = "start",
+  sideOffset,
+  hang,
 }: PopupFrameProps) {
   const popupRef = useRef<HTMLDivElement>(null);
   return (
@@ -361,6 +368,9 @@ export function PopupFrame({
       anchor={anchor ?? undefined}
       side={side}
       align={align}
+      {...(sideOffset === undefined
+        ? {}
+        : { sideOffset: typeof sideOffset === "function" ? () => sideOffset() : sideOffset })}
       aria-label={label}
       ref={popupRef}
       // The search input takes the open, not the first tabbable (a `searchTrail` button).
@@ -375,13 +385,14 @@ export function PopupFrame({
       }
       finalFocus={owned ? false : undefined}
       data-list-popup=""
+      data-hang={hang ? "" : undefined}
       data-purpose={purpose}
-      className={`flex w-auto flex-col overflow-hidden p-1 ${PURPOSE_SIZE[purpose]}`}
       style={
         purpose === "picker"
           ? { maxHeight: "min(16rem, 50dvh, var(--available-height, 100dvh))" }
           : undefined
       }
+      className={`flex w-auto flex-col overflow-hidden p-1 ${PURPOSE_SIZE[purpose]}`}
     >
       {children}
     </PopoverContent>
@@ -394,8 +405,9 @@ export function PopupFrame({
  * height, chevron on the right edge), `field` is a form field at control height.
  */
 const TRIGGER_FACE = {
-  /** A word in a sentence (the Situation ladder): dotted when held, dashed when derived or open. */
-  word: "cursor-pointer border-b border-current border-dotted whitespace-nowrap data-derived:border-dashed disabled:cursor-not-allowed disabled:text-ink-2",
+  /** A word in a sentence (the shell's line): on a rule, dotted when held, dashed when derived.
+   *  Its paint and its states are `list-word.css`. */
+  word: "cursor-pointer disabled:cursor-not-allowed disabled:text-ink-2",
   inline: "inline-flex min-w-0 cursor-pointer items-center gap-1 t-small",
   /** A picker beside buttons: the one control frame at control height, as wide as its words. */
   control:
@@ -424,6 +436,9 @@ function PopupTrigger({
   children: ReactNode;
   "data-derived"?: string;
   "data-tone"?: Tone;
+  "data-unset"?: string;
+  "data-must"?: string;
+  "data-refused"?: string;
 }) {
   return (
     <PopoverTrigger
@@ -432,7 +447,9 @@ function PopupTrigger({
       data-list-trigger={face}
       {...props}
     >
-      {face === "word" || face === "icon" ? (
+      {face === "word" ? (
+        <WordInk>{children}</WordInk>
+      ) : face === "icon" ? (
         children
       ) : (
         <>
@@ -467,52 +484,75 @@ export function ListPopup<T>({
   caret,
   side,
   purpose = anchor === "caret" ? "autocomplete" : "picker",
+  hang,
+  unset,
+  must,
+  refusal,
   ...list
-}: ListProps<T> & {
-  anchor: "trigger" | "caret";
-  /** anchor=trigger: the button's face (the chevron is the trigger's own). */
-  trigger?: ReactNode;
-  face?: TriggerFace;
-  /** The trigger's accessible name, when its face is a value. */
-  triggerLabel?: string;
-  title?: string;
-  disabled?: boolean;
-  /** face=word: the value was reported by the world, not chosen (house law 8): dashed. */
-  derived?: boolean;
-  /** The trigger's feed disagrees or its ladder is incomplete: the caution tone. */
-  caution?: boolean;
-  /** anchor=caret: the caller opens it and points at the caret. */
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
-  caret?: Element | null;
-  /** anchor=caret: which side of it the list opens on (the composer's opens above the box). */
-  side?: "top" | "bottom";
-  /** Default: `autocomplete` at a caret, `picker` from a trigger. */
-  purpose?: PopupPurpose;
-}) {
+}: ListProps<T> &
+  WordState & {
+    anchor: "trigger" | "caret";
+    /** anchor=trigger: the button's face (the chevron is the trigger's own). */
+    trigger?: ReactNode;
+    face?: TriggerFace;
+    /** The trigger's accessible name, when its face is a value. */
+    triggerLabel?: string;
+    title?: string;
+    disabled?: boolean;
+    /** face=word: the value was reported by the world, not chosen (house law 8): dashed. */
+    derived?: boolean;
+    /** The trigger's feed disagrees or its ladder is incomplete: the caution tone. */
+    caution?: boolean;
+    /** anchor=caret: the caller opens it and points at the caret. */
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    caret?: Element | null;
+    /** anchor=caret: which side of it the list opens on (the composer's opens above the box). */
+    side?: "top" | "bottom";
+    /** Default: `autocomplete` at a caret, `picker` from a trigger. */
+    purpose?: PopupPurpose;
+    /** anchor=trigger: hang the list from this element's lower edge (a line), overlapping it by
+     *  1 px, instead of floating it under the trigger. */
+    hang?: Element | null;
+  }) {
   const [own, setOwn] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const open = controlled ?? own;
   const setOpen = (next: boolean) => {
     if (next === open) return;
     setOwn(next);
     onOpenChange?.(next);
   };
+  const hangOffset = hang
+    ? () =>
+        hang.getBoundingClientRect().bottom -
+        (triggerRef.current?.getBoundingClientRect().bottom ?? 0) -
+        1
+    : undefined;
+  const triggerEl =
+    anchor === "trigger" ? (
+      <TooltipHint content={title}>
+        <PopupTrigger
+          ref={triggerRef}
+          face={face}
+          aria-haspopup="listbox"
+          aria-label={triggerLabel}
+          disabled={disabled}
+          data-derived={derived ? "" : undefined}
+          data-tone={caution ? "caution" : undefined}
+          {...wordData({ unset, must, refusal })}
+        >
+          {trigger}
+        </PopupTrigger>
+      </TooltipHint>
+    ) : null;
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      {anchor === "trigger" ? (
-        <TooltipHint content={title}>
-          <PopupTrigger
-            face={face}
-            aria-haspopup="listbox"
-            aria-label={triggerLabel}
-            disabled={disabled}
-            data-derived={derived ? "" : undefined}
-            data-tone={caution ? "caution" : undefined}
-          >
-            {trigger}
-          </PopupTrigger>
-        </TooltipHint>
-      ) : null}
+      {face === "word" && triggerEl ? (
+        <WordSlot refusal={refusal}>{triggerEl}</WordSlot>
+      ) : (
+        triggerEl
+      )}
       {open ? (
         <PopupFrame
           anchor={anchor === "caret" ? caret : undefined}
@@ -520,6 +560,8 @@ export function ListPopup<T>({
           label={list["aria-label"]}
           owned={list.owner !== undefined}
           purpose={purpose}
+          sideOffset={hangOffset}
+          hang={hang !== undefined && hang !== null}
         >
           <List
             {...list}

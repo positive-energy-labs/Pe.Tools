@@ -189,7 +189,7 @@ function holdsWork(tab: ThreadTab, route: string, resumed: Resumed): boolean {
 const tabRouteAt = (pathname: string) => {
   if (pathname === routeAddress("chat").path) return null;
   const route = publicRoutes.byAddress(pathname)?.manifest.key ?? routeAt(pathname);
-  return route === "chat" ? null : route;
+  return route === "chat" || route === "home" ? null : route;
 };
 
 const tabHistory = z.object({
@@ -516,22 +516,26 @@ function useNavigationInput() {
     active: active?.id ? { id: active.id } : null,
     ready,
     target: carry.target,
+    currentWork: carry.work,
     failure: failure ?? error,
     document: {
       key: targeted.documentKey,
       title: targeted.documentTitle,
+      bound:
+        targeted.resolution.kind === "resolved" && targeted.resolution.target.kind === "document",
       closed: targeted.bindingLost !== null,
       busy: targeted.busy,
     },
     select: (tab: ThreadTab) => select(tab).catch(fail),
-    // The band picker's act for any Place: show the Place, then push its new pin with the picker
+    // The document picker's act for any Place: show the Place, then push its new pin with the picker
     // mark, so admission pins it and parks the fields the old document owns (TransitionAdmission
     // `Picker`). `null` unpins. The frame never writes the address itself.
-    retarget: async (tab: ThreadTab, key: string | null) => {
+    retarget: async (tab: ThreadTab | null, key: string | null) => {
       try {
         if (key !== null && parseTarget(key) === null) throw Error(`Not a document key: ${key}`);
-        if (placeCarry(tab.route, tab.link).target === (key ?? undefined)) return;
-        if (active?.id !== tab.id) await select(tab);
+        if ((tab ? placeCarry(tab.route, tab.link).target : carry.target) === (key ?? undefined))
+          return;
+        if (tab && active?.id !== tab.id) await select(tab);
         const address = admittedRouterAddress(router.history);
         const search = address.read();
         if (key) search.set("target", key);

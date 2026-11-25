@@ -57,11 +57,8 @@ export function useTitlebarArea(): Rect | null {
   return area;
 }
 
-/** The solved `compact`, for the bar: its band moves to the drawer below `COMPACT_WIDTH`. */
+/** The solved compact state for the sentence and its pickers. */
 export const FrameCompact = createContext(false);
-/** Who says which document this window works on: the band's picker, or the frame (the desk's
- * name plate). A frame that says it provides "frame", and the band draws no picker. */
-export const FrameDocument = createContext<"band" | "frame">("band");
 
 /** Content's hard floor, reported to the frame leaf it renders in. The frame folds that leaf
  * rather than draw it narrower. A nested frame reports its own `hardFloor` the same way. */
@@ -139,7 +136,7 @@ export function useMeasured(host: RefObject<HTMLElement | null>) {
   return useMemo(() => ({ measured, leaf }), [measured, leaf]);
 }
 
-/** The band's caption clearance, as solved, for `frame.css`. Removed in a plain tab. */
+/** The caption clearance as solved for `frame.css`. Removed in a plain tab. */
 export function useCaptionVariables(
   caption: FrameSolution["caption"],
   viewport: Extent,
@@ -177,7 +174,10 @@ export function useCaptionOverflow(
       const style = getComputedStyle(node);
       const children = [...node.children];
       const width =
-        children.reduce((sum, child) => sum + child.getBoundingClientRect().width, 0) +
+        children.reduce(
+          (sum, child) => sum + Math.max(child.scrollWidth, child.getBoundingClientRect().width),
+          0,
+        ) +
         Math.max(0, children.length - 1) * parseFloat(style.columnGap) +
         parseFloat(style.paddingLeft) +
         parseFloat(style.paddingRight);
@@ -185,6 +185,7 @@ export function useCaptionOverflow(
       setOverflow(width > area.width || height > area.height);
     };
     measure();
+    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     for (const child of node.children) observer.observe(child);
     return () => observer.disconnect();

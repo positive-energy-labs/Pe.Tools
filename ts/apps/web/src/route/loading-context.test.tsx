@@ -1,15 +1,4 @@
 // @vitest-environment jsdom
-import { withTestHistory } from "#/shell/route-address.test-support";
-import {
-  fixtureDocumentKey,
-  fixtureFence,
-} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
-import {
-  shellDomains,
-  type ShellDomain,
-  type ShellTransfer,
-} from "../../../../packages/agent-contracts/src/shell-state.ts";
-import type { BridgeSessionsListData } from "@pe/host-contracts/operation-types";
 import { module as ducts } from "@pe/duct-systems-web/route";
 import { module as families } from "../families/route";
 import { publicRoutes } from "./route-discovery";
@@ -19,10 +8,6 @@ for (const typed of [ducts, families])
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { RegistryContext } from "@effect/atom-react";
-import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { DocumentPicker } from "#/shell/document-picker";
-import { peReadings } from "#/host/resource-stream";
 import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { HelpWorld } from "./help";
 import { STARTUP_TEACHING, referenceTeaching } from "./teaching";
@@ -269,90 +254,4 @@ test("the original wait bound fails bootstrap even when a response body stops an
   );
   expect(screen.getByRole("button", { name: "Retry host connection" })).toBeTruthy();
   expect(host.call).not.toHaveBeenCalled();
-});
-test("the real inventory hook feeds picker labels without fabricated pid and retains them after bad input", async () => {
-  const registry = AtomRegistry.make();
-  const listeners = new Set<Parameters<typeof peReadings.subscribe>[1]>();
-  const send: Parameters<typeof peReadings.subscribe>[1] = (frame) => {
-    for (const listener of listeners) listener(frame);
-  };
-  const subscribe = vi.spyOn(peReadings, "subscribe").mockImplementation((_request, listener) => {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  });
-  const write = vi.fn();
-  const place = {
-    address: withTestHistory({
-      read: () => new URLSearchParams(),
-      write,
-      subscribe: () => () => {},
-    }),
-  };
-  const view = render(
-    <RegistryContext.Provider value={registry}>
-      <DocumentPicker place={place} target={null} needs="project" enabled />
-    </RegistryContext.Provider>,
-  );
-  expect(subscribe).toHaveBeenCalledWith({ kind: "shell" }, expect.any(Function));
-  const ref = { session: "recorded-session", openId: "recorded-document" };
-  const key = fixtureDocumentKey(ref);
-  const inventory: BridgeSessionsListData = {
-    sessions: [
-      {
-        sessionId: ref.session,
-        connected: true,
-        openDocumentCount: 1,
-        processId: null,
-        custody: null,
-        openDocuments: [
-          {
-            openId: ref.openId,
-            key,
-            fence: fixtureFence(ref),
-            title: "Recorded project",
-            address: null,
-            isActive: true,
-            isFamilyDocument: false,
-            projectHome: null,
-          },
-        ],
-      },
-    ],
-  };
-  const basis = { incarnation: 1, epoch: 0, rev: 0 };
-  const vector = {
-    Machine: basis,
-    Inventory: basis,
-    Places: basis,
-    Work: basis,
-    Runs: basis,
-    Threads: basis,
-  };
-  const publishInventory = (sessions: unknown, sequence: number) => {
-    const next = { ...vector, Inventory: { ...basis, rev: sequence } };
-    const domains: readonly ShellDomain[] = sequence === 0 ? shellDomains : ["Inventory"];
-    const value: ShellTransfer = {
-      kind: sequence === 0 ? "full" : "delta",
-      sequence,
-      frames: domains.map((domain) => ({
-        domain,
-        basis: next[domain],
-        vector: next,
-        outcome: { kind: "success", value: domain === "Inventory" ? { sessions } : null },
-      })),
-    };
-    act(() => send({ kind: "snapshot", key: "shell", value }));
-  };
-  publishInventory(inventory, 0);
-  fireEvent.click(screen.getByRole("button", { name: "Choose a document" }));
-  expect(await screen.findByText("Recorded project")).toBeTruthy();
-  expect(screen.getByText("Revit")).toBeTruthy();
-  expect(document.body.textContent).not.toMatch(/pid (null|0)|observed/);
-  publishInventory({ sessions: "bad" }, 1);
-  fireEvent.click(screen.getByText("Recorded project"));
-  expect(write.mock.calls[0][0].get("target")).toBe(key);
-  view.unmount();
-  registry.dispose();
 });

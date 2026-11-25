@@ -8,3 +8,26 @@
 .pe-frame-caption[data-overlay="true"] > * {
   height: var(--frame-caption-height, env(titlebar-area-height, calc(var(--control-h) + 0.5rem)));
 }
+
+.pe-frame-caption[data-overlay="true"] {
+  min-height: 0;
+  overflow: clip;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.pe-frame-caption[data-overlay="true"] > [data-line] {
+  min-height: 0;
+  padding-block: 0;
+}
+[data-tray-chrome] {
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+[data-tray-chrome] button,
+[data-line-shell] :is(button, a, input, [role="button"]) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}

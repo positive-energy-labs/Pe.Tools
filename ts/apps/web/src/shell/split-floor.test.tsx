@@ -53,7 +53,7 @@ test("a route split with no declared floor mounts at the kit floor, not a shell 
     useSyncExternalStore(mount.subscribe, mount.revision, mount.revision);
     return (
       <KeyScopeHost id="split-floor">
-        <TypedChrome mount={mount} document={<span>Duct Loss</span>} />
+        <TypedChrome mount={mount} />
       </KeyScopeHost>
     );
   }

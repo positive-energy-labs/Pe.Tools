@@ -133,7 +133,7 @@ test("6.1 a pane whose reading is pending says aria-busy, and clears it when the
     },
   );
   const router = createRouter({
-    routeTree: createRootRoute({ component: () => <TypedChrome mount={mount} document={null} /> }),
+    routeTree: createRootRoute({ component: () => <TypedChrome mount={mount} /> }),
     history: createMemoryHistory({ initialEntries: ["/"] }),
   });
   try {
@@ -185,10 +185,10 @@ test("6.1b two Places on one route, one hidden mid-read: every aria-busy in the 
       <RouterProvider
         router={router(() => (
           <>
-            <TypedChrome mount={shown} document={null} />
+            <TypedChrome mount={shown} />
             <RouteVisibility.Provider value={false}>
               <Activity mode="hidden">
-                <TypedChrome mount={hidden} document={null} />
+                <TypedChrome mount={hidden} />
               </Activity>
             </RouteVisibility.Provider>
           </>
@@ -230,8 +230,8 @@ test("6.1b a route the host leases no view for (chat at /pea) never mounts a rou
       <RouterProvider
         router={router(() => (
           <>
-            <TypedChrome mount={chat} document={null} thread="T" />
-            <TypedChrome mount={rooms} document={null} thread="T" />
+            <TypedChrome mount={chat} thread="T" />
+            <TypedChrome mount={rooms} thread="T" />
           </>
         ))}
       />,

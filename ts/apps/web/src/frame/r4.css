@@ -1,0 +1,14 @@
+[data-r4-desk] {
+  padding: 26px var(--gutter) var(--gutter);
+}
+
+[data-r4-block] {
+  flex: none;
+  min-width: 0;
+  padding-inline: calc(var(--gutter) / 2);
+  border-top: 1.5px solid var(--pe-ink);
+}
+
+[data-r4-block]:not(:has(> :not(:empty))) {
+  display: none;
+}

@@ -1,0 +1,19 @@
+.pe-settings-row {
+  display: block;
+  width: 100%;
+}
+.pe-settings-row .dl-button {
+  width: 100%;
+  min-height: var(--item-h);
+  justify-content: flex-start;
+}
+.pe-settings-row > .dl-hotkey-command {
+  display: flex;
+  width: 100%;
+}
+.pe-settings-row .dl-hotkey-command > .dl-button {
+  flex: 1;
+}
+.pe-settings-row .dl-hotkey-command [data-command-chord] {
+  margin-inline-start: auto;
+}

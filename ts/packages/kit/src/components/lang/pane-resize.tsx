@@ -18,6 +18,7 @@ import {
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
 
 import { Button } from "./button";
+import { earMove, move } from "./move";
 import { PaneEar } from "./pane-ear";
 import { tv } from "../../lib/tv";
 import { TooltipHint } from "./tooltip";
@@ -385,6 +386,7 @@ interface PaneSplitProps {
   solved?: PaneSolved;
   /** Horizontal folds attach to the pane head when the children are kit Panes. */
   corners?: boolean;
+  openEars?: boolean;
   /** The frame's ground for this split; given, no side recedes to the support plane. */
   ground?: Ground;
 }
@@ -441,6 +443,7 @@ export function PaneSplit({
   solved,
   ground,
   corners,
+  openEars = true,
 }: PaneSplitProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const parentMinimum = useContext(PaneMinimum);
@@ -549,7 +552,10 @@ export function PaneSplit({
       end: (horizontal ? side === "end" || survivor : top) ? inherited.end : NO_CORNERS.end,
     };
     const edge = hidden ?? side;
-    const spec = corners && horizontal && bothSides ? resize?.collapse?.[edge] : undefined;
+    const spec =
+      corners && horizontal && bothSides && (hidden !== null || openEars)
+        ? resize?.collapse?.[edge]
+        : undefined;
     if (!spec)
       return passed.start === inherited.start && passed.end === inherited.end
         ? inherited
@@ -563,7 +569,8 @@ export function PaneSplit({
         side={edge}
         split={id}
         folded={hidden !== null}
-        onPress={() => (hidden ? expand(edge) : state.fold(edge))}
+        style={earMove(id + "-" + edge)}
+        onPress={() => move("unfold", () => (hidden ? expand(edge) : state.fold(edge)))}
       />
     );
     return { ...passed, [edge]: [...passed[edge], ear] };

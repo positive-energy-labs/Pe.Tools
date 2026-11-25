@@ -134,7 +134,7 @@ async function arrive(product: (typeof products)[number], size: number, choice?:
     routeTree: createRootRoute({
       component: () => (
         <StandaloneBand>
-          <TypedChrome mount={mount} document={<span>Fixture</span>} />
+          <TypedChrome mount={mount} />
         </StandaloneBand>
       ),
     }),

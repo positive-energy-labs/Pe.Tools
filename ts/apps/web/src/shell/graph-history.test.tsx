@@ -504,7 +504,7 @@ async function chrome(refreshing = false, roundTrip = false) {
       <ShellKernelRoot {...shellTestPorts}>
         <RouteControlsProvider>
           <BandOutlet />
-          <TypedChrome mount={mount} document={null} />
+          <TypedChrome mount={mount} />
         </RouteControlsProvider>
       </ShellKernelRoot>
     ),

@@ -3,7 +3,7 @@ import { paneLayout } from "@pe/web-kernel/route";
 import { z } from "zod";
 import { field } from "@pe/agent-contracts/route";
 import { route } from "@pe/web-kernel/route";
-import { draw } from "@pe/web-kernel/route/draw";
+import { scrollBody } from "@pe/web-kernel/route/body";
 import { threadListFields } from "../../../../packages/agent-contracts/src/routes/shared";
 /** Home has no subject and no slot data: every Page field is route-owned `query` (ADR 0035 rule 1). */
 export const query = {
@@ -39,7 +39,7 @@ export const module = route({
       title: "Home",
       purpose: "Find tools and inspect activity",
       body: "scroll",
-      draw: draw("scroll", () => import("./mount"), "HomeBody"),
+      draw: () => scrollBody(null),
     },
   },
   layout: paneLayout("main"),

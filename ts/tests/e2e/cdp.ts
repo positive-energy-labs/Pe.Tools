@@ -373,8 +373,8 @@ export const revit = {
 };
 
 /**
- * The shown document chip of a Place bound to a live Revit document. The shell's DocumentPicker
- * (apps/web/src/shell/document-picker.ts) sets `data-bound-document` to the openId only while the
+ * The shown document chip of a Place bound to a live Revit document. The sentence document word
+ * (apps/web/src/frame/line-slots.tsx) puts the binding key here while the
  * Place's target is a document a connected Revit lists as open; unbound, it is absent.
  */
 export const BOUND = "[data-bound-document] [data-list-trigger]";

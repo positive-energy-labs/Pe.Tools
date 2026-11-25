@@ -38,7 +38,7 @@ import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { ElementMenu, ElementActionSubmission } from "@pe/web-kernel/revit/element-menu";
 import { submitAction } from "@pe/mcps/actions";
 import { WorkbenchProvider } from "#/workbench/provider";
-import { ChosenFrame } from "#/frame/variant";
+import { R4Frame } from "#/frame/r4";
 import { useRouteActivity } from "@pe/web-kernel/route/activity";
 import { bindActionReadings } from "#/host/resource-stream";
 
@@ -103,9 +103,9 @@ export function RootComponent() {
         <RouteControlsProvider>
           <SettingsProvider>
             <WorkbenchProvider>
-              <ChosenFrame renderRoute={renderSurfaceRoute}>
+              <R4Frame renderRoute={renderSurfaceRoute}>
                 <SurfaceOutlet />
-              </ChosenFrame>
+              </R4Frame>
               <ElementMenu />
             </WorkbenchProvider>
           </SettingsProvider>

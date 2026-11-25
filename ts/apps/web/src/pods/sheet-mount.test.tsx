@@ -100,7 +100,7 @@ function mountPods(fields: Record<string, never> = {}) {
     useSyncExternalStore(mount.subscribe, mount.revision, mount.revision);
     return (
       <KeyScopeHost id="pods-sheet">
-        <TypedChrome mount={mount} document={<span>Pods</span>} />
+        <TypedChrome mount={mount} />
       </KeyScopeHost>
     );
   }

@@ -84,7 +84,7 @@ test.each(["fixture", "unknown", "refused"])("FC-23 coverage reason: %s", async 
       routeTree: createRootRoute({
         component: () => (
           <StandaloneBand>
-            <TypedChrome mount={mount} document={<span>Fixture</span>} />
+            <TypedChrome mount={mount} />
           </StandaloneBand>
         ),
       }),

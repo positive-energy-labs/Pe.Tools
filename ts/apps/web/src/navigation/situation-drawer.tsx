@@ -1,3 +1,4 @@
+import "./situation-drawer.css";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { HotkeyCommand } from "#/components/lang/hotkey-command";

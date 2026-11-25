@@ -32,6 +32,8 @@ export interface GraphLayoutViewProps {
     leaf?: (leaf: string, body: ReactNode) => ReactNode;
     /** The ground the frame's splits draw on; given, no frame side recedes to support. */
     ground?: Ground;
+    /** An outer sheet can keep its ear tucked away until the sheet folds. */
+    openEars?: boolean;
   };
 }
 /** The part of a frame solution the graph draws, by declared split id. */
@@ -264,7 +266,7 @@ export function GraphLayoutView({
         <TeachingLayoutView
           layout={projection.layout}
           content={content}
-          state={{ folds, sizes, solved, ground: frame?.ground }}
+          state={{ folds, sizes, solved, ground: frame?.ground, openEars: frame?.openEars }}
         />
       </PaneReveal>
     </TeachReference>

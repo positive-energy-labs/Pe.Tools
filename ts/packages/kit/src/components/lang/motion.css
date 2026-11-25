@@ -1,0 +1,248 @@
+/* The named moves (move.ts). Timing and easing are base.css tokens (`--move-*`, `--ease-*`); a look
+   retimes a move by setting its token, and restyles one only by naming its pseudo-element here.
+   Material moves as paper does: it lifts, travels and is laid. Nothing bounces, nothing spins. */
+:root[data-move] {
+  --move-t: var(--move-open);
+}
+:root[data-move="desk"] {
+  --move-t: var(--move-desk);
+}
+:root[data-move="stack"] {
+  --move-t: var(--move-stack);
+}
+:root[data-move="unfold"] {
+  --move-t: var(--move-unfold);
+}
+:root[data-move="find"] {
+  --move-t: var(--move-find);
+}
+:root[data-move="drawer"] {
+  --move-t: var(--move-drawer);
+}
+:root[data-move="leaf"] {
+  --move-t: var(--move-leaf);
+}
+:root[data-move]::view-transition-group(*) {
+  animation-duration: var(--move-t);
+  animation-timing-function: var(--ease-settle);
+}
+/* No slab: by default the old picture holds still for the whole move while the new one travels,
+   a static plate under the moving thing. The old picture leaves in the first 40%. */
+:root[data-move]::view-transition-old(*) {
+  animation: pe-move-out calc(var(--move-t) * 0.4) linear both;
+}
+:root[data-move]::view-transition-new(*) {
+  animation: pe-move-in calc(var(--move-t) * 0.5) linear both;
+}
+/* The line is the fixed point of every move. */
+:root[data-move]::view-transition-group(pe-line),
+:root[data-move]::view-transition-new(pe-line) {
+  animation: none;
+}
+:root[data-move]::view-transition-old(pe-line) {
+  display: none;
+}
+
+/* Open: the card grows to the page; the cards it leaves sink 8 px and fade. */
+:root[data-move="open"]::view-transition-old(.place):only-child {
+  animation: pe-move-sink calc(var(--move-t) * 0.6) var(--ease-settle) both;
+}
+/* Desk: the desk is a sheet laid over the page, dropping from the line, its boards with it. */
+:root[data-move="desk"]::view-transition-new(pe-desk),
+:root[data-move="desk"]::view-transition-new(pe-boards) {
+  animation: pe-move-drop var(--move-t) var(--ease-settle) both;
+}
+/* Stack: the new front is hung from the line, coming down 24 px, a beat late. */
+:root[data-move="stack"]::view-transition-new(.place) {
+  animation: pe-move-hang calc(var(--move-t) * 0.85) var(--ease-settle) calc(var(--move-t) * 0.2)
+    both;
+}
+/* Unfold: the column's track grows and a diagonal wipe opens the pane from its ear. Columns are
+   named only while a column unfolds: during a stack the next Place's columns are another route's,
+   and morphing one route's column into another's left the old one standing. */
+:root[data-move="unfold"] [data-layout-split^='["column:start"'] > [data-pane-side="start"] {
+  view-transition-name: pe-col-start;
+}
+:root[data-move="unfold"] [data-layout-split^='["column:end"'] > [data-pane-side="start"] {
+  view-transition-name: pe-col-main;
+}
+:root[data-move="unfold"] [data-layout-split^='["column:end"'] > [data-pane-side="end"] {
+  view-transition-name: pe-col-end;
+}
+:root[data-move="unfold"]::view-transition-new(pe-col-end):only-child {
+  animation: pe-move-wipe-end var(--move-t) var(--ease-settle) both;
+}
+:root[data-move="unfold"]::view-transition-new(pe-col-start):only-child {
+  animation: pe-move-wipe-start var(--move-t) var(--ease-settle) both;
+}
+/* Find: its choreography lives with the sheet, in `find-sheet.css`. */
+
+/* Drawer: a sheet rises from the desk's foot and stops dead, or is laid back down into it. It
+   travels whole and opaque, so nothing of it is left standing where it starts or ends; the
+   ground under it (the desk, the page) is the default cross-fade, gone in the first 40%. The
+   sheet is always the top picture, so the Desk's boards arriving last never cover it. */
+:root[data-move="drawer"]::view-transition-group(pe-sheet) {
+  z-index: 1;
+  animation: none;
+}
+/* The Desk's boards hold where they lie while a sheet rises over them, dimming as it covers
+   them, and come back up the same way as it is laid down: nothing snaps away before the sheet
+   arrives, and nothing stands still at full strength under it. */
+:root[data-move="drawer"]::view-transition-group(pe-boards) {
+  animation: none;
+}
+:root[data-move="drawer"]::view-transition-old(pe-boards) {
+  animation: pe-boards-under var(--move-t) var(--ease-drawer) both;
+}
+:root[data-move="drawer"]::view-transition-new(pe-boards) {
+  animation: pe-boards-under var(--move-t) var(--ease-drawer) reverse both;
+}
+:root[data-move="drawer"][data-move-way="fore"]::view-transition-new(pe-sheet) {
+  animation: pe-move-rise var(--move-t) var(--ease-drawer) both;
+}
+:root[data-move="drawer"][data-move-way="back"]::view-transition-old(pe-sheet) {
+  animation: pe-move-lay var(--move-t) var(--ease-drawer) both;
+}
+/* The desk under a sheet is ground: when it stands on both sides of a drawer or a leaf it holds
+   still, as the line does, instead of the default fade that let the page show through it and
+   double-printed its tabs. Exception to the no-slab rule above: the desk is not a moving thing.
+   Only a desk arriving over a page, or leaving it, fades (`:only-child`; Chrome matches no
+   `:not()` after these pseudo-elements, so the fade is the exception rather than the hold). */
+:root:is([data-move="drawer"], [data-move="leaf"])::view-transition-group(pe-desk),
+:root:is([data-move="drawer"], [data-move="leaf"])::view-transition-new(pe-desk) {
+  animation: none;
+}
+:root:is([data-move="drawer"], [data-move="leaf"])::view-transition-old(pe-desk) {
+  display: none;
+}
+:root:is([data-move="drawer"], [data-move="leaf"])::view-transition-old(pe-desk):only-child {
+  display: block;
+  animation: pe-move-out calc(var(--move-t) * 0.4) linear both;
+}
+:root:is([data-move="drawer"], [data-move="leaf"])::view-transition-new(pe-desk):only-child {
+  animation: pe-move-in calc(var(--move-t) * 0.5) linear both;
+}
+/* Leaf: sibling sheets slide sideways by tab order, the old one out the way the new one pushes
+   it, both moving the whole time: neither picture holds still under the other. */
+:root[data-move="leaf"]::view-transition-group(pe-sheet) {
+  animation: none;
+}
+:root[data-move="leaf"]::view-transition-old(pe-sheet),
+:root[data-move="leaf"]::view-transition-new(pe-sheet) {
+  animation-duration: var(--move-t);
+  animation-timing-function: var(--ease-drawer);
+  animation-fill-mode: both;
+}
+:root[data-move="leaf"][data-move-way="fore"]::view-transition-old(pe-sheet) {
+  animation-name: pe-leaf-to-start;
+}
+:root[data-move="leaf"][data-move-way="fore"]::view-transition-new(pe-sheet) {
+  animation-name: pe-leaf-from-end;
+}
+:root[data-move="leaf"][data-move-way="back"]::view-transition-old(pe-sheet) {
+  animation-name: pe-leaf-to-end;
+}
+:root[data-move="leaf"][data-move-way="back"]::view-transition-new(pe-sheet) {
+  animation-name: pe-leaf-from-start;
+}
+
+@keyframes pe-move-rise {
+  from {
+    translate: 0 100%;
+  }
+}
+@keyframes pe-move-lay {
+  to {
+    translate: 0 100%;
+  }
+}
+@keyframes pe-boards-under {
+  60% {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 0;
+    scale: 0.99;
+  }
+}
+@keyframes pe-leaf-from-end {
+  from {
+    opacity: 0;
+    translate: 48px 0;
+  }
+}
+@keyframes pe-leaf-from-start {
+  from {
+    opacity: 0;
+    translate: -48px 0;
+  }
+}
+@keyframes pe-leaf-to-start {
+  to {
+    opacity: 0;
+    translate: -48px 0;
+  }
+}
+@keyframes pe-leaf-to-end {
+  to {
+    opacity: 0;
+    translate: 48px 0;
+  }
+}
+@keyframes pe-move-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pe-move-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes pe-move-sink {
+  to {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+@keyframes pe-move-drop {
+  from {
+    opacity: 0;
+    translate: 0 -12px;
+  }
+}
+@keyframes pe-move-hang {
+  from {
+    opacity: 0;
+    translate: 0 -24px;
+  }
+}
+@keyframes pe-move-wipe-end {
+  from {
+    clip-path: polygon(100% 0, 100% 0, 100% 0);
+  }
+  to {
+    clip-path: polygon(-100% 0, 100% 0, 100% 200%);
+  }
+}
+@keyframes pe-move-wipe-start {
+  from {
+    clip-path: polygon(0 0, 0 0, 0 0);
+  }
+  to {
+    clip-path: polygon(0 0, 200% 0, 0 200%);
+  }
+}
+
+/* Reduced motion: every move is an 80 ms opacity change with no travel. */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-move]::view-transition-group(*) {
+    animation: none !important;
+  }
+  :root[data-move]::view-transition-old(*) {
+    animation: pe-move-out 80ms linear both !important;
+  }
+  :root[data-move]::view-transition-new(*) {
+    animation: pe-move-in 80ms linear both !important;
+  }
+}

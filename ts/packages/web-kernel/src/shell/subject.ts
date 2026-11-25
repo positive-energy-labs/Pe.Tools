@@ -9,9 +9,20 @@ export type SubjectState = Readonly<{
   link?: string | null;
 }>;
 const waiting: SubjectState = Object.freeze({ ready: false, refusal: null, label: "" });
+/** The shell's door to the subject picker of the Place on top: its roster's choices and one act.
+ * A frame draws it; it never presses a picker another component drew. */
+export type SubjectPicking = Readonly<{
+  noun: string;
+  options: readonly Readonly<{ id: unknown; label: string }>[];
+  chosen: readonly string[];
+  /** Why no choice can be made now (the roster is still reading), else null. */
+  refusal: string | null;
+  choose(id: unknown): void;
+}>;
 type SubjectReader = {
   current(): boolean;
   read(search: Record<string, unknown>): SubjectState | null;
+  picker?(): SubjectPicking | null;
   subscribe(notify: () => void): () => void;
 };
 // This index owns no declaration, roster or subject value. A mount supplies a read and withdraws it.
@@ -57,6 +68,13 @@ export function subjectState(route: string, search: Record<string, unknown>): Su
     if (state) return state;
   }
   return waiting;
+}
+
+/** The subject picker of the route's current mount, or null when none is current. */
+export function subjectPicker(route: string): SubjectPicking | null {
+  for (const reader of [...(readers.get(route) ?? [])].reverse())
+    if (reader.current()) return reader.picker?.() ?? null;
+  return null;
 }
 
 /** A refused subject never becomes input to the next roster pick. Wait for a current roster. */

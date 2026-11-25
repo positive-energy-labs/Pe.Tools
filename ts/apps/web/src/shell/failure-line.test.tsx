@@ -63,7 +63,7 @@ test("a failed Work read draws one caution failure line in the core pane, not a 
     useSyncExternalStore(mount.subscribe, mount.revision, mount.revision);
     return (
       <KeyScopeHost id="failure-line">
-        <TypedChrome mount={mount} document={<span>Frame limit</span>} />
+        <TypedChrome mount={mount} />
       </KeyScopeHost>
     );
   }

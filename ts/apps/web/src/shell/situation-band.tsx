@@ -13,15 +13,13 @@ import "./situation-band.css";
 
 export function SituationBand({
   label = "Situation",
-  name,
   context,
   verbs,
   alerts,
   timeline,
 }: {
   label?: string;
-  name: string;
-  /** Document target, stage switch, subject words and situation fields, in that order. */
+  /** The Work revision and situation fields. */
   context: ReactNode;
   /** Declared order is the ranking: the first is the primary verb, the rest overflow. */
   verbs: readonly ReactNode[];
@@ -32,21 +30,17 @@ export function SituationBand({
   const [primary, ...rest] = verbs;
   return (
     <section aria-label={label} data-slot="situation-band" data-surface="page">
-      <b data-slot="situation-name">{name}</b>
       <span data-slot="situation-context">{context}</span>
       <span data-slot="situation-alerts">{alerts}</span>
       <span data-slot="situation-verbs">
         {primary}
         {rest.length > 0 && (
           <Popover>
-            <PopoverTrigger
-              aria-label={`${rest.length} more ${name} verbs`}
-              data-slot="situation-more"
-            >
+            <PopoverTrigger aria-label={`${rest.length} more verbs`} data-slot="situation-more">
               <MoreHorizontal aria-hidden className="size-4" />
               {rest.length}
             </PopoverTrigger>
-            <SubjectPopoverContent aria-label={`More ${name} verbs`}>
+            <SubjectPopoverContent aria-label="More verbs">
               <span data-slot="situation-overflow">{rest}</span>
             </SubjectPopoverContent>
           </Popover>

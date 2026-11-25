@@ -148,7 +148,7 @@ test("a refused core read shows every pane the same refusal line, and a body tha
     useSyncExternalStore(mount.subscribe, mount.revision, mount.revision);
     return (
       <KeyScopeHost id="reading-states">
-        <TypedChrome mount={mount} document={null} />
+        <TypedChrome mount={mount} />
       </KeyScopeHost>
     );
   }

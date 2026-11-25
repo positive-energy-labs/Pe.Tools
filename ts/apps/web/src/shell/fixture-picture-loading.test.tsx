@@ -54,7 +54,7 @@ test("Systems fixture Picture finishes loading its drawing", async () => {
     return (
       <StandaloneBand>
         <PaneActionSlots>
-          <TypedChrome mount={mount} document={null} />
+          <TypedChrome mount={mount} />
         </PaneActionSlots>
       </StandaloneBand>
     );

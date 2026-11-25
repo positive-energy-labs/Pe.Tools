@@ -121,7 +121,7 @@ function journey() {
     useSyncExternalStore(mount.subscribe, mount.revision, mount.revision);
     return (
       <KeyScopeHost id="ops-run">
-        <TypedChrome mount={mount} document={<span>Chadds-r4</span>} />
+        <TypedChrome mount={mount} />
       </KeyScopeHost>
     );
   }

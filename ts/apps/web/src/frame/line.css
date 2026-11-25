@@ -1,0 +1,174 @@
+[data-line-shell] {
+  position: relative;
+  flex: none;
+  min-width: 0;
+  background-color: var(--pe-page);
+  z-index: 2;
+  container: pe-line / inline-size;
+  box-shadow: var(--elevation-1);
+}
+[data-line] {
+  display: flex;
+  min-width: 0;
+  min-height: calc(var(--control-h) + var(--gutter));
+  gap: 0;
+  align-items: center;
+  padding-inline: calc(var(--gutter) * 2) var(--gutter);
+}
+[data-line-history],
+[data-line-doors] {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 16px;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+[data-line-history] {
+  margin-inline: 0 var(--gutter);
+}
+[data-line-doors] > :empty {
+  display: none;
+}
+[data-line="sentence"] {
+  font-family: var(--font-body);
+  font-size: var(--type-title-size);
+  font-weight: var(--weight-regular);
+  line-height: var(--type-title-line-height);
+  color: var(--pe-ink-2);
+}
+[data-sentence] {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: baseline;
+  min-width: 0;
+  overflow: visible;
+  white-space: pre;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+[data-sentence] > * {
+  flex: none;
+  min-width: 0;
+}
+[data-join] {
+  display: inline-block;
+  white-space: pre;
+  color: var(--pe-ink-2);
+}
+[data-join][data-drop] {
+  animation: pe-word-drop var(--motion-release) var(--ease-settle) both;
+}
+/* Words set close to the joins: a 2 px pad, so a held fill neither covers the comma after it nor
+   opens a gap before it. */
+[data-line="sentence"] [data-cap] [data-list-trigger="word"] {
+  padding-inline: 2px;
+  margin-inline: -2px;
+}
+
+/* -- the marks ----------------------------------------------------------------------------------- */
+[data-line-mark] {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--type-small-size);
+  font-weight: var(--weight-regular);
+  color: var(--pe-ink-2);
+  white-space: nowrap;
+}
+[data-line="sentence"] [data-line-mark] {
+  height: auto;
+  padding-inline: 4px;
+  margin-inline: -4px;
+  font-size: inherit;
+}
+[data-line-mark][data-drop] {
+  animation: pe-word-drop var(--motion-release) var(--ease-settle) both;
+}
+[data-line-mark] [data-count] {
+  font-family: var(--font-mono);
+  font-weight: var(--weight-mono);
+  color: var(--pe-ink);
+}
+/* The one weight 700 on the line: what is not written. */
+[data-line-mark="unwritten"] [data-count] {
+  font-weight: var(--weight-bold);
+}
+
+/* A broken leg: the one alarm, light text on its fill. Static: it does not pulse. */
+[data-line-mark="damage"] {
+  padding-inline: 8px;
+  background-color: var(--pe-alarm);
+  color: #fff;
+}
+[data-line-mark="damage"]:hover {
+  background-color: color-mix(in srgb, var(--pe-alarm) 88%, #000);
+}
+/* The lamp: an 8 px square in the claim's colour, filled until its end is seen. */
+[data-lamp] {
+  --lamp: var(--pe-ink-2);
+  flex: none;
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 8px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--lamp);
+  background: var(--lamp);
+}
+[data-pulse="working"] [data-lamp] {
+  --lamp: var(--pe-pea);
+}
+[data-pulse="waits"] [data-lamp] {
+  --lamp: var(--pe-caution);
+}
+[data-pulse="failed"] [data-lamp] {
+  --lamp: var(--pe-alarm);
+}
+[data-pulse="unread"] [data-lamp] {
+  --lamp: var(--pe-done);
+}
+[data-line-mark][data-seen] [data-lamp] {
+  background: transparent;
+}
+/* -- collapse: three widths, nothing measured ------------------------------------------------------ */
+@container pe-line (max-width: 1100px) {
+  [data-line] [data-shed="1"] {
+    display: none;
+  }
+
+  [data-line="sentence"] [data-cap="document"] [data-list-trigger="word"] {
+    max-inline-size: 24ch;
+  }
+  [data-line="sentence"] [data-cap="tool"] [data-list-trigger="word"] {
+    max-inline-size: 12ch;
+  }
+  [data-line="sentence"] [data-cap="subject"] [data-list-trigger="word"] {
+    max-inline-size: 16ch;
+  }
+}
+[data-line][data-compact] :is([data-shed="1"], [data-shed="2"]) {
+  display: none;
+}
+
+[data-line][data-compact] [data-cap="document"] [data-list-trigger="word"] {
+  max-inline-size: 12ch;
+}
+[data-line][data-compact] [data-cap="tool"] [data-list-trigger="word"] {
+  max-inline-size: 10ch;
+}
+[data-line][data-compact] [data-cap="subject"] [data-list-trigger="word"] {
+  max-inline-size: 12ch;
+}
+/* A blank the window cannot work without is an instruction: it never clips. */
+[data-line][data-line] [data-list-trigger="word"][data-must] {
+  max-inline-size: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-join][data-drop],
+  [data-line-mark][data-drop] {
+    animation: pe-word-fade 80ms linear both;
+  }
+}

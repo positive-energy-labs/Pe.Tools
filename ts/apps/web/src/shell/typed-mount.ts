@@ -2015,6 +2015,7 @@ export function mountTypedRoute(
     const stopSubject = observeSubject(spec.key, {
       current: () => !disposed && !released && input.custody.current(),
       read: subjectState,
+      picker: () => subjectPicking(mounted),
       subscribe: mounted.subscribe,
     });
     cleanups.push(stopSubject);
@@ -2055,6 +2056,27 @@ async function settleNative(submission: ReturnType<WorkJournalDoor["submit"]>, r
   );
 }
 
+function subjectPicking(mount: TypedMount) {
+  const subject = mount.spec.subject;
+  const door = typedSubjectDoor(mount);
+  if (!subject || !door) return null;
+  const roster = mount.value(subject.read ?? mount.spec.core);
+  const value = mount.page.read()[subject.field];
+  const chosen = isOpenSet(value)
+    ? value.kind === "ids"
+      ? value.ids
+      : []
+    : value == null
+      ? []
+      : [value];
+  return {
+    noun: subject.noun,
+    options: "value" in roster ? subject.options(roster.value) : [],
+    chosen: chosen.map(canonicalRouteInput),
+    refusal: "value" in roster ? null : `Reading the ${subject.noun} list`,
+    choose: (id: unknown) => door.select([id]),
+  };
+}
 /** The typed mount owns every subject move and the current roster. */
 export function typedSubjectDoor(mount: TypedMount) {
   const { spec } = mount;
