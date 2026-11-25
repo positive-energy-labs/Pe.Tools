@@ -14,6 +14,7 @@ it("subjects and envelopes are visible under every context filter", () => {
     for (const id of [C.walls, C.lightingFixtures, C.pipes, null, 123456]) {
       expect(contextVisible(id, "subject", layers)).toBe(true);
       expect(contextVisible(id, "envelope", layers)).toBe(true);
+      expect(contextVisible(id, "obstacle", layers)).toBe(true);
     }
   }
 });

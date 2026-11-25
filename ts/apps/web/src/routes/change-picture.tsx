@@ -6,19 +6,24 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
-import * as THREE from "three";
 import { Button } from "@pe/kit/lang/button";
 import { useLiveOrbit } from "@pe/kit/lang/live-orbit";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
-import { datumMaterial } from "@pe/web-kernel/scene/grounds";
+import { inkOf } from "@pe/web-kernel/scene/ink";
+import { markFrame, markLines } from "@pe/web-kernel/scene/marks";
 import {
   beforeKeep,
   CHANGE,
   changePaint,
+  focusBox,
+  focusReach,
   mergeScenes,
+  nearFocus,
+  obstaclesOf,
   type MergeRefusal,
 } from "@pe/web-kernel/scene/merge";
 import { boundsOfInstances, frame, type OrbitViewport } from "@pe/web-kernel/scene/orbit";
+import { fitSection, sectionVolume } from "@pe/web-kernel/scene/section";
 import type { Layer3D } from "@pe/web-kernel/scene/types";
 import { retainSceneMeshes } from "#/scene/scene-data";
 import { Scene3D } from "#/scene/scene3d";
@@ -44,8 +49,12 @@ const REFUSALS: Record<MergeRefusal, string> = {
     "refused: the scenes come from different documents and carry no frame identity; add trustFrames=1 to take it on trust",
 };
 
-/** The straight line between the old and the new focus's box centres, and its length. */
-function dimensionOf(scene: Extract<ReturnType<typeof mergeScenes>, { ok: true }>) {
+/**
+ * The distance between the old and the new focus's box centres, drawn as a drafting dimension: the
+ * line stands at `top`, clear above both focus boxes (between the centres, or at a box face, the
+ * ducts bury it), on two witness lines.
+ */
+function dimensionOf(scene: Extract<ReturnType<typeof mergeScenes>, { ok: true }>, top: number) {
   const centre = (source: number) => {
     const b = boundsOfInstances(scene.meshes, (i) => i.focus && scene.sourceOf(i) === source);
     return b && [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, (b.minZ + b.maxZ) / 2];
@@ -53,55 +62,128 @@ function dimensionOf(scene: Extract<ReturnType<typeof mergeScenes>, { ok: true }
   const from = centre(CHANGE.before),
     to = centre(CHANGE.after);
   if (!from || !to) return null;
-  const material = datumMaterial();
+  const up = (p: number[]) => [p[0]!, p[1]!, top];
   const layer: Layer3D = {
     key: "change-dimension",
-    build: (group) =>
-      void group.add(
-        new THREE.Line(
-          new THREE.BufferGeometry().setFromPoints([
-            new THREE.Vector3(...from),
-            new THREE.Vector3(...to),
-          ]),
-          material,
-        ),
-      ),
-    frame: (_group, at) => (at.ink && material.color.copy(at.ink), false),
+    build: (group) => {
+      const lines = markLines(
+        [
+          [from, up(from)],
+          [up(from), up(to)],
+          [up(to), to],
+        ],
+        inkOf("ink"),
+      );
+      // Annotation, not geometry: it reads over the obstacle, as its label does.
+      lines.traverse((o) => {
+        const m = (o as { material?: { depthTest: boolean } }).material;
+        if (m) m.depthTest = false;
+      });
+      group.add(lines);
+    },
+    frame: markFrame,
   };
   return {
     layers: [layer],
-    mid: from.map((v, i) => (v + to[i]!) / 2),
+    mid: up(from.map((v, i) => (v + to[i]!) / 2)),
     feet: Math.hypot(...from.map((v, i) => v - to[i]!)),
   };
+}
+
+/** The picture with every `[data-in-png]` line over it drawn in, each where and as the page shows
+ * it, so the file stands alone. The WebGL take has no ground of its own; the page's is filled in. */
+async function withLines(png: Blob, host: Element) {
+  const image = await createImageBitmap(png);
+  const canvas = document.createElement("canvas");
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext("2d")!;
+  const box = host.getBoundingClientRect(),
+    scale = image.width / box.width;
+  ctx.fillStyle = getComputedStyle(document.body).backgroundColor;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(image, 0, 0);
+  ctx.textBaseline = "top";
+  for (const line of host.querySelectorAll("[data-in-png]")) {
+    const at = line.getBoundingClientRect(),
+      style = getComputedStyle(line);
+    ctx.font = `${style.fontWeight} ${parseFloat(style.fontSize) * scale}px ${style.fontFamily}`;
+    ctx.fillStyle = style.color;
+    ctx.fillText(line.textContent ?? "", (at.left - box.left) * scale, (at.top - box.top) * scale);
+  }
+  return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
 }
 
 function ChangePicture() {
   const { after, before, trustFrames } = Route.useSearch();
   const a = useSceneArtifact(after ?? null),
     b = useSceneArtifact(before ?? null);
+  // Crop and camera share one box: the old and new focus, grown by the focus's own reach.
+  const focus = useMemo(
+    () => (a.meshes && b.meshes ? focusBox([a.meshes, b.meshes]) : null),
+    [a.meshes, b.meshes],
+  );
+  const reach = focus ? focusReach(focus) : 0;
   const merged = useMemo(
     () =>
       a.meshes && a.metadata && b.meshes && b.metadata
         ? mergeScenes(
             [
-              { meshes: a.meshes, frame: a.metadata.evidence },
+              {
+                meshes: a.meshes,
+                frame: a.metadata.evidence,
+                keep: focus ? nearFocus(a.meshes, focus) : undefined,
+              },
               { meshes: b.meshes, frame: b.metadata.evidence, keep: beforeKeep },
             ],
             { trustFramesMatchAcrossDocuments: trustFrames === true },
           )
         : null,
-    [a.meshes, a.metadata, b.meshes, b.metadata, trustFrames],
+    [a.meshes, a.metadata, b.meshes, b.metadata, trustFrames, focus],
   );
   const scene = merged?.ok ? merged : null;
   useEffect(() => {
     const lease = retainSceneMeshes([scene?.meshes]);
     return () => lease.release();
   }, [scene?.meshes]);
-  const paint = useMemo(() => (scene ? changePaint(scene.sourceOf) : undefined), [scene]);
-  const dimension = useMemo(() => (scene ? dimensionOf(scene) : null), [scene]);
+  // Obstacles come from the new version's context (it owns the merged keys).
+  const obstacles = useMemo(() => {
+    const old = b.meshes && boundsOfInstances(b.meshes, (i) => i.focus);
+    const now = a.meshes && boundsOfInstances(a.meshes, (i) => i.focus);
+    return a.meshes && old && now ? obstaclesOf(a.meshes, old, now) : new Set<string>();
+  }, [a.meshes, b.meshes]);
+  const paint = useMemo(
+    () => (scene ? changePaint(scene.sourceOf, obstacles) : undefined),
+    [scene, obstacles],
+  );
+  // Half the reach above the focus top: clear of both ducts, inside the section box (full reach).
+  const dimension = useMemo(
+    () => (scene && focus ? dimensionOf(scene, focus.maxZ + reach / 2) : null),
+    [scene, focus, reach],
+  );
   const scope = `${after}:${before}`;
   const [pose, setPose] = useState<{ scope: string; value: OrbitViewport } | null>(null);
-  const fitted = useMemo(() => (scene ? frame(scene.meshes.bounds) : null), [scene]);
+  // One box crops, sections and frames: the old and new focus grown by the reach. Camera rule: the
+  // house's default bearing (LOOK.camera), fitted to that box, never to the whole scene.
+  const box = useMemo(() => (focus ? fitSection(focus, reach) : null), [focus, reach]);
+  const clipVolume = useMemo(
+    () => (scene && box ? sectionVolume(box, scene.meshes.bounds) : null),
+    [scene, box],
+  );
+  // The viewport's own aspect: framed at 1, a 2:1 picture fills less than half its width.
+  const [aspect, setAspect] = useState(1);
+  const fitted = useMemo(
+    () =>
+      scene
+        ? frame(
+            scene.meshes.bounds,
+            box?.kind === "box" ? box.bounds : scene.meshes.bounds,
+            undefined,
+            aspect,
+          )
+        : null,
+    [scene, box, aspect],
+  );
   const orbit = useLiveOrbit(
     pose?.scope === scope ? pose.value : fitted,
     (value) => setPose({ scope, value }),
@@ -109,6 +191,12 @@ function ChangePicture() {
   );
   const still = useRef<(() => Promise<Blob>) | null>(null);
   const [label, setLabel] = useState<[number, number] | null>(null);
+  const captionLine = useRef<HTMLSpanElement>(null);
+  const subject = scene?.meshes.instances.find((i) => i.focus);
+  const caption =
+    subject && dimension && after && before
+      ? `${subject.category} ${subject.revitId ?? subject.uniqueId} / ${before.slice(0, 8)} to ${after.slice(0, 8)} / centre moved ${dimension.feet.toFixed(2)} ft`
+      : null;
 
   const error = a.error ?? b.error;
   const status =
@@ -121,7 +209,11 @@ function ChangePicture() {
           : null;
   const notes = scene
     ? [
+        scene.dropped[CHANGE.after]
+          ? `${scene.dropped[CHANGE.after]} context beyond ${reach.toFixed(2)} ft of the change not drawn`
+          : "",
         scene.dropped[CHANGE.before] ? `${scene.dropped[CHANGE.before]} old context not drawn` : "",
+        `${obstacles.size} linked elements the old position met and the new does not, by box`,
         scene.frames === "trusted" ? "frames trusted, not checked" : "",
       ].filter(Boolean)
     : [];
@@ -132,7 +224,9 @@ function ChangePicture() {
           label="PNG"
           refusal={scene ? null : "No picture yet"}
           onPress={async () => {
-            const png = await still.current?.();
+            const host = captionLine.current?.offsetParent;
+            const take = await still.current?.();
+            const png = take && host ? await withLines(take, host) : take;
             if (!png) return;
             const link = document.createElement("a");
             link.href = URL.createObjectURL(png);
@@ -154,18 +248,32 @@ function ChangePicture() {
         meshes={scene?.meshes ?? null}
         orbit={orbit}
         paintOf={paint}
+        contextMode="lines"
+        clipVolume={clipVolume}
         layers={dimension?.layers}
         still={still}
-        onProject={(project, _size, _ray, moving) => {
+        onProject={(project, size, _ray, moving) => {
+          const ratio = Math.round((size.width / size.height) * 100) / 100;
+          if (size.height && ratio !== aspect) setAspect(ratio);
           if (!moving) setLabel(dimension ? project(dimension.mid) : null);
         }}
       >
         {dimension && label ? (
           <span
-            className="t-small text-ink-2 pointer-events-none absolute"
+            data-in-png
+            className="t-small text-ink pointer-events-none absolute"
             style={{ left: label[0], top: label[1] }}
           >
             {dimension.feet.toFixed(2)} ft
+          </span>
+        ) : null}
+        {caption ? (
+          <span
+            ref={captionLine}
+            data-in-png
+            className="t-small text-ink-2 pointer-events-none absolute bottom-2 left-2"
+          >
+            {caption}
           </span>
         ) : null}
       </Scene3D>

@@ -455,7 +455,9 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         ? grounds.shell
         : tier === "context"
           ? grounds.context
-          : subjectHue(paint),
+          : tier === "obstacle"
+            ? grounds.obstacle
+            : subjectHue(paint),
       paint,
       isDark(),
       tier === "subject" || tier === "stub" ? subjectL(paint) : undefined,
@@ -1028,7 +1030,9 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
   let routeStamp = "";
   const rebuildRoutes = () => {
     const ids = byId.flatMap((_, id) =>
-      paints[id]!.tier === "subject" || paints[id]!.tier === "stub"
+      paints[id]!.tier === "subject" ||
+      paints[id]!.tier === "stub" ||
+      paints[id]!.tier === "obstacle"
         ? batch.getVisibleAt(id)
           ? [id]
           : []
@@ -1038,6 +1042,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       ids.map((id) => [id, paints[id]]),
       look.routes,
       grounds.subject.getHex(),
+      grounds.obstacle.getHex(),
       huesStamp,
     ]);
     if (stamp === routeStamp) return;
@@ -1051,7 +1056,11 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     const groups = new Map<string, { hex: number; stub: boolean; positions: number[] }>();
     for (const id of ids) {
       const p = paints[id]!;
-      const hex = routeColour(subjectHue(p), p, isDark(), subjectL(p)).getHex();
+      const hex = (
+        p.tier === "obstacle"
+          ? grounds.obstacle
+          : routeColour(subjectHue(p), p, isDark(), subjectL(p))
+      ).getHex();
       const stub = p.tier === "stub";
       const key = `${stub}|${hex}`;
       const group = groups.get(key) ?? { hex, stub, positions: [] };

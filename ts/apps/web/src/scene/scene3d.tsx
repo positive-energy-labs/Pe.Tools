@@ -139,7 +139,8 @@ export function Scene3D(props: Scene3DProps): ReactNode {
         ...(props.meshes?.instances
           .filter(
             (instance) =>
-              instance.revitId === hovered ||
+              // A linked instance has no revitId: null === null lit every one at rest.
+              (hovered !== null && instance.revitId === hovered) ||
               (instance.revitId !== null && subjectLit.has(instance.revitId)),
           )
           .map((instance) => instance.key) ?? []),

@@ -1,5 +1,14 @@
 import { expect, it } from "vite-plus/test";
-import { beforeKeep, CHANGE, changePaint, mergeScenes } from "@pe/web-kernel/scene/merge";
+import {
+  beforeKeep,
+  CHANGE,
+  changePaint,
+  focusBox,
+  focusReach,
+  mergeScenes,
+  nearFocus,
+  obstaclesOf,
+} from "@pe/web-kernel/scene/merge";
 import { SceneMeshes, type SceneInstance } from "@pe/web-kernel/scene/types";
 
 const FRAME = "host-internal-ft";
@@ -66,4 +75,51 @@ it("refuses frames it cannot prove, by name", () => {
   expect(mergeScenes([source(10), other], { trustFramesMatchAcrossDocuments: true }).ok).toBe(
     false,
   );
+});
+
+it("crops context by the focus's own reach and counts what it removed", () => {
+  // Focus: a 2 x 1 x 1 box at the origin, so the reach is 1. Context at a gap of 0.5, 1 and 1.5.
+  const box = (x: number) => [x, 0, 0, x + 1, 1, 0, x, 0, 1];
+  const meshes = new SceneMeshes(
+    new Float32Array([0, 0, 0, 2, 1, 0, 0, 0, 1, ...box(2.5), ...box(3), ...box(3.5)]),
+    { minX: 0, minY: 0, minZ: 0, maxX: 4.5, maxY: 1, maxZ: 1 },
+    ["duct", "half", "one", "far"].map((key, n) => instance(key, n === 0, n * 3)),
+  );
+  const focus = focusBox([meshes])!;
+  expect(focusReach(focus)).toBe(1);
+  const frame = { frame: FRAME, documentKey: "doc" };
+  const merged = mergeScenes([{ meshes, frame, keep: nearFocus(meshes, focus) }]);
+  if (!merged.ok) throw Error(merged.refusal);
+  expect(merged.meshes.instances.map((i) => i.key)).toEqual(["duct", "half", "one"]);
+  expect(merged.dropped).toEqual([1]);
+  expect(merged.meshes.bounds.maxX).toBe(4);
+});
+
+it("picks as obstacles the linked context the change cleared, by box", () => {
+  // Old duct box 0..1, new 1.5..2.5 on x. Linked steel meets only the old, a host fitting the old,
+  // a linked wall both (a penetration the new duct still makes), linked steel neither.
+  const linked = (key: string, first: number) => ({
+    ...instance(key, false, first),
+    linkInstanceId: 7,
+  });
+  const meshes = new SceneMeshes(
+    new Float32Array([
+      ...[0.5, 0, 0, 1.2, 0, 0, 0.5, 1, 0],
+      ...[0.5, 0, 0, 1.2, 0, 0, 0.5, 1, 0],
+      ...[0.5, 0, 0, 2, 0, 0, 0.5, 1, 0],
+      ...[3, 0, 0, 4, 0, 0, 3, 1, 0],
+    ]),
+    { minX: 0.5, minY: 0, minZ: 0, maxX: 4, maxY: 1, maxZ: 0 },
+    [linked("steel", 0), instance("fitting", false, 3), linked("wall", 6), linked("clear", 9)],
+  );
+  const box = (minX: number, maxX: number) => ({ minX, minY: 0, minZ: 0, maxX, maxY: 1, maxZ: 0 });
+  const hit = obstaclesOf(meshes, box(0, 1), box(1.5, 2.5));
+  expect([...hit]).toEqual(["steel"]);
+  const paint = changePaint(() => CHANGE.after, hit);
+  expect(meshes.instances.map((i) => paint(i)?.tier)).toEqual([
+    "obstacle",
+    "context",
+    "context",
+    "context",
+  ]);
 });
