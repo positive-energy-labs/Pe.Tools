@@ -18,5 +18,9 @@ fi
 unstaged=$(git diff --name-only --relative=ts -- ts/) || exit 1
 files=$(printf '%s\n' "$staged" | grep -vxF -e "$unstaged")
 [ -n "$files" ] || exit 0
-(cd "$root/ts" && printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 "$vp" fmt --no-error-on-unmatched-pattern) || exit 1
+# Quiet on success: a borrowed formatter warns that the worktree cannot resolve vite-plus.
+out=$(cd "$root/ts" && printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 "$vp" fmt --no-error-on-unmatched-pattern 2>&1) || {
+    printf '%s\n' "$out" >&2
+    exit 1
+}
 printf '%s\n' "$files" | sed 's|^|ts/|' | tr '\n' '\0' | xargs -0 git add --
