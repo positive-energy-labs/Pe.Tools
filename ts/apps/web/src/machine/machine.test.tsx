@@ -114,10 +114,12 @@ describe("consent", () => {
         fixture={false}
       />,
     );
-    expect(screen.getByLabelText("update receipt").textContent).toContain("exact-request");
-    expect(screen.getByLabelText("update receipt").textContent).toContain(
-      "Receipt read failed: op unavailable",
-    );
+    const receipt = within(screen.getByLabelText("update receipt"));
+    expect(receipt.getByRole("alert").textContent).toContain("Tools can’t confirm the update.");
+    const details = receipt.getByText("Technical details").closest("details");
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain("exact-request");
+    expect(details?.textContent).toContain("op unavailable");
   });
 
   test("a verified update retains restoration warnings", () => {
@@ -228,10 +230,13 @@ test("Machine installs the selected year only after explicit confirmation of the
     screen.getByRole("button", { name: `Install Revit 2025 add-ins for SDK ${GENERATED_FROM}` }),
   );
   expect(alignRevitBootstrap).toHaveBeenCalledWith("2025", GENERATED_FROM);
-  expect(await screen.findByText(/receipt alignment/)).toBeTruthy();
+  expect(await screen.findByText("The Revit add-in is installed.")).toBeTruthy();
+  const details = screen.getByText("Technical details").closest("details");
+  expect(details?.open).toBe(false);
+  expect(details?.textContent).toContain('"id": "alignment"');
 });
 
-test("Machine names the open Revit that refuses alignment", () => {
+test("Machine asks the user to close Revit and keeps the blocking window in the details", () => {
   render(
     <BootstrapAlignment
       machine={{ ...bootstrapEmpty, revit: { ...bootstrapEmpty.revit, sessions: [BAY_YOURS_25] } }}
@@ -242,5 +247,8 @@ test("Machine names the open Revit that refuses alignment", () => {
   expect(button.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(button);
   expect(alignRevitBootstrap).not.toHaveBeenCalled();
-  expect(screen.getByText(/Close.*Revit 2025.*18244/)).toBeTruthy();
+  expect(screen.getByText("Close every Revit window before installing the add-ins.")).toBeTruthy();
+  const details = screen.getByText("Technical details").closest("details");
+  expect(details?.open).toBe(false);
+  expect(details?.textContent).toMatch(/Revit 2025.*18244/);
 });

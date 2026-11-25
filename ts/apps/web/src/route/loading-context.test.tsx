@@ -63,7 +63,8 @@ test("connection failure retains guidance; retry must still pass admission", asy
       <p>Protected document facts</p>
     </RemoteDeviceGate>,
   );
-  expect((await screen.findByRole("alert")).textContent).toBe("Host offline");
+  expect((await screen.findByRole("alert")).textContent).toBe("Tools can’t connect. Try connecting again.");
+  expect(screen.getByText("Host offline").closest("details")?.open).toBe(false);
   expect(screen.getByText("Public guide")).toBeTruthy();
   expect(screen.getByRole("region").hasAttribute("aria-busy")).toBe(false);
   host.call.mockResolvedValueOnce({ environmentId: "test", local: false, paired: false });
@@ -249,9 +250,8 @@ test("the original wait bound fails bootstrap even when a response body stops an
   await act(async () => {});
   expect(timeout).toHaveBeenCalledWith(15_000);
   act(() => deadline.abort(new DOMException("deadline", "TimeoutError")));
-  expect((await screen.findByRole("alert")).textContent).toBe(
-    "No answer from this host after 15s.",
-  );
+  await screen.findByRole("alert");
+  expect(screen.getByText("No answer from this host after 15s.").closest("details")?.open).toBe(false);
   expect(screen.getByRole("button", { name: "Retry host connection" })).toBeTruthy();
   expect(host.call).not.toHaveBeenCalled();
 });

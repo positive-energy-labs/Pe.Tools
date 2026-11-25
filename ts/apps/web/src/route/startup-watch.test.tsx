@@ -41,7 +41,10 @@ test.each([
     const diagnostic = container.querySelector("[data-startup-diagnostic]")?.shadowRoot;
     if (timeout) {
       expect(diagnostic?.querySelector('[role="alert"]')?.textContent).toContain(
-        moduleError ?? "Page startup did not finish",
+        "The page can’t start",
+      );
+      expect(diagnostic?.querySelector("details")?.textContent).toBe(
+        moduleError ? `Technical details${moduleError}` : undefined,
       );
       expect(diagnostic?.querySelector("a")?.textContent).toBe("Reload page");
     }

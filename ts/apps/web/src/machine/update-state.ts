@@ -45,7 +45,7 @@ export function updateStatus(machine: Machine, checking: boolean): UpdateStatus 
       during: "apply",
       message:
         receipt.legs.at(-1)?.detail ??
-        (receipt.state === "refused" ? "The update was refused." : "The update failed."),
+        (receipt.state === "refused" ? "Tools can’t start the update." : "The update failed."),
     };
   if (checking) return { state: "checking" };
   if (waiting)
@@ -65,18 +65,18 @@ export function updateSaid(machine: Machine, checking = false): Said {
     case "downloading":
       return { text: status.to ? `downloading ${status.to}` : "downloading" };
     case "applying":
-      return { text: `updating · ${status.leg}` };
+      return { text: "Installing…" };
     case "failed":
       return status.during === "check"
         ? { text: "check failed", tone: "caution" }
-        : { text: `update ${machine.update.receipt?.state ?? "failed"}`, tone: "caution" };
+        : { text: "Update stops", tone: "caution" };
     case "available":
       return { text: `${status.plan.latest} · blocked`, tone: "caution" };
     case "ready":
       return { text: `${status.plan.latest} · waits for you`, tone: "caution" };
     case "idle":
       return machine.update.plan?.available
-        ? { text: `${machine.update.plan.latest} · admitted` }
+        ? { text: `Starting ${machine.update.plan.latest}…` }
         : machine.update.plan
           ? { text: `up to date · ${status.current}` }
           : { text: "unread" };

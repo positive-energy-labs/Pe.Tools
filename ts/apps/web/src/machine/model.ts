@@ -58,7 +58,7 @@ export const legWords = (leg: string, to: string | null) => {
     case "relaunch":
       return "Relaunching Revit";
     default:
-      return leg;
+      return "Installing the update";
   }
 };
 
@@ -116,7 +116,7 @@ export function runtimeIdentity(reading: Reading<Machine>, fixture = false) {
         : host.runtimeMatch === "verified"
           ? "Revit matched"
           : host.runtimeMatch === "refused"
-            ? "runtime refused"
+            ? "Revit connection blocked"
             : host.runtimeMatch === "disconnected"
               ? "no Revit link"
               : "identity unverified";
@@ -129,7 +129,7 @@ export function runtimeIdentity(reading: Reading<Machine>, fixture = false) {
       `PID ${host.process.pid}`,
       match,
       match === "Revit matched" ? "Verified runtime ownership, not payload freshness." : null,
-      match === "runtime refused" ? host.runtimeRefusal : null,
+      match === "Revit connection blocked" ? host.runtimeRefusal : null,
     ]
       .filter(Boolean)
       .join(" · "),
@@ -175,7 +175,7 @@ export function revitState(machine: Machine): Said {
   const sessions: readonly MachineSession[] | null = machine.revit.sessions;
   if (sessions === null)
     return {
-      text: machine.legs.sessions?.error ? "census failed" : "census unread",
+      text: machine.legs.sessions?.error ? "Can’t check Revit" : "Checking Revit…",
       tone: "caution",
     };
   const active = runningRevitSessions(sessions);
@@ -204,7 +204,7 @@ export function shareState(machine: Machine): Said {
   if (!share)
     return { text: machine.legs.share?.error ? "read failed" : "unread", tone: "caution" };
   if (share.state === "needs-tailscale") return { text: "needs Tailscale" };
-  if (share.state === "refused") return { text: "refused", tone: "caution" };
+  if (share.state === "refused") return { text: "Change blocked", tone: "caution" };
   if (share.state === "unknown") return { text: "unknown", tone: "caution" };
   if (share.desired !== share.state) return { text: `turning ${share.desired}` };
   return { text: share.state === "on" && share.url ? `on · ${hostOfUrl(share.url)}` : share.state };

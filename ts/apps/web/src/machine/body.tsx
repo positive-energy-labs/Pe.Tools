@@ -1,7 +1,7 @@
 /** One canonical Settings renderer on web, PWA, and tray: every machine group, then appearance. */
 import type { AppSurface, Machine, Reading } from "@pe/agent-contracts";
 import { Accordion, type AccordionGroup } from "@pe/kit/lang/accordion";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { useDiagnostics, type DiagnosticsState } from "#/host/diagnostics";
 import { attention } from "@pe/agent-contracts";
 import {
@@ -33,31 +33,17 @@ import { SEED_REFUSAL } from "./use-machine";
  * never `/host/status`, so a host that is down still has its silence drawn here.
  */
 function DiagnosticsLine({ state }: { state: DiagnosticsState }) {
-  const counts = [
-    state.pending ? `${state.pending} waiting` : null,
-    state.dropped ? `${state.dropped} dropped` : null,
-    state.refused ? `${state.refused} refused` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const label = `diagnostics ${state.delivery}${counts ? ` · ${counts}` : ""}`;
   if (state.delivery === "idle")
-    return <OutcomeLine kind="advisory" label="diagnostics · no fault caught" />;
-  if (state.delivery === "delivered" && !counts)
-    return (
-      <OutcomeLine
-        kind="receipt"
-        label={label}
-        says="the host took every fault this window caught"
-      />
-    );
-  if (state.delivery === "sending") return <OutcomeLine kind="busy" label={label} />;
+    return <OutcomeLine kind="advisory" label="This window reports no problems." />;
+  if (state.delivery === "delivered" && !state.pending && !state.dropped && !state.refused)
+    return <OutcomeLine kind="receipt" label="This window sends all its problem reports." />;
+  if (state.delivery === "sending")
+    return <OutcomeLine kind="busy" label="This window is sending a problem report." />;
   return (
-    <OutcomeLine
-      kind={state.delivery === "refused" ? "refused" : "error"}
-      label={label}
-      says={state.detail ?? undefined}
-    />
+    <div>
+      <OutcomeLine kind="error" label="Some problem reports don’t reach the host." />
+      <OutcomeDetails detail={JSON.stringify(state, null, 2)} />
+    </div>
   );
 }
 
@@ -102,9 +88,12 @@ export function SettingsBody({
     state: reading.state === "failed" ? "read failed" : "reading",
     body:
       reading.state === "failed" ? (
-        <OutcomeLine kind="error" label={`machine reading failed: ${reading.message}`} />
+        <div>
+          <OutcomeLine kind="error" label="Settings can’t connect. Check that Tools is running." />
+          <OutcomeDetails detail={reading.message} />
+        </div>
       ) : (
-        <OutcomeLine kind="busy" label="reading this machine" />
+        <OutcomeLine kind="busy" label="Loading settings…" />
       ),
   });
   const machineGroups: AccordionGroup[] = machine
@@ -144,7 +133,7 @@ export function SettingsBody({
         {
           key: "host",
           label: "Host",
-          state: machine.host ? `${machine.host.version} · ${machine.host.payload}` : "unread",
+          state: machine.host?.version ?? "Unknown version",
           body: (
             <div className="flex flex-col gap-3">
               <HostGroup machine={machine} surface={shell} fixture={fixture} stale={gap} />

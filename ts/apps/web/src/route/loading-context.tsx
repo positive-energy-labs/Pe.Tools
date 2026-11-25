@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { workAttributes } from "@pe/kit/lang/work";
+import { OutcomeDetails } from "@pe/kit/lang/outcome";
 
 export function LoadingContext({
   name,
@@ -27,8 +28,9 @@ export function LoadingContext({
       <header className="flex flex-col gap-2">
         <h1 className="t-title">{name}</h1>
         <p role={error ? "alert" : "status"} data-tone={error ? "caution" : undefined}>
-          {error ?? says}
+          {error ? "Tools can’t connect. Try connecting again." : says}
         </p>
+        <OutcomeDetails detail={error} />
       </header>
       {children}
     </section>

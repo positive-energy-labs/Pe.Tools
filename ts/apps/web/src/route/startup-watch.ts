@@ -16,11 +16,18 @@ export const startupWatch = `(() => {
       diagnostic = slot.shadowRoot || slot.attachShadow({mode: 'open'});
       const status = document.createElement('p');
       status.setAttribute('role', 'alert');
-      status.textContent = reason || 'Page startup did not finish after ${HOST_READ_WAIT_S}s. A page module may be unavailable.';
+      status.textContent = 'The page can’t start. Reload to try again.';
       const retry = document.createElement('a');
       retry.href = location.href;
       retry.textContent = 'Reload page';
       diagnostic.replaceChildren(status, retry);
+      if (reason) {
+        const details = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Technical details';
+        details.append(summary, reason);
+        diagnostic.append(details);
+      }
     }
   }, ${HOST_READ_WAIT_S * 1000});
   window.addEventListener('pe:hydrated', () => {

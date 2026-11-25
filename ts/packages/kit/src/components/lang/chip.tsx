@@ -200,7 +200,7 @@ export function MentionChip({ label, kind, pointer, facts, takenAt, onRemove }: 
         <span className={count()}>{kind}</span>
         {onRemove ? <Button icon={X} label={`Remove @${label}`} onClick={onRemove} /> : null}
       </HoverCardTrigger>
-      <HoverCardContent side="top" aria-label={`Snapshot of ${label}`}>
+      <HoverCardContent side="top" aria-label={`Reading for ${label}`}>
         <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5">
           <span className="text-ink-2">what the agent received</span>
           <span className="face-mono break-all">{pointer}</span>

@@ -187,8 +187,11 @@ test("committing ends in done or refused, in the popover", async () => {
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "plan heal" })));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "apply heal" })));
   expect(document.querySelector('[data-write-outcome="refused"]')?.textContent).toBe(
-    "Revit refused the transaction",
+    "Revit can’t apply the changes. Check the details before trying again.",
   );
+  const details = screen.getByText("Technical details").closest("details");
+  expect(details?.open).toBe(false);
+  expect(details?.textContent).toContain("Revit refused the transaction");
   // a refused commit leaves the plan armed to try again
   expect(screen.getByRole("button", { name: "apply heal" })).toBeTruthy();
 });

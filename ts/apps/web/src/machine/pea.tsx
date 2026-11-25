@@ -30,12 +30,15 @@ export function LoginLine({
 }
 
 export function ProviderSetup({ providers }: { providers: ProvidersState }) {
+  const problem = providers.error ? (
+    <OutcomeLine
+      kind="error"
+      label="Pea can’t check its providers. Check the connection."
+      detail={providers.error}
+    />
+  ) : null;
   if (!providers.list)
-    return providers.error ? (
-      <OutcomeLine kind="error" label={providers.error} />
-    ) : (
-      <OutcomeLine kind="busy" label="reading providers" />
-    );
+    return problem ?? <OutcomeLine kind="busy" label="Checking Pea providers…" />;
   return (
     <div className="flex min-w-0 flex-col gap-1" aria-label="providers">
       {providers.list.map((provider) => (
@@ -49,7 +52,7 @@ export function ProviderSetup({ providers }: { providers: ProvidersState }) {
               >
                 {provider.readiness.state === "refused" &&
                 (provider.readiness.failure || provider.readiness.detail)
-                  ? "refused"
+                  ? "Unavailable"
                   : readinessSub(provider)}
               </span>
             </TooltipHint>
@@ -93,11 +96,12 @@ export function ProviderSetup({ providers }: { providers: ProvidersState }) {
               : provider.id.startsWith("firm-")
                 ? `${new URL(provider.auth.baseUrl).host} · firm keys.json · …${provider.auth.keyLast4}`
                 : `${new URL(provider.auth.baseUrl).host} · …${provider.auth.keyLast4}`}{" "}
-            · probed {provider.probedAt ?? "never"}
+            · last checked{" "}
+            {provider.probedAt ? new Date(provider.probedAt).toLocaleString() : "never"}
           </span>
         </div>
       ))}
-      {providers.error ? <span data-tone="caution">{providers.error}</span> : null}
+      {problem}
       <AddEndpoint providers={providers} />
     </div>
   );

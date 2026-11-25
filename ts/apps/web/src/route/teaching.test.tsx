@@ -72,11 +72,12 @@ test("the foldout shares identical keys once, retains their scopes, and separate
     "Move the row cursor",
   );
   expect(screen.getByRole("region", { name: "Rulings controls" }).textContent).toContain(
-    "refuses now: Reading is pending",
+    "This shortcut is unavailable in the current view.",
   );
+  expect(screen.getByText("Reading is pending").closest("details")?.open).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Show Systems controls" }));
   expect(screen.getByRole("region", { name: "Systems controls" }).textContent).not.toContain(
-    "refuses now",
+    "This shortcut is unavailable in the current view.",
   );
 });
 
@@ -390,7 +391,7 @@ test("described hidden controls do not downgrade observed workspace geometry", (
   expect(screen.getByRole("button", { name: "Read Inputs controls" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Read Inputs controls" }));
   expect(screen.getByRole("region", { name: "Inputs controls" }).textContent).toContain(
-    "Declared controls",
+    "Open this part of the tool",
   );
   expect(view.container.textContent).toContain("Folded in workspace");
   expect(view.container.textContent).toContain("Choose a system");

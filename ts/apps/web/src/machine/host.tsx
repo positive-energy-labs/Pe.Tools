@@ -6,7 +6,7 @@ import type { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { Button } from "@pe/kit/lang/button";
 import { Input, Label } from "@pe/kit/lang/input";
 import { peClient } from "#/host/pe-client";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { PidChip } from "#/components/lang/process";
 import { hostAdmin } from "#/host/machine";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -25,13 +25,15 @@ export function HostGroup({
   stale: boolean;
 }) {
   const capability = useSurfaceHost();
-  const [said, setSaid] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ text: string; detail?: string } | null>(null);
   const host = machine.host;
   if (!host)
     return (
-      <p data-tone="caution">
-        Host identity unread{machine.legs.host?.error ? `: ${machine.legs.host.error}` : "."}
-      </p>
+      <OutcomeLine
+        kind="advisory"
+        label="Tools can’t identify this computer. Check the connection."
+        detail={machine.legs.host?.error}
+      />
     );
   const refusal = fixture
     ? SEED_REFUSAL
@@ -41,13 +43,18 @@ export function HostGroup({
         ? "Host lifecycle controls need this native tray's service token."
         : null;
   const run = (verb: "window" | "shutdown") =>
-    void hostAdmin(verb).then(setSaid, (caught: unknown) => setSaid(String(caught)));
+    void hostAdmin(verb).then(
+      (detail) =>
+        setSaid({ text: verb === "window" ? "Opening a window." : "Closing Tools.", detail }),
+      (caught: unknown) =>
+        setSaid({ text: "Tools can’t complete the action. Try again.", detail: message(caught) }),
+    );
   return (
     <div className="flex flex-col gap-2" aria-label="Host runtime">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-semibold">Pe.Tools</span>
         <span className="face-mono">
-          {host.version} · {host.payload}
+          {host.version} · {host.payload === "installed" ? "Installed" : "Development build"}
         </span>
         <PidChip pid={host.process.pid} />
         <span className="text-ink-2">up {uptimeWords(host.uptimeSeconds)}</span>
@@ -64,7 +71,13 @@ export function HostGroup({
           CLIs it starts cannot traverse user junctions.
         </p>
       )}
-      {host.runtimeRefusal && <p data-tone="caution">{host.runtimeRefusal}</p>}
+      {host.runtimeRefusal && (
+        <OutcomeLine
+          kind="advisory"
+          label="This copy of Tools can’t connect to Revit. Open Revit with the matching add-in."
+          detail={host.runtimeRefusal}
+        />
+      )}
       <div className="flex flex-wrap gap-2">
         <Button label="open window" refusal={refusal} onClick={() => run("window")}>
           open window
@@ -78,7 +91,7 @@ export function HostGroup({
           quit host
         </Button>
       </div>
-      {said && <OutcomeLine kind="advisory" label={said} />}
+      {said && <OutcomeLine kind="advisory" label={said.text} detail={said.detail} />}
     </div>
   );
 }
@@ -101,7 +114,7 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
   const [status, setStatus] = useState<HomesStatus | null>(null);
   const [firm, setFirm] = useState("");
   const [user, setUser] = useState("");
-  const [said, setSaid] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ text: string; detail?: string } | null>(null);
   const [pending, startTransition] = useTransition();
   const show = (next: HomesStatus) => {
     setStatus(next);
@@ -110,7 +123,12 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
   };
   useEffect(() => {
     if (refusal) return;
-    void peClient.call("homes.get", {}).then(show, (error: unknown) => setSaid(message(error)));
+    void peClient.call("homes.get", {}).then(show, (error: unknown) =>
+      setSaid({
+        text: "Tools can’t find the content folders. Check the connection.",
+        detail: message(error),
+      }),
+    );
   }, [refusal]);
   const save = () =>
     startTransition(async () => {
@@ -121,9 +139,12 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
           ...(user.trim() ? { user: user.trim() } : {}),
         };
         show(await peClient.call("homes.put", { body }));
-        setSaid("Homes saved.");
+        setSaid({ text: "Tools saves these folders." });
       } catch (error) {
-        setSaid(message(error));
+        setSaid({
+          text: "Tools can’t save these folders. Check the paths and try again.",
+          detail: message(error),
+        });
       }
     });
   return (
@@ -137,7 +158,12 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
         </p>
       ))}
       {status?.firmNotice && <p data-tone="caution">{status.firmNotice}</p>}
-      {status?.configError && <p data-tone="caution">{status.configError}</p>}
+      {status?.configError && (
+        <div>
+          <p data-tone="caution">Tools can’t read the folder settings. Choose the folders again.</p>
+          <OutcomeDetails detail={status.configError} />
+        </div>
+      )}
       <Label>
         Firm home
         <Input
@@ -166,7 +192,7 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
           save homes
         </Button>
       </div>
-      {said && <OutcomeLine kind="advisory" label={said} />}
+      {said && <OutcomeLine kind="advisory" label={said.text} detail={said.detail} />}
     </div>
   );
 }

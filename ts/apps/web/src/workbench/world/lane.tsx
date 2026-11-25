@@ -123,9 +123,9 @@ export function SessionStrip({
       {inspect ? (
         <div className="hairline-b-faint grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-2 px-3 py-1.5 t-small face-mono">
           <TooltipHint content="This breakdown was captured at the last user send; streaming pushes within the turn do not advance it">
-            <span>{sendNumber ? `send #${sendNumber}` : "snapshot"}</span>
+            <span>{sendNumber ? `send #${sendNumber}` : "Saved view"}</span>
           </TooltipHint>
-          <span className="truncate text-right text-ink-mute">live agent · resolved snapshot</span>
+          <span className="truncate text-right text-ink-mute">What Pea sees</span>
         </div>
       ) : null}
 
@@ -234,7 +234,7 @@ export function SessionStrip({
       {inspect ? (
         <div className="hairline-t mt-2 px-3 pt-2 pb-3 face-mono text-ink-mute">
           {/* I6: mark plus word; the why is the hover. */}
-          <TooltipHint content="Inferred from a frontend snapshot diff; the provider reports only aggregate cache totals">
+          <TooltipHint content="This is an estimate. The provider reports only totals.">
             <span className={CACHE_BASE} data-tone={CACHE_TONE.cached} data-wash>
               cache ≈ inferred
             </span>

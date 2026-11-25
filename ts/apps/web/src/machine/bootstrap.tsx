@@ -3,7 +3,7 @@ import type { ActionReceipt, Machine } from "@pe/agent-contracts";
 import { GENERATED_FROM } from "@pe/host-contracts/pe-revit-contract";
 import { bootstrapBlockers } from "@pe/host-contracts/pe-api";
 import { Button } from "@pe/kit/lang/button";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { alignRevitBootstrap } from "#/host/machine";
 import { useAction } from "#/actions/use-action";
 
@@ -26,12 +26,13 @@ export function BootstrapAlignment({
   const open = machine.revit.sessions
     ? bootstrapBlockers(machine.revit.sessions.map((session) => session.row))
     : undefined;
+  const sessionsError = machine.legs.sessions?.error;
   const blocked =
     refusal ??
-    (machine.legs.sessions?.error || open === undefined
-      ? "The complete Revit census is unavailable. Wait for a fresh reading."
+    (sessionsError || open === undefined
+      ? "Tools can’t tell which Revit windows are open. Wait for Tools to check again."
       : open.length
-        ? `Close every Revit first: ${open.join("; ")}.`
+        ? "Close every Revit window before installing the add-ins."
         : null);
   return (
     <section
@@ -61,6 +62,7 @@ export function BootstrapAlignment({
         <p className="text-ink-2">No installed Revit year is known.</p>
       )}
       {blocked && <p data-tone="caution">{blocked}</p>}
+      <OutcomeDetails detail={sessionsError ?? open?.join("\n")} />
       {year && (
         <div
           className="flex flex-wrap items-center gap-2"
@@ -81,12 +83,22 @@ export function BootstrapAlignment({
         </div>
       )}
       {install.isPending && <OutcomeLine kind="busy" label="Aligning Revit add-ins" />}
-      {install.error && <OutcomeLine kind="error" label={install.error.message} />}
+      {install.error && (
+        <OutcomeLine
+          kind="error"
+          label="Tools can’t install the Revit add-in. Try again."
+          detail={install.error.message}
+        />
+      )}
       {receipt && (
         <OutcomeLine
           kind={receipt.state === "succeeded" ? "receipt" : "refused"}
-          label={`receipt ${receipt.id} · ${receipt.state}`}
-          says={"error" in receipt ? receipt.error : undefined}
+          label={
+            receipt.state === "succeeded"
+              ? "The Revit add-in is installed."
+              : "The add-in installation stops. Check the details before retrying."
+          }
+          detail={JSON.stringify(receipt, null, 2)}
         />
       )}
     </section>

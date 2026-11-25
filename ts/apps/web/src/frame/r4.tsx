@@ -4,6 +4,7 @@ import { pane, routeAddress, split } from "@pe/agent-contracts";
 import { GraphLayoutView, type GraphFrameAct } from "@pe/kit";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Button } from "@pe/kit/lang/button";
+import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { chipRecipe } from "@pe/kit/lang/chip";
 import { PaneFloorBoundary } from "@pe/kit/lang/pane-resize";
 import { moveGroup, placeMove } from "@pe/kit/lang/move";
@@ -69,9 +70,12 @@ export function R4Frame(props: FrameProps) {
             data-app-content
           >
             {failure && (
-              <p role="status" className="m-0 px-3 py-1">
-                {failure}
-              </p>
+              <div className="px-3 py-1">
+                <p role="alert" className="m-0">
+                  This Place can’t open. Choose it again to retry.
+                </p>
+                <OutcomeDetails detail={failure} />
+              </div>
             )}
             <Page {...props} />
             <ControlPanel />
@@ -218,7 +222,7 @@ function ClosedWorkBand({
       <p className="m-0 t-small text-ink-mute">
         Work is kept, read-only, while its document is closed.
       </p>
-      {closed.reason ? <p className="m-0 t-small text-ink-mute">{closed.reason}</p> : null}
+      <OutcomeDetails detail={closed.reason} />
     </div>
   );
 }

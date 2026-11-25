@@ -144,7 +144,10 @@ it.each(["refused", "error"] as const)(
     );
     fireEvent.click(screen.getByRole("button", { name: "send" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("cannot send");
+    expect(alert.textContent).toContain("Try again.");
+    const details = screen.getByText("Technical details").closest("details");
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain("cannot send");
     expect(alert.getAttribute("data-kind")).toBe(kind);
     expect(screen.getByRole("button", { name: "send" }).hasAttribute("aria-busy")).toBe(false);
   },

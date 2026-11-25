@@ -17,6 +17,7 @@ import type { LucideIcon } from "lucide-react";
 
 import { Button } from "./button";
 import { StateCell } from "./cell";
+import { OutcomeDetails } from "./outcome";
 import { PopoverContent } from "./popover-internal";
 
 /** What a run left behind: a sentence when it was refused or failed, null when it went through. */
@@ -117,7 +118,7 @@ export function PreviewAction({
     planRefusal ??
     (refused.length
       ? [...new Set(refused.map((write) => write.reason).filter(Boolean))].join("; ") ||
-        `${refused.length} planned writes were refused.`
+        `${refused.length} changes are blocked.`
       : null);
   const plannedCount = nativeWrites.success
     ? nativeWrites.data.value.writes.filter((write) => write.outcome === "planned").length
@@ -168,8 +169,13 @@ export function PreviewAction({
         hidden: empty,
         pending: handle.applying,
         label,
-        says: `${label} what the plan sealed`,
-        refusal: refusal ?? (sealed ? null : "Plan the current Work first"),
+        says: "Apply the changes shown here.",
+        refusal: refusal
+          ? "Revit can’t apply this plan. Check the details and plan again."
+          : sealed
+            ? null
+            : "Plan the current Work first.",
+        detail: refusal,
         run: () => run(() => handle.apply()),
         done: `${label} sent`,
       }}
@@ -202,6 +208,7 @@ export interface WriteActionProps {
     says: string;
     /** Why apply is not armed even with a plan held. */
     refusal?: string | null;
+    detail?: string | null;
     run: () => WriteRun;
     /** What the popover says once it went through. */
     done: string;
@@ -210,7 +217,7 @@ export interface WriteActionProps {
   icon?: LucideIcon;
 }
 
-type Outcome = { kind: "done" | "refused"; text: string };
+type Outcome = { kind: "done"; text: string } | { kind: "refused"; text: string; detail: string };
 
 export function WriteAction({
   label,
@@ -228,9 +235,10 @@ export function WriteAction({
   const [open, setOpen] = useState(false);
   const [ran, setOutcome] = useState<Outcome | null>(null);
   const applying = phase === "applying" || apply.pending === true;
+  const planAgain = "The plan can’t complete. Try planning again.";
   const outcome: Outcome | null = applying
     ? null
-    : (ran ?? (failed ? { kind: "refused", text: failed } : null));
+    : (ran ?? (failed ? { kind: "refused", text: planAgain, detail: failed } : null));
   const armed = held !== null;
   const shown = open && (armed || applying || outcome !== null);
   // A disarmed button holds no popover: when the inputs move, the next arming opens fresh.
@@ -238,21 +246,29 @@ export function WriteAction({
     if (!armed && !applying && ran === null) setOpen(false);
   }, [armed, applying, ran]);
 
-  const settle = (kind: Outcome["kind"], text: string) => {
-    setOutcome({ kind, text });
+  const settle = (next: Outcome) => {
+    setOutcome(next);
     setOpen(true);
   };
   const runPlan = async () => {
     setOutcome(null);
     setPhase("planning");
     const refused = await plan().finally(() => setPhase(null));
-    if (refused) settle("refused", refused.message);
+    if (refused) settle({ kind: "refused", text: planAgain, detail: refused.message });
     else setOpen(true);
   };
   const runApply = async () => {
     setPhase("applying");
     const refused = await apply.run().finally(() => setPhase(null));
-    settle(refused ? "refused" : "done", refused ? refused.message : apply.done);
+    settle(
+      refused
+        ? {
+            kind: "refused",
+            text: "Revit can’t apply the changes. Check the details before trying again.",
+            detail: refused.message,
+          }
+        : { kind: "done", text: apply.done },
+    );
   };
 
   const word = armed ? held.word : label;
@@ -325,13 +341,16 @@ export function WriteAction({
           </div>
         ) : null}
         {outcome ? (
-          <p
-            data-write-outcome={outcome.kind}
-            data-tone={outcome.kind === "refused" ? "caution" : undefined}
-            className="t-prose"
-          >
-            {outcome.text}
-          </p>
+          <>
+            <p
+              data-write-outcome={outcome.kind}
+              data-tone={outcome.kind === "refused" ? "caution" : undefined}
+              className="t-prose"
+            >
+              {outcome.text}
+            </p>
+            {outcome.kind === "refused" ? <OutcomeDetails detail={outcome.detail} /> : null}
+          </>
         ) : null}
         {/* E8-03: the action refusal is an exception to sentence-free working surfaces; a hidden Apply must explain its hold. */}
         {applying ? (
@@ -339,9 +358,12 @@ export function WriteAction({
             Applying…
           </p>
         ) : armed && apply.refusal ? (
-          <p role="status" data-tone="caution" className="t-small">
-            Apply is held: {apply.refusal}
-          </p>
+          <>
+            <p role="status" data-tone="caution" className="t-small">
+              {apply.refusal}
+            </p>
+            <OutcomeDetails detail={apply.detail} />
+          </>
         ) : null}
         {(armed || applying) && outcome?.kind !== "done" ? (
           <div className="mt-2 flex items-center justify-between gap-2">

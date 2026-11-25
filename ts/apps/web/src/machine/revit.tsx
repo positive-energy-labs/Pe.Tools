@@ -1,6 +1,7 @@
 /** Runtime census and repair controls. Open owns document selection and binding. */
 import type { Machine, MachineSession } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
+import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { PidChip } from "#/components/lang/process";
 import { useLifecycle } from "./lifecycle";
 import { useDesk } from "#/shell/desk-act";
@@ -69,13 +70,21 @@ export function RevitGroup({
         </Button>
       )}
       {sessions === null ? (
-        <p data-tone="caution">
-          {machine.legs.sessions?.error ?? "The Revit census has not been read."}
-        </p>
+        <div>
+          <OutcomeLine
+            kind={machine.legs.sessions?.error ? "error" : "busy"}
+            label={
+              machine.legs.sessions?.error
+                ? "Tools can’t find Revit. Check whether Revit is open."
+                : "Looking for Revit…"
+            }
+          />
+          <OutcomeDetails detail={machine.legs.sessions?.error} />
+        </div>
       ) : !selected?.length ? (
         <p className="text-ink-2">
           {session
-            ? "The selected Revit incarnation is absent from this census."
+            ? "This Revit window is gone. Choose another from the Desk."
             : "No Revit is running."}
         </p>
       ) : (

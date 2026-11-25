@@ -55,21 +55,35 @@ export interface OutcomeLineProps {
   label: string;
   /** What it means, in a person's terms: secondary ink, clamped to one line. */
   says?: string;
+  detail?: string | null;
 }
 
-export function OutcomeLine({ kind, label, says }: OutcomeLineProps) {
+export function OutcomeLine({ kind, label, says, detail }: OutcomeLineProps) {
   const Icon = OUTCOME_ICON[kind];
   const slots = outcomeLineRecipe({ state: kind });
   return (
-    <div
-      className={slots.base()}
-      data-kind={kind}
-      data-tone={OUTCOME_TONE[kind]}
-      role={kind === "refused" || kind === "error" ? "alert" : "status"}
-    >
-      <Icon className={slots.icon()} />
-      <span className={slots.label()}>{label}</span>
-      {says != null ? <span className={slots.says()}>{says}</span> : <span />}
-    </div>
+    <>
+      <div
+        className={slots.base()}
+        data-kind={kind}
+        data-tone={OUTCOME_TONE[kind]}
+        role={kind === "refused" || kind === "error" ? "alert" : "status"}
+      >
+        <Icon className={slots.icon()} />
+        <span className={slots.label()}>{label}</span>
+        {says != null ? <span className={slots.says()}>{says}</span> : <span />}
+      </div>
+      <OutcomeDetails detail={detail} />
+    </>
+  );
+}
+
+export function OutcomeDetails({ detail }: { detail?: string | null }) {
+  if (!detail) return null;
+  return (
+    <details className="min-w-0 whitespace-normal t-small text-ink-2">
+      <summary>Technical details</summary>
+      <pre className="m-0 whitespace-pre-wrap wrap-anywhere">{detail}</pre>
+    </details>
   );
 }

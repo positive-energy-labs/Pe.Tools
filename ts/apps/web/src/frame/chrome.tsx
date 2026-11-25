@@ -10,10 +10,11 @@ import { elementIndex } from "@pe/web-kernel/element-index";
 import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
 import { ValueScope } from "@pe/kit/lang/collection";
 import type { DrawContext } from "@pe/web-kernel/route/typed-route";
-import { gateActive } from "@pe/web-kernel/route/typed-route";
+import { gateActive, reasonOf } from "@pe/web-kernel/route/typed-route";
 import { useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { GraphLayoutView, reduceLayout } from "@pe/kit";
 import { Button } from "@pe/kit/lang/button";
+import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { PreviewAction } from "@pe/kit/lang/write-action";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
 import { canonicalRouteInput, type DocumentKey, type LayoutNode } from "@pe/agent-contracts";
@@ -219,30 +220,43 @@ function BandContext({ mount }: { mount: TypedMount }) {
 /** Band alerts: readiness, the retained value, the problem, absent owners, reviews.
  *  A failure is a pane failure line (TypedPane), not a sentence in the Situation band (I2, 2026-11-11 caution). */
 function BandAlerts({ mount }: { mount: TypedMount }) {
-  const readiness = mount.readiness(),
-    failure = mount.failure(),
-    problem = failure ? null : mount.problem(),
-    subjectNotice = mount.subjectNotice(),
-    retained = retainedLine(mount.value());
+  const readiness = mount.readiness();
+  const core = mount.value();
+  const failure = mount.failure();
+  const problem = failure ?? mount.problem();
+  const subjectNotice = mount.subjectNotice();
+  const reason = problem ?? (readiness.kind === "ready" ? null : readiness.reason);
+  const retained = retainedLine(core);
+  const detail = [...new Set([reason, retained, mount.spec.core && core.state !== "ready" ? reasonOf(core) : null])]
+    .filter(Boolean)
+    .join("\n");
+  const says =
+    core.state === "refused"
+      ? "The tool can’t read the document. Check Revit and try again."
+      : failure
+        ? "The tool can’t load its work. Reopen the tool to try again."
+        : core.state === "stale" || core.state === "refreshing"
+          ? "The tool shows the last results while it checks for changes."
+          : readiness.kind === "pending"
+            ? `Loading ${mount.spec.name}…`
+            : mount.owner()?.absent
+              ? "Work begins with the first edit."
+              : reason
+                ? "The tool isn’t ready. Check the document and try again."
+                : null;
   return (
     <>
-      <span role="status" aria-label="Route readiness" data-readiness={readiness.kind}>
-        {readiness.kind !== "ready" &&
-        readiness.reason !== problem &&
-        readiness.reason !== failure &&
-        readiness.reason !== retained
-          ? readiness.reason
-          : null}
-      </span>
-      {retained ? <span role="status">{retained}</span> : null}
+      <div className="min-w-0 whitespace-normal" data-readiness={readiness.kind}>
+        {says && (
+          <span role={readiness.kind === "blocked" ? "alert" : "status"} aria-label="Route readiness">
+            {says}
+          </span>
+        )}
+        {readiness.kind !== "pending" && <OutcomeDetails detail={detail} />}
+      </div>
       {subjectNotice ? (
         <span role="status" aria-label="Subject limit">
           {subjectNotice}
-        </span>
-      ) : null}
-      {problem ? (
-        <span role={readiness.kind === "pending" || mount.owner()?.absent ? "status" : "alert"}>
-          {problem}
         </span>
       ) : null}
       <CatalogWorkReviews mount={mount} />
@@ -270,7 +284,12 @@ export function TypedWrite({ mount, id }: { mount: TypedMount; id: string }) {
         >
           {handle.label}
         </Button>
-        {handle.failure ? <span role="alert">{handle.failure}</span> : null}
+        {handle.failure ? (
+          <div>
+            <span role="alert">The action stops. Check the tool before trying again.</span>
+            <OutcomeDetails detail={handle.failure} />
+          </div>
+        ) : null}
       </>
     );
   return <PreviewAction handle={handle} label={handle.label} />;

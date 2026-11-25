@@ -3,6 +3,7 @@ import { useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } f
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { KeyHint } from "@pe/kit/lang/key-hint";
 import { Button } from "@pe/kit/lang/button";
+import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { PageMap } from "@pe/kit/lang/page-map";
 import { Deferred } from "@pe/kit/lang/section";
 import {
@@ -25,7 +26,10 @@ const HELP_CHORD = { hotkey: "Alt+/", label: "How this tool works" } as const;
 const keyIdentity = (item: TeachKey, source?: "reference") =>
   JSON.stringify([item.keys, item.pointer, item.label, item.says, item.refusal ?? null, source]);
 function Details({ facts }: { facts: readonly Teaching[] }) {
-  const rows = new Map<string, { term: ReactNode; text: ReactNode; refusal?: string | null }>();
+  const rows = new Map<
+    string,
+    { term: ReactNode; text: ReactNode; refusal?: string | null; technical?: string }
+  >();
   const keys = new Map<string, TeachKey>();
   for (const f of facts) {
     if (f.kind === "keys")
@@ -73,6 +77,7 @@ function Details({ facts }: { facts: readonly Teaching[] }) {
             </span>
           ),
           text: o.says,
+          technical: o.technical,
         });
       }
   }
@@ -96,7 +101,10 @@ function Details({ facts }: { facts: readonly Teaching[] }) {
           <dt>{row.term}</dt>
           <dd data-tone={row.refusal ? "caution" : undefined}>
             {row.text}
-            {row.refusal ? ` \u2014 refuses now: ${row.refusal}` : ""}
+            {row.refusal && (
+              <p className="m-0">This shortcut is unavailable in the current view.</p>
+            )}
+            <OutcomeDetails detail={row.refusal ?? row.technical} />
           </dd>
         </div>
       ))}
@@ -180,8 +188,7 @@ export function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
     >
       {regions.some((f) => f.source === "reference") ? (
         <p className="mb-4 t-small text-ink-2">
-          Reference layout · controls described here take effect once loaded. Current visibility and
-          availability are not yet measured.
+          This guide shows the usual controls while the tool is unavailable.
         </p>
       ) : null}
       <div
@@ -253,7 +260,6 @@ export function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
                   <div key={id} className="mb-4 flex flex-col gap-2">
                     <p className="t-small text-ink-2">
                       {group.scope}
-                      {group.source === "reference" ? " · declared" : ""}
                     </p>
                     <Details facts={[group]} />
                   </div>
@@ -266,7 +272,7 @@ export function HelpWorld({ facts }: { facts: readonly Teaching[] }) {
               <h2 className="mb-2 t-small t-upper">{selected.label}</h2>
               {local.some((fact) => fact.source === "reference") ? (
                 <p className="mb-2 t-small text-ink-2">
-                  Declared controls; current bindings are not asserted.
+                  Open this part of the tool to see which shortcuts are available.
                 </p>
               ) : null}
               <Details facts={local} />

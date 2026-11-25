@@ -101,6 +101,13 @@ export function Button({
   const busy = suppliedBusy || pending;
   useWork(busy, `${label}…`);
   const inert = refusal != null || busy === true;
+  const actionFailed = "The action can’t finish. Try again.";
+  const reportError = (error: unknown) =>
+    setOutcome({
+      kind: "error",
+      label: actionFailed,
+      detail: error instanceof Error ? error.message : String(error),
+    });
   const press: ComponentProps<"button">["onClick"] = (event) => {
     if (inert || running.current) return;
     setOutcome(null);
@@ -115,22 +122,18 @@ export function Button({
           (value) =>
             setOutcome(
               value && "message" in value
-                ? { kind: "refused", label: value.message }
+                ? { kind: "refused", label: actionFailed, detail: value.message }
                 : // A handled refusal can resolve void. Only an explicit outcome claims success.
                   value || null,
             ),
-          (error: unknown) =>
-            setOutcome({
-              kind: "error",
-              label: error instanceof Error ? error.message : String(error),
-            }),
+          reportError,
         )
         .finally(() => {
           running.current = false;
           setPending(false);
         });
     } catch (error) {
-      setOutcome({ kind: "error", label: error instanceof Error ? error.message : String(error) });
+      reportError(error);
     }
   };
   const tone = toneProp ?? (kind === "commit" && !inert ? "commit" : undefined);

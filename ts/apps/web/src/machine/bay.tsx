@@ -369,8 +369,8 @@ function PatchBayBody({
           },
           {
             key: "links refuse",
-            label: "links refuse",
-            hint: "refuse when a link is missing",
+            label: "require links",
+            hint: "stop opening if a link is missing",
             take: () => setDraft((was) => ({ ...was, links: "refuse" })),
           },
         );
@@ -445,7 +445,10 @@ function PatchBayBody({
       aria-label="Revits on this machine"
     >
       {machine && machine.revit.sessions === null ? (
-        <OutcomeLine kind="error" label="the Revit census has not been read" />
+        <OutcomeLine
+          kind="error"
+          label="Tools can’t find a Revit window. Open Revit and try again."
+        />
       ) : null}
       {sessions.map((session) => {
         const key = keyOf(session);

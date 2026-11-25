@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@pe/kit/lang/button";
+import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { FactChip } from "@pe/kit/lang/chip";
 import { hostDescriptorSchema } from "@pe/host-contracts/host-descriptor";
 import { sourceProvenanceSchema, type SourceProvenance } from "@pe/agent-contracts";
@@ -192,11 +193,7 @@ export function DeviceSettings({
           <p className="face-mono break-all">{listing.environmentId}</p>
         </details>
       )}
-      {error && (
-        <p role="alert" data-tone="caution">
-          {error}
-        </p>
-      )}
+      {error && <OutcomeLine kind="error" label="Tools can’t manage paired devices. Try again." detail={error} />}
     </section>
   );
 }
@@ -254,7 +251,13 @@ function PairingInvite({ pairing, remoteUrl }: { pairing: Pairing; remoteUrl: st
             )}
           </>
         )}
-        {error && <p role="alert">QR unavailable: {error}. Enter the code instead.</p>}
+        {error && (
+          <OutcomeLine
+            kind="error"
+            label="The QR code is unavailable. Enter the pairing code instead."
+            detail={error}
+          />
+        )}
       </div>
       {!expired && qr && <img src={qr} width={180} height={180} alt="Scan to pair this device" />}
     </div>
@@ -403,9 +406,11 @@ function DevicePairing({
         <p className="face-mono break-all">Environment {environmentId}</p>
       </details>
       {error && (
-        <p role="alert" data-tone="caution">
-          {error}
-        </p>
+        <OutcomeLine
+          kind="error"
+          label="This device can’t pair. Ask for a new code and try again."
+          detail={error}
+        />
       )}
     </section>
   );

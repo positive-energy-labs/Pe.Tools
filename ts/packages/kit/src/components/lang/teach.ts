@@ -4,6 +4,7 @@ export type TeachOption = {
   key: string;
   label: string;
   says?: string;
+  technical?: string;
   active?: boolean;
   disabled?: boolean;
   place?: "tl" | "tr" | "bl" | "br";
