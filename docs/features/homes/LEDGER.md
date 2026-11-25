@@ -122,6 +122,9 @@ All under `<install folder>\state\` for the installed product, and `<checkout>\.
 
 ## Owed
 
+- Catalog source hash, `ts/packages/host-contracts/scripts/ops-catalog-hash.ts:71`. The document-cache changes in `28718f1c` changed the hashed C# sources. Regenerate the catalog at integration.
+- Native home freshness guard, `ts/tests/repo-guards/src/product-assembly.guard.test.ts:26`. This guard invokes the same stale catalog source hash and clears when the catalog is regenerated.
+
 - S11-native-door-proof (introduced by the run). Establish with a fresh controlled test that an unnamed write is refused and preserves the home's old bytes and binding. Evidence in `.artifacts/runs/product-decl-20261120/ROWS.md` (S11).
 - The `pea browser` large-evaluate stall at a706c709 is UNPROVEN as a product defect. The calls went through a scratch `br.py` running `cmd /c vp run pea browser … --params-file` with stdin inherited and no timeout; both were fixed in br.py later (70eb7039). The CLI reads stdin only under `--params-stdin` (`ts/packages/browser/src/cli-runner.ts:221-225`), and no keeper entry shows the large calls reaching CDP (driver, `drive/gate-a706c709…/stall-invocation.md`). Homes W16 did not reproduce it on headless Chrome, with 20 KB and 1 MB evaluates and 50 small calls (`homes/w16-browser-evaluate` e9552383, unmerged). Re-open only if it recurs through a wrapper that closes stdin and sets a timeout.
 - Harness-neutral fixes parked on `crusade/t3` would help Pea under ACP too. Harvest them when a homes or kernel journey needs an interrupt that really stops Revit:
