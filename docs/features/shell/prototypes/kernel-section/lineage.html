@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Save As · Pe.Tools</title>
+<link rel="stylesheet" href="companion.css"><main>
+<header><span>Pe.Tools / WorkLineage</span><nav><a href="index.html">Ticket press</a><a href="timing.html">Commit recorder</a></nav></header>
+<h1>Same keys, two saves</h1><p class="lead">A Save As moves Work before the shell finishes installing the change. If installation fails, a durable record identifies the event on retry. A later save can use the very same pair of document keys.</p>
+<div class="panel"><div class="rail" id="events"></div><div class="counts"><span><small>Shell install failures</small><b id="failures"></b></span></div></div>
+<div class="readback" aria-live="polite"><article><small id="number"></small><h2 id="caption"></h2><p id="note"></p></article><code id="operator"></code></div>
+<div class="toolbar"><button type="button" data-play aria-label="Play or pause trace" aria-pressed="false">Play</button><button id="back" aria-label="Previous lineage state">←</button><input id="range" type="range" aria-label="Lineage state" min="0" step="1"><button id="forward" aria-label="Next lineage state">→</button></div>
+<footer>Each card represents one modeled native event. The amber lamp means its landed record is still present. <a id="source">Inspect the model action</a>.</footer></main>
+<script src="lineage.js"></script><script>
+const frames=window.lineageModel.steps,field=id=>document.getElementById(id),range=field('range');
+range.max=frames.length-1;
+for (const i of [1,2]) {
+ const ticket=document.createElement('article');
+ ticket.className='ticket';ticket.id='event'+i;
+ ticket.innerHTML='<small>Save As event</small><h2>e'+i+'</h2><div class="pair"></div><strong class="statusPlate"></strong><div><i class="pilot"></i><span class="record"></span></div><dl><dt>Work moves</dt><dd></dd></dl>';
+ field('events').append(ticket);
+}
+function show(index){
+ const frame=frames[index],raw=frame.raw;range.value=index;
+ for(const i of [1,2]){
+  const ticket=field('event'+i),marked=raw['marked'+i];
+  ticket.dataset.landed=marked;
+  ticket.querySelector('.pair').textContent='Document keys '+[...raw['pair'+i]].join(' → ');
+  ticket.querySelector('.statusPlate').textContent=raw['event'+i];
+  ticket.querySelector('.record').textContent=marked?'Record present':'No landed record';
+  ticket.querySelector('dd').textContent=raw['moves'+i];
+ }
+ field('failures').textContent=raw.installFailures;
+ field('number').textContent='State '+String(index).padStart(2,'0')+' / '+String(frames.length-1).padStart(2,'0');
+ field('caption').textContent=frame.label;field('operator').textContent=frame.action;field('note').textContent=frame.note;
+ field('source').href='../../../../../'+window.lineageModel.source+'#L'+frame.line;
+ field('back').disabled=index===0;field('forward').disabled=index===frames.length-1;
+}
+field('back').onclick=()=>show(+range.value-1);field('forward').onclick=()=>show(+range.value+1);range.oninput=()=>show(+range.value);show(0);
+</script><script src="replay-controls.js"></script></html>

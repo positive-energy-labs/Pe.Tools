@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Work commit recorder · Pe.Tools</title>
+<link rel="stylesheet" href="companion.css">
+<main><header><span>Pe.Tools / WorkCommit</span><nav><a href="index.html">Ticket press</a> · <a href="lineage.html">Save As</a></nav></header>
+<h1>Work commit recorder</h1><p class="intro">Each column is one checked state. Read across to compare the Work generation, Revit writes and journal phase.</p>
+<div class="plot"><svg id="chart" role="img" aria-labelledby="caption"><title id="caption">Work generation, executor entries, Revit writes, crash count and command phase</title></svg></div>
+<div class="controls"><button type="button" data-play aria-label="Play or pause trace" aria-pressed="false">Play</button><button id="previous" aria-label="Previous state">←</button><label class="mono">State <input id="cursor" aria-label="Trace state" type="range" min="0" step="1"></label><button id="next" aria-label="Next state">→</button></div>
+<div class="readout" aria-live="polite"><div><span class="tag" id="at"></span><br><strong id="label"></strong><p id="note"></p></div><code id="op"></code></div>
+<footer><span>Horizontal spacing denotes order. Each signal has its own vertical scale.</span><span>WorkCommit.tla · finite model trace</span></footer></main>
+<script src="model.js"></script>
+<script>
+const params=new URLSearchParams(location.search);
+const requested=params.get('outcome');
+const scenario=Object.hasOwn(window.kernelModel.scenarios,requested)?requested:'restaged';
+const run=window.kernelModel.scenarios[scenario];
+const frames=run.steps;
+document.querySelector('.intro').prepend(run.title+'. ');
+const signals=[
+ ['Work generation',s=>s.workVersion],
+ ['Executor entries',s=>s.executorEntries],
+ ['Revit writes',s=>s.revitWrites],
+ ['Host crashes',s=>s.crashes],
+ ['Journal phase',s=>s.rowPhase],
+ ['Staged Work',s=>s.workRetired?'retired':'staged']
+];
+const svg=document.querySelector('#chart'),cursor=document.querySelector('#cursor'),ns='http://www.w3.org/2000/svg';
+function mark(tag,attrs,value){const el=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);if(value!==undefined)el.textContent=value;svg.append(el);return el}
+const width=880,height=420,x=i=>165+i*(width-220)/(frames.length-1);
+svg.setAttribute('viewBox','0 0 '+width+' '+height);
+const band=mark('rect',{class:'cursor',y:0,width:54,height});
+frames.forEach((_,i)=>{mark('path',{class:'grid',d:'M'+x(i)+' 26V'+height});mark('text',{x:x(i),y:20,'text-anchor':'middle'},String(i).padStart(2,'0'))});
+signals.forEach(([name,read],r)=>{
+ const data=frames.map(f=>read(f.raw)),levels=[...new Set(data)],base=78+r*62;
+ const y=i=>base-levels.indexOf(data[i])*12;
+ mark('text',{class:'lane',x:12,y:base-7},name);
+ let path='M'+x(0)+' '+y(0);for(let i=1;i<data.length;i++)path+='H'+x(i)+'V'+y(i);
+ mark('path',{class:'wire',d:path});
+ data.forEach((value,i)=>{if(i&&value===data[i-1])return;mark('circle',{class:'point',cx:x(i),cy:y(i),r:3});mark('text',{class:'changed',x:x(i)+3,y:y(i)-8},value)});
+});
+frames.forEach((_,i)=>{const w=(width-220)/(frames.length-1);mark('rect',{class:'cycle',x:x(i)-w/2,y:0,width:w,height,fill:'transparent'}).addEventListener('click',()=>select(i))});
+cursor.max=frames.length-1;
+function select(i){const f=frames[i];cursor.value=i;band.setAttribute('x',x(i)-27);document.querySelector('#at').textContent='State '+String(i).padStart(2,'0');document.querySelector('#label').textContent=f.label;document.querySelector('#note').textContent=f.note??'';document.querySelector('#op').textContent=f.action;previous.disabled=i===0;next.disabled=i===frames.length-1}
+previous.onclick=()=>select(+cursor.value-1);next.onclick=()=>select(+cursor.value+1);cursor.oninput=()=>select(+cursor.value);
+const initial=Number(params.get('step'))-1;
+select(Number.isInteger(initial)?Math.max(0,Math.min(frames.length-1,initial)):0);
+</script><script src="replay-controls.js"></script></html>

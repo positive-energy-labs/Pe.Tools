@@ -629,6 +629,7 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
     overlay?.();
     renderer.autoClear = autoClear;
   };
+  const stills: ((png: Blob | null) => void)[] = [];
   const drawThumbs = () => {
     const ratio = renderer.getPixelRatio();
     for (const axis of Object.keys(thumbs) as PlaneAxis[]) {
@@ -745,6 +746,8 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
         if (outlined.children.length)
           outline.render(scene, shown, outlined, () => seedOccluders(shown));
       });
+      // The drawing buffer is this frame's only until the task ends: toBlob copies it now.
+      for (const done of stills.splice(0)) canvas.toBlob(done, "image/png");
       if (measuring) fence(started);
       tell();
       if (animate || returning) render();
@@ -1506,6 +1509,12 @@ export function createRenderer(mount: HTMLElement, initialMeshes: SceneMeshes, w
       };
     },
     canvas,
+    /** The next drawn frame as a PNG: the WebGL picture only, without DOM drawn over it. */
+    still: () =>
+      new Promise<Blob>((resolve, reject) => {
+        stills.push((png) => (png ? resolve(png) : reject(Error("Picture export failed"))));
+        render();
+      }),
     gestureSize: () => [size.height, viewHeight(camera, controls.target)] as const,
     controls,
     moves,

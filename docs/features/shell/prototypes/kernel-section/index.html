@@ -1,0 +1,355 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Work ticket press · Pe.Tools</title>
+  <link rel="stylesheet" href="press.css">
+</head>
+<body>
+  <main class="lesson">
+    <header class="masthead">
+      <span>Pe.Tools <span class="masthead-divider">/</span> Shell kernel</span>
+      <nav aria-label="Companion lessons">
+        <a id="timing-link" href="timing.html">Commit timing</a>
+        <a href="lineage.html">Save As lineage</a>
+      </nav>
+    </header>
+
+    <header class="intro">
+      <h1>The Work ticket press</h1>
+      <p>Follow a staged edit through a Revit write and see when the host can clear it.</p>
+    </header>
+
+    <figure class="bench" aria-labelledby="step-title">
+      <div class="instrument">
+        <div class="instrument-head">
+          <span>WorkCommit</span>
+          <span id="step-counter">Loading model</span>
+        </div>
+        <div id="press-art"></div>
+        <span class="instrument-foot" id="register"></span>
+      </div>
+      <figcaption class="reading" aria-live="polite" aria-atomic="true">
+        <h2 id="step-title">Loading the press</h2>
+        <p id="step-note"></p>
+      </figcaption>
+    </figure>
+
+    <section class="operations" aria-label="Playback">
+      <div class="transport">
+        <button type="button" id="play" disabled>Pause</button>
+        <button type="button" id="back" aria-label="Previous step" disabled>←</button>
+        <button type="button" id="next" aria-label="Next step" disabled>→</button>
+        <button type="button" id="reset" disabled>Restart</button>
+      </div>
+      <label class="run-control" for="run">Run <select id="run" disabled></select></label>
+      <p id="playback-status" class="playback-status"></p>
+    </section>
+    <section class="inspector" aria-labelledby="inspector-title">
+      <div class="inspector-head">
+        <h2 id="inspector-title">Inspect the press</h2>
+        <div id="parts" class="part-controls" aria-label="Press parts"></div>
+      </div>
+      <div class="inspection" id="inspection" aria-live="polite">
+        <h3 id="part-title">Staged Work</h3>
+        <div>
+          <p id="part-copy"></p>
+          <details id="part-evidence">
+            <summary>Source and boundary</summary>
+            <div id="part-sources"></div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section class="references" aria-label="Model and architecture references">
+      <details><summary>Architecture and source map</summary><div id="architecture"></div></details>
+      <details><summary>Baseline and model coverage</summary><div id="coverage"></div></details>
+      <details><summary>Current model record</summary><p id="model-source"></p><pre id="raw"></pre></details>
+    </section>
+  </main>
+  <script src="model.js"></script>
+  <script src="evidence.js"></script>
+  <script src="press.js"></script>
+  <script>
+    const model = window.kernelModel;
+    const evidence = window.kernelEvidence ?? {};
+    const $ = (id) => document.getElementById(id);
+    const scenarios = model?.scenarios ?? { restaged: { steps: model?.steps ?? [] } };
+    const partLabels = {
+      work: 'Staged Work', journal: 'Journal', drive: 'Drive', ram: 'Ram',
+      sdk: 'SDK witness', retirement: 'Retirement',
+    };
+    const partNotes = {
+      work: ['Work can still be edited while the write is in flight. Staging the same value again creates a newer edit version.', ['human', 'pea', 'declaration']],
+      journal: ['The host keeps the admitted command and the native answer in a durable row. The answer can carry a retirement target.', ['journal', 'admission']],
+      drive: ['The executor enters once and sends the native request. Recovery reads the stored answer and retirement target.', ['executor', 'bridge']],
+      ram: ['The native write targets Revit. A host crash can leave its outcome unknown to the host until the SDK resolves it.', ['revit', 'bridge']],
+      sdk: ['Native attempt identity lets the host recover the outcome for the original dispatch.', ['sdk']],
+      retirement: ['The host compares the consumed edit with the latest writer revision. An edit staged again during dispatch stays in Work.', ['journal', 'declaration']],
+    };
+    const architecture = {
+      human: 'Human', pea: 'Pea', declaration: 'Product contracts', admission: 'Host admission',
+      journal: 'Action journal', executor: 'Executor', demand: 'Read demand',
+      projection: 'Host and browser projections', kernel: 'Web shell kernel', bridge: 'Private bridge',
+      revit: 'Revit payload', sdk: 'Pe.Revit.Sdk',
+    };
+    const scenarioLabels = {
+      clean: 'Uninterrupted write', restaged: 'Crash · same value restaged', unchanged: 'Crash · Work unchanged',
+    };
+    const runOrder = Object.keys(scenarioLabels).filter((key) => scenarios[key]?.steps.length);
+    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const nextLabels = {
+      Admit: 'Admit command', Dispatch: 'Dispatch to Revit', Crash: 'Crash the host',
+      NativeAnswer: 'Read native answer', LiveRetire: 'Retire staged edit',
+      SdkAnswer: 'Read SDK outcome', Recover: 'Check retirement', RecordRetire: 'Record completion',
+    };
+    let scenario = runOrder[0];
+    let mode = 'all';
+    let stepIndex = 0;
+    let playing = false;
+    let timer;
+    let displayed;
+    let selected = 'work';
+    let press;
+    const partButtons = new Map();
+
+    function make(tag, text) {
+      const element = document.createElement(tag);
+      element.textContent = text;
+      return element;
+    }
+
+    function sourceLink({ path, line, label, url }) {
+      const link = make('a', label ?? path);
+      link.href = url ?? ('../../../../../' + path + (line ? '#L' + line : ''));
+      link.title = path + (line ? ':' + line : '');
+      if (line) link.append(make('span', ' · L' + line));
+      return link;
+    }
+
+    function appendEvidence(parent, proof, title) {
+      if (!proof) return;
+      if (title) parent.append(make('h4', title));
+      if (proof.summary) parent.append(make('p', proof.summary));
+      if (proof.sources?.length) {
+        const list = make('ul', '');
+        for (const source of proof.sources) {
+          const item = make('li', '');
+          item.append(sourceLink(source));
+          list.append(item);
+        }
+        parent.append(list);
+      }
+      if (proof.limits) {
+        parent.append(make('p', Array.isArray(proof.limits) ? proof.limits.join(' ') : proof.limits));
+      }
+    }
+
+    function inspect(id, update = true) {
+      if (!partButtons.has(id)) return;
+      if (update && playing) {
+        playing = false;
+        render(stepIndex);
+      }
+      selected = id;
+      press?.select?.(id);
+      const [note, sources] = partNotes[id];
+      $('part-title').textContent = partLabels[id];
+      $('part-copy').textContent = note;
+      $('part-sources').replaceChildren();
+      for (const source of sources) {
+        appendEvidence($('part-sources'), evidence[source], sources.length > 1 ? architecture[source] : null);
+      }
+      for (const [key, button] of partButtons) button.setAttribute('aria-pressed', String(key === id));
+      if (update) updateAddress();
+    }
+
+    function updateAddress(method = 'pushState') {
+      const hash = '#' + new URLSearchParams({ outcome: scenario, step: stepIndex + 1, part: selected, run: mode });
+      if (location.hash === hash) return;
+      try {
+        history[method](null, '', hash);
+      } catch (error) {
+        // An embedded docs viewer can deny URL edits while allowing the instrument to play.
+        if (error.name !== 'SecurityError') throw error;
+      }
+    }
+
+    function steps() {
+      return scenarios[scenario]?.steps ?? [];
+    }
+
+    function nextRun() {
+      return mode === 'all' ? runOrder[runOrder.indexOf(scenario) + 1] : undefined;
+    }
+
+    function complete() {
+      return stepIndex >= steps().length - 1 && !nextRun();
+    }
+
+    function schedule() {
+      clearTimeout(timer);
+      if (!steps().length) return;
+      $('play').textContent = playing ? 'Pause' : 'Play';
+      $('playback-status').textContent = playing
+        ? document.hidden ? 'Paused while tab is hidden' : 'Playing'
+        : complete() ? 'Playback complete' : 'Paused';
+      if (playing && !document.hidden) {
+        const step = steps()[stepIndex];
+        const hold = stepIndex === steps().length - 1 ? 4700 : step.note.length > 95 ? 3800 : 2900;
+        timer = setTimeout(() => {
+          if (document.hidden) return;
+          if (complete()) {
+            playing = false;
+            schedule();
+          } else moveForward('replaceState');
+        }, hold);
+      }
+    }
+
+    function restoreAddress() {
+      if (!runOrder.length) return;
+      const params = new URLSearchParams(location.hash.slice(1));
+      const requested = params.get('outcome');
+      scenario = runOrder.includes(requested) ? requested : runOrder[0];
+      mode = params.get('run') === 'all' || !params.has('outcome') ? 'all' : scenario;
+      playing = !params.has('outcome') && !reducedMotion.matches;
+      const index = Number(params.get('step')) - 1;
+      render(Number.isInteger(index) ? index : 0);
+      inspect(partButtons.has(params.get('part')) ? params.get('part') : 'work', false);
+    }
+
+    function render(index, method, animate = false) {
+      const trace = steps();
+      if (!trace.length) {
+        $('step-title').textContent = 'Model replay unavailable';
+        $('step-note').textContent = 'Open this page alongside its model.js file.';
+        return;
+      }
+      stepIndex = Math.min(Math.max(index, 0), trace.length - 1);
+      const step = trace[stepIndex];
+      const following = trace[stepIndex + 1];
+      $('step-counter').textContent = scenarioLabels[scenario] + ' · ' + (stepIndex + 1) + '/' + trace.length;
+      $('step-title').textContent = step.label;
+      $('step-note').textContent = step.note;
+      const {workRetired, workVersion, rowPhase, consumedVersion, revitWrites} = step.raw;
+      $('register').textContent = [
+        workRetired ? 'Work cleared' : 'Work v' + workVersion,
+        rowPhase === 'none' ? 'Journal empty' : 'Journal v' + consumedVersion,
+        revitWrites + (revitWrites === 1 ? ' dispatch' : ' dispatches'),
+      ].join('   /   ');
+      $('timing-link').href = 'timing.html?' + new URLSearchParams({ outcome: scenario, step: stepIndex + 1 });
+      $('back').disabled = stepIndex === 0 && (mode !== 'all' || runOrder.indexOf(scenario) === 0);
+      $('next').disabled = !following && !nextRun();
+      $('next').setAttribute('aria-label', following ? (nextLabels[following.action] ?? following.label) : 'Next run');
+      $('play').disabled = $('reset').disabled = $('run').disabled = false;
+      $('run').value = mode;
+      $('model-source').replaceChildren(sourceLink({ path: model.source, line: step.line, label: step.action }));
+      $('raw').textContent = JSON.stringify(step.raw ?? step, null, 2);
+      press?.render(step, animate ? displayed : undefined, {
+        canRestage: !playing && Boolean(scenarios.restaged?.steps.length) && step.action === 'Dispatch',
+      });
+      displayed = step;
+      if (method) updateAddress(method);
+      schedule();
+    }
+
+    function moveForward(method) {
+      if (stepIndex < steps().length - 1) {
+        render(stepIndex + 1, method, true);
+      } else {
+        const following = nextRun();
+        if (!following) return;
+        scenario = following;
+        render(0, method);
+      }
+    }
+
+    function moveBack() {
+      playing = false;
+      if (stepIndex > 0) render(stepIndex - 1, 'pushState');
+      else if (mode === 'all' && runOrder.indexOf(scenario) > 0) {
+        scenario = runOrder[runOrder.indexOf(scenario) - 1];
+        render(steps().length - 1, 'pushState');
+      }
+    }
+
+    function start(run) {
+      mode = run;
+      scenario = run === 'all' ? runOrder[0] : run;
+      playing = true;
+      render(0, 'pushState');
+    }
+    for (const [id, label] of Object.entries(partLabels)) {
+      const button = make('button', label);
+      button.prepend(make('span', String(partButtons.size + 1)));
+      button.type = 'button';
+      button.setAttribute('aria-controls', 'inspection');
+      button.addEventListener('click', () => inspect(id));
+      $('parts').append(button);
+      partButtons.set(id, button);
+    }
+    for (const [id, label] of Object.entries(architecture)) {
+      const group = make('details', '');
+      group.append(make('summary', label));
+      appendEvidence(group, evidence[id]);
+      $('architecture').append(group);
+    }
+    for (const id of ['wave2', 'models']) appendEvidence($('coverage'), evidence[id]);
+    for (const [key, label] of [['all', 'All runs'], ...runOrder.map((key) => [key, scenarioLabels[key]])]) {
+      const option = make('option', label);
+      option.value = key;
+      $('run').append(option);
+    }
+
+    press = window.ticketPress?.mount($('press-art'), {
+      inspect,
+      operate(action) {
+        if (action === 'dispatch' && steps()[stepIndex + 1]?.action === 'Dispatch') $('next').click();
+        if (action === 'restage' && !playing && steps()[stepIndex]?.action === 'Dispatch' && scenarios.restaged) {
+          const adjacent = scenario === 'restaged';
+          scenario = mode = 'restaged';
+          render(steps().findIndex(({ action }) => action === 'Edit'), 'pushState', adjacent);
+        }
+      }
+    });
+    if (!press) $('press-art').append(make('p', 'Press drawing unavailable. The trace and source notes remain operable.'));
+
+    $('back').addEventListener('click', moveBack);
+    $('next').addEventListener('click', () => {
+      playing = false;
+      moveForward('pushState');
+    });
+    $('play').addEventListener('click', () => {
+      if (!playing && complete()) start(mode);
+      else {
+        playing = !playing;
+        render(stepIndex);
+      }
+    });
+    $('reset').addEventListener('click', () => start(mode));
+    $('run').addEventListener('change', (event) => start(event.target.value));
+    window.addEventListener('popstate', restoreAddress);
+    window.addEventListener('hashchange', restoreAddress);
+    document.addEventListener('visibilitychange', schedule);
+    reducedMotion.addEventListener('change', (event) => {
+      if (!event.matches || !playing) return;
+      playing = false;
+      render(stepIndex);
+    });
+    window.addEventListener('keydown', (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          event.target.closest?.('input, textarea, select')) return;
+      if (event.key === 'ArrowRight' && !$('next').disabled) $('next').click();
+      else if (event.key === 'ArrowLeft' && !$('back').disabled) $('back').click();
+      else if (event.code === 'Space' && !$('play').disabled &&
+          !event.target.closest?.('a, button, summary, [role=button]')) $('play').click();
+      else return;
+      event.preventDefault();
+    });
+    restoreAddress();
+  </script>
+</body>
+</html>

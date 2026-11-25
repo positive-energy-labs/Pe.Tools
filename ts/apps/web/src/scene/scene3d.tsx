@@ -100,6 +100,8 @@ export type Scene3DProps = {
   clipVolume?: ClipVolume | null;
   /** After each rendered frame whose camera or size moved: world feet to canvas px. */
   onProject?: (project: Project, size: Size, ray: Ray, moving: boolean) => void;
+  /** Filled with a take of the next drawn frame as PNG (WebGL picture only); null unmounted. */
+  still?: { current: (() => Promise<Blob>) | null };
   className?: string;
   children?: ReactNode;
 };
@@ -221,6 +223,13 @@ export function Scene3D(props: Scene3DProps): ReactNode {
       }),
     [hasBounds, props.orbit, props.wheelHost],
   ); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const still = props.still;
+    if (!still) return;
+    still.current = () => core.current?.still() ?? Promise.reject(Error("No picture to export"));
+    return () => void (still.current = null);
+  }, [props.still]);
 
   useLayoutEffect(() => {
     if (meshes) core.current?.setFrameBounds(meshes.bounds);
