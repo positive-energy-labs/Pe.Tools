@@ -1,4 +1,4 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey, fixtureFence } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -140,6 +140,7 @@ test("B16: a healthy Page's act route refuses an unavailable Pod's declared scri
             {
               openId: "d",
               key: fixtureDocumentKey({ session: "s", openId: "d" }),
+              fence: fixtureFence({ openId: "d" }),
               title: "Fixture",
               address: "C:\\fixture.rvt",
               isFamilyDocument: false,
