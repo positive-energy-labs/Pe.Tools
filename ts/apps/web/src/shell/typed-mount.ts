@@ -330,7 +330,7 @@ export function mountTypedRoute(
       timelineState = null;
       timelineProblem = input.history
         ? "Recorded Timeline is read-only"
-        : (valueProblem ?? "Timeline unavailable");
+        : (valueProblem ?? "Undo and Redo unavailable");
       if (valueProblem) return;
       if (!timelineClient || (!works.length && !document)) return;
       let closed = false;
@@ -1517,6 +1517,18 @@ export function mountTypedRoute(
       findings: () => {
         watchFindings();
         return findings;
+      },
+      commandStatuses() {
+        if (input.history || input.fixture !== null) return null;
+        return door.receipts({
+          route: spec.key,
+          fingerprint,
+          key:
+            key ??
+            bindWork(own, input.target?.kind === "document" ? (input.target.key ?? null) : null),
+          target: input.target,
+          subject: null,
+        });
       },
       stopCommand: (id: string) => {
         requireWritable();

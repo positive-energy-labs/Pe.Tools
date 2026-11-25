@@ -1,5 +1,5 @@
 /* THE SITUATION BAND (situation-band.tsx): one line, never a block. Context leads and gives way
-   first (it ellipsizes); the verbs and the Timeline head keep their width. */
+   first (it ellipsizes); the verbs keep their width. */
 [data-slot="situation-band"] {
   display: flex;
   /* The band owns its geometry: full width, natural height. `flex: 1 1 0` grew on the main axis,
@@ -15,7 +15,6 @@
 [data-slot="situation-context"],
 [data-slot="situation-alerts"],
 [data-slot="situation-verbs"],
-[data-slot="timeline-head"],
 [data-slot="situation-overflow"] {
   display: flex;
   align-items: center;
@@ -43,19 +42,6 @@
   flex-direction: column;
   align-items: stretch;
   padding: 0.25rem;
-}
-[data-slot="timeline-head"] {
-  flex: none;
-  padding-inline-start: 0.5rem;
-  border-left: 1px solid var(--pe-line);
-  font-size: var(--type-small-size);
-}
-[data-slot="timeline-trigger"] {
-  gap: 0.5rem;
-  color: var(--pe-ink);
-}
-[data-slot="timeline-state"] {
-  color: var(--pe-ink-2);
 }
 /* Overflowed verbs read as menu rows: one width, left-aligned words. */
 [data-slot="situation-overflow"] > * {

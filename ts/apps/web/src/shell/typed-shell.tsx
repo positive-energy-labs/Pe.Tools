@@ -223,10 +223,10 @@ function TypedPlace({
     return (
       <p role="status">This route was never published at this point, or its Page is ambiguous</p>
     );
-  // The recorded-point verbs (capture, compare, live) open from the Timeline, the topbar's history door.
+  const timelineDocument = snapshot?.point.document ?? target.documentKey;
   const recorded = (
     <RecordedPoints
-      document={snapshot?.point.document ?? target.documentKey}
+      document={timelineDocument}
       route={module.spec.key}
       address={address}
       snapshot={snapshot}
@@ -257,6 +257,7 @@ function TypedPlace({
         <TypedChrome
           mount={mount}
           recorded={recorded}
+          document={timelineDocument}
           thread={params.get("thread") ?? undefined}
           place={admission?.place() ?? undefined}
         />

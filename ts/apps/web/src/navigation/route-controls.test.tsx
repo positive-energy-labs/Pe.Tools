@@ -55,7 +55,7 @@ test("two mounted typed routes publish only the addressed route's band", async (
   const bands = view.container.querySelectorAll('[data-slot="situation-band"]');
   expect(bands).toHaveLength(1);
   expect(bands[0]?.getAttribute("aria-label")).toBe("Situation");
-  expect(view.container.querySelector('[data-slot="timeline-head"]')).toBeNull();
+  expect(view.queryByRole("region", { name: "Timeline" })).toBeNull();
 });
 
 test("the shell attaches only its current owner's host across retained route switches", async () => {
@@ -147,6 +147,6 @@ test("a host route with no Work draws one band and no Timeline", async () => {
     expect(view.container.querySelectorAll('[data-slot="situation-band"]')).toHaveLength(1),
   );
   expect(view.getByRole("region", { name: "Situation" })).toBeTruthy();
-  expect(view.container.querySelector('[data-slot="timeline-head"]')).toBeNull();
+  expect(view.queryByRole("region", { name: "Timeline" })).toBeNull();
   expect(view.container.textContent).not.toContain("No activity yet");
 });

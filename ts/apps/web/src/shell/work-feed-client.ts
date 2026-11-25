@@ -41,7 +41,7 @@ import {
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { peClient } from "../host/pe-client";
-import { publicationSource } from "../host/publication-source";
+import { openHostValue } from "../host/open-host-value";
 import { routeInput } from "../route/host";
 import {
   workTimelineSchema,
@@ -65,55 +65,14 @@ export function createTimelineClient(
   return {
     open(works, deliver, document) {
       const args = { works, ...(document ? { document } : {}) };
-      const controller = new AbortController();
-      let current: WorkTimeline | null = null;
-      const source = publicationSource({
-        async read(_ctx, publication, release) {
-          const response = await client.response("reads.value", {
-            body: { ...publication, read: "work.timeline", args, release },
-          });
-          if (!response.ok) {
-            const refusal = z
-              .object({ message: z.string(), problem: z.string() })
-              .safeParse(await response.json().catch(() => null));
-            throw Error(
-              refusal.success
-                ? `${refusal.data.message} [${refusal.data.problem}]`
-                : `Timeline unavailable (${response.status})`,
-            );
-          }
-          return await response.json();
-        },
-      });
-      const stop = source.open(
-        {
-          target: { kind: "host" },
-          workKey: null,
-          workRevision: null,
-          page: {},
-          work: null,
-          args,
-          inputs: {},
-          signal: controller.signal,
-          attempt: { target: { kind: "host" }, workKey: null, generation: 0 },
-          trigger: { kind: "demand" },
-        },
-        (frame) => {
-          if (frame.kind === "complete") {
-            const parsed = workTimelineSchema.safeParse(frame.value.value?.data);
-            if (!parsed.success)
-              return deliver(current, "Timeline answer does not match its contract");
-            current = parsed.data;
-            deliver(current, frame.fresh ? undefined : frame.reason || "Refreshing Timeline");
-          } else if (frame.kind === "failure") deliver(current, String(frame.error));
-          // The reason fences history steps while the retained rows keep their scroll owner.
-          else if (frame.kind !== "log") deliver(current, "Refreshing Timeline");
-        },
+      return openHostValue(
+        "work.timeline",
+        args,
+        workTimelineSchema,
+        (value, reason) => deliver(value, reason ?? undefined),
+        client,
+        "Refreshing Timeline",
       );
-      return () => {
-        controller.abort();
-        if (typeof stop === "function") stop();
-      };
     },
     async step(request) {
       const key = request.works[0] ?? request.document;

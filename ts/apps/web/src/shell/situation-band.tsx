@@ -1,14 +1,13 @@
 import type { TypedMount } from "./typed-mount";
 /**
  * ADR 0027 rule 3: the Situation is one line. The route's name and context lead, one primary verb
- * stands framed, the rest wait in an overflow, and the Timeline head closes the line. Layout only:
+ * stands framed, the rest wait in an overflow, and the Timeline closes the line. Layout only:
  * typed-shell.tsx renders each verb and each context control; this file owns where they sit.
  */
 import { useSyncExternalStore, type ReactNode } from "react";
 import { MoreHorizontal, Redo2, Undo2 } from "lucide-react";
 import { Button, ButtonOutcome } from "@pe/kit/lang/button";
 import { Popover, PopoverTrigger, SubjectPopoverContent } from "@pe/kit/lang/popover";
-import { activityTime } from "./timeline";
 import "./situation-band.css";
 
 export function SituationBand({
@@ -55,14 +54,19 @@ export type TimelineOwner = Pick<
   TypedMount,
   | "subscribe"
   | "revision"
-  | "timeline"
   | "stepTimeline"
   | "timelineRefusal"
   | "pendingEdits"
   | "discardIntent"
-  | "stopCommand"
+  | "commandStatuses"
   | "reviewProblem"
->;
+> & {
+  stopCommand(id: string): Promise<unknown>;
+  timeline(): Pick<
+    NonNullable<ReturnType<TypedMount["timeline"]>>,
+    "undo" | "redo" | "refusal"
+  > | null;
+};
 
 export function TimelineButtons({ owner }: { owner: TimelineOwner }) {
   useSyncExternalStore(owner.subscribe, owner.revision, owner.revision);
@@ -99,35 +103,5 @@ export function TimelineButtons({ owner }: { owner: TimelineOwner }) {
         );
       })}
     </>
-  );
-}
-
-export function TimelineHead({ owner, history }: { owner: TimelineOwner; history: ReactNode }) {
-  useSyncExternalStore(owner.subscribe, owner.revision, owner.revision);
-  const last = owner.timeline()?.rows.at(-1);
-  return (
-    <span data-slot="timeline-head" role="group" aria-label="Timeline">
-      <Popover>
-        <PopoverTrigger aria-label="Open the Timeline" data-slot="timeline-trigger">
-          <span>
-            {last
-              ? last.kind === "home-write"
-                ? last.place
-                : last.kind === "point"
-                  ? last.reason
-                  : last.label
-              : (owner.timelineRefusal() ?? "No activity yet")}
-          </span>
-          {last && <span data-slot="timeline-state">{activityTime(last.at)}</span>}
-        </PopoverTrigger>
-        <SubjectPopoverContent
-          aria-label="Timeline"
-          className="max-h-(--available-height) overflow-y-auto p-(--gutter)"
-        >
-          {history}
-        </SubjectPopoverContent>
-      </Popover>
-      <TimelineButtons owner={owner} />
-    </span>
   );
 }

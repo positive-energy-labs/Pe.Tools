@@ -16,14 +16,14 @@ import { GraphLayoutView, reduceLayout } from "@pe/kit";
 import { Button } from "@pe/kit/lang/button";
 import { PreviewAction } from "@pe/kit/lang/write-action";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
-import { canonicalRouteInput, type LayoutNode } from "@pe/agent-contracts";
+import { canonicalRouteInput, type DocumentKey, type LayoutNode } from "@pe/agent-contracts";
 import { RouteVisibility } from "@pe/web-kernel/route/activity";
-import { SituationBand, TimelineHead } from "#/shell/situation-band";
+import { SituationBand, TimelineButtons } from "#/shell/situation-band";
 import { CatalogWorkReviews } from "#/shell/catalog-work-reviews";
 import { arrange, orderedPanes } from "./arrange";
 import { useFrameSolve } from "./pose";
 import { paneFrame } from "@pe/web-kernel/route/body";
-import { GraphHistory } from "#/shell/graph-history";
+import { ShellTimelineBand, HistoryControls } from "#/shell/shell-timeline";
 import { PaneActions, usePaneActionSlot } from "#/shell/contributions";
 import { SubjectDoor } from "@pe/web-kernel/shell/subject";
 import { SubjectPicker } from "#/shell/subject-picker";
@@ -46,11 +46,13 @@ const PicturePane = lazy(() =>
 export function TypedChrome({
   mount,
   recorded,
+  document,
   thread,
   place,
 }: {
   mount: TypedMount;
   recorded?: ReactNode;
+  document?: DocumentKey | null;
   thread?: string;
   /** The admitted Place, the pose key; a mount outside a Place keeps one pose per route. */
   place?: string;
@@ -69,6 +71,8 @@ export function TypedChrome({
   const subject = useMemo(() => typedSubjectDoor(mount), [mount]);
   const codec = mount.attention;
   const currentTarget = mount.target();
+  const timelineDocument =
+    document ?? (currentTarget?.kind === "document" ? currentTarget.key : null);
   const leases = useMemo(() => leasesView(mount.data), [mount]);
   const view = (
     <PlaceView
@@ -120,7 +124,22 @@ export function TypedChrome({
       context={<BandContext mount={mount} />}
       alerts={<BandAlerts mount={mount} />}
       verbs={bandVerbs(mount)}
-      timeline={<BandTimeline mount={mount} recorded={recorded} />}
+      timeline={
+        visible &&
+        (timelineDocument ? (
+          <ShellTimelineBand
+            key={timelineDocument}
+            document={timelineDocument}
+            owner={mount}
+            recorded={recorded}
+          />
+        ) : mount.spec.edits || currentTarget?.kind === "document" ? (
+          <>
+            <TimelineButtons owner={mount} />
+            <HistoryControls owner={mount} recorded={recorded} />
+          </>
+        ) : null)
+      }
     />
   );
   // A route without a host view lease publishes nothing.
@@ -233,24 +252,6 @@ function BandAlerts({ mount }: { mount: TypedMount }) {
 /** Band verbs: Start, then the band's verbs. A list, not a component: the band ranks its first entry as primary. */
 function bandVerbs(mount: TypedMount): ReactNode[] {
   return [...mount.placement().band.map((id) => <TypedWrite key={id} mount={mount} id={id} />)];
-}
-/** Band timeline: the Timeline head over the recorded points and the Work history. */
-function BandTimeline({ mount, recorded }: { mount: TypedMount; recorded?: ReactNode }) {
-  // The Timeline is a Work's history and a bound document's recorded points. A route with neither
-  // (/pea: a host target, no Work) draws none, never an empty one (row 11-pea-one-band).
-  if (!mount.spec.edits && mount.target()?.kind !== "document" && !mount.timeline()?.rows.length)
-    return null;
-  return (
-    <TimelineHead
-      owner={mount}
-      history={
-        <>
-          {recorded}
-          <GraphHistory owner={mount} />
-        </>
-      }
-    />
-  );
 }
 /** The layout's `subject` gate: open when the Page holds a subject. */
 const subjectActive = (mount: TypedMount, when: string | import("@pe/agent-contracts").GateWhen) =>

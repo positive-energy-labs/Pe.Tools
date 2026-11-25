@@ -24,7 +24,6 @@ import { inputPort } from "../../../../../host/src/reads/inputs";
 import { hostTimeline } from "../../../../../host/src/reads/work-timeline";
 import { TimelineButtons } from "../../../shell/situation-band";
 import { createTimelineClient, type TimelineClient } from "../../../shell/work-feed-client";
-import { GraphHistory } from "../../../shell/graph-history";
 import { observeWorkReceipts } from "../../../../../host/src/work-receipt-feed";
 import { createWitness } from "../../../../../../tests/journey-fixtures/fans-witness.test-support.ts";
 import { Notes } from "./notes.tsx";
@@ -279,12 +278,7 @@ test("the person undoes their own finding through the host Timeline; Pea's newer
     );
     await waitFor(() => expect(f.typed.timeline()?.undo).toBeTruthy());
     const label = f.typed.timeline()!.undo!.label;
-    render(
-      <>
-        <TimelineButtons owner={f.typed} />
-        <GraphHistory owner={f.typed} />
-      </>,
-    );
+    render(<TimelineButtons owner={f.typed} />);
     fireEvent.click(await screen.findByRole("button", { name: `Undo ${label}` }));
     await waitFor(async () => expect(await authors()).toEqual([["pea note", "pea"]]), {
       timeout: 20_000,
