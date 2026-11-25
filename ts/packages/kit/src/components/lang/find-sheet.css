@@ -32,9 +32,9 @@
   width: min(40rem, 100%);
   max-height: calc(100% - 3rem);
   overflow: hidden;
-  background-color: var(--pe-sheet);
+  background-color: var(--pe-page);
   border-radius: 0 0 var(--radius) var(--radius);
-  box-shadow: var(--edge-ring), var(--shadow-held);
+  box-shadow: var(--shadow-modal);
 }
 [data-find][data-inline] {
   width: 100%;
@@ -110,7 +110,7 @@
 }
 [data-find] .dl-row:active:not([aria-disabled="true"]) > * {
   translate: 0 var(--press-travel);
-  transition-duration: var(--motion-press);
+  transition-duration: 0ms;
 }
 [data-find] .dl-row-sub {
   color: var(--pe-ink-2);
@@ -128,7 +128,7 @@
   margin-top: 0.375rem;
   padding: 0.5rem var(--item-mark-pad-x) 0.125rem;
   align-items: flex-end;
-  background-color: var(--pe-sheet);
+  background-color: var(--pe-page);
   color: var(--pe-ink-2);
 }
 [data-find] [role="listbox"] > .dl-row-head:first-child {
@@ -182,7 +182,7 @@
     inset 3px 0 0 var(--pe-ink),
     0 0 0 1px var(--pe-edge),
     var(--find-plate-flat);
-  transition-duration: var(--motion-press);
+  transition-duration: 0ms;
 }
 /* A refused row under the cursor: the plate stays down and its bar goes quiet. */
 [data-find] [role="listbox"]:has(.dl-row[data-cursor][aria-disabled="true"]) [data-find-plate] {

@@ -121,6 +121,7 @@
 }
 /* A tool on the table is a card: page, lifted, laid a little askew. */
 [data-tool-card] {
+  --card-edge: 0 0 0 1px var(--pe-edge);
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
@@ -130,8 +131,8 @@
   padding: 0.35rem 0.6rem;
   /* The kit's card material, in its tokens (the Place card owns the element): laid askew at rest,
      straightened and lifted under the pointer, pressed flat, held when picked up. */
-  background: var(--pe-sheet);
-  box-shadow: var(--edge-ring), var(--elevation-1);
+  background: var(--pe-page);
+  box-shadow: var(--card-edge), var(--elevation-1);
   cursor: grab;
   transition:
     transform var(--motion-control) var(--ease-settle),
@@ -139,7 +140,7 @@
     box-shadow var(--motion-release) var(--ease-settle);
 }
 [data-tool-card][data-fresh] {
-  box-shadow: var(--edge-ring);
+  box-shadow: var(--card-edge);
   background: var(--pe-desk);
 }
 [data-tool-card][data-tilt="0"] {
@@ -153,16 +154,16 @@
 }
 [data-tool-card]:is(:hover, :focus-visible) {
   transform: none;
-  translate: 0 var(--lift-travel);
+  translate: 0 -2px;
   transition-duration: var(--motion-control);
 }
 [data-tool-card]:hover {
-  box-shadow: var(--edge-ring), var(--elevation-2);
+  box-shadow: var(--shadow-float);
 }
 [data-tool-card]:active {
   translate: 0 var(--press-travel);
-  box-shadow: var(--edge-ring), var(--elevation-0);
-  transition-duration: var(--motion-press);
+  box-shadow: var(--card-edge), var(--elevation-0);
+  transition-duration: 0ms;
 }
 [data-tool-card][aria-pressed="true"] {
   transform: rotate(-2deg);
