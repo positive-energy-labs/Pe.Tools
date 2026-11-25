@@ -1,6 +1,6 @@
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { rm } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context, Deferred, Effect, Exit, Layer, Scope } from "effect";
@@ -41,6 +41,8 @@ type Shape = {
   holdFirst?: boolean;
   sdk?: boolean;
   requestStop?: () => Promise<void>;
+  /** Holds the attempt's settlement open: what is stored meanwhile is what a crash would leave. */
+  holdSettle?: Promise<void>;
   nativeBridge?: typeof bridge;
 };
 async function fixture(shape: Shape) {
@@ -58,7 +60,8 @@ async function fixture(shape: Shape) {
   const ran: string[] = [];
   journal.bindCommands({
     probe: async () => null,
-    readOwnership: shape.requestStop
+    readOwnership:
+      shape.requestStop || shape.holdSettle
       ? {
           open: ({ ownership }) => {
             const terminal = { kind: "settled", requiredDescendants: [], evidence: [] } as const;
@@ -67,9 +70,12 @@ async function fixture(shape: Shape) {
               native: async () => {
                 throw Error("unused");
               },
-              requestStop: shape.requestStop!,
+              requestStop: shape.requestStop ?? (async () => {}),
               state: () => terminal,
-              settle: async () => terminal,
+              settle: async () => {
+                await shape.holdSettle;
+                return terminal;
+              },
             };
           },
           flight: () => {
@@ -131,6 +137,12 @@ async function fixture(shape: Shape) {
   });
   return {
     journal,
+    /** The newest stored revision of one action, read from the journal file, not from memory. */
+    stored: async (id: string) =>
+      (await readFile(join(dir, "partition-operations.json"), "utf8"))
+        .split("\n")
+        .flatMap((line) => (line ? [JSON.parse(line).receipt?.body?.value] : []))
+        .findLast((value) => value?.id === id),
     replied,
     ran,
     waiting,
@@ -288,12 +300,41 @@ test("a Stop after the write, then a retirement that fails on its own, settles i
       cancellationRequested: true,
       error: "Retirement requires a proven external outcome",
     });
-    // A declaration that throws records no retirement step; the landed write keeps the row incomplete.
+    // A declaration that throws records its failure, never a retirement; the row stays incomplete.
     expect(f.ran).toEqual(["work.retire"]);
     expect(settled.steps.map((each) => `${each.key}:${each.state}`)).toEqual([
       "test.write:succeeded",
+      "work.retirement-declaration:failed",
     ]);
+    expect(settled.retirements).toBe("unrecorded");
   } finally {
+    await f.dispose();
+  }
+});
+
+test("PU-51a: a first declaration failure is stored with its step and 'unrecorded' before settle", async () => {
+  const settling = Promise.withResolvers<void>();
+  const f = await fixture({ retire: "throws", holdSettle: settling.promise });
+  const id = "declaration-fails-before-settle";
+  try {
+    await f.journal.invoke(
+      { id, key: "w", target: { kind: "host" }, input: {} },
+      { caller: human, basis: null },
+    );
+    await vi.waitFor(() => expect(f.replied).toHaveLength(1));
+    f.release();
+    // Settlement is held: a crash here leaves exactly these bytes for the next boot.
+    await vi.waitFor(async () => {
+      const stored = await f.stored(id);
+      expect(stored.steps.map((each: { key: string; state: string }) => `${each.key}:${each.state}`)).toEqual(
+        ["test.write:succeeded", "work.retirement-declaration:failed"],
+      );
+      expect(stored.retirements).toBe("unrecorded");
+      expect(stored.state).toBe("running");
+    });
+  } finally {
+    settling.resolve();
+    await f.journal.wait(id);
     await f.dispose();
   }
 });

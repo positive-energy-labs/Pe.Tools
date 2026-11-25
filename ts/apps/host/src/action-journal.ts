@@ -51,7 +51,7 @@ const declareRetirements = (
     ),
   );
 };
-/** Only a recorded completion of the same scope and path discharges a stored retirement. */
+/** Only a recorded completion of the same scope, for a path its own input named, discharges a stored retirement. */
 function owedRetirements<W>({
   steps,
   retirements,
@@ -76,7 +76,12 @@ function owedRetirements<W>({
       const completion = actionRetirementsSchema.safeParse([
         { ...scope, paths: step.result.fulfilled },
       ]).data?.[0];
-      return completion?.paths.map((path) => pathKey(scope.work, scope.route, path)) ?? [];
+      const declared = new Set(scope.paths.map((path) => canonicalRouteInput(path)));
+      return (
+        completion?.paths
+          .filter((path) => declared.has(canonicalRouteInput(path)))
+          .map((path) => pathKey(scope.work, scope.route, path)) ?? []
+      );
     }),
   );
   return retirements.flatMap(({ work, route, paths }) => {
@@ -1869,9 +1874,11 @@ export class ActionJournal implements ReceiptReader {
                   return { ...current, steps, retirements };
                 } catch (error) {
                   declarationFailure = { error };
-                  if (!Array.isArray(current.retirements)) return { ...current, steps };
+                  // One commit holds the answer, why no retirement was declared, and the verdict:
+                  // a crash before settle leaves no "undecided" row behind a landed write.
                   return {
                     ...current,
+                    ...(Array.isArray(current.retirements) ? {} : { retirements: "unrecorded" }),
                     steps: [...steps, retirementDeclarationFailure({ stepId: step.id }, error)],
                   };
                 }
