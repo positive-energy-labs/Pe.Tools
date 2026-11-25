@@ -372,6 +372,11 @@ public static class Rooms
         var holds = new List<string>();
         var failures = new List<string>();
         var bufferedBands = new Pe.Revit.Partition.Solve.BufferedBands(captured);
+        try { RoomsRunTraces.PublishCommitted(RoomsRunTraces.Root, record.TraceId, record.Runs.Values); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning(ex, "Could not publish an earlier committed rooms trace before {RunId}", runId);
+        }
         using var traces = new RoomsRunTraces.Pending(RoomsRunTraces.Root, record.TraceId, view.UniqueId, runId);
         zonesTotal = zones.Count;
         BeginPhase("Solve");

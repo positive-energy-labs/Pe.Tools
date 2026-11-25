@@ -305,7 +305,8 @@ public static class DuctApplier {
     private static string? Execute(Document doc, List<Item> items) {
         var planned = items.Where(i => i.Outcome == "planned").ToList();
         var lossy = planned.Where(i => i.Loss is not null).ToList();
-        // Before the first stage: each stage commits alone, so a later refusal would leave one behind.
+        // Before the first effect. A door refusal is not caught by a stage below, so the group rolls the model back.
+        // Refused later, a store replacement would already have kept its recovery file and posted its notice, which no rollback undoes.
         RequireHomes(lossy.Select(i => i.Loss!.Value.Server).Distinct(), planned.Any(i => i.Kind == "store"));
         var stages = new List<(string Name, Action Run)>();
         if (lossy.Count > 0)

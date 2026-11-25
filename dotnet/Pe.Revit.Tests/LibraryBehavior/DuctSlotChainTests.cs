@@ -8,31 +8,55 @@ namespace Pe.Revit.Tests;
 
 [TestFixture]
 public sealed class DuctSlotChainTests {
+    /// <summary>
+    ///     What the early door check prevents: the store stage keeps a recovery file and posts a notice before the
+    ///     fitting stage meets the door, and the group's rollback undoes neither.
+    /// </summary>
     [Test]
-    public void An_apply_passes_the_write_door_for_every_home_before_its_first_stage(UIApplication uiApplication) {
-        // No operation runs in a test, so it names the homes it writes for the write door.
-        using var homes = Pe.Shared.Product.HomeDoor.Enter("test", ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"]);
-        var document = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
+    public void An_apply_refused_at_the_write_door_keeps_no_recovery_file_and_posts_no_notice(UIApplication uiApplication) {
+        var app = uiApplication.Application;
+        RevitTestFailureGuard.EnsureInstalled(app);
+        PeLossServer.Register();
+        var document = app.NewProjectDocument(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            $"Autodesk\\RVT {app.VersionNumber}\\Templates\\English-Imperial\\Mechanical-Default.rte"));
         try {
-            var request = new DuctApplyRequest(null, [], [], [], [], [], [], new DuctLossStore {
-                Roles = new() { [document.ProjectInformation.UniqueId] = new DuctRoleRecord("passive", DateTimeOffset.UnixEpoch) }
+            _ = Proofs.DuctHealPinnedProofTests.Ring(document);
+            var elbow = new FilteredElementCollector(document).OfCategory(BuiltInCategory.OST_DuctFitting)
+                .WhereElementIsNotElementType().First();
+            var owner = DuctLossStore.Owner;
+            var raw = $$$"""{"owner":"duct-losses","version":2,"data":{"roles":{"42":{"role":"fan"}},"test":"{{{Guid.NewGuid():N}}}"}}""";
+            using (var plant = new Transaction(document, "Plant an unreadable duct store")) {
+                _ = plant.Start();
+                _ = SharedParameterBinder.EnsureProjectBinding(document, OwnerBlobStore.Spec(owner), [BuiltInCategory.OST_ProjectInformation]);
+                document.Regenerate();
+                Assert.That(document.ProjectInformation.get_Parameter(owner.Guid).Set(raw), Is.True);
+                Assert.That(plant.Commit(), Is.EqualTo(TransactionStatus.Committed));
+            }
+            var method = elbow.get_Parameter(BuiltInParameter.RBS_DUCT_FITTING_LOSS_METHOD_SERVER_PARAM).AsString();
+            using var isolated = new OwnerBlobRecoveryFixture();
+            var request = new DuctApplyRequest(null,
+                [new DuctFittingWrite(elbow.Id.Value(), DuctFittingMethod.PeServer, 0, null, null, null, [new DuctLossResult(0.1, 0.5)])],
+                [], [], [], [], [], new DuctLossStore {
+                    Roles = new() { [document.ProjectInformation.UniqueId] = new DuctRoleRecord("passive", DateTimeOffset.UnixEpoch) }
+                });
+
+            // The store's home is declared and the fitting's entity home is not.
+            using var homes = Pe.Shared.Product.HomeDoor.Enter("x", ["ductLosses"]);
+            var preview = DuctApplier.Apply(document, request, true);
+            Assert.That(preview.Writes.Where(w => w.Kind is "store" or "fitting").Select(w => $"{w.Kind} {w.Outcome} {w.Reason}".Trim()),
+                Is.EquivalentTo(new[] { "store planned", "fitting planned" }), "both writes must reach the stages");
+            Assert.That(preview.Replacement, Is.Not.Null);
+
+            Assert.That(() => DuctApplier.Apply(document, request with { Replacement = preview.Replacement }, false),
+                Throws.InvalidOperationException.With.Message.Contains("'x'").And.Message.Contains($"'entity:{DuctLossResult.Owner.Guid:D}'"));
+            Assert.Multiple(() => {
+                Assert.That(Directory.GetFileSystemEntries(isolated.Root), Is.Empty, "no recovery file and no notice");
+                Assert.That(document.ProjectInformation.get_Parameter(owner.Guid).AsString(), Is.EqualTo(raw));
+                Assert.That(elbow.get_Parameter(BuiltInParameter.RBS_DUCT_FITTING_LOSS_METHOD_SERVER_PARAM).AsString(), Is.EqualTo(method));
             });
-            using (Pe.Shared.Product.HomeDoor.Enter("ducts.heal", [])) {
-                Assert.That(() => DuctApplier.Apply(document, request, false), Throws.InvalidOperationException
-                    .With.Message.Contains("'ducts.heal'").And.Message.Contains($"'owner-blob:{DuctLossStore.Owner.Guid:D}'"));
-                Assert.That(document.ProjectInformation.get_Parameter(DuctLossStore.Owner.Guid), Is.Null, "nothing was bound or written");
-            }
-            using (Pe.Shared.Product.HomeDoor.Enter("ducts.heal", ["ductLosses"])) {
-                Assert.DoesNotThrow(() => DuctApplier.RequireHomes([], store: true));
-                foreach (var (server, home) in new[] {
-                             (DuctLossEntities.SpecificCoefficient, DuctLossEntities.SpecificCoefficient),
-                             (DuctLossEntities.SpecificLoss, DuctLossEntities.SpecificLoss),
-                             (PeLossServer.Id, DuctLossResult.Owner.Guid) })
-                    Assert.That(() => DuctApplier.RequireHomes([server], store: false), Throws.InvalidOperationException
-                        .With.Message.Contains("'ducts.heal'").And.Message.Contains($"'entity:{home:D}'"));
-            }
         } finally {
-            RevitFamilyFixtureHarness.CloseDocument(document);
+            _ = document.Close(false);
         }
     }
 

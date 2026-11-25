@@ -27,6 +27,7 @@ public sealed class NativeHomeAttribute(string name, string kind = "owner-blob")
 ///     as the AutoTag settings a ribbon command saves, is not a home, and the door does not judge it.
 /// </summary>
 public static class HomeDoor {
+    private const string ScriptOperation = "scripting.execute";
     private const BindingFlags HomeFields = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly;
     // The running operation travels on the call's own context. Op.ExecuteAsync is the one place a handler is
     // invoked, and a delegate handed to another thread takes the declaration with it through Carry.
@@ -68,8 +69,10 @@ public static class HomeDoor {
             throw new InvalidOperationException(
                 $"No operation is running, so home '{key}' cannot be written. Nothing was written. Write it through an operation that names it in Writes.");
         if (!names.Any(writes.Contains))
-            throw new InvalidOperationException(
-                $"Operation '{operation}' does not declare a write to home '{key}'. Nothing was written. Name the home in the operation's Writes.");
+            throw new InvalidOperationException(operation == ScriptOperation
+                // A script author cannot edit an [Op], so the refusal names the way in.
+                ? $"Operation '{operation}' cannot write home '{key}'. It is a product's stored record, and a script writes none ({string.Join(", ", names)}). Nothing was written. Run the product command that writes it."
+                : $"Operation '{operation}' does not declare a write to home '{key}'. Nothing was written. Name the home in the operation's Writes.");
     }
 
     /// <summary>Passes the door for one document record and marks its write in progress until disposed.</summary>

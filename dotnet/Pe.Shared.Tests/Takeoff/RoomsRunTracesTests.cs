@@ -262,6 +262,50 @@ public class RoomsTraceDoorTests
     });
 
     [Test]
+    public void AReadOfAFolderThatDoesNotExistCreatesNothing() => InRoot(root =>
+    {
+        var absent = Path.Combine(root, "never-written");
+        using (Op("rooms.trace"))
+        {
+            Assert.That(RoomsRunTraces.Find(absent, Doc, View, "run", new RoomsTraceRun(View, "run", Guid.NewGuid().ToString("N"), 1)), Is.Empty);
+            Assert.That(RoomsRunTraces.ReadOriginal(absent, Doc, new string('a', 64)), Is.Null);
+        }
+        Assert.That(Directory.Exists(absent), Is.False);
+    });
+
+    [Test]
+    public void TheNextTraceWritingOperationPublishesACommittedAttemptLeftPending() => InRoot(root =>
+    {
+        RoomsRunTraces.Pending pending;
+        using (Op("rooms.partition", "runTraces"))
+        {
+            pending = new RoomsRunTraces.Pending(root, Doc, View, "run");
+            pending.Write(Zone, new JObject());
+            pending.MarkCommitted();
+        }
+        var staged = Directory.EnumerateDirectories(root, ".pending-*", SearchOption.AllDirectories).Single();
+        using (Op("rooms.draw", "regionRecord"))
+            Assert.That(() => RoomsRunTraces.PublishCommitted(root, Doc, [pending.Reference]), Refused("'rooms.draw'"));
+        Assert.That(Directory.Exists(staged), Is.True);
+        using (Op("rooms.partition", "runTraces"))
+        {
+            RoomsRunTraces.PublishCommitted(root, Doc, [pending.Reference]);
+            Assert.DoesNotThrow(() => RoomsRunTraces.PublishCommitted(root, Doc, [pending.Reference]), "published once, then nothing to do");
+        }
+        Assert.That(Directory.Exists(staged), Is.False);
+        Assert.That(Directory.Exists(Path.Combine(Path.GetDirectoryName(staged)!, pending.Reference.Attempt)), Is.True);
+    });
+
+    [Test]
+    public void AScriptIsToldTheHomeBelongsToAProduct() => InRoot(root =>
+    {
+        using (Op("scripting.execute"))
+            Assert.That(() => RoomsRunTraces.KeepOriginal(root, Doc, Json),
+                Refused("a script writes none (runTraces). Nothing was written. Run the product command that writes it."));
+        Assert.That(Directory.EnumerateFileSystemEntries(root), Is.Empty);
+    });
+
+    [Test]
     public void ADelegateQueuedToAnotherThreadCarriesItsOperation() => InRoot(root =>
     {
         Exception? Run(Action queued)
