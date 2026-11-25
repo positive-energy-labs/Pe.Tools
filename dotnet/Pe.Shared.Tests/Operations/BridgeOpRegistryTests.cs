@@ -94,6 +94,27 @@ public sealed class OpRegistryTests {
         Assert.DoesNotThrow(() => OpRegistry.Define(Attribute(OpActor.Any), Method(nameof(WriteWithNoActor))));
     }
 
+    [Op("test.door.undeclared", OpSubject.None, OpTouches.Metadata, Does = "Write a home the op never named.", IsPublic = false)]
+    private static SchemaData HandleUndeclaredWrite(NoRequest _) {
+        Pe.Shared.Product.HomeDoor.Require("machine-file", "rooms");
+        return null!;
+    }
+
+    [Test]
+    public void A_running_op_is_refused_a_home_it_did_not_declare() {
+        OpRegistry.RegisterFrom(typeof(OpRegistryTests).Assembly);
+        Assert.That(OpRegistry.TryGet("test.door.undeclared", out var op), Is.True);
+        var refusal = Assert.ThrowsAsync<InvalidOperationException>(() => op.ExecuteAsync("{}", null, null, CancellationToken.None))!;
+        Assert.That(refusal.Message, Does.Contain("'test.door.undeclared'").And.Contain("'machine-file:rooms'"));
+        Assert.DoesNotThrow(() => Pe.Shared.Product.HomeDoor.Require("machine-file", "rooms"), "the declaration ends with the call");
+    }
+
+    [Test]
+    public void Only_a_writing_op_may_name_homes() =>
+        Assert.That(Assert.Throws<InvalidOperationException>(() => OpRegistry.Define(
+            new OpAttribute("test.door.read", OpSubject.None, OpTouches.Metadata) { Does = "Read.", Writes = ["runTraces"] },
+            typeof(NoRequest), typeof(SchemaData)))!.Message, Does.Contain("names Writes"));
+
     [Test]
     public void A_write_handed_no_scope_does_not_run() {
         OpRegistry.RegisterFrom(typeof(OpRegistryTests).Assembly);

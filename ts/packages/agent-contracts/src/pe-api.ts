@@ -71,6 +71,7 @@ type Routes = PeRouteTable<typeof routeSchemas>;
 const api: PeApi<Routes> = definePeApi(routeSchemas);
 export const httpRoutes: Routes = api.peRoutes;
 
+export { assertProductDoor } from "./product-door.ts";
 export function assertProductCatalogKeys(
   product: string,
   kind: "call policy" | "route axes",

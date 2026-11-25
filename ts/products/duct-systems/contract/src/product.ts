@@ -59,6 +59,8 @@ const action = <const N extends ProductCommand["native"], const E extends "query
 });
 const walk = "ducts.snapshot.walk",
   roster = "ducts.snapshot.roster";
+const { fittingResults, specificCoefficient, specificLoss } = base.homes;
+const fittingHomes = { fittingResults, specificCoefficient, specificLoss };
 const actions = {
   "ducts.refresh": {
     ...action([], "query", "Read this document's duct snapshots and pricing inputs again.", [
@@ -126,11 +128,17 @@ export const product = define({
       "equipment tag",
     ],
   },
-  homes: { settings: base.homes.settings, catalogs: base.homes.catalogs, losses },
+  // `ducts.apply` may write a fitting's entity. This route stages no fitting write, so no cell lands there.
+  homes: { settings: base.homes.settings, catalogs: base.homes.catalogs, losses, ...fittingHomes },
   cells: ductSystemCells,
   sheetWrites: {
     route: "duct-systems",
-    writes: { losses: ["rules", "assumptions"] },
+    writes: {
+      losses: ["rules", "assumptions"],
+      fittingResults: [],
+      specificCoefficient: [],
+      specificLoss: [],
+    },
     native: lossSheetNative,
   },
   readings: {

@@ -24,9 +24,10 @@ internal static class RoomsRunTraces
         var bytes = new UTF8Encoding(false, true).GetBytes(json);
         var digest = Hash(json);
         var path = OriginalPath(root, document, digest);
+        if (File.Exists(path) && File.ReadAllText(path) == json) return digest;
+        Pe.Shared.Product.HomeDoor.Require("machine-file", TraceDirectory);
         if (File.Exists(path))
         {
-            if (File.ReadAllText(path) == json) return digest;
             try { File.Move(path, path + ".damaged-" + Guid.NewGuid().ToString("N")); }
             catch (FileNotFoundException) { }
         }
@@ -105,6 +106,7 @@ internal static class RoomsRunTraces
 
         internal void Write(string zone, JObject trace)
         {
+            Pe.Shared.Product.HomeDoor.Require("machine-file", TraceDirectory);
             Directory.CreateDirectory(this.Staged);
             trace["runId"] = runId;
             File.WriteAllText(Path.Combine(this.Staged, Hash(zone) + ".json"), trace.ToString(Newtonsoft.Json.Formatting.None));

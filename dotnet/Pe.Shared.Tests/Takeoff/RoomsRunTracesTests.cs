@@ -6,6 +6,30 @@ namespace Pe.Takeoff.Tests;
 
 public class RoomsRunTracesTests
 {
+    [Test]
+    public void AnOperationThatDidNotDeclareTracesLeavesTheStoredOriginalAlone()
+    {
+        const string doc = "project-a", json = "{\"rooms\":1}";
+        var root = Directory.CreateTempSubdirectory("pe-rooms-door-").FullName;
+        try
+        {
+            var digest = RoomsRunTraces.KeepOriginal(root, doc, json);
+            var path = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories).Single();
+            File.WriteAllText(path, "damaged");
+
+            using (Pe.Shared.Product.HomeDoor.Enter("rooms.draw", ["regionRecord"]))
+                Assert.That(() => RoomsRunTraces.KeepOriginal(root, doc, json), Throws.InvalidOperationException
+                    .With.Message.Contains("'rooms.draw'").And.Message.Contains("'machine-file:rooms'"));
+            Assert.That(Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories), Is.EqualTo(new[] { path }));
+            Assert.That(File.ReadAllText(path), Is.EqualTo("damaged"));
+
+            using (Pe.Shared.Product.HomeDoor.Enter("rooms.partition", ["regionRecord", "runTraces"]))
+                Assert.That(RoomsRunTraces.KeepOriginal(root, doc, json), Is.EqualTo(digest));
+            Assert.That(File.ReadAllText(path), Is.EqualTo(json));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [TestCase(true)]
     [TestCase(false)]
     public void AnInterruptedPartitionLeavesTheEarlierRunInThePlan(bool cancelled)

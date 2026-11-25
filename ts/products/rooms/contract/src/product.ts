@@ -461,7 +461,7 @@ export const product = define({
       }),
       dirties: ["snapshot", "views"],
       native: ["takeoffs.record-replacements", "takeoffs.partition"],
-      writes: { regions: [] },
+      writes: { regions: [], traces: [] },
     }),
     // The selected RHVAC file is an external application document with its own authority.
     ...workWriteCommands("takeoffs", "takeoffs.sync", {

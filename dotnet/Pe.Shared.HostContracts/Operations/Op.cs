@@ -49,6 +49,8 @@ public sealed class OpAttribute(string key, OpSubject subject, OpTouches touches
     public string? Title { get; init; }
     public required string Does { get; init; }
     public string[]? Finds { get; init; }
+    /// <summary>The native homes this op writes, by <c>[NativeHome]</c> name. <c>HomeDoor</c> refuses a write to any other.</summary>
+    public string[]? Writes { get; init; }
     public OpSubject Subject { get; } = subject;
     public OpTouches Touches { get; } = touches;
     public OpCardinality Cardinality { get; init; } = OpCardinality.One;
@@ -122,6 +124,8 @@ public sealed class Op {
         if (this._method.GetParameters().Last().ParameterType == typeof(CancellationToken))
             arguments.Add(cancellationToken);
         object? result;
+        // Set inside this async method, so the declaration reaches the handler and never leaks to the caller.
+        using var door = Pe.Shared.Product.HomeDoor.Enter(this.Key, this.Definition.Writes);
         try {
             result = this._method.Invoke(this._target, arguments.ToArray());
         } catch (TargetInvocationException exception) when (exception.InnerException != null) {
@@ -231,6 +235,7 @@ public static class OpRegistry {
             Does = Named(nameof(OpAttribute.Does)) as string
                    ?? throw new InvalidOperationException("[Op] requires Does."),
             Finds = Strings(nameof(OpAttribute.Finds)),
+            Writes = Strings(nameof(OpAttribute.Writes)),
             Cardinality = (OpCardinality)EnumValue(nameof(OpAttribute.Cardinality), 0),
             Internal = Named(nameof(OpAttribute.Internal)) as bool? ?? false,
             Cost = (OpCost)EnumValue(nameof(OpAttribute.Cost), (int)OpCost.Cheap),
@@ -314,6 +319,8 @@ public static class OpRegistry {
         var writes = effect is OpEffect.SessionWrite or OpEffect.ModelWrite;
         if (writes && attribute.DeclaredActor is null)
             throw new InvalidOperationException($"[Op({attribute.Key})] must declare Actor for mutation.");
+        if (!writes && attribute.Writes is { Length: > 0 })
+            throw new InvalidOperationException($"[Op({attribute.Key})] names Writes but takes no SessionWrite or ModelWrite scope.");
         var metadata = HostOperationAgentMetadata.Create(
             attribute.Does,
             attribute.Finds,
@@ -341,7 +348,7 @@ public static class OpRegistry {
             attribute.ArtifactMetadata,
             attribute.Cardinality,
             attribute.Internal
-        );
+        ) { Writes = attribute.Writes ?? [] };
         Validate(definition);
         return definition;
     }

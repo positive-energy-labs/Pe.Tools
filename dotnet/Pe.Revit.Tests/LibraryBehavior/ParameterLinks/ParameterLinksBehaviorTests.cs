@@ -399,7 +399,8 @@ public sealed class ParameterLinksBehaviorTests {
                 Assert.That(document.ProjectInformation.get_Parameter(targetGuid).AsDouble(), Is.Zero);
                 Assert.That(document.ProjectInformation.get_Parameter(owner.Guid).AsString(), Is.EqualTo(raw));
                 Assert.That(File.ReadAllText(backup), Is.EqualTo(raw));
-                Assert.That(File.Exists(notices), Is.False);
+                // ADR 0057 rule 3: the notice is durable before the replacement can commit, so this rollback leaves it.
+                Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));
             });
             Assert.That(service.Apply(document, sealedRequest with { Reconcile = false }, preview: false).ProfileChanged, Is.True);
             Assert.That(File.ReadAllLines(notices), Has.Length.EqualTo(1));

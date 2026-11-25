@@ -91,7 +91,7 @@ export function renderProductAssembly(checkout: string) {
       ),
       [productAssemblyPaths.actions]: source(
         'import { builtinCommands, builtinTools, targetForCommand, withHostActions } from "@pe/agent-contracts/semantic-actions";',
-        'import { assertProductCatalogKeys } from "@pe/agent-contracts/pe-api";',
+        'import { assertProductCatalogKeys, assertProductDoor } from "@pe/agent-contracts/pe-api";',
         'import { SHEET_COMMANDS } from "@pe/agent-contracts/slots";',
         'import type { DocumentRef, Tool } from "@pe/agent-contracts";',
         'import { assertUniqueProductKeys } from "./assembly-checks.ts";',
@@ -101,6 +101,8 @@ export function renderProductAssembly(checkout: string) {
           ({ contract }, i) =>
             `assertProductCatalogKeys("${contract}", "call policy", product${i}.callPolicies);`,
         ),
+        "// The write door: a command's native homes equal the homes its native operations declare in C#.",
+        ...declared.map(({ contract }, i) => `assertProductDoor("${contract}", product${i});`),
         `assertUniqueProductKeys("tool", [${tools.join(", ")}]);`,
         `assertUniqueProductKeys("command", [${commands.join(", ")}]);`,
         `export const tools: ${tools.map((table) => "typeof " + table).join(" & ")} = { ${spread(tools)} };`,

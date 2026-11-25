@@ -170,7 +170,6 @@ public static class DuctApplier {
 
         // Other writes can change which provenance lands. Recheck against their actual outcomes.
         store.Outcome = "planned";
-        var notices = new OwnerBlobNotices();
         store.Write = () => {
             // Composed at write time: terminals and equipment ran first in this stage, so a refused write is not recorded.
             next = Compose(request, stored, items, now, slots, storeRevision + 1);
@@ -179,7 +178,7 @@ public static class DuctApplier {
                 return $"revision {storeRevision}";
             }
             if (request.Replacement is { } replacing) {
-                _ = OwnerBlobStore.Write(doc, DuctLossStore.Owner, next.ToData(), replacing, notices);
+                _ = OwnerBlobStore.Write(doc, DuctLossStore.Owner, next.ToData(), replacing);
             } else {
                 if (!string.Equals(OwnerBlobStore.Read(doc, DuctLossStore.Owner).Raw, blob.Raw, StringComparison.Ordinal))
                     throw new InvalidOperationException("The duct loss store changed after planning; re-read ducts.snapshot.");
@@ -195,7 +194,6 @@ public static class DuctApplier {
             return Result(false, items, null, storeRevision);
         }
 
-        notices.Publish();
         foreach (var i in items.Where(i => i.Outcome == "written" && i.Element is { IsValidObject: true } && i.Loss is not null))
             if (Pressure(i.Element!.get_Parameter(BuiltInParameter.RBS_DUCT_PRESSURE_DROP)) is { } effective)
                 i.After += $"; reported effective pressure {effective:0.#####} in-wg";
@@ -310,6 +308,8 @@ public static class DuctApplier {
             foreach (var i in planned.Where(i => i.Loss is null)) Write(i);
             foreach (var i in lossy) {
                 var (server, schema, fields) = i.Loss!.Value;
+                // Revit's own servers are homes by server id. The Pe server's home is its results schema.
+                HomeDoor.Require("entity", server == PeLossServer.Id ? DuctLossResult.Owner.Guid : server);
                 var entity = new Entity(schema);
                 foreach (var (field, value) in fields) entity.Set(field, value);
                 i.Element!.SetEntity(entity);

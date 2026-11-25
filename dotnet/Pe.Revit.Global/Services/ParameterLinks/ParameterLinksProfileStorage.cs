@@ -12,9 +12,9 @@ internal sealed class ParameterLinksProfileStorage {
         return new ProfileReadResult(read.Value, blob.Status != OwnerBlobStatus.Absent, read.Refusal, blob.Replacement);
     }
 
-    public bool Write(RevitDocument document, ParameterLinkProfile profile, OwnerBlobReplacement? replacing = null, OwnerBlobNotices? notices = null) =>
+    public bool Write(RevitDocument document, ParameterLinkProfile profile, OwnerBlobReplacement? replacing = null) =>
         replacing is null ? OwnerBlobStore.Write(document, ParameterLinkProfile.Owner, profile.ToData())
-            : OwnerBlobStore.Write(document, ParameterLinkProfile.Owner, profile.ToData(), replacing, notices ?? throw new ArgumentNullException(nameof(notices)));
+            : OwnerBlobStore.Write(document, ParameterLinkProfile.Owner, profile.ToData(), replacing);
 }
 
 internal sealed record ProfileReadResult(

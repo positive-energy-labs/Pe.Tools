@@ -100,6 +100,8 @@ public sealed record HostOperationDefinition(
 ) {
     // Catalog columns derived from the effect, so no op can declare one that disagrees with its scope.
     public bool RollsBack => this.Effect == OpEffect.TransactRead;
+    /// <summary>The native homes the op may write, by <c>[NativeHome]</c> name.</summary>
+    public IReadOnlyList<string> Writes { get; init; } = [];
     /// <summary>Includes rolled-back previews and transactions in disposable documents.</summary>
     public bool UsesTransactions => this.Effect != OpEffect.Read;
 

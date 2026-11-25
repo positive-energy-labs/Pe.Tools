@@ -77,16 +77,16 @@ internal sealed class RevitDataRequestService {
     private static TakeoffRecordReplacements GetTakeoffRecordReplacements(NoRequest _, ProjectDocument document) =>
         TakeoffRecords.Replacements(document.Value);
 
-    [Op("takeoffs.adopt", OpSubject.View, OpTouches.Geometry, Internal = true, Does = "Adopt Filled Regions as Zoning Regions and register their System tags in one transaction.", Title = "Adopt Takeoff Regions", Finds = ["takeoffs", "adopt", "zones", "filled-regions", "register"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
+    [Op("takeoffs.adopt", OpSubject.View, OpTouches.Geometry, Internal = true, Writes = ["regionRecord", "takeoffRegistry", "partitionEnclosure"], Does = "Adopt Filled Regions as Zoning Regions and register their System tags in one transaction.", Title = "Adopt Takeoff Regions", Finds = ["takeoffs", "adopt", "zones", "filled-regions", "register"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static TakeoffAdoptResult AdoptTakeoffRegionsCore(TakeoffAdoptRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
-        RunTakeoff(activeDocument.Value, (document, notices) => TakeoffAtlas.AdoptZones(document, request, notices), "Pe Adopt Takeoff Regions");
+        RunTakeoff(activeDocument.Value, (document) => TakeoffAtlas.AdoptZones(document, request), "Pe Adopt Takeoff Regions");
 
-    [Op("takeoffs.partition", OpSubject.Region, OpTouches.Geometry, Internal = true, Does = "Partition one Zoning Region on the resident Space soup and materialize Room Regions in one transaction.", Title = "Partition Takeoff Zone", Finds = ["takeoffs", "partition", "zones", "rooms", "materialize"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
+    [Op("takeoffs.partition", OpSubject.Region, OpTouches.Geometry, Internal = true, Writes = ["regionRecord", "runTraces"], Does = "Partition one Zoning Region on the resident Space soup and materialize Room Regions in one transaction.", Title = "Partition Takeoff Zone", Finds = ["takeoffs", "partition", "zones", "rooms", "materialize"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static TakeoffPartitionResult PartitionTakeoffCore(TakeoffPartitionRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
         // ADR 0011: TakeoffAtlas.Partition calls Pe.Revit.Partition.Verbs.Partition and hands the
         // PartitionAnswer to ZoneMaterializer. The call cannot live in this file: Pe.Revit.Space
         // references Pe.Revit.Global, so Global referencing Partition is a project cycle.
-        RunTakeoff(activeDocument.Value, (document, notices) => TakeoffAtlas.Partition(document, request, notices), "Pe Partition Takeoff Zone");
+        RunTakeoff(activeDocument.Value, (document) => TakeoffAtlas.Partition(document, request), "Pe Partition Takeoff Zone");
 
     [Op("takeoffs.rhvac-links.preflight", OpSubject.Elements, OpTouches.Metadata, Internal = true,
         Does = "Check that the proposed RHVAC links fit the staged Rooms record without writing.",
@@ -94,11 +94,11 @@ internal sealed class RevitDataRequestService {
     private static TakeoffRhvacLinksData PreflightTakeoffRhvacCore(TakeoffRhvacLinksRequest request, ProjectDocument activeDocument) =>
         RunTakeoff(activeDocument.Value, document => new TakeoffRhvacLinksData(TakeoffAtlas.LinkRhvacBatch(document, request, commit: false)));
 
-    [Op("takeoffs.rhvac-links", OpSubject.Elements, OpTouches.Metadata, Internal = true, Does = "Write RHVAC file and room links to Room Region provenance in one transaction.", Title = "Link Takeoff Rooms to RHVAC", Finds = ["takeoffs", "rhvac", "links", "rooms", "provenance"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
+    [Op("takeoffs.rhvac-links", OpSubject.Elements, OpTouches.Metadata, Internal = true, Writes = ["regionRecord"], Does = "Write RHVAC file and room links to Room Region provenance in one transaction.", Title = "Link Takeoff Rooms to RHVAC", Finds = ["takeoffs", "rhvac", "links", "rooms", "provenance"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static TakeoffRhvacLinksData LinkTakeoffRhvacCore(TakeoffRhvacLinksRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
         RunTakeoff(
             activeDocument.Value,
-            (document, notices) => new TakeoffRhvacLinksData(TakeoffAtlas.LinkRhvacBatch(document, request, notices: notices)),
+            (document) => new TakeoffRhvacLinksData(TakeoffAtlas.LinkRhvacBatch(document, request)),
             "Pe Link Takeoff Rooms to RHVAC");
 
     [Op("rooms.roster", OpSubject.Document, OpTouches.Metadata,
@@ -133,7 +133,7 @@ internal sealed class RevitDataRequestService {
         }
     }
 
-    [Op("ducts.apply", OpSubject.Document, OpTouches.Geometry, Internal = true, Does = "Write duct losses into Revit so they travel with the model. Each fitting names a method: pe-server points it at the Pe loss server, which charges the family's own coefficient parameter live (the fittingCoefficient slot, default Pe_C) when the family carries one and otherwise prices each leg live from the write's ASHRAE table and the connectors' flows (taps, transitions, unstamped elbows); specific-coefficient freezes a number (export only). Revit's own ASHRAE-table route is never written. Also Specific Loss (in-wg) on duct accessories, terminal connector drops where the family connector is Specific Loss, fan external static on equipment through the requiredEsp slot, and Pe's provenance store in the hidden _PE_DuctLosses Project Information parameter. ducts.apply.plan plans every write and refusal without a transaction. A real apply commits Not Defined on every targeted fitting, then the losses, in one undo step; a failed stage rolls everything back and is named. Returns per-target outcomes and the touched systems' critical path after.", Title = "Apply Duct Losses", Finds = ["ducts", "apply", "pressure", "loss", "coefficient", "terminal", "fan-static", "critical-path", "mutation"], Actor = OpActor.Any, Cost = OpCost.Mutation, Example = "{ \"fittings\": [{ \"id\": 12345, \"method\": \"pe-server\", \"coefficient\": 0.25, \"table\": \"CD3-1\", \"ruleKey\": \"elbow-1d-le10\" }, { \"id\": 12346, \"method\": \"pe-server\", \"coefficient\": 0.35, \"table\": \"SD5-10\", \"ruleKey\": \"tap-std\" }], \"terminals\": [], \"components\": [], \"equipment\": [], \"store\": { \"version\": 1 } }")]
+    [Op("ducts.apply", OpSubject.Document, OpTouches.Geometry, Internal = true, Writes = ["ductLosses", "ductLossResults", "specificCoefficient", "specificLoss"], Does = "Write duct losses into Revit so they travel with the model. Each fitting names a method: pe-server points it at the Pe loss server, which charges the family's own coefficient parameter live (the fittingCoefficient slot, default Pe_C) when the family carries one and otherwise prices each leg live from the write's ASHRAE table and the connectors' flows (taps, transitions, unstamped elbows); specific-coefficient freezes a number (export only). Revit's own ASHRAE-table route is never written. Also Specific Loss (in-wg) on duct accessories, terminal connector drops where the family connector is Specific Loss, fan external static on equipment through the requiredEsp slot, and Pe's provenance store in the hidden _PE_DuctLosses Project Information parameter. ducts.apply.plan plans every write and refusal without a transaction. A real apply commits Not Defined on every targeted fitting, then the losses, in one undo step; a failed stage rolls everything back and is named. Returns per-target outcomes and the touched systems' critical path after.", Title = "Apply Duct Losses", Finds = ["ducts", "apply", "pressure", "loss", "coefficient", "terminal", "fan-static", "critical-path", "mutation"], Actor = OpActor.Any, Cost = OpCost.Mutation, Example = "{ \"fittings\": [{ \"id\": 12345, \"method\": \"pe-server\", \"coefficient\": 0.25, \"table\": \"CD3-1\", \"ruleKey\": \"elbow-1d-le10\" }, { \"id\": 12346, \"method\": \"pe-server\", \"coefficient\": 0.35, \"table\": \"SD5-10\", \"ruleKey\": \"tap-std\" }], \"terminals\": [], \"components\": [], \"equipment\": [], \"store\": { \"version\": 1 } }")]
     private static DuctApplyResult ApplyDuctsCore(DuctApplyRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
         ApplyDucts(request, activeDocument, false);
 
@@ -266,23 +266,23 @@ internal sealed class RevitDataRequestService {
     private static RoomsTraceData GetRoomsTraceCore(RoomsTraceRequest request, ProjectDocument activeDocument) =>
         RunTakeoff(activeDocument.Value, document => Rooms.Trace(document, request));
 
-    [Op("rooms.partition", OpSubject.View, OpTouches.Metadata | OpTouches.Geometry, Internal = true,Does = "Partition each zone drawn on one plan view by view UniqueId into rooms, adopting role-less Filled Regions as zones or rooms by wall evidence and keeping locked and matched Room Regions, in one transaction. Stores region rows in the project Rooms record.", Title = "Partition Rooms", Finds = ["rooms", "partition", "level", "room-regions", "materialize"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
+    [Op("rooms.partition", OpSubject.View, OpTouches.Metadata | OpTouches.Geometry, Internal = true,Writes = ["regionRecord", "runTraces"], Does = "Partition each zone drawn on one plan view by view UniqueId into rooms, adopting role-less Filled Regions as zones or rooms by wall evidence and keeping locked and matched Room Regions, in one transaction. Stores region rows in the project Rooms record.", Title = "Partition Rooms", Finds = ["rooms", "partition", "level", "room-regions", "materialize"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static RoomsPartitionResult PartitionRoomsCore(RoomsPartitionRequest request, ProjectDocument activeDocument,
         ModelWrite scope, CancellationToken cancellationToken) =>
         RunTakeoff(activeDocument.Value, document => Rooms.Partition(document, request, cancellationToken,
             progress => _ = RevitReceiptTransport.ReportRoomsProgressAsync(progress)), opensOwnTransaction: true);
 
-    [Op("rooms.draw", OpSubject.View, OpTouches.Geometry, Internal = true, Does = "Draw one room or zone region from loops on a plan view by view UniqueId; a person's designation, so a room is locked.", Title = "Draw Room Region", Finds = ["rooms", "draw", "room-regions", "filled-regions", "loops"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
+    [Op("rooms.draw", OpSubject.View, OpTouches.Geometry, Internal = true, Writes = ["regionRecord"], Does = "Draw one room or zone region from loops on a plan view by view UniqueId; a person's designation, so a room is locked.", Title = "Draw Room Region", Finds = ["rooms", "draw", "room-regions", "filled-regions", "loops"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static RoomsDrawResult DrawRoomCore(RoomsDrawRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
-        RunTakeoff(activeDocument.Value, (document, notices) => Rooms.Draw(document, request, notices), "Pe Draw Room Region");
+        RunTakeoff(activeDocument.Value, (document) => Rooms.Draw(document, request), "Pe Draw Room Region");
 
-    [Op("rooms.write", OpSubject.Elements, OpTouches.Metadata, Internal = true, Does = "Write submitted Rooms fields by FilledRegion UniqueId and return cells confirmed by committed readback.", Title = "Write Room Fields", Finds = ["rooms", "write", "room-regions", "fields", "parameters"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
+    [Op("rooms.write", OpSubject.Elements, OpTouches.Metadata, Internal = true, Writes = ["regionRecord"], Does = "Write submitted Rooms fields by FilledRegion UniqueId and return cells confirmed by committed readback.", Title = "Write Room Fields", Finds = ["rooms", "write", "room-regions", "fields", "parameters"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static RoomsWriteReceipt WriteRoomsCore(RoomsWriteRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
         RunTakeoff(activeDocument.Value, document => Rooms.Write(document, request), opensOwnTransaction: true);
 
-    [Op("rooms.merge", OpSubject.View, OpTouches.Geometry, Internal = true, Does = "Combine two or more rooms or held regions of one zone on one plan view by view UniqueId into one locked Room Region, keeping the largest member's fields and RHVAC link and deleting the sources.", Title = "Merge Room Regions", Finds = ["rooms", "merge", "combine", "room-regions", "filled-regions"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
+    [Op("rooms.merge", OpSubject.View, OpTouches.Geometry, Internal = true, Writes = ["regionRecord"], Does = "Combine two or more rooms or held regions of one zone on one plan view by view UniqueId into one locked Room Region, keeping the largest member's fields and RHVAC link and deleting the sources.", Title = "Merge Room Regions", Finds = ["rooms", "merge", "combine", "room-regions", "filled-regions"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static RoomsMergeResult MergeRoomsCore(RoomsMergeRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
-        RunTakeoff(activeDocument.Value, (document, notices) => Rooms.Merge(document, request, notices), "Pe Merge Room Regions");
+        RunTakeoff(activeDocument.Value, (document) => Rooms.Merge(document, request), "Pe Merge Room Regions");
 
     [Op("revit.apply.parameters-service-cache.refresh", OpSubject.None, OpTouches.Metadata, Does = "Refresh the global APS Parameters Service cache through the connected Revit runtime.", Title = "Refresh Parameters Service Cache", Finds = ["aps", "parameters", "cache", "refresh", "parameter-service"], Actor = OpActor.Any, Cost = OpCost.Mutation, Tier = OpTier.Expert, Thread = OpThread.Revit)]
     private static Task<ParametersServiceCacheData> RefreshParametersServiceCacheCore(
@@ -355,11 +355,7 @@ internal sealed class RevitDataRequestService {
     }
 
     private static T RunTakeoff<T>(DbDocument document, Func<DbDocument, T> run, string? transactionName = null,
-        bool opensOwnTransaction = false) =>
-        RunTakeoff(document, (doc, _) => run(doc), transactionName, opensOwnTransaction);
-
-    private static T RunTakeoff<T>(DbDocument document, Func<DbDocument, OwnerBlobNotices, T> run,
-        string? transactionName, bool opensOwnTransaction = false) {
+        bool opensOwnTransaction = false) {
         var writes = transactionName != null || opensOwnTransaction;
         if (writes && document.IsReadOnly)
             throw BridgeOperationExceptions.Conflict(
@@ -370,15 +366,13 @@ internal sealed class RevitDataRequestService {
                     "The active project document is read-only.",
                     "Open a writable project document and retry.")]);
 
-        var notices = new OwnerBlobNotices();
         try {
             if (transactionName == null)
-                return run(document, notices);
+                return run(document);
 
             using var sandbox = DocumentSandbox.BeginCommit(document, transactionName);
-            var result = run(document, notices);
+            var result = run(document);
             sandbox.Complete();
-            notices.Publish();
             return result;
         } catch (BridgeOperationException) {
             throw;
@@ -668,7 +662,7 @@ internal sealed class RevitDataRequestService {
         return ParameterLinksService.Instance.Detail(document, request.IncludeEvaluation);
     }
 
-    [Op("revit.apply.parameter-links", OpSubject.Document, OpTouches.Topology, Internal = true, Does = "Atomically replace the model-owned parameter-link profile and reconcile its changed target values. revit.apply.parameter-links.preview evaluates the same request without writing.", Title = "Apply Parameter Links", Finds = ["parameters", "links", "rules", "apply", "reconcile", "electrical", "circuits", "mocp", "mutation"], Cost = OpCost.Mutation, Example = "{ \"reconcile\": true }", Actor = OpActor.Any)]
+    [Op("revit.apply.parameter-links", OpSubject.Document, OpTouches.Topology, Internal = true, Writes = ["parameterLinks"], Does = "Atomically replace the model-owned parameter-link profile and reconcile its changed target values. revit.apply.parameter-links.preview evaluates the same request without writing.", Title = "Apply Parameter Links", Finds = ["parameters", "links", "rules", "apply", "reconcile", "electrical", "circuits", "mocp", "mutation"], Cost = OpCost.Mutation, Example = "{ \"reconcile\": true }", Actor = OpActor.Any)]
     private ParameterLinksData ApplyParameterLinksCore(ParameterLinksApplyRequest request, ProjectDocument activeDocument, ModelWrite scope) =>
         this.ApplyParameterLinks(request, activeDocument, false);
 
