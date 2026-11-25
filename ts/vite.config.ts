@@ -1,6 +1,7 @@
-import { defineConfig } from "vite-plus";
-
-export default defineConfig({
+// A linked worktree borrows the main checkout's formatter and has no install of its own, so
+// vite-plus may not resolve here. Where it does, defineConfig must still wrap the config,
+// because it injects the Vitest resolver and inline plugins.
+const config = {
   fmt: {
     ignorePatterns: [
       "**/dist/**",
@@ -64,7 +65,7 @@ export default defineConfig({
     rules: { "vite-plus/prefer-vite-plus-imports": "error" },
     // ADR 0029 rule 2: every fiber end in product code names its reason on the line.
     overrides: [{ files: ["apps/**", "packages/**"], rules: { "pe/effect-edge": "error" } }],
-    options: { typeAware: true },
+    options: { typeAware: process.env.PE_GATE_FAST !== "1" },
   },
   test: {
     exclude: [
@@ -83,4 +84,7 @@ export default defineConfig({
   run: {
     cache: true,
   },
-});
+} satisfies import("vite-plus").UserConfig;
+
+const vitePlus = await import("vite-plus").catch(() => undefined);
+export default vitePlus ? vitePlus.defineConfig(config) : config;

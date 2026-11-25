@@ -37,7 +37,6 @@ type Step = [name: string, cwd: string, cmd: [string, ...string[]]];
 const steps: Step[] = [
   ["source gate", TS, [process.execPath, "scripts/gate.ts"]],
   ["TLA+", TS, ["pnpm", "tla"]],
-  ["knip", TS, ["vp", "exec", "knip", "--no-progress"]],
   // @pe/host test owns kit preparation, including when run outside verify.
   // One package at a time and uncached: parallel suites starve each other (a 0.1 s test took 5 s
   // and tripped its timeout), and with the task cache on, `vp run` sat idle with no children

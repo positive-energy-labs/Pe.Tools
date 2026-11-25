@@ -81,7 +81,10 @@ async function prepareTestSourceClosures() {
   }
 }
 
-await (process.env.VITEST === "true" ? prepareTestSourceClosures() : prepareSourceClosures());
+// Knip imports the config to discover dependencies. It has no use for runtime closures.
+if (process.env.PE_KNIP !== "1") {
+  await (process.env.VITEST === "true" ? prepareTestSourceClosures() : prepareSourceClosures());
+}
 
 const browserTestFiles = ["tests/**/*.browser.test.{ts,tsx}"];
 
