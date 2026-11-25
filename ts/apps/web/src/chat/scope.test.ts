@@ -7,7 +7,7 @@ import { createShellKernel, readDraftTarget } from "#/shell/kernel";
 import { parseTarget } from "#/route/target-codec";
 
 const { frame } = createShellKernel({
-  savePlaces: async () => ({ kind: "refused", reason: "closed" }),
+  sendPlace: async () => ({ kind: "refused", reason: "closed" }),
 });
 const pinsDocument = (pin?: string | null) => parseTarget(pin) !== null;
 const pinnedDocument = (inventory: ReturnType<typeof machineInventory>, pin?: string) => {

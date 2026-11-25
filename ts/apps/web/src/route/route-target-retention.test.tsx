@@ -53,7 +53,7 @@ test("the key keeps Work through closure and binds the reopened document", () =>
   world.inventory = inventory("original");
   const registry = AtomRegistry.make();
   const kernel = createShellKernel({
-    savePlaces: async () => ({ kind: "refused", reason: "closed" }),
+    sendPlace: async () => ({ kind: "refused", reason: "closed" }),
   });
   const view = kernel.frame.view();
   const snapshot = kernel.frame.read(view);

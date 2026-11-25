@@ -205,7 +205,7 @@ export async function targetJourney(
     );
   const root = createRootRoute({
     component: () => (
-      <ShellKernelRoot readings={placeHost.readings} savePlaces={placeHost.savePlaces}>
+      <ShellKernelRoot readings={placeHost.readings} sendPlace={placeHost.sendPlace}>
         <RestoreShellPage />
         <Navigation>
           {start.browserHistory ? (

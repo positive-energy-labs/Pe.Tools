@@ -114,11 +114,12 @@ InventoryLow(i) ==
         last == CHOOSE j \in changed \cup {1} : \A k \in changed : k <= j
     IN history[last].basis
 ActReads(kind) ==
-    CASE kind = "replace-tabs" -> {"Places"}
+    CASE kind \in PlaceKinds -> {}
       [] kind = "select-thread" -> {"Threads"}
       [] kind = "see" -> {"Runs"}
       [] kind = "native" -> {"Inventory"}
-      [] OTHER -> {"Inventory", "Places"}
+      [] kind = "write-fields" -> {"Inventory", "Places"}
+      [] OTHER -> {}
 ReadRefusal(raw, kind, i) ==
     LET reads == BasisMap(raw)
         current == Vector(seen[i])
@@ -144,6 +145,61 @@ SeeRefusal(items, rows, prior) ==
                     /\ prior[item.id] >= item.revision
                  THEN "stale-revision"
                  ELSE SeeRefusal(Tail(items), rows, (item.id :> item.revision) @@ prior)
+
+Tabs(cut) == cut.Places.outcome.value.places
+FirstIndex(indices) ==
+    IF indices = {} THEN 0 ELSE CHOOSE j \in indices : \A k \in indices : j <= k
+WithId(rows, id) == FirstIndex({j \in 1..Len(rows) : rows[j].id = id})
+ExactPlace(a, b) == a.route = b.route /\ a.link = b.link
+EnrollIndex(rows, input) ==
+    LET index == WithId(rows, input.place.id)
+    IN IF index # 0 \/ input.mode = "duplicate" THEN index
+       ELSE FirstIndex({j \in 1..Len(rows) : ExactPlace(rows[j], input.place)})
+
+PlaceRefusal(input, cut) ==
+    LET rows == Tabs(cut)
+    IN CASE input.kind = "enroll-place" ->
+            LET j == EnrollIndex(rows, input)
+            IN IF j # 0 THEN IF ExactPlace(rows[j], input.place) THEN "" ELSE "stale-basis"
+               ELSE IF Len(rows) >= 12 THEN "place-limit" ELSE ""
+         [] OTHER ->
+            LET j == WithId(rows, input.prior.id)
+            IN IF j = 0 THEN IF input.kind = "close-place" THEN "" ELSE "stale-basis"
+               ELSE IF rows[j] = input.prior THEN ""
+               ELSE IF input.kind = "retarget-place" /\ rows[j].route = input.prior.route /\
+                       rows[j].link = input.link
+                    THEN "" ELSE "stale-basis"
+
+PlaceMatches(input, result, old, after) ==
+    LET rows == Tabs(old)
+    IN /\ FieldMemory(after) = FieldMemory(old)
+       /\ CASE input.kind = "enroll-place" ->
+                 LET j == EnrollIndex(rows, input)
+                     saved == IF j = 0 THEN input.place ELSE rows[j]
+                 IN /\ result.kind = "place-saved"
+                    /\ result.place = saved
+                    /\ Tabs(after) = IF j = 0 THEN Append(rows, saved) ELSE rows
+            [] input.kind = "retarget-place" ->
+                 LET j == WithId(rows, input.prior.id)
+                     saved == result.place
+                     projected == saved.link # input.link
+                 IN /\ result.kind = "place-saved"
+                    /\ j # 0
+                    /\ saved.id = rows[j].id /\ saved.route = rows[j].route
+                    \* URL-level Save As projection is checked in the host lineage tests.
+                    /\ (projected => Len(old.Inventory.outcome.value.saveAs) > 0)
+                    /\ IF saved.link = rows[j].link THEN saved = rows[j]
+                       ELSE rows[j] = input.prior /\ saved.at = input.at
+                    /\ Tabs(after) = [rows EXCEPT ![j] = saved]
+            [] input.kind = "close-place" ->
+                 LET j == WithId(rows, input.prior.id)
+                     rest == SelectSeq(rows, LAMBDA row : row.id # input.prior.id)
+                     next == IF j = 0 \/ Len(rest) = 0 THEN JsonNull
+                             ELSE rest[IF j <= Len(rest) THEN j ELSE Len(rest)]
+                 IN /\ result.kind = "place-closed"
+                    /\ result.next = next
+                    /\ Tabs(after) = rest
+
 ActRefusal(input, cut) ==
     CASE input.kind = "write-fields" ->
            LET target == IF "park" \in DOMAIN input THEN "" ELSE TargetRefusal(cut, input.key, <<>>)
@@ -157,7 +213,8 @@ ActRefusal(input, cut) ==
       [] input.kind = "see" ->
            LET runs == cut.Runs.outcome.value
            IN SeeRefusal(input.items, runs.rows, runs[input.mark])
-      [] OTHER -> ""
+      [] input.kind \in PlaceKinds -> PlaceRefusal(input, cut)
+      [] OTHER -> "read-set"
 ActMatches(event, i) ==
     LET input == event.act
         old == seen[i]
@@ -170,7 +227,8 @@ ActMatches(event, i) ==
                     [] OTHER -> ActRefusal(input, old)
     IN IF event.result.kind = "refused"
        THEN reason # "" /\ event.result.reason = reason
-       ELSE /\ event.result.kind = "committed" /\ reason = ""
+       ELSE /\ reason = ""
+            /\ (input.kind \notin PlaceKinds => event.result.kind = "committed")
             /\ \E j \in i..Len(seen) :
                 LET after == seen[j]
                     fields == FieldMemory(after)
@@ -180,12 +238,7 @@ ActMatches(event, i) ==
                              /\ fields[input.key].revision = input.expected + 1
                              /\ fields[input.key].value = input.fields
                         [] input.kind = "select-thread" -> after.Threads.outcome.value.selected = input.thread
-                        \* The committed Places hold exactly the written tabs, an empty list included.
-                        [] input.kind = "replace-tabs" ->
-                             LET tabs == after.Places.outcome.value.places
-                             IN /\ Len(tabs) = Len(input.places)
-                                /\ \A k \in 1..Len(tabs) : /\ tabs[k].id = input.places[k].id
-                                                          /\ tabs[k].route = input.places[k].route
+                        [] input.kind \in PlaceKinds -> PlaceMatches(input, event.result, old, after)
                         [] input.kind = "see" ->
                              LET prior == old.Runs.outcome.value
                                  runs == after.Runs.outcome.value
@@ -194,7 +247,7 @@ ActMatches(event, i) ==
                                  other == IF input.mark = "seen" THEN "delivered" ELSE "seen"
                              IN /\ runs[input.mark] = marks @@ prior[input.mark]
                                 /\ runs[other] = prior[other]
-                        [] OTHER -> TRUE
+                        [] OTHER -> FALSE
 
 DispatchMatches(event) ==
     LET target == event.fence.target

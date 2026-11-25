@@ -32,7 +32,6 @@ const shellEvents = z
         .looseObject({
           kind: z.string(),
           mark: z.enum(["delivered", "seen"]).optional(),
-          places: z.array(z.unknown()).optional(),
         })
         .optional(),
       lineage: z
@@ -102,25 +101,25 @@ const runsCommit = events.findLastIndex(
 );
 const runsFrame =
   events[runsCommit]?.transfer?.frames.findIndex((frame) => frame.domain === "Runs") ?? -1;
-const tabsCommitted = events.flatMap((event, i) =>
-  event.kind === "shell-act" &&
-  event.act?.kind === "replace-tabs" &&
-  event.result?.kind === "committed"
-    ? [i]
-    : [],
-);
-const emptyTabs = tabsCommitted.find((i) => events[i]?.act?.places?.length === 0);
-const fullTabs = tabsCommitted.find((i) => (events[i]?.act?.places?.length ?? 0) > 0);
+const placeAct = (kind: string, outcome: string) =>
+  events.findIndex(
+    (event) =>
+      event.kind === "shell-act" && event.act?.kind === kind && event.result?.kind === outcome,
+  );
+const enrolled = placeAct("enroll-place", "place-saved");
+const retargeted = placeAct("retarget-place", "place-saved");
+const closed = placeAct("close-place", "place-closed");
 if (
   runsFrame < 0 ||
   windowAct < 0 ||
   windowDispatch < 0 ||
   abort < 0 ||
-  emptyTabs === undefined ||
-  fullTabs === undefined
+  enrolled < 0 ||
+  retargeted < 0 ||
+  closed < 0
 )
   throw Error(
-    "Shell capture needs a refused act and dispatch inside a Save As window, an aborted window, committed empty and non-empty tab lists, and a committed delivery mark",
+    "Shell capture needs a refused act and dispatch inside a Save As window, an aborted window, committed enrollment, retarget and close, and a committed delivery mark",
   );
 // The unchecked mutants flip a success to a refusal the code can give, but only inside a
 // pending Save As: a model that accepts it anywhere is the P0-12 false green.
@@ -175,7 +174,10 @@ const model = [
     (runsFrame + 1) +
     "].outcome.value.delivered = [k \\in {} |-> k]]",
   `DeliveryMarksSeen == [Events EXCEPT ![${runsCommit + 1}].transfer.frames[${runsFrame + 1}].outcome.value.seen = Events[${runsCommit + 1}].transfer.frames[${runsFrame + 1}].outcome.value.delivered]`,
-  `UnwrittenTabs == [Events EXCEPT ![${emptyTabs + 1}].act.places = Events[${fullTabs + 1}].act.places]`,
+  `UnwrittenTabs == [Events EXCEPT ![${closed + 1}].act.prior.id = "another-place"]`,
+  `StaleListAccepted == [Events EXCEPT ![${closed + 1}].act =
+      ("kind" :> "replace-tabs" @@ "reads" :> ("Places" :> Events[${enrolled + 1}].before.Places) @@ "places" :> <<>>),
+      ![${closed + 1}].result = ("kind" :> "committed" @@ "bases" :> @.bases)]`,
   ...(chain ? [`MissingIntermediate == [Events EXCEPT ![${index + 1}].lineage = Tail(@)]`] : []),
   ...(delta >= 0 ? [gap] : []),
   "====",
@@ -211,6 +213,7 @@ const files = {
       "AbortAsCommit",
       "UnbumpedMerge",
       "UnwrittenTabs",
+      "StaleListAccepted",
       "UnwrittenSee",
       "DeliveryMarksSeen",
       "OpenWindow",

@@ -60,8 +60,12 @@ const tab = {
   link: "/plans",
   at: "2026-11-23T14:16:46.957Z",
 };
-const tabs = (shell: ShellState, places: (typeof tab)[]) =>
-  shell.act({ kind: "replace-tabs", reads: { Places: shell.read().Places.basis }, places });
+const enroll = (shell: ShellState, place = tab) =>
+  shell.act({ kind: "enroll-place", reads: {}, place, mode: "reuse" });
+const retarget = (shell: ShellState, prior: typeof tab, link: string) =>
+  shell.act({ kind: "retarget-place", reads: {}, prior, link, at: prior.at });
+const closePlace = (shell: ShellState, prior: typeof tab) =>
+  shell.act({ kind: "close-place", reads: {}, prior });
 const places = (shell: ShellState) => {
   const frame = shell.read().Places;
   return placesFileSchema.parse(frame.outcome.kind === "success" && frame.outcome.value);
@@ -137,7 +141,7 @@ test("Save As publishes the destination and fields in one commit, once", async (
     expect(frames).toHaveLength(before);
     await shell.ingest(roster(toKey, [lineage]), (_moves, finish) => {
       // Inside the window every act and dispatch on a current read is refused.
-      expect(tabs(shell, [])).toEqual({ kind: "refused", reason: "stale-basis" });
+      expect(enroll(shell)).toEqual({ kind: "refused", reason: "stale-basis" });
       expect(
         shell.dispatch({ target: { key: fromKey, fence: fromFence }, reads: native(shell) }, () => {
           dispatched = true;
@@ -208,8 +212,21 @@ test("Save As publishes the destination and fields in one commit, once", async (
       kind: "refused",
       reason: "missing",
     });
-    expect(tabs(shell, [tab]).kind).toBe("committed");
-    expect(tabs(shell, []).kind).toBe("committed");
+    expect(enroll(shell)).toMatchObject({ kind: "place-saved", place: tab });
+    const otherId = "94605661-b0f5-4b6c-9169-ade6c9a4e929";
+    expect(enroll(shell, { ...tab, id: otherId })).toMatchObject({
+      kind: "place-saved",
+      place: tab,
+    });
+    const other = { ...tab, id: otherId, link: "/plans?view=other" };
+    expect(enroll(shell, other)).toMatchObject({ kind: "place-saved", place: other });
+    const edited = { ...tab, link: "/plans?view=edited" };
+    expect(retarget(shell, tab, edited.link)).toMatchObject({ kind: "place-saved", place: edited });
+    expect(retarget(shell, tab, edited.link)).toMatchObject({ kind: "place-saved", place: edited });
+    expect(retarget(shell, tab, other.link)).toEqual({ kind: "refused", reason: "stale-basis" });
+    expect(closePlace(shell, tab)).toEqual({ kind: "refused", reason: "stale-basis" });
+    expect(closePlace(shell, edited)).toMatchObject({ kind: "place-closed", next: other });
+    expect(closePlace(shell, other)).toMatchObject({ kind: "place-closed", next: null });
     expect(places(shell).places).toEqual([]);
     shell.project([], {
       rows: [
@@ -326,7 +343,7 @@ test("Save As persists its chain and merges parked writes in the same cut across
   }
 });
 
-test("a tab replaying its old URL on the latest Places basis cannot undo either Save As hop", async () => {
+test("a Place edit replaying its old URL cannot undo either Save As hop", async () => {
   const shell = owner();
   const finalKey = documentKeySchema.parse("project:file:final");
   const finalFence = { ...toFence, keyEpoch: 2 };
@@ -348,27 +365,23 @@ test("a tab replaying its old URL on the latest Places basis cannot undo either 
   const link = (key: string, plan: string) =>
     `/plans?view=${encodeURIComponent(JSON.stringify(plan))}&target=${encodeURIComponent(key)}`;
   const write = (key: typeof fromKey, plan: string) =>
-    shell.act({
-      kind: "replace-tabs",
-      reads: { Places: shell.read().Places.basis },
-      places: [{ ...tab, link: link(key, plan) }],
-    });
+    retarget(shell, places(shell).places[0]!, link(key, plan));
   const frames: ShellTransfer[] = [];
   shell.subscribe((frame) => frames.push(frame));
   await shell.ingest(roster());
-  expect(write(fromKey, "main").kind).toBe("committed");
+  expect(enroll(shell, { ...tab, link: link(fromKey, "main") }).kind).toBe("place-saved");
   const start = frames.length;
 
   await shell.ingest(roster(toKey, [lineage]), (_, finish) => finish([]));
   expect(places(shell).places).toEqual([{ ...tab, link: link(toKey, "main") }]);
-  expect(write(fromKey, "level-2").kind).toBe("committed");
+  expect(write(fromKey, "level-2").kind).toBe("place-saved");
   expect(places(shell).places).toEqual([{ ...tab, link: link(toKey, "level-2") }]);
 
   await shell.ingest(
     { ...roster(), documents: [{ key: finalKey, fence: finalFence }], lineage: [lineage, second] },
     (_, finish) => finish([]),
   );
-  expect(write(fromKey, "level-3").kind).toBe("committed");
+  expect(write(fromKey, "level-3").kind).toBe("place-saved");
   const published = frames
     .slice(start)
     .flatMap(({ frames }) =>
@@ -393,7 +406,7 @@ test("a tab replaying its old URL on the latest Places basis cannot undo either 
       { key: fromKey, fence: { ...fromFence, openId: "reopened" } },
     ],
   });
-  expect(write(fromKey, "reopened").kind).toBe("committed");
+  expect(write(fromKey, "reopened").kind).toBe("place-saved");
   expect(places(shell).places).toEqual([{ ...tab, link: link(fromKey, "reopened") }]);
 });
 
@@ -513,7 +526,7 @@ test("a fresh commit basis cannot authorize the wrong open lifetime", () => {
   const fence = shell.captureDispatch({ key: fromKey, fence: fromFence });
   expect(fence.reads).toEqual(native(shell));
   // A native dispatch reads Inventory only, so a tab write between capture and send is unrelated.
-  expect(tabs(shell, [tab]).kind).toBe("committed");
+  expect(enroll(shell).kind).toBe("place-saved");
   expect(shell.dispatch(fence, send)).toBe("sent");
 });
 
@@ -629,7 +642,7 @@ test("the shell contract retires the independent notices Reading and notice snoo
   ).toBe(false);
 });
 
-test("the HTTP door rejects blind tab replacement and returns a typed act result", async () => {
+test("the HTTP door rejects old list replacements and returns the enrolled Place", async () => {
   const shell = owner();
   const app = createPeRoutes({
     shell,
@@ -651,11 +664,18 @@ test("the HTTP door rejects blind tab replacement and returns a typed act result
       app.fetch,
     );
   expect((await put({ places: [] })).status).toBe(400);
-  const response = await put({
-    kind: "replace-tabs",
-    reads: { Places: shell.read().Places.basis },
-    places: [],
-  });
+  const before = shell.read().Places.basis;
+  const response = await put({ kind: "enroll-place", reads: {}, place: tab, mode: "reuse" });
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({ kind: "committed" });
+  expect(await response.json()).toMatchObject({ kind: "place-saved", place: tab });
+  expect(
+    (
+      await put({
+        kind: "replace-tabs",
+        reads: { Places: before },
+        places: [],
+      })
+    ).status,
+  ).toBe(400);
+  expect(places(shell).places).toEqual([tab]);
 });

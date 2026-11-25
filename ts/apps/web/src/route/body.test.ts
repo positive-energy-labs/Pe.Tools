@@ -30,7 +30,7 @@ test("/pea declares two fill bodies, threads and chat, each owning its track", (
 
 test("the kernel hands the dock slots, the secondary only while a route docks", () => {
   const { frame, root } = createShellKernel({
-    savePlaces: async () => ({ kind: "refused", reason: "closed" }),
+    sendPlace: async () => ({ kind: "refused", reason: "closed" }),
   });
   expect(frame.read(frame.view())?.slots).toEqual([{ kind: "pane-body", body: "start" }]);
   root.docked(true);

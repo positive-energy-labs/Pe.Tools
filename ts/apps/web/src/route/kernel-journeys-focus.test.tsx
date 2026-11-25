@@ -1975,7 +1975,7 @@ test("JZ E8-12 close a Place clears a capacity refusal and permits another Place
   }
 });
 
-test("a successful Places write clears a stale-basis refusal", async () => {
+test("a changed Place refuses a close until the user acts on the new row", async () => {
   const { hostList } = await import("#/shell/kernel-places.test-support");
   const { ShellNavigation, useShellNavigation } = await import("../shell/kernel-root");
   const host = hostList();
@@ -1987,25 +1987,25 @@ test("a successful Places write clears a stale-basis refusal", async () => {
   };
   host.seed([tab]);
   let race = true;
-  const savePlaces: typeof host.savePlaces = async (next, basis) => {
+  const sendPlace: typeof host.sendPlace = async (act) => {
     if (race) {
       race = false;
-      host.seed([tab]);
+      host.seed([{ ...tab, at: "2026-11-25T14:20:00Z" }]);
     }
-    return host.savePlaces(next, basis);
+    return host.sendPlace(act);
   };
   function Controls() {
     const nav = useShellNavigation()!;
     return (
       <>
-        <button onClick={() => void nav.close(tab)}>Close Place</button>
+        <button onClick={() => void nav.close(nav.tabs[0]!)}>Close Place</button>
         {nav.failure && <p role="alert">{nav.failure}</p>}
       </>
     );
   }
   const root = createRootRoute({
     component: () => (
-      <KernelRoot readings={host.readings} savePlaces={savePlaces}>
+      <KernelRoot readings={host.readings} sendPlace={sendPlace}>
         <ShellNavigation>
           <Controls />
         </ShellNavigation>

@@ -14,7 +14,7 @@ import { createShellKernel } from "./kernel";
 
 const kernel = () =>
   createShellKernel({
-    savePlaces: async () => ({ kind: "refused", reason: "closed" }),
+    sendPlace: async () => ({ kind: "refused", reason: "closed" }),
   });
 
 function cut(epoch: number, rev: number, failure?: string): ShellCut {

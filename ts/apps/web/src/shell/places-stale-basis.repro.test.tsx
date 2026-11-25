@@ -20,21 +20,31 @@ const key = documentKeySchema.parse("project:file:c:/models/a.rvt");
 const owner = (places: ThreadTab[] = []) =>
   createShellState({
     incarnation: 1,
-    initial: { places: { places, fields: {} }, selected: null, seen: {}, delivered: {}, lineage: {} },
+    initial: {
+      places: { places, fields: {} },
+      selected: null,
+      seen: {},
+      delivered: {},
+      lineage: {},
+    },
     persist() {},
   });
 type Host = ReturnType<typeof owner>;
-type Save = Parameters<typeof createShellKernel>[0]["savePlaces"];
-const replace = (shell: Host, places: ThreadTab[], basis = shell.read().Places.basis) =>
-  shell.act({ kind: "replace-tabs", places, reads: { Places: basis } });
+type Send = Parameters<typeof createShellKernel>[0]["sendPlace"];
 function saved(shell: Host) {
   const frame = shell.read().Places.outcome;
   return placesFileSchema.parse(frame.kind === "success" && frame.value);
 }
-function mountWindow(host: Host, savePlaces: Save, entry = tab.link) {
+function mountWindow(host: Host, sendPlace: Send, entry = tab.link) {
+  let hold = false;
+  const held: (() => void)[] = [];
   const readings = shellReadings({
     subscribe: (_request, accept) =>
-      host.subscribe((value) => accept({ kind: "snapshot", key: "shell", value })),
+      host.subscribe((value) => {
+        const deliver = () => accept({ kind: "snapshot", key: "shell", value });
+        if (hold) held.push(deliver);
+        else deliver();
+      }),
     dirty() {},
   });
   let nav: ReturnType<typeof useShellNavigation>;
@@ -44,15 +54,27 @@ function mountWindow(host: Host, savePlaces: Save, entry = tab.link) {
   }
   const routeTree = createRootRoute({
     component: () => (
-      <ShellKernelRoot readings={readings} savePlaces={savePlaces}>
-        <ShellNavigation><Probe /></ShellNavigation>
+      <ShellKernelRoot readings={readings} sendPlace={sendPlace}>
+        <ShellNavigation>
+          <Probe />
+        </ShellNavigation>
       </ShellKernelRoot>
     ),
   });
   const history = createMemoryEntryHistory({ initialEntries: [entry] });
   const router = createRouter({ routeTree, history, ...searchCodec });
   render(<RouterProvider router={router} />);
-  return { history, read: () => nav! };
+  return {
+    history,
+    read: () => nav!,
+    hold: () => {
+      hold = true;
+    },
+    resume: () => {
+      hold = false;
+      for (const deliver of held.splice(0)) deliver();
+    },
+  };
 }
 
 afterEach(() => {
@@ -63,60 +85,133 @@ afterEach(() => {
 test("a losing enrollment should converge when another window saved the same link", async () => {
   const host = owner();
   const sends: (() => void)[] = [];
-  const stamped: Parameters<Save>[1][] = [];
-  const savePlaces: Save = (places, basis) => {
-    stamped.push(basis);
-    return new Promise((resolve) => sends.push(() => resolve(replace(host, places, basis))));
-  };
-  const a = mountWindow(host, savePlaces);
-  const b = mountWindow(host, savePlaces);
+  const sendPlace: Send = (intent) =>
+    new Promise((resolve) => sends.push(() => resolve(host.act(intent))));
+  const a = mountWindow(host, sendPlace);
+  const b = mountWindow(host, sendPlace);
   await waitFor(() => expect(sends).toHaveLength(2));
-  expect(stamped).toEqual([host.read().Places.basis, host.read().Places.basis]);
-  await act(async () => { sends[0](); });
-  await act(async () => { sends[1](); });
+  b.hold();
+  await act(async () => {
+    sends[0]();
+  });
+  await act(async () => {
+    sends[1]();
+  });
   const [winner] = saved(host).places;
+  expect(saved(host).places).toHaveLength(1);
   expect(a.read().active?.id).toBe(winner.id);
   expect(b.read().active?.id).toBe(winner.id);
   expect(b.history.location.state).toMatchObject({ __peRouteTab: { id: winner.id } });
   expect(b.read().failure).toBeNull();
+  await act(async () => b.resume());
+  expect(b.read().tabs).toEqual([winner]);
+  expect(sends).toHaveLength(2);
 });
 
 test("a parked-field write cannot strand a one-window retarget's Place link", async () => {
   const host = owner([tab]);
   let sent = 0;
-  const savePlaces: Save = async (places, basis) => {
+  const sendPlace: Send = async (intent) => {
     sent++;
-    expect(basis).toEqual(host.read().Places.basis);
-    expect(host.act({
-      kind: "write-fields", key, expected: 0, park: true,
-      fields: { "route:duct-systems:system": "SA" },
-      reads: { Inventory: host.read().Inventory.basis, Places: basis },
-    }).kind).toBe("committed");
-    return replace(host, places, basis);
+    expect(
+      host.act({
+        kind: "write-fields",
+        key,
+        expected: 0,
+        park: true,
+        fields: { "route:duct-systems:system": "SA" },
+        reads: { Inventory: host.read().Inventory.basis, Places: host.read().Places.basis },
+      }).kind,
+    ).toBe("committed");
+    return host.act(intent);
   };
-  const b = mountWindow(host, savePlaces);
-  await waitFor(() => expect(b.history.location.state).toMatchObject({ __peRouteTab: { id: tab.id } }));
+  const b = mountWindow(host, sendPlace);
+  await waitFor(() =>
+    expect(b.history.location.state).toMatchObject({ __peRouteTab: { id: tab.id } }),
+  );
   await act(() => b.read().retarget(tab, key));
-  await waitFor(() => expect(sent).toBeGreaterThan(0));
+  expect(sent).toBe(1);
   expect(new URLSearchParams(b.history.location.search).get("target")).toBe(key);
   expect(b.read().target).toBe(key);
-  expect(new URL(saved(host).places[0].link, "http://fixture").searchParams.get("target")).toBe(key);
+  expect(new URL(saved(host).places[0].link, "http://fixture").searchParams.get("target")).toBe(
+    key,
+  );
+  expect(b.read().failure).toBeNull();
+});
+
+test("a conflicting retarget leaves the host's edit intact and shows the refusal", async () => {
+  const host = owner([tab]);
+  const otherLink = "/duct-systems?target=project%3Afile%3Ac%3A%2Fmodels%2Fb.rvt";
+  const window = mountWindow(host, async (intent) => {
+    expect(
+      host.act({ kind: "retarget-place", reads: {}, prior: tab, link: otherLink, at: tab.at }).kind,
+    ).toBe("place-saved");
+    return host.act(intent);
+  });
+  await waitFor(() =>
+    expect(window.history.location.state).toMatchObject({ __peRouteTab: { id: tab.id } }),
+  );
+  await act(() => window.read().retarget(tab, key));
+  expect(saved(host).places[0].link).toBe(otherLink);
+  expect(window.history.location.search).toBe("");
+  expect(window.read().failure).toBe("Places update refused (stale-basis).");
 });
 
 test("two independent closes in one window both reach the host", async () => {
-  const other = { ...tab, id: "00000000-0000-4000-8000-000000000002", link: "/duct-systems?view=2" };
+  const other = {
+    ...tab,
+    id: "00000000-0000-4000-8000-000000000002",
+    link: "/duct-systems?view=2",
+  };
   const host = owner([tab, other]);
   const sends: (() => void)[] = [];
-  const savePlaces: Save = (places, basis) =>
-    new Promise((resolve) => sends.push(() => resolve(replace(host, places, basis))));
-  const window = mountWindow(host, savePlaces, "/pea");
+  const sendPlace: Send = (intent) =>
+    new Promise((resolve) => sends.push(() => resolve(host.act(intent))));
+  const window = mountWindow(host, sendPlace, "/pea");
   await waitFor(() => expect(window.read().ready).toBe(true));
   await act(async () => {
     void window.read().close(tab);
     void window.read().close(other);
   });
   expect(sends).toHaveLength(2);
-  await act(async () => { sends[1]!(); sends[0]!(); });
+  await act(async () => {
+    sends[1]!();
+    sends[0]!();
+  });
   expect(saved(host).places).toEqual([]);
+  expect(window.read().failure).toBeNull();
+});
+
+test("a delayed close receipt cannot reopen its already closed neighbor", async () => {
+  const other = {
+    ...tab,
+    id: "00000000-0000-4000-8000-000000000002",
+    route: "fans",
+    link: "/fans",
+  };
+  const host = owner([tab, other]);
+  let acknowledge: () => void = () => {
+    throw Error("The first close did not reach the host");
+  };
+  const sendPlace: Send = async (intent) => {
+    const result = host.act(intent);
+    return intent.kind === "close-place" && intent.prior.id === tab.id
+      ? new Promise((resolve) => {
+          acknowledge = () => resolve(result);
+        })
+      : result;
+  };
+  const window = mountWindow(host, sendPlace);
+  await waitFor(() =>
+    expect(window.history.location.state).toMatchObject({ __peRouteTab: { id: tab.id } }),
+  );
+  expect(window.read().active?.id).toBe(tab.id);
+  await act(async () => {
+    void window.read().close(tab);
+    void window.read().close(other);
+    acknowledge();
+  });
+  expect(saved(host).places).toEqual([]);
+  await waitFor(() => expect(window.history.location.pathname).toBe("/pea"));
   expect(window.read().failure).toBeNull();
 });

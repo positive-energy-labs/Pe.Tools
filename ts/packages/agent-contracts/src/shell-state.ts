@@ -2,7 +2,7 @@ import { z } from "zod";
 import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import { registerRowSchema } from "./notice-feed.ts";
 import { navigationSnapshotSchema } from "./navigation.ts";
-import { placesFileSchema } from "./places.ts";
+import { threadTabSchema } from "./harness-thread.ts";
 
 export const shellDomains = ["Machine", "Inventory", "Places", "Threads", "Work", "Runs"] as const;
 export type ShellDomain = (typeof shellDomains)[number];
@@ -27,8 +27,27 @@ export const shellRunsSchema = z.strictObject({
 export type ShellRuns = z.infer<typeof shellRunsSchema>;
 export const shellWorkSchema = navigationSnapshotSchema.omit({ threads: true });
 
+const placeReads = z.strictObject({});
+const placeActSchemas = [
+  z.strictObject({
+    kind: z.literal("enroll-place"),
+    reads: placeReads,
+    place: threadTabSchema,
+    mode: z.enum(["reuse", "duplicate"]),
+  }),
+  z.strictObject({
+    kind: z.literal("retarget-place"),
+    reads: placeReads,
+    prior: threadTabSchema,
+    link: threadTabSchema.shape.link,
+    at: threadTabSchema.shape.at,
+  }),
+  z.strictObject({ kind: z.literal("close-place"), reads: placeReads, prior: threadTabSchema }),
+] as const;
+export type PlaceAct = z.infer<(typeof placeActSchemas)[number]>;
+
 export const shellActSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("replace-tabs"), reads, places: placesFileSchema.shape.places }),
+  ...placeActSchemas,
   z.strictObject({
     kind: z.literal("write-fields"),
     reads,
@@ -52,14 +71,31 @@ export const shellActSchema = z.discriminatedUnion("kind", [
 export type ShellAct = z.infer<typeof shellActSchema>;
 
 export const shellActReads = {
-  "replace-tabs": ["Places"],
+  "enroll-place": [],
+  "retarget-place": [],
+  "close-place": [],
   "write-fields": ["Inventory", "Places"],
   "select-thread": ["Threads"],
   see: ["Runs"],
   native: ["Inventory"],
 } as const satisfies Record<ShellAct["kind"] | "native", readonly ShellDomain[]>;
 
+const placeCommitSchemas = [
+  z.strictObject({
+    kind: z.literal("place-saved"),
+    bases: shellVectorSchema,
+    place: threadTabSchema,
+  }),
+  z.strictObject({
+    kind: z.literal("place-closed"),
+    bases: shellVectorSchema,
+    next: threadTabSchema.nullable(),
+  }),
+] as const;
+export type PlaceCommit = z.infer<(typeof placeCommitSchemas)[number]>;
+
 export const shellActResultSchema = z.discriminatedUnion("kind", [
+  ...placeCommitSchemas,
   z.strictObject({ kind: z.literal("committed"), bases: shellVectorSchema }),
   z.strictObject({
     kind: z.literal("refused"),
@@ -71,6 +107,7 @@ export const shellActResultSchema = z.discriminatedUnion("kind", [
       "closed",
       "ambiguous",
       "missing",
+      "place-limit",
     ]),
   }),
 ]);

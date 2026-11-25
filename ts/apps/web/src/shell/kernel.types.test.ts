@@ -3,7 +3,7 @@ import type { FrameHandle, RootHandle, RouteHandle, ShellSlot, VersionedFrameVie
 
 test("the shell exposes three separate capabilities and four slot declarations", () => {
   expectTypeOf<keyof FrameHandle>()
-    .extract<"attach" | "offer" | "publish" | "replacePlaces">()
+    .extract<"attach" | "offer" | "publish" | "actPlace">()
     .toBeNever();
   expectTypeOf<keyof RouteHandle>()
     .extract<"attach" | "dispatch" | "focus" | "offer">()

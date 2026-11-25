@@ -24,7 +24,8 @@ import {
 } from "../../../packages/agent-contracts/src/shell-state.ts";
 import type { z } from "zod";
 import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
-import { moveFields, moveTab, placeUrl } from "./shell-lineage.ts";
+import { moveFields, moveTab } from "./shell-lineage.ts";
+import { applyPlaceIntent } from "./shell-place-intent.ts";
 import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
 
 export type ShellRoster = Readonly<{
@@ -289,39 +290,26 @@ export function createShellState({ incarnation, initial, persist }: Options) {
     const published = inventory().find((document) => document.key === key)?.fence;
     return target(key) ?? (isDeepStrictEqual(fence, published) ? undefined : refuse("stale-fence"));
   }
-  function keepSavedTargets(tabs: PlacesFile["places"]) {
-    const journal = shared.saveAs;
-    if (!journal?.length) return tabs;
-    const earlier = new Map(shared.places.places.map((tab) => [tab.id, tab]));
-    const openKeys = new Set<string>(inventory().map(({ key }) => key));
-    return tabs.map((tab) => {
-      const saved = earlier.get(tab.id);
-      if (saved?.route !== tab.route || saved.link === tab.link) return tab;
-      const kept = placeUrl(saved.link)?.searchParams.get("target");
-      let key = placeUrl(tab.link)?.searchParams.get("target");
-      if (!kept || !key || key === kept || openKeys.has(key)) return tab;
-
-      // A browser can read the new Places basis before its URL adopts the Save As.
-      // Keep the new Page edits and project the retired pin up to this Place's committed key.
-      let link = tab.link;
-      for (const move of journal) {
-        if (move.fromKey !== key) continue;
-        link = moveTab(link, move.fromKey, move.toKey);
-        key = move.toKey;
-        if (key === kept) return { ...tab, link };
-      }
-      return tab;
-    });
-  }
   function apply(act: ShellAct): ShellActResult {
     const stale = check(act.kind, act.reads);
     if (stale) return stale;
     if (applyingLineage)
       return (act.kind === "write-fields" ? target(act.key) : undefined) ?? refuse("stale-basis");
     switch (act.kind) {
-      case "replace-tabs": {
-        const places = { ...shared.places, places: keepSavedTargets(act.places) };
-        return { kind: "committed", bases: commit({ Places: ok(places) }, { ...shared, places }) };
+      case "enroll-place":
+      case "retarget-place":
+      case "close-place": {
+        const result = applyPlaceIntent(
+          shared.places.places,
+          act,
+          shared.saveAs,
+          new Set(inventory().map(({ key }) => key)),
+        );
+        if (result.kind === "refused") return result;
+        const { tabs, ...receipt } = result;
+        if (tabs === shared.places.places) return { ...receipt, bases };
+        const places = { ...shared.places, places: tabs };
+        return { ...receipt, bases: commit({ Places: ok(places) }, { ...shared, places }) };
       }
       case "write-fields": {
         const invalid = act.park ? undefined : target(act.key);

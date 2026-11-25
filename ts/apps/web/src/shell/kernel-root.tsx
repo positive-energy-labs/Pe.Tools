@@ -34,7 +34,7 @@ import {
   PublishedPlace,
   restorePlaceFocus,
   saveHostFields,
-  saveHostPlaces,
+  sendHostPlace,
 } from "./places-navigation";
 import { reachedRouterEntry, routerEntryToken } from "./router-entry-history";
 import type { AdmittedAddressPort } from "./typed-address";
@@ -45,17 +45,17 @@ export { RestoreShellPage, ShellNavigation, useShellNavigation } from "./places-
 export function ShellKernelRoot({
   children,
   readings = shellReadings(),
-  savePlaces = saveHostPlaces,
+  sendPlace = sendHostPlace,
 }: {
   children: ReactNode;
   readings?: ReturnType<typeof shellReadings>;
-  savePlaces?: Parameters<typeof createShellKernel>[0]["savePlaces"];
+  sendPlace?: Parameters<typeof createShellKernel>[0]["sendPlace"];
 }) {
   const router = useRouter();
   const [kernel] = useState(() =>
     createShellKernel({
-      savePlaces,
-      saveFields: savePlaces === saveHostPlaces ? saveHostFields : undefined,
+      sendPlace,
+      saveFields: sendPlace === sendHostPlace ? saveHostFields : undefined,
     }),
   );
   useLayoutEffect(() => {

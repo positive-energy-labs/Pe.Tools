@@ -39,7 +39,7 @@ test("a second client on the host stream sees a Place added by the first", async
   const stops = [a.start(), b.start()];
   try {
     await waitFor(() => expect(a.read().ready && b.read().ready).toBe(true));
-    await a.root.replacePlaces([tab]);
+    await a.root.actPlace({ kind: "enroll-place", reads: {}, place: tab, mode: "reuse" });
     await waitFor(() => expect(b.read().places).toEqual([tab]));
     expect(host.read()).toEqual([tab]);
   } finally {

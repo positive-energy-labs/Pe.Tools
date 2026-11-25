@@ -1,8 +1,9 @@
-import type { ThreadTab } from "@pe/agent-contracts";
+import type { PlaceAct, ThreadTab } from "@pe/agent-contracts";
 import type { peClient } from "#/host/pe-client";
 import { shellReadings, type Readings } from "#/host/resource-stream";
 import { createShellKernel } from "#/shell/kernel";
-import { basis, compareBasis } from "@pe/runtime/basis";
+import { basis } from "@pe/runtime/basis";
+import { applyPlaceIntent } from "../../../host/src/shell-place-intent";
 import {
   shellDomains,
   type ShellVector,
@@ -48,12 +49,15 @@ export function hostList() {
   const client = {
     call: async (door: string, input: any) => {
       if (door !== "places.put") throw Error(door);
-      if (compareBasis(input.body.reads.Places, bases().Places) !== 0)
-        return { kind: "refused", reason: "stale-basis" };
-      tabs = input.body.places;
-      sequence++;
-      emit();
-      return { kind: "committed", bases: bases() };
+      const result = applyPlaceIntent(tabs, input.body);
+      if (result.kind === "refused") return result;
+      const { tabs: next, ...receipt } = result;
+      if (next !== tabs) {
+        tabs = next;
+        sequence++;
+        emit();
+      }
+      return { ...receipt, bases: bases() };
     },
   } as typeof peClient;
   const stream: Readings = {
@@ -70,10 +74,7 @@ export function hostList() {
     client,
     stream,
     readings: shellReadings(stream),
-    savePlaces: (places: ThreadTab[], basis: ShellVector["Places"]) =>
-      client.call("places.put", {
-        body: { kind: "replace-tabs", places, reads: { Places: basis } },
-      }),
+    sendPlace: (body: PlaceAct) => client.call("places.put", { body }),
     read: () => tabs,
     seed: (next: ThreadTab[]) => {
       tabs = next;
@@ -88,14 +89,14 @@ export function hostList() {
   };
 }
 export const host = hostList();
-export const shellTestPorts = { readings: host.readings, savePlaces: host.savePlaces };
+export const shellTestPorts = { readings: host.readings, sendPlace: host.sendPlace };
 export async function seedPlaces(tabs: ThreadTab[]) {
   host.seed(tabs);
   await Promise.resolve();
 }
 
 export function testShell(host: ReturnType<typeof hostList>, stream = host.stream) {
-  const { root, frame } = createShellKernel({ savePlaces: host.savePlaces });
+  const { root, frame } = createShellKernel({ sendPlace: host.sendPlace });
   return {
     root,
     frame,

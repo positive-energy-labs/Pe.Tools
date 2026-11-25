@@ -29,11 +29,12 @@ test("an existing tab-only file opens and the new state survives restart", () =>
   const shell = openShellState(root);
   expect(
     shell.act({
-      kind: "replace-tabs",
-      reads: { Places: shell.read().Places.basis },
-      places,
+      kind: "enroll-place",
+      reads: {},
+      place: places[0]!,
+      mode: "reuse",
     }).kind,
-  ).toBe("committed");
+  ).toBe("place-saved");
   const file = placesKind.in(root).path;
   writeFileSync(file, JSON.stringify({ places }));
   const restarted = openShellState(root);
@@ -44,8 +45,8 @@ test("an existing tab-only file opens and the new state survives restart", () =>
   expect(restarted.read().Runs.outcome).toMatchObject({ value: { delivered: {} } });
   const current = restarted.read().Places.basis;
   expect(current.incarnation).toBeGreaterThan(shell.read().Places.basis.incarnation);
-  expect(restarted.act({ kind: "replace-tabs", reads: { Places: current }, places: [] }).kind).toBe(
-    "committed",
+  expect(restarted.act({ kind: "close-place", reads: {}, prior: places[0]! }).kind).toBe(
+    "place-closed",
   );
   expect(openShellState(root).read().Places.outcome).toEqual({
     kind: "success",
@@ -119,7 +120,7 @@ test("a retained acknowledgement survives migration from the notice disposition 
 test("undecodable Places bytes are kept once", () => {
   const root = machine();
   const shell = openShellState(root);
-  shell.act({ kind: "replace-tabs", reads: { Places: shell.read().Places.basis }, places });
+  shell.act({ kind: "enroll-place", reads: {}, place: places[0]!, mode: "reuse" });
   const file = placesKind.in(root).path;
   const bytes = Buffer.from('{"places":"broken"}');
   writeFileSync(file, bytes);

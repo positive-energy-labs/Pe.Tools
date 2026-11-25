@@ -7,8 +7,9 @@ import {
   resolveInventoryDocument,
   shellDomains,
   type ShellActResult,
-  type ShellBasis,
   type ShellCut,
+  type PlaceAct,
+  type PlaceCommit,
   type ThreadTab,
   type DocumentKey,
   type DocumentRequest,
@@ -164,7 +165,7 @@ export interface RootHandle {
   reach(entry: string): void;
   focus(id: string | null): void;
   docked(hasSecondary: boolean): void;
-  replacePlaces(places: ThreadTab[]): Promise<void>;
+  actPlace(act: PlaceAct): Promise<PlaceCommit | Extract<ShellActResult, { kind: "refused" }>>;
   attach(
     key: string,
     port: Pick<AdmissionPort, "entry" | "current"> & { localHistory?: object },
@@ -178,7 +179,7 @@ export interface RootHandle {
 }
 
 export function createShellKernel(options: {
-  savePlaces(places: ThreadTab[], basis: ShellBasis): Promise<ShellActResult>;
+  sendPlace(act: PlaceAct): Promise<ShellActResult>;
   saveFields?(act: Extract<ShellAct, { kind: "write-fields" }>): Promise<ShellActResult>;
 }) {
   const identity = {};
@@ -199,7 +200,6 @@ export function createShellKernel(options: {
   let focus: string | null = null;
   let ready = false;
   let error: string | null = null;
-  let saving = false;
   let hasSecondary = false;
   let chrome: ChromeInput = { drawer: false, pinned: false };
   let current: VersionedFrameView;
@@ -359,17 +359,11 @@ export function createShellKernel(options: {
       hasSecondary = next;
       publish();
     },
-    async replacePlaces(next) {
-      const basis = host.cut?.Places.basis;
-      if (!ready || !basis) throw Error("Places are not available from the host yet.");
-      if (saving) throw Error("A Places update is still pending.");
-      saving = true;
-      try {
-        const result = await options.savePlaces(freezePage(next), basis);
-        if (result.kind === "refused") throw Error(`Places update refused (${result.reason}).`);
-      } finally {
-        saving = false;
-      }
+    async actPlace(act) {
+      if (!ready) throw Error("Places are not available from the host yet.");
+      const result = await options.sendPlace(act);
+      if (result.kind === "committed") throw Error("The host did not return a Places receipt.");
+      return result;
     },
     attach(key, port, place) {
       const { localHistory } = port;

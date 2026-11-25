@@ -66,7 +66,7 @@ test("a hosted Place owns its lease and a fixture router address inherits its le
     component: () => (
       <ShellKernelRoot
         readings={readings}
-        savePlaces={async () => ({ kind: "refused", reason: "closed" })}
+        sendPlace={async () => ({ kind: "refused", reason: "closed" })}
       >
         <Parent />
       </ShellKernelRoot>
@@ -149,7 +149,7 @@ test.each(["families", "fans", "duct-systems"])(
       return (
         <ShellKernelRoot
           readings={readings}
-          savePlaces={async () => ({ kind: "refused", reason: "closed" })}
+          sendPlace={async () => ({ kind: "refused", reason: "closed" })}
         >
           <RetainedRoutes
             route={location.pathname === path ? route : null}

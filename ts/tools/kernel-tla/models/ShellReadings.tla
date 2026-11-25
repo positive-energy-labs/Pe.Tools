@@ -273,10 +273,12 @@ FinishSync ==
 ------------------------------------------------------------------------
 (* Act admission and dispatch *)
 
+PlaceKinds == {"enroll-place", "retarget-place", "close-place"}
+
 \* packages/agent-contracts/src/shell-state.ts shellActReads. A native send reads Inventory only.
 Required(kind) ==
     CASE kind = "native" -> {"Inventory"}
-      [] kind = "tabs" -> {"Places"}
+      [] kind \in PlaceKinds -> {}
       [] OTHER -> {"Inventory", "Places"}
 
 \* Exact ambiguity and DocumentKey resolution belong to DocumentIdentityConsumer.
@@ -341,22 +343,33 @@ Guard ==
 \* keepSavedTargets: a tab write whose URL still names the retired key keeps the committed one,
 \* but only where the same Place (id and route) already holds the successor.
 KeepSaved(tab) ==
-    IF /\ Mutant # "no_keep_saved"
-       /\ Host.values.Inventory.lineage = "save-as"
+    IF /\ Host.values.Inventory.lineage = "save-as"
        /\ tab = FromKey /\ FromKey \notin OpenKeys
        /\ Host.values.Places.tabs = ToKey
     THEN ToKey ELSE tab
+
+\* This model bounds Places to one row. The trace checks full lists and returned ids.
+PlacePin == Host.values.Places.tabs
+PlaceAfter ==
+    CASE act.kind = "close-place" -> ""
+      [] act.kind = "retarget-place" -> KeepSaved(act.expected)
+      [] OTHER -> act.expected
+PlaceAllowed ==
+    CASE act.kind = "enroll-place" -> PlacePin \in {"", act.expected}
+      [] act.kind = "retarget-place" ->
+           PlacePin # "" /\ PlacePin \in {act.key, act.expected}
+      [] act.kind = "close-place" -> PlacePin \in {"", act.key}
 
 \* A pending Save As refuses every act (shell-state.ts apply). A park skips the open check.
 Handle ==
     /\ act.phase = "submitted"
     /\ IF /\ \/ ~applying
-             \/ Mutant = "act_during_lineage" /\ act.kind \notin {"field", "tabs"}
-             \/ Mutant = "tabs_during_lineage" /\ act.kind = "tabs"
-          /\ \/ act.kind = "tabs"
-             \/ act.key \in OpenKeys
-             \/ Mutant = "ignore_closed" /\ act.kind # "field"
-             \/ act.kind = "field" /\ act.park
+             \/ Mutant = "act_during_lineage" /\ act.kind \notin ({"field"} \cup PlaceKinds)
+             \/ Mutant = "tabs_during_lineage" /\ act.kind \in PlaceKinds
+          /\ IF act.kind \in PlaceKinds THEN PlaceAllowed
+             ELSE \/ act.key \in OpenKeys
+                  \/ Mutant = "ignore_closed" /\ act.kind # "field"
+                  \/ act.kind = "field" /\ act.park
           /\ Guard
           /\ act.kind # "field" \/ Mutant = "blind_cas" \/
                  act.expected = Host.values.Places.fields[act.key].rev
@@ -364,8 +377,11 @@ Handle ==
                    /\ Update([Host.values EXCEPT !.Places.work[act.key] = "staged"])
                    /\ act' = Finished("committed")
                    /\ UNCHANGED <<nativeOpen, applying>>
-              [] act.kind = "tabs" ->
-                   /\ Update([Host.values EXCEPT !.Places.tabs = KeepSaved(act.expected)])
+              [] act.kind \in PlaceKinds ->
+                   /\ LET written == IF Mutant = "no_keep_saved" /\ act.kind = "retarget-place"
+                                     THEN act.expected ELSE PlaceAfter
+                      IN IF written = PlacePin THEN NoCommit
+                         ELSE Update([Host.values EXCEPT !.Places.tabs = written])
                    /\ act' = Finished("committed")
                    /\ UNCHANGED <<nativeOpen, applying>>
               [] OTHER ->
@@ -388,10 +404,12 @@ Dispatch ==
               THEN Finished("dispatched") ELSE Finished("dispatch-refused")
     /\ NoCommit
 
-SubmitTabs ==
-    \* The tab list may come from a URL that has not adopted the Save As yet.
-    \E tabs \in {browser.shown.Places.value.tabs, FromKey, ""} :
-        Submit("tabs", FromKey, tabs, FALSE)
+SubmitPlace ==
+    LET prior == browser.shown.Places.value.tabs
+    IN \/ \E pin \in DocumentKeys : Submit("enroll-place", "", pin, FALSE)
+       \/ /\ prior # ""
+          /\ \/ \E pin \in DocumentKeys : Submit("retarget-place", prior, pin, FALSE)
+             \/ Submit("close-place", prior, "", FALSE)
 
 Next ==
     \/ HostStep
@@ -402,7 +420,7 @@ Next ==
     \/ \E k \in DocumentKeys, park \in BOOLEAN :
           \E expected \in {0, browser.shown.Places.value.fields[k].rev} :
               Submit("field", k, expected, park)
-    \/ SubmitTabs
+    \/ SubmitPlace
     \/ Handle \/ Dispatch
     \/ UNCHANGED vars
 
@@ -436,7 +454,7 @@ DisplayClosed == CutReady(browser.shown)
 
 \* Browser acts commit only on exact reads of an open key, never during a pending Save As.
 ExactActAdmission ==
-    [][(act.phase = "submitted" /\ act.kind \notin {"field", "tabs"} /\ act'.phase # "submitted") =>
+    [][(act.phase = "submitted" /\ act.kind \notin ({"field"} \cup PlaceKinds) /\ act'.phase # "submitted") =>
        ((act'.phase = "committed") <=> (~applying /\ act.key \in OpenKeys /\ ExactReads))]_vars
 
 \* A native send leaves only on exact host reads, the live open, and the published roster.
@@ -493,8 +511,11 @@ NoRetiredTab ==
     [][(Host.values.Inventory.lineage = "save-as" /\ Host.values.Places.tabs = ToKey) =>
          Host'.values.Places.tabs # FromKey]_vars
 
-\* A pending Save As refuses a tab write like any other act.
+\* Compare only the edited row, and refuse every intent while a Save As is pending.
 TabsBlocked ==
-    [][(act.phase = "submitted" /\ act.kind = "tabs" /\ act'.phase = "committed") => ~applying]_vars
+    [][(act.phase = "submitted" /\ act.kind \in PlaceKinds /\ act'.phase # "submitted") =>
+        /\ ((act'.phase = "committed") <=> (~applying /\ PlaceAllowed))
+        /\ IF act'.phase = "committed" THEN Host'.values.Places.tabs = PlaceAfter
+           ELSE journal' = journal]_vars
 
 ====

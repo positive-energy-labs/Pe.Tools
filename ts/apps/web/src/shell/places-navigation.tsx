@@ -8,10 +8,13 @@ import {
   THREAD_TABS_MAX,
   type Carry,
   type LinkPage,
+  type PlaceAct,
+  type PlaceCommit,
   type RouteKey,
   type RouteViewOpenIntent,
   type ThreadTab,
 } from "@pe/agent-contracts";
+import { compareBasis } from "@pe/runtime/basis";
 import {
   createContext,
   useCallback,
@@ -56,11 +59,8 @@ export const saveHostFields: NonNullable<Parameters<typeof createShellKernel>[0]
   body,
 ) => peClient.call("places.put", { body });
 
-export const saveHostPlaces: Parameters<typeof createShellKernel>[0]["savePlaces"] = (
-  places,
-  basis,
-) =>
-  peClient.call("places.put", { body: { kind: "replace-tabs", reads: { Places: basis }, places } });
+export const sendHostPlace: Parameters<typeof createShellKernel>[0]["sendPlace"] = (body) =>
+  peClient.call("places.put", { body });
 
 function remembered(snapshot: ShellFrame, pathname: string) {
   const matches = snapshot.places.filter(
@@ -161,11 +161,17 @@ function unowned(route: string, raw: string, search: Record<string, unknown>, lo
 
 /** A matched Place keeps its Page and id and takes the resume's stable binding. */
 function rebased(tab: ThreadTab, url: string | null): string {
-  if (!url) return tab.link;
-  const target = placeCarry(tab.route, url).target;
-  const query = new URL(tab.link, "http://tab.invalid");
-  if (target === undefined) query.searchParams.delete("target");
-  else query.searchParams.set("target", target);
+  return url ? withTarget(tab.link, placeCarry(tab.route, url).target) : tab.link;
+}
+
+function pin(query: URLSearchParams, target: string | null | undefined) {
+  if (target) query.set("target", target);
+  else query.delete("target");
+}
+
+function withTarget(link: string, target: string | null | undefined) {
+  const query = new URL(link, "http://tab.invalid");
+  pin(query.searchParams, target);
   return `${query.pathname}${query.search}`;
 }
 
@@ -253,77 +259,91 @@ function useNavigationInput() {
   const restoring = Object.keys(search).some((key) => !(key in location.search));
   const { places: tabs, ready, error } = snapshot;
   const [failure, setFailure] = useState<string | null>(null);
+  const receipt = useRef<Extract<PlaceCommit, { kind: "place-saved" }> | null>(null);
+  const adopted = useRef<ThreadTab | null>(null);
+  const lastIntent = useRef(0);
   const fail = (error: unknown) =>
     setFailure(error instanceof Error ? error.message : String(error));
-  const commit = async (next: ThreadTab[]) => {
-    await root.replacePlaces(next);
-    setFailure((prior) => (prior === PLACE_LIMIT && next.length >= THREAD_TABS_MAX ? prior : null));
-    return next;
+  const commit = async (act: PlaceAct) => {
+    const attempt = ++lastIntent.current;
+    const result = await root.actPlace(act);
+    if (result.kind === "refused")
+      throw Error(
+        result.reason === "place-limit" ? PLACE_LIMIT : `Places update refused (${result.reason}).`,
+      );
+    if (lastIntent.current === attempt) setFailure(null);
+    return result;
   };
-  const put = (id: string, tabRoute: string, tabLink: string) => {
+  const put = async (
+    tabRoute: string,
+    tabLink: string,
+    prior?: ThreadTab,
+    mode: "reuse" | "duplicate" = "reuse",
+  ) => {
     const checked = canonical(tabRoute, tabLink);
     if (!checked.ok) throw Error(checked.error);
-    const prior = read();
-    const existing = prior.find((tab) => tab.id === id);
-    if (existing?.route === tabRoute && existing.link === checked.link)
-      return Promise.resolve(prior);
-    if (!existing && prior.length >= THREAD_TABS_MAX) throw Error(PLACE_LIMIT);
-    const next = { id, route: tabRoute, link: checked.link, at: new Date().toISOString() };
-    return commit(existing ? prior.map((tab) => (tab.id === id ? next : tab)) : [...prior, next]);
+    const at = new Date().toISOString();
+    const result = await commit(
+      prior
+        ? { kind: "retarget-place", reads: {}, prior, link: checked.link, at }
+        : {
+            kind: "enroll-place",
+            reads: {},
+            place: { id: crypto.randomUUID(), route: tabRoute, link: checked.link, at },
+            mode,
+          },
+    );
+    if (result.kind !== "place-saved") throw Error("The host did not return the saved Place.");
+    receipt.current = result;
+    return result.place;
   };
-
   const tagged = historyOf(location.state).__peRouteTab;
-  const active =
+  const streamed = snapshot.cut?.Places.basis;
+  const acknowledged = receipt.current;
+  const unreached =
+    acknowledged && streamed && compareBasis(acknowledged.bases.Places, streamed) > 0
+      ? acknowledged.place
+      : undefined;
+  // A receipt can lead the stream. Use its row for this history tag until the stream catches up.
+  const taggedId = tagged?.route === route ? tagged?.id : undefined;
+  const matchesBinding = (tab: ThreadTab) =>
+    route && link && tab.route === route && bindingOf(route, tab.link) === bindingOf(route, link);
+  const current =
     route && link
-      ? {
-          id:
-            // An explicit history tag, else the exact canonical link, else the focused Place only
-            // when its binding is the URL's. A pasted URL never overwrites another Work's Place.
-            (tagged?.route === route && tabs.some((tab) => tab.id === tagged.id)
-              ? tagged.id
-              : null) ??
-            tabs.find((tab) => tab.route === route && tab.link === link)?.id ??
-            tabs.find(
-              (tab) =>
-                tab.id === snapshot.focus &&
-                tab.route === route &&
-                bindingOf(route, tab.link) === bindingOf(route, link),
-            )?.id ??
-            // A deep link arriving from another Place reuses this
-            // route's Place with the same binding; minting one drew a duplicate tab (Manual D).
-            tabs.find(
-              (tab) => tab.route === route && bindingOf(route, tab.link) === bindingOf(route, link),
-            )?.id ??
-            null,
-          route,
-          link,
-        }
-      : null;
-
+      ? taggedId
+        ? taggedId === unreached?.id
+          ? unreached
+          : tabs.find((tab) => tab.id === taggedId)
+        : (tabs.find((tab) => tab.route === route && tab.link === link) ??
+          tabs.find((tab) => tab.id === snapshot.focus && matchesBinding(tab)) ??
+          tabs.find(matchesBinding))
+      : undefined;
+  const prior = current && adopted.current?.id === current.id ? adopted.current : current;
   // The visible tool is a Place: record its current link and tag history with its id.
   useEffect(() => {
-    if (!active || restoring || !ready) return;
-    // An address can name a saved Work even while there is no live subject roster.
-    if (!canonical(active.route, active.link).ok) return;
+    if (!route || !link || restoring || !ready || !canonical(route, link).ok) return;
+    if (taggedId && !current) return; // Another window closed this saved Place.
+    let reached = true;
     void (async () => {
-      // Enrollment is idempotent: a repeat run (StrictMode, or a re-render before the history tag
-      // lands) reuses the record the first run stored for this exact link instead of minting another.
-      const id =
-        active.id ??
-        read().find((tab) => tab.route === active.route && tab.link === active.link)?.id ??
-        crypto.randomUUID();
+      const shown = current?.link === link ? current : prior;
+      const row = shown?.link === link ? shown : await put(route, link, prior);
+      if (!reached || router.state.location.href !== location.href) return;
+      adopted.current = row;
+      const { id } = row;
       focus(id);
-      if (!tabs.some((tab) => tab.id === id && tab.link === active.link))
-        await put(id, active.route, active.link);
-      if (router.state.location.href !== location.href) return;
-      if (tagged?.id !== id || tagged.route !== active.route)
+      if (taggedId !== id)
         await commitAddress(router, location.pathname, rawQuery(router), {
-          state: { ...location.state, __peRouteTab: { id, route: active.route } },
+          state: { ...location.state, __peRouteTab: { id, route } },
           replace: true,
           ignoreBlocker: true,
         });
-    })().catch(fail);
-  }, [active?.id, active?.link, active?.route, tagged?.id, tagged?.route, restoring, ready]);
+    })().catch((error) => {
+      if (reached) fail(error);
+    });
+    return () => {
+      reached = false;
+    };
+  }, [link, route, taggedId, restoring, ready, location.state.__TSR_key]);
 
   // The command id names the last explicit open this Place rendered for its conversation; it
   // survives same-Place Page moves but not a change of the thread association.
@@ -411,11 +431,8 @@ function useNavigationInput() {
               keep && existing ? { ...at.read(params(existing.link)).page, ...page } : page,
               binding,
             );
-      const checked = canonical(targetRoute, nextLink);
-      if (!checked.ok) throw Error(checked.error);
-      const id = existing ? existing.id : crypto.randomUUID();
-      await put(id, targetRoute, checked.link);
-      await navigate(checked.link, id);
+      const saved = await put(targetRoute, nextLink, existing);
+      await navigate(saved.link, saved.id);
       return router.state.location.pathname === routeAddress(targetRoute).path;
     } catch (error) {
       fail(error);
@@ -443,13 +460,9 @@ function useNavigationInput() {
         (tab) => tab.route === event.route && bindingOf(tab.route, tab.link) === wanted,
       );
       void (async () => {
-        if (existing) await navigate(existing.link, existing.id, false, event.commandId);
-        else {
-          const id = crypto.randomUUID();
-          await put(id, event.route, checked.link);
-          await navigate(checked.link, id, false, event.commandId);
-        }
-        recordPlace(event.thread, event.route, checked.link);
+        const saved = existing ?? (await put(event.route, checked.link));
+        await navigate(saved.link, saved.id, false, event.commandId);
+        recordPlace(event.thread, saved.route, saved.link);
       })().catch(fail);
     },
     [router, thread, remote, surface],
@@ -472,17 +485,16 @@ function useNavigationInput() {
           : (resumed?.url ??
             publicRoutes.declaration(workRoute)?.address ??
             (builtin ? routeAddress(builtin).link() : ""));
-        const id = saved?.id ?? crypto.randomUUID();
-        const checked = canonical(workRoute, destination);
-        if (!checked.ok) throw Error(checked.error);
-        await put(id, workRoute, checked.link);
+        const admitted = await put(workRoute, destination, saved);
         setClosedWork(
-          closed ? { ...closed, thread: owner, reason: resumed?.reason ?? null, place: id } : null,
+          closed
+            ? { ...closed, thread: owner, reason: resumed?.reason ?? null, place: admitted.id }
+            : null,
         );
-        await navigate(destination, id);
+        await navigate(admitted.link, admitted.id);
         // The row may belong to another thread: the selected chat stays selected and is the one
         // that learns this Place.
-        recordPlace(router.state.location.search.thread ?? "", workRoute, destination);
+        recordPlace(router.state.location.search.thread ?? "", admitted.route, admitted.link);
         focusQuiet(document.querySelector<HTMLElement>('[data-pane-id="end"]'));
       } catch (error) {
         fail(error);
@@ -512,7 +524,7 @@ function useNavigationInput() {
     },
     route,
     tabs,
-    active: active?.id ? { id: active.id } : null,
+    active: current ? { id: current.id } : null,
     ready,
     target: carry.target,
     currentWork: carry.work,
@@ -526,19 +538,24 @@ function useNavigationInput() {
       busy: targeted.busy,
     },
     select: (tab: ThreadTab) => select(tab).catch(fail),
-    // The document picker's act for any Place: show the Place, then push its new pin with the picker
-    // mark, so admission pins it and parks the fields the old document owns (TransitionAdmission
-    // `Picker`). `null` unpins. The frame never writes the address itself.
+    // The picker mark lets admission park the fields of the old document.
     retarget: async (tab: ThreadTab | null, key: string | null) => {
       try {
         if (key !== null && parseTarget(key) === null) throw Error(`Not a document key: ${key}`);
         if ((tab ? placeCarry(tab.route, tab.link).target : carry.target) === (key ?? undefined))
           return;
-        if (tab && active?.id !== tab.id) await select(tab);
+        const picked = tab ?? prior;
+        if (tab && current?.id !== tab.id) await select(tab);
         const address = admittedRouterAddress(router.history);
+        const at = router.history.location;
+        if (picked) {
+          const wanted = withTarget(current?.id === picked.id && link ? link : picked.link, key);
+          const saved = await put(picked.route, wanted, picked);
+          key = placeCarry(saved.route, saved.link).target ?? null;
+          if (router.history.location !== at) return;
+        }
         const search = address.read();
-        if (key) search.set("target", key);
-        else search.delete("target");
+        pin(search, key);
         address.write(search, "push", true);
       } catch (error) {
         fail(error);
@@ -549,27 +566,31 @@ function useNavigationInput() {
         routeAddress("chat").link({}, { target: carry.target, work: carry.work }),
         null,
       ).catch(fail),
-    close: async (tab: Pick<ThreadTab, "id">) => {
+    close: async (tab: ThreadTab) => {
       try {
-        const index = tabs.findIndex((item) => item.id === tab.id);
-        const rest = read().filter((item) => item.id !== tab.id);
-        if (active?.id === tab.id) {
-          const next = rest[Math.min(index, rest.length - 1)];
-          await commit(rest);
+        const at = router.history.location;
+        const result = await commit({ kind: "close-place", reads: {}, prior: tab });
+        if (result.kind !== "place-closed") throw Error("The host did not return a closed Place.");
+        if (current?.id === tab.id && router.history.location === at) {
+          const latest = frame.read(frame.view());
+          const basis = latest?.cut?.Places.basis;
+          const index = tabs.findIndex(({ id }) => id === tab.id);
+          const next =
+            latest && basis && compareBasis(basis, result.bases.Places) > 0
+              ? (latest.places.find(({ id }) => id === result.next?.id) ??
+                latest.places[Math.min(index, latest.places.length - 1)])
+              : result.next;
           await navigate(next?.link ?? routeAddress("chat").link(), next?.id ?? null, true);
-          return;
         }
-        await commit(rest);
       } catch (error) {
         fail(error);
       }
     },
     duplicate: async () => {
-      if (!active) return;
+      if (!route || !link) return;
       try {
-        const id = crypto.randomUUID();
-        await put(id, active.route, active.link);
-        await navigate(active.link, id);
+        const saved = await put(route, link, undefined, "duplicate");
+        await navigate(saved.link, saved.id);
       } catch (error) {
         fail(error);
       }
