@@ -26,6 +26,8 @@ public static class DocumentCacheMaintenance {
         documents.Saved += (tracked, _) => FamilySnapshotStore.Persist(tracked.Resolve());
 
         documents.Closed += key => DocShadow.Evict(key.Value);
+        // KeyChanged is raised before Saved, so the save-boundary Persist above reads the moved shadow.
+        documents.KeyChanged += (tracked, oldKey) => DocShadow.Rekey(oldKey.Value, tracked.Key.Value);
 
         // Granular eviction runs synchronously per event with the element ids — never throttled,
         // never coalesced.

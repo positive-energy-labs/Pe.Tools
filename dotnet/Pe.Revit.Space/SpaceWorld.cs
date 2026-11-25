@@ -10,8 +10,7 @@ public static class SpaceWorld {
     public static void Wire(IDocumentTracker documents) {
         documents.Changed += (tracked, change) => {
             lock (Sync) {
-                var key = tracked.Resolve().GetDocumentKey();
-                var state = State(key);
+                var state = State(OpenKey(tracked.Resolve()));
                 state.Epoch++;
                 if (change.GetAddedElementIds().Concat(change.GetModifiedElementIds()).Concat(change.GetDeletedElementIds())
                     .Any(id => state.LinkIds.Contains(id.Value()))) state.Generation = Guid.NewGuid().ToString("N");
@@ -28,8 +27,25 @@ public static class SpaceWorld {
             }
             GeometryLedger.Closed(key.Value);
         };
-        documents.KeyChanged += (tracked, oldKey) => GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
+        documents.KeyChanged += (tracked, oldKey) => {
+            // First save or SaveAs: the open document is the same, so its change state follows the new key.
+            lock (Sync)
+                if (States.TryGetValue(oldKey.Value, out var state) && States.Remove(oldKey.Value))
+                    States[tracked.Key.Value] = state;
+            GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
+        };
     }
+
+    /// <summary>The one key for in-memory state of an open document: the key the tracker's Closed and KeyChanged
+    /// events carry. State stored under GetDocumentKey was never removed and a reopen reused it
+    /// (DocumentCacheKeyProofTests).</summary>
+    // FOOTGUN: the SDK refuses linked documents, and names none without its authority. Those fall back to
+    // GetDocumentKey; a link's state then lives for the process, as GeometryLedger's link sources are released
+    // by their last host and not by a close event. World.HostDocumentKey and evidence keys stay GetDocumentKey.
+    internal static string OpenKey(Document document) =>
+        PeDocumentIdentity.TryGetOpenId(document, out var openId) && PeDocumentIdentity.TryGetKey(openId, out var key)
+            ? key
+            : document.GetDocumentKey();
 
     /// <summary>Explicit whole-model geometry door for scripts and Pods. Cold Chadds costs 220 s and +9.4 GiB;
     /// native geometry remains until document close. Prefer scoped reads for smaller questions.</summary>
@@ -63,7 +79,7 @@ public static class SpaceWorld {
     }
 
     public static long Epoch(Document document) {
-        lock (Sync) return State(document.GetDocumentKey()).Epoch;
+        lock (Sync) return State(OpenKey(document)).Epoch;
     }
 
     internal static string? HostGeneration(Document document) {
@@ -93,7 +109,7 @@ public static class SpaceWorld {
             return $"{link.UniqueId}:{link.GetTypeId()}:{doc?.GetDocumentKey()}:{worksets}";
         }));
         lock (Sync) {
-            var state = State(host.GetDocumentKey());
+            var state = State(OpenKey(host));
             if (state.Manifest != manifest) { state.Manifest = manifest; state.Generation = Guid.NewGuid().ToString("N"); }
             state.LinkIds = new HashSet<long>(links.SelectMany(l => new[] { l.Id.Value(), l.GetTypeId().Value() }));
             return state.Generation;
@@ -153,9 +169,8 @@ public sealed class World {
             new SourceRevision(RevisionKind.Observed, SpaceWorld.Epoch(p.Doc), Version(p.Doc), null), Matrix(p.Transform), SceneSourceState.Loaded))
             .Concat(this._unread.Select(p => new SourceObservation(new Placement(this.HostDocumentKey, p.UniqueId), null,
                 new SourceRevision(RevisionKind.Unavailable, null, null, RevisionUnavailableReason.SourceUnread), Matrix(p.Transform), p.State))).ToArray();
-        var ledgerHost = PeDocumentIdentity.TryGetOpenId(host, out var openId)
-            && PeDocumentIdentity.TryGetKey(openId, out var key) ? key : this.HostDocumentKey;
-        GeometryLedger.Sources(ledgerHost, this._partitions.Select(p => p.DocumentKey));
+        // Host rows are keyed as the tracker closes them; the sources under each stay GetDocumentKey, as Retained is.
+        GeometryLedger.Sources(SpaceWorld.OpenKey(host), this._partitions.Select(p => p.DocumentKey));
         this.BuiltUtc = DateTime.UtcNow;
     }
 
