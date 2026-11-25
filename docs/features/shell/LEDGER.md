@@ -94,12 +94,16 @@ The app shell: everything under `RootComponent` in `ts/apps/web/src/routes/__roo
   - `useShellNavigation().retarget(tab, key)` makes the band picker's own push, so it adds no transition to `TransitionAdmission.tla` (`Picker`). Reopen if the act needs any other write;
   - focus: expanders carry `data-expands=<leaf id>`, and the keeper matches pane identity before labels.
 
+- 2026-11-24, `crusade/host-kernel` Wave 2 closed three shell edges, each with a failing test (table row in [ARCHITECTURE.md, Host kernel laws](../../ARCHITECTURE.md#host-kernel-laws)): `useTargetReader` has no `?? resolveTarget` fallback and answers `checking` outside a frame ([kernel-scope.ts:29](../../../ts/apps/web/src/shell/kernel-scope.ts#L29)); `createPageAdmission` arrives only with a real key and fence, with no synthetic fence ([admission-store.ts:416](../../../ts/apps/web/src/shell/admission-store.ts#L416)); `attachLeaseChild` answers detach, `undefined` or `null`, and `routeLeaseBound` is deleted ([contributions.ts:266](../../../ts/apps/web/src/shell/contributions.ts#L266)). The Places policy moved to `places-navigation.tsx`; that is a relocation, recorded in the [host ledger](../host/LEDGER.md).
+
 ## Tried & rejected
 
 - 2026-11-23, S7b round 1: a frame rail passed by props to the frame's own splits only, with `null` for no rail. The protoui re-port (6fd9ed6f) needed four frame-local patches, rails stayed in route-owned splits (Rulings, Threads), and a null rail that reached a route split would leave its panes unreachable. Replaced by the `PaneRailFrame` context. Evidence in `.artifacts/runs/shell-crusade-20261122/wave/6.md` (Round 2).
 
 ## Owed
 
+- 2026-11-24, sole-target retention still has a second owner. `useKernelRouteTarget` calls `readSoleTarget` with its own `lastInventory` and `lastSole` refs ([kernel-scope.ts:61](../../../ts/apps/web/src/shell/kernel-scope.ts#L61)) beside the kernel frame. Feeding them into the frame during render was tried and stopped: `useOwned` returns cached readings for a hidden route, so a hidden route could overwrite a newer observation. The fix needs an observation source that does not depend on route activity: the frame subscribes to Machine and Inventory once for the life of `ShellKernelRoot`, takes versioned observations with incarnation and freshness, and clears the retained sole target on an authoritative close or a change of incarnation. Pins and seeds stay out of retention.
+- 2026-11-24, the contribution lease keeps retire and load-failure paths that no production caller reaches ([contributions.ts:36](../../../ts/apps/web/src/shell/contributions.ts#L36); checked only in `ContributionLease.tla` and its trace). They stay as the declared Pod-unload seam (C9, the 2026-11-23 ruling above). Delete this line when a Pod is admitted through the lease, or delete the paths if Pods take another door.
 - Round 1 verdict table (variants A to E on `protoui/app-shell`, evidence `.artifacts/runs/shell-protoui-r1/`).
 - The next crusade, the Pea seam. It starts from `Pe.Tools/.artifacts/runs/shell-crusade-20261122/plan-check/F-pea-seam.md`:
   - the host folds harness output into one append-only session-event log;
