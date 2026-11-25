@@ -26,7 +26,8 @@
         "tests/e2e/*.ts",
         "tools/kernel-tla/models/*-view.mjs",
         "tools/kernel-tla/models/TraceKernelCompositionReplay.ts",
-        "tools/kernel-tla/models/TraceShellReadingsReplay.ts"
+        "tools/kernel-tla/models/TraceShellReadingsReplay.ts",
+        "tools/kernel-tla/models/TraceWorkCommitReplay.ts"
       ]
     },
     "tools/host-world": {
@@ -46,6 +47,7 @@
         "src/routes/**/*.{ts,tsx}!",
         "src/revit/revit.js",
         "src/route/ducts-chooser-layout.test.fixture.tsx",
+        "src/frame/pane-press.test.fixture.tsx",
         "scripts/*"
       ]
     },
