@@ -4,13 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Deferred, Effect, Schema } from "effect";
+import { Deferred, Effect, Fiber, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
 import { effectTest } from "./effect-test.ts";
 import {
   CancelOutcome,
+  StageAssetOutcome,
   SendOutcome,
   type SessionRef,
   type SessionView,
@@ -18,8 +19,14 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
 import type { RunBindingEvent } from "../src/engine/run-binding.ts";
-import { openEngine, type EngineOptions, type SessionEngine } from "../src/engine/engine.ts";
+import {
+  openEngineOnSidecar,
+  type EngineOptions,
+  type SessionEngine,
+} from "../src/engine/engine.ts";
 import { observeEngine, sessionDoor } from "../src/engine/host.ts";
+import { connectT3 } from "../src/engine/rpc.ts";
+import { startSidecar } from "../src/engine/sidecar.ts";
 import { ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
 
@@ -165,6 +172,7 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
   run: (
     engine: SessionEngine,
     binaryPath: string,
+    sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
   ) => Effect.Effect<void, unknown, import("effect/Scope").Scope>,
   options?: Partial<EngineOptions>,
 ) {
@@ -174,17 +182,19 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
   let origin = "";
   yield* Effect.scoped(
     Effect.gen(function* () {
-      const engine = yield* openEngine({
+      const engineOptions = {
         baseDir: join(root, "t3"),
         workspaceRoot: join(root, "world"),
         ...provider,
         ...options,
-      });
+      };
+      const sidecar = yield* startSidecar(engineOptions.baseDir, engineOptions.env);
+      const engine = yield* openEngineOnSidecar(engineOptions, sidecar);
       expect(engine.pid).toBeTypeOf("number");
       origin = engine.origin;
       for (const pid of yield* Effect.tryPromise(() => processTree(engine.pid!))) pids.add(pid);
       expect(pids.size).toBeGreaterThanOrEqual(2);
-      yield* run(engine, binaryPath);
+      yield* run(engine, binaryPath, sidecar);
       for (const pid of yield* Effect.tryPromise(() => processTree(engine.pid!))) pids.add(pid);
     }),
   ).pipe(
@@ -227,6 +237,26 @@ const act = (engine: SessionEngine, id: string, body: unknown) =>
     ),
   );
 
+const activateFixture = Effect.fn("T3Engine.activateFixture")(function* (
+  engine: SessionEngine,
+  binaryPath: string,
+) {
+  yield* engine.settings.updateSettings({
+    patch: {},
+    providerInstanceMutation: {
+      operation: "upsert",
+      instanceId: fixtureModel.instanceId,
+      instance: {
+        driver: "codex",
+        displayName: "Pea test provider",
+        config: { binaryPath },
+      },
+    },
+  });
+  // updateSettings persists before the provider registry finishes activating the driver.
+  yield* Effect.sleep("2 seconds");
+});
+
 effectTest(
   "pinned sidecar round-trips settings, settles and cancels fixture turns, and reaps its provider tree",
   () => {
@@ -234,7 +264,7 @@ effectTest(
     const closed: RunRef[] = [];
     return TestClock.withLive(
       isolatedEngine(
-        (engine, binaryPath) =>
+        (engine, binaryPath, sidecar) =>
           Effect.gen(function* () {
             const release = observeEngine(engine, { kind: "agent-sessions" }, (frame) =>
               expect(frame).toMatchObject({ kind: "snapshot", value: [] }),
@@ -251,20 +281,7 @@ effectTest(
             });
             expect(changed.values.promptSuggestionsEnabled).toBe(!before);
             expect((yield* settings.read()).values.promptSuggestionsEnabled).toBe(!before);
-            yield* engine.settings.updateSettings({
-              patch: {},
-              providerInstanceMutation: {
-                operation: "upsert",
-                instanceId: fixtureModel.instanceId,
-                instance: {
-                  driver: "codex",
-                  displayName: "Pea test provider",
-                  config: { binaryPath },
-                },
-              },
-            });
-            // updateSettings persists before the provider registry finishes activating the driver.
-            yield* Effect.sleep("2 seconds");
+            yield* activateFixture(engine, binaryPath);
             const send = (text: string, session?: SessionRef) =>
               act(engine, "agent-session.send", {
                 draftRevision: crypto.randomUUID(),
@@ -274,7 +291,35 @@ effectTest(
                 context: {},
                 mode: "auto",
               }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)));
-            const first = yield* send("Say PEA_FIXTURE");
+            const staged = yield* act(engine, "agent-session.stage-asset", {
+              name: "fixture.png",
+              mimeType: "image/png",
+              bytes:
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+            }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(StageAssetOutcome)));
+            if (!staged.ok) return yield* Effect.fail(staged);
+            const context = {
+              targets: [
+                { request: { kind: "document" as const, key: "fixture" }, label: "Fixture" },
+              ],
+              mentions: [
+                {
+                  key: "fixture-document",
+                  kind: "document",
+                  title: "Fixture document",
+                  facts: {},
+                  takenAt: "2026-11-26T00:00:00Z",
+                },
+              ],
+              workLinks: ["fixture-work"],
+            };
+            const first = yield* act(engine, "agent-session.send", {
+              draftRevision: crypto.randomUUID(),
+              text: "Say PEA_FIXTURE",
+              attachments: [staged.value],
+              context,
+              mode: "auto",
+            }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)));
             if (!first.ok) return yield* Effect.fail(first);
             const session = first.value.session;
             const settled = yield* waitView(
@@ -284,9 +329,10 @@ effectTest(
             );
             expect(settled.items).toEqual(
               expect.arrayContaining([
+                expect.objectContaining({ kind: "user", attachments: [staged.value], context }),
                 expect.objectContaining({
                   kind: "assistant",
-                  text: "PEA_FIXTURE",
+                  text: "PEA_FIXTURE_IMAGE",
                 }),
               ]),
             );
@@ -298,6 +344,7 @@ effectTest(
               (view) => view.runs.at(-1)?.phase === "running",
             );
             const run = during.runs.at(-1)!.ref;
+            expect(during.delivery).toEqual({ busy: true, steerBlocked: false, run });
             const nativePair = (event: RunBindingEvent) =>
               event.kind === "run" &&
               event.ref.thread === run.thread &&
@@ -316,9 +363,100 @@ effectTest(
             expect(lateStop).toMatchObject({ ok: false, refusal: "stale" });
             expect(closed).toEqual([]);
             expect((yield* engine.readSession(session)).runs.at(-1)?.phase).toBe("running");
-            const cancelled = yield* act(engine, "agent-session.cancel", { session, run }).pipe(
-              Effect.flatMap(Schema.decodeUnknownEffect(CancelOutcome)),
+            const queue = (text: string) =>
+              engine.handle.send({
+                session,
+                draftRevision: crypto.randomUUID(),
+                text,
+                attachments: [],
+                context: {},
+                mode: "queue",
+              });
+            const one = yield* queue("Queued one");
+            const two = yield* queue("Queued two");
+            if (!one.ok || !one.value.queued || !two.ok || !two.value.queued)
+              return yield* Effect.fail({ one, two });
+            const oneId = one.value.queued;
+            const twoId = two.value.queued;
+            yield* waitView(
+              engine,
+              session,
+              (view) => view.queue.map(({ id }) => id).join() === [oneId, twoId].join(),
             );
+            const edited = yield* act(engine, "agent-session.edit-queued", {
+              session,
+              id: twoId,
+              draftRevision: "edit-1",
+              text: "Queued two edited",
+              attachments: [staged.value],
+              context,
+            });
+            expect(edited).toEqual({ ok: true, value: null });
+            yield* waitView(
+              engine,
+              session,
+              (view) =>
+                view.queue[1]?.text === "Queued two edited" &&
+                view.queue[1].context.workLinks?.[0] === "fixture-work" &&
+                view.queue[1].attachments[0] === staged.value,
+            );
+            const promote = (id: string, to: { kind: "start" } | { kind: "steer"; run: RunRef }) =>
+              act(engine, "agent-session.promote-queued", { session, id, to });
+            expect(
+              yield* promote(twoId, { kind: "steer", run: settled.runs.at(-1)!.ref }),
+            ).toMatchObject({
+              ok: false,
+              refusal: "stale",
+            });
+            expect(yield* promote(twoId, { kind: "steer", run })).toEqual({
+              ok: true,
+              value: null,
+            });
+            const steered = yield* waitView(
+              engine,
+              session,
+              (view) =>
+                view.queue.length === 1 &&
+                view.queue[0]?.id === oneId &&
+                view.items.some(
+                  (item) =>
+                    item.kind === "user" &&
+                    item.text === "Queued two edited" &&
+                    item.run?.turn === run.turn,
+                ),
+            );
+            expect(steered.items).toContainEqual(
+              expect.objectContaining({
+                text: "Queued two edited",
+                run,
+                attachments: [staged.value],
+                context,
+              }),
+            );
+            expect(yield* promote(twoId, { kind: "steer", run })).toMatchObject({
+              ok: false,
+              refusal: "missing",
+            });
+
+            const cancelFiber = yield* act(engine, "agent-session.cancel", { session, run }).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(CancelOutcome)),
+              Effect.forkScoped,
+            );
+            yield* waitView(
+              engine,
+              session,
+              (view) => view.delivery.busy && view.delivery.steerBlocked,
+            );
+            const duringStop = yield* engine.handle.send({
+              session,
+              draftRevision: "during-stop",
+              text: "Draft during Stop",
+              attachments: [],
+              context: {},
+              mode: "steer",
+            });
+            expect(duringStop).toMatchObject({ ok: true, value: { queued: expect.any(String) } });
+            const cancelled = yield* Fiber.join(cancelFiber);
             expect(cancelled).toMatchObject({ ok: true, value: { stopped: [run] } });
             expect(closed).toEqual([run]);
             yield* waitView(engine, session, (view) => {
@@ -333,6 +471,39 @@ effectTest(
                 codex: { thread: expect.any(String), turn: expect.any(String) },
               }),
             );
+
+            yield* waitView(engine, session, (view) => !view.delivery.busy && !view.queue.length);
+            const holding = yield* send("Keep running for queue hold", session);
+            if (!holding.ok) return yield* Effect.fail(holding);
+            yield* waitView(engine, session, (view) => view.runs.at(-1)?.phase === "running");
+            const earlier = yield* queue("First held message");
+            const selected = yield* queue("Keep running selected held message");
+            if (!earlier.ok || !earlier.value.queued || !selected.ok || !selected.value.queued)
+              return yield* Effect.fail({ earlier, selected });
+            const rpc = yield* connectT3(sidecar);
+            // Drive a native hold to test Pe's projection and selected start. Pe Stop uses
+            // run identities because v0.1.13's native hold can affect an unfenced run.
+            yield* rpc["orchestration.dispatchCommand"]({
+              type: "thread.stop",
+              commandId: crypto.randomUUID(),
+              threadId: session,
+              stopDelegatedTasks: false,
+            });
+            yield* waitView(engine, session, (view) => !view.delivery.busy && view.queueHeld);
+            expect(yield* promote(selected.value.queued, { kind: "start" })).toEqual({
+              ok: true,
+              value: null,
+            });
+            yield* waitView(
+              engine,
+              session,
+              (view) =>
+                !view.queueHeld &&
+                view.queue[0]?.id === earlier.value.queued &&
+                view.runs.some(
+                  (run) => run.ref.turn === selected.value.queued && run.phase === "running",
+                ),
+            );
           }),
         {
           bindRuns: (feed) =>
@@ -345,14 +516,129 @@ effectTest(
               (unsubscribe) => Effect.sync(unsubscribe),
             ).pipe(
               Effect.as({
-                closePeRunAuthority: (ref) => {
-                  closed.push(ref);
-                },
+                closePeRunAuthority: (ref) =>
+                  Effect.sync(() => {
+                    closed.push(ref);
+                  }),
               }),
             ),
         },
       ),
     );
   },
+  240_000,
+);
+
+effectTest(
+  "Stop fences the captured run tree while delegated work admitted after the fence stays running",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const fenced = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const closed: RunRef[] = [];
+        yield* isolatedEngine(
+          (engine, binaryPath, sidecar) =>
+            Effect.gen(function* () {
+              yield* activateFixture(engine, binaryPath);
+              const rpc = yield* connectT3(sidecar);
+              const rootSend = yield* engine.handle.send({
+                draftRevision: "root",
+                text: "Keep running root",
+                attachments: [],
+                context: {},
+                mode: "auto",
+              });
+              if (!rootSend.ok || !rootSend.value.run) return yield* Effect.fail(rootSend);
+              const root = rootSend.value.run;
+              yield* waitView(engine, root.thread, (view) => view.runs.at(-1)?.phase === "running");
+              const state = yield* rpc["orchestration.getThreadProjection"]({
+                threadId: root.thread,
+              });
+              const parentNodeId = state.runs.find((run) => run.id === root.turn)?.rootNodeId;
+              if (!parentNodeId) return yield* Effect.fail("Root run has no execution node");
+              const delegate = Effect.fn("T3Engine.delegateFixture")(function* (title: string) {
+                yield* rpc["orchestration.dispatchCommand"]({
+                  type: "delegated_task.request",
+                  commandId: crypto.randomUUID(),
+                  parentThreadId: root.thread,
+                  parentRunId: root.turn,
+                  parentNodeId,
+                  task: `Keep running ${title}`,
+                  title,
+                  modelSelection: fixtureModel,
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                });
+                const parent = yield* waitView(engine, root.thread, (view) =>
+                  view.children.some((child) => child.title === title),
+                );
+                const session = parent.children.find((child) => child.title === title)!.ref;
+                const child = yield* waitView(
+                  engine,
+                  session,
+                  (view) => view.runs.at(-1)?.phase === "running",
+                );
+                return child.runs.at(-1)!.ref;
+              });
+              const original = yield* delegate("original child");
+              const stop = yield* engine.handle
+                .cancel({ session: root.thread, run: root })
+                .pipe(Effect.forkScoped);
+              yield* Deferred.await(fenced).pipe(Effect.timeout("15 seconds"));
+              expect(closed).toEqual([root, original]);
+              const later = yield* delegate("later child");
+              yield* Deferred.succeed(release, undefined);
+              expect(yield* Fiber.join(stop)).toEqual({
+                ok: true,
+                value: { stopped: [root, original] },
+              });
+              const interrupted = (ref: RunRef) =>
+                waitView(engine, ref.thread, (view) =>
+                  view.runs.some((run) => run.ref.turn === ref.turn && run.phase === "interrupted"),
+                );
+              yield* interrupted(root);
+              yield* interrupted(original);
+              // The broader deferred walk can commit its request after both fenced runs settle.
+              const caughtLaterWork = yield* waitView(engine, later.thread, (view) =>
+                view.delivery.busy
+                  ? view.delivery.steerBlocked
+                  : view.runs.some(
+                      (run) => run.ref.turn === later.turn && run.phase === "interrupted",
+                    ),
+              ).pipe(
+                Effect.as(true),
+                Effect.timeoutOrElse({
+                  duration: "5 seconds",
+                  orElse: () => Effect.succeed(false),
+                }),
+              );
+              expect(caughtLaterWork).toBe(false);
+              const laterState = yield* rpc["orchestration.getThreadProjection"]({
+                threadId: later.thread,
+              });
+              expect(laterState.runs.find((run) => run.id === later.turn)?.status).toBe("running");
+              expect(
+                laterState.turnItems.some((item) => item.type === "run_interrupt_request"),
+              ).toBe(false);
+              expect(closed).toEqual([root, original]);
+            }),
+          {
+            bindRuns: () =>
+              Effect.succeed({
+                closePeRunAuthority: (ref) =>
+                  Effect.gen(function* () {
+                    closed.push(ref);
+                    if (closed.length !== 2) return;
+                    yield* Deferred.succeed(fenced, undefined);
+                    yield* Deferred.await(release);
+                  }),
+              }),
+          },
+        );
+      }),
+    ),
   240_000,
 );

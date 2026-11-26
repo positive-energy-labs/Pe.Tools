@@ -53,7 +53,12 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (hostBase
             reason,
           });
         }),
-      ).pipe(Effect.provideService(RunRegistry, runs)),
+      ).pipe(
+        Effect.provideService(RunRegistry, runs),
+        Effect.map(({ closePeRunAuthority }) => ({
+          closePeRunAuthority: (ref) => Effect.sync(() => closePeRunAuthority(ref)),
+        })),
+      ),
   });
   const { providerInstances } = yield* engine.settings
     .getSettings()
