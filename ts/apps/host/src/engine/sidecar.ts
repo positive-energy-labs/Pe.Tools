@@ -39,8 +39,7 @@ function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
   // T3 owns its cache and state. Ignore ambient T3 configuration from other installations.
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
-      ([key]) =>
-        !/^(T3(?:CODE_|_SERVICE_)|CODEX_HOME$|CLAUDE_CONFIG_DIR$|OPENAI_|ANTHROPIC_)/i.test(key),
+      ([key]) => !/^(T3(?:CODE_|_SERVICE_)|PE_T3_|CODEX_|CLAUDE_|OPENAI_|ANTHROPIC_)/i.test(key),
     ),
   );
   Object.assign(
