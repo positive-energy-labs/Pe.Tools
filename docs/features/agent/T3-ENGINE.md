@@ -7,7 +7,7 @@ This is the map for moving Pea onto T3 Code as its agent engine, under [ADR 0040
 - **Engine = the published `t3` binary, pinned to `t3@0.1.13`** (tag v0.1.13, bc0f04da). Pe.Host spawns `t3 serve --base-dir <machine state>/t3 --host 127.0.0.1 --port <free>` and holds a bearer from `t3 auth session issue --token-only`. No T3 source is vendored and no `@t3tools/*` package is imported anywhere in Pe. The old track copied 220k lines; T3 merged 2224 commits in the week after our last pin, so a source copy cannot be kept current.
 - **One host module speaks T3's wire**: `ts/apps/host/src/engine/`. It is the only code that knows T3's RPC names, records and auth. It decodes a Pe-owned subset of T3's JSON wire with Effect Schema at the boundary. Extra fields pass silently, so T3 churn outside the subset costs nothing, and churn inside it fails loudly at the decode. Golden frames recorded from the pinned binary are the drift test, re-recorded on every T3 bump.
 - **The browser never sees T3.** It reads Pe's `SessionRow` roster and `SessionView` through the host's existing reading stream, and acts through the `AgentHandle` doors. T3's store is the one durable record of agent state; Pe's views are derived from it and never written back (Posture: one canonical state model).
-- **Pea's tools reach every provider through the provider's native MCP config** inside the T3-owned provider homes (Codex `mcp_servers.pea`, the Claude home's MCP config). T3 has no extra-MCP registry (report B).
+- **Pea's tools must reach every T3 provider, not only Codex and Claude** (owner, 2026-11-26: Pe owns no per-provider integration code; see the agent ledger). T3 has no extra-MCP registry (report B), so today `pea` is written into the Codex and Claude homes only (`t3-provider-homes.ts`, a stopgap). The target is one T3 setting that hands extra MCP servers to every driver, asked upstream. Until it exists, every other driver runs without Pea's tools.
 - **The firm key is injected into the T3 instance environment at spawn** and is never written to a T3 file (ADR 0040 rule 6). Pea threads run in T3 `full-access` (rule 7).
 
 ## The contract
@@ -97,7 +97,7 @@ T3's settings are reprojected, never re-authored. A codegen script walks T3's ow
 
 ## Tools
 
-T3 injects 95 MCP tools and has no setting that hides a group (report B). Default: keep T3's registration, because deferred listing keeps unlisted tools out of context, and deny the DROP groups (pull requests, issues, worktrees, project clone, preview, devices, theme, environment links) through each provider's native deny list. That deny path is UNPROVEN; if it fails on either provider, the fallback is an upstream allowlist request to T3, never a Pe patch (ADR 0040 rule 5). ESSENTIAL (delegation, task status and cancel, background wait, thread read and wait) and REPLACES-PE-BETA (scheduled tasks, queue, workflows) stay on. `scheduled-tasks.ts` deletes in favor of T3's scheduler.
+T3 injects 95 MCP tools and has no setting that hides a group (report B). Every T3 tool stays allowed (owner, 2026-11-26): a deny list written per provider is not generalizable, and deferred listing keeps unlisted tools out of context. Tool filtering returns only as an upstream T3 setting that covers every driver, never a Pe patch (ADR 0040 rule 5). Delegation, task status and cancel, background wait, thread read and wait, scheduled tasks, the queue and workflows are the tools Pea relies on. `scheduled-tasks.ts` deletes in favor of T3's scheduler.
 
 ## Waves
 

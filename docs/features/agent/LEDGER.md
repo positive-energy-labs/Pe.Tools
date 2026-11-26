@@ -168,6 +168,10 @@ restated here.
 - 2026-11-12, the owner said, “memory only is fine and probably preferable”. Keep the open T3 run in memory. After a host restart the next turn starts a fresh run and gets one new notice.
 - 2026-11-12, the owner said, “this smells, but yeah lock on t3 start i guess”. A T3 run reads the user's default target at its start, and forks and delegates inherit it. An explicit target still works under [ADR 0041](../../adr/0041-pea-calls-any-target-the-users-target-is-the-default.md).
 - 2026-11-12, the owner said, “I wonder if we should pause the t3 line, or only do the parts of it that relate tot he real home stuff... because itll take so long its just background noise for you, and it was never critical.” The T3 cutover is parked. The [T3 cutoff cases](../homes/T3-CUTOVER.md) preserve what has to pass when it resumes.
+- 2026-11-26, the T3 track resumes on `crusade/t3-engine`, mapped in [T3-ENGINE.md](T3-ENGINE.md). It supersedes the 2026-11-12 parking line above.
+- 2026-11-26, F10, the owner said, “yeah thats fine. in principle it should b fixed but in practice idt its a problem”. A Claude session's shell may read the Pe exchange credential that binds Pea calls to T3 runs. Moving it out of the shell environment stays owed, and it is not a cutover gate.
+- 2026-11-26, the owner said, “deny list *if its stable and somewhat generalizable*, otherwise just allow them all for now”, and “claude and codex are not the only i care abt. t3 already noramlizes all the providers, and i rly dont want that work to be my responsibility”. Plainly, Pe owns no per-provider integration code. A per-driver deny list is not generalizable, so every T3 tool stays allowed for now. Any Pe need that T3 does not normalize across drivers, such as tool filtering or registering the `pea` MCP server, is asked upstream as a T3 setting, not written per provider in Pe.
+- 2026-11-26, the owner said, “i like send as steer, modifier as queue. i find it way more intuitive”. With a run going, Send steers it and the modifier queues. The setting is not offered.
 
 ## Tried & rejected
 
