@@ -1,0 +1,86 @@
+# T3 engine track
+
+This is the map for moving Pea onto T3 Code as its agent engine, under [ADR 0040](../../adr/0040-t3-is-the-agent-engine-on-a-flagged-track.md). [T3-CUTOVER.md](../homes/T3-CUTOVER.md) holds the falsifiers (F1 to F11) and the deletion rows. The Pea seam it implements is the shell ledger's Owed line: one session feed, and `AgentHandle {send, cancel, fork}` as host acts. Branch `crusade/t3-engine`, cut from main 4b288683 on 2026-11-26. It replaces the parked `crusade/t3`, which is reference only. Research behind every default here: `.artifacts/runs/t3-engine-20261126/` (A: wire and state, B: settings and tools, C: Pe census).
+
+## Shape
+
+- **Engine = the published `t3` binary, pinned to `t3@0.1.13`** (tag v0.1.13, bc0f04da). Pe.Host spawns `t3 serve --base-dir <machine state>/t3 --host 127.0.0.1 --port <free>` and holds a bearer from `t3 auth session issue --token-only`. No T3 source is vendored and no `@t3tools/*` package is imported anywhere in Pe. The old track copied 220k lines; T3 merged 2224 commits in the week after our last pin, so a source copy cannot be kept current.
+- **One host module speaks T3's wire**: `ts/apps/host/src/engine/`. It is the only code that knows T3's RPC names, records and auth. It decodes a Pe-owned subset of T3's JSON wire with Effect Schema at the boundary. Extra fields pass silently, so T3 churn outside the subset costs nothing, and churn inside it fails loudly at the decode. Golden frames recorded from the pinned binary are the drift test, re-recorded on every T3 bump.
+- **The browser never sees T3.** It reads Pe's `SessionRow` roster and `SessionView` through the host's existing reading stream, and acts through the `AgentHandle` doors. T3's store is the one durable record of agent state; Pe's views are derived from it and never written back (Posture: one canonical state model).
+- **Pea's tools reach every provider through the provider's native MCP config** inside the T3-owned provider homes (Codex `mcp_servers.pea`, the Claude home's MCP config). T3 has no extra-MCP registry (report B).
+- **The firm key is injected into the T3 instance environment at spawn** and is never written to a T3 file (ADR 0040 rule 6). Pea threads run in T3 `full-access` (rule 7).
+
+## The contract
+
+Written once here; every slice codes against it verbatim. It lives in `ts/packages/agent-contracts/src/pea-session.ts` as Effect Schemas. Names are Pe's, never T3's.
+
+```ts
+SessionRef     // opaque branded string; today it carries a T3 thread id, but nothing parses it
+RunRef         // the existing {thread, turn} from run-registry.ts; thread = SessionRef, turn = the T3 run id
+RunPhase       = "queued" | "starting" | "running" | "waiting" | "completed" | "interrupted" | "failed" | "cancelled"
+
+SessionRow {   // one roster entry
+  ref: SessionRef; title: string; root: SessionRef; parent?: SessionRef
+  kind: "thread" | "fork" | "delegated" | "subagent"
+  phase: RunPhase | "idle"; updatedAt: DateTime; archived: boolean
+}
+
+SessionView {  // one open conversation
+  ref: SessionRef; title: string; lineage: { root: SessionRef; parent?: SessionRef; forkedFrom?: { session: SessionRef; message: MessageRef } }
+  model: { provider: string; model: string }                  // display only
+  runs: ReadonlyArray<{ ref: RunRef; phase: RunPhase; startedAt?: DateTime; endedAt?: DateTime; reason?: string }>
+  queue: ReadonlyArray<{ id: QueuedRef; text: string }>        // messages waiting behind the active run
+  items: ReadonlyArray<Item>                                   // ordered; keyed by ItemRef, stable across updates
+  children: ReadonlyArray<{ ref: SessionRef; title: string; phase: RunPhase | "idle"; kind: "delegated" | "subagent" }>
+  background: ReadonlyArray<{ id: string; title: string; phase: RunPhase }>
+  usage?: { used: number; window?: number }
+}
+
+Item =
+  | { kind: "user";      ref: ItemRef; run?: RunRef; text: string; attachments: ReadonlyArray<AssetRef>; context: PeContext }
+  | { kind: "assistant"; ref: ItemRef; run: RunRef; text: string; streaming: boolean }
+  | { kind: "reasoning"; ref: ItemRef; run: RunRef; text: string; streaming: boolean }
+  | { kind: "tool";      ref: ItemRef; run: RunRef; call: CallRef; name: string; title: string; phase: "running" | "done" | "failed"; input?: unknown; output?: ToolOutput }
+  | { kind: "plan";      ref: ItemRef; run: RunRef; steps: ReadonlyArray<{ text: string; done: boolean }> }
+  | { kind: "notice";    ref: ItemRef; run?: RunRef; text: string }
+
+AgentHandle {  // host acts; each returns one typed outcome, never throws across the wire
+  send(input: { session?: SessionRef; draftRevision: string; text: string; attachments: ReadonlyArray<AssetRef>;
+                context: PeContext; mode: "auto" | "queue" | "steer" }): Outcome<{ session: SessionRef; run?: RunRef; queued?: QueuedRef }>
+  cancel(input: { session: SessionRef; run?: RunRef }): Outcome<{ stopped: ReadonlyArray<RunRef> }>  // stops the run and its subtree
+  fork(input: { session: SessionRef; at?: MessageRef }): Outcome<{ session: SessionRef }>
+}
+Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" | "closed" | "unavailable" | "refused"; detail: string }
+```
+
+- `send` with no `session` creates the thread and sends its first message as one act.
+- `mode: "auto"` follows T3's own rule: steer the active run unless steering is blocked, else queue. `PeContext` carries the Pe targets, mentions and Work links of the existing composer, unchanged.
+- `cancel` must close Pe write authority for the run before it interrupts T3 (F5), and compares the run by identity after every wait so a late Stop never lands on the next run.
+- There is no `answer`. The question tool is deleted on every harness (shell ledger, 2026-11-22). A T3 runtime request that asks the person something is refused by the adapter, with a reply telling the model to stop and say what blocks it.
+- `ItemRef`, `MessageRef`, `CallRef`, `QueuedRef` and `AssetRef` are opaque branded strings.
+
+## Settings
+
+T3's settings are reprojected, never re-authored. A codegen script walks T3's own settings schema AST at the pinned tag (as T3's `managedSettings.ts` does) and emits `agent-settings.generated.json`: field path, type, title, description, choices, default and secret flag, for an allowlist of AGENT fields plus every provider driver's instance form. The allowlist is the only hand-written part. The host reads and patches through `server.getSettings` and `server.updateSettings`; the browser renders one generic form from the generated file. T3's client and UI settings (87 fields: theme, layout, keybindings, sidebars) are never read. Report B classifies every field.
+
+## Tools
+
+T3 injects 95 MCP tools and has no setting that hides a group (report B). Default: keep T3's registration, because deferred listing keeps unlisted tools out of context, and deny the DROP groups (pull requests, issues, worktrees, project clone, preview, devices, theme, environment links) through each provider's native deny list. That deny path is UNPROVEN; if it fails on either provider, the fallback is an upstream allowlist request to T3, never a Pe patch (ADR 0040 rule 5). ESSENTIAL (delegation, task status and cancel, background wait, thread read and wait) and REPLACES-PE-BETA (scheduled tasks, queue, workflows) stay on. `scheduled-tasks.ts` deletes in favor of T3's scheduler.
+
+## Waves
+
+| Wave | Slice | Seam (files it owns) | Falsifier |
+|---|---|---|---|
+| 1 | S1 engine | `apps/host/src/engine/**`, the sidecar mount in host start and stop, `agent-contracts/src/pea-session.ts` | a host test spawns pinned `t3` in a temp base dir, reads the roster, sends on a fixture provider, sees the run settle in `SessionView`, cancels a run, and a host stop leaves no T3 process; golden frames decode |
+| 1 | S2 settings | the codegen script, `agent-settings.generated.json`, the host settings door, one generic form in web | regenerating at the pin is byte-stable; a patch round-trips through `server.updateSettings` on the sidecar |
+| 1 | S3 run binding | `packages/mcps` stdio and server binding, `control.ts`, `run-registry.ts` re-key | a Pea tool call from a T3 Codex and a T3 Claude session carries the T3 thread and run in its receipt (F1, F7); Stop refuses later calls with `run.closed` (F5) |
+| 2 | S4 Pea slot | `apps/web/src/chat/**`, `apps/web/src/workbench/**` | the composer and transcript run over `SessionView` and `AgentHandle`; a subagent row opens its child session; `workbench/provider/**` is deleted |
+| 3 | S5 cutover | every T3-CUTOVER row | each row deleted, merged or kept with a reason; F1 to F11 on a real Revit lane with the owner |
+
+## Open defaults
+
+Each is reopenable by the owner.
+
+- The browser reads Pe-owned views, not T3's client runtime (report A: its closure is 26 packages and about 279k lines, and it still churns daily).
+- The engine flag from ADR 0040 is one host start option, deleted at cutover.
+- T3's HTML render, `send_to_user` and `request_secret` tools are ADAPT, after wave 2.
