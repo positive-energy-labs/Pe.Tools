@@ -194,7 +194,18 @@ export const EditQueuedInput = Schema.Struct({
   draftRevision: Schema.String,
   ...MessageDraft.fields,
 });
-export const PromoteQueuedInput = Schema.Struct({ session: SessionRef, id: QueuedRef });
+// The destination the composer observed, from `delivery`: start when idle, steer into the steerable run.
+// The host compares it with its own projection and refuses `stale` when the run has changed.
+export const QueueDestination = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("start") }),
+  Schema.Struct({ kind: Schema.Literal("steer"), run: RunRef }),
+]);
+export type QueueDestination = typeof QueueDestination.Type;
+export const PromoteQueuedInput = Schema.Struct({
+  session: SessionRef,
+  id: QueuedRef,
+  to: QueueDestination,
+});
 export const QueueOutcome = Outcome(Schema.Null);
 export const StageAssetInput = Schema.Struct({
   name: Schema.NonEmptyString,

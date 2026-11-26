@@ -75,7 +75,7 @@ SessionView += {
 
 AgentHandle += {
   editQueued(input: MessageDraft & { session: SessionRef; id: QueuedRef; draftRevision: string }): Outcome<void>
-  promoteQueued(input: { session: SessionRef; id: QueuedRef }): Outcome<void>   // steer it into the active run, or start it when idle
+  promoteQueued(input: { session: SessionRef; id: QueuedRef; to: { kind: "start" } | { kind: "steer"; run: RunRef } }): Outcome<void>   // `to` is what the composer observed in `delivery`; a changed run is refused `stale`
 }
 
 AssetPort {   // Pe-owned, separate from agent acts
