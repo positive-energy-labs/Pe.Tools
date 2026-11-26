@@ -449,7 +449,10 @@ export const peRoutesLayer = (
       const runs = yield* RunRegistry;
       const captures = Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore));
       const telemetry = yield* ReceiptExport;
-      const engine = yield* openHostEngine(hostBaseUrl);
+      const inputs = Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext));
+      // A recording reads its own inputs and never connects to the machine's session store.
+      const engine =
+        inputs && inputs.lane.kind !== "live" ? undefined : yield* openHostEngine(hostBaseUrl);
       const mount = makeHostPeRoutes(
         hostBaseUrl,
         bridge,
@@ -474,9 +477,11 @@ export const peRoutesLayer = (
         plugins,
         shell,
         inventoryInput,
-      } = yield* mount.pipe(
-        Effect.provideService(AgentSettingsDoor, yield* makeAgentSettingsDoor(engine.settings)),
-      );
+      } = yield* engine
+        ? mount.pipe(
+            Effect.provideService(AgentSettingsDoor, yield* makeAgentSettingsDoor(engine.settings)),
+          )
+        : mount;
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
       const machineContext = yield* Layer.build(
         MachineOwner.layer(machineSpec.sources, machineSpec.options),
@@ -546,9 +551,9 @@ export const peRoutesLayer = (
       yield* addPeHttpRoutes(
         router,
         handlers,
-        Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext)),
+        inputs,
         routes.agentSettings,
-        {
+        engine && {
           ...engine,
           handle: {
             ...engine.handle,

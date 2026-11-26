@@ -232,9 +232,6 @@ importers:
       '@pe/mcps':
         specifier: workspace:*
         version: link:../../packages/mcps
-      '@pe/runtime':
-        specifier: workspace:*
-        version: link:../../packages/runtime
       gunshi:
         specifier: ^0.29.5
         version: 0.29.5

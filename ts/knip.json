@@ -15,9 +15,7 @@
     "bumpp",
     "jiti",
     "@opentui/solid",
-    "@family-fixtures/.*",
-    "@agentclientprotocol/claude-agent-acp",
-    "@agentclientprotocol/codex-acp"
+    "@family-fixtures/.*"
   ],
   "workspaces": {
     ".": {
@@ -38,7 +36,6 @@
         "src/index.ts",
         "src/dev.ts",
         "scripts/*.{ts,mjs}",
-        "tests/fake-acp-agent.mjs",
         "tests/native-recordings/record-view-image.ts"
       ]
     },

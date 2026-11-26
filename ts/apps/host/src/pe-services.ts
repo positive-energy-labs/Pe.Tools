@@ -24,8 +24,8 @@ import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe
 import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { createCapabilityCatalogSource, createRouteRegistrations } from "@pe/mcps";
 import { Cause, Effect, Exit, FiberSet, Scheduler } from "effect";
-import { unwatchFile, watchFile } from "node:fs";
-import { notices as storedNotices } from "@pe/host-contracts/kinds";
+import { existsSync, unwatchFile, watchFile } from "node:fs";
+import { note, notices as storedNotices, sha256Hex } from "@pe/host-contracts/kinds";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { PictureCaptureStore } from "./captures-route.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
@@ -98,8 +98,6 @@ function* hostPeRoutes(
   const pictures = yield* PictureCaptureStore;
   const inputContext = yield* Effect.serviceOption(HostInputContext);
   const agentSettings = yield* Effect.serviceOption(AgentSettingsDoor);
-  // Host startup prepares this fixed machine-state directory before any harness can spawn.
-  const worldRoot = hostState().agent;
   // Unbound is a working state (ADR 0037 rule 2): the host starts, and the feed says where it looked.
   const rootsOwner = acquireContentRoots();
   yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
@@ -157,6 +155,19 @@ function* hostPeRoutes(
     },
     (ref) => rows.some((row) => row.ref === ref),
   );
+  if (engine) {
+    const previousArchive = hostState().harnessThreads;
+    if (existsSync(previousArchive)) {
+      const reason = "Earlier Pea conversations are kept on this computer. New sessions use T3.";
+      note(hostState(), {
+        class: "keep",
+        place: "Earlier Pea conversations",
+        path: previousArchive,
+        sha256: sha256Hex(reason),
+        reason,
+      });
+    }
+  }
   hostWork?.pointers?.bind(sessions.pointers);
   let rosterReady = false;
   const roster = () => rows;

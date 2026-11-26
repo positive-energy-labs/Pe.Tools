@@ -263,7 +263,7 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
   expect(by["thread:cut:u1"]?.act).toEqual({ kind: "resume", threadId: "cut" });
   expect(by["thread:died:u1"]).toMatchObject({
     verb: "failed",
-    says: "The run failed.",
+    says: "The run failed",
   });
   expect(by["thread:done:u1"]).toMatchObject({
     verb: "done",
@@ -354,7 +354,7 @@ test("revisions are the sources' own: a restarted host builds the same revisions
   expect(buildRuns(sources, NOW + 1).map((row) => row.revision)).toEqual(
     first.map((row) => row.revision),
   );
-  expect(first.map((row) => row.revision)).toEqual([1, 5]);
+  expect(first.map((row) => row.revision)).toEqual([Date.parse(at), 5]);
 });
 
 test("Run attribution and thread identity come from the receipt, along with its revision", () => {

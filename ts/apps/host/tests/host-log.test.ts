@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "vite-plus/test";
 import { readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { HarnessEvent, HostEvent } from "@pe/agent-contracts";
+import type { HostEvent } from "@pe/agent-contracts";
 import { HostLog } from "../src/host-log.ts";
 
 const dirs: string[] = [];
@@ -19,7 +19,7 @@ const dir = () => {
 const said = (thread: string, seq: number, text = `t${seq}`): HostEvent => ({
   kind: "thread",
   thread,
-  event: { seq, at: new Date().toISOString(), kind: "title_changed", title: text } as HarnessEvent,
+  event: { seq, at: new Date().toISOString(), kind: "title_changed", title: text },
 });
 
 test("retention drops whole old segments; a cursor below the floor reads as a gap", () => {

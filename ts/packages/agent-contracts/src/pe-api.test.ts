@@ -27,9 +27,9 @@ describe("the declared host door", () => {
       ),
     );
     await expect(
-      client.call("thread.fork", { params: { id: "t" }, body: {} }),
+      client.call("agent-session.fork", { body: { session: "t" } }),
     ).rejects.toMatchObject({ status: 409, message: "Fork after the running turn ends" });
-    expect(matchPeRoute("POST", "/pe/threads/t/fork")?.id).toBe("thread.fork");
+    expect(matchPeRoute("POST", "/pe/agent-sessions/fork")?.id).toBe("agent-session.fork");
   });
   it("access-085: every route has schemas, principal, permission and a unique method/path", () => {
     const signatures = Object.values(peRoutes).map((r) => `${r.method} ${r.path}`);
@@ -43,7 +43,7 @@ describe("the declared host door", () => {
     }
   });
   it("access-084: administration and grant policy are declared on the route", () => {
-    expect(peRoutes["provider.login"].permission).toBe("admin");
+    expect(peRoutes["agent-settings.act"].permission).toBe("admin");
     expect(peRoutes["plugin.update"].permission).toBe("admin");
     // One capability, one path: turning a Pod off is plugin.update; there is no DELETE door.
     expect("plugin.remove" in peRoutes).toBe(false);
@@ -78,10 +78,10 @@ it("host registrations cannot add a Pe route outside the table", () => {
     const source = readFileSync(join(host, file), "utf8");
     expect(source).not.toMatch(/(?:router\.add|HttpRouter\.add)\([^\n]*["']\/pe\//);
   }
-  for (const file of ["harness/threads.ts", "harness/providers.ts"]) {
+  for (const file of ["pe-services.ts", "engine/host.ts"]) {
     const source = readFileSync(join(host, file), "utf8");
     for (const match of source.matchAll(
-      /(?:case |declared.id === )"((?:thread|threads|scope|provider|providers|access)\.[^"]+)"/g,
+      /(?:case |route\?\.id === )"((?:agent-session|thread|threads|scope)\.[^"]+)"/g,
     )) {
       expect(Object.hasOwn(peRoutes, match[1]!)).toBe(true);
     }
@@ -101,7 +101,7 @@ it("dynamic callers can consume declared streams and assets without JSON decodin
 it("the server refuses invalid input before dispatch and invalid output before publication", async () => {
   let called = false;
   const invalid = await servePeRoute(
-    new Request("http://host/pe/threads/t/queue", { method: "POST", body: "{}" }),
+    new Request("http://host/pe/agent-sessions/send", { method: "POST", body: "{}" }),
     async () => {
       called = true;
       return Response.json({ ok: true });
@@ -109,7 +109,7 @@ it("the server refuses invalid input before dispatch and invalid output before p
   );
   expect(called).toBe(false);
   expect(await invalid.json()).toMatchObject({ error: { code: "route.input" } });
-  const output = await servePeRoute(new Request("http://host/pe/threads"), async () =>
+  const output = await servePeRoute(new Request("http://host/pe/plugins"), async () =>
     Response.json({}),
   );
   expect(output.status).toBe(500);
@@ -140,7 +140,7 @@ it("admission metadata: one explicit permission per route, and share stays local
     expect(typeof route.permission).toBe("string");
     expect(typeof route.localOnly).toBe("boolean");
   }
-  expect(peRoutes["providers.add"]).toMatchObject({
+  expect(peRoutes["agent-settings.act"]).toMatchObject({
     principal: "human",
     permission: "admin",
     localOnly: false,

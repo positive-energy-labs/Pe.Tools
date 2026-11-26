@@ -129,6 +129,19 @@ function storedRow(
       refusal: "This version no longer reads this folder",
       detail: notice.path,
     };
+  if (notice.place === "Earlier Pea conversations")
+    return {
+      key: `stored:${notice.path}:${notice.sha256}`,
+      group: "unread",
+      revision: 0,
+      verb: "kept",
+      what: notice.place,
+      where: "this computer",
+      says: notice.reason,
+      at: notice.at,
+      url: null,
+      detail: notice.path,
+    };
   if (notice.place === SETTING_WRITE_PLACE)
     return {
       key: `stored:${notice.path}:${notice.sha256}`,

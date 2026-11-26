@@ -29,7 +29,6 @@ import type {
   MachineLeg,
   MachineReadingLeg,
   MachinePeer,
-  MachineProvider,
   MachineSession,
   MachineShare,
 } from "@pe/agent-contracts";
