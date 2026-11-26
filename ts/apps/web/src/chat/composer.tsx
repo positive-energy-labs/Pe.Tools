@@ -1,15 +1,8 @@
 import { mentionWord, MENTION_KINDS } from "#/workbench/mention-kind";
-import { listOf } from "@pe/kit/lang/collection";
 // The thread's composer: fills the one `Composer` box with attachments, slash and `@` menus and
 // the pickers. Logic lives in the hooks and `useSend`.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowUp, GitFork, Paperclip, Square } from "lucide-react";
-import {
-  capabilityCatalogSchema,
-  type Capability,
-  type CapabilityCatalog,
-  type Machine,
-} from "@pe/agent-contracts";
 import { FirstOpenCard, ProviderRepair } from "#/chat/first-open";
 import { isReady } from "#/workbench/provider/providers";
 import { KeyScope, ScopeKeys, type ScopeKey } from "@pe/kit/keys";
@@ -22,34 +15,16 @@ import {
 } from "@pe/agent-contracts/chat-state";
 import { ListPopup } from "@pe/kit/lang/list-popup";
 import { useSend, type ChatHandle } from "#/chat/composer-head";
-import { chatReading } from "./owner-ports";
 import { Composer, ComposerFrame } from "#/components/lang/conversation";
 import { Button } from "@pe/kit/lang/button";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { MentionChip } from "@pe/kit/lang/chip";
-import { previousOf } from "#/host/resource-state";
 import { AssetReel, referModel, threadAssets } from "./asset-reel";
+import { useComposerMentions } from "./composer-mentions";
 import { AttachmentChip } from "./attachment-chip";
 import { useAttachments } from "./use-attachments";
 import { useSlashMenu, type SlashCommand } from "./use-slash-menu";
-import {
-  dropMention,
-  liveCatalog,
-  MENTION_GROUP_CAP,
-  mentionFace,
-  useMentions,
-  withText,
-} from "./use-mentions";
-
-// N6: every visited thread mounts a composer and the machine Reading moves often; the catalog is
-// parsed once per capabilities Reading, not per composer and per machine tick.
-const parsedCatalogs = new WeakMap<object, CapabilityCatalog | undefined>();
-function parseCatalog(raw: unknown): CapabilityCatalog | undefined {
-  if (typeof raw !== "object" || raw === null) return undefined;
-  if (!parsedCatalogs.has(raw))
-    parsedCatalogs.set(raw, capabilityCatalogSchema.safeParse(raw).data);
-  return parsedCatalogs.get(raw);
-}
+import { dropMention, withText } from "./use-mentions";
 
 /** The route handle's Enter runs Send scoped to this draft; `work` is the box's top section (live
  * asks, edit Work), `pickers` the provider and document pickers, `state` the run's. */
@@ -120,11 +95,7 @@ export function ThreadComposer({
     return () => cancelAnimationFrame(frame);
   }, [area]);
   const form = area?.form ?? null;
-  // Documents come from the live inventory, never the catalog read at mount.
-  const machine = previousOf(chatReading<Machine>(handle, "machine"));
-  const read = parseCatalog(previousOf(chatReading(handle, "capabilities")));
-  const catalog = useMemo(() => read && machine && liveCatalog(read, machine), [read, machine]);
-  const mentions = useMentions(draft, setDraft, catalog, area, slash.open);
+  const mentions = useComposerMentions(handle, draft, setDraft, area, slash.open);
   const setText = (text: string) => setDraft((previous) => withText(previous, text));
   const sendCurrent = () => void send.run();
   const SkillIcon = MENTION_KINDS.skill.icon;
@@ -194,40 +165,7 @@ export function ThreadComposer({
             drop={files.dropProps}
             menus={
               <>
-                <ListPopup<Capability>
-                  anchor="caret"
-                  caret={form}
-                  side="top"
-                  owner={area}
-                  open={mentions.open}
-                  onOpenChange={(open) => (open ? undefined : mentions.dismiss())}
-                  query={mentions.query}
-                  onCollection={mentions.bind}
-                  aria-label="Mentions"
-                  {...listOf(chatReading(handle, "capabilities"), () => mentions.rows)}
-                  keyOf={(row) => row.key}
-                  labelOf={(row) => row.title}
-                  groupOf={(row) => MENTION_KINDS[row.kind].group}
-                  groupCap={MENTION_GROUP_CAP}
-                  empty="nothing to mention"
-                  maxHeight="min(20rem, 45dvh)"
-                  onPick={mentions.pick}
-                  detail={(row) => catalog && mentionFace(row, catalog).detail}
-                  row={(row) => {
-                    const Icon = MENTION_KINDS[row.kind].icon;
-                    const face = catalog && mentionFace(row, catalog);
-                    return {
-                      lead: <Icon aria-hidden />,
-                      label: face?.title ?? row.title,
-                      aside: face?.mono ? (
-                        <span className="face-mono">{face.fact}</span>
-                      ) : (
-                        face?.fact
-                      ),
-                      title: row.key,
-                    };
-                  }}
-                />
+                {mentions.menu}
                 <ListPopup<SlashCommand>
                   // Above the whole composer, never over its work or text.
                   anchor="caret"

@@ -1,0 +1,265 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { RegistryContext } from "@effect/atom-react";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { DateTime, Schema } from "effect";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { readingKey, threadSearchDefault } from "@pe/agent-contracts";
+import {
+  ItemRef,
+  QueuedRef,
+  SessionItemUpdate,
+  SessionRef,
+  SessionRow,
+  SessionView,
+} from "@pe/agent-contracts/pea-session";
+import { peReadings, type Readings } from "../host/resource-stream";
+import { PaneActionSlots, usePaneActionSlot } from "#/shell/contributions";
+import { ChatDrawing, ThreadsDrawing } from "./chat-drawing";
+import type { ChatHandle } from "./route";
+
+const door = vi.hoisted(() => vi.fn());
+vi.mock("#/host/pe-client", () => ({ peClient: { call: door } }));
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+test("T3 pane sends, renders a running turn, edits its queue, and reopens the parent's draft", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  const parent = SessionRef.make("parent");
+  const child = SessionRef.make("child");
+  const run = { thread: parent, turn: "first-run" };
+  const queued = QueuedRef.make("queued");
+  const children = [
+    { ref: child, title: "Duct study", phase: "running", kind: "subagent" },
+  ] as const;
+  const snapshotOf = (ref: SessionRef, extra?: Partial<SessionView>): SessionView => ({
+    ref,
+    title: "Project conversation",
+    lineage: { root: parent },
+    model: { provider: "codex", model: "fixture" },
+    runs: [],
+    queue: [],
+    items: [],
+    children: [],
+    background: [],
+    delivery: { busy: false },
+    queueHeld: false,
+    ...extra,
+  });
+  const sessions = new Map([
+    [parent, snapshotOf(parent)],
+    [
+      child,
+      snapshotOf(child, {
+        title: "Duct study",
+        lineage: { root: parent, parent },
+        items: [{ kind: "notice", ref: ItemRef.make("child-note"), text: "Child transcript" }],
+      }),
+    ],
+  ]);
+  const roster = Schema.encodeSync(Schema.Array(SessionRow))([
+    {
+      ref: parent,
+      title: "Project conversation",
+      root: parent,
+      kind: "thread",
+      phase: "idle",
+      updatedAt: DateTime.makeUnsafe(0),
+      archived: false,
+    },
+    {
+      ref: child,
+      title: "Duct study",
+      root: parent,
+      parent,
+      kind: "subagent",
+      phase: "running",
+      updatedAt: DateTime.makeUnsafe(1),
+      archived: false,
+    },
+  ]);
+  type Accept = Parameters<Readings["subscribe"]>[1];
+  const subscribers = new Map<string, Set<Accept>>();
+  const encode = Schema.encodeSync(SessionView);
+  const stream = vi.spyOn(peReadings, "subscribe").mockImplementation((request, accept) => {
+    const key = readingKey(request);
+    const listeners = subscribers.get(key) ?? new Set<Accept>();
+    subscribers.set(key, listeners);
+    listeners.add(accept);
+    if (request.kind === "agent-sessions") accept({ key, kind: "snapshot", value: roster });
+    if (request.kind === "agent-session")
+      accept({ key, kind: "snapshot", value: encode(sessions.get(request.session)!) });
+    return () => {
+      listeners.delete(accept);
+    };
+  });
+  const key = readingKey({ kind: "agent-session", session: parent });
+  const emit = (frame: Parameters<Accept>[0]) => {
+    for (const accept of subscribers.get(key) ?? []) accept(frame);
+  };
+  const publish = (delta: Partial<SessionView>) => {
+    const next = { ...sessions.get(parent)!, ...delta };
+    sessions.set(parent, next);
+    emit({ key, kind: "snapshot", value: encode(next) });
+  };
+  door.mockImplementation(async (id: string, { body }) => {
+    if (id === "agent-session.send" && body.mode === "auto") {
+      publish({
+        delivery: { busy: true, steerBlocked: false, run },
+        runs: [{ ref: run, phase: "running" }],
+        children,
+        background: [{ id: "task", title: "Takeoff", phase: "waiting" }],
+      });
+      emit({
+        key,
+        kind: "event",
+        value: Schema.encodeSync(SessionItemUpdate)({
+          kind: "item",
+          ordinal: 0,
+          item: {
+            kind: "assistant",
+            ref: ItemRef.make("reply"),
+            run,
+            text: "Working on the design",
+            streaming: true,
+          },
+        }),
+      });
+      return { ok: true, value: { session: parent, run } };
+    }
+    if (id === "agent-session.send" && body.mode === "queue") {
+      publish({
+        runs: [
+          { ref: run, phase: "running" },
+          { ref: { thread: parent, turn: queued }, phase: "queued" },
+        ],
+        queue: [{ id: queued, text: body.text, attachments: [], context: {} }],
+      });
+      return { ok: true, value: { session: parent, queued } };
+    }
+    if (id === "agent-session.edit-queued") {
+      publish({ queue: [{ id: queued, text: body.text, attachments: [], context: {} }] });
+      return { ok: true, value: null };
+    }
+    throw Error(`Unexpected door ${id}`);
+  });
+
+  const handle = {
+    value: { state: "ready", value: {} },
+    page: { read: () => ({ threadSearch: threadSearchDefault(), threadSort: "" }), query() {} },
+  } as unknown as ChatHandle;
+  const registry = AtomRegistry.make();
+  function Drawings() {
+    const slot = usePaneActionSlot();
+    return (
+      <>
+        <header>
+          {slot("threads")}
+          {slot("chat")}
+        </header>
+        <aside>
+          <ThreadsDrawing ctx={handle} />
+        </aside>
+        <main>
+          <ChatDrawing ctx={handle} />
+        </main>
+      </>
+    );
+  }
+  const router = createRouter({
+    routeTree: createRootRoute({
+      validateSearch: (raw) => ({
+        thread: typeof raw.thread === "string" ? raw.thread : undefined,
+      }),
+      component: () => (
+        <RegistryContext.Provider value={registry}>
+          <PaneActionSlots>
+            <Drawings />
+          </PaneActionSlots>
+        </RegistryContext.Provider>
+      ),
+    }),
+    history: createMemoryHistory({ initialEntries: ["/?thread=parent"] }),
+  });
+
+  try {
+    await router.load();
+    render(<RouterProvider router={router} />);
+    await waitFor(() =>
+      expect(stream.mock.calls.map(([request]) => request.kind)).toContain("agent-sessions"),
+    );
+    const message = await screen.findByRole("textbox", { name: "Message" });
+    fireEvent.change(message, { target: { value: "Inspect the duct layout" } });
+    fireEvent.keyDown(message, { key: "Enter" });
+    expect(await screen.findByText("Working on the design")).toBeTruthy();
+    expect(screen.getAllByRole("status").some((status) => status.textContent === "running")).toBe(
+      true,
+    );
+    expect(screen.getByRole("list", { name: "Background tasks" }).textContent).toContain(
+      "Takeoffwaiting",
+    );
+    await waitFor(() => expect((message as HTMLTextAreaElement).value).toBe(""));
+
+    fireEvent.change(message, { target: { value: "Second message" } });
+    expect(screen.getByRole("button", { name: "Steer" })).toBeTruthy();
+    fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
+    fireEvent.keyUp(message, { key: "Control" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Edit queued message: Second message" }),
+    );
+    expect(screen.getAllByRole("status").some((status) => status.textContent === "running")).toBe(
+      true,
+    );
+    await waitFor(() => expect((message as HTMLTextAreaElement).value).toBe("Second message"));
+    fireEvent.change(message, { target: { value: "Revised queued message" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: "Edit queued message: Revised queued message" });
+    await waitFor(() => expect((message as HTMLTextAreaElement).value).toBe(""));
+
+    fireEvent.change(message, { target: { value: "Unsent parent draft" } });
+    fireEvent.click(await screen.findByRole("option", { name: /Duct study/ }));
+    expect(await screen.findByText("Child transcript")).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
+      "",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Parent session" }));
+    await waitFor(() => {
+      expect(router.state.location.search.thread).toBe(parent);
+      expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
+        "Unsent parent draft",
+      );
+    });
+    expect(
+      stream.mock.calls.some(
+        ([request]) => request.kind === "agent-session" && request.session === child,
+      ),
+    ).toBe(true);
+    expect(door.mock.calls.map(([id]) => id)).toEqual([
+      "agent-session.send",
+      "agent-session.send",
+      "agent-session.edit-queued",
+    ]);
+  } finally {
+    act(cleanup);
+    registry.dispose();
+    door.mockReset();
+  }
+});

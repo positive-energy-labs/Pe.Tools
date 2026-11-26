@@ -1,3 +1,5 @@
+import { EmptyState } from "@pe/kit/lang/empty";
+import type { Item, SessionView } from "@pe/agent-contracts/pea-session";
 import { deepEqual } from "@tanstack/react-router";
 import { EndpointError } from "./endpoint-error";
 import {
@@ -38,8 +40,6 @@ import {
   type ToolCall,
   formatBytes,
 } from "@pe/agent-contracts/chat-state";
-import { Markdown } from "./prose";
-import { Code, stringify } from "@pe/kit/lang/code";
 import { actionCall, proposedRecord } from "./chat-plugins";
 import { ActionLine, ProposedLine } from "./record-lines";
 import { Button } from "@pe/kit/lang/button";
@@ -58,14 +58,16 @@ import {
   type RunPart,
   type Segment,
 } from "./conversation-sequences";
+import { TooltipHint } from "@pe/kit/lang/tooltip";
+import { NativeReadingReferences } from "#/revit/reading-references";
 import {
   ConversationBody,
   MessageBubble,
   MessageHead,
   ToolStatus,
 } from "#/components/lang/conversation";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { NativeReadingReferences } from "#/revit/reading-references";
+import { Code, stringify } from "@pe/kit/lang/code";
+import { Markdown } from "./prose";
 import { useTurnSubjects, type TurnSubjects } from "./turn-names";
 
 type RegisterMoment = (id: string, el: HTMLElement | null) => void;
@@ -691,3 +693,90 @@ const ToolCallPart = memo(
   },
   (prev, next) => deepEqual(prev, next),
 );
+
+export function SessionMoments({ session }: { session?: SessionView }) {
+  if (!session?.items.length)
+    return (
+      <EmptyState story="scope" exit="ask below or choose a thread">
+        No messages yet
+      </EmptyState>
+    );
+
+  return session.items.map((item, index, items) => (
+    <SessionMoment
+      key={item.ref}
+      item={item}
+      provider={session.model.provider}
+      continued={items[index - 1]?.kind === item.kind}
+    />
+  ));
+}
+
+function SessionMoment({
+  item,
+  provider,
+  continued,
+}: {
+  item: Item;
+  provider: string;
+  continued: boolean;
+}) {
+  switch (item.kind) {
+    case "user":
+    case "assistant": {
+      const role = item.kind;
+      return (
+        <ConversationBody role={role}>
+          {continued ? null : <MessageHead role={role} harness={provider} />}
+          {role === "user" ? (
+            <MessageBubble>
+              {item.text ? <Markdown text={item.text} /> : null}
+              {item.attachments.length ? (
+                <span>
+                  {item.attachments.length}{" "}
+                  {item.attachments.length === 1 ? "attachment" : "attachments"}
+                </span>
+              ) : null}
+            </MessageBubble>
+          ) : (
+            <Markdown text={item.text} />
+          )}
+        </ConversationBody>
+      );
+    }
+    case "reasoning":
+      return (
+        <details>
+          <summary>Reasoning</summary>
+          <Markdown text={item.text} />
+        </details>
+      );
+    case "plan":
+      return (
+        <ul aria-label="Plan">
+          {item.steps.map((step, index) => (
+            <li key={index}>
+              {step.done ? "✓ " : "○ "}
+              {step.text}
+            </li>
+          ))}
+        </ul>
+      );
+    case "notice":
+      return <p role="status">{item.text}</p>;
+    case "tool":
+      return (
+        <details>
+          <summary>
+            {item.title} <ToolStatus state={item.phase === "running" ? "working" : item.phase} />
+          </summary>
+          {item.input === undefined ? null : (
+            <Code code={stringify(item.input)} lang="json" title="in" />
+          )}
+          {item.output === undefined ? null : (
+            <Code code={stringify(item.output)} lang="json" title="out" />
+          )}
+        </details>
+      );
+  }
+}

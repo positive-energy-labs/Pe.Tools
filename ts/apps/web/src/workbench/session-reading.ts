@@ -1,0 +1,114 @@
+import { useMemo } from "react";
+import { useAtomValue } from "@effect/atom-react";
+import type { Reading } from "@pe/agent-contracts";
+import {
+  SessionItemUpdate,
+  SessionRow,
+  SessionView,
+  type SessionRef,
+} from "@pe/agent-contracts/pea-session";
+import { Schema } from "effect";
+import * as Atom from "effect/reactivity/Atom";
+import { useEnvironmentAccess } from "#/host/environment-state";
+import { previousOf, useReading } from "#/host/resource-state";
+import { peReadings } from "#/host/resource-stream";
+
+const rosterRequest = { kind: "agent-sessions" } as const;
+const decodeRoster = Schema.decodeUnknownOption(Schema.Array(SessionRow));
+const decodeSession = Schema.decodeUnknownOption(SessionView);
+const decodeItem = Schema.decodeUnknownOption(SessionItemUpdate);
+
+export function useSessionRoster() {
+  const { remote } = useEnvironmentAccess();
+  const reading = useReading(remote ? rosterRequest : null, peReadings);
+  const observed = previousOf(reading);
+  const result = useMemo(() => decodeRoster(observed), [observed]);
+  const rows = result._tag === "Some" ? result.value : undefined;
+  // ADR 0040: delete engine selection at cutover.
+  const engine =
+    !remote || (reading.state === "failed" && reading.message === "The session engine is disabled")
+      ? "acp"
+      : rows || reading.state === "ready"
+        ? "t3"
+        : reading.state === "failed"
+          ? "unavailable"
+          : "loading";
+  return { engine, rows: rows ?? [], reading };
+}
+
+const absent = Atom.make<Reading<SessionView>>({ state: "absent" });
+const family = Atom.family((session: SessionRef) =>
+  Atom.make<Reading<SessionView>>((get) => {
+    const request = { kind: "agent-session", session } as const;
+    let reading: Reading<SessionView> = {
+      state: "loading",
+      requestId: session,
+      deadline: Date.now() + 30_000,
+    };
+    let subscribed = false;
+    const publish = (next: Reading<SessionView>) => {
+      reading = next;
+      if (subscribed) get.setSelf(next);
+    };
+    const failure = (message: string) =>
+      publish({ state: "failed", message, previous: previousOf(reading) });
+    const timeout = setTimeout(() => failure("The session reading timed out"), 30_000);
+    const release = peReadings.subscribe(request, (frame) => {
+      switch (frame.kind) {
+        case "snapshot": {
+          const decoded = decodeSession(frame.value);
+          if (decoded._tag === "None" || decoded.value.ref !== session) {
+            clearTimeout(timeout);
+            failure("The session reading does not match this session");
+          } else if (frame.stale) {
+            publish({ state: "stale", previous: decoded.value, reason: "disconnected" });
+          } else {
+            clearTimeout(timeout);
+            publish({ state: "ready", observation: decoded.value });
+          }
+          return;
+        }
+        case "event": {
+          if (reading.state !== "ready") return;
+          const decoded = decodeItem(frame.value);
+          if (decoded._tag === "None") {
+            peReadings.dirty(request, "subject");
+            return;
+          }
+          const { item, ordinal } = decoded.value;
+          const items = [...reading.observation.items];
+          const at = items.findIndex(({ ref }) => ref === item.ref);
+          if (at >= 0) items[at] = item;
+          else items.splice(Math.max(0, ordinal), 0, item);
+          publish({ state: "ready", observation: { ...reading.observation, items } });
+          return;
+        }
+        case "failure":
+          clearTimeout(timeout);
+          failure(frame.error);
+          return;
+        case "gap":
+        case "stale": {
+          const previous = previousOf(reading);
+          if (previous)
+            publish({
+              state: "stale",
+              previous,
+              reason: frame.kind === "gap" ? "gap" : "disconnected",
+            });
+          if (frame.kind === "gap") peReadings.dirty(request, "subject");
+        }
+      }
+    });
+    subscribed = true;
+    get.addFinalizer(() => {
+      clearTimeout(timeout);
+      release();
+    });
+    return reading;
+  }).pipe(Atom.setIdleTTL(0)),
+);
+
+export const sessionAtom = (session: SessionRef | undefined) =>
+  session ? family(session) : absent;
+export const useSession = (session: SessionRef | undefined) => useAtomValue(sessionAtom(session));
