@@ -1,4 +1,4 @@
-import { readingRequestSchema, shellActSchema } from "@pe/agent-contracts";
+import { canonicalPlace, readingRequestSchema, shellActSchema } from "@pe/agent-contracts";
 import { memoryLanding } from "@pe/runtime";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { expect, test } from "vite-plus/test";
@@ -43,6 +43,7 @@ const owner = (persist = () => {}) =>
       seen: {},
     },
     persist,
+    admittedRoutes: () => [{ key: "plans", address: "/plans" }],
   });
 const roster = (key = fromKey, events = [] as (typeof lineage)[]) => ({
   documents: [{ key, fence: key === fromKey ? fromFence : toFence }],
@@ -642,8 +643,7 @@ test("the shell contract retires the independent notices Reading and notice snoo
   ).toBe(false);
 });
 
-test("the HTTP door rejects old list replacements and returns the enrolled Place", async () => {
-  const shell = owner();
+function placeEndpoint(shell: ShellState) {
   const app = createPeRoutes({
     shell,
     registrations: [],
@@ -654,7 +654,7 @@ test("the HTTP door rejects old list replacements and returns the enrolled Place
       setState: async () => {},
     },
   });
-  const put = (body: unknown) =>
+  return (body: unknown) =>
     servePeRoute(
       new Request("http://host/pe/places", {
         method: "PUT",
@@ -663,6 +663,11 @@ test("the HTTP door rejects old list replacements and returns the enrolled Place
       }),
       app.fetch,
     );
+}
+
+test("the HTTP door rejects old list replacements and returns the enrolled Place", async () => {
+  const shell = owner();
+  const put = placeEndpoint(shell);
   expect((await put({ places: [] })).status).toBe(400);
   const before = shell.read().Places.basis;
   const response = await put({ kind: "enroll-place", reads: {}, place: tab, mode: "reuse" });
@@ -678,4 +683,49 @@ test("the HTTP door rejects old list replacements and returns the enrolled Place
     ).status,
   ).toBe(400);
   expect(places(shell).places).toEqual([tab]);
+});
+
+test("the HTTP Place door canonicalizes enrollments and retargets before persisting", async () => {
+  const shell = owner();
+  const put = placeEndpoint(shell);
+  const link = "/plans?view=%22Level+2%22&target=project%3Afile%3Ato";
+  const windowSearch = "shell=tray&desk=whole&facing=settings";
+  const canonical = { ...tab, link };
+  const enroll = (link: string) =>
+    put({ kind: "enroll-place", reads: {}, place: { ...tab, link }, mode: "reuse" });
+  const before = shell.read().Places.basis;
+
+  for (const invalid of ["/elsewhere", "/plans?thread=elsewhere", "http://["]) {
+    const expected = canonicalPlace(tab.route, invalid, "/plans");
+    const response = await enroll(invalid);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      kind: "refused",
+      reason: "invalid-place-link",
+      error: expected.ok ? undefined : expected.error,
+    });
+  }
+  expect(shell.read().Places.basis).toEqual(before);
+  expect(places(shell).places).toEqual([]);
+
+  const saved = await enroll(`${link}&${windowSearch}`);
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toMatchObject({ kind: "place-saved", place: canonical });
+  expect(places(shell).places).toEqual([canonical]);
+  expect(await (await enroll(link)).json()).toMatchObject({
+    kind: "place-saved",
+    place: canonical,
+  });
+
+  const retarget = (link: string) =>
+    put({ kind: "retarget-place", reads: {}, prior: canonical, link, at: tab.at });
+  const refused = await retarget("/plans?thread=elsewhere");
+  expect(await refused.json()).toEqual({
+    kind: "refused",
+    reason: "invalid-place-link",
+    error: "a plans tab link carries no 'thread'",
+  });
+  const updated = await retarget(`/plans?view=%22Level+3%22&${windowSearch}`);
+  expect(await updated.json()).toMatchObject({ kind: "place-saved" });
+  expect(places(shell).places).toEqual([{ ...tab, link: "/plans?view=%22Level+3%22" }]);
 });

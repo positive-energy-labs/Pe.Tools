@@ -8,8 +8,8 @@ import type { Readings } from "#/host/resource-stream";
 
 const tab = {
   id: "00000000-0000-4000-8000-000000000001",
-  route: "pumps",
-  link: "/pumps",
+  route: "fans",
+  link: "/fans",
   at: "2026-11-13T00:00:00Z",
 };
 test("malformed publication metadata cannot replace the decoded host list", async () => {

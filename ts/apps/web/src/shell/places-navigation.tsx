@@ -269,7 +269,11 @@ function useNavigationInput() {
     const result = await root.actPlace(act);
     if (result.kind === "refused")
       throw Error(
-        result.reason === "place-limit" ? PLACE_LIMIT : `Places update refused (${result.reason}).`,
+        result.reason === "invalid-place-link"
+          ? result.error
+          : result.reason === "place-limit"
+            ? PLACE_LIMIT
+            : `Places update refused (${result.reason}).`,
       );
     if (lastIntent.current === attempt) setFailure(null);
     return result;

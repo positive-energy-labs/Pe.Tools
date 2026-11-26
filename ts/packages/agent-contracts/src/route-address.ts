@@ -459,7 +459,12 @@ export function canonicalPlace(route: string, link: string, registered?: string)
   // A Pod's path is its live registration's authenticated address; an unknown name has none.
   const path = builtin ? routeAddress(builtin).path : registered;
   if (!path) return { ok: false as const, error: `${route} is not a registered route` };
-  const url = new URL(link, "http://tab.invalid");
+  let url: URL;
+  try {
+    url = new URL(link, "http://tab.invalid");
+  } catch {
+    return { ok: false as const, error: "a tab link is a path and search" };
+  }
   if (url.origin !== "http://tab.invalid" || url.hash || url.pathname !== path)
     return { ok: false as const, error: `a ${route} tab links ${path}, not ${link}` };
   if (url.searchParams.has("thread"))
