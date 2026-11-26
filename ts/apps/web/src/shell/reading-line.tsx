@@ -23,8 +23,8 @@ export function absentLine(state: Absent, label = "Reading") {
 }
 
 /** A basis that failed (a Work feed failure) is damage on the pane it starves (I2): the one failure line. */
-export const failureLine = (says: string) => (
-  <OutcomeLine kind="error" label="Reading failed" says={says} />
+export const failureLine = (label: string, detail: string) => (
+  <OutcomeLine kind="error" label={label} detail={detail} />
 );
 
 /** The shell's overlay words for a present value that is not current; null for a ready or value-less state. */

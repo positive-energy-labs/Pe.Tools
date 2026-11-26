@@ -14,7 +14,7 @@ import { gateActive, reasonOf, visibleReads } from "@pe/web-kernel/route/typed-r
 import { useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { GraphLayoutView, reduceLayout } from "@pe/kit";
 import { Button } from "@pe/kit/lang/button";
-import { OutcomeDetails } from "@pe/kit/lang/outcome";
+import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { PopoverBoundary } from "@pe/kit/lang/popover";
 import { PreviewAction } from "@pe/kit/lang/write-action";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
@@ -33,6 +33,7 @@ import { AttentionDocument } from "@pe/kit/lang/attention";
 import { Notes } from "#/route/slots/findings/notes.tsx";
 import { PointerCite } from "#/shell/pointer-list.tsx";
 import { typedSubjectDoor } from "#/shell/typed-mount.ts";
+import { absentLine, failureLine } from "#/shell/reading-line";
 import { RouteBand } from "#/navigation/route-controls";
 import { leasesView } from "#/route/view-bridge";
 import { PlaceView } from "#/shell/kernel-root";
@@ -137,8 +138,14 @@ export function TypedChrome({
         <HistoryControls owner={mount} document={null} recorded={recorded} />
       </>
     ) : null);
-  const hasBand =
-    status.says || status.subjectNotice || spec.subject || spec.edits || verbs.length || timeline;
+  const failure = mount.failure();
+  const visiblePanes = orderedPanes(spec.panes).filter(
+    ([id, pane]) => (!pane.when || active(pane.when)) && !frame.solution.folded.includes(id),
+  );
+  const corePane = visiblePanes.find(([, pane]) => spec.core && pane.read === spec.core)?.[0];
+  const hasPaneData = visiblePanes.some(
+    ([, pane]) => pane.read && "value" in mount.value(pane.read),
+  );
   // A route without a host view lease publishes nothing.
   const doc =
     (currentTarget?.kind === "document" ? currentTarget.key : null) ?? `${spec.key}:unbound`;
@@ -168,22 +175,21 @@ export function TypedChrome({
               })),
             )}
           />
-          {hasBand ? (
-            <RouteBand route={spec.key}>
-              <PopoverBoundary value={frame.host}>
-                <div className="min-w-0 [&>[data-slot=situation-band]]:flex-wrap [&_[data-slot=situation-alerts]]:min-w-0 [&_[data-slot=shell-timeline]]:min-w-min [&_[data-slot=shell-timeline-controls]]:shrink-0">
-                  <SituationBand
-                    context={<BandContext mount={mount} />}
-                    alerts={<BandAlerts mount={mount} status={status} />}
-                    verbs={verbs}
-                    timeline={timeline}
-                  />
-                </div>
-              </PopoverBoundary>
-            </RouteBand>
-          ) : (
+          {!status.says && (
             <span hidden aria-label="Route readiness" data-readiness={status.kind} />
           )}
+          <RouteBand route={spec.key}>
+            <PopoverBoundary value={frame.host}>
+              <div className="min-w-0 [&>[data-slot=situation-band]]:flex-wrap [&_[data-slot=situation-alerts]]:min-w-0 [&_[data-slot=shell-timeline]]:min-w-min [&_[data-slot=shell-timeline-controls]]:shrink-0">
+                <SituationBand
+                  context={<BandContext mount={mount} />}
+                  alerts={<BandAlerts mount={mount} status={status} />}
+                  verbs={verbs}
+                  timeline={timeline}
+                />
+              </div>
+            </PopoverBoundary>
+          </RouteBand>
           <div ref={frame.host} className="flex size-full min-h-0 min-w-0 flex-1 flex-col">
             <GraphLayoutView
               layout={declared}
@@ -195,20 +201,49 @@ export function TypedChrome({
               bodies={Object.fromEntries(
                 Object.entries(spec.panes).map(([id, p]) => [
                   id,
-                  (pane) =>
-                    pane(
-                      p.read && !("value" in mount.value(p.read))
-                        ? null
-                        : (mount.draw(id, (ctx) => (
-                            <TypedPane mount={mount} id={id} ctx={ctx} />
-                          )) as ReactNode),
+                  (pane) => {
+                    const value = p.read ? mount.value(p.read) : undefined;
+                    const workFailed = id === corePane ? failure : null;
+                    // 5fde6a90 repeated the refusal in every pane. One cause can starve several
+                    // panes, so each still gets a line and only the core pane explains the cause.
+                    const waitingOnCore =
+                      value?.state === "refused" && p.read === spec.core && id !== corePane;
+                    let body: ReactNode = null;
+                    if (!value || "value" in value) {
+                      body = mount.draw(id, (ctx) => (
+                        <TypedPane mount={mount} id={id} ctx={ctx} />
+                      )) as ReactNode;
+                    } else if (!workFailed) {
+                      body = waitingOnCore ? (
+                        <div data-reading="refused">
+                          <OutcomeLine kind="advisory" label={`Waiting on ${spec.name}.`} />
+                        </div>
+                      ) : (
+                        absentLine(value)
+                      );
+                    }
+                    return pane(
+                      workFailed ? (
+                        <>
+                          {failureLine(
+                            hasPaneData
+                              ? `${spec.name} couldn’t load saved changes. Editing is unavailable.`
+                              : `${spec.name} couldn’t load saved changes.`,
+                            workFailed,
+                          )}
+                          {body}
+                        </>
+                      ) : (
+                        body
+                      ),
                       {
                         ...paneFrame(p.body),
                         ground: p.ground,
                         actions: slot(id),
                         busy: visible && paneBusy(mount, p),
                       },
-                    ),
+                    );
+                  },
                 ]),
               )}
             />
@@ -238,7 +273,7 @@ type BandMount = Pick<
   owner(): { absent: boolean } | undefined;
 };
 
-/** Report read status once. A failed Work feed can leave the read panes usable. */
+/** Report route-wide status. Work failures and core refusals belong to the panes. */
 export function bandStatus(mount: BandMount, folded: readonly string[]) {
   const { spec } = mount;
   const page = mount.page.read();
@@ -272,11 +307,9 @@ export function bandStatus(mount: BandMount, folded: readonly string[]) {
   const pea = spec.key === "chat";
   const name = spec.name;
   let says: string | null = null;
-  if (failure)
-    says = hasPaneData
-      ? `${name} couldn’t load saved changes. Editing is unavailable.`
-      : `${name} couldn’t load saved changes.`;
-  else if (refused)
+  if (failure || (spec.core && mount.value(spec.core).state === "refused"))
+    return { kind: readiness.kind, says, blocked, detail: null, subjectNotice };
+  if (refused)
     says = pea
       ? "Pea couldn’t load connection information."
       : hasPaneData
@@ -323,16 +356,18 @@ function BandAlerts({
 }) {
   return (
     <>
-      <div className="min-w-0 whitespace-normal wrap-anywhere" hidden={!status.says}>
-        <span
-          role={status.blocked ? "alert" : "status"}
-          aria-label="Route readiness"
-          data-readiness={status.kind}
-        >
-          {status.says}
-        </span>
-        <OutcomeDetails detail={status.detail} />
-      </div>
+      {status.says && (
+        <div className="min-w-0 whitespace-normal wrap-anywhere">
+          <span
+            role={status.blocked ? "alert" : "status"}
+            aria-label="Route readiness"
+            data-readiness={status.kind}
+          >
+            {status.says}
+          </span>
+          <OutcomeDetails detail={status.detail} />
+        </div>
+      )}
       {status.subjectNotice ? (
         <span role="status" aria-label="Subject limit">
           {status.subjectNotice}

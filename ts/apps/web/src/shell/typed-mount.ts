@@ -73,7 +73,7 @@ import type {
 import type { Command } from "../../../../packages/agent-contracts/src/command.ts";
 import { reasonOf, refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
 import type { ReadingState } from "@pe/agent-contracts";
-import { absentLine, failureLine, retainedLine } from "./reading-line";
+import { absentLine, retainedLine } from "./reading-line";
 import { cancelAction } from "../../../../packages/mcps/src/shared/action-client";
 import { observeSubject, subjectScopeKey, type SubjectState } from "@pe/web-kernel/shell/subject";
 
@@ -1732,9 +1732,7 @@ export function mountTypedRoute(
         // A pane that names a read draws only over a present value: the shell's one line stands in for
         // reading, refused and not-yet-run, so a body never meets a missing value. A pane with no read always draws.
         const value = pane.read ? mounted.value(pane.read) : undefined;
-        // A failed basis outranks the wait it causes: the core pane says what failed, not that it is reading.
-        const failed = pane.read === spec.core ? mounted.failure() : null;
-        if (value && !("value" in value)) return failed ? failureLine(failed) : absentLine(value);
+        if (value && !("value" in value)) return absentLine(value);
         const core = mounted.value();
         const token = basis(true);
         const drawnOwners = new Map(owners);
