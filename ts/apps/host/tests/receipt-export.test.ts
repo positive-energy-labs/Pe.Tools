@@ -1,3 +1,5 @@
+import { SessionView } from "@pe/agent-contracts/pea-session";
+import { Schema } from "effect";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
@@ -10,12 +12,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { expect, test } from "vite-plus/test";
-import { receiptBodySchema, type HarnessEvent, type Receipt } from "@pe/agent-contracts";
+import { receiptBodySchema, type Receipt } from "@pe/agent-contracts";
 import {
   projectReceipt,
   createReceiptExport,
   acceptNativeProducer,
-  createThreadReceiptAdapter,
+  recordSessionRuns,
   recordUpdateFact,
   commandCodes,
   admitBuild,
@@ -289,32 +291,39 @@ test("native receipt source identity is retained, deduped, and never replaced wi
   }
 });
 
+const sentSession = () => {
+  const session = "thread:private-thread";
+  const run = { thread: session, turn: "private-turn" };
+  return Schema.decodeUnknownSync(SessionView)({
+    ref: session,
+    title: "private title",
+    lineage: { root: session },
+    model: { provider: "codex", model: "model" },
+    runs: [
+      {
+        ref: run,
+        phase: "completed",
+        startedAt: "2026-10-13T16:00:00Z",
+        endedAt: "2026-10-13T16:00:03Z",
+      },
+    ],
+    delivery: { busy: false },
+    queueHeld: false,
+    queue: [],
+    children: [],
+    background: [],
+    items: [
+      { kind: "assistant", ref: "private-reply", run, text: "private answer", streaming: false },
+    ],
+  });
+};
+
 test("thread and update adapters keep opaque joins and honest endings", async () => {
   const f = fixture();
   try {
-    const id = "private-thread";
-    const events = [
-      {
-        seq: 1,
-        at: "2026-10-13T16:00:00.000Z",
-        kind: "prompt" as const,
-        actor: { kind: "human", via: "local" } as const,
-        runActor: { kind: "pea", thread: id } as const,
-        turnId: "private-turn",
-        text: "private prompt",
-      },
-      {
-        seq: 4,
-        at: "2026-10-13T16:00:03.000Z",
-        kind: "turn_end" as const,
-        turnId: "private-turn",
-        stopReason: "end_turn",
-      },
-    ];
-    const adapter = createThreadReceiptAdapter(f.exporter, () => [
-      { id, title: "local title", events },
-    ]);
-    for (const event of events) adapter.accept(id, "local title", event);
+    const view = sentSession();
+    recordSessionRuns(f.exporter, view);
+    recordSessionRuns(f.exporter, view);
     await expect.poll(async () => (await f.journal.read({ kinds: ["turn"] })).length).toBe(2);
     const rows = await f.journal.read({ kinds: ["turn"] });
     expect(rows[0]!.join.requestId).toBe(rows[1]!.join.requestId);
@@ -360,26 +369,7 @@ test("thread and update adapters keep opaque joins and honest endings", async ()
 test("Pea's final words never reach the export", async () => {
   const f = fixture();
   try {
-    const id = "private-thread";
-    const turn = "private-turn";
-    const at = "2026-10-13T16:00:00.000Z";
-    const chunk = (seq: number, text: string) => ({
-      seq,
-      at,
-      kind: "update" as const,
-      turnId: turn,
-      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
-    });
-    const events = [
-      { seq: 1, at, kind: "prompt" as const, turnId: turn, text: "private prompt" },
-      chunk(2, "private "),
-      chunk(3, "answer"),
-      { seq: 6, at, kind: "turn_end" as const, turnId: turn, stopReason: "end_turn" },
-    ] as HarnessEvent[];
-    const adapter = createThreadReceiptAdapter(f.exporter, () => [
-      { id, title: "local title", events },
-    ]);
-    for (const event of events) adapter.accept(id, "local title", event);
+    recordSessionRuns(f.exporter, sentSession());
     await expect.poll(async () => (await f.journal.read({ kinds: ["turn"] })).length).toBe(2);
     await f.exporter.close();
     expect(JSON.stringify(f.sent)).not.toContain("private");
@@ -539,4 +529,5 @@ test("the real fatal process exits 1 with a never-settling sink after committing
     if (child.exitCode === null) child.kill();
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+  // The watchdog includes cold jiti loading. The assertion above times the exit after readiness.
+}, 60_000);

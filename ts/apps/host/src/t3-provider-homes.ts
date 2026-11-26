@@ -1,9 +1,97 @@
-import { join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { Effect, FileSystem, Schema } from "effect";
-import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
+import {
+  hostProcessIdentity,
+  productInstallLayout,
+  productPathNames,
+} from "@pe/host-contracts/contracts";
+import { checkoutLayout, sourceRootVariable } from "@pe/host-contracts/service-identity";
+import { firmHome } from "@pe/host-contracts/product-paths";
+import { hostOwnership } from "./host-ownership.ts";
 import { T3_CONTEXT_SECRET_VARIABLE, T3_PROVIDER_VARIABLE } from "@pe/runtime/context";
-import { peaMcpServer } from "./harness/adapter.ts";
-import { harnessManifest } from "./harness/manifest.ts";
+const CLAUDE_TOOLS = [
+  "Bash",
+  "PowerShell",
+  "Read",
+  "Glob",
+  "Grep",
+  "Edit",
+  "Write",
+  "NotebookEdit",
+  "Skill",
+  "WebFetch",
+  "WebSearch",
+  "ToolSearch",
+  "Agent",
+  "Task",
+  "TaskOutput",
+  "TaskStop",
+  "TodoWrite",
+  "Monitor",
+  "SendMessage",
+  // No plan mode (owner ruling 6) and no question tool (S-noask): a genuine block ends the run.
+  // Pea's own MCP is the only declared server; its resources are read through these.
+  "ListMcpResourcesTool",
+  "ReadMcpResourceTool",
+  "ReadMcpResourceDirTool",
+] as const;
+
+export const claudeProviderPolicy = {
+  tools: CLAUDE_TOOLS,
+  /** Inline `settings`: highest-precedence tier short of managed policy; user settings cannot undo it. */
+  settings: {
+    disableClaudeAiConnectors: true,
+    // An empty string hides the attribution reminder (SDK `Settings.attribution`).
+    attribution: { commit: "", pr: "", sessionUrl: false },
+    // Pea is not a git workflow: no git instructions or `gitStatus` snapshot of the world root.
+    includeGitInstructions: false,
+  },
+  /** The same switches by environment, for a CLI that ignores one door. */
+  env: {
+    ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+    CLAUDE_CODE_DISABLE_CRON: "1",
+  },
+} as const;
+
+export function peaMcpServer(
+  sourceRoot: string | null,
+  hostBaseUrl: string,
+  hostExecutable = process.execPath,
+) {
+  const ts = sourceRoot ? join(sourceRoot, checkoutLayout.ts) : null;
+  const mcp = ["mcp", "--host", hostBaseUrl];
+  const productHome = process.env[productPathNames.productHomeVariable]?.trim();
+  // The child is told the firm home this host resolved, so the two never probe to different answers.
+  const sharedRoot = firmHome().root;
+  return {
+    name: "pea",
+    command: ts
+      ? process.execPath
+      : resolve(
+          dirname(hostExecutable),
+          relative(
+            dirname(productInstallLayout["VersionedApp:host"]),
+            productInstallLayout["VersionedApp:pea"],
+          ),
+        ),
+    args: ts
+      ? [
+          join(ts, "node_modules", "jiti", "lib", "jiti-cli.mjs"),
+          join(ts, "apps", "pea", "src", "main.ts"),
+          ...mcp,
+        ]
+      : mcp,
+    env: [
+      { name: hostProcessIdentity.hostBaseUrlVariable, value: hostBaseUrl },
+      // Carry verified ownership through the MCP server's declared environment.
+      { name: "PE_LANE", value: hostOwnership.lane },
+      ...(productHome ? [{ name: productPathNames.productHomeVariable, value: productHome }] : []),
+      ...(sharedRoot ? [{ name: productPathNames.sharedRootVariable, value: sharedRoot }] : []),
+      { name: hostProcessIdentity.serviceNameVariable, value: hostOwnership.serviceName },
+      ...(sourceRoot ? [{ name: sourceRootVariable, value: sourceRoot }] : []),
+    ],
+  };
+}
 
 const header = "# Pea-managed T3 provider home";
 class ProviderHomeOccupied extends Schema.TaggedError<ProviderHomeOccupied>()(
@@ -21,12 +109,8 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
   hostBaseUrl: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
-  const pea = peaMcpServer(input.sourceRoot, input.hostBaseUrl, "");
-  const env = Object.fromEntries(
-    pea.env
-      .filter(({ name }) => name !== HOST_CONTEXT_VARIABLE)
-      .map(({ name, value }) => [name, value]),
-  );
+  const pea = peaMcpServer(input.sourceRoot, input.hostBaseUrl);
+  const env = Object.fromEntries(pea.env.map(({ name, value }) => [name, value]));
   const codexConfig = join(input.codexHome, "config.toml");
   const claudeConfig = join(input.claudeHome, "pea-mcp.json");
   const claudeSettings = join(input.claudeHome, "pea-settings.json");
@@ -79,8 +163,8 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
     },
   };
   const claudePolicy = {
-    ...harnessManifest.claude.settings,
-    env: harnessManifest.claude.env,
+    ...claudeProviderPolicy.settings,
+    env: claudeProviderPolicy.env,
   };
   yield* Effect.all(
     [input.codexHome, input.claudeHome].map((home) => fs.makeDirectory(home, { recursive: true })),
@@ -107,7 +191,7 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
       "--setting-sources",
       "project,local",
       "--tools",
-      harnessManifest.claude.tools.join(","),
+      claudeProviderPolicy.tools.join(","),
     ].join(" "),
   };
 });

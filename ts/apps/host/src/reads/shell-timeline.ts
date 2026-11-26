@@ -8,7 +8,6 @@ import {
   workKey,
   type ActionReceipt,
   type DocumentKey,
-  type HarnessEvent,
   type HostLogEntry,
   type ShellTimeline,
   type ShellTimelineActor,
@@ -31,7 +30,10 @@ export const shellTimelineRead = read(SHELL_TIMELINE_READ, {
   run: (ctx, args) => ctx.read(shellTimelineInput, args),
 });
 
-const threadMarks = new Map<HarnessEvent["kind"], readonly [ShellTimelineEvent["kind"], string]>([
+const threadMarks = new Map<
+  Extract<HostLogEntry["event"], { kind: "thread" }>["event"]["kind"],
+  readonly [ShellTimelineEvent["kind"], string]
+>([
   ["prompt", ["pea-prompt", "Prompt delivered"]],
   ["starting", ["pea-start", "Harness starting"]],
   ["waiting", ["pea-wait", "Waiting for the harness"]],

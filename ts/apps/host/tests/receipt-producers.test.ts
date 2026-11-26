@@ -252,7 +252,7 @@ test("real HTTP refusals, from admission and from a door, export refusal_count w
     for (let i = 0; !port() && i < 200; i++) await new Promise((r) => setTimeout(r, 10));
     const base = `http://127.0.0.1:${port()}`;
     // The coworker's refusal: an anonymous write is refused at admission, before any door.
-    expect((await fetch(`${base}/pe/threads`, { method: "POST" })).status).toBe(403);
+    expect((await fetch(`${base}/pe/agent-sessions/send`, { method: "POST" })).status).toBe(403);
     expect((await fetch(`${base}/pe/x`, { headers: { origin: "http://elsewhere" } })).status).toBe(
       403,
     );

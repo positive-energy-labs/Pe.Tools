@@ -24,7 +24,7 @@ interface DocumentObservation {
 export type ObserveDocument = (request: DocumentRequest) => DocumentObservation | null;
 
 /** Remembered context never participates in resolution, native consent, or turn targeting. */
-const threadWorkContextSchema = z.object({
+export const threadWorkContextSchema = z.object({
   documents: z.array(
     z.object({
       id: z.string().min(1),

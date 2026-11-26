@@ -18,7 +18,6 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
-import { writePeaCodexProjectConfig } from "../src/harness/user-shell.ts";
 import { importShippedPods } from "../src/installed-pods.ts";
 import { listPackages } from "../src/packages.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
@@ -127,7 +126,6 @@ async function bootstrap(machine: Machine, home: string) {
   await content.read();
   await content.close();
   await imported;
-  await writePeaCodexProjectConfig(agent, ["mine"]);
   await fileRouteDocumentStore(stateFixture(join(machine.state, "Work"))).setState({
     targetKey: "document:one",
     route: "pipe-systems",
@@ -212,7 +210,6 @@ test("M1: two machines bootstrap one home and leave it byte-identical apart from
       join("Agent", ".agents", "skills", "office", "SKILL.md"),
       join("Agent", ".claude", "skills", "office", "SKILL.md"),
       join("Agent", ".claude", "skills", "stray", "SKILL.md"),
-      join("Agent", ".codex", "config.toml"),
       join("Pages", "todo", "events.jsonl"),
       join("Pages", "todo", "text.json"),
       join("Pages", "todo", "binding.json"),

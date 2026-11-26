@@ -36,7 +36,7 @@ export function observeEngine(
   if (request.kind !== "agent-sessions" && request.kind !== "agent-session") return;
   const key = readingKey(request);
   if (!engine) {
-    publish({ key, kind: "failure", error: "The session engine is disabled" });
+    publish({ key, kind: "failure", error: "This surface has no attached session engine" });
     return () => {};
   }
   if (request.kind === "agent-sessions")
@@ -75,7 +75,7 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
     return HttpServerResponse.jsonUnsafe({
       ok: false,
       refusal: "unavailable",
-      detail: "The session engine is disabled",
+      detail: "This surface has no attached session engine",
     });
   switch (id) {
     case "agent-session.send": {

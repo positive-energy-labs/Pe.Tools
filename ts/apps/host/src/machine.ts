@@ -29,7 +29,6 @@ import type {
   MachineLeg,
   MachineReadingLeg,
   MachinePeer,
-  MachineProvider,
   MachineSession,
   MachineShare,
 } from "@pe/agent-contracts";
@@ -49,7 +48,6 @@ import { discoverService, readServiceFile } from "@pe/host-contracts/pe-service"
 import { runPeRevitCli } from "./session-route.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
-import type { Providers } from "./harness/providers.ts";
 import { unreadLeg, type UpdateReader } from "./update-reader.ts";
 import type { ActionJournal } from "./action-journal.ts";
 import {
@@ -175,9 +173,6 @@ export interface MachineSources {
   ): Effect.Effect<MachineSession["holdings"], unknown>;
   attachments(this: void): Effect.Effect<readonly AttachmentRead[], unknown>;
   years(this: void): Effect.Effect<readonly number[], unknown>;
-  providers(
-    this: void,
-  ): Promise<{ providers: readonly MachineProvider[]; readError?: string | null }>;
   readonly update: UpdateReader["Service"];
   readonly share: MachineShareAdapter;
   subscribe?(this: void, notify: () => void): () => void;
@@ -342,7 +337,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   const storedYears = yearsFile && readState(yearsFile);
   const keptYears = storedYears?.kind === "ok" ? storedYears.value : null;
   let years: readonly number[] | null = keptYears?.years ?? null;
-  let providers: readonly MachineProvider[] | null = null;
   let share: MachineShare | null = null;
   const legs: Record<string, MachineLeg> = {};
   if (keptYears) legs.years = { ...unreadLeg(), observedAtUtc: keptYears.observedAtUtc };
@@ -492,22 +486,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
           peers = value;
         }),
         refreshYears,
-        read(
-          "providers",
-          attempt(sources.providers).pipe(
-            Effect.tap((value) =>
-              Effect.sync(() => {
-                providers = value.providers;
-              }),
-            ),
-            Effect.flatMap((value) =>
-              value.readError
-                ? Effect.fail(new MachineReadFailed({ message: value.readError }))
-                : Effect.void,
-            ),
-          ),
-          () => {},
-        ),
         read(
           "share",
           attempt(() => sources.share.read()),
@@ -755,7 +733,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       },
       update: sources.update.current(),
       share,
-      providers,
+      providers: null,
       legs: { ...legs },
     });
     publishShell?.(value);
@@ -1154,7 +1132,6 @@ function machineSessionRow(row: SessionObservation): SessionObservation {
 export function machineSources(
   journal: ActionJournal,
   bridge: RevitBridge["Service"] | undefined,
-  providers: Providers,
   update: UpdateReader["Service"],
   share: MachineShareAdapter = unavailableShare,
   targets: TargetSource = { targets: () => [], subscribe: () => () => {} },
@@ -1284,15 +1261,12 @@ export function machineSources(
           : Effect.fail(unreadable(`Invalid SDK Revit year ${year}`));
       });
     }),
-    providers: () => providers.snapshot(),
     update,
     share,
     subscribe: (notify) => {
       const unbridge = bridge?.subscribe(() => notify());
-      const unproviders = providers.subscribe(notify);
       return () => {
         unbridge?.();
-        unproviders();
       };
     },
   };
