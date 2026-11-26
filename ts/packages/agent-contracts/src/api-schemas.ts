@@ -85,4 +85,16 @@ export { valueReadRequest, valueReadResponse } from "./value.ts";
 
 export { blobRefSchema, blobUploadSchema } from "./blob-ref.ts";
 export { placesFileSchema } from "./places.ts";
-export { agentSettingsActSchema, agentSettingsSnapshotSchema } from "./agent-settings.ts";
+import { Schema } from "effect";
+import {
+  agentSettingsActSchema as agentSettingsAct,
+  agentSettingsSnapshotSchema as agentSettingsSnapshot,
+} from "./agent-settings.ts";
+
+// The Pe HTTP client table still takes Zod validators. The settings contract owns the schemas.
+export const agentSettingsActSchema = z.custom<typeof agentSettingsAct.Type>(
+  Schema.is(agentSettingsAct),
+);
+export const agentSettingsSnapshotSchema = z.custom<typeof agentSettingsSnapshot.Type>(
+  Schema.is(agentSettingsSnapshot),
+);

@@ -60,7 +60,8 @@ import {
   type RouteWorkspaceRegistration,
   type ThreadHeadSource,
 } from "@pe/runtime";
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
+import { agentSettingsActSchema } from "@pe/agent-contracts/agent-settings";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash } from "node:crypto";
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
@@ -376,23 +377,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
     if (!declared || declared.route.owner !== "pe") return json({ error: "Unknown Pe route" }, 404);
     const denied = historicalPeRefusal(options.inputs, method, declared.id);
     if (denied) throw denied;
-    if (declared.id === "agent-settings.get" || declared.id === "agent-settings.act") {
-      const door = options.agentSettings;
-      try {
-        if (declared.id === "agent-settings.get") return json(door ? await door.read() : null);
-        if (!door) return json({ error: "Agent settings are unavailable." }, 503);
-        const act = peRoutes["agent-settings.act"].body.safeParse(
-          await request.json().catch(() => null),
-        );
-        if (!act.success) return json({ error: "Invalid agent settings change." }, 400);
-        return json(await door.act(act.data));
-      } catch (error) {
-        if (error instanceof AgentSettingsRefusal)
-          return json({ error: error.message }, error.status);
-        // Sidecar errors can include config or credential values. Keep the HTTP response fixed.
-        return json({ error: "The engine could not complete the settings request." }, 502);
-      }
-    }
     if (declared.id === "space.scene-artifact") {
       const id = declared.params.id!;
       if (!/^[a-f0-9]{64}$/.test(id)) return json({ error: "Invalid scene id" }, 400);
@@ -872,6 +856,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     workspace: work,
     observe,
     fetch: handle,
+    agentSettings: options.agentSettings,
   };
 }
 
@@ -1217,6 +1202,54 @@ const missingTelemetry = (): ReceiptExporter => {
 const telemetryOf = (options: { telemetry?: ReceiptExporter }) =>
   options.telemetry ?? missingTelemetry();
 
+const settingsRefusals = {
+  "invalid-act": [400, "Invalid agent settings change."],
+  "invalid-field": [400, "This setting does not accept that value."],
+  "unknown-driver": [400, "Unknown provider driver."],
+  "missing-instance": [409, "The provider instance is unavailable."],
+  busy: [409, "A provider change is still being saved."],
+} as const;
+
+const settingsResponse = Effect.fn("AgentSettingsDoor.respond")(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  read: boolean,
+  door?: AgentSettingsDoor["Service"],
+) {
+  if (!door)
+    return read
+      ? HttpServerResponse.jsonUnsafe(null)
+      : HttpServerResponse.jsonUnsafe(
+          { error: "Agent settings are unavailable." },
+          { status: 503 },
+        );
+  const result = read
+    ? door.read()
+    : request.json.pipe(
+        Effect.flatMap(
+          Schema.decodeUnknownEffect(agentSettingsActSchema, { onExcessProperty: "error" }),
+        ),
+        Effect.mapError((cause) => new AgentSettingsRefusal({ problem: "invalid-act", cause })),
+        Effect.flatMap(door.act),
+      );
+  return yield* result.pipe(
+    Effect.map((snapshot) => HttpServerResponse.jsonUnsafe(snapshot)),
+    Effect.catchTags({
+      AgentSettingsRefusal: ({ problem }) => {
+        const [status, error] = settingsRefusals[problem];
+        return Effect.succeed(HttpServerResponse.jsonUnsafe({ error }, { status }));
+      },
+      // Sidecar errors can include config or credential values. Keep the HTTP response fixed.
+      AgentSettingsUnavailable: () =>
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            { error: "The engine could not complete the settings request." },
+            { status: 502 },
+          ),
+        ),
+    }),
+  );
+});
+
 /** Same declared Pe doors, with request-local source ports and no surrounding live services. */
 export const addPeHttpRoutes = (
   router: HttpRouter.HttpRouter,
@@ -1227,6 +1260,7 @@ export const addPeHttpRoutes = (
     >
   >,
   inputs?: HostInputContext["Service"],
+  agentSettings?: AgentSettingsDoor["Service"],
 ) =>
   Effect.gen(function* () {
     for (const route of Object.values(peRoutes)) {
@@ -1251,6 +1285,16 @@ export const addPeHttpRoutes = (
             });
           const denied = historicalPeRefusal(inputs, request.method, id);
           if (denied) return yield* denied;
+          if (id === "agent-settings.get" || id === "agent-settings.act") {
+            const response = yield* settingsResponse(
+              request,
+              id === "agent-settings.get",
+              agentSettings,
+            );
+            return inputs
+              ? HttpServerResponse.setHeader(response, "x-pe-source", JSON.stringify(inputs.source))
+              : response;
+          }
           let failure: import("@pe/host-internal/request-contracts").DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
             servePeRoute(web, (req) =>
@@ -1294,7 +1338,12 @@ export const peCoreRoutes = (
   inputs?: HostInputContext["Service"],
 ) =>
   HttpRouter.use((router) =>
-    addPeHttpRoutes(router, { pe: peOwnerHandler(routes, invocation) }, inputs),
+    addPeHttpRoutes(
+      router,
+      { pe: peOwnerHandler(routes, invocation) },
+      inputs,
+      routes.agentSettings,
+    ),
   ).pipe(Layer.provide(httpProblems));
 
 export const recordedPeRoutes = (

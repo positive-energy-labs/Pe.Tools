@@ -1,54 +1,64 @@
-import {
+﻿import {
   agentSettingsSpecSchema,
+  agentSettingsInstanceId,
   type AgentSettingsAct,
   type AgentSettingsField,
   type AgentSettingsSnapshot,
   type AgentSettingsValue,
 } from "@pe/agent-contracts/agent-settings";
-import { Context } from "effect";
-import { z } from "zod";
+import { Context, Effect, Option, Schema, Semaphore } from "effect";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 
-const spec = agentSettingsSpecSchema.parse(generated);
-const jsonValue = z.json();
-const configValues = z.record(z.string(), jsonValue);
-const instance = z.looseObject({
-  driver: z.string(),
-  displayName: z.string().optional(),
-  config: jsonValue.optional(),
-});
-const serverSettings = z.looseObject({ providerInstances: z.record(z.string(), instance) });
-type Instance = z.infer<typeof instance>;
+const instance = Schema.StructWithRest(
+  Schema.Struct({
+    driver: Schema.String,
+    displayName: Schema.optionalKey(Schema.String),
+    config: Schema.optionalKey(Schema.Json),
+  }),
+  [Schema.JsonObject],
+);
+const serverSettings = Schema.StructWithRest(
+  Schema.Struct({ providerInstances: Schema.Record(agentSettingsInstanceId, instance) }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
+);
+type Instance = typeof instance.Type;
 
 type ProviderInstanceMutation =
   | { operation: "create" | "upsert"; instanceId: string; instance: Instance }
   | { operation: "remove"; instanceId: string };
 
 /** The S1 wire adapter supplies both responses in T3's redacted client encoding. */
-export interface T3SettingsClient {
-  getSettings(): Promise<unknown>;
+export interface T3SettingsClient<E = unknown> {
+  getSettings(): Effect.Effect<unknown, E>;
   updateSettings(input: {
     patch: Record<string, AgentSettingsValue>;
     providerInstanceMutation?: ProviderInstanceMutation;
-  }): Promise<unknown>;
+  }): Effect.Effect<unknown, E>;
 }
 
-export class AgentSettingsRefusal extends Error {
-  constructor(
-    message: string,
-    readonly status: 400 | 409,
-  ) {
-    super(message);
-  }
-}
+export class AgentSettingsRefusal extends Schema.TaggedError<AgentSettingsRefusal>()(
+  "AgentSettingsRefusal",
+  {
+    problem: Schema.Literals([
+      "invalid-act",
+      "invalid-field",
+      "unknown-driver",
+      "missing-instance",
+      "busy",
+    ]),
+    cause: Schema.optionalKey(Schema.Unknown),
+  },
+) {}
+
+export class AgentSettingsUnavailable extends Schema.TaggedError<AgentSettingsUnavailable>()(
+  "AgentSettingsUnavailable",
+  { operation: Schema.Literals(["read", "update"]), cause: Schema.Unknown },
+) {}
 
 const objectValue = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null && Object.hasOwn(value, key)
     ? Reflect.get(value, key)
     : undefined;
-
-const readPath = (value: unknown, path: readonly string[]): unknown =>
-  path.reduce(objectValue, value);
 
 function admits(field: AgentSettingsField, value: AgentSettingsValue) {
   if (field.type === "choice") return field.choices.some((choice) => choice.value === value);
@@ -56,38 +66,18 @@ function admits(field: AgentSettingsField, value: AgentSettingsValue) {
   return typeof value === field.type;
 }
 
+const decodeValue = Schema.decodeUnknownOption(Schema.Json);
 function projectValues(fields: readonly AgentSettingsField[], values: unknown) {
   return Object.fromEntries(
     fields.flatMap((field) => {
       if (field.hidden) return [];
-      const value = readPath(values, field.path);
+      const value = field.path.reduce(objectValue, values);
       const key = field.path.join(".");
       if (field.secret) return [[key, value !== undefined && value !== null && value !== ""]];
-      const parsed = jsonValue.safeParse(value);
-      return parsed.success && admits(field, parsed.data) ? [[key, parsed.data]] : [];
+      const parsed = decodeValue(value);
+      return Option.isSome(parsed) && admits(field, parsed.value) ? [[key, parsed.value]] : [];
     }),
   );
-}
-
-function project(wire: unknown): AgentSettingsSnapshot {
-  const settings = serverSettings.parse(wire);
-  return {
-    spec,
-    values: projectValues(spec.general, settings),
-    instances: Object.entries(settings.providerInstances).flatMap(([id, current]) => {
-      const driver = spec.drivers.find((definition) => definition.driver === current.driver);
-      return driver
-        ? [
-            {
-              id,
-              driver: current.driver,
-              label: current.displayName ?? id,
-              values: projectValues(driver.fields, current.config),
-            },
-          ]
-        : [];
-    }),
-  };
 }
 
 function checkedField(
@@ -100,70 +90,114 @@ function checkedField(
       field.path.length === act.path.length &&
       field.path.every((key, index) => key === act.path[index]),
   );
-  if (!field || !admits(field, act.value))
-    throw new AgentSettingsRefusal("This setting does not accept that value.", 400);
-  return field;
+  return field && admits(field, act.value)
+    ? Effect.succeed(field)
+    : new AgentSettingsRefusal({ problem: "invalid-field" });
 }
 
-export function makeAgentSettingsDoor(client: T3SettingsClient) {
-  // T3 replaces the whole instance. Refuse a second Pe provider write while the first reads and saves.
-  let providerWritePending = false;
+export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(function* (
+  client: T3SettingsClient,
+) {
+  const spec = yield* Schema.decodeUnknownEffect(agentSettingsSpecSchema)(generated);
+  // T3 replaces the whole instance. Extra provider writes are refused while one reads and saves.
+  const providerWrites = yield* Semaphore.make(1);
+  const decodeSettings = Schema.decodeUnknownEffect(serverSettings);
+  const settings = Effect.suspend(() => client.getSettings()).pipe(
+    Effect.flatMap(decodeSettings),
+    Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })),
+  );
+  const project = (current: typeof serverSettings.Type): AgentSettingsSnapshot => ({
+    spec,
+    values: projectValues(spec.general, current),
+    instances: Object.entries(current.providerInstances).flatMap(([id, instance]) => {
+      const driver = spec.drivers.find((definition) => definition.driver === instance.driver);
+      return driver
+        ? [
+            {
+              id,
+              driver: instance.driver,
+              label: instance.displayName ?? id,
+              values: projectValues(driver.fields, instance.config),
+            },
+          ]
+        : [];
+    }),
+  });
+
+  const update = Effect.fn("AgentSettingsDoor.update")(function* (
+    input: Parameters<T3SettingsClient["updateSettings"]>[0],
+  ) {
+    return yield* client.updateSettings(input).pipe(
+      Effect.flatMap(decodeSettings),
+      Effect.map(project),
+      Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "update", cause })),
+    );
+  });
+
+  const mutate = Effect.fn("AgentSettingsDoor.mutate")(function* (act: AgentSettingsAct) {
+    if (act.kind === "create-instance") {
+      if (!spec.drivers.some((driver) => driver.driver === act.driver))
+        return yield* new AgentSettingsRefusal({ problem: "unknown-driver" });
+      return yield* update({
+        patch: {},
+        providerInstanceMutation: {
+          operation: "create",
+          instanceId: act.instanceId,
+          instance: { driver: act.driver, enabled: true },
+        },
+      });
+    }
+    if (act.kind === "remove-instance") {
+      return yield* update({
+        patch: {},
+        providerInstanceMutation: { operation: "remove", instanceId: act.instanceId },
+      });
+    }
+    const { instanceId } = act;
+    const { providerInstances } = yield* settings;
+    if (instanceId === undefined || !Object.hasOwn(providerInstances, instanceId))
+      return yield* new AgentSettingsRefusal({ problem: "missing-instance" });
+    const current = providerInstances[instanceId]!;
+    const driver = spec.drivers.find((driver) => driver.driver === current.driver);
+    const field = yield* checkedField(driver?.fields ?? [], act);
+    const [key] = field.path;
+    const siblings = yield* Schema.decodeUnknownEffect(Schema.JsonObject)(
+      current.config ?? {},
+    ).pipe(
+      Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "update", cause })),
+    );
+    const config = { ...siblings, [key]: act.value };
+    if (!field.secret && field.omitWhenEmpty && act.value === "") delete config[key];
+    return yield* update({
+      patch: {},
+      providerInstanceMutation: {
+        operation: "upsert",
+        instanceId,
+        instance: { ...current, config },
+      },
+    });
+  });
+
   return {
-    read: async () => project(await client.getSettings()),
-    act: async (act: AgentSettingsAct) => {
+    read: () => Effect.map(settings, project),
+    act: Effect.fn("AgentSettingsDoor.act")(function* (act: AgentSettingsAct) {
       if (act.kind === "field" && act.instanceId === undefined) {
-        const { path } = checkedField(spec.general, act);
+        const { path } = yield* checkedField(spec.general, act);
         const patch = path.reduceRight<Record<string, AgentSettingsValue>>(
           (rest, key, index) => ({ [key]: index === path.length - 1 ? act.value : rest }),
           {},
         );
-        return project(await client.updateSettings({ patch }));
+        return yield* update({ patch });
       }
-      if (providerWritePending)
-        throw new AgentSettingsRefusal("A provider change is still being saved.", 409);
-      providerWritePending = true;
-      try {
-        let mutation: ProviderInstanceMutation;
-        if (act.kind === "create-instance") {
-          if (!spec.drivers.some((driver) => driver.driver === act.driver))
-            throw new AgentSettingsRefusal("Unknown provider driver.", 400);
-          mutation = {
-            operation: "create",
-            instanceId: act.instanceId,
-            instance: { driver: act.driver, enabled: true },
-          };
-        } else if (act.kind === "remove-instance") {
-          mutation = { operation: "remove", instanceId: act.instanceId };
-        } else {
-          const instanceId = act.instanceId!;
-          const { providerInstances } = serverSettings.parse(await client.getSettings());
-          const current = Object.hasOwn(providerInstances, instanceId)
-            ? providerInstances[instanceId]
-            : undefined;
-          if (!current)
-            throw new AgentSettingsRefusal("The provider instance is unavailable.", 409);
-          const driver = spec.drivers.find((driver) => driver.driver === current.driver);
-          const field = checkedField(driver?.fields ?? [], act);
-          const key = field.path[0]!;
-          const config = {
-            ...configValues.parse(current.config ?? {}),
-            [key]: act.value,
-          };
-          if (!field.secret && field.omitWhenEmpty && act.value === "") delete config[key];
-          mutation = { operation: "upsert", instanceId, instance: { ...current, config } };
-        }
-        return project(
-          await client.updateSettings({ patch: {}, providerInstanceMutation: mutation }),
-        );
-      } finally {
-        providerWritePending = false;
-      }
-    },
+      const result = yield* providerWrites.withPermitsIfAvailable(1)(mutate(act));
+      if (Option.isNone(result)) return yield* new AgentSettingsRefusal({ problem: "busy" });
+      return result.value;
+    }),
   };
-}
+});
 
 /** S1 supplies this service only for a host composed with the T3 sidecar. */
 export class AgentSettingsDoor extends Context.Service<
   AgentSettingsDoor,
-  ReturnType<typeof makeAgentSettingsDoor>
+  Effect.Success<ReturnType<typeof makeAgentSettingsDoor>>
 >()("pe/AgentSettingsDoor") {}

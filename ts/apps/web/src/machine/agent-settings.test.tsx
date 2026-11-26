@@ -2,13 +2,14 @@
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { agentSettingsSpecSchema } from "@pe/agent-contracts/agent-settings";
+import { Schema } from "effect";
 import generated from "../../../host/src/engine/agent-settings.generated.json";
 import { AgentSettingsForm } from "./agent-settings";
 
 afterEach(cleanup);
 
 test("renders the checked-in settings projection and submits a checkbox edit from it", async () => {
-  const spec = agentSettingsSpecSchema.parse(generated);
+  const spec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
   const apply = vi.fn(async () => {});
   const view = render(
     <AgentSettingsForm snapshot={{ spec, values: {}, instances: [] }} apply={apply} />,
@@ -31,7 +32,7 @@ test("renders the checked-in settings projection and submits a checkbox edit fro
 });
 
 test("shows annotated choices and a write-only password for a provider instance", async () => {
-  const spec = agentSettingsSpecSchema.parse(generated);
+  const spec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
   const view = render(
     <AgentSettingsForm
       snapshot={{

@@ -27,6 +27,7 @@ export function MachineAgentSettings({ stale, fallback }: { stale: boolean; fall
     return () => request.abort();
   }, []);
   if (error) return <OutcomeLine kind="error" label={error} />;
+  // ADR 0040 keeps the old engine behind the flag. Delete this fallback at cutover.
   if (snapshot === null) return fallback;
   if (!snapshot) return <OutcomeLine kind="busy" label="Reading agent settings" />;
   return (

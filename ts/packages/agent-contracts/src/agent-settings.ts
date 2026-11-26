@@ -1,49 +1,65 @@
-import { z } from "zod";
+﻿import { Schema } from "effect";
 
-const path = z.array(z.string().min(1)).min(1);
-const scalar = z.union([z.string(), z.number(), z.boolean()]);
-const instanceId = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/);
-const field = z.object({
+const path = Schema.NonEmptyArray(Schema.NonEmptyString);
+const scalar = Schema.Union([Schema.String, Schema.Number, Schema.Boolean]);
+export const agentSettingsInstanceId = Schema.String.check(
+  Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/),
+);
+const instanceId = agentSettingsInstanceId;
+const field = Schema.Struct({
   path,
-  type: z.enum(["string", "number", "boolean", "choice", "json"]),
-  title: z.string(),
-  description: z.string().nullable(),
-  choices: z.array(z.object({ value: scalar, label: z.string() })),
-  default: z.json(),
-  secret: z.boolean(),
-  driver: z.string().nullable(),
-  hidden: z.boolean(),
-  placeholder: z.string().optional(),
-  multiline: z.boolean().optional(),
-  visibleWhen: z.object({ field: z.string(), values: z.array(z.string()) }).optional(),
-  omitWhenEmpty: z.boolean().optional(),
+  type: Schema.Literals(["string", "number", "boolean", "choice", "json"]),
+  title: Schema.String,
+  description: Schema.NullOr(Schema.String),
+  choices: Schema.Array(Schema.Struct({ value: scalar, label: Schema.String })),
+  default: Schema.Json,
+  secret: Schema.Boolean,
+  driver: Schema.NullOr(Schema.String),
+  hidden: Schema.Boolean,
+  placeholder: Schema.optionalKey(Schema.String),
+  multiline: Schema.optionalKey(Schema.Boolean),
+  visibleWhen: Schema.optionalKey(
+    Schema.Struct({ field: Schema.String, values: Schema.Array(Schema.String) }),
+  ),
+  omitWhenEmpty: Schema.optionalKey(Schema.Boolean),
 });
-const driver = z.object({ driver: z.string(), label: z.string(), fields: z.array(field) });
-
-export const agentSettingsSpecSchema = z.object({
-  source: z.object({ tag: z.string(), commit: z.string() }),
-  general: z.array(field),
-  drivers: z.array(driver),
+const driver = Schema.Struct({
+  driver: Schema.String,
+  label: Schema.String,
+  fields: Schema.Array(field),
 });
-export type AgentSettingsField = z.infer<typeof field>;
 
-const values = z.record(z.string(), z.json());
-export const agentSettingsSnapshotSchema = z.object({
+export const agentSettingsSpecSchema = Schema.Struct({
+  source: Schema.Struct({ tag: Schema.String, commit: Schema.String }),
+  general: Schema.Array(field),
+  drivers: Schema.Array(driver),
+});
+export type AgentSettingsField = typeof field.Type;
+
+const values = Schema.JsonObject;
+export const agentSettingsSnapshotSchema = Schema.Struct({
   spec: agentSettingsSpecSchema,
   values,
-  instances: z.array(z.object({ id: instanceId, driver: z.string(), label: z.string(), values })),
+  instances: Schema.Array(
+    Schema.Struct({
+      id: instanceId,
+      driver: Schema.String,
+      label: Schema.String,
+      values,
+    }),
+  ),
 });
-export type AgentSettingsSnapshot = z.infer<typeof agentSettingsSnapshotSchema>;
+export type AgentSettingsSnapshot = typeof agentSettingsSnapshotSchema.Type;
 
-export const agentSettingsActSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("field"),
+export const agentSettingsActSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("field"),
     path,
-    value: z.json(),
-    instanceId: instanceId.optional(),
+    value: Schema.Json,
+    instanceId: Schema.optionalKey(instanceId),
   }),
-  z.strictObject({ kind: z.literal("create-instance"), instanceId, driver: z.string() }),
-  z.strictObject({ kind: z.literal("remove-instance"), instanceId }),
+  Schema.Struct({ kind: Schema.Literal("create-instance"), instanceId, driver: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("remove-instance"), instanceId }),
 ]);
-export type AgentSettingsAct = z.infer<typeof agentSettingsActSchema>;
-export type AgentSettingsValue = z.infer<typeof values>[string];
+export type AgentSettingsAct = typeof agentSettingsActSchema.Type;
+export type AgentSettingsValue = Schema.Json;
