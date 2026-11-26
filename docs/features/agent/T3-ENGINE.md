@@ -114,5 +114,5 @@ T3 injects 95 MCP tools and has no setting that hides a group (report B). Every 
 Each is reopenable by the owner.
 
 - The browser reads Pe-owned views, not T3's client runtime (report A: its closure is 26 packages and about 279k lines, and it still churns daily).
-- The engine flag from ADR 0040 is one host start option, deleted at cutover.
+- The branch is the flag (root, 2026-11-26, amends ADR 0040 rule 1 for this track). Wave 3 deletes the ACP engine and the `--agent-engine` start option on `crusade/t3-engine`, so no dual path exists anywhere. Main keeps ACP until the owner merges the branch, and that merge is the flip, after F1 to F5 on a real Revit lane.
 - T3's HTML render, `send_to_user` and `request_secret` tools are ADAPT, after wave 2.
