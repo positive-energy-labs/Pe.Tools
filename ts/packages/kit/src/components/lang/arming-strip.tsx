@@ -12,6 +12,7 @@ import { tv } from "../../lib/tv";
 import { ArtifactFrame } from "./artifact-frame";
 import { FactChip } from "./chip";
 import { Button } from "./button";
+import { OutcomeDetails } from "./outcome";
 
 import "./lang.css";
 
@@ -23,7 +24,7 @@ export const armingStripRecipe = tv({
     verb: "t-small font-semibold",
     target: "t-small t-upper tabular-nums",
     input:
-      "w-full border-0 border-l border-line-2 bg-on py-0.5 pr-0 pl-2 t-small text-ink italic outline-none placeholder:text-ink-mute",
+      "w-full border-0 border-l border-line-2 bg-on py-0.5 pr-0 pl-2 t-small text-ink italic placeholder:text-ink-mute",
     refusal: "m-0 max-w-[72ch] t-small",
     says: "m-0 max-w-[72ch] t-small text-ink-2",
     controls: "flex flex-wrap items-center gap-2",
@@ -81,7 +82,7 @@ type ArmingStripProps = Reason & {
   alternatives?: ReactNode;
 };
 
-const REASON_PLACEHOLDER = "why this write is happening — required before the verb arms";
+const REASON_PLACEHOLDER = "Enter a reason to continue.";
 
 export function ArmingStrip({
   verb,
@@ -103,24 +104,22 @@ export function ArmingStrip({
 }: ArmingStripProps) {
   if (state.phase === "refused") {
     const slots = armingStripRecipe({ state: "refused" });
+    const replan = "Make a new plan";
     return (
       <ArtifactFrame>
         <div className={slots.base()} data-phase="refused">
-          <div className={slots.line()}>
-            <span className={slots.phase()} data-tone="alarm">
-              refused
-            </span>
-            <span className={slots.verb()}>{verb}</span>
-          </div>
-          <p className={slots.refusal()}>{state.refusal}</p>
+          <p className={slots.refusal()} data-tone="alarm">
+            The plan no longer matches Revit. Make a new plan to continue.
+          </p>
+          <OutcomeDetails detail={state.refusal} />
           <div className={slots.controls()}>
             <Button
-              label="re-plan"
+              label={replan}
               icon={RefreshCw}
               onClick={state.onReplan}
-              reason="Re-reads the model and builds a fresh plan"
+              reason="Checks Revit again before planning."
             >
-              re-plan
+              {replan}
             </Button>
           </div>
         </div>
@@ -139,7 +138,7 @@ export function ArmingStrip({
       <div className={slots.base()} data-phase={armed ? "armed" : "unarmed"}>
         <div className={slots.line()}>
           <span className={slots.phase()} data-tone={armed ? "commit" : undefined}>
-            {armed ? "armed" : "unarmed"}
+            {armed ? "Ready" : "Waiting for a reason"}
           </span>
           <span className={slots.verb()}>{verb}</span>
           <span className={slots.target()}>{target}</span>
@@ -176,20 +175,20 @@ export function ArmingStrip({
               refusal ??
               (writes.length ? `Writes ${writes.join(" ")} into the live model` : `${verb} now`)
             }
-            refusal={
-              refusal ?? (armed ? null : "supply a reason above — the verb arms when you do")
-            }
+            refusal={refusal ?? (armed ? null : REASON_PLACEHOLDER)}
           >
             {verb}
           </Button>
           {armed ? alternatives : null}
           {armed ? (
-            <Button label={cancelLabel} onClick={onCancel} reason="Disarms — nothing is written">
+            <Button label={cancelLabel} onClick={onCancel} reason="Cancels this change.">
               {cancelLabel}
             </Button>
           ) : null}
           {armed && planHash ? (
-            <span className={slots.caveat()}>armed against a plan of unknown age</span>
+            <span className={slots.caveat()}>
+              Check that the plan is current before continuing.
+            </span>
           ) : null}
         </div>
       </div>

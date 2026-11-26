@@ -136,10 +136,7 @@ export function useThreadStream(options: {
   );
   const error = useMemo(() => {
     if (body._tag !== "Failure")
-      return (
-        fault ??
-        (stale ? new Error("This thread is not current; re-reading it from the host.") : null)
-      );
+      return fault ?? (stale ? new Error("Updating this conversation…") : null);
     const caught = Cause.squash(body.cause);
     return caught instanceof Error ? caught : new Error(Cause.pretty(body.cause));
   }, [body, fault, stale]);

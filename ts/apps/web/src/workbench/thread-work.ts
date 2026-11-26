@@ -67,8 +67,8 @@ export function workHint(work: ThreadWork, title: string): string {
 export const partialWork = (snapshot: ThreadWorkSnapshot | null) =>
   snapshot && (snapshot.truncated || snapshot.observations.length)
     ? {
-        line: snapshot.truncated ? "Work list cut short" : "Work partly read",
-        hint: snapshot.observations.join(" · ") || "the host bounded this read",
+        line: snapshot.truncated ? "Work list cut short" : "Some work is unavailable",
+        hint: snapshot.observations.join(" · ") || "The list reached its display limit.",
       }
     : null;
 

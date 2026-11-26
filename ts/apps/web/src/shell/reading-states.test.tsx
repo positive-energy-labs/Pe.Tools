@@ -105,7 +105,7 @@ const packet = (data: object) => ({
 });
 
 /** Map slice 5: the shell draws reading, refused and not-yet-run; a body sees a present value. */
-test("a refused core read shows every pane the same refusal line, and a body that throws on a missing value does not throw", async () => {
+test("a refused core read explains the refusal once and gives the waiting pane its own line, and a body that throws on a missing value does not throw", async () => {
   const frames: Parameters<UseSource["open"]>[1][] = [];
   const source: UseSource = {
     kind: "use",
@@ -158,15 +158,26 @@ test("a refused core read shows every pane the same refusal line, and a body tha
     expect(mount.value().state).toBe("reading");
     const lines = document.querySelectorAll('[data-reading="reading"]');
     expect([...lines].map((line) => line.textContent)).toEqual(["Reading...", "Reading..."]);
-    // Refused: the same line in every pane.
+    // Refused: one cause and one line per pane.
     await waitFor(() => expect(frames).toHaveLength(1));
-    await act(async () => frames[0]!({ kind: "failure", error: "The model is closed" }));
+    const diagnostic = "Revit task ended with 'refused' (RefusedQueueUnresponsive).";
+    await act(async () => frames[0]!({ kind: "failure", error: diagnostic }));
     const refused = mount.value();
     expect(refused.state).toBe("refused");
     const reason = refusalOf(refused)!;
-    expect(reason).toContain("The model is closed");
+    expect(reason).toBe(diagnostic);
+    const refusedLines = [...document.querySelectorAll('[data-reading="refused"]')];
+    expect(refusedLines).toHaveLength(2);
+    expect(refusedLines.filter((line) => line.textContent?.includes(reason))).toHaveLength(1);
+    expect(refusedLines[0]?.querySelector('[role="alert"]')?.textContent).toBe(
+      "Revit is busy and couldn’t finish this read.",
+    );
+    const details = refusedLines[0]?.querySelector("details");
+    expect(details?.open).toBe(false);
+    expect(details?.querySelector("pre")?.textContent).toBe(diagnostic);
+    expect(refusedLines.filter((line) => line.textContent === "Waiting on Probe.")).toHaveLength(1);
+    expect(document.body.textContent?.split(reason)).toHaveLength(2);
     for (const text of panes()) {
-      expect(text).toContain(reason);
       expect(text).not.toMatch(/one:|two:/);
     }
     // With the core refused, the pane that names its own read still draws: its control can clear the refusal.

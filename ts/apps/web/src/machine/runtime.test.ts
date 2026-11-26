@@ -50,7 +50,7 @@ test("refusal and no connection have distinct honest states", () => {
       ...matched,
       host: { ...matched.host!, runtimeMatch, runtimeRefusal: "Wrong checkout" },
     });
-  expect(chipText(state("refused"))).toContain("runtime refused");
+  expect(chipText(state("refused"))).toContain("Revit connection blocked");
   expect(runtimeIdentity(state("refused")).detail).toContain("Wrong checkout");
   expect(chipText(state("disconnected"))).toContain("no Revit link");
 });

@@ -16,7 +16,7 @@ import { setAccepting } from "./accepting";
 import { planWaits } from "@pe/agent-contracts";
 import { machineOf } from "./model";
 
-export const SEED_REFUSAL = "Fixture: nothing on this page reaches a host.";
+export const SEED_REFUSAL = "Actions are unavailable in this example.";
 
 export function useMachine(): { reading: Reading<Machine>; fixture: boolean } {
   const { reading, remote } = useEnvironmentReading<Machine>({ kind: "machine" });
@@ -47,13 +47,13 @@ export function useUpdateConsent(reading: Reading<Machine>, fixture: boolean) {
   const refusal = fixture
     ? SEED_REFUSAL
     : reading.state !== "ready"
-      ? "The machine reading is not current; wait for the host to answer."
+      ? "Settings are out of date. Installing updates is unavailable."
       : !waiting
         ? "No update plan waits for consent."
         : waiting.blockers.length
-          ? "Resolve the blocker above first; the host re-plans when it clears."
+          ? "Resolve the issue above before installing the update."
           : requestId && machine?.update.requestId === requestId && machine.update.receipt === null
-            ? "This plan was admitted; the receipt follows."
+            ? "Starting the update…"
             : null;
   return {
     plan: waiting,

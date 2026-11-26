@@ -121,16 +121,16 @@ export function SessionStrip({
       </div>
 
       {inspect ? (
-        <div className="hairline-b-faint grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-2 px-3 py-1.5 t-small face-mono">
+        <div className="hairline-b-faint grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-2 px-3 py-1.5 t-small">
           <TooltipHint content="This breakdown was captured at the last user send; streaming pushes within the turn do not advance it">
-            <span>{sendNumber ? `send #${sendNumber}` : "snapshot"}</span>
+            <span>{sendNumber ? `send #${sendNumber}` : "Saved view"}</span>
           </TooltipHint>
-          <span className="truncate text-right text-ink-mute">live agent · resolved snapshot</span>
+          <span className="truncate text-right text-ink-mute">What Pea sees</span>
         </div>
       ) : null}
 
       {inspect && cache.hasBaseline ? (
-        <div className="hairline-b-faint grid gap-1 px-3 py-2 t-small face-mono">
+        <div className="hairline-b-faint grid gap-1 px-3 py-2 t-small">
           <div className="mb-0.5 t-upper text-ink">Cache estimate</div>
           <div className="grid grid-cols-[9px_minmax(0,1fr)_auto] items-center gap-1.5">
             <span
@@ -139,13 +139,13 @@ export function SessionStrip({
               style={{ backgroundColor: "currentColor" }}
             />
             <span>cache-read · 0.1×</span>
-            <span>{fmtTok(totals.cached)}</span>
+            <span className="face-mono">{fmtTok(totals.cached)}</span>
           </div>
           <div className="grid grid-cols-[9px_minmax(0,1fr)_auto] items-center gap-1.5">
             <span className="col-span-2">
               <Key tone={token("caution")} label="reprocessed · 1×" seam />
             </span>
-            <span>{fmtTok(totals.reprocessed)}</span>
+            <span className="face-mono">{fmtTok(totals.reprocessed)}</span>
           </div>
           {diff && cache.changed.size > 0 && cache.horizonRank !== null ? (
             <div
@@ -208,7 +208,7 @@ export function SessionStrip({
                 </span>
               </Button>
               {isOpen ? (
-                <div className="pt-0 pr-3 pb-2.5 pl-[29px] t-prose face-mono">
+                <div className="pt-0 pr-3 pb-2.5 pl-[29px] t-prose">
                   <p className="mt-0 mb-1.5 text-ink-2">{PLAIN_CAP[layer.id] ?? layer.label}</p>
                   {inspect && changed ? (
                     <p className="mt-0 mb-1.5">
@@ -232,9 +232,9 @@ export function SessionStrip({
       </div>
 
       {inspect ? (
-        <div className="hairline-t mt-2 px-3 pt-2 pb-3 face-mono text-ink-mute">
+        <div className="hairline-t mt-2 px-3 pt-2 pb-3 text-ink-mute">
           {/* I6: mark plus word; the why is the hover. */}
-          <TooltipHint content="Inferred from a frontend snapshot diff; the provider reports only aggregate cache totals">
+          <TooltipHint content="This is an estimate. The provider reports only totals.">
             <span className={CACHE_BASE} data-tone={CACHE_TONE.cached} data-wash>
               cache ≈ inferred
             </span>

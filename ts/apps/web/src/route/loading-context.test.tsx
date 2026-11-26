@@ -30,14 +30,14 @@ afterEach(() => {
   host.fetch.mockReset().mockImplementation(async () => new Response(null, { status: 403 }));
 });
 
-test("the static shell renders caller-owned public guidance without a host or protected children", () => {
+test("the static shell shows a quiet connection state before exposing the tool or Tutorial", () => {
   const generic = renderToStaticMarkup(
     <RemoteDeviceGate name="Tools" guidance={<HelpWorld facts={STARTUP_TEACHING} />}>
       <p>Protected document facts</p>
     </RemoteDeviceGate>,
   );
-  expect(generic).toContain("data-page-map");
-  expect(generic).toContain("Workspace");
+  expect(generic).toContain("Connecting to Tools");
+  expect(generic).not.toContain("data-page-map");
   expect(generic).not.toContain("How Ducts works");
   expect(generic).not.toContain("Protected document facts");
   const ducts = renderToStaticMarkup(
@@ -45,8 +45,9 @@ test("the static shell renders caller-owned public guidance without a host or pr
       <p>Protected document facts</p>
     </RemoteDeviceGate>,
   );
-  expect(ducts).toContain("data-page-map");
-  expect(ducts).toContain("Design");
+  expect(ducts).toContain("Connecting to Tools");
+  expect(ducts).not.toContain("data-page-map");
+  expect(ducts).not.toContain("Design");
 
   expect(ducts).not.toContain(" · active");
   expect(ducts).not.toContain(" · shown");
@@ -63,11 +64,12 @@ test("connection failure retains guidance; retry must still pass admission", asy
       <p>Protected document facts</p>
     </RemoteDeviceGate>,
   );
-  expect((await screen.findByRole("alert")).textContent).toBe("Host offline");
+  expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t connect to Tools.");
+  expect(screen.getByText("Host offline").closest("details")?.open).toBe(false);
   expect(screen.getByText("Public guide")).toBeTruthy();
   expect(screen.getByRole("region").hasAttribute("aria-busy")).toBe(false);
   host.call.mockResolvedValueOnce({ environmentId: "test", local: false, paired: false });
-  fireEvent.click(screen.getByRole("button", { name: "Retry host connection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
   await waitFor(() => expect(host.call).toHaveBeenCalledTimes(2));
   expect(screen.queryByText("Protected document facts")).toBeNull();
   expect(screen.getByText("Public guide")).toBeTruthy();
@@ -183,7 +185,7 @@ test.each([
         }),
       ),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Retry host connection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
     expect(await screen.findByText("Recorded · read only · partial")).toBeTruthy();
     expect(host.fetch).toHaveBeenCalledTimes(2);
     expect(host.call).not.toHaveBeenCalled();
@@ -196,12 +198,13 @@ test("bootstrap transport failure never infers device authority; retry owns a fr
       <AccessWitness />
     </RemoteDeviceGate>,
   );
-  expect((await screen.findByRole("alert")).textContent).toBe("Bootstrap offline");
+  await screen.findByRole("alert");
+  expect(screen.getByText("Bootstrap offline").closest("details")?.open).toBe(false);
   expect(host.call).not.toHaveBeenCalled();
   const first = host.fetch.mock.calls[0][1].signal as AbortSignal;
   host.fetch.mockResolvedValueOnce(features());
   host.call.mockResolvedValueOnce({ environmentId: "test", local: true, paired: false });
-  fireEvent.click(screen.getByRole("button", { name: "Retry host connection" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
   expect(await screen.findByText("Local authority: true")).toBeTruthy();
   expect(first.aborted).toBe(true);
   expect(host.fetch.mock.calls[1][1].signal).not.toBe(first);
@@ -249,9 +252,10 @@ test("the original wait bound fails bootstrap even when a response body stops an
   await act(async () => {});
   expect(timeout).toHaveBeenCalledWith(15_000);
   act(() => deadline.abort(new DOMException("deadline", "TimeoutError")));
-  expect((await screen.findByRole("alert")).textContent).toBe(
-    "No answer from this host after 15s.",
+  await screen.findByRole("alert");
+  expect(screen.getByText("No answer from this host after 15s.").closest("details")?.open).toBe(
+    false,
   );
-  expect(screen.getByRole("button", { name: "Retry host connection" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry connection" })).toBeTruthy();
   expect(host.call).not.toHaveBeenCalled();
 });

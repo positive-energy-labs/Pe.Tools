@@ -68,7 +68,7 @@ export function sessionReadStatus(session: MachineSession): string {
   const { row } = session;
   const phase = phaseOf(row);
   if (phase === "gone" || phase === "failed") return phase;
-  if (row.execution?.allowed !== true) return "outside this host’s scope";
+  if (row.execution?.allowed !== true) return "Unavailable to this copy of Tools";
   if (phase === "booting") return "Starting";
   if (session.holdingsLeg.error) return "document details unavailable";
   return phase;

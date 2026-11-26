@@ -351,7 +351,7 @@ export function demoThreads(body: HarnessThreadBody): HarnessThreadSummary[] {
       activity: {
         ...base.activity,
         state: "failed",
-        message: "Parameter capture refused: document closed",
+        message: "The document closed before Tools could capture its parameters.",
       },
     },
     {

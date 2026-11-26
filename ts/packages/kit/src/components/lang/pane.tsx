@@ -24,6 +24,7 @@ import { Floater, type FloaterSpec } from "./floater";
 import { PaneStrip, type PaneStripProps } from "./pane-strip";
 import { KeyScope } from "../../keys";
 import { Button } from "./button";
+import { OutcomeDetails } from "./outcome";
 import { tv, type VariantProps } from "../../lib/tv";
 
 import { Rail } from "./rail";
@@ -165,9 +166,9 @@ export class PaneErrorBoundary extends Component<
     return (
       <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-2 p-2">
         <span className="t-small" data-tone="caution">
-          {this.props.what ?? "pane"} failed to load
+          {this.props.what ?? "This pane"} didn’t load.
         </span>
-        <span className="text-ink-2">{this.state.message}</span>
+        <OutcomeDetails detail={this.state.message} />
         <Button
           label="retry"
           onClick={() => {
@@ -401,9 +402,9 @@ export function Pane({
                           <div data-slot="pane-legend">{legend}</div>
                         </PaneOverlay>
                       ) : null}
-                      {work.length > 0 && (
+                      {registered.length > 0 && !busy && (
                         <div data-slot="pane-work" role="status" className="t-small">
-                          {work.join(" · ")}
+                          {registered.join(" · ")}
                         </div>
                       )}
                     </div>

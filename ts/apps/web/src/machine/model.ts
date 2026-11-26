@@ -58,7 +58,7 @@ export const legWords = (leg: string, to: string | null) => {
     case "relaunch":
       return "Relaunching Revit";
     default:
-      return leg;
+      return "Installing the update";
   }
 };
 
@@ -78,7 +78,7 @@ export function installing(reading: Reading<Machine>, accepting: boolean): Insta
     version: machine?.host?.version ?? null,
     // A leg waiting on this person (the SDK stub's Load Once prompt) says its own words.
     leg: gone
-      ? "Waiting for the new host"
+      ? "Waiting for Tools to restart"
       : last?.status === "waiting" && last.detail
         ? last.detail
         : last
@@ -93,15 +93,18 @@ export function runtimeIdentity(reading: Reading<Machine>, fixture = false) {
   // runtime. A reading without a host identity keeps the door open and says why in its detail.
   if (!host)
     return reading.state === "absent"
-      ? { text: "", detail: "Reading this machine." }
+      ? { text: "", detail: "Loading settings for this computer…" }
       : {
           text: "This machine",
-          detail: reading.state === "failed" ? reading.message : "Host identity is unread.",
+          detail:
+            reading.state === "failed"
+              ? reading.message
+              : "Tools build information is unavailable.",
         };
   if (fixture)
     return {
       text: `Fixture · ${host.version}`,
-      detail: "Simulated machine; no runtime identity is verified.",
+      detail: "This example shows a simulated build.",
     };
   const checkout = host.sourceRoot
     ?.replace(/[\\/]+$/, "")
@@ -116,7 +119,7 @@ export function runtimeIdentity(reading: Reading<Machine>, fixture = false) {
         : host.runtimeMatch === "verified"
           ? "Revit matched"
           : host.runtimeMatch === "refused"
-            ? "runtime refused"
+            ? "Revit connection blocked"
             : host.runtimeMatch === "disconnected"
               ? "no Revit link"
               : "identity unverified";
@@ -129,7 +132,7 @@ export function runtimeIdentity(reading: Reading<Machine>, fixture = false) {
       `PID ${host.process.pid}`,
       match,
       match === "Revit matched" ? "Verified runtime ownership, not payload freshness." : null,
-      match === "runtime refused" ? host.runtimeRefusal : null,
+      match === "Revit connection blocked" ? host.runtimeRefusal : null,
     ]
       .filter(Boolean)
       .join(" · "),
@@ -161,21 +164,25 @@ export type Said = { readonly text: string; readonly tone?: "caution" | "done" }
 const runningRevitSessions = (sessions: readonly MachineSession[]) =>
   sessions.filter(({ row }) => row.case === "controlled-active" || row.case === "observed-active");
 
-export function noRevitConnection(reading: Reading<Machine>) {
-  const sessions = machineOf(reading)?.revit.sessions;
-  return reading.state === "ready" &&
-    sessions &&
+export function noRunningRevit(reading: Reading<Machine>) {
+  if (reading.state !== "ready") return false;
+  const sessions = reading.observation.revit.sessions;
+  return (
+    sessions !== null &&
     !runningRevitSessions(sessions).length &&
     !sessions.some(({ row }) => row.case === "controlled-pending")
-    ? "No Revit is running"
-    : "No Revit is connected";
+  );
+}
+
+export function noRevitConnection(reading: Reading<Machine>) {
+  return noRunningRevit(reading) ? "No Revit is running" : "No Revit is connected";
 }
 
 export function revitState(machine: Machine): Said {
   const sessions: readonly MachineSession[] | null = machine.revit.sessions;
   if (sessions === null)
     return {
-      text: machine.legs.sessions?.error ? "census failed" : "census unread",
+      text: machine.legs.sessions?.error ? "Can’t check Revit" : "Checking Revit…",
       tone: "caution",
     };
   const active = runningRevitSessions(sessions);
@@ -204,10 +211,13 @@ export function shareState(machine: Machine): Said {
   if (!share)
     return { text: machine.legs.share?.error ? "read failed" : "unread", tone: "caution" };
   if (share.state === "needs-tailscale") return { text: "needs Tailscale" };
-  if (share.state === "refused") return { text: "refused", tone: "caution" };
-  if (share.state === "unknown") return { text: "unknown", tone: "caution" };
-  if (share.desired !== share.state) return { text: `turning ${share.desired}` };
-  return { text: share.state === "on" && share.url ? `on · ${hostOfUrl(share.url)}` : share.state };
+  if (share.state === "refused")
+    return share.refusal?.code === "share.installed-only"
+      ? { text: "Off" }
+      : { text: "Unknown", tone: "caution" };
+  if (share.state === "unknown") return { text: "Unknown", tone: "caution" };
+  if (share.state === "off") return { text: "Off" };
+  return { text: share.url ? `On · ${hostOfUrl(share.url)}` : "On" };
 }
 
 export function peaState(machine: Machine): Said {

@@ -216,10 +216,20 @@ test("JP4 inspect a pane fault during an outage", async () => {
         reportFault({ code: "stream.failed", readingKind: "private text with spaces" });
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(
-      screen.getByText(/diagnostics unreachable/).textContent,
-      "H24: Settings discloses bounded-buffer loss while offline",
-    ).toMatch(/64 waiting.*dropped/);
+    const reported = () => {
+      const warning = screen.getByText("Some problem reports weren’t delivered.");
+      const details = warning.closest('[role="alert"]')?.parentElement?.querySelector("details");
+      if (!details) throw Error("H24: Settings must disclose bounded-buffer losses");
+      if (!details.open) fireEvent.click(within(details).getByText("Technical details"));
+      expect(details.open).toBe(true);
+      return JSON.parse(details.querySelector("pre")!.textContent!);
+    };
+    const outage = reported();
+    expect(outage).toMatchObject({
+      delivery: "unreachable",
+      pending: DIAGNOSTICS_MAX_PENDING,
+    });
+    expect(outage.dropped).toBeGreaterThan(0);
     expect(
       JSON.stringify(batches),
       "H24: approved diagnostic facts exclude local exception text and unapproved labels",
@@ -229,10 +239,11 @@ test("JP4 inspect a pane fault during an outage", async () => {
       await vi.advanceTimersByTimeAsync(2000);
       await vi.advanceTimersByTimeAsync(10);
     });
-    expect(
-      screen.getByText(/diagnostics delivered/),
-      "H24: recovered delivery is visible",
-    ).toBeTruthy();
+    expect(reported(), "H24: Settings reports recovered delivery").toMatchObject({
+      delivery: "delivered",
+      pending: 0,
+      dropped: outage.dropped,
+    });
     expect(JSON.stringify(batches), "H24: recovery reports the outage and dropped facts").toContain(
       "host.unreachable",
     );
@@ -400,7 +411,7 @@ async function openRecordedGuidanceAfterRefusal() {
       screen.queryByText(/Local authority/),
       "B08: refused provenance cannot reveal protected content",
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Retry host connection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
     await screen.findByText("Local authority: false");
     expect(
       screen.getByText(/Recorded.*read only.*partial/),

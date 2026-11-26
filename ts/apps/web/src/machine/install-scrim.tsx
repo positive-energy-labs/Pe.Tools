@@ -81,7 +81,7 @@ export function InstallGate({
               kind="error"
               label={
                 state?.gone
-                  ? "The new host has not answered in 10 minutes"
+                  ? "Tools hasn’t reconnected after 10 minutes."
                   : "The update has not finished in 10 minutes"
               }
             />

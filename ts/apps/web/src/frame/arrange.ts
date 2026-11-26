@@ -27,7 +27,7 @@ function stack([first, ...rest]: [Entry, ...Entry[]]): LayoutNode {
   );
 }
 
-export function orderedPanes(panes: Readonly<Record<string, PaneArrangement>>) {
+export function orderedPanes<Pane extends PaneArrangement>(panes: Readonly<Record<string, Pane>>) {
   const entries = Object.entries(panes);
   return columns.flatMap((column) => entries.filter(([, pane]) => columnOf(pane) === column));
 }

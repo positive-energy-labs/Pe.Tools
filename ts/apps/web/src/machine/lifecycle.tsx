@@ -76,7 +76,7 @@ export function useLifecycle({
   hr?: boolean;
 }): { verbs: ReactNode; strip: ReactNode } {
   const [armed, setArmed] = useState<Armed>(null);
-  const [outcome, setOutcome] = useState<{ kind: OutcomeKind; label: string } | null>(null);
+  const [outcome, setOutcome] = useState<{ kind: OutcomeKind; detail: string } | null>(null);
   const row = session.row;
   const phase = phaseOf(row);
   const checkout = row.shape.payload === "checkout";
@@ -88,11 +88,12 @@ export function useLifecycle({
   const run = async (command: Command, policy?: "keep" | "discard") => {
     try {
       const { input } = lifecycleRequest(command, session, policy);
-      setOutcome(
-        outcomeOf(await owner.control(command, { request: input, refusal: blocked }).run()),
+      const result = outcomeOf(
+        await owner.control(command, { request: input, refusal: blocked }).run(),
       );
+      setOutcome({ kind: result.kind, detail: result.label });
     } catch (caught) {
-      setOutcome({ kind: "refused", label: `${command} refused: ${String(caught)}` });
+      setOutcome({ kind: "error", detail: String(caught) });
     } finally {
       setArmed(null);
     }
@@ -114,7 +115,7 @@ export function useLifecycle({
           kind="framed"
           pressed={armed === "hr"}
           {...gate(
-            `pe-revit session hr ${selector} --restart: restart this development Revit and reopen its documents; unsaved edits are discarded`,
+            "Restart this Revit window and reopen its documents. Unsaved edits are discarded.",
             busy,
           )}
           onClick={() => setArmed(armed === "hr" ? null : "hr")}
@@ -151,8 +152,8 @@ export function useLifecycle({
           target={target}
           facts={facts}
           icon={Square}
-          says={`${said} Stop keeps work: unsaved documents are saved first, a cloud model syncs first, and stop refuses if it cannot.${
-            row.case === "observed-active" ? " Stopping adopts this Revit by its pid." : ""
+          says={`${said} Tools will save changes and sync cloud models before closing Revit.${
+            row.case === "observed-active" ? " Tools takes control of this window to stop it." : ""
           }`}
           state={{ phase: "arming" }}
           busy={busy}
@@ -192,7 +193,19 @@ export function useLifecycle({
           onCancel={() => setArmed(null)}
         />
       ) : null}
-      {outcome ? <OutcomeLine kind={outcome.kind} label={outcome.label} /> : null}
+      {outcome && (
+        <OutcomeLine
+          kind={outcome.kind}
+          label={
+            outcome.kind === "refused" || outcome.kind === "error"
+              ? "Tools couldn’t complete the request for this Revit window."
+              : outcome.kind === "receipt"
+                ? "The request ended."
+                : "Check the Revit window to confirm the change."
+          }
+          detail={outcome.detail}
+        />
+      )}
     </>
   );
   return { verbs, strip };

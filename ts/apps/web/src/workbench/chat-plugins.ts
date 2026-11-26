@@ -68,8 +68,7 @@ export function capturedPlace(
   const manifest = publicRoutes.get(route)?.manifest;
   if (manifest?.directory.surfaces.web === false)
     return { ok: false, refusal: `${manifest.name} has no web Place.` };
-  if (!scope)
-    return { ok: false, refusal: "This reading did not record its Work or document target." };
+  if (!scope) return { ok: false, refusal: "This result has no saved work or document to open." };
   const member =
     key === "pods" && scope.binding === "workspace" ? parseContributionKey(scope.work) : null;
   const input: Record<string, unknown> = {
@@ -77,7 +76,7 @@ export function capturedPlace(
     ...(member?.kind === "member" ? { pod: member.packageId, path: member.path } : {}),
   };
   if (key === "pods" && !podMemberSchema.safeParse({ pod: input.pod, path: input.path }).success)
-    return { ok: false, refusal: "This reading did not record an exact pod member." };
+    return { ok: false, refusal: "This result doesn’t identify a specific item in the Pod." };
   const field = tutorialProducts.find((product) => Object.hasOwn(product.routes, key))?.routes[key]
     ?.captureSubject;
   if (subject && field) {
@@ -86,7 +85,7 @@ export function capturedPlace(
       const title = chatPluginTitle(key);
       return {
         ok: false,
-        refusal: `This reading did not record an exact ${title} ${field} name; open ${title} and choose its subject.`,
+        refusal: `This result doesn’t name the ${field} in ${title}.`,
       };
     }
   }
@@ -95,8 +94,7 @@ export function capturedPlace(
   if (!target && needs && needs !== "nothing")
     return {
       ok: false,
-      refusal:
-        "This reading did not record its document target; the current chat target cannot replace it.",
+      refusal: "This result doesn’t identify its original document.",
     };
   const carry = {
     target: target ?? "",

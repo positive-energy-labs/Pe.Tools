@@ -117,7 +117,7 @@ describe("chat plugin records", () => {
       capturedPlace("pods", { binding: "host", route: "pods", target: null }, {}),
     ).toMatchObject({
       ok: false,
-      refusal: expect.stringContaining("exact pod member"),
+      refusal: "This result doesn’t identify a specific item in the Pod.",
     });
   });
 

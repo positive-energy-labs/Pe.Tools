@@ -12,7 +12,7 @@ import { Button } from "@pe/kit/lang/button";
 import { BootstrapAlignment } from "./bootstrap";
 
 import { SettingsBody } from "./body";
-import { machineOf } from "./model";
+import { machineOf, shareState } from "./model";
 import { ShareSettings } from "./share";
 import { UpdateGroup } from "./update";
 import { OpenOwnerContext, type OpenOwner } from "./context";
@@ -64,6 +64,35 @@ const body = (reading: Reading<Machine>, shell: "web" | "tray" = "web") =>
 const header = (label: string) =>
   within(screen.getByRole("region", { name: label })).getAllByRole("button")[0]!;
 
+test.each([
+  ["share.installed-only", "Off"],
+  ["share.foreign-config", "Unknown"],
+])("a %s sharing refusal reports the connection state", (code, text) => {
+  const machine = machineOf(MACHINE_SEEDS["no-revit"])!;
+  const share = {
+    ...machine.share!,
+    state: "refused" as const,
+    url: null,
+    refusal: { code, detail: "Sharing status unavailable" },
+  };
+  expect(shareState({ ...machine, share }).text).toBe(text);
+});
+
+test("a requested change does not replace the observed sharing state", () => {
+  const machine = machineOf(MACHINE_SEEDS["no-revit"])!;
+  const share = { ...machine.share!, state: "off" as const, desired: "on" as const, url: null };
+  expect(shareState({ ...machine, share }).text).toBe("Off");
+});
+
+test.each(["checkout", "installed"] as const)("the Host row names the %s build", (payload) => {
+  const machine = machineOf(MACHINE_SEEDS["no-revit"])!;
+  const observation = { ...machine, host: { ...machine.host!, version: "test-version", payload } };
+  render(
+    <SettingsBody reading={{ state: "ready", observation }} fixture shell="web" group={null} />,
+  );
+  expect(header("Host").textContent).toContain(`test-version · ${payload}`);
+});
+
 test("the addressed Revit settings group supplies its lifecycle scope", () => {
   const owner = {
     subscribe: () => () => {},
@@ -85,7 +114,7 @@ test("frozen Settings does not open a host transport for lifecycle controls", as
   vi.stubGlobal("fetch", fetch);
   render(<SettingsBody reading={MACHINE_SEEDS["blocked-plan"]} fixture shell="tray" />);
   await Promise.resolve();
-  expect(screen.getByRole("group", { name: "settings groups" })).toBeTruthy();
+  expect(screen.getByRole("group", { name: "Settings sections" })).toBeTruthy();
   expect(source).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
 });
@@ -114,10 +143,12 @@ describe("consent", () => {
         fixture={false}
       />,
     );
-    expect(screen.getByLabelText("update receipt").textContent).toContain("exact-request");
-    expect(screen.getByLabelText("update receipt").textContent).toContain(
-      "Receipt read failed: op unavailable",
-    );
+    const receipt = within(screen.getByLabelText("Update progress"));
+    expect(receipt.getByRole("alert").textContent).toContain("Tools couldn’t confirm the update.");
+    const details = receipt.getByText("Technical details").closest("details");
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain("exact-request");
+    expect(details?.textContent).toContain("op unavailable");
   });
 
   test("a verified update retains restoration warnings", () => {
@@ -149,7 +180,7 @@ describe("consent", () => {
         fixture={false}
       />,
     );
-    expect(screen.getByLabelText("update receipt").textContent).toContain(
+    expect(screen.getByLabelText("Update progress").textContent).toContain(
       "Updated. Some documents or the app did not reopen",
     );
   });
@@ -198,18 +229,18 @@ describe("shells", () => {
   test("only a native tray capability can quit the host and open a window", () => {
     body(MACHINE_SEEDS["no-revit"], "tray");
     fireEvent.click(header("Host"));
-    for (const name of ["open window", "quit host"])
+    for (const name of ["open window", "Quit Tools"])
       expect(screen.getByRole("button", { name }).getAttribute("aria-disabled")).toBe("true");
     cleanup();
     surface.native = true;
     body(MACHINE_SEEDS["no-revit"], "tray");
     fireEvent.click(header("Host"));
-    for (const name of ["open window", "quit host"])
+    for (const name of ["open window", "Quit Tools"])
       expect(screen.getByRole("button", { name }).getAttribute("aria-disabled")).toBeNull();
     cleanup();
     body(MACHINE_SEEDS["no-revit"], "web");
     fireEvent.click(header("Host"));
-    for (const name of ["open window", "quit host"])
+    for (const name of ["open window", "Quit Tools"])
       expect(screen.getByRole("button", { name }).getAttribute("aria-disabled")).toBe("true");
   });
 });
@@ -228,10 +259,13 @@ test("Machine installs the selected year only after explicit confirmation of the
     screen.getByRole("button", { name: `Install Revit 2025 add-ins for SDK ${GENERATED_FROM}` }),
   );
   expect(alignRevitBootstrap).toHaveBeenCalledWith("2025", GENERATED_FROM);
-  expect(await screen.findByText(/receipt alignment/)).toBeTruthy();
+  expect(await screen.findByText("Revit add-in installed.")).toBeTruthy();
+  const details = screen.getByText("Technical details").closest("details");
+  expect(details?.open).toBe(false);
+  expect(details?.textContent).toContain('"id": "alignment"');
 });
 
-test("Machine names the open Revit that refuses alignment", () => {
+test("Machine asks the user to close Revit and keeps the blocking window in the details", () => {
   render(
     <BootstrapAlignment
       machine={{ ...bootstrapEmpty, revit: { ...bootstrapEmpty.revit, sessions: [BAY_YOURS_25] } }}
@@ -242,5 +276,8 @@ test("Machine names the open Revit that refuses alignment", () => {
   expect(button.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(button);
   expect(alignRevitBootstrap).not.toHaveBeenCalled();
-  expect(screen.getByText(/Close.*Revit 2025.*18244/)).toBeTruthy();
+  expect(screen.getByText("Close every Revit window before installing the add-ins.")).toBeTruthy();
+  const details = screen.getByText("Technical details").closest("details");
+  expect(details?.open).toBe(false);
+  expect(details?.textContent).toMatch(/Revit 2025.*18244/);
 });
