@@ -20,7 +20,7 @@ type Message = typeof Wire.Message.Type;
 
 export const phase = (status: Run["status"]) =>
   status === "preparing" ? "starting" : status === "rolled_back" ? "interrupted" : status;
-export const active = (status: Run["status"]) =>
+const active = (status: Run["status"]) =>
   status === "preparing" || status === "starting" || status === "running" || status === "waiting";
 const runRef = (thread: SessionRef, turn: string): RunRef => ({ thread, turn });
 const childKind = (origin: typeof Wire.Subagent.Type.origin) =>

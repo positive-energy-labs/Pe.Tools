@@ -85,7 +85,11 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
       });
       if (recordFrame)
         ws.on("message", (frame) => {
-          const bytes = Array.isArray(frame) ? Buffer.concat(frame) : Buffer.from(frame);
+          const bytes = Array.isArray(frame)
+            ? Buffer.concat(frame)
+            : Buffer.isBuffer(frame)
+              ? frame
+              : Buffer.from(frame);
           recordFrame(bytes.toString("utf8"));
         });
       return ws;

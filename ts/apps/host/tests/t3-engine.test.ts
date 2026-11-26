@@ -309,6 +309,13 @@ effectTest(
               body: () => Effect.sleep("25 millis"),
               step: () => {},
             }).pipe(Effect.timeout("10 seconds"));
+            const lateStop = yield* engine.handle.cancel({
+              session,
+              run: settled.runs.at(-1)!.ref,
+            });
+            expect(lateStop).toMatchObject({ ok: false, refusal: "stale" });
+            expect(closed).toEqual([]);
+            expect((yield* engine.readSession(session)).runs.at(-1)?.phase).toBe("running");
             const cancelled = yield* act(engine, "agent-session.cancel", { session, run }).pipe(
               Effect.flatMap(Schema.decodeUnknownEffect(CancelOutcome)),
             );
