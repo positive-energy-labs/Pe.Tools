@@ -107,6 +107,23 @@ export const Item = Schema.Union([
 ]);
 export type Item = typeof Item.Type;
 
+// Wave 2 (docs/features/agent/T3-ENGINE.md, "Wave 2 additions"). The host computes delivery so the
+// browser never rebuilds admission from run, child or background phases.
+export const MessageDraft = Schema.Struct({
+  text: Schema.String,
+  attachments: Schema.Array(AssetRef),
+  context: PeContext,
+});
+export type MessageDraft = typeof MessageDraft.Type;
+export const Delivery = Schema.Union([
+  Schema.Struct({ busy: Schema.Literal(false) }),
+  Schema.Struct({ busy: Schema.Literal(true), steerBlocked: Schema.Literal(true) }),
+  Schema.Struct({ busy: Schema.Literal(true), steerBlocked: Schema.Literal(false), run: RunRef }),
+]);
+export type Delivery = typeof Delivery.Type;
+export const QueueEntry = Schema.Struct({ id: QueuedRef, ...MessageDraft.fields });
+export type QueueEntry = typeof QueueEntry.Type;
+
 export const SessionView = Schema.Struct({
   ref: SessionRef,
   title: Schema.String,
@@ -125,7 +142,9 @@ export const SessionView = Schema.Struct({
       reason: optional(Schema.String),
     }),
   ),
-  queue: Schema.Array(Schema.Struct({ id: QueuedRef, text: Schema.String })),
+  delivery: Delivery,
+  queueHeld: Schema.Boolean,
+  queue: Schema.Array(QueueEntry),
   items: Schema.Array(Item),
   children: Schema.Array(
     Schema.Struct({
@@ -169,6 +188,20 @@ export const SendOutcome = Outcome(
     queued: optional(QueuedRef),
   }),
 );
+export const EditQueuedInput = Schema.Struct({
+  session: SessionRef,
+  id: QueuedRef,
+  draftRevision: Schema.String,
+  ...MessageDraft.fields,
+});
+export const PromoteQueuedInput = Schema.Struct({ session: SessionRef, id: QueuedRef });
+export const QueueOutcome = Outcome(Schema.Null);
+export const StageAssetInput = Schema.Struct({
+  name: Schema.NonEmptyString,
+  mimeType: Schema.NonEmptyString,
+  bytes: Schema.Uint8Array,
+});
+export const StageAssetOutcome = Outcome(AssetRef);
 export const CancelOutcome = Outcome(Schema.Struct({ stopped: Schema.Array(RunRef) }));
 export const ForkOutcome = Outcome(Schema.Struct({ session: SessionRef }));
 
@@ -186,4 +219,12 @@ export interface AgentHandle {
   send(input: typeof SendInput.Type): Effect.Effect<typeof SendOutcome.Type>;
   cancel(input: typeof CancelInput.Type): Effect.Effect<typeof CancelOutcome.Type>;
   fork(input: typeof ForkInput.Type): Effect.Effect<typeof ForkOutcome.Type>;
+  editQueued(input: typeof EditQueuedInput.Type): Effect.Effect<typeof QueueOutcome.Type>;
+  /** Steer the entry into the active run, or start it when the session is idle. */
+  promoteQueued(input: typeof PromoteQueuedInput.Type): Effect.Effect<typeof QueueOutcome.Type>;
+}
+
+/** Pe-owned attachment staging, separate from agent acts. */
+export interface AssetPort {
+  stage(input: typeof StageAssetInput.Type): Effect.Effect<typeof StageAssetOutcome.Type>;
 }
