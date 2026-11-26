@@ -1,11 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { normalize } from "node:path";
-import { Effect, FiberSet, Schema, type Scope, Stream } from "effect";
+import { Clock, Deferred, Effect, FiberSet, Schema, type Scope, Stream } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import {
-  PeContext,
   QueuedRef,
   SessionRef,
   type AgentHandle,
+  type AssetPort,
+  type AssetRef,
+  type MessageDraft,
   type Outcome,
   type RunRef,
   type SessionRow,
@@ -16,7 +19,7 @@ import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
 import type { RunBindingFeed } from "./run-binding.ts";
 import { startSidecar } from "./sidecar.ts";
 import { sessionRow, ThreadView, type ViewChange } from "./view.ts";
-import type * as Wire from "./wire.ts";
+import * as Wire from "./wire.ts";
 
 export interface EngineOptions {
   readonly baseDir: string;
@@ -26,7 +29,7 @@ export interface EngineOptions {
   readonly recordFrame?: (frame: string) => void;
   readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
     {
-      closePeRunAuthority(ref: RunRef): void;
+      closePeRunAuthority(ref: RunRef): Effect.Effect<void>;
     },
     never,
     Scope.Scope
@@ -49,6 +52,9 @@ const stableId = (...parts: string[]) =>
 const wireJson = Schema.decodeUnknownEffect(Schema.Json);
 const waitBeforeRetry = Effect.sleep("750 millis");
 const creation = { createdBy: "user", creationSource: "web" } as const;
+const imageMimeTypes = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
+const pendingAssetLifetime = 24 * 60 * 60 * 1000;
+const maxStagedAssets = 1024;
 
 class ReloadProjection extends Schema.TaggedError<ReloadProjection>()("ReloadProjection", {}) {}
 class RosterUnavailable extends Schema.TaggedError<RosterUnavailable>()("RosterUnavailable", {
@@ -89,6 +95,13 @@ const commandFailure = (error: unknown) => {
 
 export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineOptions) {
   const sidecar = yield* startSidecar(options.baseDir, options.env);
+  return yield* openEngineOnSidecar(options, sidecar);
+});
+
+export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function* (
+  options: EngineOptions,
+  sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
+) {
   const rpc = yield* connectT3(sidecar, options.recordFrame);
   const observers = yield* FiberSet.make();
   const observe = yield* FiberSet.runtime(observers)();
@@ -276,6 +289,101 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
     );
   const view = (ref: SessionRef) =>
     projection(ref).pipe(Effect.map((state) => new ThreadView(state)));
+  const stops = new Map<SessionRef, Deferred.Deferred<void>>();
+  const stagedAssets = new Map<
+    typeof AssetRef.Type,
+    { attachment: typeof Wire.Attachment.Type; expiresAt: number }
+  >();
+  const stage = Effect.fn("T3Engine.stageAsset")(function* (
+    input: Parameters<AssetPort["stage"]>[0],
+  ) {
+    const name = input.name.trim();
+    const mimeType = input.mimeType.trim().toLowerCase();
+    const type = imageMimeTypes.has(mimeType) ? "image" : "file";
+    const sizeBytes = input.bytes.byteLength;
+    const maxBytes = (type === "image" ? 10 : 50) * 1024 * 1024;
+    if (!name || name.length > 255 || !mimeType || mimeType.length > 100)
+      return refuse("refused", "The attachment needs a valid name and MIME type");
+    if (sizeBytes === 0 || sizeBytes > maxBytes)
+      return refuse("refused", "The attachment is empty or exceeds T3's size limit");
+    const { attachmentId, relativeUrl } = yield* rpc["attachments.createUploadUrl"]({
+      type,
+      name,
+      mimeType,
+      sizeBytes,
+    }).pipe(Effect.timeout("10 seconds"));
+    const upload = HttpClientRequest.post(sidecar.origin + relativeUrl).pipe(
+      HttpClientRequest.bodyUint8Array(input.bytes, "application/octet-stream"),
+    );
+    yield* HttpClient.execute(upload).pipe(
+      Effect.filterOrFail(
+        (response) => response.status === 204,
+        () => new ActUnavailable({ refusal: "refused", detail: "T3 refused the attachment bytes" }),
+      ),
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.timeout("30 seconds"),
+      Effect.onExit((exit) =>
+        exit._tag === "Success"
+          ? Effect.void
+          : rpc["attachments.delete"]({ attachmentId }).pipe(
+              Effect.timeout("5 seconds"),
+              Effect.ignore,
+            ),
+      ),
+    );
+    const expiresAt = (yield* Clock.currentTimeMillis) + pendingAssetLifetime;
+    if (stagedAssets.size >= maxStagedAssets) {
+      const oldest = stagedAssets.keys().next();
+      if (!oldest.done) stagedAssets.delete(oldest.value);
+    }
+    stagedAssets.set(attachmentId, {
+      attachment: { id: attachmentId, type, name, mimeType, sizeBytes },
+      expiresAt,
+    });
+    return ok(attachmentId);
+  });
+
+  const prepareMessage = Effect.fn("T3Engine.prepareMessage")(function* (
+    input: MessageDraft,
+    messageId: string,
+    state?: ThreadView,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const available = input.attachments.length ? state?.attachmentIndex() : undefined;
+    const attachments: (typeof Wire.Attachment.Type)[] = [];
+    for (const ref of input.attachments) {
+      const staged = stagedAssets.get(ref);
+      if (staged && staged.expiresAt <= now) stagedAssets.delete(ref);
+      const attachment =
+        available?.get(ref) ?? (staged && staged.expiresAt > now ? staged.attachment : undefined);
+      if (!attachment)
+        return yield* new ActUnavailable({
+          refusal: "missing",
+          detail: "An attached asset is unavailable",
+        });
+      attachments.push(attachment);
+    }
+    const hasContext = Object.values(input.context).some((entries) => entries.length > 0);
+    const text = input.text.trim()
+      ? input.text
+      : attachments.length
+        ? "See attached files."
+        : hasContext
+          ? "See Pea context."
+          : "";
+    if (!text)
+      return yield* new ActUnavailable({ refusal: "refused", detail: "The message is empty" });
+    // T3 replaces pending IDs when it claims an upload. Keep the Pe refs with the ordered draft.
+    const record = yield* Schema.encodeEffect(Wire.ContextRecord)({
+      kind: "pea-context",
+      version: 1,
+      contextId: messageId,
+      label: "Pea context",
+      payload: { ...input.context, assetRefs: input.attachments },
+    });
+    return { text, attachments, context: { version: 1, records: [record] } };
+  });
   const observeSession = (session: SessionRef, emit: Observed<SessionUpdate>) => {
     let current: ThreadView | undefined;
     let afterSequence: number | undefined;
@@ -349,43 +457,20 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
 
   const send = Effect.fn("T3Engine.send")(function* (input: Parameters<AgentHandle["send"]>[0]) {
     if (!input.draftRevision.trim()) return refuse("stale", "A draft revision is required");
-    if (!input.text.trim() && !input.attachments.length)
-      return refuse("refused", "The message is empty");
     const commandId = stableId("send", input.session ?? "", input.draftRevision);
     const messageId = stableId("message", commandId);
-    const context = Object.keys(input.context).length
-      ? yield* wireJson({
-          version: 1,
-          records: [
-            {
-              kind: "pea-context",
-              version: 1,
-              contextId: messageId,
-              label: "Pea context",
-              payload: yield* Schema.encodeEffect(PeContext)(input.context),
-            },
-          ],
-        })
-      : undefined;
-    const state = input.session ? yield* view(input.session) : undefined;
-    // Asset refs identify already uploaded T3 attachments. Rediscover metadata through the projection.
-    const available = new Map(
-      [...(state?.messages.values() ?? [])].flatMap((message) =>
-        message.attachments.map((attachment) => [attachment.id, attachment] as const),
-      ),
-    );
-    const attachments = input.attachments.map((ref) => available.get(ref));
-    if (attachments.some((attachment) => !attachment))
-      return refuse("missing", "An attached asset is unavailable");
-    const message = {
-      messageId,
-      text: input.text,
-      attachments: yield* wireJson(attachments),
-      ...(context ? { context } : {}),
-    };
+    const stop = input.session ? stops.get(input.session) : undefined;
+    if (stop) yield* Deferred.await(stop);
+    let state = input.session ? yield* view(input.session) : undefined;
+    const newerStop = input.session ? stops.get(input.session) : undefined;
+    if (newerStop && input.session) {
+      yield* Deferred.await(newerStop);
+      state = yield* view(input.session);
+    }
+    const message = { messageId, ...(yield* prepareMessage(input, messageId, state)) };
     const findSent = (session: SessionRef, current: ThreadView) => {
       const prior = current.messages.get(messageId);
-      if (prior && prior.text !== input.text)
+      if (prior && prior.text !== message.text)
         return refuse("stale", "The draft revision already names a different message");
       const runId = prior?.runId;
       if (!runId) return ok({ session });
@@ -408,7 +493,7 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
         runtimeMode: "full-access",
         interactionMode: "default",
         workspaceStrategy: { type: "root" },
-        initialMessage: message,
+        initialMessage: yield* wireJson(message),
       }).pipe(Effect.timeout("20 seconds"));
       watchBinding(launched.threadId, true);
       return findSent(launched.threadId, new ThreadView(launched.projection));
@@ -417,47 +502,133 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
     if (state.archived) return refuse("closed", "The session is archived");
     if (state.messages.has(messageId)) return findSent(session, state);
     const run = state.activeRun;
-    const capabilities = state.steering;
-    const compactCommand = /^\/compact(?:\s|$)/i.test(
-      state.messages.get(run?.userMessageId ?? "")?.text ?? "",
-    );
-    const canSteer =
-      !capabilities ||
-      capabilities.supportsActiveSteering ||
-      (capabilities.supportsInterrupt && capabilities.supportsSteeringByInterruptRestart);
-    const blocked =
-      !canSteer ||
-      (!!input.attachments.length && capabilities?.activeSteeringAcceptsAttachments === false) ||
-      compactCommand ||
-      (run && state.stopRequested.has(run.id)) ||
-      (run &&
-        state.compacting.has(run.id) &&
-        capabilities?.activeSteeringDuringCompaction !== true);
-    if (input.mode === "steer" && (!run || blocked))
+    const delivery = state.delivery;
+    const stopping = !!(stop || newerStop || (run && state.stopRequested.has(run.id)));
+    const steerable =
+      delivery.busy &&
+      !delivery.steerBlocked &&
+      (!input.attachments.length || state.steering?.activeSteeringAcceptsAttachments !== false);
+    if (input.mode === "steer" && !stopping && !steerable)
       return refuse("refused", "This run cannot accept a steer");
-    const mode =
-      input.mode === "queue" || (run && blocked)
-        ? {
-            dispatchMode: { type: "queue_after_active" },
-            ...(input.mode === "queue" ? { explicitQueue: true } : {}),
-          }
-        : run
-          ? {
-              dispatchMode: { type: "steer_active", targetRunId: run.id },
-              deliveryIntent: input.mode,
-            }
-          : { dispatchMode: { type: "start_immediately" } };
-    yield* dispatch(
-      yield* wireJson({
-        type: "message.dispatch",
-        commandId,
-        threadId: session,
-        ...creation,
-        ...message,
-        ...mode,
-      }),
-    );
+    const queue = {
+      dispatchMode: { type: "queue_after_active" },
+      ...(input.mode === "queue" ? { explicitQueue: true } : {}),
+    };
+    const payload = { type: "message.dispatch", threadId: session, ...creation, ...message };
+    if (stopping || input.mode === "queue" || (run && !steerable)) {
+      yield* dispatch(yield* wireJson({ ...payload, commandId, ...queue }));
+    } else if (steerable) {
+      yield* dispatch(
+        yield* wireJson({
+          ...payload,
+          commandId,
+          dispatchMode: { type: "steer_active", targetRunId: delivery.run.turn },
+          deliveryIntent: input.mode,
+        }),
+      ).pipe(
+        Effect.catchTag(
+          "ActUnavailable",
+          Effect.fn("T3Engine.queueAfterStop")(function* (error) {
+            if (error.refusal !== "refused") return yield* error;
+            const pending = stops.get(session);
+            if (pending) yield* Deferred.await(pending);
+            const current = yield* view(session);
+            if (!current.stopRequested.has(delivery.run.turn)) return yield* error;
+            const retryId = stableId("send-during-stop", commandId);
+            yield* dispatch(yield* wireJson({ ...payload, commandId: retryId, ...queue }));
+          }),
+        ),
+      );
+    } else {
+      yield* dispatch(
+        yield* wireJson({
+          ...payload,
+          commandId,
+          dispatchMode: { type: "start_immediately" },
+        }),
+      );
+    }
     return findSent(session, yield* view(session));
+  });
+
+  const editQueued = Effect.fn("T3Engine.editQueued")(function* (
+    input: Parameters<AgentHandle["editQueued"]>[0],
+  ) {
+    if (!input.draftRevision.trim()) return refuse("stale", "A draft revision is required");
+    const state = yield* view(input.session);
+    if (state.archived) return refuse("closed", "The session is archived");
+    const queued = state.queuedMessage(input.id);
+    if (!queued) return refuse("missing", "The message has left the queue");
+    const message = yield* prepareMessage(input, queued.id, state);
+    return yield* dispatch(
+      yield* wireJson({
+        type: "queued-run.edit",
+        commandId: stableId("edit-queued", input.session, input.id, input.draftRevision),
+        threadId: input.session,
+        runId: input.id,
+        ...message,
+      }),
+    ).pipe(
+      Effect.as(ok(null)),
+      Effect.catchTag(
+        "ActUnavailable",
+        Effect.fn("T3Engine.recheckEdit")(function* (error) {
+          if (error.refusal !== "refused") return yield* error;
+          if (!(yield* view(input.session)).queuedMessage(input.id))
+            return refuse("missing", "The message has left the queue");
+          return yield* error;
+        }),
+      ),
+    );
+  });
+
+  const promoteQueued = Effect.fn("T3Engine.promoteQueued")(function* (
+    input: Parameters<AgentHandle["promoteQueued"]>[0],
+  ) {
+    const { session, id, to } = input;
+    const state = yield* view(session);
+    if (state.archived) return refuse("closed", "The session is archived");
+    const message = state.queuedMessage(id);
+    if (!message) return refuse("missing", "The message has left the queue");
+    const matches = (candidate: ThreadView) => {
+      const delivery = candidate.delivery;
+      return (
+        !stops.has(session) &&
+        (to.kind === "start"
+          ? !delivery.busy
+          : delivery.busy &&
+            !delivery.steerBlocked &&
+            delivery.run.thread === to.run.thread &&
+            delivery.run.turn === to.run.turn)
+      );
+    };
+    if (!matches(state)) return refuse("stale", "The queue destination changed");
+    if (
+      to.kind === "steer" &&
+      (!state.promotionReady ||
+        (message.attachments.length && state.steering?.activeSteeringAcceptsAttachments === false))
+    )
+      return refuse("refused", "The current run cannot accept this queued message");
+    const payload =
+      to.kind === "start"
+        ? { type: "queued-run.start", runId: id }
+        : { type: "queued-message.promote-to-steer", queuedRunId: id, targetRunId: to.run.turn };
+    return yield* dispatch(
+      yield* wireJson({ ...payload, threadId: session, commandId: randomUUID() }),
+    ).pipe(
+      Effect.as(ok(null)),
+      Effect.catchTag(
+        "ActUnavailable",
+        Effect.fn("T3Engine.recheckPromotion")(function* (error) {
+          if (error.refusal !== "refused") return yield* error;
+          const current = yield* view(session);
+          if (!current.queuedMessage(id))
+            return refuse("missing", "The message has left the queue");
+          if (!matches(current)) return refuse("stale", "The queue destination changed");
+          return yield* error;
+        }),
+      ),
+    );
   });
 
   const cancel = Effect.fn("T3Engine.cancel")(function* (
@@ -480,20 +651,25 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
         if (!child.childThreadId || child.runId !== parentRunId || visited.has(child.childThreadId))
           continue;
         const ref = child.childThreadId;
-        visited.add(ref);
         const childState = yield* view(ref);
         const current = yield* view(input.session);
         if (current.activeRun?.id !== run.id) return false;
-        if (!childState.activeRun) continue;
-        stopped.push({ thread: ref, turn: childState.activeRun.id });
-        if (!(yield* collect(childState, childState.activeRun.id))) return false;
+        const childRun = childState.activeRun;
+        if (
+          !childRun ||
+          (child.origin === "app_owned" && !childState.ownsDelegatedRun(child.id, childRun))
+        )
+          continue;
+        visited.add(ref);
+        stopped.push({ thread: ref, turn: childRun.id });
+        if (!(yield* collect(childState, childRun.id))) return false;
       }
       return true;
     });
     if (!(yield* collect(before, run.id)))
       return refuse("stale", "The active run changed while locating its children");
     // Close Pe write authority for this exact run tree before any provider interrupt.
-    for (const ref of stopped) authority?.closePeRunAuthority(ref);
+    if (authority) for (const ref of stopped) yield* authority.closePeRunAuthority(ref);
     const current = yield* view(input.session);
     if (current.activeRun?.id !== run.id)
       return refuse("stale", "The active run changed before Stop");
@@ -503,7 +679,8 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
         commandId: stableId("stop", ref.thread, ref.turn),
         threadId: ref.thread,
         runId: ref.turn,
-        // At the pin holdQueue also stops thread-wide delegated cohorts. Pe Stop owns these run IDs.
+        // T3 v0.1.13 couples holdQueue to a deferred thread-wide child walk. That walk can
+        // interrupt work admitted after this fence. Keep Stop bound to the captured run IDs.
         holdQueue: false,
       });
     const root = stopped[0]!;
@@ -552,11 +729,33 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
     );
   const handle: AgentHandle = {
     send: (input) => act(send(input)),
-    cancel: (input) => act(cancel(input)),
+    cancel: (input) =>
+      act(
+        Effect.suspend(() => {
+          if (stops.has(input.session))
+            return Effect.succeed(refuse("stale", "Stop is already settling"));
+          const done = Deferred.makeUnsafe<void>();
+          stops.set(input.session, done);
+          return cancel(input).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                stops.delete(input.session);
+                Deferred.doneUnsafe(done, Effect.void);
+              }),
+            ),
+          );
+        }),
+      ),
     fork: (input) => act(forkSession(input)),
+    editQueued: (input) => act(editQueued(input)),
+    promoteQueued: (input) => act(promoteQueued(input)),
+  };
+  const assets: AssetPort = {
+    stage: (input) => act(stage(input)),
   };
   return {
     handle,
+    assets,
     observeSession,
     settings: rpc.settings,
     pid: sidecar.pid,

@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import type { T3SettingsClient } from "./agent-settings.ts";
-import { LaunchReceipt, Project, Projection, ShellFrame, ThreadFrame } from "./wire.ts";
+import { Attachment, LaunchReceipt, Project, Projection, ShellFrame, ThreadFrame } from "./wire.ts";
 
 const sequence = Schema.optionalKey(Schema.Int);
 const threadId = Schema.NonEmptyString;
@@ -54,6 +54,26 @@ const rpcs = RpcGroup.make(
   Rpc.make("projects.mutate", {
     payload: Schema.Json,
     success: Project,
+    error: wireError,
+  }),
+  Rpc.make("attachments.createUploadUrl", {
+    payload: {
+      type: Schema.Literals(["image", "file"]),
+      name: Attachment.fields.name,
+      mimeType: Attachment.fields.mimeType,
+      sizeBytes: Attachment.fields.sizeBytes,
+    },
+    success: Schema.Struct({
+      attachmentId: Attachment.fields.id,
+      relativeUrl: Schema.String.check(
+        Schema.isPattern(/^\/api\/attachments\/upload\/[\w-]+\.[\w-]+$/),
+      ),
+    }),
+    error: wireError,
+  }),
+  Rpc.make("attachments.delete", {
+    payload: { attachmentId: Attachment.fields.id },
+    success: Schema.Unknown,
     error: wireError,
   }),
   Rpc.make("server.getSettings", {

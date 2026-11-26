@@ -18,7 +18,7 @@ const itemStatus = Schema.Literals([
   "cancelled",
   "interrupted",
 ]);
-const attachment = Schema.Struct({
+export const Attachment = Schema.Struct({
   id: AssetRef,
   type: id,
   name: id,
@@ -30,7 +30,10 @@ export const ContextRecord = Schema.Struct({
   version: Schema.Literal(1),
   contextId: Schema.String,
   label: Schema.String,
-  payload: PeContext,
+  payload: Schema.Struct({
+    ...PeContext.fields,
+    assetRefs: optional(Schema.Array(AssetRef)),
+  }),
 });
 const context = Schema.Struct({ records: Schema.Array(Schema.Unknown) });
 
@@ -101,6 +104,8 @@ export const Run = Schema.Struct({
   startedAt: Schema.NullOr(date),
   completedAt: Schema.NullOr(date),
   queuePosition: optional(Schema.NullOr(ordinal)),
+  queueHeld: optional(Schema.Boolean),
+  delegatedTaskId: optional(id),
   providerThreadId: nullableId,
   activeAttemptId: nullableId,
   rootNodeId: nullableId,
@@ -118,7 +123,9 @@ export const Message = Schema.Struct({
   role: Schema.Literals(["user", "assistant", "system"]),
   text: Schema.String,
   context: optional(context),
-  attachments: Schema.Array(attachment),
+  attachments: Schema.Array(Attachment),
+  delegatedCompletion: optional(Schema.Unknown),
+  notification: optional(Schema.Unknown),
 });
 export const TurnItem = Schema.Struct({
   id,
@@ -133,7 +140,7 @@ export const TurnItem = Schema.Struct({
   streaming: optional(Schema.Boolean),
   messageId: optional(id),
   context: optional(context),
-  attachments: optional(Schema.Array(attachment)),
+  attachments: optional(Schema.Array(Attachment)),
   markdown: optional(Schema.String),
   message: optional(Schema.String),
   steps: optional(Schema.Array(Schema.Struct({ text: Schema.String, status: Schema.String }))),
@@ -192,6 +199,7 @@ export const ProviderTurn = Schema.Struct({
   providerThreadId: id,
   nativeThreadRef: optional(NativeRef),
   nativeTurnRef: Schema.NullOr(NativeRef),
+  status: optional(Schema.String),
   tokenUsage: optional(
     Schema.Struct({ usedTokens: Schema.Number, maxTokens: optional(Schema.NullOr(Schema.Number)) }),
   ),

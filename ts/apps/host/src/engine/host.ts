@@ -1,17 +1,26 @@
-import { readingKey, type ReadingFrame, type ReadingRequest } from "@pe/agent-contracts";
+import {
+  readingKey,
+  StageAssetJson,
+  type ReadingFrame,
+  type ReadingRequest,
+} from "@pe/agent-contracts";
 import { Effect, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
   CancelInput,
   CancelOutcome,
+  EditQueuedInput,
   ForkInput,
   ForkOutcome,
+  PromoteQueuedInput,
+  QueueOutcome,
   SendInput,
   SendOutcome,
   SessionItemUpdate,
   SessionRow,
   SessionView,
+  StageAssetOutcome,
 } from "@pe/agent-contracts/pea-session";
 import type { SessionEngine } from "./engine.ts";
 
@@ -88,6 +97,27 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
       const outcome = yield* engine.handle.fork(input);
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(ForkOutcome)(outcome).pipe(Effect.orDie),
+      );
+    }
+    case "agent-session.edit-queued": {
+      const input = yield* decodeBody(EditQueuedInput);
+      const outcome = yield* engine.handle.editQueued(input);
+      return HttpServerResponse.jsonUnsafe(
+        yield* Schema.encodeEffect(QueueOutcome)(outcome).pipe(Effect.orDie),
+      );
+    }
+    case "agent-session.promote-queued": {
+      const input = yield* decodeBody(PromoteQueuedInput);
+      const outcome = yield* engine.handle.promoteQueued(input);
+      return HttpServerResponse.jsonUnsafe(
+        yield* Schema.encodeEffect(QueueOutcome)(outcome).pipe(Effect.orDie),
+      );
+    }
+    case "agent-session.stage-asset": {
+      const input = yield* decodeBody(StageAssetJson);
+      const outcome = yield* engine.assets.stage(input);
+      return HttpServerResponse.jsonUnsafe(
+        yield* Schema.encodeEffect(StageAssetOutcome)(outcome).pipe(Effect.orDie),
       );
     }
     default:

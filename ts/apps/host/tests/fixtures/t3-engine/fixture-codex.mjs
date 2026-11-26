@@ -3,13 +3,13 @@ import { createInterface } from "node:readline";
 
 const send = (message) => console.log(JSON.stringify(message));
 const cwd = process.cwd();
-const threadId = randomUUID();
-let activeTurn;
-let count = 0;
-const notify = (method, body) => send({ method, params: { threadId, ...body } });
-const thread = {
-  id: threadId,
-  sessionId: threadId,
+const activeTurns = new Map();
+const fixtureImage =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+const notify = (threadId, method, body) => send({ method, params: { threadId, ...body } });
+const thread = (id) => ({
+  id,
+  sessionId: id,
   preview: "",
   ephemeral: false,
   projectId: null,
@@ -26,9 +26,9 @@ const thread = {
   gitInfo: null,
   name: null,
   turns: [],
-};
-const response = {
-  thread,
+});
+const response = (threadId) => ({
+  thread: thread(threadId),
   model: "gpt-5.4",
   modelProvider: "openai",
   serviceTier: null,
@@ -37,12 +37,13 @@ const response = {
   approvalsReviewer: "user",
   sandbox: { type: "dangerFullAccess" },
   reasoningEffort: null,
-};
-const finish = (status) => {
-  if (!activeTurn) return;
+});
+const finish = (threadId, turnId, status) => {
+  const activeTurn = activeTurns.get(threadId);
+  if (activeTurn?.id !== turnId) return;
   const turn = { ...activeTurn, status };
-  activeTurn = undefined;
-  notify("turn/completed", { turn });
+  activeTurns.delete(threadId);
+  notify(threadId, "turn/completed", { turn });
 };
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line);
@@ -65,10 +66,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply({ data: [], nextCursor: null });
       break;
     case "thread/start":
+      reply(response(randomUUID()));
+      break;
     case "thread/resume":
-      reply(response);
+      reply(response(params.threadId));
       break;
     case "turn/start": {
+      const { threadId } = params;
       const turn = {
         id: randomUUID(),
         items: [],
@@ -79,24 +83,39 @@ for await (const line of createInterface({ input: process.stdin })) {
         completedAt: null,
         durationMs: null,
       };
-      activeTurn = turn;
+      activeTurns.set(threadId, turn);
       reply({ turn });
-      notify("turn/started", { turn });
-      count++;
-      if (count === 1)
+      notify(threadId, "turn/started", { turn });
+      if (!params.input?.some(({ text }) => text?.includes("Keep running")))
         setTimeout(() => {
+          if (activeTurns.get(threadId)?.id !== turn.id) return;
+          const text = params.input?.some(
+            ({ type, url }) => type === "image" && url === fixtureImage,
+          )
+            ? "PEA_FIXTURE_IMAGE"
+            : "PEA_FIXTURE";
           const itemId = randomUUID();
           const item = { id: itemId, type: "agentMessage", text: "", phase: null };
-          notify("item/started", { turnId: turn.id, item });
-          notify("item/agentMessage/delta", { turnId: turn.id, itemId, delta: "PEA_FIXTURE" });
-          notify("item/completed", { turnId: turn.id, item: { ...item, text: "PEA_FIXTURE" } });
-          finish("completed");
+          notify(threadId, "item/started", { turnId: turn.id, item });
+          notify(threadId, "item/agentMessage/delta", {
+            turnId: turn.id,
+            itemId,
+            delta: text,
+          });
+          notify(threadId, "item/completed", {
+            turnId: turn.id,
+            item: { ...item, text },
+          });
+          finish(threadId, turn.id, "completed");
         }, 2_000);
       break;
     }
+    case "turn/steer":
+      reply({ turnId: activeTurns.get(params.threadId)?.id });
+      break;
     case "turn/interrupt":
       reply({});
-      if (params.turnId === activeTurn?.id) finish("interrupted");
+      setTimeout(() => finish(params.threadId, params.turnId, "interrupted"), 2_000);
       break;
     default:
       reply({});
