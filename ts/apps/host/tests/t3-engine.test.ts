@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { Deferred, Effect, Fiber, Schema } from "effect";
+import { Deferred, Effect, Fiber, Schedule, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
+import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { effectTest } from "./effect-test.ts";
 import {
   CancelOutcome,
@@ -18,7 +19,9 @@ import {
   type RunRef,
 } from "@pe/agent-contracts/pea-session";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
-import type { RunBindingEvent } from "../src/engine/run-binding.ts";
+import { callerOf, exchangeT3Context } from "../src/control.ts";
+import { attachRunBinding, type RunBindingEvent } from "../src/engine/run-binding.ts";
+import { RunRegistry } from "../src/run-registry.ts";
 import {
   openEngineOnSidecar,
   type EngineOptions,
@@ -226,6 +229,10 @@ const waitView = (
   );
 const request = (body: unknown) =>
   new Request("http://127.0.0.1", { method: "POST", body: JSON.stringify(body) });
+const runForPrompt = (view: SessionView, text: string) => {
+  const ref = view.items.find((item) => item.kind === "user" && item.text === text)?.run;
+  return view.runs.find((run) => run.ref.turn === ref?.turn);
+};
 const act = (engine: SessionEngine, id: string, body: unknown) =>
   sessionDoor(engine, id).pipe(
     Effect.provideService(
@@ -264,7 +271,7 @@ effectTest(
     const closed: RunRef[] = [];
     return TestClock.withLive(
       isolatedEngine(
-        (engine, binaryPath, sidecar) =>
+        (engine, binaryPath) =>
           Effect.gen(function* () {
             const release = observeEngine(engine, { kind: "agent-sessions" }, (frame) =>
               expect(frame).toMatchObject({ kind: "snapshot", value: [] }),
@@ -445,7 +452,7 @@ effectTest(
             yield* waitView(
               engine,
               session,
-              (view) => view.delivery.busy && view.delivery.steerBlocked,
+              (view) => view.queueHeld && view.delivery.busy && view.delivery.steerBlocked,
             );
             const duringStop = yield* engine.handle.send({
               session,
@@ -473,21 +480,21 @@ effectTest(
             );
 
             yield* waitView(engine, session, (view) => !view.delivery.busy && !view.queue.length);
-            const holding = yield* send("Keep running for queue hold", session);
+            const holdingText = "Keep running for queue hold";
+            const holding = yield* send(holdingText, session);
             if (!holding.ok) return yield* Effect.fail(holding);
-            yield* waitView(engine, session, (view) => view.runs.at(-1)?.phase === "running");
+            const holdingView = yield* waitView(
+              engine,
+              session,
+              (view) => runForPrompt(view, holdingText)?.phase === "running",
+            );
+            const holdingRun = runForPrompt(holdingView, holdingText)!.ref;
             const earlier = yield* queue("First held message");
             const selected = yield* queue("Keep running selected held message");
             if (!earlier.ok || !earlier.value.queued || !selected.ok || !selected.value.queued)
               return yield* Effect.fail({ earlier, selected });
-            const rpc = yield* connectT3(sidecar);
-            // Drive a native hold to test Pe's projection and selected start. Pe Stop uses
-            // run identities because v0.1.13's native hold can affect an unfenced run.
-            yield* rpc["orchestration.dispatchCommand"]({
-              type: "thread.stop",
-              commandId: crypto.randomUUID(),
-              threadId: session,
-              stopDelegatedTasks: false,
+            expect(yield* engine.handle.cancel({ session, run: holdingRun })).toMatchObject({
+              ok: true,
             });
             yield* waitView(engine, session, (view) => !view.delivery.busy && view.queueHeld);
             expect(yield* promote(selected.value.queued, { kind: "start" })).toEqual({
@@ -530,10 +537,12 @@ effectTest(
 );
 
 effectTest(
-  "Stop fences the captured run tree while delegated work admitted after the fence stays running",
+  "T3 v0.1.13 Stop interrupts a late child, while Pe fences exact runs and a later human turn completes",
   () =>
     TestClock.withLive(
       Effect.gen(function* () {
+        const runs = yield* RunRegistry;
+        const secret = "fixture-exchange-credential";
         const fenced = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
         const closed: RunRef[] = [];
@@ -542,6 +551,29 @@ effectTest(
             Effect.gen(function* () {
               yield* activateFixture(engine, binaryPath);
               const rpc = yield* connectT3(sidecar);
+              const readEvidence = Effect.fn("T3Engine.fixtureEvidence")(function* (ref: RunRef) {
+                const state = yield* rpc["orchestration.getThreadProjection"]({
+                  threadId: ref.thread,
+                });
+                const run = state.runs.find((candidate) => candidate.id === ref.turn);
+                const turn = state.providerTurns.findLast(
+                  (candidate) => candidate.runAttemptId === run?.activeAttemptId,
+                );
+                const thread =
+                  turn?.nativeThreadRef?.nativeId ??
+                  state.providerThreads.find((candidate) => candidate.id === turn?.providerThreadId)
+                    ?.nativeThreadRef?.nativeId;
+                if (thread && turn?.nativeTurnRef?.nativeId)
+                  return { kind: "codex" as const, thread, turn: turn.nativeTurnRef.nativeId };
+              });
+              const evidence = (ref: RunRef) =>
+                readEvidence(ref).pipe(
+                  Effect.repeat({ while: (pair) => !pair, schedule: Schedule.spaced("25 millis") }),
+                  Effect.timeout("10 seconds"),
+                  Effect.flatMap((pair) =>
+                    pair ? Effect.succeed(pair) : Effect.fail("Missing Codex identity"),
+                  ),
+                );
               const rootSend = yield* engine.handle.send({
                 draftRevision: "root",
                 text: "Keep running root",
@@ -584,12 +616,26 @@ effectTest(
                 return child.runs.at(-1)!.ref;
               });
               const original = yield* delegate("original child");
+              const originalEvidence = yield* evidence(original);
+              const rootEvidence = yield* evidence(root);
+              const rootContext = yield* exchangeT3Context(secret, rootEvidence);
+              const admit = (context: string) =>
+                callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: context });
+              expect(admit(rootContext.context)).toHaveProperty("caller");
               const stop = yield* engine.handle
                 .cancel({ session: root.thread, run: root })
                 .pipe(Effect.forkScoped);
               yield* Deferred.await(fenced).pipe(Effect.timeout("15 seconds"));
               expect(closed).toEqual([root, original]);
               const later = yield* delegate("later child");
+              const laterContext = yield* exchangeT3Context(secret, yield* evidence(later));
+              expect(admit(laterContext.context)).toMatchObject({ caller: { run: later } });
+              expect(admit(rootContext.context)).toMatchObject({ refusal: { code: "run.closed" } });
+              for (const captured of [rootEvidence, originalEvidence])
+                expect(yield* Effect.result(exchangeT3Context(secret, captured))).toMatchObject({
+                  _tag: "Failure",
+                  failure: { code: "run.closed" },
+                });
               yield* Deferred.succeed(release, undefined);
               expect(yield* Fiber.join(stop)).toEqual({
                 ok: true,
@@ -601,44 +647,52 @@ effectTest(
                 );
               yield* interrupted(root);
               yield* interrupted(original);
-              // The broader deferred walk can commit its request after both fenced runs settle.
-              const caughtLaterWork = yield* waitView(engine, later.thread, (view) =>
-                view.delivery.busy
-                  ? view.delivery.steerBlocked
-                  : view.runs.some(
-                      (run) => run.ref.turn === later.turn && run.phase === "interrupted",
-                    ),
-              ).pipe(
-                Effect.as(true),
-                Effect.timeoutOrElse({
-                  duration: "5 seconds",
-                  orElse: () => Effect.succeed(false),
+              yield* interrupted(later);
+              expect(closed).toEqual([root, original]);
+              const humanText = "Say PEA_FIXTURE after Stop";
+              const human = yield* engine.handle.send({
+                session: root.thread,
+                draftRevision: "human-after-stop",
+                text: humanText,
+                attachments: [],
+                context: {},
+                mode: "auto",
+              });
+              if (!human.ok) return yield* Effect.fail(human);
+              const settled = yield* waitView(
+                engine,
+                root.thread,
+                (view) => runForPrompt(view, humanText)?.endedAt !== undefined,
+              );
+              const humanRun = runForPrompt(settled, humanText)!;
+              expect(humanRun.ref).not.toEqual(root);
+              expect(humanRun.phase).toBe("completed");
+              expect(settled.items).toContainEqual(
+                expect.objectContaining({
+                  kind: "assistant",
+                  run: humanRun.ref,
+                  text: "PEA_FIXTURE",
                 }),
               );
-              expect(caughtLaterWork).toBe(false);
-              const laterState = yield* rpc["orchestration.getThreadProjection"]({
-                threadId: later.thread,
-              });
-              expect(laterState.runs.find((run) => run.id === later.turn)?.status).toBe("running");
-              expect(
-                laterState.turnItems.some((item) => item.type === "run_interrupt_request"),
-              ).toBe(false);
-              expect(closed).toEqual([root, original]);
             }),
           {
-            bindRuns: () =>
-              Effect.succeed({
-                closePeRunAuthority: (ref) =>
-                  Effect.gen(function* () {
-                    closed.push(ref);
-                    if (closed.length !== 2) return;
-                    yield* Deferred.succeed(fenced, undefined);
-                    yield* Deferred.await(release);
-                  }),
-              }),
+            bindRuns: (feed) =>
+              attachRunBinding(feed, secret).pipe(
+                Effect.provideService(RunRegistry, runs),
+                Effect.map((binding) => ({
+                  closePeRunAuthority: (ref: RunRef) =>
+                    Effect.gen(function* () {
+                      binding.closePeRunAuthority(ref);
+                      closed.push(ref);
+                      if (closed.length !== 2) return;
+                      yield* Deferred.succeed(fenced, undefined);
+                      yield* Deferred.await(release);
+                    }),
+                })),
+              ),
           },
         );
-      }),
+      }).pipe(Effect.provide(RunRegistry.layer)),
     ),
   240_000,
 );

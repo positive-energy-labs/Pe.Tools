@@ -673,26 +673,16 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     const current = yield* view(input.session);
     if (current.activeRun?.id !== run.id)
       return refuse("stale", "The active run changed before Stop");
-    const interrupt = (ref: RunRef) =>
-      dispatch({
-        type: "run.interrupt",
-        commandId: stableId("stop", ref.thread, ref.turn),
-        threadId: ref.thread,
-        runId: ref.turn,
-        // T3 v0.1.13 couples holdQueue to a deferred thread-wide child walk. That walk can
-        // interrupt work admitted after this fence. Keep Stop bound to the captured run IDs.
-        holdQueue: false,
-      });
-    const root = stopped[0]!;
-    yield* interrupt(root);
-    const acknowledged = [root];
-    for (const ref of stopped.slice(1)) {
-      const child = yield* view(ref.thread);
-      if (child.activeRun?.id !== ref.turn) continue;
-      yield* interrupt(ref);
-      acknowledged.push(ref);
-    }
-    return ok({ stopped: acknowledged });
+    yield* dispatch({
+      type: "run.interrupt",
+      commandId: stableId("stop", input.session, run.id),
+      threadId: input.session,
+      runId: run.id,
+      // T3 v0.1.13 couples the queue hold to a deferred child walk that can reach new work.
+      // Upstream ask: let a run interrupt hold the queue without scheduling that walk.
+      holdQueue: true,
+    });
+    return ok({ stopped });
   });
 
   const forkSession = Effect.fn("T3Engine.fork")(function* (
