@@ -1,19 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { instancesActions, placeCarry, type MachineSession } from "@pe/agent-contracts";
+import { useEffect, useRef } from "react";
+import { placeCarry, type MachineSession } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";
-import { OutcomeLine, type OutcomeKind } from "@pe/kit/lang/outcome";
+import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Scroll } from "@pe/kit/lang/scroll";
-import { useEnvironmentReading } from "#/host/environment-state";
-import { previousOf } from "#/host/resource-state";
-import { OpenControlScope, outcomeOf, useOpenOwner } from "#/machine/context";
+import { OpenControlScope } from "#/machine/context";
 import { useLifecycle } from "#/machine/lifecycle";
-import { machineOf } from "#/machine/model";
-import { modelRows, type Recents } from "#/machine/open-model";
-import { keyOf, selectionOf } from "#/machine/session";
-import { useMachine } from "#/machine/use-machine";
+import { keyOf } from "#/machine/session";
 import { useDestination } from "#/navigation/state";
 import { useShellLine, type ShellLine } from "#/shell/line-scope";
+import { recentRefusal, useDeskReadings, useRevitLaunch } from "./desk/model";
 import { RegisterRows } from "./register-rows";
 
 export function RegisterDesk({ focus }: { focus: string | null }) {
@@ -242,53 +238,4 @@ function RevitVerbs({ session }: { session: MachineSession }) {
       {strip}
     </>
   );
-}
-
-export function useDeskReadings() {
-  const machine = machineOf(useMachine().reading);
-  const { reading } = useEnvironmentReading<Recents>({ kind: "sdk", read: "recents" });
-  const sessions = machine?.revit.sessions ?? [];
-  const recents = modelRows(sessions, previousOf(reading)?.result?.recents ?? []).filter(
-    (row) => row.openIn === null,
-  );
-  const { revits } = useShellLine();
-  const idle = (machine?.revit.years ?? []).filter(
-    (year) =>
-      !revits.some((revit) => revit.year === String(year)) &&
-      !sessions.some((session) => session.row.year === year),
-  );
-  return { recents, sessions, idle };
-}
-
-export const recentRefusal = (recent: { cloud: boolean }) =>
-  recent.cloud
-    ? "Reopen this cloud document in Revit. Recent files lack its cloud identity."
-    : undefined;
-
-export function useRevitLaunch(sessions: readonly MachineSession[]) {
-  const owner = useOpenOwner();
-  const [outcome, say] = useState<{ kind: OutcomeKind; label: string } | null>(null);
-  const run = (kind: "open" | "start", year: number | null, source?: string) => {
-    const matches = sessions.filter((session) => year === null || session.row.year === year);
-    const into = kind === "open" && matches.length === 1 ? matches[0] : null;
-    if (kind === "open" && (matches.length > 1 || (!into && year === null))) {
-      say({ kind: "refused", label: "Choose a Revit session to open this document." });
-      return;
-    }
-    const start = { year: String(year), owner: "you", addins: "on" };
-    const request =
-      kind === "open"
-        ? instancesActions["instances.open"].input.parse({
-            source,
-            into: into ? { session: selectionOf(into.row) } : { start },
-          })
-        : start;
-    say({ kind: "busy", label: kind === "open" ? "Opening document…" : `Starting Revit ${year}…` });
-    void owner
-      .control(kind, { request, refusal: null })
-      .run()
-      .then((result) => say(outcomeOf(result)))
-      .catch((error: unknown) => say({ kind: "error", label: String(error) }));
-  };
-  return { run, outcome, say };
 }
