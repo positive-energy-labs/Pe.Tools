@@ -102,3 +102,15 @@ export const sessionForkInput = z.custom<typeof ForkInput.Type>(Schema.is(ForkIn
 export const sessionSendOutcome = z.custom<typeof SendOutcome.Type>(Schema.is(SendOutcome));
 export const sessionCancelOutcome = z.custom<typeof CancelOutcome.Type>(Schema.is(CancelOutcome));
 export const sessionForkOutcome = z.custom<typeof ForkOutcome.Type>(Schema.is(ForkOutcome));
+import {
+  agentSettingsActSchema as agentSettingsAct,
+  agentSettingsSnapshotSchema as agentSettingsSnapshot,
+} from "./agent-settings.ts";
+
+// The Pe HTTP client table still takes Zod validators. The settings contract owns the schemas.
+export const agentSettingsActSchema = z.custom<typeof agentSettingsAct.Type>(
+  Schema.is(agentSettingsAct),
+);
+export const agentSettingsSnapshotSchema = z.custom<typeof agentSettingsSnapshot.Type>(
+  Schema.is(agentSettingsSnapshot),
+);

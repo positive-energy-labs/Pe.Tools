@@ -21,7 +21,7 @@ class RunRefused extends Schema.TaggedError<RunRefused>()("RunRefused", {
 const refused = (code: RunRefused["code"], message: string) =>
   new RunRefused({ code, message: `${code}: ${message}` });
 
-type Run = { ref: RunRef; root: RunRef; state: RegisteredRun };
+type Run = { ref: RunRef; root: RunRef; lifetime: "root" | "own"; state: RegisteredRun };
 type CloseReason = "completed" | "failed" | "stopped" | "restart";
 
 const key = (run: RunRef) => JSON.stringify([run.thread, run.turn]);
@@ -53,30 +53,43 @@ const makeRunRegistry = Effect.gen(function* () {
     }
   };
 
+  const ownRun = (ref: RunRef, root: RunRef) => {
+    const own = runs.get(key(ref));
+    return own && key(own.root) === key(root) ? own : undefined;
+  };
+  const isOpen = ({ run, root }: Origin) => {
+    if (!run || !root) return false;
+    const own = ownRun(run, root);
+    const authority = own?.lifetime === "own" ? own : runs.get(key(root));
+    return own?.state.state === "open" && authority?.state.state === "open";
+  };
   const assertOpen = (origin: Origin) => {
     if (!origin.run || !origin.root)
       throw refused(
         "run.none",
         "this Pea process has no immutable turn context; invoke from a running Pea turn",
       );
-    const own = runs.get(key(origin.run)),
-      root = runs.get(key(origin.root));
-    if (
-      !own ||
-      !root ||
-      key(own.root) !== key(origin.root) ||
-      own.state.state === "closed" ||
-      root.state.state === "closed"
-    )
+    if (!isOpen(origin))
       throw refused(
         "run.closed",
         "this turn has ended; submit a new command from the current turn",
       );
   };
 
-  const close = (ref: RunRef, reason: CloseReason) => {
+  const register = (ref: RunRef, root: RunRef, lifetime: Run["lifetime"]) => {
+    if (runs.has(key(ref))) return false;
+    runs.set(key(ref), { ref, root, lifetime, state: { state: "open" } });
+    notify();
+    return true;
+  };
+
+  const close = (ref: RunRef, reason: CloseReason, overrideCompletion = false) => {
     const run = runs.get(key(ref));
-    if (!run || run.state.state === "closed") return;
+    if (
+      !run ||
+      (run.state.state === "closed" && !(overrideCompletion && run.state.reason === "completed"))
+    )
+      return;
     run.state = { state: "closed", reason, at: nowIso() };
     notify();
   };
@@ -94,12 +107,15 @@ const makeRunRegistry = Effect.gen(function* () {
     },
     open: (ref: RunRef, root: RunRef = ref) => {
       if (key(ref) !== key(root)) assertOpen({ caller: { kind: "anonymous" }, run: root, root });
-      if (runs.has(key(ref))) throw refused("run.closed", "a run identity cannot be reopened");
-      runs.set(key(ref), { ref, root, state: { state: "open" } });
-      notify();
+      if (!register(ref, root, "root"))
+        throw refused("run.closed", "a run identity cannot be reopened");
     },
+    openIndependent: (ref: RunRef, root: RunRef) => register(ref, root, "own"),
+    isOpen,
     assertOpen,
     close,
+    /** Explicit Stop or deletion also ends work that outlived a normally completed turn. */
+    stop: (ref: RunRef) => close(ref, "stopped", true),
     /** A Stop between turns: completed commands still at a checkpoint lose their run too. */
     revoke: (thread: string) => {
       for (const run of runs.values())
@@ -111,15 +127,15 @@ const makeRunRegistry = Effect.gen(function* () {
     checkpoint: (origin: Origin) => {
       if (origin.caller.kind !== "pea") return;
       if (!origin.run || !origin.root) throw refused("run.none", "command has no causal run");
-      const own = runs.get(key(origin.run)),
-        root = runs.get(key(origin.root));
-      if (!own || !root || key(own.root) !== key(origin.root))
+      const own = ownRun(origin.run, origin.root);
+      const authority = own?.lifetime === "own" ? own : runs.get(key(origin.root));
+      if (!own || !authority)
         throw refused(
           "run.closed",
           "host restarted; this command's run ended, so submit it as a new action",
         );
       for (const [run, what] of [
-        [root, "root"],
+        [authority, own.lifetime === "own" ? "turn" : "root"],
         [own, "turn"],
       ] as const)
         if (run.state.state === "closed" && run.state.reason !== "completed")

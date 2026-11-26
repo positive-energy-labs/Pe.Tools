@@ -22,6 +22,11 @@ export type {
 } from "./invocation-context.browser.ts";
 import type { InvocationRecord } from "./invocation-context.browser.ts";
 
+export const T3_CONTEXT_PATH = "/t3/context";
+export const T3_CONTEXT_SECRET_HEADER = "x-pe-t3-secret";
+export const T3_CONTEXT_SECRET_VARIABLE = "PE_T3_SIDECAR_SECRET";
+export const T3_PROVIDER_VARIABLE = "PE_T3_PROVIDER";
+
 const context = new AsyncLocalStorage<InvocationContext>();
 export const invocationContext = () => context.getStore();
 export const withInvocationContext = <T>(value: InvocationContext, run: () => T): T => {
@@ -152,7 +157,13 @@ export const contextFetch: typeof fetch = (input, init) => {
   for (const [key, value] of Object.entries(held?.headers ?? {})) headers.set(key, value);
   headers.set(HOST_RUNTIME_SERVICE_HEADER, resolveLaneAndRoot().serviceName);
   carryContext(headers);
-  return hostFetch(input, { ...init, headers });
+  const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+  return hostFetch(input, {
+    ...init,
+    headers,
+    signal:
+      held?.signal && signal ? AbortSignal.any([held.signal, signal]) : (held?.signal ?? signal),
+  });
 };
 
 /** Whether a host call from here carries a caller context, and so may have a thread of its own. */

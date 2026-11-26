@@ -558,6 +558,7 @@ export const peRoutesLayer = (
         router,
         handlers,
         Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext)),
+        routes.agentSettings,
         engine,
       );
     }),
