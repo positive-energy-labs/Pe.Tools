@@ -3,7 +3,7 @@ import { DUCT_SYSTEMS_ROUTE } from "@pe/ducts-contract/system-work";
 import { expect, test } from "vite-plus/test";
 import { workHandle } from "@pe/agent-contracts";
 import { product } from "./product.ts";
-const { admissionPreflight } = product;
+const [admissionPreflight] = product.preflights;
 
 test("an unscoped Fans preview tells Pea how to stage the port and retry", async () => {
   const asked = workHandle({ binding: "host", route: fansRouteState.route, target: null }, 1);

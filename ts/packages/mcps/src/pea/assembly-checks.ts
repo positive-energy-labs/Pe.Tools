@@ -1,4 +1,4 @@
-import type { LocalOperation } from "@pe/agent-contracts/product";
+import type { LocalOperation, ProductDeclaration } from "@pe/agent-contracts/product";
 import type { HostLocalCatalogEntry } from "@pe/host-contracts/operation-types";
 
 /** The catalog rows of one product's local operations: each declaration is its own row. */
@@ -41,4 +41,16 @@ export function assertUniqueProductKeys(
       keys.add(key);
     }
   }
+}
+
+/** Refuse a home that two products own: a product uses another's home from that product's `homes`. */
+export function assertOneHomeOwner(products: readonly Pick<ProductDeclaration, "id" | "homes">[]) {
+  assertUniqueProductKeys(
+    "home",
+    products.map(({ id, homes }) =>
+      Object.fromEntries(
+        Object.values(homes).flatMap((home) => (home.owner === id ? [[home.key, id]] : [])),
+      ),
+    ),
+  );
 }

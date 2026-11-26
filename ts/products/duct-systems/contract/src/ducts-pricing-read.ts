@@ -1,6 +1,7 @@
 import { DUCT_UNIT_ROLES } from "@pe/ducts-contract/duct-inputs";
 import { z } from "zod";
-import { ductAssumptionSchema } from "@pe/ducts-contract/system-work";
+import { ductAssumptionSchema, type ductSystemNameCells } from "@pe/ducts-contract/system-work";
+import type { fanSubjectCells } from "@pe/fans-contract/product";
 import { ductsCriteriaLayerSchema, DUCT_UNIT_KINDS } from "@pe/ducts-contract/duct-inputs";
 /**
  * How far an inferred join stands from the evidence (pressure-drop ledger, 2026-10-19: inference
@@ -80,9 +81,15 @@ export const inferenceReadSchema = z.object({
   ),
 });
 const drop = z.object({ inWg: n, source: s.optional() });
-export const effectiveDuctsReadSchema = z.object({
+/**
+ * A staged cell family this read leaves off the wire, each on purpose. `ratedEsp`: /fans states and
+ * prices it (`workLayer`); the /duct-systems screen reads these values only to show and discard
+ * staged Work, and neither shows nor discards a rated ESP.
+ */
+type OffWire = "ratedEsp";
+/** Every other declared cell family: `tsc` refuses a new cell until it is carried here or named above. */
+const effectiveCells = {
   rules: record(z.object({ table: s })),
-  criteria: ductsCriteriaLayerSchema,
   kinds: record(z.object({ kind: z.enum(DUCT_UNIT_KINDS) })),
   assumptions: record(ductAssumptionSchema),
   catalogs: record(z.object({ table: s })),
@@ -92,8 +99,15 @@ export const effectiveDuctsReadSchema = z.object({
   equipmentFlows: record(n),
   roles: record(z.object({ role: z.enum(DUCT_UNIT_ROLES) })),
   flows: record(n),
-  parameters: record(s),
   subject: record(ns),
+} satisfies Record<
+  Exclude<(typeof fanSubjectCells)[number] | (typeof ductSystemNameCells)[number], OffWire>,
+  z.ZodType
+>;
+export const effectiveDuctsReadSchema = z.object({
+  ...effectiveCells,
+  criteria: ductsCriteriaLayerSchema,
+  parameters: record(s),
   labelParameter: s.nullable(),
   workingPhase: s.nullable(),
   designFriction: n.nullable(),

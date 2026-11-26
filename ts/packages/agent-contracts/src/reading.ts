@@ -234,6 +234,10 @@ export const retainedReadingEnvelopeSchema = z.strictObject({
   error: z.string().optional(),
 });
 export type RetainedReadingEnvelope = z.infer<typeof retainedReadingEnvelopeSchema>;
+/**
+ * Filled only by the generated product assembly, from each declaration's retained readings. A
+ * product adds nothing here by hand.
+ */
 export interface ProductReadings {}
 export type ReadingRequest =
   | z.infer<typeof readingRequestSchema>
@@ -298,9 +302,6 @@ export type ReadingFrame = z.infer<typeof readingFrameSchema>;
 /** Named resources invalidated by shared actions; route-local aliases are typed by each manifest. */
 export type ActionReadingKey =
   | "snapshot"
-  | "views"
-  | "candidates"
-  | "rhvac-open"
   | "receipts"
   | "pods"
   | "family"

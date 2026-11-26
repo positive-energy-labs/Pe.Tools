@@ -122,6 +122,7 @@ public sealed class DuctLossStoreTests {
 
     [TestCase(false)]
     [TestCase(true)]
+    [WritesHomes("ductLosses")]
     public void Data_refused_preview_is_pure_and_apply_requires_the_same_bytes(bool stale) {
         var root = Directory.CreateTempSubdirectory("pe-duct-replacement-").FullName;
         try {
@@ -143,7 +144,10 @@ public sealed class DuctLossStoreTests {
             var before = Encoding.UTF8.GetBytes(modelText);
             var next = new DuctLossStore { Roles = new() { [Unit] = new DuctRoleRecord("fan", At) } };
             void Apply() => modelText = OwnerBlob.Replace(OwnerBlob.Decode(owner, modelText), next.ToData(),
-                (evidence, kept) => StoredFile.KeepModelRecord(root, evidence.Owner, "Fixture model", kept, evidence.Reason),
+                (evidence, kept) => {
+                    using var write = Pe.Shared.Product.HomeDoor.RecordWrite(owner.Guid);
+                    StoredFile.KeepModelRecord(root, evidence.Owner, "Fixture model", kept, evidence.Reason);
+                },
                 replacement) ?? modelText;
 
             if (stale) {

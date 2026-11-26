@@ -69,14 +69,18 @@ type ProductHome<P extends Pick<ProductDeclaration, "homes">> = {
  * home. `from` is the same input for a command, which holds the files service and the pointer.
  */
 export const homeLeaf = <P extends Pick<ProductDeclaration, "homes">, T>(
-  _product: P,
-  key: ProductHome<P>,
+  product: P,
+  name: ProductHome<P>,
   reader: HomeReader<T>,
-) => ({
-  ...leaf(`file:${key}`, documentRefSchema.nullable(), reader.schema),
-  from: (files: HomeFiles["Service"], pointer?: string | null) =>
-    Effect.map(files.home(key, pointer), (value) => reader.schema.parse(value)),
-});
+) => {
+  // The reader is held by the home's key, so a product that renames a used home still finds it.
+  const { key } = product.homes[name];
+  return {
+    ...leaf(`file:${key}`, documentRefSchema.nullable(), reader.schema),
+    from: (files: HomeFiles["Service"], pointer?: string | null) =>
+      Effect.map(files.home(key, pointer), (value) => reader.schema.parse(value)),
+  };
+};
 type Dependencies = Pick<HostOffers, "nativeRead" | "projectLifetime">;
 
 /** A command's host body. The command registry calls it once with the services it owns. */
@@ -156,11 +160,13 @@ export function implement<D>(
   const emitting: Readonly<Record<string, Emitter<D>["run"] | undefined>> = bodies.emits ?? {};
   const readers: Readonly<Record<string, HomeReader | undefined>> = bodies.homes ?? {};
   const homes = Object.entries(product.homes).flatMap(([key, home]) => {
-    if (home.read !== "product") return [];
+    if (home.read !== "product" || home.owner !== product.id) return [];
     const reader = readers[key];
     if (!reader) throw Error(`No host reader for home ${key}`);
     const place = home.place(key);
-    return [[key, { ...reader, directory: place.at === "setting" ? place.owner : key }] as const];
+    return [
+      [home.key, { ...reader, directory: place.at === "setting" ? place.owner : key }] as const,
+    ];
   });
   const reads = Object.fromEntries(
     Object.entries(product.readings).map(([key, { handle }]) => {

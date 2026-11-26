@@ -6,8 +6,7 @@
   "exports": {
     "./local-operations": "./src/local-operations.ts",
     "./product": "./src/product.ts",
-    "./takeoffs": "./src/takeoffs.ts",
-    "./progress": "./src/progress.ts"
+    "./takeoffs": "./src/takeoffs.ts"
   },
   "scripts": {
     "check": "vp exec tsc --noEmit",

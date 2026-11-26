@@ -23,6 +23,7 @@ export const INBOX_LABELS: Record<InboxGroup, string> = {
   diagnostics: "Diagnostics",
 };
 
+import { fanWriteSegments } from "@pe/fans-contract/product";
 import type { CellRef, CellSegment } from "@pe/ducts-domain/stage-issue";
 export type { CellRef, CellSegment } from "@pe/ducts-domain/stage-issue";
 
@@ -721,7 +722,7 @@ const KIND_TITLE: Record<string, string> = {
   "implausible-loss": "Implausible fitting loss, not priced",
 };
 
-const ELEMENT_WORD: Record<string, string> = {
+const ELEMENT_WORD: Record<CellSegment, string> = {
   flows: "Flow",
   equipmentFlows: "Unit flow",
   esp: "ESP",
@@ -729,7 +730,13 @@ const ELEMENT_WORD: Record<string, string> = {
   terminalDrops: "Drop",
   componentDrops: "Drop",
 };
-const FOCUSABLE = new Set(["flows", "equipmentFlows", "esp", "roles", "terminalDrops"]);
+const FOCUSABLE = new Set<string>([
+  "flows",
+  "equipmentFlows",
+  "esp",
+  "roles",
+  "terminalDrops",
+] satisfies CellSegment[]);
 
 const valueWord = (segment: string, value: unknown) => {
   const v = value as Record<string, unknown> | undefined;
@@ -785,11 +792,11 @@ function checks(input: TriageInput): InboxItem[] {
         select(ids),
       ],
     });
-  for (const segment of Object.keys(ELEMENT_WORD))
+  for (const [segment, word] of Object.entries(ELEMENT_WORD))
     for (const [key, cell] of awaiting(segments?.[segment])) {
       const id = Number(key);
       if (scope && !scope.members.has(id)) continue;
-      suggestion(segment, key, `${ELEMENT_WORD[segment]} · ${name(id)}`, cell.edit!.value, [id]);
+      suggestion(segment, key, `${word} · ${name(id)}`, cell.edit!.value, [id]);
     }
   for (const [key, cell] of awaiting(segments?.rules)) {
     const rule = ruleByKey(key);
@@ -889,16 +896,12 @@ export function inboxRows(input: TriageInput & { write: WriteState }) {
   };
 }
 
-const FOCUS_SEGMENTS = new Set([
+const FOCUS_SEGMENTS = new Set<string>([
   "assumptions",
   "rules",
   "catalogs",
-  "terminalDrops",
-  "componentDrops",
-  "flows",
   "esp",
-  "equipmentFlows",
-  "roles",
+  ...fanWriteSegments,
 ]);
 
 export const cellFocus = (segment: string, key: string) => `${segment}:${key}`;

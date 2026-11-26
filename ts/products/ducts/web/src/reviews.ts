@@ -1,5 +1,6 @@
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import type { DuctsApply, DuctsAssignFan, DuctsHeal } from "@pe/host-contracts/generated";
+import { fanApplyRows } from "@pe/ducts-domain/staged";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import type { HealPlan } from "@pe/ducts-domain/heal";
 import { healSystems, healWords, networkWord, outcomeWords } from "@pe/ducts-domain/words";
@@ -334,16 +335,10 @@ export function presentLosses(result: unknown, scope: ReviewEvidence) {
 }
 
 /** The fan Work segment each native write reads; fittings price from ducts rules, not one cell. */
-const FAN_SEGMENT = {
-  component: "componentDrops",
-  terminal: "terminalDrops",
-  "equipment-flow": "equipmentFlows",
-  "terminal-flow": "flows",
-  equipment: "esp",
-} as const;
+const FAN_SEGMENT = new Map<string, string>(fanApplyRows.map(({ kind, cell }) => [kind, cell]));
 /** The Work cell's stamped author; null when Work does not hold that value (derived or Revit's). */
 function fanAuthor(scope: ReviewEvidence, kind: string, id: number): "pea" | "human" | null {
-  const segment = FAN_SEGMENT[kind as keyof typeof FAN_SEGMENT];
+  const segment = FAN_SEGMENT.get(kind);
   const work = scope.readings.fansWork?.value as
     | Readonly<Record<string, Readonly<Record<string, { edit?: { by?: string } }>> | undefined>>
     | null

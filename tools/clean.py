@@ -7,7 +7,7 @@ inline delete for an approval nobody can give: in two runs, every one of seven a
 prompts that stalled a thread was one. A registered worktree is removed with git first, then
 its ignored leftovers (node_modules) are deleted. Only a path strictly inside an allowed root
 is touched: the shared worktree folder, this checkout's .artifacts, the system temp folder,
-or a sibling checkout named Pe.Tools-*. Prints one JSON line per path; exit 1 if any refused.
+or a sibling checkout named Pe.Tools-*, which may itself be removed. Prints one JSON line per path; exit 1 if any refused.
 """
 
 import json, os, shutil, stat, subprocess, sys, tempfile
@@ -33,9 +33,16 @@ def roots():
     return [p.resolve() for p in found]
 
 
+def sibling(path):
+    main = main_checkout()
+    return path.parent == main.parent.resolve() and path.name.startswith(main.name + '-')
+
+
 def refusal(path, allowed):
     if path == main_checkout() or path == CHECKOUT:
         return 'a checkout itself'
+    if sibling(path):  # a sibling checkout is a whole scratch tree, so the sibling itself goes
+        return None
     if any(path == r for r in allowed):
         return 'an allowed root itself'
     if not any(path.is_relative_to(r) for r in allowed):

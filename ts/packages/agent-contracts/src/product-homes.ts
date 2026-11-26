@@ -20,7 +20,7 @@ export type Home<Takes extends CellKey = CellKey> = {
   readonly [made]: "home";
   readonly kind: string;
   readonly rung: 3 | 4 | 5 | 6 | null;
-  /** The identity the write door matches exactly (S11). */
+  /** The identity the write door matches exactly: `assertProductDoor` here, `HomeDoor` in C#. */
   readonly key: string;
   readonly cost: HomeCost;
   /** The cell keys this home can hold. A command may land no other cell here. */
@@ -31,6 +31,8 @@ export type Home<Takes extends CellKey = CellKey> = {
   /** Set by `productRead`: the files here are no cells, and the product's host reads them. */
   readonly read?: "product";
 };
+/** A home in a declaration `product()` built: it names the one product that owns it. */
+export type OwnedHome = Home & { readonly owner: string };
 /**
  * A home C# declares and writes (ruling 4), identified by its generated handle.
  */

@@ -6,6 +6,7 @@ import {
   type DuctsDesign,
 } from "@pe/duct-systems-contract/ducts";
 import { type DuctAssumption } from "@pe/ducts-contract/system-work";
+import { ductSystemWriteSegments } from "@pe/duct-systems-contract/product";
 import { neutralFansWork } from "@pe/fans-contract/fans";
 
 import { decode } from "@pe/agent-contracts";
@@ -225,6 +226,29 @@ export function rulingsRequest(
   );
   const rules = stagedValues(own, own).rules;
   const deltas = pendingRulings(own, store, snapshot);
+  // One handler per cell the declared `writes` lands: `tsc` refuses a written cell with none, so a
+  // declared cell cannot stage and then send nothing, retire nothing and read as nothing to write.
+  const lands = {
+    rules: { store: { rules }, deletes: {}, keys: Object.keys(rules), pending: Object.keys(rules) },
+    assumptions: {
+      store: { verdicts },
+      // The native store overlays per key (K3): a verdict Work takes back is removed only by naming it here.
+      deletes: { verdicts: Object.keys(store?.verdicts ?? {}).filter((key) => !(key in verdicts)) },
+      keys: deltas
+        .filter((delta) => delta.to !== null || design.assumptions[delta.key]?.edit?.delete)
+        .map((delta) => delta.key),
+      pending: deltas,
+    },
+  } satisfies Record<
+    (typeof ductSystemWriteSegments)[number],
+    {
+      store: Partial<DuctsApplyInput["store"]>;
+      deletes: NonNullable<DuctsApplyInput["storeDeletes"]>;
+      keys: string[];
+      pending: readonly unknown[];
+    }
+  >;
+  const landed = ductSystemWriteSegments.map((cell) => ({ cell, ...lands[cell] }));
   const input: DuctsApplyInput = {
     slots: { ...snapshot.slots, requiredEsp: snapshot.slots.requiredEsp ?? "" },
     fittings: [],
@@ -233,20 +257,19 @@ export function rulingsRequest(
     equipment: [],
     terminalFlows: [],
     equipmentFlows: [],
-    store: { version: 3, workRevision: store?.workRevision ?? 0, appliedAt, rules, verdicts },
-    // The native store overlays per key (K3): a verdict Work takes back is removed only by naming it here.
-    storeDeletes: {
-      verdicts: Object.keys(store?.verdicts ?? {}).filter((key) => !(key in verdicts)),
-    },
+    store: landed.reduce<DuctsApplyInput["store"]>((all, at) => ({ ...all, ...at.store }), {
+      version: 3,
+      workRevision: store?.workRevision ?? 0,
+      appliedAt,
+    }),
+    storeDeletes: landed.reduce<NonNullable<DuctsApplyInput["storeDeletes"]>>(
+      (all, at) => ({ ...all, ...at.deletes }),
+      {},
+    ),
   };
   return {
     input,
-    cells: [
-      ...Object.keys(rules).map((key) => ["rules", key] as const),
-      ...deltas
-        .filter((delta) => delta.to !== null || design.assumptions[delta.key]?.edit?.delete)
-        .map((delta) => ["assumptions", delta.key] as const),
-    ],
-    nothingToWrite: !Object.keys(rules).length && !deltas.length,
+    cells: landed.flatMap(({ cell, keys }) => keys.map((key) => [cell, key] as const)),
+    nothingToWrite: landed.every((at) => !at.pending.length),
   };
 }

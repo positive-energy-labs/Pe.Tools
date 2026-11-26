@@ -57,8 +57,8 @@ public static class EnclosureDeclaration {
     }
 
     /// <summary>Writes a declaration. The caller owns the transaction.</summary>
-    public static void Write(Document document, Enclosure enclosure, OwnerBlobNotices notices) {
-        _ = OwnerBlobStore.WriteWithoutPreview(document, Owner, Encode(enclosure), notices);
+    public static void Write(Document document, Enclosure enclosure) {
+        _ = OwnerBlobStore.WriteWithoutPreview(document, Owner, Encode(enclosure));
     }
 
     private static JObject Encode(Enclosure enclosure) => JObject.FromObject(Declared.From(enclosure), Json);

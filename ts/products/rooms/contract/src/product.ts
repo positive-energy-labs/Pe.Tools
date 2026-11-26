@@ -445,7 +445,6 @@ export const product = define({
       input: z.object({
         views: z.array(z.object({ view, items: z.array(adoptItem).min(1) })).min(1),
       }),
-      dirties: ["snapshot", "views", "candidates"],
       native: ["takeoffs.record-replacements", "takeoffs.adopt"],
       writes: { regions: [], registry: [], enclosure: [] },
     }),
@@ -459,9 +458,8 @@ export const product = define({
         zoneUniqueId: z.string(),
         runId: z.string().optional(),
       }),
-      dirties: ["snapshot", "views"],
       native: ["takeoffs.record-replacements", "takeoffs.partition"],
-      writes: { regions: [] },
+      writes: { regions: [], traces: [] },
     }),
     // The selected RHVAC file is an external application document with its own authority.
     ...workWriteCommands("takeoffs", "takeoffs.sync", {
@@ -473,7 +471,6 @@ export const product = define({
         captureId: z.string().min(1),
         fileVersion: z.string().min(1),
       }),
-      dirties: ["snapshot", "rhvac-open"],
       native: [
         "takeoffs.record-replacements",
         "takeoffs.rhvac-links.preflight",
@@ -540,6 +537,7 @@ export const product = define({
       panes: ["adoption"],
     },
   },
+  preflights: [],
 });
 
 /** Each Work by name: a route declaration imports it, and the host registry binds the same value. */

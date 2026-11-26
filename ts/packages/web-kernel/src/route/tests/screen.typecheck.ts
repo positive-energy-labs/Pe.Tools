@@ -52,6 +52,7 @@ const declared = product({
       reads: { list: "roster" },
     },
   },
+  preflights: [],
 });
 const productRoute = { ...declared.routes.tiny, focus: null };
 const drawn = screen(productRoute, { panes: { list: pane, detail: pane } });

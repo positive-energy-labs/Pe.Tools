@@ -4,11 +4,12 @@ import type { Members, SubjectKey } from "@pe/kit/lang/attention";
 import type { ElementIndex } from "@pe/web-kernel/element-index";
 import { z } from "zod";
 import type { CellRef } from "@pe/ducts-domain/stage-issue";
+import { fanWriteSegments } from "@pe/fans-contract/product";
 import { ductElements } from "./identity.ts";
 
 const address = z.tuple([
   z.literal("cell"),
-  z.enum(["flows", "terminalDrops", "equipmentFlows", "esp", "roles", "componentDrops"]),
+  z.enum([...fanWriteSegments, "esp"]),
   z.coerce.number().int().positive(),
   z.enum(["inputs", "this", "all"]),
 ]);

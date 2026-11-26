@@ -44,8 +44,7 @@
 
 ## Owed
 
-- D-5f77d0ae-tutorial-owner (introduced by the run). Check the Fans Tutorial ownership labels for shared Ducts settings and catalogs. Evidence in `.artifacts/runs/product-decl-20261120/drive-5f77d0ae/fans-tutorial-homes.txt`.
-
+- F1-journey-shell (older than the decl-holes run). `ts/products/fans/web/journeys/f1-fans.ts:86` reads `[aria-label="Places"] button`, which the shell no longer renders, so the Place-tab rule fails on every step. `readLedger` and `explainFitting` check a settled page while the 3D pane is still busy, so the walk stops at a different step each run on main and on the candidate alike. Evidence in `.artifacts/runs/decl-holes-20261125/integrator-evidence/journey.jsonl`.
 - D-5f77d0ae-fans-all (test/tooling fault). Re-drive Fans All with the populated roster before attributing the two 120-second read timeouts to the product. Evidence in `.artifacts/runs/product-decl-20261120/drive-5f77d0ae/fans-all-repeat-window.json`.
 
 - 2026-11-18, the J-V1 journey script (`ts/products/fans/web/journeys/jv1-live-flow.ts`) has never passed on a real session as written, so the live-flow journey is proven only by hand (field-20261118, `45c670d4`). Three faults of the tooling, none of the product: the drift note was looked for as inline text (repaired at `3c667277`); the write-scope helper missed an option that was on screen, not reproduced; and `revit.url` in `ts/tests/e2e/cdp.ts` puts the internal target kind `document` into the page's public target query, which the page rightly refuses as invalid, so the script cannot bind (`jv1-live-flow.ts:45`). The same projection fault was worked around by hand in J-V7's first real pass.
@@ -134,7 +133,6 @@
 - Resolve the unfinished Fans calculation read contract work recorded by the health guard and lower its marker allowance after checking the owning contract. [owed-20261119 tooling-2-414, 1 item]
 - B1 (older than the run). Recheck the Fans All assertion and async document access that failed on the pre-run Web base. Evidence in `.artifacts/runs/product-decl-20261120/BACKLOG.md (B1)`.
 - D-b43f6fec-jv1-text (test/tooling fault). Make the archived J-V1 drift test tolerate added firm/source detail while checking the readback. Evidence in `.artifacts/runs/product-decl-20261120/drive-b43f6fec/raw/ev/fans-rekey-and-confirmed-readback.json`.
-- SM17 (older than the run). Derive Fans write segments and Work retirement from the declared writes map so a landed cell cannot be left staged. Evidence in `.artifacts/runs/product-decl-20261120/smell-2.md (finding 8)`.
 - D-6ec290e2-fans-address (introduced by the run). Re-drive the Fans reload and the Fans-to-Duct Systems Ledger handoff with port and fitting focus. The mounted reload replay and final Fans history drive cover their own paths. Evidence in `.artifacts/runs/product-decl-20261120/drive-6ec290e2/REPORT.md (Fans)`.
 - Verify-589c0c40-fans-geometry (test/tooling fault). Reproduce the suite-only Revert A/Stage B missing None control. The file passed alone. Evidence in `.artifacts/runs/product-decl-20261120/candidate-589c0c40-geometry-alone.log`.
 - Verify-90dbe51e-fans-forward (test/tooling fault). Reproduce the suite-only Fans J1 Forward subject loss. The isolated case passed and the controlled drive restored the target and subject. Evidence in `.artifacts/runs/product-decl-20261120/candidate-90dbe51e-fans-alone.log`.

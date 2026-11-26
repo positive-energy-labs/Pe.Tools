@@ -409,7 +409,7 @@ export async function nativeFixture(
               const pointer =
                 ref &&
                 options.state?.openDocuments?.find((doc) => doc.openId === ref.openId)?.projectHome;
-              return settle(files.home("catalogs", pointer));
+              return settle(files.home("home-file:Catalogs", pointer));
             },
             call: readDucts,
             workKey: async () => key,

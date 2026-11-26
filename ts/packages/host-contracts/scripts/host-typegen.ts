@@ -97,6 +97,7 @@ let catalogSource: string;
 let operations: CatalogEntry[];
 let constants: CatalogConstants = {};
 let nativeHomes: Record<string, Record<string, string>> | undefined;
+let operationWrites: Record<string, string[]> | undefined;
 let nativeCommands: string[] | undefined;
 
 if (catalogPath) {
@@ -114,12 +115,15 @@ if (catalogPath) {
     operations: CatalogEntry[];
     constants?: CatalogConstants;
     nativeHomes?: typeof nativeHomes;
+    operationWrites?: typeof operationWrites;
     commands?: string[];
   };
   nativeCommands = catalog.commands;
   if (!nativeCommands?.length) throw Error(`host-typegen: ${catalogPath} names no command class`);
   nativeHomes = catalog.nativeHomes;
   if (!nativeHomes) throw Error(`host-typegen: ${catalogPath} contains no native home table`);
+  operationWrites = catalog.operationWrites;
+  if (!operationWrites) throw Error(`host-typegen: ${catalogPath} names no operation writes`);
   operations = [...catalog.operations].sort((a, b) => a.key.localeCompare(b.key));
   constants = catalog.constants ?? {};
   if (operations.length === 0) {
@@ -310,6 +314,8 @@ if (nativeHomes)
         entities: nativeHomes.entity,
         machineFiles: nativeHomes["machine-file"],
       }).map(([name, rows]) => `export const ${name} = ${JSON.stringify(rows, null, 2)} as const;`),
+      "/** The native homes each writing operation declares in C# (`[Op(Writes = ...)]`), by home key. */",
+      `export const operationWrites: Readonly<Record<string, readonly string[]>> = ${JSON.stringify(operationWrites, null, 2)};`,
       "",
     ].join("\n"),
   ]);

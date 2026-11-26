@@ -84,16 +84,19 @@ const settingsCells = Object.fromEntries(
   Object.entries(settings).map(([name, { cell }]) => [name, cell]),
 );
 
-export const losses = documentRecord(ownerBlob("ductLosses"));
-export const lossWrites = {
-  losses,
+/** A parameter home is one of the named slots: kernel `familyParameter` takes any string, so the slot key is typed here. */
+const slot = (key: (typeof DUCT_PARAMETER_KEYS)[number]) => familyParameter(key);
+/** The loss homes by name. Another product reaches the homes only through `product.homes`. */
+export type LossHome = keyof typeof lossWrites;
+const lossWrites = {
+  losses: documentRecord(ownerBlob("ductLosses")),
   fittingResults: revitEntity(entity("ductLossResults")),
   specificCoefficient: revitEntity(entity("specificCoefficient")),
   specificLoss: revitEntity(entity("specificLoss")),
-  requiredEsp: familyParameter("requiredEsp"),
-  fanFlow: familyParameter("fanFlow"),
-  terminalFlow: familyParameter("terminalFlow"),
-  terminalDrop: familyParameter("terminalDrop"),
+  requiredEsp: slot("requiredEsp"),
+  fanFlow: slot("fanFlow"),
+  terminalFlow: slot("terminalFlow"),
+  terminalDrop: slot("terminalDrop"),
 };
 const snapshotOps = ["ducts.snapshot.walk", "ducts.snapshot.roster", "ducts.tables"] as const;
 export const lossSheetNative = {
@@ -147,6 +150,7 @@ export const product = define({
   },
   commands: {},
   guide: peaGuide,
+  preflights: [],
 });
 
 type SettingsRead = { settings?: Record<string, readonly SettingTierRead[]> } | null;

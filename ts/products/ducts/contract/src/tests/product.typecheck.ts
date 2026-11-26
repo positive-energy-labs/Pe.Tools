@@ -27,6 +27,7 @@ export function productTypeRefusals() {
     id: "proof",
     says: "Proof",
     routes: {},
+    preflights: [],
     homes: {},
     cells: {},
     commands: {},

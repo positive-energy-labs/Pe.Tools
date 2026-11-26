@@ -44,6 +44,7 @@ public sealed class SystemRegistryTests
     }
 
     [Test]
+    [WritesHomes("takeoffRegistry")]
     public void Sealed_registry_apply_preserves_bytes_and_posts_one_notice()
     {
         const string raw = """{"owner":"takeoff-systems","version":1,"data":{"systems":{"tag":"?tage"}}}""";
@@ -54,8 +55,10 @@ public sealed class SystemRegistryTests
         var root = Directory.CreateTempSubdirectory("pe-takeoff-registry-recovery-");
         try
         {
-            void Keep(OwnerBlobReplacement evidence, string bytes) =>
+            void Keep(OwnerBlobReplacement evidence, string bytes) {
+                using var write = HomeDoor.RecordWrite(SystemRegistry.Owner.Guid);
                 StoredFile.KeepModelRecord(root.FullName, evidence.Owner, document, bytes, evidence.Reason);
+            }
 
             Assert.That(stored.Status, Is.EqualTo(OwnerBlobStatus.Invalid));
             Assert.That(preview.Reason, Does.Contain("systems"));

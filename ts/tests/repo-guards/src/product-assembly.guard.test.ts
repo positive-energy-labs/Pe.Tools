@@ -79,6 +79,7 @@ const fixtureFiles = {
     '  readings: { echo: { handle: contract("proof.echo", { input: z.strictObject({ kind: z.literal("proof-reading"), session: z.string(), text: z.string() }), data: z.string(), uses: [] }), sources: [], says: "A proof reading.", load: { resource: true, scope: "session", calls: { "document.temporary.status": { canonicalSession: true } } } } },',
     `  commands: { "${freshCommand}": { says: "Read fixture status", input: z.object({}), needs: "nothing", effect: "query", catalogEffect: "Read", dirties: [], native: [], writes: {} } },`,
     "  routes: {},",
+    "  preflights: [],",
     '  guide: { instructions: "Fixture guide.", skills: [] },',
     "});",
   ].join("\n"),
@@ -261,15 +262,10 @@ test("an authored product folder feeds Host, web and Pea without editing their s
       "ts/apps/web/package.json": ["@pe/proof-contract", "@pe/proof-web"],
     });
 
-    write(
-      product + "contract/package.json",
-      JSON.stringify({
-        ...contractManifest,
-        exports: {},
-      }),
-    );
+    // A product is found by its declaration's path: one half without the other is refused.
+    rmSync(join(root, product, "host/src/product.ts"));
     expect(() => renderProductAssembly(root)).toThrow(
-      "the contract and the host must both export ./product",
+      "contract/src/product.ts needs host/src/product.ts",
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
