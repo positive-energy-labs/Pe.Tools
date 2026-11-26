@@ -4,6 +4,8 @@ import {
   ItemRef,
   MessageRef,
   QueuedRef,
+  type Delivery,
+  type AssetRef,
   type Item,
   type RunRef,
   type SessionRef,
@@ -40,12 +42,23 @@ export const sessionRow = (thread: typeof Wire.ShellThread.Type): SessionRow => 
 const byId = <T extends { readonly id: string }>(records: readonly T[]) =>
   new Map(records.map((record) => [record.id, record]));
 
-const contextOf = (record: Pick<Message, "context">) => {
-  for (const candidate of record.context?.records ?? []) {
+const draftOf = (source: Pick<TurnItem, "text" | "attachments" | "context">) => {
+  const stored = source.attachments ?? [];
+  for (const candidate of source.context?.records ?? []) {
     const record = Schema.decodeUnknownOption(Wire.ContextRecord)(candidate);
-    if (record._tag === "Some") return record.value.payload;
+    if (record._tag === "None") continue;
+    const { assetRefs, ...context } = record.value.payload;
+    return {
+      text: source.text ?? "",
+      attachments: assetRefs?.length === stored.length ? assetRefs : stored.map(({ id }) => id),
+      context,
+    };
   }
-  return {};
+  return {
+    text: source.text ?? "",
+    attachments: stored.map(({ id }) => id),
+    context: {},
+  };
 };
 
 const inProgress = (status: TurnItem["status"]) =>
@@ -69,9 +82,7 @@ function transcriptItem(item: TurnItem): Item | undefined {
       kind: "user",
       ref,
       ...boundRun,
-      text: item.text ?? "",
-      attachments: (item.attachments ?? []).map(({ id }) => id),
-      context: contextOf({ context: item.context ?? { records: [] } }),
+      ...draftOf(item),
     };
   if (
     item.type === "error" ||
@@ -183,17 +194,82 @@ export class ThreadView {
     return id ? this.providerThreads.get(id) : undefined;
   }
   get steering() {
-    const id =
-      this.provider?.providerSessionId ??
+    const providerThreadId = this.activeRun?.providerThreadId ?? this.thread.activeProviderThreadId;
+    const provider = providerThreadId ? this.providerThreads.get(providerThreadId) : undefined;
+    const id = (
+      provider ??
       [...this.providerThreads.values()].find(
         (thread) => thread.appThreadId === this.thread.id && thread.providerSessionId !== null,
-      )?.providerSessionId;
+      )
+    )?.providerSessionId;
     const session = id
       ? this.providerSessions.get(id)
       : [...this.providerSessions.values()].findLast(
           (session) => session.status !== "stopped" && session.status !== "error",
         );
     return session?.capabilities.turns;
+  }
+
+  get delivery(): Delivery {
+    const run = this.activeRun;
+    if (!run) return { busy: false };
+    const turns = this.steering;
+    const supportsSteering =
+      !turns ||
+      turns.supportsActiveSteering ||
+      (turns.supportsInterrupt && turns.supportsSteeringByInterruptRestart);
+    const message = this.messages.get(run.userMessageId);
+    const compactCommand =
+      !message?.attachments.length && /^\/compact(?:\s|$)/i.test(message?.text.trim() ?? "");
+    if (
+      !supportsSteering ||
+      this.stopRequested.has(run.id) ||
+      compactCommand ||
+      (this.compacting.has(run.id) && turns?.activeSteeringDuringCompaction !== true)
+    )
+      return { busy: true, steerBlocked: true };
+    return { busy: true, steerBlocked: false, run: runRef(this.thread.id, run.id) };
+  }
+
+  get promotionReady() {
+    const run = this.activeRun;
+    return (
+      run?.status === "preparing" ||
+      run?.status === "starting" ||
+      (run?.status === "running" &&
+        !!run.activeAttemptId &&
+        [...this.providerTurns.values()].some(
+          (turn) => turn.runAttemptId === run.activeAttemptId && turn.status === "running",
+        ))
+    );
+  }
+
+  queuedMessage(id: string) {
+    const run = this.runs.get(id);
+    if (run?.status !== "queued") return;
+    const message = this.messages.get(run.userMessageId);
+    if (message?.delegatedCompletion === undefined && message?.notification === undefined)
+      return message;
+  }
+
+  ownsDelegatedRun(taskId: string, run: Run) {
+    const source = this.thread.forkedFrom;
+    return (
+      run.delegatedTaskId === taskId ||
+      (run.ordinal === 1 && source?.type === "node" && source.nodeId === taskId)
+    );
+  }
+
+  attachmentIndex() {
+    const byRef = new Map<typeof AssetRef.Type, typeof Wire.Attachment.Type>();
+    for (const message of this.messages.values()) {
+      const refs = draftOf(message).attachments;
+      for (const [index, attachment] of message.attachments.entries()) {
+        const ref = refs[index];
+        if (ref) byRef.set(ref, attachment);
+      }
+    }
+    return byRef;
   }
 
   private putItem(item: TurnItem, order: number): ViewChange {
@@ -213,6 +289,11 @@ export class ThreadView {
       case "turn-item.updated": {
         const item = yield* Schema.decodeUnknownEffect(Wire.TurnItem)(payload);
         if (item.type === "run_interrupt_request") return "refetch";
+        if (item.runId && item.type === "compaction") {
+          if (inProgress(item.status)) this.compacting.add(item.runId);
+          else this.compacting.delete(item.runId);
+          return refresh;
+        }
         if (item.messageId) this.itemMessages.set(item.id, item.messageId);
         const run = item.runId ? this.runs.get(item.runId) : undefined;
         if (run?.status === "queued" || run?.status === "rolled_back") return unchanged;
@@ -235,9 +316,8 @@ export class ThreadView {
       case "message.updated": {
         const message = yield* Schema.decodeUnknownEffect(Wire.Message)(payload);
         this.messages.set(message.id, message);
-        return message.runId && this.runs.get(message.runId)?.status === "queued"
-          ? refresh
-          : unchanged;
+        const status = message.runId ? this.runs.get(message.runId)?.status : undefined;
+        return status && (status === "queued" || active(status)) ? refresh : unchanged;
       }
       case "subagent.updated": {
         const record = yield* Schema.decodeUnknownEffect(Wire.Subagent)(payload);
@@ -260,7 +340,7 @@ export class ThreadView {
       case "provider-session.updated": {
         const record = yield* Schema.decodeUnknownEffect(Wire.ProviderSession)(payload);
         this.providerSessions.set(record.id, record);
-        return unchanged;
+        return refresh;
       }
       case "provider-turn.updated": {
         const record = yield* Schema.decodeUnknownEffect(Wire.ProviderTurn)(payload);
@@ -338,16 +418,18 @@ export class ThreadView {
         ...(run.startedAt ? { startedAt: run.startedAt } : {}),
         ...(run.completedAt ? { endedAt: run.completedAt } : {}),
       })),
+      delivery: this.delivery,
+      queueHeld: runs.some((run) => run.status === "queued" && run.queueHeld === true),
       queue: runs
-        .filter(({ status }) => status === "queued")
         .sort(
           (left, right) =>
-            (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+            (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
+            left.ordinal - right.ordinal,
         )
-        .map((run) => ({
-          id: QueuedRef.make(run.id),
-          text: this.messages.get(run.userMessageId)?.text ?? "",
-        })),
+        .flatMap((run) => {
+          const message = this.queuedMessage(run.id);
+          return message ? [{ id: QueuedRef.make(run.id), ...draftOf(message) }] : [];
+        }),
       items,
       children: [...this.subagents.values()].flatMap((agent) =>
         agent.childThreadId

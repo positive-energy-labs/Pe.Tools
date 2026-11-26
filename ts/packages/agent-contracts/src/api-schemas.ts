@@ -91,10 +91,15 @@ import { Schema } from "effect";
 import {
   CancelInput,
   CancelOutcome,
+  EditQueuedInput,
   ForkInput,
   ForkOutcome,
+  PromoteQueuedInput,
+  QueueOutcome,
   SendInput,
   SendOutcome,
+  StageAssetInput,
+  StageAssetOutcome,
 } from "./pea-session.ts";
 export const sessionSendInput = z.custom<typeof SendInput.Type>(Schema.is(SendInput));
 export const sessionCancelInput = z.custom<typeof CancelInput.Type>(Schema.is(CancelInput));
@@ -102,6 +107,23 @@ export const sessionForkInput = z.custom<typeof ForkInput.Type>(Schema.is(ForkIn
 export const sessionSendOutcome = z.custom<typeof SendOutcome.Type>(Schema.is(SendOutcome));
 export const sessionCancelOutcome = z.custom<typeof CancelOutcome.Type>(Schema.is(CancelOutcome));
 export const sessionForkOutcome = z.custom<typeof ForkOutcome.Type>(Schema.is(ForkOutcome));
+export const sessionEditQueuedInput = z.custom<typeof EditQueuedInput.Type>(
+  Schema.is(EditQueuedInput),
+);
+export const sessionPromoteQueuedInput = z.custom<typeof PromoteQueuedInput.Type>(
+  Schema.is(PromoteQueuedInput),
+);
+export const sessionQueueOutcome = z.custom<typeof QueueOutcome.Type>(Schema.is(QueueOutcome));
+export const StageAssetJson = StageAssetInput.mapFields((fields) => ({
+  ...fields,
+  bytes: Schema.Uint8ArrayFromBase64,
+}));
+export const sessionStageAssetInput = z.custom<typeof StageAssetJson.Encoded>(
+  Schema.is(Schema.toEncoded(StageAssetJson)),
+);
+export const sessionStageAssetOutcome = z.custom<typeof StageAssetOutcome.Type>(
+  Schema.is(StageAssetOutcome),
+);
 import {
   agentSettingsActSchema as agentSettingsAct,
   agentSettingsSnapshotSchema as agentSettingsSnapshot,
