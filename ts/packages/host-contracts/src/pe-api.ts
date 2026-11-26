@@ -155,6 +155,12 @@ export type PeApiSchemas = Record<
   | "putTargetResultSchema"
   | "capabilityCatalogSchema"
   | "threadWorkSnapshotSchema"
+  | "sessionSendInput"
+  | "sessionCancelInput"
+  | "sessionForkInput"
+  | "sessionSendOutcome"
+  | "sessionCancelOutcome"
+  | "sessionForkOutcome"
   | "workResumeSchema"
   | "turnElementNamesRequestSchema"
   | "turnElementNamesObservationSchema"
@@ -519,6 +525,33 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "human-or-pea",
       "tasks",
       "read",
+    ),
+    "agent-session.send": route(
+      "POST",
+      "/pe/agent-sessions/send",
+      schemas.sessionSendInput,
+      schemas.sessionSendOutcome,
+      "human",
+      "pe",
+      "human",
+    ),
+    "agent-session.cancel": route(
+      "POST",
+      "/pe/agent-sessions/cancel",
+      schemas.sessionCancelInput,
+      schemas.sessionCancelOutcome,
+      "human",
+      "pe",
+      "human",
+    ),
+    "agent-session.fork": route(
+      "POST",
+      "/pe/agent-sessions/fork",
+      schemas.sessionForkInput,
+      schemas.sessionForkOutcome,
+      "human",
+      "pe",
+      "human",
     ),
     "threads.list": route(
       "GET",

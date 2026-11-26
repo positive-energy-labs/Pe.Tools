@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { RunRef } from "@pe/agent-contracts";
 import type { T3ContextRequest } from "@pe/mcps/server";
-import { Deferred, Effect, Option } from "effect";
+import { Deferred, Effect, FiberSet, Option } from "effect";
 import {
   bindT3ContextExchange,
   mintT3RunContext,
@@ -23,6 +23,7 @@ type CodexTurn = { readonly thread: string; readonly turn: string };
 export type RunBindingEvent =
   | { readonly kind: "thread-lineage"; readonly thread: string; readonly parent: RunRef | null }
   | { readonly kind: "thread-deleted"; readonly thread: string }
+  | { readonly kind: "claude-session"; readonly thread: string }
   | {
       readonly kind: "claude-tool";
       /** Only Pea MCP items. The app thread owns the Claude process, including its native subagents. */
@@ -57,8 +58,13 @@ const refused = (code: T3ContextRefused["code"], detail: string) =>
 export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   feed: RunBindingFeed,
   exchangeSecret: string,
+  startupNotice: (thread: string) => Effect.Effect<void> = (thread) =>
+    Effect.logWarning("Claude did not connect to Pea within 15 seconds", { thread }),
 ) {
   const registry = yield* RunRegistry;
+  const startupChecks = yield* FiberSet.make();
+  const startCheck = yield* FiberSet.runtime(startupChecks)();
+  const startup = new Map<string, "pending" | "connected" | "noticed">();
   const secret = Buffer.from(exchangeSecret);
   const claudeThreadCredential = (thread: string) =>
     createHmac("sha256", secret)
@@ -94,7 +100,24 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     );
   };
   const apply = (event: RunBindingEvent) => {
+    if (event.kind === "claude-session") {
+      if (startup.has(event.thread) || deleted.has(event.thread)) return;
+      startup.set(event.thread, "pending");
+      startCheck(
+        Effect.sleep("15 seconds").pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (startup.get(event.thread) !== "pending") return Effect.void;
+              startup.set(event.thread, "noticed");
+              return startupNotice(event.thread);
+            }),
+          ),
+        ),
+      );
+      return;
+    }
     if (event.kind === "thread-deleted") {
+      startup.delete(event.thread);
       deleted.add(event.thread);
       for (const { ref } of contexts.values())
         if (ref.thread === event.thread) closePeRunAuthority(ref);
@@ -179,8 +202,10 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     if (evidence.kind !== "codex" && deleted.has(evidence.thread))
       return yield* refused("run.closed", "This T3 thread was deleted.");
     // Claude's process can start before its first run appears and be reused by later turns.
-    if (evidence.kind === "claude-startup")
+    if (evidence.kind === "claude-startup") {
+      startup.set(evidence.thread, "connected");
       return { context: claudeThreadCredential(evidence.thread) };
+    }
     const matched = yield* awaitRun(evidence).pipe(Effect.timeoutOption("3 seconds"));
     if (Option.isNone(matched))
       return yield* refused("run.none", "No T3 run matches this tool call.");

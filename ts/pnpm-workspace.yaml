@@ -61,6 +61,7 @@ allowBuilds:
   koffi: false
   msgpackr-extract: false
 minimumReleaseAgeExclude:
+  - t3@0.1.13
   - lucide-react@1.21.0
   - "@agentclientprotocol/codex-acp@2.1.0"
   - "@tanstack/react-virtual@3.14.22"

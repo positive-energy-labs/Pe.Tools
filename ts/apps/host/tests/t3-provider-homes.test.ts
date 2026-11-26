@@ -53,21 +53,6 @@ effectTest(
         expect(claude.claudeLaunchArgs).toContain(
           `--tools ${harnessManifest.claude.tools.join(",")}`,
         );
-        yield* claude.verifyClaudeInit({
-          tools: ["Bash", "mcp__pea__pe_find", "mcp__t3-code__delegate_task"],
-          mcp_servers: [{ name: "pea" }, { name: "t3-code" }],
-        });
-        expect(
-          yield* Effect.result(
-            claude.verifyClaudeInit({
-              tools: ["AskUserQuestion"],
-              mcp_servers: [{ name: "undeclared" }],
-            }),
-          ),
-        ).toMatchObject({
-          _tag: "Failure",
-          failure: { message: expect.stringContaining("Undeclared tools: AskUserQuestion") },
-        });
         expect(files.join("\n") + claude.claudeLaunchArgs).not.toMatch(
           /firm-openai-value|firm-anthropic-value|t3-exchange-value/,
         );

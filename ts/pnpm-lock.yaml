@@ -215,6 +215,9 @@ importers:
       posthog-node:
         specifier: 5.55.2
         version: 5.55.2
+      t3:
+        specifier: 0.1.13
+        version: 0.1.13
       zod:
         specifier: 'catalog:'
         version: 4.3.6
@@ -5245,6 +5248,11 @@ packages:
   symbol-tree@3.2.4:
     resolution: {integrity: sha512-9QNk5KwDF+Bvz+PyObkmSYjI5ksVUYtjW7AU22r2NKcfLJcXp96hkDWU3+XndOsUb+AQ9QhfzfCT2O+CNWT5Tw==}
 
+  t3@0.1.13:
+    resolution: {integrity: sha512-eZwvOo6N+zZb9g8vK1PYI7S3kOeVyjcFLOAME3YVbpvRGp6qZo21VfBHRCgOidoJGWiUdNRtFkIEGUs1I1wTSw==}
+    engines: {node: '>=20.11'}
+    hasBin: true
+
   tailwind-merge@3.6.0:
     resolution: {integrity: sha512-uxL7qAVQriqRQPAyK3pj66VqskWqoZ37PW94jwOTwNfq/z9oyu1V+eqrZqtR2+fCiXdYOZe/Modt8GtvqNzu+w==}
 
@@ -9193,6 +9201,8 @@ snapshots:
       inline-style-parser: 0.2.7
 
   symbol-tree@3.2.4: {}
+
+  t3@0.1.13: {}
 
   tailwind-merge@3.6.0: {}
 

@@ -67,9 +67,9 @@ export async function createPeaMcpServer(
         try {
           signal.throwIfAborted();
           // The SDK owns the request and cancellation outside Effect.
-          // effect-edge: als-crossing
           const binding = bindCall
-            ? await Effect.runPromise(bindCall(_meta), { signal })
+            ? // effect-edge: als-crossing
+              await Effect.runPromise(bindCall(_meta), { signal })
             : undefined;
           const headers = { ...bound.headers, ...binding };
           return await withInvocationContext({ ...bound, headers, signal }, async () => {

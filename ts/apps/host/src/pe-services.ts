@@ -63,6 +63,8 @@ import { eligibleThreads, threadHistory } from "./thread-history.ts";
 import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
 import { createContributionContent, createPeRoutes, type HostWork } from "./pe-routes.ts";
+import type { SessionEngine } from "./engine/engine.ts";
+import { observeEngine } from "./engine/host.ts";
 import { AgentSettingsDoor } from "./engine/agent-settings.ts";
 
 /** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */
@@ -79,6 +81,7 @@ function* hostPeRoutes(
   hostWork?: HostWork,
   captures?: ObservationFiles,
   telemetry: ReceiptExporter = missingTelemetry(),
+  engine?: SessionEngine,
 ) {
   const runtime = yield* Effect.context<never>();
   // Promise-shaped route callbacks share the route scope, including in-flight bridge reads.
@@ -493,6 +496,7 @@ function* hostPeRoutes(
       return content.member(key, hash);
     },
     observeHostResource: (request, publish, after) =>
+      observeEngine(engine, request, publish) ??
       threads.observe(request, publish, after) ??
       observePageTarget(request, publish) ??
       hostObserve(request, publish, after),

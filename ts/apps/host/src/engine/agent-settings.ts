@@ -50,7 +50,7 @@ export class AgentSettingsRefusal extends Schema.TaggedError<AgentSettingsRefusa
   },
 ) {}
 
-export class AgentSettingsUnavailable extends Schema.TaggedError<AgentSettingsUnavailable>()(
+class AgentSettingsUnavailable extends Schema.TaggedError<AgentSettingsUnavailable>()(
   "AgentSettingsUnavailable",
   { operation: Schema.Literals(["read", "update"]), cause: Schema.Unknown },
 ) {}

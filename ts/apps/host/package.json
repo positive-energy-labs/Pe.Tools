@@ -46,6 +46,7 @@
     "jiti": "^2.7.0",
     "parse5": "^8.0.1",
     "posthog-node": "5.55.2",
+    "t3": "0.1.13",
     "zod": "catalog:"
   },
   "devDependencies": {

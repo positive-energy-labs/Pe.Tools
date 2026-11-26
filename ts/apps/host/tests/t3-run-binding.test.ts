@@ -57,6 +57,35 @@ const fakeFeed = (...snapshot: RunBindingEvent[]) => {
   };
 };
 
+effectTest("Claude startup proves connection for its own thread or records one notice", () =>
+  Effect.gen(function* () {
+    const source = fakeFeed();
+    const notices: string[] = [];
+    yield* attachRunBinding(source.feed, secret, (thread) =>
+      Effect.sync(() => {
+        notices.push(thread);
+      }),
+    );
+    yield* exchangeT3Context(secret, { kind: "claude-startup", thread: "connected" });
+    source.publish({ kind: "claude-session", thread: "connected" });
+    source.publish({ kind: "claude-session", thread: "missing" });
+    expect(
+      (yield* Effect.result(
+        exchangeT3Context("bad-secret", {
+          kind: "claude-startup",
+          thread: "missing",
+        }),
+      ))._tag,
+    ).toBe("Failure");
+    yield* TestClock.adjust("14 seconds");
+    expect(notices).toEqual([]);
+    yield* TestClock.adjust("1 second");
+    source.publish({ kind: "claude-session", thread: "missing" });
+    yield* TestClock.adjust("15 seconds");
+    expect(notices).toEqual(["missing"]);
+  }).pipe(Effect.provide(RunRegistry.layer)),
+);
+
 effectTest("Codex's exact T3 run and delegated root reach the receipt through host admission", () =>
   Effect.gen(function* () {
     const runs = yield* RunRegistry;

@@ -1,0 +1,189 @@
+import { Effect, Schema } from "effect";
+
+export const SessionRef = Schema.NonEmptyString.pipe(Schema.brand("SessionRef"));
+export type SessionRef = typeof SessionRef.Type;
+export const MessageRef = Schema.NonEmptyString.pipe(Schema.brand("MessageRef"));
+export const ItemRef = Schema.NonEmptyString.pipe(Schema.brand("ItemRef"));
+export const CallRef = Schema.NonEmptyString.pipe(Schema.brand("CallRef"));
+export const QueuedRef = Schema.NonEmptyString.pipe(Schema.brand("QueuedRef"));
+export const AssetRef = Schema.NonEmptyString.pipe(Schema.brand("AssetRef"));
+
+export const RunRef = Schema.Struct({ thread: SessionRef, turn: Schema.NonEmptyString });
+export type RunRef = typeof RunRef.Type;
+export const RunPhase = Schema.Literals([
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+  "completed",
+  "interrupted",
+  "failed",
+  "cancelled",
+]);
+export type RunPhase = typeof RunPhase.Type;
+const Phase = Schema.Union([RunPhase, Schema.Literal("idle")]);
+const optional = Schema.optionalKey;
+const DateTime = Schema.DateTimeUtcFromString;
+
+// Composer snapshots retain their public shape. A target here carries no write authority.
+const promptTarget = Schema.Struct({
+  request: Schema.Struct({ kind: Schema.Literal("document"), key: Schema.NonEmptyString }),
+  label: optional(Schema.String),
+});
+const mention = Schema.Struct({
+  key: Schema.NonEmptyString,
+  kind: Schema.Literals([
+    "op",
+    "route-doc",
+    "route-command",
+    "script",
+    "page",
+    "skill",
+    "member",
+    "document",
+    "recent",
+  ]),
+  title: Schema.String,
+  facts: Schema.Record(
+    Schema.String,
+    Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Null]),
+  ),
+  takenAt: Schema.String,
+});
+export const PeContext = Schema.Struct({
+  targets: optional(Schema.Array(promptTarget)),
+  mentions: optional(Schema.Array(mention)),
+  workLinks: optional(Schema.Array(Schema.String)),
+});
+export type PeContext = typeof PeContext.Type;
+
+export const SessionRow = Schema.Struct({
+  ref: SessionRef,
+  title: Schema.String,
+  root: SessionRef,
+  parent: optional(SessionRef),
+  kind: Schema.Literals(["thread", "fork", "delegated", "subagent"]),
+  phase: Phase,
+  updatedAt: DateTime,
+  archived: Schema.Boolean,
+});
+export type SessionRow = typeof SessionRow.Type;
+
+const itemBase = { ref: ItemRef, run: RunRef };
+const streamingItem = { ...itemBase, text: Schema.String, streaming: Schema.Boolean };
+const ToolOutput = Schema.Json;
+export const Item = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("user"),
+    ref: ItemRef,
+    run: optional(RunRef),
+    text: Schema.String,
+    attachments: Schema.Array(AssetRef),
+    context: PeContext,
+  }),
+  Schema.Struct({ kind: Schema.Literal("assistant"), ...streamingItem }),
+  Schema.Struct({ kind: Schema.Literal("reasoning"), ...streamingItem }),
+  Schema.Struct({
+    kind: Schema.Literal("tool"),
+    ...itemBase,
+    call: CallRef,
+    name: Schema.String,
+    title: Schema.String,
+    phase: Schema.Literals(["running", "done", "failed"]),
+    input: optional(Schema.Unknown),
+    output: optional(ToolOutput),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("plan"),
+    ...itemBase,
+    steps: Schema.Array(Schema.Struct({ text: Schema.String, done: Schema.Boolean })),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("notice"),
+    ref: ItemRef,
+    run: optional(RunRef),
+    text: Schema.String,
+  }),
+]);
+export type Item = typeof Item.Type;
+
+export const SessionView = Schema.Struct({
+  ref: SessionRef,
+  title: Schema.String,
+  lineage: Schema.Struct({
+    root: SessionRef,
+    parent: optional(SessionRef),
+    forkedFrom: optional(Schema.Struct({ session: SessionRef, message: MessageRef })),
+  }),
+  model: Schema.Struct({ provider: Schema.String, model: Schema.String }),
+  runs: Schema.Array(
+    Schema.Struct({
+      ref: RunRef,
+      phase: RunPhase,
+      startedAt: optional(DateTime),
+      endedAt: optional(DateTime),
+      reason: optional(Schema.String),
+    }),
+  ),
+  queue: Schema.Array(Schema.Struct({ id: QueuedRef, text: Schema.String })),
+  items: Schema.Array(Item),
+  children: Schema.Array(
+    Schema.Struct({
+      ref: SessionRef,
+      title: Schema.String,
+      phase: Phase,
+      kind: Schema.Literals(["delegated", "subagent"]),
+    }),
+  ),
+  background: Schema.Array(
+    Schema.Struct({ id: Schema.String, title: Schema.String, phase: RunPhase }),
+  ),
+  usage: optional(Schema.Struct({ used: Schema.Number, window: optional(Schema.Number) })),
+});
+export type SessionView = typeof SessionView.Type;
+
+const Refusal = Schema.Literals(["stale", "missing", "closed", "unavailable", "refused"]);
+export const Outcome = <A extends Schema.Constraint>(value: A) =>
+  Schema.Union([
+    Schema.Struct({ ok: Schema.Literal(true), value }),
+    Schema.Struct({ ok: Schema.Literal(false), refusal: Refusal, detail: Schema.String }),
+  ]);
+export type Outcome<A> =
+  | { readonly ok: true; readonly value: A }
+  | { readonly ok: false; readonly refusal: typeof Refusal.Type; readonly detail: string };
+
+export const SendInput = Schema.Struct({
+  session: optional(SessionRef),
+  draftRevision: Schema.String,
+  text: Schema.String,
+  attachments: Schema.Array(AssetRef),
+  context: PeContext,
+  mode: Schema.Literals(["auto", "queue", "steer"]),
+});
+export const CancelInput = Schema.Struct({ session: SessionRef, run: optional(RunRef) });
+export const ForkInput = Schema.Struct({ session: SessionRef, at: optional(MessageRef) });
+export const SendOutcome = Outcome(
+  Schema.Struct({
+    session: SessionRef,
+    run: optional(RunRef),
+    queued: optional(QueuedRef),
+  }),
+);
+export const CancelOutcome = Outcome(Schema.Struct({ stopped: Schema.Array(RunRef) }));
+export const ForkOutcome = Outcome(Schema.Struct({ session: SessionRef }));
+
+export const AgentSessionReading = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("agent-sessions") }),
+  Schema.Struct({ kind: Schema.Literal("agent-session"), session: SessionRef }),
+]);
+export const SessionItemUpdate = Schema.Struct({
+  kind: Schema.Literal("item"),
+  ordinal: Schema.Int,
+  item: Item,
+});
+
+export interface AgentHandle {
+  send(input: typeof SendInput.Type): Effect.Effect<typeof SendOutcome.Type>;
+  cancel(input: typeof CancelInput.Type): Effect.Effect<typeof CancelOutcome.Type>;
+  fork(input: typeof ForkInput.Type): Effect.Effect<typeof ForkOutcome.Type>;
+}

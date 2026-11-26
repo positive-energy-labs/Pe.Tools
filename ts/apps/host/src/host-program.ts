@@ -1,4 +1,6 @@
 import { makeHostPeRoutes } from "./pe-services.ts";
+import { AgentSettingsDoor, makeAgentSettingsDoor } from "./engine/agent-settings.ts";
+import { openHostEngine } from "./engine/production.ts";
 import { Option, Stream } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -221,6 +223,7 @@ export const hostProgram = (
         }),
       );
       const open = process.argv.includes("--open");
+      const agentEngine = process.argv.includes("--agent-engine=t3") ? ("t3" as const) : undefined;
       const showTray = process.argv.includes("--show-tray");
       if (showTray && hostOwnership.lane !== "installed")
         throw Error("Use tools/dev-tray.ps1 to show the checkout tray.");
@@ -288,11 +291,16 @@ export const hostProgram = (
         updateReader,
         receipts: telemetry,
         webRoot: resolveWebRoot(),
+        agentEngine,
       });
 
       yield* Effect.forkScoped(
         Deferred.await(latch).pipe(
-          Effect.andThen(Effect.sync(() => setTimeout(() => process.exit(0), 5_000).unref())),
+          Effect.andThen(
+            Effect.sync(() =>
+              setTimeout(() => process.exit(0), agentEngine ? 22_000 : 5_000).unref(),
+            ),
+          ),
         ),
       );
 
@@ -437,6 +445,7 @@ export const peRoutesLayer = (
   share?: MachineShareAdapter,
   hostWork?: HostWork,
   invocation?: PeInvocationFactory,
+  agentEngine?: "t3",
 ) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
@@ -447,6 +456,19 @@ export const peRoutesLayer = (
       const runs = yield* RunRegistry;
       const captures = Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore));
       const telemetry = yield* ReceiptExport;
+      const engine = agentEngine === "t3" ? yield* openHostEngine(hostBaseUrl) : undefined;
+      const mount = makeHostPeRoutes(
+        hostBaseUrl,
+        bridge,
+        runs,
+        registrationsFactory,
+        update,
+        share,
+        hostWork,
+        captures,
+        telemetry,
+        engine,
+      );
       const {
         providers,
         threads,
@@ -458,17 +480,11 @@ export const peRoutesLayer = (
         tasks,
         shell,
         inventoryInput,
-      } = yield* makeHostPeRoutes(
-        hostBaseUrl,
-        bridge,
-        runs,
-        registrationsFactory,
-        update,
-        share,
-        hostWork,
-        captures,
-        telemetry,
-      );
+      } = yield* engine
+        ? mount.pipe(
+            Effect.provideService(AgentSettingsDoor, yield* makeAgentSettingsDoor(engine.settings)),
+          )
+        : mount;
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
       const machineContext = yield* Layer.build(
         MachineOwner.layer(machineSpec.sources, machineSpec.options),
@@ -550,6 +566,7 @@ export const peRoutesLayer = (
         handlers,
         Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext)),
         routes.agentSettings,
+        engine,
       );
     }),
   ).pipe(Layer.provide(httpProblems));

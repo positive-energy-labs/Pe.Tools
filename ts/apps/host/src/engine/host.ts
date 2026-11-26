@@ -1,0 +1,100 @@
+import { readingKey, type ReadingFrame, type ReadingRequest } from "@pe/agent-contracts";
+import { Effect, Schema } from "effect";
+import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import { InvalidRead } from "@pe/host-internal/read-errors";
+import {
+  CancelInput,
+  CancelOutcome,
+  ForkInput,
+  ForkOutcome,
+  SendInput,
+  SendOutcome,
+  SessionItemUpdate,
+  SessionRow,
+  SessionView,
+} from "@pe/agent-contracts/pea-session";
+import type { SessionEngine } from "./engine.ts";
+
+const encodeRoster = Schema.encodeSync(Schema.Array(SessionRow));
+const encodeView = Schema.encodeSync(SessionView);
+const encodeItem = Schema.encodeSync(SessionItemUpdate);
+
+export function observeEngine(
+  engine: SessionEngine | undefined,
+  request: ReadingRequest,
+  publish: (frame: ReadingFrame) => void,
+) {
+  if (request.kind !== "agent-sessions" && request.kind !== "agent-session") return;
+  const key = readingKey(request);
+  if (!engine) {
+    publish({ key, kind: "failure", error: "The session engine is disabled" });
+    return () => {};
+  }
+  if (request.kind === "agent-sessions")
+    return engine.observeRoster((result) =>
+      publish(
+        "error" in result
+          ? { key, kind: "failure", error: result.error }
+          : { key, kind: "snapshot", value: encodeRoster(result) },
+      ),
+    );
+  return engine.observeSession(request.session, (result) => {
+    if ("error" in result) return publish({ key, kind: "failure", error: result.error });
+    if ("snapshot" in result)
+      return publish({ key, kind: "snapshot", value: encodeView(result.snapshot) });
+    return publish({ key, kind: "event", value: encodeItem(result) });
+  });
+}
+
+const decodeBody = <A>(codec: Schema.ConstraintDecoder<A, never>) =>
+  HttpServerRequest.schemaBodyJson(codec).pipe(
+    Effect.mapError(
+      () =>
+        new InvalidRead({
+          problem: "session.input",
+          status: 400,
+          message: "Invalid session act input",
+        }),
+    ),
+  );
+
+export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
+  engine: SessionEngine | undefined,
+  id: string,
+) {
+  if (!engine)
+    return HttpServerResponse.jsonUnsafe({
+      ok: false,
+      refusal: "unavailable",
+      detail: "The session engine is disabled",
+    });
+  switch (id) {
+    case "agent-session.send": {
+      const input = yield* decodeBody(SendInput);
+      const outcome = yield* engine.handle.send(input);
+      return HttpServerResponse.jsonUnsafe(
+        yield* Schema.encodeEffect(SendOutcome)(outcome).pipe(Effect.orDie),
+      );
+    }
+    case "agent-session.cancel": {
+      const input = yield* decodeBody(CancelInput);
+      const outcome = yield* engine.handle.cancel(input);
+      return HttpServerResponse.jsonUnsafe(
+        yield* Schema.encodeEffect(CancelOutcome)(outcome).pipe(Effect.orDie),
+      );
+    }
+    case "agent-session.fork": {
+      const input = yield* decodeBody(ForkInput);
+      const outcome = yield* engine.handle.fork(input);
+      return HttpServerResponse.jsonUnsafe(
+        yield* Schema.encodeEffect(ForkOutcome)(outcome).pipe(Effect.orDie),
+      );
+    }
+    default:
+      return yield* new InvalidRead({
+        problem: "session.door",
+        status: 404,
+        message: "Unknown session act",
+      });
+  }
+});

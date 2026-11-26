@@ -3,7 +3,7 @@ import { Effect, FileSystem, Schema } from "effect";
 import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import { T3_CONTEXT_SECRET_VARIABLE, T3_PROVIDER_VARIABLE } from "@pe/runtime/context";
 import { peaMcpServer } from "./harness/adapter.ts";
-import { harnessManifest, undeclaredContext } from "./harness/manifest.ts";
+import { harnessManifest } from "./harness/manifest.ts";
 
 const header = "# Pea-managed T3 provider home";
 class ProviderHomeOccupied extends Schema.TaggedError<ProviderHomeOccupied>()(
@@ -12,25 +12,6 @@ class ProviderHomeOccupied extends Schema.TaggedError<ProviderHomeOccupied>()(
     message: Schema.String,
   },
 ) {}
-class ClaudeInitRefused extends Schema.TaggedError<ClaudeInitRefused>()("ClaudeInitRefused", {
-  message: Schema.String,
-}) {}
-const ClaudeInit = Schema.Struct({
-  tools: Schema.optional(Schema.Array(Schema.String)),
-  mcp_servers: Schema.optional(
-    Schema.Array(Schema.Struct({ name: Schema.String, status: Schema.optional(Schema.String) })),
-  ),
-});
-const verifyClaudeInit = Effect.fn("T3.verifyClaudeInit")(function* (raw: unknown) {
-  const init = yield* Schema.decodeUnknownEffect(ClaudeInit)(raw);
-  // The pinned T3 adapter adds its own MCP dynamically. Check every other entry against Pea's manifest.
-  const refusal = undeclaredContext({
-    tools: init.tools?.filter((tool) => !tool.startsWith("mcp__t3-code__")),
-    mcp_servers: init.mcp_servers?.filter(({ name }) => name !== "t3-code"),
-  });
-  if (refusal) return yield* new ClaudeInitRefused({ message: refusal });
-});
-
 /** Configure isolated provider homes before T3 launches either provider. Credentials ride spawn env. */
 export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(function* (input: {
   codexHome: string;
@@ -128,6 +109,5 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
       "--tools",
       harnessManifest.claude.tools.join(","),
     ].join(" "),
-    verifyClaudeInit,
   };
 });
