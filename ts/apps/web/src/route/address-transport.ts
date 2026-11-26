@@ -15,8 +15,7 @@ export function commitAddress(
   query: URLSearchParams,
   { state, replace = false, ignoreBlocker = false, hash = "" }: CommitOptions = {},
 ) {
-  const text = serializeRouteQuery(query);
-  const href = `${pathname}${text ? `?${text}` : ""}${hash}`;
+  const href = addressHref(pathname, query, hash);
   return router.commitLocation({
     href,
     publicHref: href,
@@ -24,6 +23,11 @@ export function commitAddress(
     replace,
     ignoreBlocker,
   } as never);
+}
+/** The href `commitAddress` hands history for these bytes. */
+export function addressHref(pathname: string, query: URLSearchParams, hash = "") {
+  const text = serializeRouteQuery(query);
+  return `${pathname}${text ? `?${text}` : ""}${hash}`;
 }
 /** The current address's query as history holds it. */
 export const rawQuery = (router: AnyRouter) => new URLSearchParams(router.history.location.search);

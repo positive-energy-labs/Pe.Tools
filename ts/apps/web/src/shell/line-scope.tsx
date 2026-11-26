@@ -21,7 +21,6 @@ import { useShellNavigation } from "./places-navigation";
 import { useKernelFrame } from "./kernel-scope";
 import { chordOf, line, lineMove, LINE_START, type LineEvent, type PanelPage } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
-import { admittedRouterAddress } from "./typed-address";
 import { stagesOf, tabTitle } from "./places";
 import { DeskAct } from "./desk-act";
 
@@ -295,10 +294,9 @@ function useLineValue(compact: boolean) {
       send({ kind: "walk", slot: "document" });
     },
     chooseStage: (id: string) => {
-      const address = admittedRouterAddress(router.history);
-      const search = address.read();
+      const search = rawQuery(router);
       search.set("stage", id);
-      address.write(search, "push");
+      void nav?.write(search, "push");
     },
     select: (tab: ThreadTab) =>
       move(
