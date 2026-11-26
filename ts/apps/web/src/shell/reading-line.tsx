@@ -6,6 +6,11 @@ import { reasonOf, type Absent } from "@pe/web-kernel/route/typed-route";
  *  or not yet run. Every pane, the subject and a body's second reading draw this same line. */
 export function absentLine(state: Absent, label = "Reading") {
   const reason = reasonOf(state);
+  // The bridge includes its native outcome in the message. Keep it available for diagnosis.
+  const queueBusy =
+    state.state === "refused" &&
+    (reason === "RefusedQueueUnresponsive" ||
+      reason.startsWith("Revit task ended with 'refused' (RefusedQueueUnresponsive)"));
   const repeatsLabel =
     reason.toLowerCase().startsWith(label.toLowerCase()) &&
     !/^[\p{L}\p{N}]/u.test(reason.slice(label.length));
@@ -15,8 +20,11 @@ export function absentLine(state: Absent, label = "Reading") {
         kind={
           state.state === "reading" ? "busy" : state.state === "refused" ? "refused" : "advisory"
         }
-        label={repeatsLabel ? reason : label}
-        says={repeatsLabel ? undefined : reason}
+        label={
+          queueBusy ? "Revit is busy and couldn’t finish this read." : repeatsLabel ? reason : label
+        }
+        says={queueBusy || repeatsLabel ? undefined : reason}
+        detail={queueBusy ? reason : undefined}
       />
     </div>
   );

@@ -160,14 +160,21 @@ test("a refused core read explains the refusal once and gives the waiting pane i
     expect([...lines].map((line) => line.textContent)).toEqual(["Reading...", "Reading..."]);
     // Refused: one cause and one line per pane.
     await waitFor(() => expect(frames).toHaveLength(1));
-    await act(async () => frames[0]!({ kind: "failure", error: "The model is closed" }));
+    const diagnostic = "Revit task ended with 'refused' (RefusedQueueUnresponsive).";
+    await act(async () => frames[0]!({ kind: "failure", error: diagnostic }));
     const refused = mount.value();
     expect(refused.state).toBe("refused");
     const reason = refusalOf(refused)!;
-    expect(reason).toContain("The model is closed");
+    expect(reason).toBe(diagnostic);
     const refusedLines = [...document.querySelectorAll('[data-reading="refused"]')];
     expect(refusedLines).toHaveLength(2);
     expect(refusedLines.filter((line) => line.textContent?.includes(reason))).toHaveLength(1);
+    expect(refusedLines[0]?.querySelector('[role="alert"]')?.textContent).toBe(
+      "Revit is busy and couldn’t finish this read.",
+    );
+    const details = refusedLines[0]?.querySelector("details");
+    expect(details?.open).toBe(false);
+    expect(details?.querySelector("pre")?.textContent).toBe(diagnostic);
     expect(refusedLines.filter((line) => line.textContent === "Waiting on Probe.")).toHaveLength(1);
     expect(document.body.textContent?.split(reason)).toHaveLength(2);
     for (const text of panes()) {
