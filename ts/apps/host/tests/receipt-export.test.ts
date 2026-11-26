@@ -529,4 +529,5 @@ test("the real fatal process exits 1 with a never-settling sink after committing
     if (child.exitCode === null) child.kill();
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+  // The watchdog includes cold jiti loading. The assertion above times the exit after readiness.
+}, 60_000);

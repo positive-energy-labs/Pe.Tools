@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { z } from "zod";
 import { address, bindWork, workKey } from "@pe/agent-contracts";
-import { RouteWorkspace, type RouteWorkspaceRegistration } from "@pe/runtime";
+import type { RouteWorkspaceRegistration } from "@pe/runtime";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
 import { readWorkCensus } from "../src/navigation.ts";
