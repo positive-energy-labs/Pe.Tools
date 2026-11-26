@@ -59,6 +59,38 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 - There is no `answer`. The question tool is deleted on every harness (shell ledger, 2026-11-22). A T3 runtime request that asks the person something is refused by the adapter, with a reply telling the model to stop and say what blocks it.
 - `ItemRef`, `MessageRef`, `CallRef`, `QueuedRef` and `AssetRef` are opaque branded strings.
 
+### Wave 2 additions
+
+Added 2026-11-26 from the composer design (`.artifacts/runs/t3-engine-20261126/D-composer-design.md`). The host computes admission so that the browser never rebuilds it from run, child or background phases.
+
+```ts
+MessageDraft = { text: string; attachments: ReadonlyArray<AssetRef>; context: PeContext }
+Delivery     = { busy: false } | { busy: true; steerBlocked: true } | { busy: true; steerBlocked: false; run: RunRef }
+
+SessionView += {
+  delivery: Delivery                                   // replaces any browser-side "is it running" derivation
+  queueHeld: boolean                                   // a Stop holds the queue until the next human send
+  queue: ReadonlyArray<MessageDraft & { id: QueuedRef }>   // replaces the text-only queue row
+}
+
+AgentHandle += {
+  editQueued(input: MessageDraft & { session: SessionRef; id: QueuedRef; draftRevision: string }): Outcome<void>
+  promoteQueued(input: { session: SessionRef; id: QueuedRef }): Outcome<void>   // steer it into the active run, or start it when idle
+}
+
+AssetPort {   // Pe-owned, separate from agent acts
+  stage(input: { name: string; mimeType: string; bytes: Blob }): Outcome<AssetRef>
+}
+```
+
+- `ok` means accepted. The session feed, not the act's reply, is the authority for the transcript and the queue.
+- A send that arrives while a Stop is settling is queued by the host, never refused.
+- Cancel stops by T3's subtree stop. F5 needs a race test where new delegated work starts between Pe's fence and T3's deferred child stop. If T3's stop catches later work, the host stops children by identity instead.
+
+### Composer
+
+One headless controller in `ts/apps/web/src/chat/composer-controller.ts` with a thin React binding (`use-composer.ts`). The UI sees only `view(key, alternate)` and `dispatch(intent)`. The controller owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, the primary action (send, steer, queue, stop, save), queued edits and promotion. It reads `SessionView` and calls `AgentHandle`. It never mirrors the feed. Chosen over a pure reducer plus binding (design candidate A) because the reducer's binding has to carry act settlement and the save-then-promote sequence, which is policy leaking out of the module. Reopenable.
+
 ## Settings
 
 T3's settings are reprojected, never re-authored. A codegen script walks T3's own settings schema AST at the pinned tag (as T3's `managedSettings.ts` does) and emits `agent-settings.generated.json`: field path, type, title, description, choices, default and secret flag, for an allowlist of AGENT fields plus every provider driver's instance form. The allowlist is the only hand-written part. The host reads and patches through `server.getSettings` and `server.updateSettings`; the browser renders one generic form from the generated file. T3's client and UI settings (87 fields: theme, layout, keybindings, sidebars) are never read. Report B classifies every field.
