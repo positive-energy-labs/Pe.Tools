@@ -7,7 +7,14 @@ import {
 } from "./list-search.ts";
 import { threadSearchDefault } from "./routes/shared.ts";
 import type { OrbitViewport } from "./page-keys.ts";
-import { canonicalPlace, routeAddress, routeAt, routeOf } from "./route-address.ts";
+import {
+  canonicalPlace,
+  routeAddress,
+  routeAt,
+  routeKeys,
+  routeOf,
+  windowKeys,
+} from "./route-address.ts";
 import { oneName } from "./subject-ref.ts";
 
 test("an admitted Place retains its owner's JSON query bytes through thread context", () => {
@@ -17,6 +24,43 @@ test("an admitted Place retains its owner's JSON query bytes through thread cont
   expect(canonicalPlace("fans", link)).toEqual({ ok: true, link });
   expect(canonicalPlace("fans", `${link}&thread=another`).ok).toBe(false);
   expect(canonicalPlace("fans", "https://elsewhere.test/fans").ok).toBe(false);
+});
+
+describe("window keys stay out of Place links", () => {
+  const windowSearch = "shell=tray&desk=whole&facing=settings";
+
+  test.each(routeKeys)("%s keeps the Place when its address carries window keys", (route) => {
+    const address = routeAddress(route);
+    const destination = `${address.path}?${windowSearch}`;
+    const place = { ok: true, link: address.path };
+    expect(canonicalPlace(route, destination)).toEqual(place);
+    expect(address.tab(destination)).toEqual(place);
+  });
+
+  test("a registered Pod retains its own query when the window keys are removed", () => {
+    expect(canonicalPlace("some-pod", `/pods/x?target=A&${windowSearch}`, "/pods/x")).toEqual({
+      ok: true,
+      link: "/pods/x?target=A",
+    });
+  });
+
+  test("Duct Loss keeps its own face when window keys are removed", () => {
+    const link = "/duct-loss?face=%22residential%22";
+    const destination = `${link}&${windowSearch}`;
+    const place = { ok: true, link };
+    expect(canonicalPlace("duct-loss", destination)).toEqual(place);
+    expect(routeAddress("duct-loss").tab(destination)).toEqual(place);
+  });
+});
+
+test("route fields leave window keys reserved", () => {
+  for (const route of routeKeys) {
+    const fields = routeAddress(route).schema.shape;
+    expect(
+      windowKeys.filter((key) => Object.hasOwn(fields, key)),
+      route,
+    ).toEqual([]);
+  }
 });
 
 describe("a layers field", () => {

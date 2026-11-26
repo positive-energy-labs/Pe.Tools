@@ -29,6 +29,7 @@ import {
   presentationSchema,
   workHandleSchema,
   workFeedFailureMessage,
+  withoutWindowKeys,
   type WorkFeedFailure,
   type WorkHandle,
   type WorkWrite,
@@ -1136,9 +1137,8 @@ export function mountTypedRoute(
       try {
         const subjectSpec = spec.subject;
         if (!subjectSpec) {
-          const link = input.address.read();
+          const link = withoutWindowKeys(input.address.read());
           link.delete("thread");
-          link.delete("shell");
           return {
             ready: true,
             refusal: null,
@@ -1162,9 +1162,8 @@ export function mountTypedRoute(
                 `A ${spec.subject?.noun ?? "Subject"} in this link is not in this model; choose it again from the roster`,
               );
         if (canonicalRouteInput(subject) !== canonicalRouteInput(page[field])) return null;
-        const link = input.address.read();
+        const link = withoutWindowKeys(input.address.read());
         link.delete("thread");
-        link.delete("shell");
         if (!link.has(field)) link.set(field, JSON.stringify(page[field]));
         return {
           ready: true,

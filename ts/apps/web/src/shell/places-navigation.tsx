@@ -6,6 +6,7 @@ import {
   routeOf,
   routeViewOpenedSchema,
   THREAD_TABS_MAX,
+  withoutWindowKeys,
   type Carry,
   type LinkPage,
   type PlaceAct,
@@ -152,9 +153,8 @@ const admitted = (route: string) => publicRoutes.declaration(route) !== null;
 function unowned(route: string, raw: string, search: Record<string, unknown>, local: boolean) {
   const builtin = routeOf(route);
   if (builtin && !admitted(route)) return place(builtin, search, local);
-  const query = new URLSearchParams(raw);
+  const query = withoutWindowKeys(new URLSearchParams(raw));
   query.delete("thread");
-  query.delete("shell");
   const path = publicRoutes.declaration(route)?.address;
   return path ? `${path}${query.size ? `?${query}` : ""}` : null;
 }
@@ -376,11 +376,10 @@ function useNavigationInput() {
     const url = new URL(destination, "http://tab.invalid");
     focus(id);
     // A Place is its own scope: its link's bytes are the Page, with no root carry retention.
-    const query = url.searchParams;
+    const query = withoutWindowKeys(url.searchParams);
     const thread = rawQuery(router).get("thread");
     query.delete("thread");
     if (thread) query.set("thread", thread);
-    query.delete("shell");
     if (surface === "tray") query.set("shell", "tray");
     await commitAddress(router, url.pathname, query, {
       state: {
