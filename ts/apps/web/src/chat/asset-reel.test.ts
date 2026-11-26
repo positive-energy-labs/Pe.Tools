@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import type { Mention } from "@pe/agent-contracts";
-import type { ChatMessage, ToolCall } from "@pe/agent-contracts/chat-state";
+import type { ChatMessage, ToolCall } from "#/workbench/transcript";
 
 import { EMPTY_CHAT_DRAFT } from "#/workbench/prompt";
 import { referModel, threadAssets } from "./asset-reel";

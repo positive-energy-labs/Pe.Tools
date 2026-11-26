@@ -1827,12 +1827,6 @@ async function pendingFamiliesChoice() {
     await Promise.all(tasks);
   }
 }
-// Only the conversation/reading boundaries are recorded. RouteDock, Activity, typed Family,
-// Work feeds, file persistence and the Host view HTTP handler remain production owners.
-const conversation = vi.hoisted(() => ({ value: null as unknown }));
-vi.mock("../workbench/provider", () => ({ useWorkbench: () => conversation.value }));
-vi.mock("../chat/chat-shell", () => ({ ChatShell: () => null }));
-
 test("the first Family scope edit starts Work through its admitted Place", async () => {
   const j = await familiesJourney({ start: false });
   function Journey() {
@@ -1873,14 +1867,12 @@ test("JZ E8-12 close a Place clears a capacity refusal and permits another Place
     { RegistryContext },
     { appAtomRegistry },
     { R4Frame },
-    { createChatPageStore },
     { ShellKernelRoot, ShellNavigation },
   ] = await Promise.all([
     import("@tanstack/react-router"),
     import("@effect/atom-react"),
     import("../shell/owner"),
     import("../frame/r4"),
-    import("../workbench/store"),
     import("../shell/kernel-root"),
   ]);
   await import("../routes/__root");
@@ -1897,11 +1889,6 @@ test("JZ E8-12 close a Place clears a capacity refusal and permits another Place
       at: new Date().toISOString(),
     })),
   );
-  const store = createChatPageStore({
-    registry: appAtomRegistry,
-    search: { patch: async () => {} },
-  });
-  conversation.value = { store, threads: [] };
   const module = route({
     ...families.spec,
     key: "families",
@@ -1971,7 +1958,6 @@ test("JZ E8-12 close a Place clears a capacity refusal and permits another Place
     cleanup();
     sessionStorage.clear();
     vi.unstubAllGlobals();
-    conversation.value = null;
   }
 });
 

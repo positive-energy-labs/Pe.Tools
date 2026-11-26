@@ -242,19 +242,6 @@ export function useReadingSlice<T, S>(
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
-/* -- host-status: one subject, one cadence, both the gate read and the lamp ---------------- */
-
-export interface PeInfo {
-  controllerId?: string;
-  capabilities: { revit?: boolean } & Record<string, unknown>;
-  world?: unknown;
-  bridgeIsConnected: boolean;
-}
-
-/** The `host-status` slice a component uses; see `useReadingSlice`. */
-export const useHostStatusSlice = <S>(select: (reading: Reading<PeInfo>) => S, enabled = true): S =>
-  useReadingSlice<PeInfo, S>(enabled ? { kind: "host-status" } : null, select);
-
 /* -- Inventory: the open documents the host tracks, fused with the SDK census -------------- */
 
 /** One Revit process incarnation, as observed by the broker. */

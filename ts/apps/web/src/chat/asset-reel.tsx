@@ -2,16 +2,15 @@
 // first (protoui ruling 2026-10-13, agent ledger). Hover previews and lights the message; a press
 // on a model `@`s it. What `@` on a capture, image or file means is owed (agent ledger), so those
 // tiles carry no mention press: plain `@Name` text would give Pea a name and nothing to read.
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useState, type SVGProps } from "react";
 import { Check, Copy, FileText, Image as ImageIcon } from "lucide-react";
 import { mentionToken, toolTitle, type Mention } from "@pe/agent-contracts";
-import { formatBytes, type ChatMessage } from "@pe/agent-contracts/chat-state";
+import { formatBytes, type ChatMessage } from "#/workbench/transcript";
 import { Button } from "@pe/kit/lang/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@pe/kit/lang/tooltip";
 import { useCopy } from "@pe/kit/lib/use-copy";
 import { pngBlob } from "#/workbench/thumbnail";
 import type { ChatDraft } from "#/workbench/prompt";
-import { RevitMark } from "./composer-head";
 
 export type ThreadAsset = {
   /** The message that carried it: hover lights it, `#turn` scrolls to it. */
@@ -217,5 +216,16 @@ function Tile({ asset, onMention }: { asset: ThreadAsset; onMention: (m: Mention
         />
       </span>
     </span>
+  );
+}
+
+function RevitMark(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="2 2 20 20" fill="currentColor" aria-hidden="true" {...props}>
+      <path
+        fillRule="evenodd"
+        d="M4 2h16a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm4 4v12h2.6v-4.4h1.7l2.9 4.4h3l-3.3-4.8A3.9 3.9 0 0 0 13.2 6Zm2.6 2.2h2.5a1.6 1.6 0 0 1 0 3.2h-2.5Z"
+      />
+    </svg>
   );
 }

@@ -7,15 +7,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { useCacheView } from "../world";
-import { useWorkbench } from "../provider";
 import { useCurrentThreadView } from "../thread-view";
-import { selectBreakdown, selectMessages } from "@pe/agent-contracts/chat-state";
 import { intentAt, scrollTopForIntent } from "../model";
 import type { Geom } from "./scale";
 import { FOCAL, railLayout, type RailLayout } from "./scale";
 import { toMoments } from "./moments";
-import type { ChatState } from "@pe/agent-contracts/chat-state";
+import type { ChatMessage } from "../transcript";
 
 /** Within this many px of the bottom, the view counts as at the bottom and follows. */
 const FOLLOW_SLACK = 24;
@@ -23,21 +20,8 @@ const FOLLOW_SLACK = 24;
 /** Rail px kept clear at each end of the lane once the stack fills it. */
 const RAIL_MARGIN = 16;
 
-export function useLensModel({ state }: { state: ChatState }) {
-  const messages = useMemo(() => selectMessages(state), [state]);
-
+export function useLensModel(messages: ChatMessage[]) {
   const moments = useMemo(() => toMoments(messages), [messages]);
-
-  const breakdown = useMemo(() => selectBreakdown(state), [state]);
-
-  const userTurns = moments.reduce(
-    (count, moment) => (moment.role === "user" ? count + 1 : count),
-    0,
-  );
-
-  const cache = useCacheView(breakdown, userTurns);
-
-  const { loading } = useWorkbench();
 
   const frameRef = useRef<HTMLDivElement>(null);
 
@@ -61,7 +45,7 @@ export function useLensModel({ state }: { state: ChatState }) {
   const view = useCurrentThreadView();
 
   // The position intent lives in the store (`lensIntent`); follow is derived from it. The store
-  // is per thread (WorkbenchProvider is keyed on it), so nothing here resets on a thread switch.
+  // is per thread, so nothing here resets on a thread switch.
   const intent = useCallback(() => view.registry.get(view.atoms.lensIntent), [view]);
   const setIntent = view.actions.setLensIntent;
 
@@ -265,7 +249,7 @@ export function useLensModel({ state }: { state: ChatState }) {
         } else if (geom.some((g) => g.turn === current.turn && g.height > 0)) {
           scroller.scrollTop = scrollTopForIntent(current, geom, metrics, FOCAL);
           landedRef.current = true;
-        } else if (!loading && !moments.some((moment) => moment.turn === current.turn)) {
+        } else if (!moments.some((moment) => moment.turn === current.turn)) {
           // The thread is here and has no such turn: open at the tail instead.
           scroller.scrollTop = scrollTopForIntent({ kind: "tail" }, geom, metrics, FOCAL);
           landedRef.current = true;
@@ -316,16 +300,9 @@ export function useLensModel({ state }: { state: ChatState }) {
       cancelAnimationFrame(raf);
     };
     // Unrelated route renders do not remeasure chat. Content, mounting and resize still do.
-  }, [moments, measureRevision, loading, intent, setIntent]);
-  // An empty thread is a claim; while the body loads it is not known (the composer head says so).
-  const showEmpty = !loading && moments.length === 0;
+  }, [moments, measureRevision, intent, setIntent]);
   return {
-    messages,
     moments,
-    showEmpty,
-    breakdown,
-    userTurns,
-    cache,
     frameRef,
     scrollerRef,
     chatRef,

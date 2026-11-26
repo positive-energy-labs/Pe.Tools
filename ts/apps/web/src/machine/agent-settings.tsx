@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useState } from "react";
 import type {
   AgentSettingsAct,
   AgentSettingsField,
@@ -14,10 +14,11 @@ import { peClient } from "#/host/pe-client";
 
 type Apply = (act: AgentSettingsAct) => Promise<boolean>;
 
-export function MachineAgentSettings({ stale, fallback }: { stale: boolean; fallback: ReactNode }) {
+export function MachineAgentSettings({ stale, fixture }: { stale: boolean; fixture: boolean }) {
   const [snapshot, setSnapshot] = useState<AgentSettingsSnapshot | null>();
   const [error, setError] = useState<string>();
   useEffect(() => {
+    if (fixture) return;
     const request = new AbortController();
     void peClient
       .call("agent-settings.get", {}, { signal: request.signal })
@@ -25,10 +26,10 @@ export function MachineAgentSettings({ stale, fallback }: { stale: boolean; fall
         if (!request.signal.aborted) setError("Agent settings could not be read.");
       });
     return () => request.abort();
-  }, []);
+  }, [fixture]);
+  if (fixture) return <OutcomeLine kind="refused" label="Agent settings require the host" />;
   if (error) return <OutcomeLine kind="error" label={error} />;
-  // ADR 0040 keeps the old engine behind the flag. Delete this fallback at cutover.
-  if (snapshot === null) return fallback;
+  if (snapshot === null) return <OutcomeLine kind="error" label="Agent settings unavailable" />;
   if (!snapshot) return <OutcomeLine kind="busy" label="Reading agent settings" />;
   return (
     <AgentSettingsForm

@@ -13,8 +13,12 @@ import { Button } from "@pe/kit/lang/button";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Row } from "@pe/kit/lang/row";
 import { Composer } from "#/components/lang/conversation";
-import { harnessClient } from "#/workbench/provider/harness-client";
-import { resolveWorkbenchConfig } from "#/workbench/config";
+import { sessionTargets } from "#/chat/scope";
+import { sessionPorts } from "#/chat/session-ports";
+import { useAtomValue } from "@effect/atom-react";
+import { sessionAtom } from "#/workbench/session-reading";
+import { previousOf } from "#/host/resource-state";
+import { SessionRef, type RunRef } from "@pe/agent-contracts/pea-session";
 import { openFullWindow } from "#/navigation/surface-host";
 import { FailureNote } from "#/components/failure-note";
 import { useAction } from "#/actions/use-action";
@@ -238,29 +242,55 @@ function Reply({
 }) {
   const [text, setText] = useState("");
   /** The turn this reply started: Stop holds the slot until it is stopped. */
-  const [turn, setTurn] = useState<string | null>(null);
-  const harness = () => harnessClient(resolveWorkbenchConfig().origin);
+  const [run, setRun] = useState<RunRef>();
+  const session = SessionRef.make(threadId);
+  const observed = previousOf(useAtomValue(sessionAtom(fixture ? undefined : session)));
+  const phase = observed?.runs.find(({ ref }) => ref.turn === run?.turn)?.phase;
+  const active =
+    run &&
+    phase !== "completed" &&
+    phase !== "cancelled" &&
+    phase !== "interrupted" &&
+    phase !== "failed";
+  const targets = sessionTargets(observed);
   const reply = useAction(
-    (input: string) => harness().prompt(threadId, { text: input }),
-    ({ turnId }) => {
-      setText("");
-      setTurn(turnId);
+    async (input: string) => {
+      const outcome = await sessionPorts.agent.send({
+        session,
+        draftRevision: crypto.randomUUID(),
+        text: input,
+        attachments: [],
+        context: targets ? { targets } : {},
+        mode: "auto",
+      });
+      if (!outcome.ok) throw new Error(outcome.detail);
+      return outcome.value;
+    },
+    ({ run }) => {
+      setText((current) => (current === sent.current ? "" : current));
+      setRun(run);
       onError(null);
     },
   );
+  const sent = useRef("");
   const send = () => {
     if (fixture || reply.isPending || !text.trim()) return;
+    sent.current = text;
     reply
       .mutateAsync(text)
       .catch((caught: unknown) => onError(`Pea did not take this reply: ${String(caught)}`));
   };
-  const stop = () =>
-    void harness()
-      .cancel(threadId)
-      .then(
-        () => setTurn(null),
-        (caught: unknown) => onError(`Pea did not stop: ${String(caught)}`),
-      );
+  const stop = useAction(
+    async () => {
+      if (!active || fixture) return;
+      const outcome = await sessionPorts.agent.cancel({ session, run });
+      if (!outcome.ok) throw new Error(outcome.detail);
+    },
+    () => {
+      setRun(undefined);
+      onError(null);
+    },
+  );
   return (
     <div className="pb-1.5">
       <Composer
@@ -275,8 +305,19 @@ function Reply({
         onSend={send}
         send={
           /* One slot: Stop replaces Send while the reply runs. */
-          turn ? (
-            <Button kind="framed" icon={Square} label="Stop" data-tone="alarm" onClick={stop} />
+          active ? (
+            <Button
+              kind="framed"
+              icon={Square}
+              label="Stop"
+              data-tone="alarm"
+              busy={stop.isPending}
+              onClick={() => {
+                void stop
+                  .mutateAsync(undefined)
+                  .catch((caught: unknown) => onError(`Pea did not stop: ${String(caught)}`));
+              }}
+            />
           ) : (
             <Button
               kind="commit"

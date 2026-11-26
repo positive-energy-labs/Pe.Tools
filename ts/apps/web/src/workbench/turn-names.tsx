@@ -9,7 +9,7 @@ import {
   type TurnElementNamesObservation,
   type TurnElementNamesRequest,
 } from "@pe/agent-contracts";
-import type { ChatMessage } from "@pe/agent-contracts/chat-state";
+import type { ChatMessage } from "./transcript";
 import { SubjectTextContext } from "@pe/kit/lang/reach";
 import {
   proseIds,
@@ -18,9 +18,8 @@ import {
   type NumberedElement,
 } from "@pe/kit/lang/subject-text";
 import { useEffect, useState } from "react";
-import { resolveWorkbenchConfig } from "./config";
 import { linkableIds } from "./prose";
-import { harnessClient } from "./provider/harness-client";
+import { peClient } from "#/host/pe-client";
 
 /** A linked id: the exact document it resolved in (an attention doc) and its number in the turn. */
 export type TurnSubject = NumberedElement & { doc: string; uniqueId: string };
@@ -52,7 +51,7 @@ function linkedSubjects(observation: TurnElementNamesObservation, text: string) 
 }
 
 type Read = (body: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
-const read: Read = (body) => harnessClient(resolveWorkbenchConfig().origin).turnElementNames(body);
+const read: Read = (body) => peClient.call("turn.element-names", { body });
 // ponytail: session-lifetime cache, one entry per (thread, turn); a failed read freezes as plain
 // text until reload, the same as an unresolved answer.
 const turns = new Map<string, { value?: TurnSubjects; wait: Promise<unknown> }>();
