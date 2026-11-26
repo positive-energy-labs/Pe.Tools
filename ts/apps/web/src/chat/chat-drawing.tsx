@@ -4,7 +4,6 @@ import {
   Suspense,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useContext,
@@ -41,6 +40,39 @@ import { ComposerBank } from "#/chat/composer-bank";
 import { useThreadPresence } from "#/machine/os-notices";
 
 import { useShellNavigation } from "#/shell/kernel-root";
+import { useSessionRoster } from "#/workbench/session-reading";
+import { SessionDrawing, SessionThreads } from "./session-drawing";
+import { useChatColumn } from "./chat-column";
+
+function EngineDrawing({ pane, ctx }: { pane: "chat" | "threads"; ctx: ChatHandle }) {
+  const { engine, rows, reading } = useSessionRoster();
+  switch (engine) {
+    case "t3":
+      return pane === "chat" ? (
+        <SessionDrawing ctx={ctx} />
+      ) : (
+        <SessionThreads ctx={ctx} rows={rows} />
+      );
+    case "acp":
+      return pane === "chat" ? <AcpChatDrawing ctx={ctx} /> : <AcpThreadsDrawing ctx={ctx} />;
+    case "unavailable":
+      return (
+        <p role="alert">
+          {reading.state === "failed" ? reading.message : "Session engine unavailable"}
+        </p>
+      );
+    case "loading":
+      return <Work pending label="Reading sessions…" />;
+  }
+}
+
+export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
+  return <EngineDrawing pane="chat" ctx={ctx} />;
+}
+
+export function ThreadsDrawing({ ctx }: { ctx: ChatHandle }) {
+  return <EngineDrawing pane="threads" ctx={ctx} />;
+}
 
 /** A new thread is a draft until its first send; in the tray it replaces Activity meanwhile. */
 function useNewThread() {
@@ -55,7 +87,7 @@ function useNewThread() {
 }
 
 /** The route's threads pane, the one thread navigator. Its count and New go in the kernel's head. */
-export function ThreadsDrawing({ ctx: handle }: { ctx: ChatHandle }) {
+function AcpThreadsDrawing({ ctx: handle }: { ctx: ChatHandle }) {
   const navigation = useShellNavigation();
   const {
     store,
@@ -127,7 +159,7 @@ export function ThreadsDrawing({ ctx: handle }: { ctx: ChatHandle }) {
 }
 
 /** The route's chat pane: the transcript and composer, or the tray's Activity ledger. */
-export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
+function AcpChatDrawing({ ctx }: { ctx: ChatHandle }) {
   const target = useShellNavigation()?.target;
   const registry = useContext(RegistryContext);
   const { currentThreadId, turn } = useWorkbench();
@@ -139,21 +171,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
 }
 
 function ChatSurface({ target, handle }: { target?: string; handle: ChatHandle }) {
-  const columnRef = useRef<HTMLDivElement>(null);
-  const composerRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const column = columnRef.current;
-    const composer = composerRef.current;
-    if (!column || !composer) return;
-    const measure = () => {
-      if (composer.offsetHeight > 0)
-        column.style.setProperty("--chat-composer-height", `${composer.offsetHeight}px`);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(composer);
-    measure();
-    return () => observer.disconnect();
-  }, []);
+  const { columnRef, composerRef } = useChatColumn();
   const compact = useSurfaceHost().shell.mount === "compact";
   const {
     store,

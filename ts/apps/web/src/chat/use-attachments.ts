@@ -71,22 +71,30 @@ const carriesFiles = (event: DragEvent) =>
 
 export function useAttachments(draft: ChatDraft, setDraft: Dispatch<SetStateAction<ChatDraft>>) {
   const { attachments } = draft;
+  return {
+    ...useFileIntake(attachments.length, async (admitted) => {
+      const next = await Promise.all(admitted.map(readAttachment));
+      setDraft((previous) => ({ ...previous, attachments: [...previous.attachments, ...next] }));
+    }),
+    attachments,
+    remove: (index: number) =>
+      setDraft((previous) => ({
+        ...previous,
+        attachments: previous.attachments.filter((_, position) => position !== index),
+      })),
+  };
+}
+
+export function useFileIntake(held: number, accept: (files: File[]) => Promise<void> | void) {
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [refusal, setRefusal] = useState<string>();
 
   const add = async (list: ArrayLike<File>) => {
-    const { admitted, refusal } = admitFiles(Array.from(list), attachments.length);
+    const { admitted, refusal } = admitFiles(Array.from(list), held);
     setRefusal(refusal);
-    if (admitted.length === 0) return;
-    const next = await Promise.all(admitted.map(readAttachment));
-    setDraft((previous) => ({ ...previous, attachments: [...previous.attachments, ...next] }));
+    if (admitted.length) await accept(admitted);
   };
-  const remove = (index: number) =>
-    setDraft((previous) => ({
-      ...previous,
-      attachments: previous.attachments.filter((_, position) => position !== index),
-    }));
 
   // A file dropped anywhere else must not navigate the tab to it.
   useEffect(() => {
@@ -108,9 +116,7 @@ export function useAttachments(draft: ChatDraft, setDraft: Dispatch<SetStateActi
   };
 
   return {
-    attachments,
     add,
-    remove,
     refusal,
     dragging,
     /** Opens the file picker behind `fileInputProps`. */

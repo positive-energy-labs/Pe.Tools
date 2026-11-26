@@ -8,6 +8,7 @@ import {
   machineInventory,
   headRequests,
   targetKey,
+  type DocumentKey,
   type DocumentRequest,
   type TargetResolution,
   type Machine,
@@ -289,15 +290,10 @@ export function ComposerState(_: { situation: ChatSituation }) {
 /** The Work the bound document holds: the top of the composer box. */
 export function ComposerWork({ situation }: { situation: ChatSituation }) {
   const { cancel, currentThreadId } = useWorkbench();
-  const navigation = useShellNavigation();
   const { documentKey, ladder } = situation;
-  const works = useHeadWorks(documentKey, ladder.docWord ?? "document", {
-    // keep: a review lands on the open tab without resetting the system the person chose.
-    open: (place) => void navigation?.open(place.route, place.page, place.carry, true),
-  });
   return (
     <>
-      <ProposalHead asks={[]} works={works} />
+      <DocumentProposalHead documentKey={documentKey} subject={ladder.docWord ?? "document"} />
       {currentThreadId && (
         <Button kind="quiet" label="Revoke writes" onClick={() => void cancel()}>
           Revoke writes
@@ -305,6 +301,21 @@ export function ComposerWork({ situation }: { situation: ChatSituation }) {
       )}
     </>
   );
+}
+
+export function DocumentProposalHead({
+  documentKey,
+  subject,
+}: {
+  documentKey: DocumentKey | null;
+  subject: string;
+}) {
+  const navigation = useShellNavigation();
+  const works = useHeadWorks(documentKey, subject, {
+    // A review lands on the open tab and retains the person's chosen system.
+    open: (place) => void navigation?.open(place.route, place.page, place.carry, true),
+  });
+  return <ProposalHead asks={[]} works={works} />;
 }
 
 type PlanTask = ReturnType<typeof selectPlan>[number];
