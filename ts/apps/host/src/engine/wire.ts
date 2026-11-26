@@ -1,0 +1,248 @@
+import { Schema } from "effect";
+import { AssetRef, PeContext, RunPhase, SessionRef } from "@pe/agent-contracts/pea-session";
+
+const id = Schema.NonEmptyString;
+const nullableId = Schema.NullOr(id);
+const optional = Schema.optionalKey;
+const date = Schema.DateTimeUtcFromString;
+const ordinal = Schema.Int;
+const NativeRef = Schema.Struct({ driver: id, nativeId: nullableId });
+const status = Schema.Union([RunPhase, Schema.Literals(["preparing", "rolled_back"])]);
+const itemStatus = Schema.Literals([
+  "idle",
+  "pending",
+  "running",
+  "waiting",
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+]);
+export const Attachment = Schema.Struct({
+  id: AssetRef,
+  type: id,
+  name: id,
+  mimeType: id,
+  sizeBytes: Schema.Int,
+});
+export const ContextRecord = Schema.Struct({
+  kind: Schema.Literal("pea-context"),
+  version: Schema.Literal(1),
+  contextId: Schema.String,
+  label: Schema.String,
+  payload: Schema.Struct({
+    ...PeContext.fields,
+    assetRefs: optional(Schema.Array(AssetRef)),
+  }),
+});
+const context = Schema.Struct({ records: Schema.Array(Schema.Unknown) });
+
+export const ModelSelection = Schema.Struct({ instanceId: id, model: id });
+export const Thread = Schema.Struct({
+  id: SessionRef,
+  title: Schema.String,
+  modelSelection: ModelSelection,
+  updatedAt: date,
+  archivedAt: Schema.NullOr(date),
+  lineage: Schema.Struct({
+    rootThreadId: SessionRef,
+    parentThreadId: Schema.NullOr(SessionRef),
+    relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
+  }),
+  delegatedFrom: optional(Schema.Unknown),
+  activeProviderThreadId: nullableId,
+  forkedFrom: Schema.NullOr(
+    Schema.Union([
+      Schema.Struct({ type: Schema.Literal("run"), threadId: SessionRef, runId: id }),
+      Schema.Struct({ type: Schema.Literal("node"), nodeId: id }),
+      Schema.Struct({ type: Schema.Literal("provider_thread") }),
+    ]),
+  ),
+});
+const Background = Schema.Struct({
+  taskId: id,
+  description: optional(Schema.String),
+  command: optional(Schema.String),
+});
+const PendingRequest = Schema.Struct({ id, kind: id });
+export const ShellThread = Schema.Struct({
+  ...Thread.fields,
+  status: Schema.Union([status, Schema.Literal("idle")]),
+  activeRunId: nullableId,
+  pendingBackgroundTasks: optional(Schema.Array(Background)),
+  pendingRuntimeRequest: Schema.NullOr(PendingRequest),
+});
+export const Project = Schema.Struct({
+  id,
+  workspaceRoot: Schema.String,
+  defaultModelSelection: optional(Schema.NullOr(ModelSelection)),
+});
+const shellSnapshot = Schema.Struct({
+  snapshotSequence: ordinal,
+  threads: Schema.Array(ShellThread),
+  archivedThreads: Schema.Array(ShellThread),
+  projects: Schema.Array(Project),
+});
+export const ShellFrame = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("snapshot"), snapshot: shellSnapshot }),
+  Schema.Struct({ kind: Schema.Literal("thread.updated"), sequence: ordinal, thread: ShellThread }),
+  Schema.Struct({
+    kind: Schema.Literal("thread.removed"),
+    sequence: ordinal,
+    threadId: SessionRef,
+  }),
+  Schema.Struct({ kind: Schema.Literal("project.updated"), sequence: ordinal, project: Project }),
+  Schema.Struct({ kind: Schema.Literal("project.removed"), sequence: ordinal, projectId: id }),
+  Schema.Struct({ kind: Schema.Literal("synchronized") }),
+]);
+
+export const Run = Schema.Struct({
+  id,
+  ordinal,
+  status,
+  userMessageId: id,
+  startedAt: Schema.NullOr(date),
+  completedAt: Schema.NullOr(date),
+  queuePosition: optional(Schema.NullOr(ordinal)),
+  queueHeld: optional(Schema.Boolean),
+  delegatedTaskId: optional(id),
+  providerThreadId: nullableId,
+  activeAttemptId: nullableId,
+  rootNodeId: nullableId,
+});
+export const Attempt = Schema.Struct({
+  id,
+  runId: id,
+  nativeThreadId: optional(id),
+  providerThreadId: id,
+  providerTurnId: nullableId,
+});
+export const Message = Schema.Struct({
+  id,
+  runId: nullableId,
+  role: Schema.Literals(["user", "assistant", "system"]),
+  text: Schema.String,
+  context: optional(context),
+  attachments: Schema.Array(Attachment),
+  delegatedCompletion: optional(Schema.Unknown),
+  notification: optional(Schema.Unknown),
+});
+export const TurnItem = Schema.Struct({
+  id,
+  ordinal,
+  threadId: SessionRef,
+  runId: nullableId,
+  type: id,
+  status: itemStatus,
+  title: Schema.NullOr(Schema.String),
+  nativeItemRef: Schema.NullOr(NativeRef),
+  text: optional(Schema.String),
+  streaming: optional(Schema.Boolean),
+  messageId: optional(id),
+  context: optional(context),
+  attachments: optional(Schema.Array(Attachment)),
+  markdown: optional(Schema.String),
+  message: optional(Schema.String),
+  steps: optional(Schema.Array(Schema.Struct({ text: Schema.String, status: Schema.String }))),
+  requestId: optional(id),
+  toolName: optional(Schema.NullOr(Schema.String)),
+  input: optional(Schema.Json),
+  output: optional(Schema.Json),
+  result: optional(Schema.Json),
+  fileName: optional(Schema.String),
+  diffStr: optional(Schema.String),
+  failure: optional(Schema.Struct({ message: Schema.String })),
+});
+export const Subagent = Schema.Struct({
+  id,
+  runId: nullableId,
+  childThreadId: Schema.NullOr(SessionRef),
+  title: Schema.NullOr(Schema.String),
+  origin: Schema.Literals(["provider_native", "app_owned"]),
+  status: itemStatus,
+});
+export const ProviderSession = Schema.Struct({
+  id,
+  driver: id,
+  status: Schema.Literals(["starting", "ready", "running", "waiting", "stopped", "error"]),
+  capabilities: Schema.Struct({
+    turns: Schema.Struct({
+      supportsActiveSteering: Schema.Boolean,
+      supportsInterrupt: Schema.Boolean,
+      supportsSteeringByInterruptRestart: Schema.Boolean,
+      activeSteeringAcceptsAttachments: optional(Schema.Boolean),
+      activeSteeringDuringCompaction: optional(Schema.Boolean),
+    }),
+  }),
+});
+export const ProviderThread = Schema.Struct({
+  id,
+  driver: id,
+  pendingBackgroundTasks: optional(Schema.Array(Background)),
+  providerSessionId: nullableId,
+  appThreadId: Schema.NullOr(SessionRef),
+  status: Schema.String,
+  firstRunOrdinal: Schema.NullOr(ordinal),
+  nativeThreadRef: Schema.NullOr(NativeRef),
+  contextUsage: optional(
+    Schema.NullOr(
+      Schema.Struct({
+        usedTokens: Schema.Number,
+        maxTokens: optional(Schema.Number),
+      }),
+    ),
+  ),
+});
+export const ProviderTurn = Schema.Struct({
+  id,
+  runAttemptId: nullableId,
+  providerThreadId: id,
+  nativeThreadRef: optional(NativeRef),
+  nativeTurnRef: Schema.NullOr(NativeRef),
+  status: optional(Schema.String),
+  tokenUsage: optional(
+    Schema.Struct({ usedTokens: Schema.Number, maxTokens: optional(Schema.NullOr(Schema.Number)) }),
+  ),
+});
+export const RuntimeRequest = Schema.Struct({
+  id,
+  kind: id,
+  status: Schema.Literals(["pending", "resolved", "expired", "cancelled"]),
+});
+export const Projection = Schema.Struct({
+  thread: Thread,
+  runs: Schema.Array(Run),
+  attempts: Schema.Array(Attempt),
+  messages: Schema.Array(Message),
+  subagents: Schema.Array(Subagent),
+  providerThreads: Schema.Array(ProviderThread),
+  providerSessions: Schema.Array(ProviderSession),
+  providerTurns: Schema.Array(ProviderTurn),
+  runtimeRequests: Schema.Array(RuntimeRequest),
+  turnItems: Schema.Array(TurnItem),
+  visibleTurnItems: Schema.Array(
+    Schema.Struct({
+      position: ordinal,
+      visibility: Schema.Literals(["local", "inherited", "synthetic"]),
+      item: TurnItem,
+    }),
+  ),
+});
+export const ThreadFrame = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("snapshot"),
+    snapshotSequence: ordinal,
+    projection: Projection,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("event"),
+    sequence: ordinal,
+    event: Schema.Struct({ type: id, threadId: SessionRef, payload: Schema.Unknown }),
+  }),
+  Schema.Struct({ kind: Schema.Literal("synchronized") }),
+]);
+export const LaunchReceipt = Schema.Struct({
+  threadId: SessionRef,
+  projection: Projection,
+  sequence: optional(ordinal),
+});

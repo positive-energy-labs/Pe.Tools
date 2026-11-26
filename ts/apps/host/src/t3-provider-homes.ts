@@ -1,0 +1,197 @@
+import { dirname, join, relative, resolve } from "node:path";
+import { Effect, FileSystem, Schema } from "effect";
+import {
+  hostProcessIdentity,
+  productInstallLayout,
+  productPathNames,
+} from "@pe/host-contracts/contracts";
+import { checkoutLayout, sourceRootVariable } from "@pe/host-contracts/service-identity";
+import { firmHome } from "@pe/host-contracts/product-paths";
+import { hostOwnership } from "./host-ownership.ts";
+import { T3_CONTEXT_SECRET_VARIABLE, T3_PROVIDER_VARIABLE } from "@pe/runtime/context";
+const CLAUDE_TOOLS = [
+  "Bash",
+  "PowerShell",
+  "Read",
+  "Glob",
+  "Grep",
+  "Edit",
+  "Write",
+  "NotebookEdit",
+  "Skill",
+  "WebFetch",
+  "WebSearch",
+  "ToolSearch",
+  "Agent",
+  "Task",
+  "TaskOutput",
+  "TaskStop",
+  "TodoWrite",
+  "Monitor",
+  "SendMessage",
+  // No plan mode (owner ruling 6) and no question tool (S-noask): a genuine block ends the run.
+  // Pea's own MCP is the only declared server; its resources are read through these.
+  "ListMcpResourcesTool",
+  "ReadMcpResourceTool",
+  "ReadMcpResourceDirTool",
+] as const;
+
+export const claudeProviderPolicy = {
+  tools: CLAUDE_TOOLS,
+  /** Inline `settings`: highest-precedence tier short of managed policy; user settings cannot undo it. */
+  settings: {
+    disableClaudeAiConnectors: true,
+    // An empty string hides the attribution reminder (SDK `Settings.attribution`).
+    attribution: { commit: "", pr: "", sessionUrl: false },
+    // Pea is not a git workflow: no git instructions or `gitStatus` snapshot of the world root.
+    includeGitInstructions: false,
+  },
+  /** The same switches by environment, for a CLI that ignores one door. */
+  env: {
+    ENABLE_CLAUDEAI_MCP_SERVERS: "false",
+    CLAUDE_CODE_DISABLE_CRON: "1",
+  },
+} as const;
+
+export function peaMcpServer(
+  sourceRoot: string | null,
+  hostBaseUrl: string,
+  hostExecutable = process.execPath,
+) {
+  const ts = sourceRoot ? join(sourceRoot, checkoutLayout.ts) : null;
+  const mcp = ["mcp", "--host", hostBaseUrl];
+  const productHome = process.env[productPathNames.productHomeVariable]?.trim();
+  // The child is told the firm home this host resolved, so the two never probe to different answers.
+  const sharedRoot = firmHome().root;
+  return {
+    name: "pea",
+    command: ts
+      ? process.execPath
+      : resolve(
+          dirname(hostExecutable),
+          relative(
+            dirname(productInstallLayout["VersionedApp:host"]),
+            productInstallLayout["VersionedApp:pea"],
+          ),
+        ),
+    args: ts
+      ? [
+          join(ts, "node_modules", "jiti", "lib", "jiti-cli.mjs"),
+          join(ts, "apps", "pea", "src", "main.ts"),
+          ...mcp,
+        ]
+      : mcp,
+    env: [
+      { name: hostProcessIdentity.hostBaseUrlVariable, value: hostBaseUrl },
+      // Carry verified ownership through the MCP server's declared environment.
+      { name: "PE_LANE", value: hostOwnership.lane },
+      ...(productHome ? [{ name: productPathNames.productHomeVariable, value: productHome }] : []),
+      ...(sharedRoot ? [{ name: productPathNames.sharedRootVariable, value: sharedRoot }] : []),
+      { name: hostProcessIdentity.serviceNameVariable, value: hostOwnership.serviceName },
+      ...(sourceRoot ? [{ name: sourceRootVariable, value: sourceRoot }] : []),
+    ],
+  };
+}
+
+const header = "# Pea-managed T3 provider home";
+class ProviderHomeOccupied extends Schema.TaggedError<ProviderHomeOccupied>()(
+  "ProviderHomeOccupied",
+  {
+    message: Schema.String,
+  },
+) {}
+/** Configure isolated provider homes before T3 launches either provider. Credentials ride spawn env. */
+export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(function* (input: {
+  codexHome: string;
+  claudeHome: string;
+  codexAuth: "firm-key" | "personal";
+  sourceRoot: string | null;
+  hostBaseUrl: string;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const pea = peaMcpServer(input.sourceRoot, input.hostBaseUrl);
+  const env = Object.fromEntries(pea.env.map(({ name, value }) => [name, value]));
+  const codexConfig = join(input.codexHome, "config.toml");
+  const claudeConfig = join(input.claudeHome, "pea-mcp.json");
+  const claudeSettings = join(input.claudeHome, "pea-settings.json");
+  const existing = yield* fs
+    .readFileString(codexConfig)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
+  if (existing.trim() && !existing.startsWith(`${header}\n`))
+    return yield* new ProviderHomeOccupied({
+      message: "T3's Pea registration requires a dedicated Codex config.",
+    });
+
+  const toml = [
+    header,
+    ...(input.codexAuth === "firm-key"
+      ? [
+          'model_provider = "openai-key"',
+          "",
+          "[model_providers.openai-key]",
+          'name = "OpenAI"',
+          'base_url = "https://api.openai.com/v1"',
+          'env_key = "OPENAI_API_KEY"',
+          'wire_api = "responses"',
+        ]
+      : []),
+    "",
+    "[shell_environment_policy]",
+    'exclude = ["PE_T3_*", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]',
+    "",
+    "[mcp_servers.pea]",
+    `command = ${JSON.stringify(pea.command)}`,
+    `args = ${JSON.stringify(pea.args)}`,
+    ...(input.sourceRoot ? [`cwd = ${JSON.stringify(input.sourceRoot)}`] : []),
+    `env_vars = ${JSON.stringify([T3_CONTEXT_SECRET_VARIABLE])}`,
+    "startup_timeout_sec = 60",
+    "",
+    "[mcp_servers.pea.env]",
+    ...Object.entries({ ...env, [T3_PROVIDER_VARIABLE]: "codex" }).map(
+      ([name, value]) => `${name} = ${JSON.stringify(value)}`,
+    ),
+    "",
+  ].join("\n");
+  const claudeMcp = {
+    mcpServers: {
+      pea: {
+        type: "stdio",
+        command: pea.command,
+        args: pea.args,
+        env: { ...env, [T3_PROVIDER_VARIABLE]: "claude" },
+      },
+    },
+  };
+  const claudePolicy = {
+    ...claudeProviderPolicy.settings,
+    env: claudeProviderPolicy.env,
+  };
+  yield* Effect.all(
+    [input.codexHome, input.claudeHome].map((home) => fs.makeDirectory(home, { recursive: true })),
+    { concurrency: "unbounded", discard: true },
+  );
+  yield* Effect.all(
+    [
+      fs.writeFileString(codexConfig, toml),
+      fs.writeFileString(claudeConfig, JSON.stringify(claudeMcp, null, 2)),
+      fs.writeFileString(claudeSettings, JSON.stringify(claudePolicy, null, 2)),
+    ],
+    { concurrency: "unbounded", discard: true },
+  );
+
+  return {
+    // The pin passes these launch flags to the SDK. Explicit config uses the home under strict MCP
+    // even when the SDK omits the user source for a custom Claude config directory.
+    claudeLaunchArgs: [
+      "--strict-mcp-config",
+      "--mcp-config",
+      JSON.stringify(claudeConfig),
+      "--settings",
+      JSON.stringify(claudeSettings),
+      "--setting-sources",
+      "project,local",
+      "--tools",
+      claudeProviderPolicy.tools.join(","),
+    ].join(" "),
+  };
+});

@@ -4,14 +4,13 @@ import {
   routeAddress,
   scriptHoldResultSchema,
   type ActionReceipt,
-  type HarnessEvent,
-  type HarnessThreadSummary,
   type Machine,
   type NavigationWork,
   type NoticeRow,
   type RegisterRow,
 } from "@pe/agent-contracts";
-import { HOST_RESTARTED } from "@pe/agent-contracts/chat-state";
+import { DateTime } from "effect";
+import type { SessionRef, SessionRow, SessionView } from "@pe/agent-contracts/pea-session";
 import { summarizeFailure } from "@pe/host-contracts/failure-summary";
 import type { StoredNotice } from "@pe/host-contracts/kinds";
 import { EARLIER_WORK_PLACE, FIRM_HOME_PLACE, SETTING_WRITE_PLACE } from "./stored-notice-facts.ts";
@@ -23,9 +22,8 @@ import { EARLIER_WORK_PLACE, FIRM_HOME_PLACE, SETTING_WRITE_PLACE } from "./stor
 type NoticeDraft = Omit<NoticeRow, "act"> & Partial<Pick<NoticeRow, "act">>;
 
 export interface NoticeSources {
-  readonly threads: readonly (HarnessThreadSummary & {
-    readonly events: readonly HarnessEvent[];
-  })[];
+  readonly threads: readonly SessionRow[];
+  readonly views?: ReadonlyMap<SessionRef, SessionView>;
   /** Action receipts with their envelope's revision. */
   readonly receipts: readonly { readonly revision: number; readonly action: ActionReceipt }[];
   readonly works: readonly NavigationWork[];
@@ -41,67 +39,50 @@ const INTERRUPTED_FOR_MS = 24 * 3_600_000;
 /** A held act leaves the feed after this long; its receipt still holds it. */
 const HELD_FOR_MS = 24 * 3_600_000;
 
-/** Pea's words in the thread's last turn: what an unread row says. */
-function lastSaid(events: readonly HarnessEvent[]): string | null {
-  const turn = events.findLast((e) => e.kind === "prompt")?.turnId;
-  const text = events
-    .flatMap((e) =>
-      e.kind === "update" && e.turnId === turn && e.update.sessionUpdate === "agent_message_chunk"
-        ? ["content" in e.update ? e.update.content : null]
-        : [],
-    )
-    .map((content) =>
-      content &&
-      typeof content === "object" &&
-      "type" in content &&
-      content.type === "text" &&
-      "text" in content &&
-      typeof content.text === "string"
-        ? content.text
-        : "",
-    )
-    .join("")
-    .trim();
-  return text || null;
-}
-
-function threadRow(thread: NoticeSources["threads"][number], now: number): NoticeDraft | null {
-  const { state, message } = thread.activity;
+function threadRow(
+  session: SessionRow,
+  view: SessionView | undefined,
+  now: number,
+): NoticeDraft | null {
+  const run = view?.runs.at(-1);
+  const at = DateTime.formatIso(session.updatedAt);
+  const revision = DateTime.toEpochMillis(session.updatedAt);
   const row = (group: NoticeDraft["group"], verb: string, says: string | null): NoticeDraft => ({
-    key: `thread:${thread.id}`,
+    key: `thread:${session.ref}${run ? `:${run.ref.turn}` : ""}`,
     group,
-    revision: thread.lastSeq,
+    revision,
     verb,
-    what: thread.title,
-    where: thread.providerName,
+    what: session.title,
+    where: view?.model.provider ?? "",
     says,
-    at: thread.updatedAt,
-    url: routeAddress("chat").link({}, { thread: thread.id }),
+    at,
+    url: routeAddress("chat").link({}, { thread: session.ref }),
   });
-  if (state === "running") return row("working", "running", null);
-  if (state === "waiting") return row("waits", "asks", message);
-  if (state === "failed" && message === HOST_RESTARTED)
-    return now - Date.parse(thread.updatedAt) > INTERRUPTED_FOR_MS
+  if (["queued", "starting", "running"].includes(session.phase))
+    return row("working", session.phase, null);
+  if (session.phase === "waiting") return row("waits", "waiting", run?.reason ?? null);
+  if (session.phase === "interrupted")
+    return now - revision > INTERRUPTED_FOR_MS
       ? null
       : {
-          ...row("interrupted", "interrupted", "The host restarted during this turn."),
-          act: { kind: "resume", threadId: thread.id },
+          ...row("interrupted", "interrupted", run?.reason ?? null),
+          act: { kind: "resume", threadId: session.ref },
         };
-  if (state === "failed") {
-    const failure = summarizeFailure(message ?? "The turn failed.");
-    // A harness that died keeps its stderr on the error event; that is the raw detail.
-    const ended = thread.events.findLast((e) => e.kind === "error");
-    const raw = ended?.kind === "error" ? ended.failure?.raw : undefined;
-    const detail = raw || failure.detail;
-    return { ...row("failed", "failed", failure.summary), ...(detail ? { detail } : {}) };
+  if (session.phase === "failed") {
+    const failure = summarizeFailure(run?.reason ?? "The run failed.");
+    return {
+      ...row("failed", "failed", failure.summary),
+      ...(failure.detail ? { detail: failure.detail } : {}),
+    };
   }
-  const unread = thread.lifecycle.explicitUnread || thread.lifecycle.readSeq < thread.lastSeq;
-  return unread && thread.lastSeq > 0
-    ? {
-        ...row("unread", "done", lastSaid(thread.events)),
-        act: { kind: "reply", threadId: thread.id },
-      }
-    : null;
+  if (run?.phase !== "completed") return null;
+  const says = view?.items
+    .flatMap((item) =>
+      item.kind === "assistant" && item.run.turn === run.ref.turn ? [item.text] : [],
+    )
+    .join("\n")
+    .trim();
+  return { ...row("unread", "done", says || null), act: { kind: "reply", threadId: session.ref } };
 }
 
 /** A stored-file notice leaves the feed after this long; its line stays, so it is never posted twice. */
@@ -146,6 +127,19 @@ function storedRow(
       at: notice.at,
       url: null,
       refusal: "This version no longer reads this folder",
+      detail: notice.path,
+    };
+  if (notice.place === "Earlier Pea conversations")
+    return {
+      key: `stored:${notice.path}:${notice.sha256}`,
+      group: "unread",
+      revision: 0,
+      verb: "kept",
+      what: notice.place,
+      where: "this computer",
+      says: notice.reason,
+      at: notice.at,
+      url: null,
       detail: notice.path,
     };
   if (notice.place === SETTING_WRITE_PLACE)
@@ -413,10 +407,10 @@ export function buildRuns(sources: NoticeSources, now: number): RegisterRow[] {
       }),
     ),
     ...sources.threads
-      .filter((thread) => thread.lifecycle.status === "active")
+      .filter((thread) => !thread.archived)
       .flatMap((thread) => {
-        const row = threadRow(thread, now);
-        return row ? [identify(row, undefined, thread.id)] : [];
+        const row = threadRow(thread, sources.views?.get(thread.ref), now);
+        return row ? [identify(row, undefined, thread.ref)] : [];
       }),
     ...sources.receipts.flatMap((receipt) => {
       const hold = receiptHold(receipt.action);

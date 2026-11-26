@@ -19,9 +19,6 @@
     "check": "vp check"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "catalog:",
-    "@agentclientprotocol/codex-acp": "catalog:",
-    "@agentclientprotocol/sdk": "catalog:",
     "@effect/platform-node": "4.0.2",
     "@pe/agent-contracts": "workspace:*",
     "@pe/browser": "workspace:*",
@@ -46,6 +43,7 @@
     "jiti": "^2.7.0",
     "parse5": "^8.0.1",
     "posthog-node": "5.55.2",
+    "t3": "0.1.13",
     "zod": "catalog:"
   },
   "devDependencies": {

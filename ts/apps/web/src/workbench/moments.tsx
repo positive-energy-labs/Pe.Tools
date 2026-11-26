@@ -1,5 +1,4 @@
 import { deepEqual } from "@tanstack/react-router";
-import { EndpointError } from "./endpoint-error";
 import {
   Component,
   memo,
@@ -30,22 +29,19 @@ import {
 import { useCurrentThreadView } from "./thread-view";
 import {
   readRecord,
-  skillInvocation,
   toolDetail,
   toolOutputForDisplay,
   type ChatMessage,
   type ChatPart,
   type ToolCall,
   formatBytes,
-} from "@pe/agent-contracts/chat-state";
-import { Markdown } from "./prose";
-import { Code, stringify } from "@pe/kit/lang/code";
+} from "./transcript";
 import { actionCall, proposedRecord } from "./chat-plugins";
 import { ActionLine, ProposedLine } from "./record-lines";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
 import { PressContent } from "@pe/kit/anatomy/press-content";
-import { FactChip, FileChip, MentionChip } from "@pe/kit/lang/chip";
+import { FileChip, MentionChip } from "@pe/kit/lang/chip";
 import { mentionWord } from "#/workbench/mention-kind";
 import { isPdf, openPdf } from "./open-pdf";
 import { Thumbnail } from "./thumbnail";
@@ -58,14 +54,16 @@ import {
   type RunPart,
   type Segment,
 } from "./conversation-sequences";
+import { TooltipHint } from "@pe/kit/lang/tooltip";
+import { NativeReadingReferences } from "#/revit/reading-references";
 import {
   ConversationBody,
   MessageBubble,
   MessageHead,
   ToolStatus,
 } from "#/components/lang/conversation";
-import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { NativeReadingReferences } from "#/revit/reading-references";
+import { Code, stringify } from "@pe/kit/lang/code";
+import { Markdown } from "./prose";
 import { useTurnSubjects, type TurnSubjects } from "./turn-names";
 
 type RegisterMoment = (id: string, el: HTMLElement | null) => void;
@@ -107,7 +105,7 @@ export const Moments = memo(function Moments({
   register: RegisterMoment;
   /** The thread the turns belong to; without it, element ids stay plain text. */
   thread?: string;
-  /** The thread's harness: one thread is one ACP session on one harness, so it answered every Pea turn. */
+  /** The thread's harness: the provider that produced this transcript. */
   harness: string;
 }) {
   const groups = transcriptSegments(messages);
@@ -164,13 +162,9 @@ const Moment = memo(
     if (message.role === "system")
       return (
         <MomentSection message={message} register={register}>
-          {message.failure ? (
-            <EndpointError message={message.failure.message} failure={message.failure} />
-          ) : (
-            <p className="t-small text-ink-2">
-              {message.parts.map((part) => (part.type === "text" ? part.text : "")).join(" ")}
-            </p>
-          )}
+          <p role="status" className="t-small text-ink-2">
+            {message.parts.map((part) => (part.type === "text" ? part.text : "")).join(" ")}
+          </p>
         </MomentSection>
       );
     return (
@@ -276,12 +270,11 @@ function UserMoment({ message, head }: { message: ChatMessage; head: ReactNode }
   const attachments = message.parts.flatMap((part) =>
     part.type === "image" || part.type === "file" ? [part] : [],
   );
-  const skill = skillInvocation(text);
   return (
     <ConversationBody role="user">
       {head}
       <div className="ml-auto flex w-fit max-w-[76%] flex-col items-end gap-1.5">
-        {attachments.length > 0 || message.mentions ? (
+        {attachments.length > 0 || message.attachmentCount || message.mentions?.length ? (
           <div className="flex flex-wrap items-end justify-end gap-1.5">
             {/* What Pea received with the turn; the `@Title` tokens in the text stay plain. */}
             {message.mentions?.map((mention) => (
@@ -294,24 +287,19 @@ function UserMoment({ message, head }: { message: ChatMessage; head: ReactNode }
                 takenAt={mention.takenAt}
               />
             ))}
+            {message.attachmentCount ? (
+              <span>
+                {message.attachmentCount}{" "}
+                {message.attachmentCount === 1 ? "attachment" : "attachments"}
+              </span>
+            ) : null}
             {attachments.map((part, index) => (
               <Attachment key={index} part={part} />
             ))}
           </div>
         ) : null}
 
-        {text ? (
-          <MessageBubble>
-            {skill ? (
-              <span className="inline-flex flex-wrap items-baseline gap-1.5">
-                <FactChip title={`Ran the ${skill.name} skill`}>/{skill.name}</FactChip>
-                {skill.args ? <span>{skill.args}</span> : null}
-              </span>
-            ) : (
-              text
-            )}
-          </MessageBubble>
-        ) : null}
+        {text ? <MessageBubble>{text}</MessageBubble> : null}
       </div>
     </ConversationBody>
   );

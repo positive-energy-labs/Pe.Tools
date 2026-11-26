@@ -1,0 +1,767 @@
+import { createHash, randomUUID } from "node:crypto";
+import { normalize } from "node:path";
+import { Clock, Deferred, Effect, FiberSet, Schema, type Scope, Stream } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import {
+  QueuedRef,
+  SessionRef,
+  type AgentHandle,
+  type AssetPort,
+  type AssetRef,
+  type MessageDraft,
+  type Outcome,
+  type RunRef,
+  type SessionRow,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
+import { connectT3 } from "./rpc.ts";
+import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
+import type { RunBindingFeed } from "./run-binding.ts";
+import { startSidecar } from "./sidecar.ts";
+import { sessionRow, ThreadView, type ViewChange } from "./view.ts";
+import * as Wire from "./wire.ts";
+
+export interface EngineOptions {
+  readonly baseDir: string;
+  readonly workspaceRoot: string;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly model?: typeof Wire.ModelSelection.Type;
+  readonly fallbackModel?: typeof Wire.ModelSelection.Type;
+  readonly recordFrame?: (frame: string) => void;
+  readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
+    {
+      closePeRunAuthority(ref: RunRef): Effect.Effect<void>;
+    },
+    never,
+    Scope.Scope
+  >;
+}
+
+type Observed<T> = (value: T | { readonly error: string }) => void;
+type SessionUpdate = { readonly snapshot: SessionView } | Extract<ViewChange, { kind: "item" }>;
+
+const ok = <A>(value: A): Outcome<A> => ({ ok: true, value });
+const refuse = (refusal: Extract<Outcome<never>, { ok: false }>["refusal"], detail: string) =>
+  ({ ok: false, refusal, detail }) as const;
+const samePath = (left: string, right: string) => {
+  const path = (value: string) =>
+    process.platform === "win32" ? normalize(value).toLowerCase() : normalize(value);
+  return path(left) === path(right);
+};
+const stableId = (...parts: string[]) =>
+  createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+const wireJson = Schema.decodeUnknownEffect(Schema.Json);
+const waitBeforeRetry = Effect.sleep("750 millis");
+const creation = { createdBy: "user", creationSource: "web" } as const;
+const imageMimeTypes = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
+const pendingAssetLifetime = 24 * 60 * 60 * 1000;
+const maxStagedAssets = 1024;
+
+class ReloadProjection extends Schema.TaggedError<ReloadProjection>()("ReloadProjection", {}) {}
+class RosterUnavailable extends Schema.TaggedError<RosterUnavailable>()("RosterUnavailable", {
+  reason: Schema.Literals(["read", "ended"]),
+}) {}
+class ActUnavailable extends Schema.TaggedError<ActUnavailable>()("ActUnavailable", {
+  refusal: Schema.Literals(["missing", "refused", "unavailable"]),
+  detail: Schema.String,
+}) {}
+const errorChain = Schema.Struct({
+  _tag: Schema.optionalKey(Schema.String),
+  cause: Schema.optionalKey(
+    Schema.Struct({
+      name: Schema.optionalKey(Schema.String),
+      cause: Schema.optionalKey(Schema.Struct({ name: Schema.optionalKey(Schema.String) })),
+    }),
+  ),
+});
+const readFailure = (error: unknown) => {
+  const result = Schema.decodeUnknownOption(errorChain)(error);
+  if (
+    result._tag === "Some" &&
+    (result.value.cause?.name === "ProjectionStoreThreadNotFoundError" ||
+      result.value.cause?.cause?.name === "ProjectionStoreThreadNotFoundError")
+  )
+    return new ActUnavailable({ refusal: "missing", detail: "The session does not exist" });
+  return new ActUnavailable({ refusal: "unavailable", detail: "T3 could not read the session" });
+};
+const commandFailure = (error: unknown) => {
+  const result = Schema.decodeUnknownOption(errorChain)(error);
+  if (result._tag === "Some" && result.value._tag === "OrchestrationV2DispatchCommandError")
+    return new ActUnavailable({ refusal: "refused", detail: "T3 refused the session act" });
+  return new ActUnavailable({
+    refusal: "unavailable",
+    detail: "T3 did not acknowledge the session act",
+  });
+};
+
+export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineOptions) {
+  const sidecar = yield* startSidecar(options.baseDir, options.env);
+  return yield* openEngineOnSidecar(options, sidecar);
+});
+
+export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function* (
+  options: EngineOptions,
+  sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
+) {
+  const rpc = yield* connectT3(sidecar, options.recordFrame);
+  const observers = yield* FiberSet.make();
+  const observe = yield* FiberSet.runtime(observers)();
+  const binding = options.bindRuns ? makeBindingFeed() : undefined;
+  const authority = binding ? yield* options.bindRuns!(binding.feed) : undefined;
+  // Only active work needs an authority feed. A settled watcher can be evicted to admit new work.
+  const boundThreads = new Map<SessionRef, { active: boolean; release(): void }>();
+  const watchBinding = (ref: SessionRef, isActive: boolean) => {
+    if (!binding) return;
+    const existing = boundThreads.get(ref);
+    if (existing) {
+      existing.active = isActive;
+      return;
+    }
+    if (!isActive) return;
+    if (boundThreads.size >= 64) {
+      const evict = [...boundThreads].find(([, observer]) => !observer.active);
+      if (!evict) return;
+      evict[1].release();
+      boundThreads.delete(evict[0]);
+    }
+    let afterSequence: number | undefined;
+    const projection = new BindingProjection(
+      ref,
+      binding.publish,
+      (childId, parent, childActive) => {
+        binding.publish({ kind: "thread-lineage", thread: childId, parent });
+        watchBinding(childId, childActive);
+      },
+    );
+    const run = Effect.suspend(() =>
+      rpc["orchestration.subscribeThread"]({
+        threadId: ref,
+        ...(afterSequence === undefined ? {} : { afterSequence }),
+      }).pipe(
+        Stream.runForEach(
+          Effect.fn("T3Engine.bindingFrame")(function* (frame) {
+            if (frame.kind === "snapshot") {
+              projection.load(frame.projection);
+              afterSequence = frame.snapshotSequence;
+            } else if (
+              frame.kind === "event" &&
+              (afterSequence === undefined || frame.sequence > afterSequence)
+            ) {
+              yield* projection.apply(frame.event);
+              afterSequence = frame.sequence;
+            }
+          }),
+        ),
+      ),
+    );
+    const fiber = observe(
+      run.pipe(
+        Effect.catchTag("SchemaError", () =>
+          Effect.sync(() => {
+            afterSequence = undefined;
+          }),
+        ),
+        Effect.ignore,
+        Effect.andThen(waitBeforeRetry),
+        Effect.forever,
+      ),
+    );
+    boundThreads.set(ref, {
+      active: isActive,
+      release: () => {
+        fiber.interruptUnsafe();
+      },
+    });
+  };
+  const threads = new Map<SessionRef, typeof Wire.ShellThread.Type>();
+  const projects = new Map<string, typeof Wire.Project.Type>();
+  const rosterObservers = new Set<Observed<readonly SessionRow[]>>();
+  let shellSequence: number | undefined;
+  let rosterReady = false;
+  const roster = () => [...threads.values()].map(sessionRow);
+  const broadcast = () => {
+    if (!rosterObservers.size) return;
+    const rows = roster();
+    for (const emit of rosterObservers) emit(rows);
+  };
+  const applyShell = (frame: typeof Wire.ShellFrame.Type) => {
+    if (frame.kind === "snapshot") {
+      threads.clear();
+      projects.clear();
+      for (const item of [...frame.snapshot.threads, ...frame.snapshot.archivedThreads])
+        threads.set(item.id, item);
+      for (const project of frame.snapshot.projects) projects.set(project.id, project);
+      shellSequence = frame.snapshot.snapshotSequence;
+      rosterReady = true;
+      broadcast();
+    } else if (frame.kind !== "synchronized") {
+      // A thread may leave active and enter archive at the same sequence.
+      if (shellSequence !== undefined && frame.sequence < shellSequence) return;
+      shellSequence = frame.sequence;
+      switch (frame.kind) {
+        case "thread.updated":
+          threads.set(frame.thread.id, frame.thread);
+          broadcast();
+          break;
+        case "thread.removed":
+          threads.delete(frame.threadId);
+          broadcast();
+          break;
+        case "project.updated":
+          projects.set(frame.project.id, frame.project);
+          break;
+        case "project.removed":
+          projects.delete(frame.projectId);
+          break;
+      }
+    }
+  };
+  const dispatch = (command: Schema.Json) =>
+    rpc["orchestration.dispatchCommand"](command).pipe(
+      Effect.timeout("12 seconds"),
+      Effect.mapError(commandFailure),
+    );
+  const requestRefusal = Effect.fn("T3Engine.refuseRequest")(function* (
+    session: SessionRef,
+    request: Pick<typeof Wire.RuntimeRequest.Type, "kind" | "id">,
+  ) {
+    if (request.kind === "dynamic_tool_call" || request.kind === "auth_refresh") return;
+    const base = {
+      commandId: stableId("refuse", session, request.id),
+      threadId: session,
+      requestId: request.id,
+    };
+    yield* dispatch({
+      ...base,
+      type: "runtime-request.respond",
+      decision: request.kind === "user_input" ? "cancel" : "decline",
+      feedback: "Pea cannot ask the person here. Stop and explain what blocks you.",
+    }).pipe(Effect.ignore);
+  });
+  const consumeShell = Effect.fn("T3Engine.consumeRoster")(function* (
+    frame: typeof Wire.ShellFrame.Type,
+  ) {
+    applyShell(frame);
+    const changed =
+      frame.kind === "snapshot"
+        ? [...frame.snapshot.threads, ...frame.snapshot.archivedThreads]
+        : frame.kind === "thread.updated"
+          ? [frame.thread]
+          : [];
+    for (const thread of changed) {
+      watchBinding(
+        thread.id,
+        thread.activeRunId !== null || !!thread.pendingBackgroundTasks?.length,
+      );
+      if (thread.pendingRuntimeRequest)
+        yield* requestRefusal(thread.id, thread.pendingRuntimeRequest);
+    }
+  });
+  const firstShell = yield* rpc["orchestration.subscribeShell"]({}).pipe(
+    Stream.runHead,
+    Effect.timeout("10 seconds"),
+    Effect.mapError(() => new RosterUnavailable({ reason: "read" })),
+  );
+  if (firstShell._tag === "None" || firstShell.value.kind !== "snapshot")
+    return yield* new RosterUnavailable({ reason: "ended" });
+  yield* consumeShell(firstShell.value);
+
+  yield* Effect.suspend(() =>
+    rpc["orchestration.subscribeShell"](
+      shellSequence === undefined ? {} : { afterSequence: shellSequence },
+    ).pipe(Stream.runForEach(consumeShell)),
+  ).pipe(
+    Effect.catch(() =>
+      Effect.sync(() => {
+        rosterReady = false;
+        shellSequence = undefined;
+        for (const emit of rosterObservers) emit({ error: "The session roster is unavailable" });
+      }),
+    ),
+    Effect.andThen(waitBeforeRetry),
+    Effect.forever,
+    Effect.forkScoped,
+  );
+
+  const projection = (threadId: SessionRef) =>
+    rpc["orchestration.getThreadProjection"]({ threadId }).pipe(
+      Effect.timeout("10 seconds"),
+      Effect.mapError(readFailure),
+    );
+  const view = (ref: SessionRef) =>
+    projection(ref).pipe(Effect.map((state) => new ThreadView(state)));
+  const stops = new Map<SessionRef, Deferred.Deferred<void>>();
+  const stagedAssets = new Map<
+    typeof AssetRef.Type,
+    { attachment: typeof Wire.Attachment.Type; expiresAt: number }
+  >();
+  const stage = Effect.fn("T3Engine.stageAsset")(function* (
+    input: Parameters<AssetPort["stage"]>[0],
+  ) {
+    const name = input.name.trim();
+    const mimeType = input.mimeType.trim().toLowerCase();
+    const type = imageMimeTypes.has(mimeType) ? "image" : "file";
+    const sizeBytes = input.bytes.byteLength;
+    const maxBytes = (type === "image" ? 10 : 50) * 1024 * 1024;
+    if (!name || name.length > 255 || !mimeType || mimeType.length > 100)
+      return refuse("refused", "The attachment needs a valid name and MIME type");
+    if (sizeBytes === 0 || sizeBytes > maxBytes)
+      return refuse("refused", "The attachment is empty or exceeds T3's size limit");
+    const { attachmentId, relativeUrl } = yield* rpc["attachments.createUploadUrl"]({
+      type,
+      name,
+      mimeType,
+      sizeBytes,
+    }).pipe(Effect.timeout("10 seconds"));
+    const upload = HttpClientRequest.post(sidecar.origin + relativeUrl).pipe(
+      HttpClientRequest.bodyUint8Array(input.bytes, "application/octet-stream"),
+    );
+    yield* HttpClient.execute(upload).pipe(
+      Effect.filterOrFail(
+        (response) => response.status === 204,
+        () => new ActUnavailable({ refusal: "refused", detail: "T3 refused the attachment bytes" }),
+      ),
+      Effect.provide(FetchHttpClient.layer),
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+      Effect.timeout("30 seconds"),
+      Effect.onExit((exit) =>
+        exit._tag === "Success"
+          ? Effect.void
+          : rpc["attachments.delete"]({ attachmentId }).pipe(
+              Effect.timeout("5 seconds"),
+              Effect.ignore,
+            ),
+      ),
+    );
+    const expiresAt = (yield* Clock.currentTimeMillis) + pendingAssetLifetime;
+    if (stagedAssets.size >= maxStagedAssets) {
+      const oldest = stagedAssets.keys().next();
+      if (!oldest.done) stagedAssets.delete(oldest.value);
+    }
+    stagedAssets.set(attachmentId, {
+      attachment: { id: attachmentId, type, name, mimeType, sizeBytes },
+      expiresAt,
+    });
+    return ok(attachmentId);
+  });
+
+  const prepareMessage = Effect.fn("T3Engine.prepareMessage")(function* (
+    input: MessageDraft,
+    messageId: string,
+    state?: ThreadView,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const available = input.attachments.length ? state?.attachmentIndex() : undefined;
+    const attachments: (typeof Wire.Attachment.Type)[] = [];
+    for (const ref of input.attachments) {
+      const staged = stagedAssets.get(ref);
+      if (staged && staged.expiresAt <= now) stagedAssets.delete(ref);
+      const attachment =
+        available?.get(ref) ?? (staged && staged.expiresAt > now ? staged.attachment : undefined);
+      if (!attachment)
+        return yield* new ActUnavailable({
+          refusal: "missing",
+          detail: "An attached asset is unavailable",
+        });
+      attachments.push(attachment);
+    }
+    const hasContext = Object.values(input.context).some((entries) => entries.length > 0);
+    const text = input.text.trim()
+      ? input.text
+      : attachments.length
+        ? "See attached files."
+        : hasContext
+          ? "See Pea context."
+          : "";
+    if (!text)
+      return yield* new ActUnavailable({ refusal: "refused", detail: "The message is empty" });
+    // T3 replaces pending IDs when it claims an upload. Keep the Pe refs with the ordered draft.
+    const record = yield* Schema.encodeEffect(Wire.ContextRecord)({
+      kind: "pea-context",
+      version: 1,
+      contextId: messageId,
+      label: "Pea context",
+      payload: { ...input.context, assetRefs: input.attachments },
+    });
+    return { text, attachments, context: { version: 1, records: [record] } };
+  });
+  const observeSession = (session: SessionRef, emit: Observed<SessionUpdate>) => {
+    let current: ThreadView | undefined;
+    let afterSequence: number | undefined;
+    const watching = Effect.suspend(() =>
+      rpc["orchestration.subscribeThread"]({
+        threadId: session,
+        ...(afterSequence !== undefined ? { afterSequence } : {}),
+      }).pipe(
+        Stream.runForEach(
+          Effect.fnUntraced(function* (frame) {
+            if (frame.kind === "synchronized") return;
+            if (frame.kind === "snapshot") {
+              current = new ThreadView(frame.projection);
+              afterSequence = frame.snapshotSequence;
+              emit({ snapshot: current.snapshot() });
+              for (const request of current.requests.values())
+                if (request.status === "pending") yield* requestRefusal(session, request);
+              return;
+            }
+            if (afterSequence !== undefined && frame.sequence <= afterSequence) return;
+            if (!current) return yield* new ReloadProjection();
+            const change = yield* current
+              .apply(frame.event)
+              .pipe(Effect.mapError(() => new ReloadProjection()));
+            if (change === "refetch") return yield* new ReloadProjection();
+            afterSequence = frame.sequence;
+            if (change.kind === "item") emit(change);
+            if (change.kind === "refresh") emit({ snapshot: current.snapshot() });
+            if (frame.event.type === "runtime-request.updated")
+              for (const request of current.requests.values())
+                if (request.status === "pending") yield* requestRefusal(session, request);
+          }),
+        ),
+      ),
+    );
+    const fiber = observe(
+      watching.pipe(
+        Effect.catchTag("ReloadProjection", () =>
+          Effect.sync(() => {
+            afterSequence = undefined;
+          }),
+        ),
+        Effect.catch(() =>
+          Effect.sync(() => emit({ error: "The session reading is unavailable" })).pipe(
+            Effect.andThen(waitBeforeRetry),
+          ),
+        ),
+        Effect.forever,
+      ),
+    );
+    return () => {
+      fiber.interruptUnsafe();
+    };
+  };
+
+  const ensureProject = Effect.fn("T3Engine.ensureProject")(function* () {
+    for (const project of projects.values())
+      if (samePath(project.workspaceRoot, options.workspaceRoot)) return project;
+    const id = stableId("Pea workspace", normalize(options.workspaceRoot));
+    const project = yield* rpc["projects.mutate"]({
+      type: "project.create",
+      commandId: id,
+      projectId: id,
+      title: "Pea",
+      workspaceRoot: options.workspaceRoot,
+      createWorkspaceRootIfMissing: true,
+    }).pipe(Effect.timeout("10 seconds"));
+    projects.set(project.id, project);
+    return project;
+  });
+
+  const send = Effect.fn("T3Engine.send")(function* (input: Parameters<AgentHandle["send"]>[0]) {
+    if (!input.draftRevision.trim()) return refuse("stale", "A draft revision is required");
+    const commandId = stableId("send", input.session ?? "", input.draftRevision);
+    const messageId = stableId("message", commandId);
+    const stop = input.session ? stops.get(input.session) : undefined;
+    if (stop) yield* Deferred.await(stop);
+    let state = input.session ? yield* view(input.session) : undefined;
+    const newerStop = input.session ? stops.get(input.session) : undefined;
+    if (newerStop && input.session) {
+      yield* Deferred.await(newerStop);
+      state = yield* view(input.session);
+    }
+    const message = { messageId, ...(yield* prepareMessage(input, messageId, state)) };
+    const findSent = (session: SessionRef, current: ThreadView) => {
+      const prior = current.messages.get(messageId);
+      if (prior && prior.text !== message.text)
+        return refuse("stale", "The draft revision already names a different message");
+      const runId = prior?.runId;
+      if (!runId) return ok({ session });
+      return current.runs.get(runId)?.status === "queued"
+        ? ok({ session, queued: QueuedRef.make(runId) })
+        : ok({ session, run: { thread: session, turn: runId } });
+    };
+    if (!input.session || !state) {
+      const project = yield* ensureProject();
+      const modelSelection =
+        options.model ?? project.defaultModelSelection ?? options.fallbackModel;
+      if (!modelSelection)
+        return refuse("refused", "Pick a model in settings before starting a session.");
+      const launched = yield* rpc["orchestration.launchThread"]({
+        commandId,
+        threadId: stableId("session", commandId),
+        creationSource: "web",
+        projectId: project.id,
+        title: input.text.trim().slice(0, 100) || "Pea",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        workspaceStrategy: { type: "root" },
+        initialMessage: yield* wireJson(message),
+      }).pipe(Effect.timeout("20 seconds"));
+      watchBinding(launched.threadId, true);
+      return findSent(launched.threadId, new ThreadView(launched.projection));
+    }
+    const session = input.session;
+    if (state.archived) return refuse("closed", "The session is archived");
+    if (state.messages.has(messageId)) return findSent(session, state);
+    const run = state.activeRun;
+    const delivery = state.delivery;
+    const stopping = !!(stop || newerStop || (run && state.stopRequested.has(run.id)));
+    const steerable =
+      delivery.busy &&
+      !delivery.steerBlocked &&
+      (!input.attachments.length || state.steering?.activeSteeringAcceptsAttachments !== false);
+    if (input.mode === "steer" && !stopping && !steerable)
+      return refuse("refused", "This run cannot accept a steer");
+    const queue = {
+      dispatchMode: { type: "queue_after_active" },
+      ...(input.mode === "queue" ? { explicitQueue: true } : {}),
+    };
+    const payload = { type: "message.dispatch", threadId: session, ...creation, ...message };
+    if (stopping || input.mode === "queue" || (run && !steerable)) {
+      yield* dispatch(yield* wireJson({ ...payload, commandId, ...queue }));
+    } else if (steerable) {
+      yield* dispatch(
+        yield* wireJson({
+          ...payload,
+          commandId,
+          dispatchMode: { type: "steer_active", targetRunId: delivery.run.turn },
+          deliveryIntent: input.mode,
+        }),
+      ).pipe(
+        Effect.catchTag(
+          "ActUnavailable",
+          Effect.fn("T3Engine.queueAfterStop")(function* (error) {
+            if (error.refusal !== "refused") return yield* error;
+            const pending = stops.get(session);
+            if (pending) yield* Deferred.await(pending);
+            const current = yield* view(session);
+            if (!current.stopRequested.has(delivery.run.turn)) return yield* error;
+            const retryId = stableId("send-during-stop", commandId);
+            yield* dispatch(yield* wireJson({ ...payload, commandId: retryId, ...queue }));
+          }),
+        ),
+      );
+    } else {
+      yield* dispatch(
+        yield* wireJson({
+          ...payload,
+          commandId,
+          dispatchMode: { type: "start_immediately" },
+        }),
+      );
+    }
+    return findSent(session, yield* view(session));
+  });
+
+  const editQueued = Effect.fn("T3Engine.editQueued")(function* (
+    input: Parameters<AgentHandle["editQueued"]>[0],
+  ) {
+    if (!input.draftRevision.trim()) return refuse("stale", "A draft revision is required");
+    const state = yield* view(input.session);
+    if (state.archived) return refuse("closed", "The session is archived");
+    const queued = state.queuedMessage(input.id);
+    if (!queued) return refuse("missing", "The message has left the queue");
+    const message = yield* prepareMessage(input, queued.id, state);
+    return yield* dispatch(
+      yield* wireJson({
+        type: "queued-run.edit",
+        commandId: stableId("edit-queued", input.session, input.id, input.draftRevision),
+        threadId: input.session,
+        runId: input.id,
+        ...message,
+      }),
+    ).pipe(
+      Effect.as(ok(null)),
+      Effect.catchTag(
+        "ActUnavailable",
+        Effect.fn("T3Engine.recheckEdit")(function* (error) {
+          if (error.refusal !== "refused") return yield* error;
+          if (!(yield* view(input.session)).queuedMessage(input.id))
+            return refuse("missing", "The message has left the queue");
+          return yield* error;
+        }),
+      ),
+    );
+  });
+
+  const promoteQueued = Effect.fn("T3Engine.promoteQueued")(function* (
+    input: Parameters<AgentHandle["promoteQueued"]>[0],
+  ) {
+    const { session, id, to } = input;
+    const state = yield* view(session);
+    if (state.archived) return refuse("closed", "The session is archived");
+    const message = state.queuedMessage(id);
+    if (!message) return refuse("missing", "The message has left the queue");
+    const matches = (candidate: ThreadView) => {
+      const delivery = candidate.delivery;
+      return (
+        !stops.has(session) &&
+        (to.kind === "start"
+          ? !delivery.busy
+          : delivery.busy &&
+            !delivery.steerBlocked &&
+            delivery.run.thread === to.run.thread &&
+            delivery.run.turn === to.run.turn)
+      );
+    };
+    if (!matches(state)) return refuse("stale", "The queue destination changed");
+    if (
+      to.kind === "steer" &&
+      (!state.promotionReady ||
+        (message.attachments.length && state.steering?.activeSteeringAcceptsAttachments === false))
+    )
+      return refuse("refused", "The current run cannot accept this queued message");
+    const payload =
+      to.kind === "start"
+        ? { type: "queued-run.start", runId: id }
+        : { type: "queued-message.promote-to-steer", queuedRunId: id, targetRunId: to.run.turn };
+    return yield* dispatch(
+      yield* wireJson({ ...payload, threadId: session, commandId: randomUUID() }),
+    ).pipe(
+      Effect.as(ok(null)),
+      Effect.catchTag(
+        "ActUnavailable",
+        Effect.fn("T3Engine.recheckPromotion")(function* (error) {
+          if (error.refusal !== "refused") return yield* error;
+          const current = yield* view(session);
+          if (!current.queuedMessage(id))
+            return refuse("missing", "The message has left the queue");
+          if (!matches(current)) return refuse("stale", "The queue destination changed");
+          return yield* error;
+        }),
+      ),
+    );
+  });
+
+  const cancel = Effect.fn("T3Engine.cancel")(function* (
+    input: Parameters<AgentHandle["cancel"]>[0],
+  ) {
+    if (input.run && input.run.thread !== input.session)
+      return refuse("stale", "The run belongs to another session");
+    const before = yield* view(input.session);
+    const run = before.activeRun;
+    if (input.run && input.run.turn !== run?.id)
+      return refuse("stale", "The run is no longer active");
+    if (!run) return refuse("closed", "There is no active run");
+    const stopped: RunRef[] = [{ thread: input.session, turn: run.id }];
+    const visited = new Set([input.session]);
+    const collect = Effect.fn("T3Engine.collectStopTree")(function* collectStopTree(
+      state: ThreadView,
+      parentRunId: string,
+    ): Effect.fn.Return<boolean, Effect.Error<ReturnType<typeof view>>> {
+      for (const child of state.subagents.values()) {
+        if (!child.childThreadId || child.runId !== parentRunId || visited.has(child.childThreadId))
+          continue;
+        const ref = child.childThreadId;
+        const childState = yield* view(ref);
+        const current = yield* view(input.session);
+        if (current.activeRun?.id !== run.id) return false;
+        const childRun = childState.activeRun;
+        if (
+          !childRun ||
+          (child.origin === "app_owned" && !childState.ownsDelegatedRun(child.id, childRun))
+        )
+          continue;
+        visited.add(ref);
+        stopped.push({ thread: ref, turn: childRun.id });
+        if (!(yield* collect(childState, childRun.id))) return false;
+      }
+      return true;
+    });
+    if (!(yield* collect(before, run.id)))
+      return refuse("stale", "The active run changed while locating its children");
+    // Close Pe write authority for this exact run tree before any provider interrupt.
+    if (authority) for (const ref of stopped) yield* authority.closePeRunAuthority(ref);
+    const current = yield* view(input.session);
+    if (current.activeRun?.id !== run.id)
+      return refuse("stale", "The active run changed before Stop");
+    yield* dispatch({
+      type: "run.interrupt",
+      commandId: stableId("stop", input.session, run.id),
+      threadId: input.session,
+      runId: run.id,
+      // T3 v0.1.13 couples the queue hold to a deferred child walk that can reach new work.
+      // Upstream ask: let a run interrupt hold the queue without scheduling that walk.
+      holdQueue: true,
+    });
+    return ok({ stopped });
+  });
+
+  const forkSession = Effect.fn("T3Engine.fork")(function* (
+    input: Parameters<AgentHandle["fork"]>[0],
+  ) {
+    const state = yield* view(input.session);
+    const messageId = input.at ? (state.itemMessages.get(input.at) ?? input.at) : undefined;
+    const runId = messageId ? state.messages.get(messageId)?.runId : undefined;
+    if (input.at && !runId) return refuse("missing", "The message has no fork point");
+    const target = SessionRef.make(randomUUID());
+    yield* dispatch({
+      type: "thread.fork",
+      commandId: randomUUID(),
+      sourceThreadId: input.session,
+      targetThreadId: target,
+      ...creation,
+      sourcePoint: runId ? { type: "run", runId } : { type: "latest_stable" },
+    });
+    return ok({ session: target });
+  });
+
+  const act = <A>(effect: Effect.Effect<Outcome<A>, unknown>) =>
+    effect.pipe(
+      Effect.catch((error) =>
+        Effect.succeed(
+          error instanceof ActUnavailable
+            ? refuse(error.refusal, error.detail)
+            : refuse("unavailable", "T3 could not complete the act"),
+        ),
+      ),
+      Effect.catchDefect(() =>
+        Effect.succeed(refuse("unavailable", "T3 returned an invalid act response")),
+      ),
+    );
+  const handle: AgentHandle = {
+    send: (input) => act(send(input)),
+    cancel: (input) =>
+      act(
+        Effect.suspend(() => {
+          if (stops.has(input.session))
+            return Effect.succeed(refuse("stale", "Stop is already settling"));
+          const done = Deferred.makeUnsafe<void>();
+          stops.set(input.session, done);
+          return cancel(input).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                stops.delete(input.session);
+                Deferred.doneUnsafe(done, Effect.void);
+              }),
+            ),
+          );
+        }),
+      ),
+    fork: (input) => act(forkSession(input)),
+    editQueued: (input) => act(editQueued(input)),
+    promoteQueued: (input) => act(promoteQueued(input)),
+  };
+  const assets: AssetPort = {
+    stage: (input) => act(stage(input)),
+  };
+  return {
+    handle,
+    assets,
+    observeSession,
+    settings: rpc.settings,
+    pid: sidecar.pid,
+    origin: sidecar.origin,
+    observeRoster: (emit: Observed<readonly SessionRow[]>) => {
+      rosterObservers.add(emit);
+      if (rosterReady) emit(roster());
+      return () => {
+        rosterObservers.delete(emit);
+      };
+    },
+    readSession: (session: SessionRef) =>
+      view(session).pipe(Effect.map((value) => value.snapshot())),
+  };
+});
+
+export type SessionEngine = Effect.Success<ReturnType<typeof openEngine>>;

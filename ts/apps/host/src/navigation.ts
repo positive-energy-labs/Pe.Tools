@@ -7,13 +7,11 @@ import {
   encodeDocumentKeyForUrl,
   documentRefSchema,
   routeAt,
-  targetsLabel,
   workKey,
   READING_MAX_FRAME_BYTES,
   type ThreadWorkSnapshot,
   type WorkResume,
   type NavigationSnapshot,
-  type HarnessThreadSummary,
   type WorkKey,
 } from "@pe/agent-contracts";
 import type { RouteWorkspace } from "@pe/runtime";
@@ -189,19 +187,4 @@ export async function readWorkCensus(workspace: RouteWorkspace) {
       ...(census.unreadable ? ["Some Work files could not be read or verified."] : []),
     ],
   };
-}
-
-export function threadDirectory(
-  threads: readonly HarnessThreadSummary[],
-): NavigationSnapshot["threads"] {
-  return threads.slice(0, 200).map((thread) => ({
-    id: thread.id,
-    route: "chat",
-    label: thread.title.slice(0, 300),
-    context: targetsLabel(thread.head.targets) ?? thread.providerName,
-    state: thread.activity.state,
-    revision: thread.head.revision,
-    url: routeAddress("chat").link({}, { thread: thread.id }),
-    reason: null,
-  }));
 }

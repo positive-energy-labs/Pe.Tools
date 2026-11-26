@@ -2,9 +2,9 @@ import type { HostInputContext } from "./input-context.ts";
 import type { Caller, Pointer, Pointers } from "@pe/agent-contracts";
 
 /**
- * The thread service's pointer surface (ADR 0030 rule 10), injected into the call route. Thread
- * meta.json is the one owner (harness/threads.ts); this is only the port the pe-routes layer binds
- * once its thread service exists, so the sibling call-route layer holds no second list.
+ * The pointer surface (ADR 0030 rule 10), injected into the call route. Session
+ * metadata lives in session-metadata.json; this is the port the pe-routes layer binds
+ * once T3 sessions can be observed, so the sibling call-route layer holds no second list.
  */
 export interface ThreadPointers {
   read(threadId: string): Pointers;
@@ -18,7 +18,7 @@ export function threadPointerPort(inputs?: HostInputContext["Service"]) {
   };
   let bound: ThreadPointers | null = null;
   const owner = () => {
-    if (!bound) throw Error("Thread pointers are unavailable until the thread store has loaded.");
+    if (!bound) throw Error("Thread pointers are unavailable until session metadata has loaded.");
     return bound;
   };
   return {

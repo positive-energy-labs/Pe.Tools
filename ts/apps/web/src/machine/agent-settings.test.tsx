@@ -1,0 +1,68 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { agentSettingsSpecSchema } from "@pe/agent-contracts/agent-settings";
+import { Schema } from "effect";
+import generated from "../../../host/src/engine/agent-settings.generated.json";
+import { AgentSettingsForm } from "./agent-settings";
+
+afterEach(cleanup);
+
+test("renders the checked-in settings projection and submits a checkbox edit from it", async () => {
+  const spec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
+  const apply = vi.fn(async () => {});
+  const view = render(
+    <AgentSettingsForm snapshot={{ spec, values: {}, instances: [] }} apply={apply} />,
+  );
+  const checkbox = view.getByRole("checkbox", { name: /^continue threads after server update$/i });
+  expect((checkbox as HTMLInputElement).checked).toBe(true);
+  expect(view.getByRole("button", { name: /^response streaming mode$/i }).textContent).toContain(
+    "Paragraph",
+  );
+  expect(view.getByRole("textbox", { name: /^thread title instructions$/i })).toBeTruthy();
+  expect(view.queryByText("Binary path")).toBeNull();
+  fireEvent.click(checkbox);
+  await waitFor(() =>
+    expect(apply).toHaveBeenCalledWith({
+      kind: "field",
+      path: ["continueThreadsAfterServerUpdate"],
+      value: false,
+    }),
+  );
+});
+
+test("shows annotated choices and a write-only password for a provider instance", async () => {
+  const spec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
+  const view = render(
+    <AgentSettingsForm
+      snapshot={{
+        spec,
+        values: {},
+        instances: [
+          {
+            id: "office",
+            driver: "antigravity",
+            label: "Office",
+            values: {
+              authMethod: "gemini-api-key",
+              apiKey: true,
+            },
+          },
+        ],
+      }}
+      apply={async () => {}}
+    />,
+  );
+  fireEvent.click(view.getByRole("button", { name: "Agent settings section" }));
+  fireEvent.click(await view.findByText("Antigravity · Office"));
+  expect(view.getByRole("button", { name: "Sign-in method" }).textContent).toContain(
+    "Gemini API key",
+  );
+  const secret = view.getByLabelText("API key");
+  if (!(secret instanceof HTMLInputElement)) throw new Error("Expected a password input");
+  expect(secret.type).toBe("password");
+  expect(secret.value).toBe("");
+  expect(secret.placeholder).toBe("Configured");
+  expect(view.queryByText("GCP project")).toBeNull();
+  expect(view.queryByText("Custom Models")).toBeNull();
+});

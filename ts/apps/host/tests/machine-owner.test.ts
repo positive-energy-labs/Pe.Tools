@@ -37,7 +37,6 @@ const counting = () => {
     holdings: () => Effect.succeed(null),
     attachments: () => Effect.succeed([]),
     years: () => Effect.succeed([]),
-    providers: async () => ({ providers: [] }),
     share: unavailableShare,
     update: {
       current: () => update,

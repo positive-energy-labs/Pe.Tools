@@ -1,4 +1,4 @@
-import { testJournal, testSpawner } from "./effect-test.ts";
+import { testJournal } from "./effect-test.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { chatValue, discoveryMachine, type ActionReceipt, type Machine } from "@pe/agent-contracts";
 import type {
@@ -15,7 +15,6 @@ import {
   type HeldTarget,
 } from "../src/machine.ts";
 import { machineOwner, settle, type PromiseMachineSources } from "./effect-test.ts";
-import { createProviders, type Providers } from "../src/harness/providers.ts";
 import { unreadLeg } from "../src/update-reader.ts";
 import { planAcquisition } from "../src/acquisition.ts";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
@@ -133,20 +132,6 @@ function fixture(options?: import("../src/machine.ts").MachineOptions) {
     holdings: vi.fn(async () => null),
     attachments: vi.fn(async () => [attached]),
     years: vi.fn(async () => [2025]),
-    providers: vi.fn(async () => ({
-      providers: [
-        {
-          id: "codex",
-          harness: "codex" as const,
-          name: "Codex",
-          auth: { kind: "subscription" as const },
-          readiness: { state: "ready" as const },
-          models: [],
-          traits: [],
-          probedAt: null,
-        },
-      ],
-    })),
     update: {
       automaticPending: () => false,
       announce: vi.fn(),
@@ -484,12 +469,7 @@ test("a keyed SDK census survives the chat machine decoder", async () => {
       },
     }),
   );
-  const sources = machineSources(
-    testJournal(),
-    undefined,
-    createProviders({ spawner: testSpawner(), probeOnStart: false }),
-    fixture().sources.update,
-  );
+  const sources = machineSources(testJournal(), undefined, fixture().sources.update);
   try {
     const [row] = await settle(sources.sessions());
     const decoded = chatValue.shape.machine.parse(
@@ -528,7 +508,7 @@ test("SDK adapter uses the all-row census and pid document read, refusing a diff
       guide: "session",
       related: [],
     });
-  const sources = machineSources(testJournal(), undefined, {} as Providers, f.sources.update);
+  const sources = machineSources(testJournal(), undefined, f.sources.update);
   try {
     sdkRun.mockResolvedValueOnce(envelope({ sessions: [row], processReadErrors: [] }));
     expect(await settle(sources.sessions())).toEqual([row]);
@@ -601,7 +581,7 @@ test("SDK adapter uses the all-row census and pid document read, refusing a diff
 test("SDK process read errors fail the real census adapter and restart the full automatic wait", async () => {
   vi.useFakeTimers(FAKE_CLOCK);
   const f = fixture();
-  const adapter = machineSources(testJournal(), undefined, {} as Providers, f.sources.update);
+  const adapter = machineSources(testJournal(), undefined, f.sources.update);
   const machine = machineOwner(
     { ...f.sources, sessions: () => settle(adapter.sessions()) },
     {

@@ -9,15 +9,12 @@ import { MACHINE_SEEDS } from "./open-examples";
 import { NoticeCard } from "./notice";
 import { noticeRegister } from "./notice-register.test-support";
 
-const prompt = vi.fn<(id: string, input: { text: string }) => Promise<{ turnId: string }>>();
-const cancel = vi.fn<(id: string) => Promise<void>>();
-vi.mock("#/workbench/provider/harness-client", async (actual) => ({
-  ...(await actual<typeof import("#/workbench/provider/harness-client")>()),
-  harnessClient: () => ({ prompt, cancel }),
-}));
+const { send, cancel } = vi.hoisted(() => ({ send: vi.fn(), cancel: vi.fn() }));
+vi.mock("#/chat/session-ports", () => ({ sessionPorts: { agent: { send, cancel } } }));
 
 let register: ReturnType<typeof noticeRegister>;
 vi.mock("#/host/resource-stream", () => ({
+  peReadings: { subscribe: () => () => {} },
   followBeat: () => () => {},
   shellReadings: () => ({ read: register.read, subscribe: register.subscribe }),
 }));
@@ -87,7 +84,7 @@ beforeEach(() => {
       removeEventListener: (_event, receive) => void listeners.delete(receive),
     },
   };
-  for (const door of [prompt, cancel]) door.mockReset();
+  for (const door of [send, cancel]) door.mockReset();
 });
 afterEach(() => {
   cleanup();
@@ -125,18 +122,24 @@ test("the tray sizes the native card, dismisses without seeing, and ignores deli
 });
 
 test("the card sends and stops a reply through its typed thread action", async () => {
-  prompt.mockResolvedValue({ turnId: "reply-turn" });
-  cancel.mockResolvedValue(undefined);
+  const run = { thread: "t1", turn: "reply-turn" };
+  send.mockResolvedValue({ ok: true, value: { run } });
+  cancel.mockResolvedValue({ ok: true });
   render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />);
   await show(finished);
   fireEvent.change(await screen.findByRole("textbox", { name: "reply to Pea" }), {
     target: { value: "Please review the remaining pipe." },
   });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
-  expect(prompt).toHaveBeenCalledExactlyOnceWith("t1", {
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    session: "t1",
+    draftRevision: expect.any(String),
     text: "Please review the remaining pipe.",
+    mode: "auto",
+    attachments: [],
+    context: {},
   });
   fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
-  await waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith("t1"));
+  await waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith({ session: "t1", run }));
   expect(await screen.findByRole("button", { name: "Send" })).toBeTruthy();
 });

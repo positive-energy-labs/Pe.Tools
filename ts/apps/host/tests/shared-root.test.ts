@@ -43,7 +43,7 @@ import {
 import { sourceRunDirectory } from "../src/family-actions.ts";
 import { writeZip } from "../src/pod-transfer.ts";
 import { importPod } from "./pod-import.ts";
-import { peaMcpServer } from "../src/harness/adapter.ts";
+import { peaMcpServer } from "../src/t3-provider-homes.ts";
 
 // ADR 0037: the user home always, the firm home after it, each proven by its marker. A test names
 // its firm home with the dev override; the probe that finds one with no variable is H1, in
@@ -426,12 +426,12 @@ test("W2: an empty leftover folder is no Page, so the firm Page of that name sti
 });
 
 test("the harness tells its MCP child the firm home it resolved", () => {
-  expect(peaMcpServer(null, "http://localhost:1234", "test").env).toContainEqual({
+  expect(peaMcpServer(null, "http://localhost:1234").env).toContainEqual({
     name: "PE_TOOLS_SHARED_ROOT",
     value: firm,
   });
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", "");
-  expect(
-    peaMcpServer(null, "http://localhost:1234", "test").env.map((entry) => entry.name),
-  ).not.toContain("PE_TOOLS_SHARED_ROOT");
+  expect(peaMcpServer(null, "http://localhost:1234").env.map((entry) => entry.name)).not.toContain(
+    "PE_TOOLS_SHARED_ROOT",
+  );
 });

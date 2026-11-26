@@ -36,7 +36,6 @@ import { demoRoutes } from "./demo-owner.ts";
 import { deviceRoutes } from "./device-routes.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { FamiliesReader } from "./families-reader.ts";
-import { Spawner } from "./harness/spawner.ts";
 import {
   adminShutdownRoute,
   adminWindowRoute,
@@ -447,7 +446,6 @@ function liveHttpLive(options: HttpLiveOptions) {
     Layer.provide(Layer.succeed(HostLifecycle, options.lifecycle)),
     Layer.provide(UpdateLive),
     Layer.provide(RunRegistry.layer),
-    Layer.provide(Spawner.live),
     Layer.provide(CaptureStore.layer()),
     Layer.provide(builtinFileLayer()),
     Layer.provide(PictureCaptureStore.layer()),

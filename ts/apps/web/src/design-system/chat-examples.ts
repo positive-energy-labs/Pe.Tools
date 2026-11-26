@@ -1,8 +1,13 @@
-import { chatSeedChoices } from "./chat-example-choices.ts";
-/**
- * Chat specimen data — plain values, no provider, no behaviour. Only design specimens and deterministic drawing tests import these examples. Each seed is a thread body
- * whose `events` are the harness log the host would have written.
- */
+import { chatSeedChoices } from "./chat-example-choices";
+import { DateTime } from "effect";
+import {
+  AssetRef,
+  CallRef,
+  ItemRef,
+  SessionRef,
+  type Item,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
 import {
   address,
   documentKeySchema,
@@ -13,121 +18,88 @@ import {
   mentionToken,
   type Capability,
   type CapabilityCatalog,
-  type HarnessEvent,
-  type Mention,
-  type PromptAttachment,
-  type Seed,
   type ThreadWorkSnapshot,
 } from "@pe/agent-contracts";
 import { CHECKOUT_HOT, MACHINE_SEEDS } from "../machine/open-examples.ts";
 
-type ChatReading = "head" | "machine" | "receipts" | "capabilities";
-import { emptyChatState, type ChatState } from "@pe/agent-contracts/chat-state";
-
 const at = (minute: number) => new Date(Date.UTC(2026, 7, 30, 19, minute));
-
-/** A log from bare event bodies: `seq`, `at` and the turn id are filled in order. */
-function log(
-  ...bodies: (
-    | { kind: "prompt"; text: string; attachments?: PromptAttachment[]; mentions?: Mention[] }
-    | { kind: "update"; update: { sessionUpdate: string; [key: string]: unknown } }
-    | { kind: "turn_end"; stopReason: string }
-  )[]
-): HarnessEvent[] {
-  let turn = 0;
-  return bodies.map((body, index) => {
-    if (body.kind === "prompt") turn += 1;
-    return { ...body, seq: index + 1, at: at(30 + index).toISOString(), turnId: `turn-${turn}` };
-  }) as HarnessEvent[];
-}
-
-const say = (text: string) => ({
-  kind: "update" as const,
-  update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+const ref = SessionRef.make("demo-review");
+const run = { thread: ref, turn: "review-1" };
+const user = (text: string, attachments: string[] = []): Extract<Item, { kind: "user" }> => ({
+  kind: "user",
+  ref: ItemRef.make("ask"),
+  run,
+  text,
+  attachments: attachments.map((asset) => AssetRef.make(asset)),
+  context: {},
 });
-const think = (text: string) => ({
-  kind: "update" as const,
-  update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text } },
+const assistant = (text: string): Item => ({
+  kind: "assistant",
+  ref: ItemRef.make("answer"),
+  run,
+  text,
+  streaming: false,
 });
-const tool = (toolCallId: string, name: string, rawInput: unknown, status = "pending") => ({
-  kind: "update" as const,
-  update: { sessionUpdate: "tool_call", toolCallId, title: name, kind: "other", status, rawInput },
+const tool = (
+  id: string,
+  name: string,
+  input: unknown,
+  output?: Extract<Item, { kind: "tool" }>["output"],
+  phase: "running" | "done" | "failed" = "done",
+): Item => ({
+  kind: "tool",
+  ref: ItemRef.make(id),
+  call: CallRef.make(id),
+  run,
+  name,
+  title: name,
+  phase,
+  input,
+  output,
 });
-const done = (toolCallId: string, rawOutput: unknown, status = "completed") => ({
-  kind: "update" as const,
-  update: { sessionUpdate: "tool_call_update", toolCallId, status, rawOutput },
-});
-
-const THREAD = {
-  ...emptyChatState(),
-  id: "demo-review",
+const view = (items: Item[], running = false): SessionView => ({
+  ref,
   title: "Level 2 coordination review",
-  createdAt: at(30).toISOString(),
-  updatedAt: at(37).toISOString(),
-  modelId: "claude-sonnet",
-  models: [
-    { modelId: "claude-sonnet", name: "Claude Sonnet" },
-    { modelId: "claude-opus", name: "Claude Opus" },
+  model: { provider: "claude", model: "claude-sonnet" },
+  lineage: { root: ref },
+  runs: [
+    { ref: run, phase: running ? "running" : "completed", startedAt: DateTime.makeUnsafe(at(30)) },
   ],
-  session: "started",
-} satisfies ChatState;
-
-/** Pea mid-turn: evidence read, a plan in flight, and a write running. */
-export const CHAT_SEED_STATE: ChatState = {
-  ...THREAD,
-  running: true,
-  events: log(
-    { kind: "prompt", text: "Inspect the active Level 2 mechanical view before we touch it." },
-    {
-      kind: "update",
-      update: {
-        sessionUpdate: "agent_thought_chunk",
-        content: {
-          type: "text",
-          text: "I need the current document and visible-category evidence before proposing a change.",
-        },
-      },
-    },
-    tool("tool-receipt", "mcp__pea__pe_read", { key: "op:revit.context.visible-summary" }),
-    done("tool-receipt", {
-      ok: true,
-      key: "op:revit.context.visible-summary",
-      revision: 3,
-      target: { session: "pe.app-26", document: "C:ReviewOperations Demo.rvt" },
-      receipt: "op-20260830-1842",
-      visibleElements: 47,
-    }),
-    say("Receipt op-20260830-1842 captured 47 visible elements "),
-    say("across Mechanical Equipment, Pipe Fittings, and Plumbing Fixtures."),
-    { kind: "turn_end", stopReason: "end_turn" },
-    { kind: "prompt", text: "Draft the schedule update, but ask before anything writes." },
-    {
-      kind: "update",
-      update: {
-        sessionUpdate: "plan",
-        entries: [
-          { content: "Inspect the active mechanical view", priority: "high", status: "completed" },
-          { content: "Summarize visible systems", priority: "medium", status: "completed" },
-          { content: "Apply the reviewed schedule update", priority: "high", status: "pending" },
+  delivery: running ? { busy: true, steerBlocked: false, run } : { busy: false },
+  queue: [],
+  queueHeld: false,
+  children: [],
+  background: [],
+  items,
+});
+const REVIEW = {
+  ...view(
+    [
+      user("Inspect the active Level 2 mechanical view before we touch it."),
+      tool(
+        "visible-summary",
+        "mcp__pea__pe_read",
+        { key: "op:revit.context.visible-summary" },
+        { ok: true, visibleElements: 47 },
+      ),
+      {
+        kind: "plan",
+        ref: ItemRef.make("plan"),
+        run,
+        steps: [
+          { text: "Inspect the active mechanical view", done: true },
+          { text: "Review the schedule change", done: false },
         ],
       },
-    },
-    {
-      kind: "update",
-      update: {
-        sessionUpdate: "available_commands_update",
-        availableCommands: [
-          { name: "execute", description: "Choose and report the proof lane." },
-          { name: "prove", description: "Test a claim against its falsifier." },
-        ],
-      },
-    },
-    { kind: "update", update: { sessionUpdate: "usage_update", used: 9_400, size: 200_000 } },
-    say("The read-only evidence is complete. Applying the schedule change now."),
-    tool("tool-write", "mcp__pea__pe_do", { key: "op:schedules.apply" }),
+      assistant(
+        "I found 47 visible elements across Mechanical Equipment, Pipe Fittings and Plumbing Fixtures.",
+      ),
+      tool("apply", "mcp__pea__pe_do", { key: "op:schedules.apply" }, undefined, "running"),
+    ],
+    true,
   ),
+  usage: { used: 9400, window: 200000 },
 };
-
 /** A duct system as pea passes it to the `diagram` tool: AHU, two mains, four branches, VAVs. */
 const DUCT_DIAGRAM_ARGS = {
   title: "AHU-1 supply air",
@@ -170,156 +142,51 @@ const DIAGRAM_REJECTED = {
     'Tool input validation failed for diagram. Please fix the following errors and try again:\n- nodes.1.id: duplicate id "AHU"\n- edges.3.to: no node "VAV-9"',
 };
 
-/** Pea drew once with a bad spec (rejected, nothing drawn), then drew the duct system. */
-const CHAT_DIAGRAM_STATE: ChatState = {
-  ...THREAD,
-  events: log(
-    { kind: "prompt", text: "Sketch the AHU-1 supply duct system with airflow on each run." },
-    tool("diagram-bad", "mcp__pea__diagram", {
-      nodes: [
-        { id: "AHU", label: "AHU-1" },
-        { id: "AHU", label: "Main A" },
-      ],
-      edges: [{ from: "AHU", to: "VAV-9" }],
-    }),
-    done("diagram-bad", DIAGRAM_REJECTED, "failed"),
-    tool("diagram-ok", "mcp__pea__diagram", DUCT_DIAGRAM_ARGS),
-    done("diagram-ok", { ok: true, nodes: 11, edges: 10, groups: 2 }),
-    say("AHU-1 splits 60/40 across the two mains; Branch B2 is still planned."),
-    { kind: "turn_end", stopReason: "end_turn" },
+const DIAGRAM = view([
+  user("Sketch the AHU-1 supply duct system with airflow on each run."),
+  tool("diagram-bad", "mcp__pea__diagram", {}, DIAGRAM_REJECTED, "failed"),
+  tool("diagram-ok", "mcp__pea__diagram", DUCT_DIAGRAM_ARGS, {
+    ok: true,
+    nodes: 11,
+    edges: 10,
+    groups: 2,
+  }),
+  assistant("AHU-1 splits 60/40 across the two mains. Branch B2 is still planned."),
+]);
+const ATTACH = view([
+  user("Is Branch B2 sized right?", ["riser.png", "duct-sizes.csv", "damper-submittal.pdf"]),
+  assistant(
+    "Branch B2 carries 1600 cfm at 1300 fpm in 16x12. The submittal lists 0.04 in. w.g. across the damper at that flow.",
   ),
-};
-
-/** A 96x60 PNG of a riser photo. */
-const RISER_PNG =
-  "iVBORw0KGgoAAAANSUhEUgAAAGAAAAA8CAIAAAAWtijjAAAAh0lEQVR4nO3YsQnAMBRDQe8/QGrXmS0Yj+ANEheBL/DBG0BcqfaMqZda+YLwAAECBAhQcJVAV793AgQIECBAgAABAgQIECBAgAABAvQn0ObKYwMECBAgQMEBAgQIEKDgAAECBKgUyB/08QcBAgQIECBAgAABAgQIECBAgAABAgQIECBAgDKAFi2h3G4k+qcoAAAAAElFTkSuQmCC";
-
-const DUCT_SIZES_CSV =
-  "run,cfm,velocity_fpm,size_in\nMain A,4800,1900,30x16\nBranch A1,2400,1500,20x14\nBranch A2,2400,1500,20x14\nMain B,3200,1700,24x16\nBranch B1,1600,1300,16x12\nBranch B2,1600,1300,16x12";
-
-/** The composer's three kinds as they cross: an image block, an embedded text file, a linked PDF. */
-const ATTACHED = {
-  riser: { name: "riser.png", mimeType: "image/png", size: 192, data: RISER_PNG },
-  sizes: {
-    name: "duct-sizes.csv",
-    mimeType: "text/csv",
-    size: DUCT_SIZES_CSV.length,
-    text: DUCT_SIZES_CSV,
-  },
-  submittal: {
-    name: "damper-submittal.pdf",
-    mimeType: "application/pdf",
-    size: 184_320,
-    data: "JVBERi0xLjcK",
-  },
-} satisfies Record<string, PromptAttachment>;
-
-/** The user attaches a photo and a CSV, then a submittal PDF; the harness reads the linked file. */
-const CHAT_ATTACH_STATE: ChatState = {
-  ...THREAD,
-  promptCapabilities: { image: true, embeddedContext: true },
-  events: log(
-    {
-      kind: "prompt",
-      text: "Is Branch B2 sized right?",
-      attachments: [ATTACHED.riser, ATTACHED.sizes],
-    },
-    say(
-      "The photo shows the riser dropping into Main B with a reducer at the first tee. " +
-        "In duct-sizes.csv Branch B2 carries 1600 cfm at 1300 fpm in 16x12, the same as Branch B1, " +
-        "so the size holds if the reducer in the photo is the only transition.",
-    ),
-    { kind: "turn_end", stopReason: "end_turn" },
-    {
-      kind: "prompt",
-      text: "Here is the damper submittal. Does its pressure drop change that?",
-      attachments: [ATTACHED.submittal],
-    },
-    tool("pdf", "Read", {
-      file_path: "C:\\Pe\\threads\\demo-review\\attachments\\turn-2\\damper-submittal.pdf",
-    }),
-    done("pdf", "Ruskin CD50, 16x12: 0.04 in. w.g. at 1300 fpm."),
-    say(
-      "The submittal lists 0.04 in. w.g. across the damper at 1300 fpm. " +
-        "That leaves Branch B2 inside its budget; 16x12 stands.",
-    ),
-    { kind: "turn_end", stopReason: "end_turn" },
+]);
+const SKILL = view([
+  user("/review-schedule Mechanical Equipment Schedule"),
+  tool(
+    "schedule",
+    "mcp__pea__pe_read",
+    { key: "op:schedules.read" },
+    { ok: true, rows: 38, blanks: 4 },
   ),
-};
-
-/** What the harness advertises at session start; the composer's slash menu reads the latest. */
-const SKILL_COMMANDS = {
-  kind: "update" as const,
-  update: {
-    sessionUpdate: "available_commands_update",
-    availableCommands: [
-      { name: "review-schedule", description: "Review a schedule for blanks, outliers and drift." },
-      { name: "execute", description: "Choose and report the proof lane." },
-      { name: "prove", description: "Test a claim against its falsifier." },
-      { name: "docs", description: "Decide where durable knowledge lands." },
-      { name: "compact", description: "Clear history but keep a summary." },
-    ],
-  },
-};
-
-/** The user types `/review-schedule`; Claude answers with its `Skill` tool, then works the skill. */
-const CHAT_SKILL_STATE: ChatState = {
-  ...THREAD,
-  events: log(
-    SKILL_COMMANDS,
-    { kind: "prompt", text: "/review-schedule Mechanical Equipment Schedule" },
-    tool("skill", "Skill", { skill: "review-schedule", args: "Mechanical Equipment Schedule" }),
-    done("skill", "Launching skill: review-schedule"),
-    tool("sched", "mcp__pea__pe_read", { key: "op:schedules.read" }),
-    done("sched", { ok: true, key: "op:schedules.read", revision: 3, rows: 38, blanks: 4 }),
-    think("Four blank marks out of 38; outliers are worth a second read before I summarize."),
-    tool("find", "mcp__pea__pe_find", { query: "schedule outliers" }),
-    done("find", { ok: true, matches: 2 }),
-    think("Two matches. AHU-2 is the one to lead with."),
-    tool("bash", "Bash", {
-      command:
-        "python -c \"import json;print(json.dumps(open(r'C:/Users/you/pea-tests/hcb/work/Census.json').read()))\"",
-    }),
-    done("bash", "Exit 0"),
-    tool("apply", "mcp__pea__pe_do", { key: "op:schedules.apply", rows: [12, 13] }),
-    done("apply", { error: true, message: "Schedule is locked by another user." }, "failed"),
-    say(
-      "Mechanical Equipment Schedule: 38 rows, 4 with a blank Mark. " +
-        "AHU-2 lists 8000 cfm against a 4800 cfm main; check that row first.",
-    ),
-    { kind: "turn_end", stopReason: "end_turn" },
-  ),
-};
-
-/** Threads the seed pretends exist, as the thread list reads them. */
+  assistant("Mechanical Equipment Schedule: 38 rows, 4 with a blank Mark."),
+]);
 export const CHAT_SEED_THREADS = [
-  { id: "demo-review", title: "Level 2 coordination review", updatedAt: at(37).toISOString() },
-  { id: "demo-followup", title: "Air terminal follow-up", updatedAt: at(12).toISOString() },
+  { id: ref, title: REVIEW.title, updatedAt: at(37).toISOString() },
+  {
+    id: SessionRef.make("demo-followup"),
+    title: "Air terminal follow-up",
+    updatedAt: at(12).toISOString(),
+  },
 ];
-
 const DEMO_KEY = documentKeySchema.parse("project:file:c:/review/operations demo.rvt");
 const DEMO_ADDRESS = address("C:\\Review\\Operations Demo.rvt");
 
 const HEAD = {
   targets: [
     {
-      request: { kind: "document", key: DEMO_KEY },
-      admission: null,
+      request: { kind: "document" as const, key: DEMO_KEY },
     },
   ],
   revision: 3,
-};
-
-/** The same document, bound under a session the inventory no longer holds: a closed target. */
-const CLOSED_HEAD = {
-  targets: [
-    {
-      request: { kind: "document", key: DEMO_KEY },
-      label: "Operations Demo.rvt",
-      admission: null,
-    },
-  ],
-  revision: 4,
 };
 
 const machineSeed = MACHINE_SEEDS["controlled-hot"];
@@ -494,108 +361,34 @@ const MENTIONED = [
   mentionOf(byKey("skill:@product/skills/review-schedule"), CATALOG),
 ];
 
-/** The user points at a document and a skill with `@`; Pea's first hop uses the ids the mention
- * carried, no search. */
-const CHAT_MENTION_STATE: ChatState = {
-  ...THREAD,
-  events: log(
-    {
-      kind: "prompt",
-      text: `Run ${mentionToken(MENTIONED[1]!)} over the mechanical schedules in ${mentionToken(MENTIONED[0]!)}.`,
-      mentions: MENTIONED,
-    },
-    tool("read", "mcp__pea__pe_read", {
-      key: "op:schedules.read",
-      target: { session: "pe.app-26", openId: "open-1" },
-    }),
-    done("read", { ok: true, key: "op:schedules.read", revision: 3, rows: 38, blanks: 4 }),
-    say(
-      "Read pe.app-26/open-1 (Operations Demo.rvt) straight from your mention: " +
-        "the Mechanical Equipment Schedule has 38 rows, 4 with a blank Mark. " +
-        "Following review-schedule, AHU-2 is the outlier to check first.",
+const MENTION = view([
+  {
+    ...user(
+      `Run ${mentionToken(MENTIONED[1]!)} over the schedules in ${mentionToken(MENTIONED[0]!)}.`,
     ),
-    { kind: "turn_end", stopReason: "end_turn" },
-  ),
-};
+    context: { mentions: MENTIONED, targets: HEAD.targets },
+  },
+  assistant("The Mechanical Equipment Schedule has 38 rows and 4 blank Marks."),
+]);
 
-const READINGS = { head: HEAD, machine: CATALOG.machine, receipts: [], capabilities: CATALOG };
+const readings = { machine: CATALOG.machine, capabilities: CATALOG };
+const seed = (name: keyof typeof chatSeedChoices, work: SessionView) => ({
+  title: chatSeedChoices[name],
+  work,
+  readings,
+});
 
-/** One seed per action. The map is total: every action key has a moment. */
 export const CHAT_SEEDS = {
-  send: {
-    title: chatSeedChoices.send,
-    work: CHAT_SEED_STATE,
-    readings: READINGS,
-    page: {},
-  },
-  new: {
-    title: chatSeedChoices.new,
-    work: CHAT_SEED_STATE,
-    readings: READINGS,
-    page: {},
-  },
-  diagram: {
-    title: chatSeedChoices.diagram,
-    work: CHAT_DIAGRAM_STATE,
-    readings: READINGS,
-    page: {},
-  },
-  attach: {
-    title: chatSeedChoices.attach,
-    work: CHAT_ATTACH_STATE,
-    readings: READINGS,
-    page: {},
-  },
-  skill: {
-    title: chatSeedChoices.skill,
-    work: CHAT_SKILL_STATE,
-    readings: READINGS,
-    page: {},
-  },
-  mention: {
-    title: chatSeedChoices.mention,
-    work: CHAT_MENTION_STATE,
-    readings: READINGS,
-    page: {},
-  },
-  closed: {
-    title: chatSeedChoices.closed,
-    work: CHAT_ATTACH_STATE,
-    readings: { ...READINGS, head: CLOSED_HEAD },
-    page: {},
-  },
-  granted: {
-    title: chatSeedChoices.granted,
-    work: CHAT_SEED_STATE,
-    readings: {
-      ...READINGS,
-      head: {
-        targets: [
-          ...HEAD.targets,
-          {
-            request: {
-              kind: "document",
-              key: documentKeySchema.parse("project:file:c:/review/level 2.rvt"),
-            },
-            label: "Level 2.rvt",
-            admission: null,
-          },
-        ],
-        revision: 4,
-      },
-    },
-    page: {},
-  },
-  stop: {
-    title: chatSeedChoices.stop,
-    work: CHAT_SEED_STATE,
-    readings: READINGS,
-    page: {},
-  },
-} satisfies Record<keyof typeof chatSeedChoices, Seed<ChatState, ChatReading, ChatPage>>;
-
-/** Chat's draft belongs to `createChatPageStore`; the route manifest owns no Page fields. */
-export type ChatPage = Record<string, never>;
+  send: seed("send", REVIEW),
+  new: seed("new", { ...REVIEW, items: [], runs: [], delivery: { busy: false }, usage: undefined }),
+  diagram: seed("diagram", DIAGRAM),
+  attach: seed("attach", ATTACH),
+  skill: seed("skill", SKILL),
+  mention: seed("mention", MENTION),
+  closed: seed("closed", ATTACH),
+  granted: seed("granted", REVIEW),
+  stop: seed("stop", REVIEW),
+} satisfies Record<keyof typeof chatSeedChoices, ReturnType<typeof seed>>;
 
 /** `?fixture=` Work for `demoThreads`: none, one document with two Works, three documents with one
  *  closed, and a closed document whose Work is unfinished. Demo only; outside it the

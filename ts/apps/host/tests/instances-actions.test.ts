@@ -342,7 +342,6 @@ async function setup(
     },
     peers: async () => [],
     years: async () => [],
-    providers: async () => ({ providers: [] }),
     share: unavailableShare,
     update: {
       current: () => update,

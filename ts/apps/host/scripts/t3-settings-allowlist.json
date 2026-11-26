@@ -1,0 +1,9 @@
+[
+  "responseStreamingMode",
+  "continueThreadsAfterServerUpdate",
+  "idleCompaction",
+  "snoozeLimitedThreads",
+  "autoResumeLimitedThreads",
+  "promptSuggestionsEnabled",
+  "threadTitleInstructions"
+]

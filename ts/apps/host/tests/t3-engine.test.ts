@@ -1,0 +1,698 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { Deferred, Effect, Fiber, Schedule, Schema } from "effect";
+import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import { TestClock } from "effect/testing";
+import { expect } from "vite-plus/test";
+import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { effectTest } from "./effect-test.ts";
+import {
+  CancelOutcome,
+  StageAssetOutcome,
+  SendOutcome,
+  type SessionRef,
+  type SessionView,
+  type RunRef,
+} from "@pe/agent-contracts/pea-session";
+import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
+import { callerOf, exchangeT3Context } from "../src/control.ts";
+import { attachRunBinding, type RunBindingEvent } from "../src/engine/run-binding.ts";
+import { RunRegistry } from "../src/run-registry.ts";
+import {
+  openEngineOnSidecar,
+  type EngineOptions,
+  type SessionEngine,
+} from "../src/engine/engine.ts";
+import { observeEngine, sessionDoor } from "../src/engine/host.ts";
+import { connectT3 } from "../src/engine/rpc.ts";
+import { startSidecar } from "../src/engine/sidecar.ts";
+import { ThreadView } from "../src/engine/view.ts";
+import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
+
+// The published binary emitted these frames while driving the fixture app-server below.
+const chunk = Schema.Struct({
+  _tag: Schema.Literal("Chunk"),
+  values: Schema.Array(Schema.Unknown),
+});
+
+effectTest("v0.1.13 shell, thread and turn frames decode and reduce to Pe session state", () =>
+  Effect.gen(function* () {
+    const text = yield* Effect.tryPromise(() =>
+      readFile(new URL("./fixtures/t3-engine/v0.1.13.ndjson", import.meta.url), "utf8"),
+    );
+    const [shell, ...frames] = text
+      .trim()
+      .split("\n")
+      .map((line) => Schema.decodeUnknownSync(chunk)(JSON.parse(line)));
+    expect(shell).toBeDefined();
+    expect(
+      shell!.values.map((value) => Schema.decodeUnknownSync(ShellFrame)(value)),
+    ).toContainEqual(expect.objectContaining({ kind: "snapshot" }));
+    let view: ThreadView | undefined;
+    const changes = new Set<string>();
+    for (const raw of frames.flatMap((frame) => frame.values)) {
+      const frame = Schema.decodeUnknownSync(ThreadFrame)(raw);
+      if (frame.kind === "snapshot") view = new ThreadView(frame.projection);
+      if (frame.kind === "event") {
+        const change = view ? yield* view.apply(frame.event) : undefined;
+        if (change && change !== "refetch") changes.add(change.kind);
+      }
+    }
+    expect(changes).toContain("item");
+    expect(view?.snapshot().runs.some(({ phase }) => phase === "completed")).toBe(true);
+    expect(view?.snapshot().items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "user", text: "Say PEA_FIXTURE" }),
+        expect.objectContaining({ kind: "assistant", text: "PEA_FIXTURE" }),
+      ]),
+    );
+    expect(view).toBeDefined();
+    expect(
+      view &&
+        (yield* view.apply({
+          type: "invalidates-projection",
+          threadId: view.snapshot().ref,
+          payload: {},
+        })),
+    ).toBe("refetch");
+  }),
+);
+
+const exec = promisify(execFile);
+const fixture = (name: string) =>
+  fileURLToPath(new URL(`./fixtures/t3-engine/${name}`, import.meta.url));
+const fixtureModel = { instanceId: "pe-fixture", model: "gpt-5.4" };
+async function fixtureProvider(root: string) {
+  const windows = process.platform === "win32";
+  const binaryPath = join(root, windows ? "fixture-codex.exe" : "fixture-codex");
+  if (windows) {
+    const compiler = join(
+      process.env.SystemRoot ?? "C:\\Windows",
+      "Microsoft.NET",
+      "Framework64",
+      "v4.0.30319",
+      "csc.exe",
+    );
+    await exec(compiler, ["/nologo", `/out:${binaryPath}`, fixture("fixture-codex.cs")], {
+      timeout: 10_000,
+      windowsHide: true,
+    });
+  } else {
+    await writeFile(
+      binaryPath,
+      [
+        "#!/bin/sh",
+        'if [ "$1" = --version ]; then echo "codex-cli 0.159.0"; exit 0; fi',
+        'if [ "$1" = app-server ]; then exec "$PE_TEST_CODEX_NODE" "$PE_TEST_CODEX_SCRIPT"; fi',
+        "",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
+  }
+  return {
+    binaryPath,
+    env: {
+      PE_TEST_CODEX_NODE: process.execPath,
+      PE_TEST_CODEX_SCRIPT: fileURLToPath(
+        new URL("./fixtures/t3-engine/fixture-codex.mjs", import.meta.url),
+      ),
+    },
+    model: fixtureModel,
+  };
+}
+async function processTree(root: number) {
+  let pairs: { pid: number; parent: number }[];
+  if (process.platform === "win32") {
+    const { stdout } = await exec(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId | ConvertTo-Json -Compress",
+      ],
+      { timeout: 8_000, windowsHide: true },
+    );
+    const rows = Schema.decodeUnknownSync(
+      Schema.Array(
+        Schema.Struct({
+          ProcessId: Schema.Number,
+          ParentProcessId: Schema.Number,
+        }),
+      ),
+    )(JSON.parse(stdout));
+    pairs = rows.map((row) => ({ pid: row.ProcessId, parent: row.ParentProcessId }));
+  } else {
+    const { stdout } = await exec("ps", ["-A", "-o", "pid=,ppid="], { timeout: 8_000 });
+    pairs = stdout
+      .trim()
+      .split("\n")
+      .map((line) => {
+        const [pid, parent] = line.trim().split(/\s+/).map(Number);
+        return { pid: pid!, parent: parent! };
+      });
+  }
+  const pids = new Set([root]);
+  for (const pid of pids) for (const pair of pairs) if (pair.parent === pid) pids.add(pair.pid);
+  return [...pids];
+}
+
+const running = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
+    throw error;
+  }
+};
+
+const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
+  run: (
+    engine: SessionEngine,
+    binaryPath: string,
+    sidecar: Effect.Success<ReturnType<typeof startSidecar>>,
+  ) => Effect.Effect<void, unknown, import("effect/Scope").Scope>,
+  options?: Partial<EngineOptions>,
+) {
+  const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-t3-engine-")));
+  const { binaryPath, ...provider } = yield* Effect.tryPromise(() => fixtureProvider(root));
+  const pids = new Set<number>();
+  let origin = "";
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      const engineOptions = {
+        baseDir: join(root, "t3"),
+        workspaceRoot: join(root, "world"),
+        ...provider,
+        ...options,
+      };
+      const sidecar = yield* startSidecar(engineOptions.baseDir, engineOptions.env);
+      const engine = yield* openEngineOnSidecar(engineOptions, sidecar);
+      expect(engine.pid).toBeTypeOf("number");
+      origin = engine.origin;
+      for (const pid of yield* Effect.tryPromise(() => processTree(engine.pid!))) pids.add(pid);
+      expect(pids.size).toBeGreaterThanOrEqual(2);
+      yield* run(engine, binaryPath, sidecar);
+      for (const pid of yield* Effect.tryPromise(() => processTree(engine.pid!))) pids.add(pid);
+    }),
+  ).pipe(
+    Effect.ensuring(
+      Effect.promise(async () => {
+        expect([...pids].filter(running)).toEqual([]);
+        if (origin)
+          await expect(fetch(origin, { signal: AbortSignal.timeout(1_000) })).rejects.toThrow();
+      }),
+    ),
+  );
+});
+
+const waitView = (
+  engine: SessionEngine,
+  session: SessionRef,
+  match: (view: SessionView) => boolean,
+) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const ready = yield* Deferred.make<SessionView>();
+      const unobserve = engine.observeSession(session, (value) => {
+        if ("snapshot" in value && match(value.snapshot))
+          Deferred.doneUnsafe(ready, Effect.succeed(value.snapshot));
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(unobserve));
+      return yield* Deferred.await(ready).pipe(Effect.timeout("60 seconds"));
+    }),
+  );
+const request = (body: unknown) =>
+  new Request("http://127.0.0.1", { method: "POST", body: JSON.stringify(body) });
+const runForPrompt = (view: SessionView, text: string) => {
+  const ref = view.items.find((item) => item.kind === "user" && item.text === text)?.run;
+  return view.runs.find((run) => run.ref.turn === ref?.turn);
+};
+const act = (engine: SessionEngine, id: string, body: unknown) =>
+  sessionDoor(engine, id).pipe(
+    Effect.provideService(
+      HttpServerRequest.HttpServerRequest,
+      HttpServerRequest.fromWeb(request(body)),
+    ),
+    Effect.flatMap((response) =>
+      Effect.tryPromise(() => HttpServerResponse.toWeb(response).json() as Promise<unknown>),
+    ),
+  );
+
+const activateFixture = Effect.fn("T3Engine.activateFixture")(function* (
+  engine: SessionEngine,
+  binaryPath: string,
+) {
+  yield* engine.settings.updateSettings({
+    patch: {},
+    providerInstanceMutation: {
+      operation: "upsert",
+      instanceId: fixtureModel.instanceId,
+      instance: {
+        driver: "codex",
+        displayName: "Pea test provider",
+        config: { binaryPath },
+      },
+    },
+  });
+  // updateSettings persists before the provider registry finishes activating the driver.
+  yield* Effect.sleep("2 seconds");
+});
+
+effectTest(
+  "pinned sidecar round-trips settings, settles and cancels fixture turns, and reaps its provider tree",
+  () => {
+    const facts: RunBindingEvent[] = [];
+    const closed: RunRef[] = [];
+    return TestClock.withLive(
+      isolatedEngine(
+        (engine, binaryPath) =>
+          Effect.gen(function* () {
+            const release = observeEngine(engine, { kind: "agent-sessions" }, (frame) =>
+              expect(frame).toMatchObject({ kind: "snapshot", value: [] }),
+            );
+            expect(release).toBeTypeOf("function");
+            release?.();
+            const settings = yield* makeAgentSettingsDoor(engine.settings);
+            const before = (yield* settings.read()).values.promptSuggestionsEnabled;
+            expect(before).toBeTypeOf("boolean");
+            const changed = yield* settings.act({
+              kind: "field",
+              path: ["promptSuggestionsEnabled"],
+              value: !before,
+            });
+            expect(changed.values.promptSuggestionsEnabled).toBe(!before);
+            expect((yield* settings.read()).values.promptSuggestionsEnabled).toBe(!before);
+            yield* activateFixture(engine, binaryPath);
+            const send = (text: string, session?: SessionRef) =>
+              act(engine, "agent-session.send", {
+                draftRevision: crypto.randomUUID(),
+                text,
+                session,
+                attachments: [],
+                context: {},
+                mode: "auto",
+              }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)));
+            const staged = yield* act(engine, "agent-session.stage-asset", {
+              name: "fixture.png",
+              mimeType: "image/png",
+              bytes:
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+            }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(StageAssetOutcome)));
+            if (!staged.ok) return yield* Effect.fail(staged);
+            const context = {
+              targets: [
+                { request: { kind: "document" as const, key: "fixture" }, label: "Fixture" },
+              ],
+              mentions: [
+                {
+                  key: "fixture-document",
+                  kind: "document",
+                  title: "Fixture document",
+                  facts: {},
+                  takenAt: "2026-11-26T00:00:00Z",
+                },
+              ],
+              workLinks: ["fixture-work"],
+            };
+            const first = yield* act(engine, "agent-session.send", {
+              draftRevision: crypto.randomUUID(),
+              text: "Say PEA_FIXTURE",
+              attachments: [staged.value],
+              context,
+              mode: "auto",
+            }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)));
+            if (!first.ok) return yield* Effect.fail(first);
+            const session = first.value.session;
+            const settled = yield* waitView(
+              engine,
+              session,
+              (view) => view.runs.at(-1)?.phase === "completed",
+            );
+            expect(settled.items).toEqual(
+              expect.arrayContaining([
+                expect.objectContaining({ kind: "user", attachments: [staged.value], context }),
+                expect.objectContaining({
+                  kind: "assistant",
+                  text: "PEA_FIXTURE_IMAGE",
+                }),
+              ]),
+            );
+            const next = yield* send("Keep running", session);
+            expect(next).toMatchObject({ ok: true });
+            const during = yield* waitView(
+              engine,
+              session,
+              (view) => view.runs.at(-1)?.phase === "running",
+            );
+            const run = during.runs.at(-1)!.ref;
+            expect(during.delivery).toEqual({ busy: true, steerBlocked: false, run });
+            const nativePair = (event: RunBindingEvent) =>
+              event.kind === "run" &&
+              event.ref.thread === run.thread &&
+              event.ref.turn === run.turn &&
+              event.phase === "running" &&
+              event.codex !== undefined;
+            yield* Effect.whileLoop({
+              while: () => !facts.some(nativePair),
+              body: () => Effect.sleep("25 millis"),
+              step: () => {},
+            }).pipe(Effect.timeout("10 seconds"));
+            const lateStop = yield* engine.handle.cancel({
+              session,
+              run: settled.runs.at(-1)!.ref,
+            });
+            expect(lateStop).toMatchObject({ ok: false, refusal: "stale" });
+            expect(closed).toEqual([]);
+            expect((yield* engine.readSession(session)).runs.at(-1)?.phase).toBe("running");
+            const queue = (text: string) =>
+              engine.handle.send({
+                session,
+                draftRevision: crypto.randomUUID(),
+                text,
+                attachments: [],
+                context: {},
+                mode: "queue",
+              });
+            const one = yield* queue("Queued one");
+            const two = yield* queue("Queued two");
+            if (!one.ok || !one.value.queued || !two.ok || !two.value.queued)
+              return yield* Effect.fail({ one, two });
+            const oneId = one.value.queued;
+            const twoId = two.value.queued;
+            yield* waitView(
+              engine,
+              session,
+              (view) => view.queue.map(({ id }) => id).join() === [oneId, twoId].join(),
+            );
+            const edited = yield* act(engine, "agent-session.edit-queued", {
+              session,
+              id: twoId,
+              draftRevision: "edit-1",
+              text: "Queued two edited",
+              attachments: [staged.value],
+              context,
+            });
+            expect(edited).toEqual({ ok: true, value: null });
+            yield* waitView(
+              engine,
+              session,
+              (view) =>
+                view.queue[1]?.text === "Queued two edited" &&
+                view.queue[1].context.workLinks?.[0] === "fixture-work" &&
+                view.queue[1].attachments[0] === staged.value,
+            );
+            const promote = (id: string, to: { kind: "start" } | { kind: "steer"; run: RunRef }) =>
+              act(engine, "agent-session.promote-queued", { session, id, to });
+            expect(
+              yield* promote(twoId, { kind: "steer", run: settled.runs.at(-1)!.ref }),
+            ).toMatchObject({
+              ok: false,
+              refusal: "stale",
+            });
+            expect(yield* promote(twoId, { kind: "steer", run })).toEqual({
+              ok: true,
+              value: null,
+            });
+            const steered = yield* waitView(
+              engine,
+              session,
+              (view) =>
+                view.queue.length === 1 &&
+                view.queue[0]?.id === oneId &&
+                view.items.some(
+                  (item) =>
+                    item.kind === "user" &&
+                    item.text === "Queued two edited" &&
+                    item.run?.turn === run.turn,
+                ),
+            );
+            expect(steered.items).toContainEqual(
+              expect.objectContaining({
+                text: "Queued two edited",
+                run,
+                attachments: [staged.value],
+                context,
+              }),
+            );
+            expect(yield* promote(twoId, { kind: "steer", run })).toMatchObject({
+              ok: false,
+              refusal: "missing",
+            });
+
+            const cancelFiber = yield* act(engine, "agent-session.cancel", { session, run }).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(CancelOutcome)),
+              Effect.forkScoped,
+            );
+            yield* waitView(
+              engine,
+              session,
+              (view) => view.queueHeld && view.delivery.busy && view.delivery.steerBlocked,
+            );
+            const duringStop = yield* engine.handle.send({
+              session,
+              draftRevision: "during-stop",
+              text: "Draft during Stop",
+              attachments: [],
+              context: {},
+              mode: "steer",
+            });
+            expect(duringStop).toMatchObject({ ok: true, value: { queued: expect.any(String) } });
+            const cancelled = yield* Fiber.join(cancelFiber);
+            expect(cancelled).toMatchObject({ ok: true, value: { stopped: [run] } });
+            expect(closed).toEqual([run]);
+            yield* waitView(engine, session, (view) => {
+              const phase = view.runs.find(({ ref }) => ref.turn === run.turn)?.phase;
+              return phase === "interrupted" || phase === "cancelled";
+            });
+            expect(facts).toContainEqual(
+              expect.objectContaining({
+                kind: "run",
+                ref: run,
+                phase: "running",
+                codex: { thread: expect.any(String), turn: expect.any(String) },
+              }),
+            );
+
+            yield* waitView(engine, session, (view) => !view.delivery.busy && !view.queue.length);
+            const holdingText = "Keep running for queue hold";
+            const holding = yield* send(holdingText, session);
+            if (!holding.ok) return yield* Effect.fail(holding);
+            const holdingView = yield* waitView(
+              engine,
+              session,
+              (view) => runForPrompt(view, holdingText)?.phase === "running",
+            );
+            const holdingRun = runForPrompt(holdingView, holdingText)!.ref;
+            const earlier = yield* queue("First held message");
+            const selected = yield* queue("Keep running selected held message");
+            if (!earlier.ok || !earlier.value.queued || !selected.ok || !selected.value.queued)
+              return yield* Effect.fail({ earlier, selected });
+            expect(yield* engine.handle.cancel({ session, run: holdingRun })).toMatchObject({
+              ok: true,
+            });
+            yield* waitView(engine, session, (view) => !view.delivery.busy && view.queueHeld);
+            expect(yield* promote(selected.value.queued, { kind: "start" })).toEqual({
+              ok: true,
+              value: null,
+            });
+            yield* waitView(
+              engine,
+              session,
+              (view) =>
+                !view.queueHeld &&
+                view.queue[0]?.id === earlier.value.queued &&
+                view.runs.some(
+                  (run) => run.ref.turn === selected.value.queued && run.phase === "running",
+                ),
+            );
+          }),
+        {
+          bindRuns: (feed) =>
+            Effect.acquireRelease(
+              Effect.sync(() =>
+                feed.subscribe((event) => {
+                  facts.push(event);
+                }),
+              ),
+              (unsubscribe) => Effect.sync(unsubscribe),
+            ).pipe(
+              Effect.as({
+                closePeRunAuthority: (ref) =>
+                  Effect.sync(() => {
+                    closed.push(ref);
+                  }),
+              }),
+            ),
+        },
+      ),
+    );
+  },
+  240_000,
+);
+
+effectTest(
+  "T3 v0.1.13 Stop interrupts a late child, while Pe fences exact runs and a later human turn completes",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const runs = yield* RunRegistry;
+        const secret = "fixture-exchange-credential";
+        const fenced = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const closed: RunRef[] = [];
+        yield* isolatedEngine(
+          (engine, binaryPath, sidecar) =>
+            Effect.gen(function* () {
+              yield* activateFixture(engine, binaryPath);
+              const rpc = yield* connectT3(sidecar);
+              const readEvidence = Effect.fn("T3Engine.fixtureEvidence")(function* (ref: RunRef) {
+                const state = yield* rpc["orchestration.getThreadProjection"]({
+                  threadId: ref.thread,
+                });
+                const run = state.runs.find((candidate) => candidate.id === ref.turn);
+                const turn = state.providerTurns.findLast(
+                  (candidate) => candidate.runAttemptId === run?.activeAttemptId,
+                );
+                const thread =
+                  turn?.nativeThreadRef?.nativeId ??
+                  state.providerThreads.find((candidate) => candidate.id === turn?.providerThreadId)
+                    ?.nativeThreadRef?.nativeId;
+                if (thread && turn?.nativeTurnRef?.nativeId)
+                  return { kind: "codex" as const, thread, turn: turn.nativeTurnRef.nativeId };
+              });
+              const evidence = (ref: RunRef) =>
+                readEvidence(ref).pipe(
+                  Effect.repeat({ while: (pair) => !pair, schedule: Schedule.spaced("25 millis") }),
+                  Effect.timeout("10 seconds"),
+                  Effect.flatMap((pair) =>
+                    pair ? Effect.succeed(pair) : Effect.fail("Missing Codex identity"),
+                  ),
+                );
+              const rootSend = yield* engine.handle.send({
+                draftRevision: "root",
+                text: "Keep running root",
+                attachments: [],
+                context: {},
+                mode: "auto",
+              });
+              if (!rootSend.ok || !rootSend.value.run) return yield* Effect.fail(rootSend);
+              const root = rootSend.value.run;
+              yield* waitView(engine, root.thread, (view) => view.runs.at(-1)?.phase === "running");
+              const state = yield* rpc["orchestration.getThreadProjection"]({
+                threadId: root.thread,
+              });
+              const parentNodeId = state.runs.find((run) => run.id === root.turn)?.rootNodeId;
+              if (!parentNodeId) return yield* Effect.fail("Root run has no execution node");
+              const delegate = Effect.fn("T3Engine.delegateFixture")(function* (title: string) {
+                yield* rpc["orchestration.dispatchCommand"]({
+                  type: "delegated_task.request",
+                  commandId: crypto.randomUUID(),
+                  parentThreadId: root.thread,
+                  parentRunId: root.turn,
+                  parentNodeId,
+                  task: `Keep running ${title}`,
+                  title,
+                  modelSelection: fixtureModel,
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                });
+                const parent = yield* waitView(engine, root.thread, (view) =>
+                  view.children.some((child) => child.title === title),
+                );
+                const session = parent.children.find((child) => child.title === title)!.ref;
+                const child = yield* waitView(
+                  engine,
+                  session,
+                  (view) => view.runs.at(-1)?.phase === "running",
+                );
+                return child.runs.at(-1)!.ref;
+              });
+              const original = yield* delegate("original child");
+              const originalEvidence = yield* evidence(original);
+              const rootEvidence = yield* evidence(root);
+              const rootContext = yield* exchangeT3Context(secret, rootEvidence);
+              const admit = (context: string) =>
+                callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: context });
+              expect(admit(rootContext.context)).toHaveProperty("caller");
+              const stop = yield* engine.handle
+                .cancel({ session: root.thread, run: root })
+                .pipe(Effect.forkScoped);
+              yield* Deferred.await(fenced).pipe(Effect.timeout("15 seconds"));
+              expect(closed).toEqual([root, original]);
+              const later = yield* delegate("later child");
+              const laterContext = yield* exchangeT3Context(secret, yield* evidence(later));
+              expect(admit(laterContext.context)).toMatchObject({ caller: { run: later } });
+              expect(admit(rootContext.context)).toMatchObject({ refusal: { code: "run.closed" } });
+              for (const captured of [rootEvidence, originalEvidence])
+                expect(yield* Effect.result(exchangeT3Context(secret, captured))).toMatchObject({
+                  _tag: "Failure",
+                  failure: { code: "run.closed" },
+                });
+              yield* Deferred.succeed(release, undefined);
+              expect(yield* Fiber.join(stop)).toEqual({
+                ok: true,
+                value: { stopped: [root, original] },
+              });
+              const interrupted = (ref: RunRef) =>
+                waitView(engine, ref.thread, (view) =>
+                  view.runs.some((run) => run.ref.turn === ref.turn && run.phase === "interrupted"),
+                );
+              yield* interrupted(root);
+              yield* interrupted(original);
+              yield* interrupted(later);
+              expect(closed).toEqual([root, original]);
+              const humanText = "Say PEA_FIXTURE after Stop";
+              const human = yield* engine.handle.send({
+                session: root.thread,
+                draftRevision: "human-after-stop",
+                text: humanText,
+                attachments: [],
+                context: {},
+                mode: "auto",
+              });
+              if (!human.ok) return yield* Effect.fail(human);
+              const settled = yield* waitView(
+                engine,
+                root.thread,
+                (view) => runForPrompt(view, humanText)?.endedAt !== undefined,
+              );
+              const humanRun = runForPrompt(settled, humanText)!;
+              expect(humanRun.ref).not.toEqual(root);
+              expect(humanRun.phase).toBe("completed");
+              expect(settled.items).toContainEqual(
+                expect.objectContaining({
+                  kind: "assistant",
+                  run: humanRun.ref,
+                  text: "PEA_FIXTURE",
+                }),
+              );
+            }),
+          {
+            bindRuns: (feed) =>
+              attachRunBinding(feed, secret).pipe(
+                Effect.provideService(RunRegistry, runs),
+                Effect.map((binding) => ({
+                  closePeRunAuthority: (ref: RunRef) =>
+                    Effect.gen(function* () {
+                      binding.closePeRunAuthority(ref);
+                      closed.push(ref);
+                      if (closed.length !== 2) return;
+                      yield* Deferred.succeed(fenced, undefined);
+                      yield* Deferred.await(release);
+                    }),
+                })),
+              ),
+          },
+        );
+      }).pipe(Effect.provide(RunRegistry.layer)),
+    ),
+  240_000,
+);

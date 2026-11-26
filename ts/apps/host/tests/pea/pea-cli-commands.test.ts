@@ -166,8 +166,8 @@ test("pea host call reaches a declared HTTP route through the principal-carrying
   const output = vi.spyOn(console, "log").mockImplementation(() => {});
   try {
     const host = new PeaCliCommands({ hostBaseUrl: base }).hostCommand();
-    await cli(["call", "--key", "http:threads.list"], host, { subCommands: host.subCommands });
-    expect(fetch.mock.calls[0]?.[0]).toBe(`${base}/pe/threads`);
+    await cli(["call", "--key", "http:plugins.list"], host, { subCommands: host.subCommands });
+    expect(fetch.mock.calls[0]?.[0]).toBe(`${base}/pe/plugins`);
     expect(output).toHaveBeenCalledWith("[]");
     await expect(
       cli(["call", "--key", "http:missing"], host, { subCommands: host.subCommands }),

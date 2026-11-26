@@ -36,7 +36,6 @@ import { admitCrossing, bindControl } from "../src/control.ts";
 import { HostDocumentMarks } from "../src/document-marks.ts";
 import { HomeFiles } from "@pe/host-internal/home-files";
 import { ActionJournalService } from "../src/receipt-services.ts";
-import { Spawner } from "../src/harness/spawner.ts";
 import { MachineOwner } from "../src/machine.ts";
 import { readWorkCensus } from "../src/navigation.ts";
 import { createPeRoutes, fileRouteDocumentStore } from "../src/pe-routes.ts";
@@ -533,7 +532,6 @@ test("host HTTP preserves addressless Work through close and replacement bridge 
         }),
       ).pipe(
         Effect.provide(ActionJournalService.live(null, stateFixture(directory))),
-        Effect.provide(Spawner.live),
         Effect.provide(NodeServices.layer),
       ),
     );

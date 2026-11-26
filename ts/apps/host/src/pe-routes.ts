@@ -1,4 +1,6 @@
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
+import { sessionDoor } from "./engine/host.ts";
+import type { SessionEngine } from "./engine/engine.ts";
 import {
   contentRootsReady,
   ContentHomeUnavailable,
@@ -36,7 +38,6 @@ import {
   type TurnElementNamesRequest,
   type TurnElementNamesObservation,
   type Caller,
-  HOST_LOG_PAGE_MAX,
 } from "@pe/agent-contracts";
 import { receiptQuerySchema } from "@pe/agent-contracts";
 
@@ -60,7 +61,8 @@ import {
   type RouteWorkspaceRegistration,
   type ThreadHeadSource,
 } from "@pe/runtime";
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
+import { agentSettingsActSchema } from "@pe/agent-contracts/agent-settings";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash } from "node:crypto";
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
@@ -81,7 +83,6 @@ import {
 } from "./control.ts";
 import { familySpecAsset } from "./family-spec.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import type { HostLog } from "./host-log.ts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
@@ -109,6 +110,7 @@ import { PackageDiscoveryExceeded, requirePackageAvailable } from "./pod-capture
 import { userRoot } from "@pe/host-contracts/product-paths";
 import { graphRouteIds, peMountKind, requirePeMount } from "./command-registry.ts";
 import { type AgentReportContext, type ReceiptExporter } from "./receipt-export.ts";
+import { AgentSettingsRefusal, type AgentSettingsDoor } from "./engine/agent-settings.ts";
 import { readSessionScope } from "./sdk-session.ts";
 import type { DocumentRow } from "./session-inventory.ts";
 export { fileRouteDocumentStore } from "./route-document-store.ts";
@@ -122,6 +124,7 @@ export interface HostWork {
 
 export interface PeRoutesOptions {
   shell?: ShellState;
+  agentSettings?: AgentSettingsDoor["Service"];
   inputs?: HostInputContext["Service"];
   /** The receipt owner for a confirmed document-reader send. */
   journal?: ActionJournal;
@@ -142,7 +145,6 @@ export interface PeRoutesOptions {
   /** The running turn and harness behind a thread, for an agent report's stamps. */
   reportContext?: (thread: string) => AgentReportContext | null;
   /** The log from the composing HostLogService. */
-  log?: HostLog;
   readGraph?: (request: unknown) => Promise<unknown>;
 }
 export interface PeRouteInvocation {
@@ -651,55 +653,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
       }
     }
 
-    // Web read of the receipt spine, including turn/permission facts. Local thread ids are mapped
-    // by the owner; query joins and the returned envelopes remain opaque.
-    if (method === "GET" && declared.id === "receipts.read") {
-      const journal = telemetryOf(options).journal;
-      let query: unknown;
-      try {
-        query = JSON.parse(url.searchParams.get("query") ?? "{}");
-      } catch {
-        return json({ error: "invalid receipt query" }, 400);
-      }
-      const parsed = receiptQuerySchema.safeParse(query);
-      if (!parsed.success) return json({ error: "invalid receipt query" }, 400);
-      const q = { ...parsed.data };
-      if (url.searchParams.has("thread"))
-        q.threadId = await journal.opaqueId("thread", url.searchParams.get("thread")!);
-      return json(await journal.read(q));
-    }
-
-    // The host log after a cursor, one bounded page: the read door for every ordered history.
-    if (method === "GET" && declared.id === "log.read") {
-      const query = z
-        .object({
-          after: z.coerce.number().int().nonnegative().default(0),
-          kind: z.enum(["thread", "receipt", "notice"]).optional(),
-          thread: z.string().min(1).optional(),
-          limit: z.coerce.number().int().min(1).max(HOST_LOG_PAGE_MAX).default(500),
-        })
-        .safeParse(Object.fromEntries(url.searchParams));
-      if (!query.success) return json({ error: "invalid log query" }, 400);
-      const { after, kind, thread, limit } = query.data;
-      const { gap, entries } = options.log!.read(after, ({ event }) => {
-        const of = event.kind === "oversize" ? event.of : event.kind;
-        const owner =
-          event.kind === "thread"
-            ? event.thread
-            : event.kind === "oversize"
-              ? event.ref.thread
-              : null;
-        return (!kind || of === kind) && (!thread || owner === thread);
-      });
-      const page = entries.slice(0, limit);
-      return json({
-        entries: page,
-        gap,
-        next: page.at(-1)?.id ?? after,
-        more: entries.length > limit,
-      });
-    }
-
     // One channel for every route that leases a view (`leasesView`): builtin or registered opt-in.
     const { route, instance } = declared.params;
     if (route && declared.id.startsWith("view.") && views.leasesView(route)) {
@@ -853,6 +806,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     workspace: work,
     observe,
     fetch: handle,
+    agentSettings: options.agentSettings,
   };
 }
 
@@ -1198,6 +1152,54 @@ const missingTelemetry = (): ReceiptExporter => {
 const telemetryOf = (options: { telemetry?: ReceiptExporter }) =>
   options.telemetry ?? missingTelemetry();
 
+const settingsRefusals = {
+  "invalid-act": [400, "Invalid agent settings change."],
+  "invalid-field": [400, "This setting does not accept that value."],
+  "unknown-driver": [400, "Unknown provider driver."],
+  "missing-instance": [409, "The provider instance is unavailable."],
+  busy: [409, "A provider change is still being saved."],
+} as const;
+
+const settingsResponse = Effect.fn("AgentSettingsDoor.respond")(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  read: boolean,
+  door?: AgentSettingsDoor["Service"],
+) {
+  if (!door)
+    return read
+      ? HttpServerResponse.jsonUnsafe(null)
+      : HttpServerResponse.jsonUnsafe(
+          { error: "Agent settings are unavailable." },
+          { status: 503 },
+        );
+  const result = read
+    ? door.read()
+    : request.json.pipe(
+        Effect.flatMap(
+          Schema.decodeUnknownEffect(agentSettingsActSchema, { onExcessProperty: "error" }),
+        ),
+        Effect.mapError((cause) => new AgentSettingsRefusal({ problem: "invalid-act", cause })),
+        Effect.flatMap(door.act),
+      );
+  return yield* result.pipe(
+    Effect.map((snapshot) => HttpServerResponse.jsonUnsafe(snapshot)),
+    Effect.catchTags({
+      AgentSettingsRefusal: ({ problem }) => {
+        const [status, error] = settingsRefusals[problem];
+        return Effect.succeed(HttpServerResponse.jsonUnsafe({ error }, { status }));
+      },
+      // Sidecar errors can include config or credential values. Keep the HTTP response fixed.
+      AgentSettingsUnavailable: () =>
+        Effect.succeed(
+          HttpServerResponse.jsonUnsafe(
+            { error: "The engine could not complete the settings request." },
+            { status: 502 },
+          ),
+        ),
+    }),
+  );
+});
+
 /** Same declared Pe doors, with request-local source ports and no surrounding live services. */
 export const addPeHttpRoutes = (
   router: HttpRouter.HttpRouter,
@@ -1208,6 +1210,8 @@ export const addPeHttpRoutes = (
     >
   >,
   inputs?: HostInputContext["Service"],
+  agentSettings?: AgentSettingsDoor["Service"],
+  engine?: SessionEngine,
 ) =>
   Effect.gen(function* () {
     for (const route of Object.values(peRoutes)) {
@@ -1232,6 +1236,17 @@ export const addPeHttpRoutes = (
             });
           const denied = historicalPeRefusal(inputs, request.method, id);
           if (denied) return yield* denied;
+          if (id.startsWith("agent-session.")) return yield* sessionDoor(engine, id);
+          if (id === "agent-settings.get" || id === "agent-settings.act") {
+            const response = yield* settingsResponse(
+              request,
+              id === "agent-settings.get",
+              agentSettings,
+            );
+            return inputs
+              ? HttpServerResponse.setHeader(response, "x-pe-source", JSON.stringify(inputs.source))
+              : response;
+          }
           let failure: import("@pe/host-internal/request-contracts").DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
             servePeRoute(web, (req) =>
@@ -1275,7 +1290,12 @@ export const peCoreRoutes = (
   inputs?: HostInputContext["Service"],
 ) =>
   HttpRouter.use((router) =>
-    addPeHttpRoutes(router, { pe: peOwnerHandler(routes, invocation) }, inputs),
+    addPeHttpRoutes(
+      router,
+      { pe: peOwnerHandler(routes, invocation) },
+      inputs,
+      routes.agentSettings,
+    ),
   ).pipe(Layer.provide(httpProblems));
 
 export const recordedPeRoutes = (

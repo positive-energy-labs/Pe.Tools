@@ -89,7 +89,7 @@ const object = z.record(z.string(), z.unknown());
 const ok = z.object({ ok: z.boolean() }).passthrough();
 type Principal = "read" | "caller" | "human" | "human-or-pea" | "human-or-page";
 export type PeRoutePermission = Principal | "admin" | "grant" | "operation" | "pair";
-type Owner = "tasks" | "pe" | "threads" | "providers" | "share" | "pages" | "gateway" | "plugins";
+type Owner = "history" | "pe" | "threads" | "share" | "pages" | "gateway" | "plugins";
 
 export function route<const P extends string, B extends z.ZodType, O extends z.ZodType>(
   method: "GET" | "POST" | "PUT" | "DELETE",
@@ -129,30 +129,28 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
 
 /** The schemas a route table names; each domain owner supplies its own. */
 export type PeApiSchemas = Record<
-  | "addProviderRequestSchema"
+  | "agentSettingsActSchema"
+  | "agentSettingsSnapshotSchema"
   | "placesFileSchema"
   | "shellActSchema"
   | "shellActResultSchema"
-  | "providerSchema"
-  | "createThreadRequestSchema"
-  | "updateThreadRequestSchema"
-  | "threadPlaceRequestSchema"
-  | "harnessThreadSummarySchema"
-  | "harnessThreadBodySchema"
-  | "harnessEventSchema"
-  | "threadExportSchema"
   | "pluginStatusSchema"
-  | "promptRequestSchema"
-  | "turnStateSchema"
-  | "queueRequestSchema"
-  | "hostLogPageSchema"
-  | "forkThreadRequestSchema"
-  | "traitRequestSchema"
   | "threadHeadSchema"
   | "putTargetSchema"
   | "putTargetResultSchema"
   | "capabilityCatalogSchema"
   | "threadWorkSnapshotSchema"
+  | "sessionSendInput"
+  | "sessionCancelInput"
+  | "sessionForkInput"
+  | "sessionSendOutcome"
+  | "sessionCancelOutcome"
+  | "sessionForkOutcome"
+  | "sessionEditQueuedInput"
+  | "sessionPromoteQueuedInput"
+  | "sessionQueueOutcome"
+  | "sessionStageAssetInput"
+  | "sessionStageAssetOutcome"
   | "workResumeSchema"
   | "turnElementNamesRequestSchema"
   | "turnElementNamesObservationSchema"
@@ -189,22 +187,6 @@ export type PeApiSchemas = Record<
 export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
   const schema = <Key extends keyof S>(key: Key): S[Key] => schemas[key];
   const pluginStatusSchema = schemas.pluginStatusSchema as S["pluginStatusSchema"];
-  const addProviderRequestSchema =
-    schemas.addProviderRequestSchema as S["addProviderRequestSchema"];
-  const providerSchema = schemas.providerSchema as S["providerSchema"];
-  const createThreadRequestSchema =
-    schemas.createThreadRequestSchema as S["createThreadRequestSchema"];
-  const updateThreadRequestSchema =
-    schemas.updateThreadRequestSchema as S["updateThreadRequestSchema"];
-  const harnessThreadSummarySchema =
-    schemas.harnessThreadSummarySchema as S["harnessThreadSummarySchema"];
-  const harnessThreadBodySchema = schemas.harnessThreadBodySchema as S["harnessThreadBodySchema"];
-  const promptRequestSchema = schemas.promptRequestSchema as S["promptRequestSchema"];
-  const turnStateSchema = schemas.turnStateSchema as S["turnStateSchema"];
-  const queueRequestSchema = schemas.queueRequestSchema as S["queueRequestSchema"];
-  const hostLogPageSchema = schemas.hostLogPageSchema as S["hostLogPageSchema"];
-  const forkThreadRequestSchema = schemas.forkThreadRequestSchema as S["forkThreadRequestSchema"];
-  const traitRequestSchema = schemas.traitRequestSchema as S["traitRequestSchema"];
   const threadHeadSchema = schemas.threadHeadSchema as S["threadHeadSchema"];
   const putTargetSchema = schemas.putTargetSchema as S["putTargetSchema"];
   const putTargetResultSchema = schemas.putTargetResultSchema as S["putTargetResultSchema"];
@@ -399,58 +381,22 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "gateway",
       "caller",
     ),
-    "providers.list": route(
+    "agent-settings.get": route(
       "GET",
-      "/pe/providers",
+      "/pe/agent-settings",
       none,
-      z.array(providerSchema),
-      "read",
-      "providers",
-      "read",
-    ),
-    "providers.add": route(
-      "POST",
-      "/pe/providers",
-      addProviderRequestSchema,
-      providerSchema,
+      schema("agentSettingsSnapshotSchema").nullable(),
       "human",
-      "providers",
+      "pe",
       "admin",
     ),
-    "provider.get": route(
-      "GET",
-      "/pe/providers/:id",
-      none,
-      providerSchema,
-      "read",
-      "providers",
-      "read",
-    ),
-    "provider.remove": route(
-      "DELETE",
-      "/pe/providers/:id",
-      none,
-      none,
-      "human",
-      "providers",
-      "admin",
-    ),
-    "provider.probe": route(
+    "agent-settings.act": route(
       "POST",
-      "/pe/providers/:id/probe",
-      none,
-      providerSchema,
+      "/pe/agent-settings",
+      schema("agentSettingsActSchema"),
+      schema("agentSettingsSnapshotSchema"),
       "human",
-      "providers",
-      "admin",
-    ),
-    "provider.login": route(
-      "POST",
-      "/pe/providers/:id/open-login",
-      none,
-      z.object({ opened: z.literal(true) }),
-      "human",
-      "providers",
+      "pe",
       "admin",
     ),
     // The Pod inventory read survives the route tier (ADR 0045): the lifecycle answers it, plugin.update toggles it.
@@ -472,153 +418,78 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "plugins",
       "admin",
     ),
-    "tasks.list": route("GET", "/pe/tasks", none, z.array(object), "human", "tasks", "admin"),
-    "tasks.enabled": route(
-      "PUT",
-      "/pe/tasks/:id/enabled",
-      z.strictObject({ enabled: z.boolean() }),
-      object,
-      "human",
-      "tasks",
-      "admin",
-    ),
-    "tasks.run": route(
-      "POST",
-      "/pe/tasks/:id/run",
-      z.strictObject({ force: z.boolean().default(false) }),
-      object,
-      "human",
-      "tasks",
-      "admin",
-    ),
     "threads.history": route(
       "GET",
       "/pe/thread-history",
       none,
       object,
       "human-or-pea",
-      "tasks",
+      "history",
       "read",
     ),
-    "threads.list": route(
-      "GET",
-      "/pe/threads",
-      none,
-      z.array(harnessThreadSummarySchema),
-      "read",
-      "threads",
-      "read",
-    ),
-    "threads.create": route(
+    "agent-session.send": route(
       "POST",
-      "/pe/threads",
-      createThreadRequestSchema,
-      harnessThreadSummarySchema,
-      "caller",
-      "threads",
-      "caller",
+      "/pe/agent-sessions/send",
+      schemas.sessionSendInput,
+      schemas.sessionSendOutcome,
+      "human",
+      "pe",
+      "human",
     ),
-    "thread.get": route(
-      "GET",
-      "/pe/threads/:id",
-      none,
-      harnessThreadBodySchema,
-      "read",
-      "threads",
-      "read",
+    "agent-session.cancel": route(
+      "POST",
+      "/pe/agent-sessions/cancel",
+      schemas.sessionCancelInput,
+      schemas.sessionCancelOutcome,
+      "human",
+      "pe",
+      "human",
+    ),
+    "agent-session.fork": route(
+      "POST",
+      "/pe/agent-sessions/fork",
+      schemas.sessionForkInput,
+      schemas.sessionForkOutcome,
+      "human",
+      "pe",
+      "human",
+    ),
+    "agent-session.edit-queued": route(
+      "POST",
+      "/pe/agent-sessions/edit-queued",
+      schemas.sessionEditQueuedInput,
+      schemas.sessionQueueOutcome,
+      "human",
+      "pe",
+      "human",
+    ),
+    "agent-session.promote-queued": route(
+      "POST",
+      "/pe/agent-sessions/promote-queued",
+      schemas.sessionPromoteQueuedInput,
+      schemas.sessionQueueOutcome,
+      "human",
+      "pe",
+      "human",
+    ),
+    "agent-session.stage-asset": route(
+      "POST",
+      "/pe/agent-sessions/stage-asset",
+      schemas.sessionStageAssetInput,
+      schemas.sessionStageAssetOutcome,
+      "human",
+      "pe",
+      "human",
     ),
     "thread.export": route(
       "GET",
       "/pe/threads/:id/export",
       none,
-      schemas.threadExportSchema,
+      object,
       "read",
       "threads",
       "read",
       "asset",
-    ),
-    "thread.update": route(
-      "PUT",
-      "/pe/threads/:id",
-      updateThreadRequestSchema,
-      harnessThreadSummarySchema,
-      "caller",
-      "threads",
-      "caller",
-    ),
-    "thread.place": route(
-      "POST",
-      "/pe/threads/:id/place",
-      schemas.threadPlaceRequestSchema as S["threadPlaceRequestSchema"],
-      harnessThreadSummarySchema,
-      "caller",
-      "threads",
-      "caller",
-    ),
-    "thread.remove": route("DELETE", "/pe/threads/:id", none, none, "caller", "threads", "caller"),
-    "thread.prompt": route(
-      "POST",
-      "/pe/threads/:id/prompt",
-      promptRequestSchema,
-      turnStateSchema,
-      "human-or-pea",
-      "threads",
-      "human-or-pea",
-    ),
-    "thread.queue": route(
-      "POST",
-      "/pe/threads/:id/queue",
-      queueRequestSchema,
-      turnStateSchema,
-      "human",
-      "threads",
-      "human",
-    ),
-    /** Query `turn` and `timeoutMs`: answers once the turn settles, or as it stands at the timeout. */
-    "thread.wait": route(
-      "GET",
-      "/pe/threads/:id/wait",
-      none,
-      turnStateSchema,
-      "read",
-      "threads",
-      "read",
-    ),
-    "thread.cancel": route(
-      "POST",
-      "/pe/threads/:id/cancel",
-      none,
-      z.object({ cancelled: z.boolean() }),
-      "caller",
-      "threads",
-      "caller",
-    ),
-    "thread.fork": route(
-      "POST",
-      "/pe/threads/:id/fork",
-      forkThreadRequestSchema,
-      harnessThreadSummarySchema,
-      "human",
-      "threads",
-      "human",
-    ),
-    "thread.model": route(
-      "POST",
-      "/pe/threads/:id/model",
-      z.object({ modelId: z.string() }),
-      harnessThreadSummarySchema,
-      "caller",
-      "threads",
-      "caller",
-    ),
-    "thread.trait": route(
-      "POST",
-      "/pe/threads/:id/trait",
-      traitRequestSchema,
-      harnessThreadBodySchema,
-      "caller",
-      "threads",
-      "caller",
     ),
     "scope.get": route(
       "GET",
@@ -724,7 +595,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "human",
     ),
-    "receipts.read": route("GET", "/pe/receipt-facts", none, z.array(object), "read", "pe", "read"),
     "resources.stream": route("GET", "/pe/resources", none, object, "read", "pe", "read", "stream"),
     "resources.subscriptions": route(
       "POST",
@@ -736,7 +606,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "read",
     ),
     /** Query `after`, `kind`, `thread`, `limit`: one page of the host log after a cursor. */
-    "log.read": route("GET", "/pe/log", none, hostLogPageSchema, "read", "pe", "read"),
     "work.list": route("GET", "/pe/route-state", none, z.array(object), "read", "pe", "read"),
     "work.get": route("GET", "/pe/route-state/:route", none, object, "read", "pe", "read"),
     "work.apply": route(

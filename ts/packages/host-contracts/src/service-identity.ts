@@ -153,7 +153,6 @@ export function stateTree(root: string): StateRoot & {
     /** The copies Pea opens, so a person's own file is never her scratch. Model copies must not upload. */
     peaWork: state("pea-work"),
     /** User-added endpoint providers (`harness/providers.ts`). Holds keys: state, not Documents. */
-    providers: state("providers.json"),
     /** The firm and user homes a person chose in Settings (`product-paths` `toldHome`). */
     homesConfig: state(productPathNames.homesConfigFileName),
     pluginDecisions: state("plugins.json"),

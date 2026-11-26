@@ -536,12 +536,18 @@ test("historical entry serves real static files through identity and retains API
       (await fetch(`${host.base}/assets/app.js`, { method: "POST", headers, body: "{}" })).status,
     ).toBe(409);
     expect(
-      (await fetch(`${host.base}/pe/threads`, { method: "POST", headers, body: "{}" })).status,
+      (await fetch(`${host.base}/pe/agent-sessions/send`, { method: "POST", headers, body: "{}" }))
+        .status,
     ).toBe(409);
     const { cookie: omitted, ...anonymous } = headers;
     expect(
-      (await fetch(`${host.base}/pe/threads`, { method: "POST", headers: anonymous, body: "{}" }))
-        .status,
+      (
+        await fetch(`${host.base}/pe/agent-sessions/send`, {
+          method: "POST",
+          headers: anonymous,
+          body: "{}",
+        })
+      ).status,
     ).toBe(403);
     const noncanonical = await new Promise<number>((resolve, reject) => {
       const request = httpRequest(

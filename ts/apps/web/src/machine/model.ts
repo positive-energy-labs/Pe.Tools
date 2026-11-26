@@ -220,15 +220,6 @@ export function shareState(machine: Machine): Said {
   return { text: share.url ? `On · ${hostOfUrl(share.url)}` : "On" };
 }
 
-export function peaState(machine: Machine): Said {
-  if (machine.legs.providers?.error) return { text: "provider state unreadable", tone: "caution" };
-  const providers = machine.providers;
-  if (!providers) return { text: "unread", tone: "caution" };
-  const ready = providers.filter((provider) => provider.readiness.state === "ready");
-  if (!ready.length) return { text: "no provider ready", tone: "caution" };
-  return { text: `${ready.length} of ${providers.length} ready` };
-}
-
 const hostOfUrl = (url: string) => url.replace(/^https?:\/\//, "").split(/[./]/)[0]!;
 
 export const hhmm = (iso: string | null | undefined) => (iso ? iso.slice(11, 16) : "—");

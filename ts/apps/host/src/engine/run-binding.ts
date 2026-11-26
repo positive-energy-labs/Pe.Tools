@@ -1,0 +1,254 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { RunRef } from "@pe/agent-contracts";
+import type { T3ContextRequest } from "@pe/mcps/server";
+import { Deferred, Effect, FiberSet, Option } from "effect";
+import {
+  bindT3ContextExchange,
+  mintT3RunContext,
+  retireContext,
+  T3ContextRefused,
+} from "../control.ts";
+import { RunRegistry } from "../run-registry.ts";
+
+type Phase =
+  | "queued"
+  | "starting"
+  | "running"
+  | "waiting"
+  | "completed"
+  | "interrupted"
+  | "failed"
+  | "cancelled";
+type CodexTurn = { readonly thread: string; readonly turn: string };
+export type RunBindingEvent =
+  | { readonly kind: "thread-lineage"; readonly thread: string; readonly parent: RunRef | null }
+  | { readonly kind: "thread-deleted"; readonly thread: string }
+  | { readonly kind: "claude-session"; readonly thread: string }
+  | {
+      readonly kind: "claude-tool";
+      /** Only Pea MCP items. The app thread owns the Claude process, including its native subagents. */
+      readonly processThread: string;
+      readonly toolUse: string;
+      readonly ref: RunRef;
+    }
+  | {
+      readonly kind: "run";
+      readonly ref: RunRef;
+      readonly phase: Phase;
+      /** The provider thread and turn pair from the attempt belonging to this exact run. */
+      readonly codex?: CodexTurn;
+    };
+
+export interface RunBindingFeed {
+  /** Replay known lineage and runs, then deliver ordered changes. Owned by the engine scope. */
+  subscribe(listener: (event: RunBindingEvent) => void): () => void;
+}
+
+const key = (ref: RunRef | CodexTurn) => JSON.stringify([ref.thread, ref.turn]);
+const closed: Partial<Record<Phase, "completed" | "failed" | "stopped">> = {
+  completed: "completed",
+  failed: "failed",
+  interrupted: "stopped",
+  cancelled: "stopped",
+};
+const refused = (code: T3ContextRefused["code"], detail: string) =>
+  new T3ContextRefused({ code, detail });
+
+/** Run the feed and context exchange for as long as the sidecar owns this scope. */
+export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
+  feed: RunBindingFeed,
+  exchangeSecret: string,
+  startupNotice: (thread: string) => Effect.Effect<void> = (thread) =>
+    Effect.logWarning("Claude did not connect to Pea within 15 seconds", { thread }),
+) {
+  const registry = yield* RunRegistry;
+  const startupChecks = yield* FiberSet.make();
+  const startCheck = yield* FiberSet.runtime(startupChecks)();
+  const startup = new Map<string, "pending" | "connected" | "noticed">();
+  const secret = Buffer.from(exchangeSecret);
+  const claudeThreadCredential = (thread: string) =>
+    createHmac("sha256", secret)
+      .update(JSON.stringify(["claude", thread]))
+      .digest("base64url");
+  const lineage = new Map<string, RunRef | null>();
+  const deleted = new Set<string>();
+  const phases = new Map<string, Phase>();
+  const codex = new Map<string, RunRef | null>();
+  const claude = new Map<string, RunRef | null>();
+  const stopped = new Set<string>();
+  const contexts = new Map<string, { readonly ref: RunRef; readonly token: string }>();
+  let ended = false;
+  let changed = Deferred.makeUnsafe<void>();
+  const wake = () => {
+    const waiting = changed;
+    changed = Deferred.makeUnsafe();
+    Deferred.doneUnsafe(waiting, Effect.void);
+  };
+
+  /** Call for each exact run being stopped, synchronously before interrupting T3. */
+  const closePeRunAuthority = (ref: RunRef) => {
+    stopped.add(key(ref));
+    registry.stop(ref);
+    wake();
+  };
+
+  const index = (aliases: Map<string, RunRef | null>, alias: string, ref: RunRef) => {
+    const existing = aliases.get(alias);
+    aliases.set(
+      alias,
+      existing === undefined || (existing && key(existing) === key(ref)) ? { ...ref } : null,
+    );
+  };
+  const apply = (event: RunBindingEvent) => {
+    if (event.kind === "claude-session") {
+      if (startup.has(event.thread) || deleted.has(event.thread)) return;
+      startup.set(event.thread, "pending");
+      startCheck(
+        Effect.sleep("15 seconds").pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (startup.get(event.thread) !== "pending") return Effect.void;
+              startup.set(event.thread, "noticed");
+              return startupNotice(event.thread);
+            }),
+          ),
+        ),
+      );
+      return;
+    }
+    if (event.kind === "thread-deleted") {
+      startup.delete(event.thread);
+      deleted.add(event.thread);
+      for (const { ref } of contexts.values())
+        if (ref.thread === event.thread) closePeRunAuthority(ref);
+      return;
+    }
+    if (event.kind === "thread-lineage") {
+      lineage.set(event.thread, event.parent && { ...event.parent });
+      return;
+    }
+    if (event.kind === "claude-tool") {
+      index(claude, key({ thread: event.processThread, turn: event.toolUse }), event.ref);
+      return;
+    }
+    const { ref, phase } = event;
+    const id = key(ref);
+    const previous = phases.get(id);
+    const reason = previous && closed[previous];
+    // Keep terminal evidence across replay and late run updates, including a late native turn ref.
+    if (!reason) {
+      phases.set(id, phase);
+      const ended = closed[phase];
+      if (ended) registry.close(ref, ended);
+    }
+    if (event.codex) index(codex, key(event.codex), ref);
+  };
+  const receive = (event: RunBindingEvent) => {
+    apply(event);
+    wake();
+  };
+
+  const resolveRoot = (ref: RunRef) => {
+    const seen = new Set<string>();
+    let root = ref;
+    while (!seen.has(root.thread)) {
+      seen.add(root.thread);
+      const parent = lineage.get(root.thread);
+      if (parent === null) return root;
+      if (parent === undefined) return;
+      root = parent;
+    }
+  };
+
+  const awaitRun = Effect.fn("T3.awaitToolRun")(function* (
+    evidence: Exclude<T3ContextRequest, { kind: "claude-startup" }>,
+  ) {
+    const lookup =
+      evidence.kind === "codex"
+        ? () => codex.get(key(evidence))
+        : () => claude.get(key({ thread: evidence.thread, turn: evidence.toolUse }));
+    // A tools/call can arrive before its provider item reaches the feed. Await changes to the
+    // projection for a bounded interval. The HTTP request owns the wait and its interruption.
+    while (!ended) {
+      if (evidence.kind === "claude" && deleted.has(evidence.thread))
+        return yield* refused("run.closed", "This T3 thread was deleted.");
+      const ref = lookup();
+      if (ref === null)
+        return yield* refused("run.none", "The provider call identity is ambiguous.");
+      if (ref) {
+        const id = key(ref);
+        const phase = phases.get(id);
+        if (stopped.has(id) || deleted.has(ref.thread) || (phase && closed[phase])) return ref;
+        if (phase && phase !== "queued" && resolveRoot(ref)) return ref;
+      }
+      yield* Deferred.await(changed);
+    }
+    return yield* refused("t3.disabled", "The T3 context exchange has stopped.");
+  });
+
+  const exchange = Effect.fn("T3.exchangeContext")(function* (
+    credential: string,
+    evidence: T3ContextRequest,
+  ) {
+    const given = Buffer.from(credential);
+    const expected =
+      evidence.kind === "claude" ? Buffer.from(claudeThreadCredential(evidence.thread)) : secret;
+    if (
+      secret.length === 0 ||
+      given.length !== expected.length ||
+      !timingSafeEqual(given, expected)
+    )
+      return yield* refused("context.unknown", "The T3 exchange credential is invalid.");
+    if (evidence.kind !== "codex" && deleted.has(evidence.thread))
+      return yield* refused("run.closed", "This T3 thread was deleted.");
+    // Claude's process can start before its first run appears and be reused by later turns.
+    if (evidence.kind === "claude-startup") {
+      startup.set(evidence.thread, "connected");
+      return { context: claudeThreadCredential(evidence.thread) };
+    }
+    const matched = yield* awaitRun(evidence).pipe(Effect.timeoutOption("3 seconds"));
+    if (Option.isNone(matched))
+      return yield* refused("run.none", "No T3 run matches this tool call.");
+    if (ended) return yield* refused("t3.disabled", "The T3 context exchange has stopped.");
+    const ref = matched.value;
+    const id = key(ref);
+    const phase = phases.get(id);
+    if (
+      stopped.has(id) ||
+      deleted.has(ref.thread) ||
+      (evidence.kind === "claude" && deleted.has(evidence.thread)) ||
+      (phase && closed[phase])
+    )
+      return yield* refused("run.closed", "This T3 run has ended.");
+    if (!phase || phase === "queued")
+      return yield* refused("run.none", "This T3 run has not started.");
+    const existing = contexts.get(id);
+    if (existing) return { context: existing.token };
+    const root = resolveRoot(ref);
+    if (!root) return yield* refused("run.none", "The T3 run's causal lineage is unavailable.");
+    if (!registry.openIndependent(ref, root))
+      return yield* refused("run.closed", "This T3 run identity cannot be reopened.");
+    const token = mintT3RunContext({ kind: "pea", thread: ref.thread, run: ref, root }, registry);
+    contexts.set(id, { ref, token });
+    return { context: token };
+  });
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const unsubscribe = feed.subscribe(receive);
+      const unbind = bindT3ContextExchange(exchange);
+      return { unbind, unsubscribe };
+    }),
+    ({ unbind, unsubscribe }) =>
+      Effect.sync(() => {
+        unbind();
+        ended = true;
+        wake();
+        unsubscribe();
+        for (const { ref, token } of contexts.values()) {
+          closePeRunAuthority(ref);
+          retireContext(token);
+        }
+      }),
+  );
+  return { closePeRunAuthority };
+});

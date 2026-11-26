@@ -9,7 +9,6 @@ import {
   disconnected,
   hhmm,
   machineOf,
-  peaState,
   revitState,
   shareState,
   type GroupKey,
@@ -17,8 +16,7 @@ import {
 import { RevitGroup } from "./revit";
 import { OpenControlScope } from "./context";
 import { HomesSettings, HostGroup } from "./host";
-import { ProviderSetup } from "./pea";
-import { useProviders } from "#/workbench/provider/providers";
+import { MachineAgentSettings } from "./agent-settings";
 import { SettingsProjection } from "../navigation/options";
 import { SettingsActions } from "../navigation/options-actions";
 import { OsNoticeSettings } from "./os-notices";
@@ -49,10 +47,6 @@ function DiagnosticsLine({ state }: { state: DiagnosticsState }) {
 
 function Diagnostics() {
   return <DiagnosticsLine state={useDiagnostics()} />;
-}
-
-function PeaSettings({ machine, fixture }: { machine: Machine; fixture: boolean }) {
-  return <ProviderSetup providers={useProviders("", !fixture, machine)} />;
 }
 
 export function SettingsBody({
@@ -126,9 +120,8 @@ export function SettingsBody({
         {
           key: "pea",
           label: "Pea providers",
-          state: peaState(machine).text,
-          tone: peaState(machine).tone,
-          body: <PeaSettings machine={machine} fixture={fixture} />,
+          state: "",
+          body: <MachineAgentSettings fixture={fixture} stale={gap} />,
         },
         {
           key: "host",
