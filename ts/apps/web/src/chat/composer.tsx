@@ -1,3 +1,4 @@
+import { useShellNavigation } from "#/shell/kernel-root";
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { ArrowUp, Paperclip, Square } from "lucide-react";
 import { documentKeySchema, type Machine } from "@pe/agent-contracts";
@@ -41,6 +42,7 @@ export function ComposerDrawing({
   prompt?: string;
 }) {
   const { editor } = view;
+  const navigation = useShellNavigation();
   const assets = useMemo(() => (messages ? threadAssets(messages) : []), [messages]);
   const [area, setArea] = useState<HTMLTextAreaElement | null>(null);
   const files = useFileIntake(editor.attachments.length, (files) =>
@@ -99,12 +101,20 @@ export function ComposerDrawing({
 
   const submit = (alternate: boolean) => {
     if (fixture || view.disabled) return;
-    if (view.primary !== "stop" && targets?.length && !view.editing && !editor.context.targets) {
-      dispatch({
-        kind: "patch",
-        revision: editor.revision,
-        value: { context: { ...editor.context, targets } },
-      });
+    if (view.primary !== "stop" && !view.editing) {
+      const workLink = navigation?.workLink();
+      if (targets || workLink)
+        dispatch({
+          kind: "patch",
+          revision: editor.revision,
+          value: {
+            context: {
+              ...editor.context,
+              ...(targets && { targets }),
+              ...(workLink && { workLinks: [workLink] }),
+            },
+          },
+        });
     }
     dispatch({ kind: "submit", alternate });
   };

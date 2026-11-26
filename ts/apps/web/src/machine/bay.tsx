@@ -22,7 +22,7 @@ import {
   instancesActions,
   keptMachineLegAt,
   nativeProcessSchema,
-  type HarnessThreadSummary,
+  type SessionTargetRow,
   type Machine,
   type MachineSession,
 } from "@pe/agent-contracts";
@@ -73,10 +73,10 @@ import type { RecentDocument } from "@pe/host-contracts/pe-revit-contract";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 
 /** Thread activity labels only; thread heads do not grant browser-computed access. */
-function useThreadSummaries(enabled: boolean, fixture: readonly HarnessThreadSummary[] | null) {
+function useThreadSummaries(enabled: boolean, fixture: readonly SessionTargetRow[] | null) {
   const owner = useOpenOwner();
   useEffect(() => (enabled ? owner.readings.mount(["threads"]) : undefined), [owner, enabled]);
-  const reading = owner.readings.get("threads") as ReadingState<readonly HarnessThreadSummary[]>;
+  const reading = owner.readings.get("threads") as ReadingState<readonly SessionTargetRow[]>;
   return enabled ? (reading.value ?? reading.previous ?? null) : fixture;
 }
 
@@ -121,7 +121,7 @@ function PatchBayBody({
   loading: boolean;
   rows: readonly DocRow[];
   /** The host's thread list (Pea's job labels); null until it answers. */
-  threads: readonly HarnessThreadSummary[] | null;
+  threads: readonly SessionTargetRow[] | null;
   fixture: boolean;
   layout: BayLayout;
   /** The shell's own refusal (the host stopped answering): every verb refuses with it. */
@@ -170,7 +170,7 @@ function PatchBayBody({
   const inHand: LaunchDraft =
     draft.doc === null && arrowed && visible[0] ? { ...draft, doc: visible[0].key } : draft;
   const plan = launchPlan(inHand, machine, allRows);
-  const refusal = fixture ? "Fixture: nothing on this page reaches a host." : shellRefusal;
+  const refusal = fixture ? "Actions are unavailable in this example." : shellRefusal;
   const jobs = useMemo(() => jobsOf(threads, sessions), [threads, sessions]);
 
   const unplug = () => {
@@ -369,8 +369,8 @@ function PatchBayBody({
           },
           {
             key: "links refuse",
-            label: "links refuse",
-            hint: "refuse when a link is missing",
+            label: "require links",
+            hint: "stop opening if a link is missing",
             take: () => setDraft((was) => ({ ...was, links: "refuse" })),
           },
         );
@@ -445,7 +445,15 @@ function PatchBayBody({
       aria-label="Revits on this machine"
     >
       {machine && machine.revit.sessions === null ? (
-        <OutcomeLine kind="error" label="the Revit census has not been read" />
+        <OutcomeLine
+          kind={machine.legs.sessions?.error ? "error" : "busy"}
+          label={
+            machine.legs.sessions?.error
+              ? "Tools couldn’t check for open Revit windows."
+              : "Checking for open Revit windows…"
+          }
+          detail={machine.legs.sessions?.error}
+        />
       ) : null}
       {sessions.map((session) => {
         const key = keyOf(session);
@@ -653,7 +661,7 @@ function LaunchStrip({
               {caution.text}{" "}
             </span>
           ))}
-          <TooltipHint content="what the host runs">
+          <TooltipHint content="What this action does">
             <span className="block face-mono" data-argv>
               {plan.argv.join("  then  ")}
             </span>
@@ -696,7 +704,7 @@ function LaunchStrip({
                 {
                   value: "allow",
                   label: "links: allow",
-                  title: "open without missing links; the receipt names them",
+                  title: "Opens the document and lists any missing links.",
                 },
               ]}
             />
@@ -820,9 +828,9 @@ function Socket({
 function JobList({ jobs }: { jobs: readonly PeaJob[] }) {
   const list = useList({
     items: jobs,
-    keyOf: (job) => job.thread.id,
+    keyOf: (job) => job.thread.session.ref,
     search: (job) => ({
-      text: [job.thread.title, job.thread.activity.state, job.thread.activity.message],
+      text: [job.thread.session.title, job.thread.session.phase],
     }),
   });
   if (!jobs.length) return null;
@@ -833,13 +841,12 @@ function JobList({ jobs }: { jobs: readonly PeaJob[] }) {
       empty={{ message: "No Pea jobs", exit: "Ask Pea to work in this Revit" }}
       row={(job) => ({
         lines: 2,
-        label: <span data-tone="pea">{job.thread.title}</span>,
+        label: <span data-tone="pea">{job.thread.session.title}</span>,
         meta: (
-          <span data-tone={job.thread.activity.state === "failed" ? "caution" : undefined}>
-            {job.thread.activity.state === "running" ? "working" : job.thread.activity.state}
+          <span data-tone={job.thread.session.phase === "failed" ? "caution" : undefined}>
+            {job.thread.session.phase === "running" ? "working" : job.thread.session.phase}
           </span>
         ),
-        sub: job.thread.activity.message ?? "no activity reported",
         title: "Pea's job in this Revit: the thread, its state, its latest activity",
       })}
     />

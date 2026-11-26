@@ -556,33 +556,32 @@ export function ListPopup<T>({
       ) : (
         triggerEl
       )}
-      {open ? (
-        <PopupFrame
-          anchor={anchor === "caret" ? caret : undefined}
-          side={side}
-          label={list["aria-label"]}
-          owned={list.owner !== undefined}
-          purpose={purpose}
-          sideOffset={hangOffset}
-          hang={hang !== undefined && hang !== null}
-        >
-          <List
-            {...list}
-            filter={list.filter ?? (purpose === "picker" ? "words" : "none")}
-            searchAbove={
-              list.searchAbove ?? (list.filter === undefined && purpose === "picker" ? 7 : 0)
-            }
-            onPick={(item, path, context) => {
-              list.onPick?.(item, path, context);
-              if (list.select !== "multi") setOpen(false);
-            }}
-            onEscape={() => {
-              list.onEscape?.();
-              setOpen(false);
-            }}
-          />
-        </PopupFrame>
-      ) : null}
+      {/* Base UI's portal owns the exit so it can remove the trigger's focus guards. */}
+      <PopupFrame
+        anchor={anchor === "caret" ? caret : undefined}
+        side={side}
+        label={list["aria-label"]}
+        owned={list.owner !== undefined}
+        purpose={purpose}
+        sideOffset={hangOffset}
+        hang={hang !== undefined && hang !== null}
+      >
+        <List
+          {...list}
+          filter={list.filter ?? (purpose === "picker" ? "words" : "none")}
+          searchAbove={
+            list.searchAbove ?? (list.filter === undefined && purpose === "picker" ? 7 : 0)
+          }
+          onPick={(item, path, context) => {
+            list.onPick?.(item, path, context);
+            if (list.select !== "multi") setOpen(false);
+          }}
+          onEscape={() => {
+            list.onEscape?.();
+            setOpen(false);
+          }}
+        />
+      </PopupFrame>
     </Popover>
   );
 }
@@ -661,7 +660,7 @@ export function ListInput({
         disabled={disabled}
         value={value}
         autoComplete="off"
-        className={`dl-control w-full min-w-0 px-(--control-pad-x) t-small outline-none placeholder:text-ink-2${mono ? " face-mono" : ""}`}
+        className={`dl-control w-full min-w-0 px-(--control-pad-x) t-small placeholder:text-ink-2${mono ? " face-mono" : ""}`}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onChange={(event) => {

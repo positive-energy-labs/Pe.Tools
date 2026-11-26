@@ -75,7 +75,7 @@ test("a failed Work read draws one caution failure line in the core pane, not a 
   const view = render(<RouterProvider router={router} />);
   try {
     await waitFor(() => expect(mount.failure()).toContain("frame limit"));
-    const line = await screen.findByText("Reading failed");
+    const line = await screen.findByText("Families couldn’t load saved changes.");
     expect(line.closest("[data-slot='pane']"), "the failure line sits in a pane").not.toBeNull();
     // The route's declared ground reaches the kit Pane through the slot API (design ledger default 6).
     expect(line.closest("[data-slot='pane']")!.getAttribute("data-surface")).toBe("artifact");

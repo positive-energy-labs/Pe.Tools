@@ -126,6 +126,14 @@ function project(
   return { layout: visit(layout), bindings };
 }
 
+const effectWords = {
+  Read: "Reads information for this tool",
+  TransactRead: "Checks information in Revit",
+  SessionWrite: "Changes the current Revit window",
+  WorkWrite: "Saves changes to Work",
+  ModelWrite: "Changes the Revit model",
+} satisfies Record<RouteGraphWire["verbs"][string]["effect"], string>;
+
 const verbControls = (ids: readonly string[], verbs: RouteGraphWire["verbs"]) =>
   ids.length
     ? [
@@ -135,7 +143,12 @@ const verbControls = (ids: readonly string[], verbs: RouteGraphWire["verbs"]) =>
           options: ids.map((key) => {
             const verb = verbs[key];
             if (!verb) throw Error(`Missing verb declaration ${key}`);
-            return { key, label: verb.label, says: `${verb.effect}; review ${verb.review}` };
+            return {
+              key,
+              label: verb.label,
+              says: `${effectWords[verb.effect]}${verb.review === "shown" ? " after you review the changes" : ""}.`,
+              technical: `${verb.effect}; review ${verb.review}`,
+            };
           }),
         },
       ]

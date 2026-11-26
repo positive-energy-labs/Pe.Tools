@@ -1,9 +1,5 @@
-import { documentKeySchema } from "@pe/agent-contracts";
-import {
-  harnessThreadSummarySchema,
-  pageTargetReadingSchema,
-  routeAddress,
-} from "@pe/agent-contracts";
+import { bindData, documentKeySchema } from "@pe/agent-contracts";
+import { pageTargetReadingSchema, routeAddress } from "@pe/agent-contracts";
 import { useEffect, useState } from "react";
 import type { PageTargetReading, PageChoice } from "@pe/agent-contracts";
 import { inventoryOf } from "../host/resource-state";
@@ -78,7 +74,7 @@ export function BindBody({ ctx }: { ctx: BindContext }) {
           carry,
         )}
         reading={reading?.slug === slug ? reading.value : null}
-        threads={data ? harnessThreadSummarySchema.array().parse(data.threads) : null}
+        threads={data ? bindData.shape.threads.parse(data.threads) : null}
         documents={
           data
             ? inventoryOf(data.inventory.sessions).flatMap((session) =>

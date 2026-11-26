@@ -1543,7 +1543,13 @@ test.each([
     // H1: a plan the host refuses after invoke returned shows its reason, arms nothing, and retries clean.
     const refusedText = "Fans Work belongs to another document";
     await act(async () => plan({ id: "plan-refused", state: "refused", error: refusedText }));
-    expect(document.querySelector("[data-write-outcome=refused]")?.textContent).toBe(refusedText);
+    const outcome = screen.getByText("Couldn’t finish the plan.");
+    expect(outcome.getAttribute("data-write-outcome")).toBe("refused");
+    const details = outcome.nextElementSibling;
+    if (!(details instanceof HTMLDetailsElement)) throw Error("Refused Plan needs details");
+    fireEvent.click(within(details).getByText("Technical details"));
+    expect(details.open).toBe(true);
+    expect(within(details).getByText(refusedText)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Write to Revit" })).toBeNull();
     const trigger = screen.getByRole("button", { name: "plan Write to Revit" });
     const stagedRevision = f.fans.work()!.revision;

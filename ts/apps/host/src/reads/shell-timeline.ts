@@ -10,7 +10,6 @@ import {
   type DocumentKey,
   type HostLogEntry,
   type ShellTimeline,
-  type ShellTimelineActor,
   type ShellTimelineEvent,
   type WorkWriteAck,
 } from "@pe/agent-contracts";
@@ -29,18 +28,6 @@ export const shellTimelineRead = read(SHELL_TIMELINE_READ, {
   output: shellTimelineSchema,
   run: (ctx, args) => ctx.read(shellTimelineInput, args),
 });
-
-const threadMarks = new Map<
-  Extract<HostLogEntry["event"], { kind: "thread" }>["event"]["kind"],
-  readonly [ShellTimelineEvent["kind"], string]
->([
-  ["prompt", ["pea-prompt", "Prompt delivered"]],
-  ["starting", ["pea-start", "Harness starting"]],
-  ["waiting", ["pea-wait", "Waiting for the harness"]],
-  ["turn_end", ["pea-end", "Turn ended"]],
-  ["error", ["pea-error", "Turn failed"]],
-  ["cancel_requested", ["pea-cancel", "Turn cancellation requested"]],
-]);
 
 const savedDocument = z.object({
   state: z.literal("ok"),
@@ -70,18 +57,11 @@ function receiptMatchesDocument(
   );
 }
 
-/** Only facts this read projects can refresh it. A scoped prompt may affect that document alone. */
+/** Refresh only for facts this Timeline projects. */
 export function shellTimelineLogFact(
   { event }: HostLogEntry,
   document: DocumentKey | null = null,
 ): boolean {
-  if (event.kind === "thread") {
-    if (event.event.kind === "prompt")
-      return (
-        event.event.targets?.some(({ request }) => !document || request.key === document) ?? false
-      );
-    return threadMarks.has(event.event.kind);
-  }
   if (event.kind === "receipt" && event.receipt.body.kind === "action") {
     if (!document) return true;
     const action = event.receipt.body.value;
@@ -125,38 +105,10 @@ export function projectShellTimeline(
       target: { kind: "work", work: ack.key, revision: ack.revision },
     });
   }
-  const turns = new Map<string, ShellTimelineActor>();
   const runPhases = new Map<string, ShellTimelineEvent["kind"]>();
   for (const entry of entries) {
     const { event } = entry;
-    if (event.kind === "thread") {
-      const { thread, event: fact } = event;
-      if (!("turnId" in fact) || !fact.turnId) continue;
-      const turn = JSON.stringify([thread, fact.turnId]);
-      if (fact.kind === "prompt" && fact.targets?.some(({ request }) => request.key === document))
-        turns.set(turn, fact.runActor);
-      const mark = threadMarks.get(fact.kind);
-      const runActor = turns.get(turn);
-      if (!runActor || !mark) continue;
-      const [kind, label] = mark;
-      events.push({
-        kind,
-        label,
-        lane: "pea",
-        scope,
-        source: { owner: "thread", id: thread, revision: fact.seq },
-        at: Date.parse(fact.at),
-        actor:
-          fact.kind === "cancel_requested"
-            ? shellTimelineActor(fact.by)
-            : fact.kind === "prompt"
-              ? fact.actor
-              : runActor,
-        detail: fact.kind === "turn_end" ? fact.stopReason : null,
-        target: { kind: "thread", thread },
-      });
-      if (fact.kind === "turn_end") turns.delete(turn);
-    } else if (event.kind === "receipt" && event.receipt.body.kind === "action") {
+    if (event.kind === "receipt" && event.receipt.body.kind === "action") {
       const { receipt } = event;
       const action = event.receipt.body.value;
       const hold = receiptHold(action);

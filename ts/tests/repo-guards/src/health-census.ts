@@ -66,11 +66,7 @@ export const perFileRises = (name: (typeof PER_FILE)[number], actual: Count, bas
  * condition, or a marker in an unlisted file is red, so no file declares itself exempt.
  */
 export const STORE_EXCEPTION = "STORE-EXCEPTION: ADR 0039";
-export const EXCEPTIONS: Record<string, string> = {
-  "ts/apps/host/src/harness/thread-store.ts": "T3",
-  "ts/apps/host/src/harness/threads.ts": "T3",
-  "ts/apps/host/src/harness/providers.ts": "T3",
-};
+export const EXCEPTIONS: Record<string, string> = {};
 
 /** Problems with the written exceptions, given each in-scope production file's text. */
 export function exceptionProblems(sources: Record<string, string>): string[] {

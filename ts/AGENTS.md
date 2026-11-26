@@ -47,11 +47,11 @@ This is a private-product monorepo posture, not a public npm package ecosystem p
 
 Names may change, but the authority boundaries should not blur.
 
-`pea` is the user product entrypoint. It is a thin CLI over the host: `pea --prompt` runs one headless turn on a harness thread, and the lab harness (Claude Code or Codex, ADR 0015) owns the loop and inference. It is not the semantic authority for Revit behavior, settings semantics, JSON schema generation, product layout, or Host operation contracts.
+`pea` is the user product entrypoint. It is a thin CLI over the host: T3 owns Pea conversations, execution, and inference under ADR 0040. It is not the semantic authority for Revit behavior, settings semantics, JSON schema generation, product layout, or Host operation contracts.
 
-There is no separate dev agent surface anymore (`peco` was deleted): the SDK `pe-revit` CLI/MCP owns execution-loop and test mechanics, the `pea` MCP server owns product tools, and `pea --prompt` is the headless black-box Pea probe.
+There is no separate dev agent surface anymore (`peco` was deleted): the SDK `pe-revit` CLI/MCP owns execution-loop and test mechanics, and the `pea` MCP server owns product tools.
 
-`@pe/runtime` is the thin shared runtime helper package below Pea and tooling. Keep it limited to route-workspace state, resource streams, invocation scope, runtime-owner resolution, and analytics that need Pe-owned policy. Do not rebuild harness loop, model, mode, thread, or ACP surfaces here; those live in `apps/host/src/harness/`.
+`@pe/runtime` is the thin shared runtime helper package below Pea and tooling. Keep it limited to route-workspace state, resource streams, invocation scope, runtime-owner resolution, and analytics that need Pe-owned policy. T3 owns the agent loop, models, provider settings, and conversation state. The host projects Pe-owned session views from `apps/host/src/engine/`.
 
 Before a product under `ts/products/` stores a new fact, walk the home ladder in [ADR 0058](../docs/adr/0058-the-home-ladder.md) and stop at the first rung that holds.
 
@@ -126,7 +126,7 @@ Avoid spreading generated import paths into unrelated runtime policy. Generated 
 
 ## Pea UI Posture
 
-The browser chat renders the host's harness thread SSE stream (ADR 0015). Do not restore a Pe-owned agent loop or a second protocol adapter beside ACP.
+The browser chat renders the host's T3 session readings and submits acts through the agent session doors (ADR 0040).
 
 Pea Cloud, WorkOS, and sponsored model access remain product goals, but they must be lazy capabilities. Host startup, thread browsing, subscription or endpoint-provider model access, and Revit/operator dev loops should not require cloud login; use explicit local-only/no-cloud-auth controls when cloud auth would add friction.
 

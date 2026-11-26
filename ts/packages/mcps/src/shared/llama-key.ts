@@ -14,7 +14,7 @@ import { LLAMA_CLOUD_KEY_VAR, type LlamaSend } from "./llama-parse.ts";
  * the machine state the caller names. The host names its own `hostState()`, the root its notice
  * feed reads, computed once. A Pea tool process has no such value and names `runtimeMachine()`:
  * the same `productRoot` of the same owner, under the `PE_TOOLS_PRODUCT_HOME` the host hands the
- * process it spawns (`apps/host/src/harness/adapter.ts`).
+ * agent process it starts.
  */
 export const noteLlamaSend =
   (machine: Parameters<typeof note>[0]) =>

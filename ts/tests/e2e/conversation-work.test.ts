@@ -10,7 +10,6 @@ import {
   workEvidence,
   CONVERSATION_THREADS,
   UNSAVED_REF,
-  NAMES_TURN,
 } from "../journey-fixtures/conversation-work.fixture.ts";
 import {
   documentRequestSchema,
@@ -120,7 +119,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         "PRECONDITION: fresh owned host source provenance is required, not only a client build header",
       );
     expect(custody.inference, "Send coverage must never call an external model").toBe(
-      "substituted-acp-adapter",
+      "substituted-t3-provider",
     );
     expect(custody.hostSource).toEqual({
       commit: head,
@@ -198,7 +197,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           url: params.request.url,
           method: params.request.method,
           data:
-            ["/pe/turn-element-names", "/pe/threads", "/call"].includes(
+            ["/pe/turn-element-names", "/pe/agent-sessions/send", "/call"].includes(
               new URL(params.request.url).pathname,
             ) || /\/prompt$|\/place$|\/pe\/route-view\//.test(new URL(params.request.url).pathname)
               ? params.request.postData
@@ -330,13 +329,10 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
     let officeComposer: number;
     let browserPlaceId: string;
     const headTargets = async (thread = CONVERSATION_THREADS.office) => {
-      const meta = JSON.parse(
-        await readFile(
-          join(seed.productHome, ".local-state", "state", "harness-threads", thread, "meta.json"),
-          "utf8",
-        ),
-      );
-      expect(meta.head.targets, "reading saved Work must not arm a native target").toEqual([]);
+      const response = await fetch(url(`/pe/scope/${encodeURIComponent(thread)}`));
+      expect(response.ok).toBe(true);
+      const head = await response.json();
+      expect(head.targets, "reading saved Work must not arm a native target").toEqual([]);
     };
     await step("standalone tool creates no conversation and remembers its own Place", async () => {
       const before = network.length;
@@ -458,7 +454,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       expect(JSON.parse(requests[0]!.data!)).toEqual({
         kind: "turn-element-names",
         thread: CONVERSATION_THREADS.office,
-        turnId: NAMES_TURN,
+        turnId: seed.namesTurn,
         ids: [11001, 11002],
       });
       await p.waitText("Review 11001 and 11002.");
@@ -909,7 +905,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
               event.event === "Network.requestWillBeSent" &&
               event.method === "POST" &&
               event.url &&
-              new URL(event.url).pathname === "/pe/threads",
+              new URL(event.url).pathname === "/pe/agent-sessions/send",
           ),
       ).toHaveLength(1);
       await headTargets(thread);
@@ -918,7 +914,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         thread,
         created: 1,
         retainedPath: "/fans",
-        inference: "substituted-acp-adapter",
+        inference: "substituted-t3-provider",
       };
       await p.clickAt('textarea[aria-label="Message"],input[aria-label="Message"]');
       await p.type("route-cutover-pages");
@@ -1068,7 +1064,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         thread,
         route: "home",
         acquisition: "command-id-fenced lease and rendered ack",
-        inference: "substituted-acp-adapter",
+        inference: "substituted-t3-provider",
         nativeTargets: [],
       };
       const beforeHide = Date.now();

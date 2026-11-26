@@ -1,7 +1,7 @@
 /** One canonical Settings renderer on web, PWA, and tray: every machine group, then appearance. */
 import type { AppSurface, Machine, Reading } from "@pe/agent-contracts";
 import { Accordion, type AccordionGroup } from "@pe/kit/lang/accordion";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { useDiagnostics, type DiagnosticsState } from "#/host/diagnostics";
 import { attention } from "@pe/agent-contracts";
 import {
@@ -31,31 +31,17 @@ import { SEED_REFUSAL } from "./use-machine";
  * never `/host/status`, so a host that is down still has its silence drawn here.
  */
 function DiagnosticsLine({ state }: { state: DiagnosticsState }) {
-  const counts = [
-    state.pending ? `${state.pending} waiting` : null,
-    state.dropped ? `${state.dropped} dropped` : null,
-    state.refused ? `${state.refused} refused` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const label = `diagnostics ${state.delivery}${counts ? ` · ${counts}` : ""}`;
   if (state.delivery === "idle")
-    return <OutcomeLine kind="advisory" label="diagnostics · no fault caught" />;
-  if (state.delivery === "delivered" && !counts)
-    return (
-      <OutcomeLine
-        kind="receipt"
-        label={label}
-        says="the host took every fault this window caught"
-      />
-    );
-  if (state.delivery === "sending") return <OutcomeLine kind="busy" label={label} />;
+    return <OutcomeLine kind="advisory" label="This window has detected no problems." />;
+  if (state.delivery === "delivered" && !state.pending && !state.dropped && !state.refused)
+    return <OutcomeLine kind="receipt" label="All problem reports were sent." />;
+  if (state.delivery === "sending")
+    return <OutcomeLine kind="busy" label="This window is sending a problem report." />;
   return (
-    <OutcomeLine
-      kind={state.delivery === "refused" ? "refused" : "error"}
-      label={label}
-      says={state.detail ?? undefined}
-    />
+    <div>
+      <OutcomeLine kind="error" label="Some problem reports weren’t delivered." />
+      <OutcomeDetails detail={JSON.stringify(state, null, 2)} />
+    </div>
   );
 }
 
@@ -87,18 +73,21 @@ export function SettingsBody({
   const refusal = fixture
     ? SEED_REFUSAL
     : gap
-      ? "The machine reading is not current; wait for the host."
+      ? "Settings are out of date. This action is unavailable."
       : null;
   const unread = (key: GroupKey, label: string): AccordionGroup => ({
     key,
     label,
     tone: "caution",
-    state: reading.state === "failed" ? "read failed" : "reading",
+    state: reading.state === "failed" ? "Unavailable" : "Loading…",
     body:
       reading.state === "failed" ? (
-        <OutcomeLine kind="error" label={`machine reading failed: ${reading.message}`} />
+        <div>
+          <OutcomeLine kind="error" label="Settings can’t connect. Check that Tools is running." />
+          <OutcomeDetails detail={reading.message} />
+        </div>
       ) : (
-        <OutcomeLine kind="busy" label="reading this machine" />
+        <OutcomeLine kind="busy" label="Loading settings…" />
       ),
   });
   const machineGroups: AccordionGroup[] = machine
@@ -137,13 +126,13 @@ export function SettingsBody({
         {
           key: "host",
           label: "Host",
-          state: machine.host ? `${machine.host.version} · ${machine.host.payload}` : "unread",
+          state: machine.host
+            ? `${machine.host.version} · ${machine.host.payload}`
+            : "Unknown version",
           body: (
             <div className="flex flex-col gap-3">
               <HostGroup machine={machine} surface={shell} fixture={fixture} stale={gap} />
-              <HomesSettings
-                refusal={fixture ? SEED_REFUSAL : gap ? "The host is not answering." : null}
-              />
+              <HomesSettings refusal={refusal} />
               <StartupSettings machine={machine} fixture={fixture} />
             </div>
           ),
@@ -190,18 +179,18 @@ export function SettingsBody({
       <p className="m-0" data-tone={gap || waits.length ? "caution" : undefined} role="status">
         {!machine
           ? reading.state === "failed"
-            ? "This machine could not be read; its groups wait for the host."
-            : "Reading this machine."
+            ? "Tools couldn’t load settings for this computer."
+            : "Loading settings for this computer…"
           : disconnected(reading)
-            ? `The host stopped answering after ${hhmm(machine.observedAtUtc)}; this is its last reading.`
+            ? `Tools lost its connection. These settings were last checked at ${hhmm(machine.observedAtUtc)} UTC.`
             : gap
-              ? "This machine reading is not current; repair actions wait for the host."
+              ? "These settings may be out of date. Some actions are unavailable."
               : waits.length
                 ? `${waits.join(". ")}.`
                 : "Nothing waits on you."}
       </p>
       <Accordion
-        label="settings groups"
+        label="Settings sections"
         open={open}
         onOpen={(key) => {
           onGroup?.(key as GroupKey | null);

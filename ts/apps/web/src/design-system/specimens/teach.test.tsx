@@ -350,7 +350,12 @@ test("hidden scopes withdraw keys, modes and regions; key refusal changes remain
   const view = render(page(false, false));
   expect(await screen.findByText("projection")).toBeTruthy();
   view.rerender(page(false, true));
-  expect(screen.getByText(/refuses now: capturing/)).toBeTruthy();
+  const refusal = screen.getByText("This shortcut is unavailable in the current view.");
+  const details = refusal.parentElement?.querySelector("details");
+  if (!details) throw Error("Tutorial must disclose the current refusal reason");
+  fireEvent.click(within(details).getByText("Technical details"));
+  expect(details.open).toBe(true);
+  expect(within(details).getByText("capturing")).toBeTruthy();
   view.rerender(page(true, true));
   expect(readTeaching()).toEqual([]);
 });

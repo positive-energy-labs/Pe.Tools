@@ -48,11 +48,25 @@ test("wire verbs teach their band and gated pane without claiming runtime availa
   expect(facts.filter((f) => f.kind === "views")).toMatchObject([
     {
       region: "situation",
-      options: [{ key: "read", label: "Read zones", says: "Read; review none" }],
+      options: [
+        {
+          key: "read",
+          label: "Read zones",
+          says: "Reads information for this tool.",
+          technical: "Read; review none",
+        },
+      ],
     },
     {
       region: "inbox",
-      options: [{ key: "apply", label: "Apply zones", says: "ModelWrite; review shown" }],
+      options: [
+        {
+          key: "apply",
+          label: "Apply zones",
+          says: "Changes the Revit model after you review the changes.",
+          technical: "ModelWrite; review shown",
+        },
+      ],
     },
   ]);
   expect(JSON.stringify(facts)).not.toMatch(/"active"|"disabled"|"refusal"|"available"/);

@@ -1,14 +1,14 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Deferred, Effect, Fiber, Schedule, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 import { expect } from "vite-plus/test";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { fixtureModel, fixtureProvider } from "./fixtures/t3-engine/provider.ts";
 import { effectTest } from "./effect-test.ts";
 import {
   CancelOutcome,
@@ -33,7 +33,7 @@ import { startSidecar } from "../src/engine/sidecar.ts";
 import { ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
 
-// The published binary emitted these frames while driving the fixture app-server below.
+// The published binary emitted these frames. The fixture model name is normalized.
 const chunk = Schema.Struct({
   _tag: Schema.Literal("Chunk"),
   values: Schema.Array(Schema.Unknown),
@@ -83,47 +83,6 @@ effectTest("v0.1.13 shell, thread and turn frames decode and reduce to Pe sessio
 );
 
 const exec = promisify(execFile);
-const fixture = (name: string) =>
-  fileURLToPath(new URL(`./fixtures/t3-engine/${name}`, import.meta.url));
-const fixtureModel = { instanceId: "pe-fixture", model: "gpt-5.4" };
-async function fixtureProvider(root: string) {
-  const windows = process.platform === "win32";
-  const binaryPath = join(root, windows ? "fixture-codex.exe" : "fixture-codex");
-  if (windows) {
-    const compiler = join(
-      process.env.SystemRoot ?? "C:\\Windows",
-      "Microsoft.NET",
-      "Framework64",
-      "v4.0.30319",
-      "csc.exe",
-    );
-    await exec(compiler, ["/nologo", `/out:${binaryPath}`, fixture("fixture-codex.cs")], {
-      timeout: 10_000,
-      windowsHide: true,
-    });
-  } else {
-    await writeFile(
-      binaryPath,
-      [
-        "#!/bin/sh",
-        'if [ "$1" = --version ]; then echo "codex-cli 0.159.0"; exit 0; fi',
-        'if [ "$1" = app-server ]; then exec "$PE_TEST_CODEX_NODE" "$PE_TEST_CODEX_SCRIPT"; fi',
-        "",
-      ].join("\n"),
-      { mode: 0o700 },
-    );
-  }
-  return {
-    binaryPath,
-    env: {
-      PE_TEST_CODEX_NODE: process.execPath,
-      PE_TEST_CODEX_SCRIPT: fileURLToPath(
-        new URL("./fixtures/t3-engine/fixture-codex.mjs", import.meta.url),
-      ),
-    },
-    model: fixtureModel,
-  };
-}
 async function processTree(root: number) {
   let pairs: { pid: number; parent: number }[];
   if (process.platform === "win32") {
@@ -243,6 +202,30 @@ const act = (engine: SessionEngine, id: string, body: unknown) =>
       Effect.tryPromise(() => HttpServerResponse.toWeb(response).json() as Promise<unknown>),
     ),
   );
+
+effectTest(
+  "send refuses a new session until a model is selected",
+  () =>
+    isolatedEngine(
+      (engine) =>
+        Effect.gen(function* () {
+          const result = yield* act(engine, "agent-session.send", {
+            draftRevision: "no-model",
+            text: "Start a session",
+            context: {},
+            attachments: [],
+            mode: "auto",
+          });
+          expect(Schema.decodeUnknownSync(SendOutcome)(result)).toEqual({
+            ok: false,
+            refusal: "refused",
+            detail: "Pick a model in settings before starting a session.",
+          });
+        }),
+      { model: undefined },
+    ),
+  150_000,
+);
 
 const activateFixture = Effect.fn("T3Engine.activateFixture")(function* (
   engine: SessionEngine,

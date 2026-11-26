@@ -26,7 +26,6 @@ export interface EngineOptions {
   readonly workspaceRoot: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly model?: typeof Wire.ModelSelection.Type;
-  readonly fallbackModel?: typeof Wire.ModelSelection.Type;
   readonly recordFrame?: (frame: string) => void;
   readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
     {
@@ -481,8 +480,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     };
     if (!input.session || !state) {
       const project = yield* ensureProject();
-      const modelSelection =
-        options.model ?? project.defaultModelSelection ?? options.fallbackModel;
+      const modelSelection = options.model ?? project.defaultModelSelection;
       if (!modelSelection)
         return refuse("refused", "Pick a model in settings before starting a session.");
       const launched = yield* rpc["orchestration.launchThread"]({

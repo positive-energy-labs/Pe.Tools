@@ -21,7 +21,7 @@ import {
   type ReadingRequest,
   type ThreadHead,
 } from "@pe/agent-contracts";
-import { SendInput, SessionRef, type SessionRow } from "@pe/agent-contracts/pea-session";
+import { SendInput, SessionRef, SessionRow } from "@pe/agent-contracts/pea-session";
 import {
   read,
   keptStateKind,
@@ -71,6 +71,7 @@ const emptyMetadata = (): z.infer<typeof sessionMetadata> => ({
   runs: [],
 });
 const sessionRef = Schema.decodeUnknownSync(SessionRef);
+const encodeRow = Schema.encodeSync(SessionRow);
 export const activeSession = (row: SessionRow) =>
   ["queued", "starting", "running", "waiting"].includes(row.phase);
 
@@ -248,7 +249,7 @@ export function sessionMetadataOwner(
         ),
       ),
     shellSnapshot: (rows: readonly SessionRow[]) =>
-      rows.map(({ ref }) => ({ id: ref, head: readHead(ref) })),
+      rows.map((row) => ({ id: row.ref, head: readHead(row.ref), session: encodeRow(row) })),
     directory: (rows: readonly SessionRow[]): NavigationThread[] =>
       rows.slice(0, 200).map((row) => ({
         id: row.ref,

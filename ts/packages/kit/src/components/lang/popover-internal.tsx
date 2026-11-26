@@ -39,6 +39,8 @@ const Anchor = createContext<{
 } | null>(null);
 const Facing = createContext<Side>("bottom");
 export const usePopoverSide = () => useContext(Facing);
+/** A dock's controls keep their popovers within their own sheet. */
+export const PopoverBoundary = createContext<RefObject<Element | null> | null>(null);
 /** One shown overlay, as the stack knows it: how to close it, its popup, and what it opened from. */
 type Overlay = {
   close: (event?: KeyboardEvent) => void;
@@ -267,6 +269,8 @@ export function PopoverContent({
   ...props
 }: PopoverContentProps) {
   const trigger = useContext(Anchor)?.element;
+  const sheet = useContext(PopoverBoundary);
+  const boundary = collisionBoundary ?? sheet?.current ?? undefined;
   const target =
     typeof Element !== "undefined" && anchor instanceof Element
       ? anchor
@@ -277,7 +281,7 @@ export function PopoverContent({
   if (own) own.anchor.current = target;
   const subject = useSubjectPosition(target);
   // L2: bounded furniture stays in its own field; subject overlays still clear the picture.
-  const away = collisionBoundary ? null : subject;
+  const away = boundary ? null : subject;
   return (
     <Primitive.Portal keepMounted={keepMounted} container={container ?? undefined}>
       <Primitive.Positioner
@@ -292,7 +296,7 @@ export function PopoverContent({
         }
         alignOffset={alignOffset}
         collisionPadding={collisionPadding}
-        collisionBoundary={collisionBoundary}
+        collisionBoundary={boundary}
         // Prefer clearing the picture, but keep the controls reachable at the viewport edge (I5).
         collisionAvoidance={away ? { side: "flip", align: "shift" } : collisionAvoidance}
         className={cn("isolate z-popup", positionerClassName)}

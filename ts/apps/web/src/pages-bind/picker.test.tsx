@@ -4,7 +4,7 @@ import {
   address,
   emptyThreadHead,
   pageChoiceSchema,
-  type HarnessThreadSummary,
+  type SessionTargetRow,
   type PageTargetReading,
 } from "@pe/agent-contracts";
 import { cleanup, fireEvent, render } from "@testing-library/react";
@@ -64,21 +64,27 @@ const reading: PageTargetReading = {
     },
   },
 };
-const thread = (id: string, title: string): HarnessThreadSummary =>
-  ({
-    id,
+const thread = (id: string, title: string): SessionTargetRow => ({
+  session: {
+    ref: id,
+    root: id,
     title,
-    head: {
-      ...emptyThreadHead,
-      targets: [
-        {
-          request: { kind: "document", key: fixtureDocumentKey(address(MODEL)) },
-          label: "Project A MEP",
-          admission: null,
-        },
-      ],
-    },
-  }) as HarnessThreadSummary;
+    phase: "idle",
+    kind: "thread",
+    archived: false,
+    updatedAt: "2026-11-26T00:00:00.000Z",
+  },
+  head: {
+    ...emptyThreadHead,
+    targets: [
+      {
+        request: { kind: "document", key: fixtureDocumentKey(address(MODEL)) },
+        label: "Project A MEP",
+        admission: null,
+      },
+    ],
+  },
+});
 
 test("the picker shows what the host resolved and binds a thread, a pin, or nothing", () => {
   const onBind = vi.fn();

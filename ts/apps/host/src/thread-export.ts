@@ -1,7 +1,7 @@
 import { Schema } from "effect";
 import { SessionView } from "@pe/agent-contracts/pea-session";
 import { sha256Hex } from "@pe/host-contracts/kinds";
-import type { ReceiptReader } from "@pe/agent-contracts";
+import type { ReceiptReader, ThreadExport } from "@pe/agent-contracts";
 
 type ReceiptSource = ReceiptReader & {
   opaqueId(kind: "thread" | "turn", value: string): Promise<string>;
@@ -26,7 +26,7 @@ export async function sessionEvidence(view: SessionView, journal: ReceiptSource)
 }
 
 export async function exportThread(view: SessionView, journal: ReceiptSource) {
-  const archive = {
+  const archive: ThreadExport = {
     schemaVersion: 2,
     kind: "pea-thread",
     capturedAt: new Date().toISOString(),

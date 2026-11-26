@@ -17,7 +17,6 @@ export function machineFixture(
     observedAtUtc: at,
     host: null,
     share: null,
-    providers: null,
     legs: { sessions: leg, attachments: leg },
     update: {
       plan: null,

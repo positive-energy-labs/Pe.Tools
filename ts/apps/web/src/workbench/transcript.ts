@@ -129,7 +129,7 @@ function toolValue(result: unknown): unknown {
 /**
  * The one rule for "is this tool output entry an image", fitted to what the image tools really
  * return (`capture_view`, `read_image` in packages/mcps: `{ text, mediaType, byteSize, data }`,
- * and ACP image blocks `{ type: "image", mimeType, data }`):
+ * and MCP image blocks `{ type: "image", mimeType, data }`):
  * - a record needs an `image/*` media type AND either base64 `data` (or a `data:image/` URL in it)
  *   or an `image`/`url` field holding a `data:image/` or http(s) URL;
  * - a bare string must be a `data:image/…;base64,` URL.

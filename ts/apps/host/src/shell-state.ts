@@ -1,3 +1,4 @@
+import type { SessionTargetRow } from "@pe/agent-contracts";
 import { isDeepStrictEqual } from "node:util";
 import type {
   DocumentActTarget,
@@ -34,7 +35,11 @@ export type ShellRoster = Readonly<{
   lineage: readonly DocumentLineageEvent[];
 }>;
 type Threads = {
-  heads: readonly { readonly id: string; readonly head?: ThreadHead }[];
+  heads: readonly {
+    readonly id: string;
+    readonly head?: ThreadHead;
+    readonly session?: SessionTargetRow["session"];
+  }[];
   selected: string | null;
   directory?: readonly NavigationThread[];
 };

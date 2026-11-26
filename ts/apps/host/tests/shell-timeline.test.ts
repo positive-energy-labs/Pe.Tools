@@ -51,44 +51,6 @@ describe("shell Timeline replay", () => {
       ["work-restore", 3, actor],
     ]);
   });
-
-  it("uses the turn's committed scope and strips caller credentials", () => {
-    const at = "2026-11-25T00:00:00.000Z";
-    const entry = (
-      event: Extract<HostLogEntry["event"], { kind: "thread" }>["event"],
-    ): HostLogEntry => ({ id: event.seq, at, event: { kind: "thread", thread: "t", event } });
-    const log = [
-      entry({
-        seq: 1,
-        at,
-        kind: "prompt",
-        actor: { kind: "human", via: "local" },
-        runActor: { kind: "pea", thread: "test-thread" },
-        turnId: "turn",
-        text: "private",
-        targets: [{ request: { kind: "document", key: document } }],
-      }),
-      entry({
-        seq: 2,
-        at,
-        kind: "cancel_requested",
-        turnId: "turn",
-        door: "cancel",
-        by: { kind: "external-mcp", context: "credential", label: "Pea" },
-      }),
-      entry({ seq: 3, at, kind: "turn_end", turnId: "turn", stopReason: "cancelled" }),
-    ];
-    const replay = projectShellTimeline(document, [], log);
-    expect(replay.events.map((event) => event.kind)).toEqual([
-      "pea-prompt",
-      "pea-cancel",
-      "pea-end",
-    ]);
-    expect(replay.events[1]?.actor).toEqual({ kind: "external-mcp", label: "Pea" });
-    expect(JSON.stringify(replay)).not.toContain("private");
-    expect(projectShellTimeline(other, [], log).events).toEqual([]);
-    expect(projectShellTimeline(document, [], log)).toEqual(replay);
-  });
 });
 
 it("holds the original Work event scope after its actionable address moves", () => {
@@ -183,22 +145,6 @@ it("replays the held, resumed, incomplete, and terminal receipt revisions once",
   ]);
   expect(projectShellTimeline(other, [], log).events).toEqual([]);
   expect(shellTimelineLogFact(log[0]!, other)).toBe(false);
-  expect(
-    shellTimelineLogFact({
-      id: 1,
-      at,
-      event: {
-        kind: "thread",
-        thread: "t",
-        event: {
-          kind: "title_changed",
-          seq: 1,
-          at,
-          title: "Noise",
-        },
-      },
-    }),
-  ).toBe(false);
 });
 
 it("refreshes both subscribers through the read door and replays to a new subscription", async () => {

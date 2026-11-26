@@ -4,16 +4,21 @@ import { pane, routeAddress, split } from "@pe/agent-contracts";
 import { GraphLayoutView, type GraphFrameAct } from "@pe/kit";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Button } from "@pe/kit/lang/button";
+import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { chipRecipe } from "@pe/kit/lang/chip";
 import { PaneFloorBoundary } from "@pe/kit/lang/pane-resize";
 import { moveGroup, placeMove } from "@pe/kit/lang/move";
 import { paneFrame } from "@pe/web-kernel/route/body";
+import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { TypedShell } from "#/shell/typed-shell";
 import { leasedRoute } from "#/shell/builtin-contributions";
 import { admittedRouterAddress } from "#/shell/typed-address";
 import { RetainedRoutes, useKernelFrame, useShellNavigation } from "#/shell/kernel-root";
 import { ShellLineScope, useShellLine } from "#/shell/line-scope";
 import { routeRegistry } from "#/route/registry";
+import { publicRoutes } from "#/route/route-discovery";
+import { noRunningRevit } from "#/machine/model";
+import { useMachineSlice } from "#/machine/use-machine";
 import { dockChatAddress } from "#/workbench/hosted-route";
 import { useThreadWorks } from "#/workbench/thread-work";
 import { BandDestination } from "#/navigation/route-controls";
@@ -69,9 +74,12 @@ export function R4Frame(props: FrameProps) {
             data-app-content
           >
             {failure && (
-              <p role="status" className="m-0 px-3 py-1">
-                {failure}
-              </p>
+              <div className="px-3 py-1">
+                <p role="alert" className="m-0">
+                  This tool didn’t open.
+                </p>
+                <OutcomeDetails detail={failure} />
+              </div>
             )}
             <Page {...props} />
             <ControlPanel />
@@ -149,14 +157,16 @@ function useDockParts(
   if (!chat) throw Error("The dock requires the registered chat route");
   const [peaHead, setPeaHead] = useState<HTMLDivElement | null>(null);
   const [toolHead, setToolHead] = useState<HTMLDivElement | null>(null);
-  const pea = useRouterState({
-    select: (state) =>
-      state.location.pathname === routeAddress("chat").path || state.location.pathname === "/",
+  const { pea, standalone } = useRouterState({
+    select: (state) => ({
+      pea: state.location.pathname === routeAddress("chat").path || state.location.pathname === "/",
+      standalone: fixtureName(state.location.search) !== null || state.location.search.at != null,
+    }),
   });
   // A Work pressed on a closed document: its tool says what was kept and how to reconnect, while
   // the source row's remembered Work still finds that document closed. It follows the Place the
   // press opened, whatever conversation is selected.
-  const { desk } = useShellLine();
+  const { desk, allDocuments } = useShellLine();
   const closed = tabs.closedWork;
   const works = useThreadWorks();
   const reconnect =
@@ -167,6 +177,21 @@ function useDockParts(
       ?.availability !== "open"
       ? closed
       : null;
+  const needs = tabs.route ? publicRoutes.typed(tabs.route)?.spec.needs : undefined;
+  const noRevit = useMachineSlice(noRunningRevit);
+  const missingDocument =
+    !standalone &&
+    !reconnect &&
+    !!needs &&
+    needs !== "browser" &&
+    needs !== "host" &&
+    (noRevit || !tabs.document.busy) &&
+    !tabs.document.bound &&
+    !tabs.target &&
+    !tabs.currentWork &&
+    !allDocuments.some((doc) =>
+      needs === "project" ? !doc.family : needs === "family" ? doc.family : true,
+    );
   return {
     pea:
       tabs.route || pea ? (
@@ -182,9 +207,19 @@ function useDockParts(
     tools: (
       <>
         {reconnect && <ClosedWorkBand closed={reconnect} onOpen={() => desk()} />}
-        <BandDestination value={{ node: toolHead }}>
-          <RetainedRoutes {...tabs} renderRoute={renderRoute} />
-        </BandDestination>
+        {missingDocument && (
+          <div className="grid flex-1 place-content-center justify-items-center gap-2 p-(--gutter) text-center">
+            <p className="m-0">Open a Revit document to use this tool.</p>
+            <Button label="Open in Revit" onClick={() => desk()}>
+              Open in Revit
+            </Button>
+          </div>
+        )}
+        <div className={missingDocument ? "hidden" : "contents"} inert={missingDocument}>
+          <BandDestination value={{ node: toolHead }}>
+            <RetainedRoutes {...tabs} renderRoute={renderRoute} />
+          </BandDestination>
+        </div>
       </>
     ),
     toolHead: <div ref={setToolHead} className="contents" />,
@@ -218,7 +253,7 @@ function ClosedWorkBand({
       <p className="m-0 t-small text-ink-mute">
         Work is kept, read-only, while its document is closed.
       </p>
-      {closed.reason ? <p className="m-0 t-small text-ink-mute">{closed.reason}</p> : null}
+      <OutcomeDetails detail={closed.reason} />
     </div>
   );
 }

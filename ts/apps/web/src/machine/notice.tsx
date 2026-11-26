@@ -10,7 +10,7 @@ import {
 } from "@pe/host-contracts/native-adapter";
 
 import { Button } from "@pe/kit/lang/button";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeLine, type OutcomeLineProps } from "@pe/kit/lang/outcome";
 import { Row } from "@pe/kit/lang/row";
 import { Composer } from "#/components/lang/conversation";
 import { sessionTargets } from "#/chat/scope";
@@ -42,14 +42,14 @@ const tray = (message: TrayMessage) => postRendererMessage(window.chrome?.webvie
 /** How long each item holds before the card walks on. */
 const NOTICE_DRAIN_MS = 8_000;
 const TICK_MS = 100;
-const FIXTURE = "Fixture: nothing here reaches a host.";
+const FIXTURE = "Replies are unavailable in this example.";
 export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fixture: boolean }) {
   const [items, setItems] = useState<MachineNotice[]>([]);
   const [at, setAt] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const [held, setHeld] = useState(false);
   const [typed, setTyped] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<OutcomeLineProps | null>(null);
   const [previewHeight, setPreviewHeight] = useState(0);
   const card = useRef<HTMLDivElement>(null);
   const shell = useRef<HTMLDivElement>(null);
@@ -214,7 +214,7 @@ export function NoticeCard({ reading, fixture }: { reading: Reading<Machine>; fi
         {act?.kind === "automatic-updates" ? (
           <AutomaticUpdates reading={reading} fixture={fixture} />
         ) : null}
-        {error ? <OutcomeLine kind="refused" label={error} /> : null}
+        {error ? <OutcomeLine {...error} /> : null}
         {/* The drain: what is left of this item's hold; gone once typing stopped it for good. */}
         <div
           aria-hidden
@@ -238,7 +238,7 @@ function Reply({
   threadId: string;
   fixture: boolean;
   onTyped: () => void;
-  onError: (error: string | null) => void;
+  onError: (error: OutcomeLineProps | null) => void;
 }) {
   const [text, setText] = useState("");
   /** The turn this reply started: Stop holds the slot until it is stopped. */
@@ -278,7 +278,9 @@ function Reply({
     sent.current = text;
     reply
       .mutateAsync(text)
-      .catch((caught: unknown) => onError(`Pea did not take this reply: ${String(caught)}`));
+      .catch((caught: unknown) =>
+        onError({ kind: "error", label: "Pea couldn’t send this reply.", detail: String(caught) }),
+      );
   };
   const stop = useAction(
     async () => {
@@ -313,9 +315,13 @@ function Reply({
               data-tone="alarm"
               busy={stop.isPending}
               onClick={() => {
-                void stop
-                  .mutateAsync(undefined)
-                  .catch((caught: unknown) => onError(`Pea did not stop: ${String(caught)}`));
+                void stop.mutateAsync(undefined).catch((caught: unknown) =>
+                  onError({
+                    kind: "error",
+                    label: "Pea couldn’t stop this reply.",
+                    detail: String(caught),
+                  }),
+                );
               }}
             />
           ) : (

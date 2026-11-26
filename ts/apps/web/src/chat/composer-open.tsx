@@ -48,7 +48,9 @@ function ComposerBay() {
         machine={machine}
         loading={loading || (machine === null && reading.state === "loading")}
         refusal={
-          reading.state === "ready" ? null : "Refresh the machine reading before changing Revit"
+          reading.state === "ready"
+            ? null
+            : "The list of Revit documents may be out of date. Changes are unavailable."
         }
         rows={rows}
         threads={threads}

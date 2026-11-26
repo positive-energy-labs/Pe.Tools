@@ -4,7 +4,6 @@ import { DOCUMENT_IDENTITY_AUTHORITY } from "@pe/host-contracts/contracts";
 import type { NativeNotice } from "@pe/host-contracts/native-adapter";
 import type { UpdateBlocker, UpdatePlan, UpdateRevit } from "@pe/host-contracts/pe-revit-contract";
 import type { DiscoveryMachine } from "./discovery-machine.ts";
-import { providerSchema } from "./provider.ts";
 import { documentKeySchema, documentLineageEventSchema, openFenceSchema } from "./document-key.ts";
 import { addressSchema, documentRefSchema, type TargetInventory } from "./target.ts";
 
@@ -144,7 +143,6 @@ export const machineShareSchema = z
       .readonly(),
   })
   .readonly();
-export const machineProviderSchema = providerSchema;
 export const machineSchema = z
   .object({
     observedAtUtc: z.string(),
@@ -158,7 +156,6 @@ export const machineSchema = z
       .readonly(),
     update: machineUpdateSchema,
     share: machineShareSchema.nullable(),
-    providers: z.array(machineProviderSchema).readonly().nullable(),
     legs: z.record(z.string(), machineLegSchema).readonly(),
   })
   .readonly();
@@ -172,7 +169,6 @@ export type MachineAttachment = z.infer<typeof machineAttachmentSchema>;
 export type MachineSession = z.infer<typeof machineSessionSchema>;
 export type MachineUpdate = z.infer<typeof machineUpdateSchema>;
 export type MachineShare = z.infer<typeof machineShareSchema>;
-export type MachineProvider = z.infer<typeof machineProviderSchema>;
 export type Machine = z.infer<typeof machineSchema>;
 /** The tray card's drawing input, built in the browser from a `NoticeRow`; the native adapter owns its wire contract. */
 export type MachineNotice = NativeNotice;

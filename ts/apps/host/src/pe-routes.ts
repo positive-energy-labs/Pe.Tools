@@ -23,6 +23,7 @@ import {
   routeViewSetSchema,
   routeViewSchema,
   readingKey,
+  openData,
   recentRows,
   contributionKey,
   isCanonicalSlug,
@@ -39,7 +40,6 @@ import {
   type TurnElementNamesObservation,
   type Caller,
 } from "@pe/agent-contracts";
-import { receiptQuerySchema } from "@pe/agent-contracts";
 
 import { httpRoutes as peRoutes } from "@pe/agent-contracts/pe-api";
 import { servePeRoute, matchPeRoute } from "@pe/mcps/product-catalog";
@@ -272,7 +272,9 @@ export function createPeRoutes(options: PeRoutesOptions) {
         const value = result.value;
         const payload =
           domain === "Threads" && typeof value === "object" && value !== null && "heads" in value
-            ? value.heads
+            ? openData.shape.threads.parse(
+                (Array.isArray(value.heads) ? value.heads : []).filter((head) => head.session),
+              )
             : value;
         publish({ kind: "snapshot", key, value: payload });
       });
@@ -831,7 +833,7 @@ function workKey(url: URL, route: string, shape: "read" | "write"): WorkKey | Re
 }
 
 /**
- * The host-owned `/pe/*` surface over one bridge (or none): harness threads with their heads, and
+ * The host-owned `/pe/*` surface over one bridge (or none): T3 sessions with their Pe-owned heads, and
  * route Work, Readings and the capability catalog. Wires the Work into the action owner and the
  * document-close sweep.
  */

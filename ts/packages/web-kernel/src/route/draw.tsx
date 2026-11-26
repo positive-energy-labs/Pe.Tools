@@ -9,7 +9,7 @@ type Context<C> = C extends (props: { ctx: infer T }) => ReactNode ? T : never;
 export const DrawingBoundary = ({ children }: { children?: ReactNode }) =>
   createElement(
     Suspense,
-    { fallback: createElement("p", { role: "status", "aria-busy": true }, "Loading drawing") },
+    { fallback: createElement("div", { "aria-busy": true, "aria-label": "Loading drawing" }) },
     children,
   );
 

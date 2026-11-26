@@ -79,7 +79,7 @@ export function prepareElements(target: ElementTarget, selectOnly: boolean): Pre
       !scope.observationId.trim() ||
       !target.isCurrent?.()
     )
-      return refuse("ObservationChanged", "The displayed family reading is no longer current.");
+      return refuse("ObservationChanged", "The family information shown is out of date.");
     const family = target.family;
     if (
       !family ||

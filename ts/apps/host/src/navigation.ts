@@ -11,7 +11,6 @@ import {
   READING_MAX_FRAME_BYTES,
   type ThreadWorkSnapshot,
   type WorkResume,
-  type NavigationSnapshot,
   type WorkKey,
 } from "@pe/agent-contracts";
 import type { RouteWorkspace } from "@pe/runtime";

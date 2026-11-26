@@ -66,7 +66,7 @@ export function applyShellTransfer(
   return { sequence, cut };
 }
 
-/** Who answers the `thread-head` Reading: the host's harness thread store. */
+/** Who answers the `thread-head` Reading: the host's Pe-owned session metadata. */
 export interface ThreadHeadSource {
   observe(threadId: string, listener: (value: DemandValue<ThreadHead>) => void): () => void;
 }

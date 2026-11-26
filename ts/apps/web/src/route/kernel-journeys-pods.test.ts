@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+import { threadExportSchema } from "@pe/agent-contracts";
 import { memoryLanding } from "@pe/runtime";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
@@ -19,7 +21,7 @@ import { AssetReel, threadAssets } from "../chat/asset-reel";
 import { ContextBar } from "../chat/chat-drawing";
 import { CHAT_SEEDS } from "../design-system/chat-examples";
 import { sessionMessages } from "../workbench/transcript";
-import { CallRef, ItemRef, SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
+import { CallRef, ItemRef, SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
 import { DIAGNOSTICS_MAX_PENDING, reportFault } from "../host/diagnostics";
 import { SettingsBody } from "../machine/body";
 import { MACHINE_SEEDS } from "../machine/open-examples";
@@ -31,6 +33,7 @@ test("JP3 reads session captures in transcript order and replaces corrected usag
   const session = {
     ...CHAT_SEEDS.new.work,
     ref,
+    usage: { used: 0 },
     items: [
       {
         kind: "tool",
@@ -45,12 +48,22 @@ test("JP3 reads session captures in transcript order and replaces corrected usag
       },
     ],
   } satisfies SessionView;
+  const exported = threadExportSchema.parse({
+    schemaVersion: 2,
+    kind: "pea-thread",
+    capturedAt: "2026-11-26T00:00:00.000Z",
+    threadId: ref,
+    session: Schema.encodeSync(SessionView)(session),
+    runs: [{ ref: { thread: ref, turn: "first" }, receipts: [] }],
+    unboundReceipts: [],
+  });
+  const transcript = sessionMessages(Schema.decodeUnknownSync(SessionView)(exported.session));
   const drawing = (usage?: SessionView["usage"]) =>
     createElement(
       TooltipProvider,
       null,
       createElement(ContextBar, { usage }),
-      createElement(AssetReel, { assets: threadAssets(sessionMessages(session)), onMention() {} }),
+      createElement(AssetReel, { assets: threadAssets(transcript), onMention() {} }),
     );
   const view = render(drawing());
   try {
@@ -104,10 +117,20 @@ test("JP4 inspect a pane fault during an outage", async () => {
         reportFault({ code: "stream.failed", readingKind: "private text with spaces" });
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(
-      screen.getByText(/diagnostics unreachable/).textContent,
-      "H24: Settings discloses bounded-buffer loss while offline",
-    ).toMatch(/64 waiting.*dropped/);
+    const reported = () => {
+      const warning = screen.getByText("Some problem reports weren’t delivered.");
+      const details = warning.closest('[role="alert"]')?.parentElement?.querySelector("details");
+      if (!details) throw Error("H24: Settings must disclose bounded-buffer losses");
+      if (!details.open) fireEvent.click(within(details).getByText("Technical details"));
+      expect(details.open).toBe(true);
+      return JSON.parse(details.querySelector("pre")!.textContent!);
+    };
+    const outage = reported();
+    expect(outage).toMatchObject({
+      delivery: "unreachable",
+      pending: DIAGNOSTICS_MAX_PENDING,
+    });
+    expect(outage.dropped).toBeGreaterThan(0);
     expect(
       JSON.stringify(batches),
       "H24: approved diagnostic facts exclude local exception text and unapproved labels",
@@ -117,10 +140,11 @@ test("JP4 inspect a pane fault during an outage", async () => {
       await vi.advanceTimersByTimeAsync(2000);
       await vi.advanceTimersByTimeAsync(10);
     });
-    expect(
-      screen.getByText(/diagnostics delivered/),
-      "H24: recovered delivery is visible",
-    ).toBeTruthy();
+    expect(reported(), "H24: Settings reports recovered delivery").toMatchObject({
+      delivery: "delivered",
+      pending: 0,
+      dropped: outage.dropped,
+    });
     expect(JSON.stringify(batches), "H24: recovery reports the outage and dropped facts").toContain(
       "host.unreachable",
     );
@@ -288,7 +312,7 @@ async function openRecordedGuidanceAfterRefusal() {
       screen.queryByText(/Local authority/),
       "B08: refused provenance cannot reveal protected content",
     ).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Retry host connection" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry connection" }));
     await screen.findByText("Local authority: false");
     expect(
       screen.getByText(/Recorded.*read only.*partial/),

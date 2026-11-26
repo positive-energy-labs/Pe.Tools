@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { stateRoot, stateTree } from "../../packages/host-contracts/src/service-identity.ts";
-import { WEB, journey, sendChat, setPea } from "./cdp.ts";
+import { threadExportSchema } from "../../packages/agent-contracts/src/thread-export.ts";
+import { WEB, journey, sendChat } from "./cdp.ts";
 
 const prompt =
   "Draft a transmittal headed with the approved project number. I haven't given you the number yet. Leave the draft unwritten until you have the number.";
@@ -14,21 +12,21 @@ await journey("shell-pea-blocked", async (page, step) => {
 
   await page.send("Page.bringToFront");
   await page.open(new URL("/pea", WEB).href);
-  await setPea(page);
   await sendChat(page, prompt);
   const thread = await page.until(async () => {
     const id = new URL(await page.url()).searchParams.get("thread");
-    return id && /^[\da-f-]{36}$/i.test(id) ? id : null;
+    return id;
   }, "the address of the new thread");
-  const log = join(stateTree(stateRoot("dev", home, home)).harnessThreads, thread, "events.jsonl");
-  const readJournal = async (): Promise<{ kind: string }[]> =>
-    (await readFile(log, "utf8"))
-      .trim()
-      .split("\n")
-      .map((line) => JSON.parse(line));
-  await page.until(
-    async () => (await readJournal()).some((event) => event.kind === "turn_end"),
-    "the Host journal's terminal event",
+  const exported = await page.until(
+    async () => {
+      const response = await fetch(
+        new URL(`/pe/threads/${encodeURIComponent(thread)}/export`, WEB),
+      );
+      if (!response.ok) return null;
+      const archive = threadExportSchema.parse(await response.json());
+      return archive.session.runs.some(({ endedAt }) => endedAt) ? archive : null;
+    },
+    "the session export has a terminal run",
     60_000,
   );
 
@@ -49,13 +47,8 @@ await journey("shell-pea-blocked", async (page, step) => {
   );
   step(`The turn settled with a visible reason: ${reason}`);
 
-  const events = await readJournal();
-  assert.equal(events.filter((event) => event.kind === "turn_end").length, 1);
-  assert.deepEqual(
-    events.filter((event) => /request|elicit|ask/i.test(event.kind)),
-    [],
-  );
-  step("The host journal has one terminal and no request event.");
+  assert.equal(exported.session.runs.filter(({ endedAt }) => endedAt).length, 1);
+  step("The session export has one terminal run.");
 
   await page.open(new URL("/", WEB).href);
   const notices = await page.until(
