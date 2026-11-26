@@ -63,6 +63,7 @@ import { historySnapshotSchema } from "../shell/history";
 import { ref, path } from "../../../host/tests/host-read-graph.test-support";
 import { publicationSource } from "../host/publication-source";
 import { hostEventSource } from "../host/event-source.test-support";
+import { peReadings } from "../host/resource-stream";
 import { routeRegistry } from "./registry";
 import { hostRead } from "@pe/agent-contracts/route";
 import { contract } from "@pe/agent-contracts/handle";
@@ -385,6 +386,9 @@ test("JZ Families History offers published values and marks ambiguous publicatio
     );
     mountsToClose.push(live);
     const firstStop = live.subscribe(() => {});
+    // The prior journey can leave the shared reading owner attached to its own transport.
+    // Acquire the publication on the fixture host installed by this journey.
+    peReadings.resync();
     await waitFor(() => expect(live.value().state === "ready").toBe(true));
     const earlier = await j.host.history("", { kind: "captured", document: path });
     const originalBinding = earlier.history.publications.find(
