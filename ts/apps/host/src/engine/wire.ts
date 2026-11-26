@@ -1,10 +1,5 @@
 import { Schema } from "effect";
-import {
-  AssetRef,
-  PeContext,
-  RunPhase,
-  SessionRef,
-} from "../../../../packages/agent-contracts/src/pea-session.ts";
+import { AssetRef, PeContext, RunPhase, SessionRef } from "@pe/agent-contracts/pea-session";
 
 const id = Schema.NonEmptyString;
 const nullableId = Schema.NullOr(id);
@@ -161,6 +156,7 @@ export const Subagent = Schema.Struct({
 });
 export const ProviderSession = Schema.Struct({
   id,
+  driver: id,
   status: Schema.Literals(["starting", "ready", "running", "waiting", "stopped", "error"]),
   capabilities: Schema.Struct({
     turns: Schema.Struct({

@@ -12,7 +12,7 @@ import {
   SessionItemUpdate,
   SessionRow,
   SessionView,
-} from "../../../../packages/agent-contracts/src/pea-session.ts";
+} from "@pe/agent-contracts/pea-session";
 import type { SessionEngine } from "./engine.ts";
 
 const encodeRoster = Schema.encodeSync(Schema.Array(SessionRow));

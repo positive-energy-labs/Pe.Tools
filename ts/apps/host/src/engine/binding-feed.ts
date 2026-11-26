@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import type { SessionRef } from "../../../../packages/agent-contracts/src/pea-session.ts";
+import type { SessionRef } from "@pe/agent-contracts/pea-session";
 import type { RunBindingEvent, RunBindingFeed } from "./run-binding.ts";
 import { phase } from "./view.ts";
 import * as Wire from "./wire.ts";
@@ -79,6 +79,11 @@ export class BindingProjection {
       );
   }
 
+  private providerSession(record: typeof Wire.ProviderSession.Type) {
+    if (record.driver === "claudeAgent" && record.status !== "stopped" && record.status !== "error")
+      this.publish({ kind: "claude-session", thread: this.session });
+  }
+
   private item(record: typeof Wire.TurnItem.Type) {
     const native = record.nativeItemRef;
     if (
@@ -121,6 +126,7 @@ export class BindingProjection {
     this.nativeThreads.clear();
     this.nativeTurns.clear();
     this.lineage(projection.thread);
+    for (const record of projection.providerSessions) this.providerSession(record);
     for (const record of projection.subagents) this.subagent(record);
     for (const record of projection.attempts) this.attempts.set(record.id, record);
     for (const record of projection.providerThreads) this.nativeThreads.set(record.id, record);
@@ -139,6 +145,10 @@ export class BindingProjection {
     if (event.threadId !== this.session) return;
     const payload = event.payload;
     switch (event.type) {
+      case "provider-session.attached":
+      case "provider-session.updated":
+        this.providerSession(yield* Schema.decodeUnknownEffect(Wire.ProviderSession)(payload));
+        break;
       case "thread.created":
         this.lineage(yield* Schema.decodeUnknownEffect(Wire.Thread)(payload));
         break;

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { Effect, Schema } from "effect";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
+import { note, sha256Hex } from "@pe/host-contracts/kinds";
 import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
 import { hostOwnership, hostState } from "../host-ownership.ts";
 import { RunRegistry } from "../run-registry.ts";
@@ -41,7 +42,18 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (hostBase
       ...("value" in anthropic ? { ANTHROPIC_API_KEY: anthropic.value } : {}),
     },
     bindRuns: (feed) =>
-      attachRunBinding(feed, exchangeSecret).pipe(Effect.provideService(RunRegistry, runs)),
+      attachRunBinding(feed, exchangeSecret, (thread) =>
+        Effect.sync(() => {
+          const reason = "Claude did not connect to Pea within 15 seconds.";
+          note(machine, {
+            class: "keep",
+            place: "Pea Claude",
+            path: thread,
+            sha256: sha256Hex(`${thread}:${reason}`),
+            reason,
+          });
+        }),
+      ).pipe(Effect.provideService(RunRegistry, runs)),
   });
   const { providerInstances } = yield* engine.settings
     .getSettings()

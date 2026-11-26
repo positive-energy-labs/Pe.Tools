@@ -15,7 +15,7 @@ import {
   type SessionRef,
   type SessionView,
   type RunRef,
-} from "../../../packages/agent-contracts/src/pea-session.ts";
+} from "@pe/agent-contracts/pea-session";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
 import type { RunBindingEvent } from "../src/engine/run-binding.ts";
 import { openEngine, type EngineOptions, type SessionEngine } from "../src/engine/engine.ts";

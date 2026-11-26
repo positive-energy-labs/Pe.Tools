@@ -9,7 +9,7 @@ import {
   type SessionRef,
   type SessionRow,
   type SessionView,
-} from "../../../../packages/agent-contracts/src/pea-session.ts";
+} from "@pe/agent-contracts/pea-session";
 import * as Wire from "./wire.ts";
 
 type Thread = typeof Wire.Thread.Type;

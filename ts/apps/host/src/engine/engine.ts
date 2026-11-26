@@ -10,7 +10,7 @@ import {
   type RunRef,
   type SessionRow,
   type SessionView,
-} from "../../../../packages/agent-contracts/src/pea-session.ts";
+} from "@pe/agent-contracts/pea-session";
 import { connectT3 } from "./rpc.ts";
 import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
 import type { RunBindingFeed } from "./run-binding.ts";
@@ -395,14 +395,16 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
     };
     if (!input.session || !state) {
       const project = yield* ensureProject();
+      const modelSelection = options.model ?? project.defaultModelSelection;
+      if (!modelSelection)
+        return refuse("refused", "Pick a model in settings before starting a session.");
       const launched = yield* rpc["orchestration.launchThread"]({
         commandId,
         threadId: stableId("session", commandId),
         creationSource: "web",
         projectId: project.id,
         title: input.text.trim().slice(0, 100) || "Pea",
-        modelSelection: options.model ??
-          project.defaultModelSelection ?? { instanceId: "codex", model: "gpt-5.4" },
+        modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
         workspaceStrategy: { type: "root" },
