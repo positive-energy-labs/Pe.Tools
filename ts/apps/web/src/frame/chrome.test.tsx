@@ -28,6 +28,7 @@ const probe = route({
       title: "Summary",
       purpose: "Read the summary",
       body: "scroll",
+      read: coreRead,
       draw: () => scrollBody(null),
     },
     results: {
@@ -52,6 +53,7 @@ type Case = {
   roster?: State;
   folded?: string[];
   failure?: string;
+  detail?: string;
   problem?: string;
   absent?: boolean;
   readiness?: ReturnType<BandMount["readiness"]>["kind"];
@@ -79,17 +81,43 @@ const cases: Case[] = [
     says: null,
   },
   {
-    label: "the only Probe result is folded and the other read failed",
+    label: "the core pane is folded and the roster remains available",
     core: "refused",
     roster: "ready",
-    folded: ["results"],
-    says: null,
+    folded: ["summary"],
+    says: "Some information for Probe didn’t load.",
+    detail: "read failed",
+  },
+  {
+    label: "the core pane and every result are folded",
+    core: "refused",
+    roster: "ready",
+    folded: ["summary", "results"],
+    says: "Probe couldn’t load the information it needs.",
+    detail: "read failed",
+  },
+  {
+    label: "the core pane is folded when saved Work fails",
+    roster: "ready",
+    folded: ["summary"],
+    failure: "WorkFeedFailed",
+    readiness: "blocked",
+    says: "Probe couldn’t load saved changes. Editing is unavailable.",
+    detail: "WorkFeedFailed",
   },
   {
     label: "Pea’s context request failed",
     pea: true,
     core: "refused",
     says: null,
+  },
+  {
+    label: "Pea’s context request failed with both panes folded",
+    pea: true,
+    core: "refused",
+    folded: ["threads", "chat"],
+    says: "Pea couldn’t load connection information.",
+    detail: "read failed",
   },
   {
     label: "Probe can still show an earlier result",
@@ -164,7 +192,7 @@ const cases: Case[] = [
 
 test.each(cases)(
   "$label",
-  ({ pea, core, roster, folded = [], failure, problem, absent, readiness, says }) => {
+  ({ pea, core, roster, folded = [], failure, problem, absent, readiness, says, detail }) => {
     const { spec } = pea ? chat : probe;
     const mount = mountTypedRoute(
       probe,
@@ -199,5 +227,7 @@ test.each(cases)(
       folded,
     );
     expect(status.says).toBe(says);
+    if (detail) expect(status.detail).toContain(detail);
+    if (!says) expect(status.detail).toBeNull();
   },
 );

@@ -33,7 +33,7 @@ import { AttentionDocument } from "@pe/kit/lang/attention";
 import { Notes } from "#/route/slots/findings/notes.tsx";
 import { PointerCite } from "#/shell/pointer-list.tsx";
 import { typedSubjectDoor } from "#/shell/typed-mount.ts";
-import { absentLine, failureLine } from "#/shell/reading-line";
+import { failureLine } from "#/shell/reading-line";
 import { RouteBand } from "#/navigation/route-controls";
 import { leasesView } from "#/route/view-bridge";
 import { PlaceView } from "#/shell/kernel-root";
@@ -138,14 +138,6 @@ export function TypedChrome({
         <HistoryControls owner={mount} document={null} recorded={recorded} />
       </>
     ) : null);
-  const failure = mount.failure();
-  const visiblePanes = orderedPanes(spec.panes).filter(
-    ([id, pane]) => (!pane.when || active(pane.when)) && !frame.solution.folded.includes(id),
-  );
-  const corePane = visiblePanes.find(([, pane]) => spec.core && pane.read === spec.core)?.[0];
-  const hasPaneData = visiblePanes.some(
-    ([, pane]) => pane.read && "value" in mount.value(pane.read),
-  );
   // A route without a host view lease publishes nothing.
   const doc =
     (currentTarget?.kind === "document" ? currentTarget.key : null) ?? `${spec.key}:unbound`;
@@ -202,35 +194,29 @@ export function TypedChrome({
                 Object.entries(spec.panes).map(([id, p]) => [
                   id,
                   (pane) => {
-                    const value = p.read ? mount.value(p.read) : undefined;
-                    const workFailed = id === corePane ? failure : null;
+                    const core = spec.core && p.read === spec.core ? mount.value(spec.core) : null;
+                    const workFailed = id === status.corePane ? status.workFailure : null;
                     // 5fde6a90 repeated the refusal in every pane. One cause can starve several
                     // panes, so each still gets a line and only the core pane explains the cause.
-                    const waitingOnCore =
-                      value?.state === "refused" && p.read === spec.core && id !== corePane;
-                    let body: ReactNode = null;
-                    if (!value || "value" in value) {
-                      body = mount.draw(id, (ctx) => (
-                        <TypedPane mount={mount} id={id} ctx={ctx} />
-                      )) as ReactNode;
-                    } else if (!workFailed) {
-                      body = waitingOnCore ? (
+                    const waitingOnCore = core?.state === "refused" && id !== status.corePane;
+                    let body: ReactNode;
+                    if (waitingOnCore) {
+                      body = (
                         <div data-reading="refused">
                           <OutcomeLine kind="advisory" label={`Waiting on ${spec.name}.`} />
                         </div>
-                      ) : (
-                        absentLine(value)
                       );
+                    } else if (workFailed && core && !("value" in core)) {
+                      body = null;
+                    } else {
+                      body = mount.draw(id, (ctx) => (
+                        <TypedPane mount={mount} id={id} ctx={ctx} />
+                      )) as ReactNode;
                     }
                     return pane(
                       workFailed ? (
                         <>
-                          {failureLine(
-                            hasPaneData
-                              ? `${spec.name} couldn’t load saved changes. Editing is unavailable.`
-                              : `${spec.name} couldn’t load saved changes.`,
-                            workFailed,
-                          )}
+                          {failureLine(workFailed.label, workFailed.detail)}
                           {body}
                         </>
                       ) : (
@@ -273,7 +259,7 @@ type BandMount = Pick<
   owner(): { absent: boolean } | undefined;
 };
 
-/** Report route-wide status. Work failures and core refusals belong to the panes. */
+/** Place Work failures and core refusals on the first visible core pane, with the band as fallback. */
 export function bandStatus(mount: BandMount, folded: readonly string[]) {
   const { spec } = mount;
   const page = mount.page.read();
@@ -298,18 +284,35 @@ export function bandStatus(mount: BandMount, folded: readonly string[]) {
     .filter(Boolean)
     .join("\n");
   const blocked = !!failure || refused || stale || readiness.kind === "blocked";
-  const hasPaneData = Object.entries(spec.panes).some(([id, pane]) => {
-    if (folded.includes(id) || (pane.when && !gateActive(pane.when, page, spec.subject?.field)))
-      return false;
+  const visiblePanes = orderedPanes(spec.panes).filter(
+    ([id, pane]) =>
+      !folded.includes(id) && (!pane.when || gateActive(pane.when, page, spec.subject?.field)),
+  );
+  const corePane = visiblePanes.find(([, pane]) => spec.core && pane.read === spec.core)?.[0];
+  const hasPaneData = visiblePanes.some(([, pane]) => {
     const read = pane.read ?? spec.core;
     return read && "value" in mount.value(read);
   });
   const pea = spec.key === "chat";
   const name = spec.name;
+  const workFailure = failure
+    ? {
+        label: visiblePanes.some(([, pane]) => pane.read && "value" in mount.value(pane.read))
+          ? `${name} couldn’t load saved changes. Editing is unavailable.`
+          : `${name} couldn’t load saved changes.`,
+        detail: failure,
+      }
+    : null;
+  const coreReading = spec.core ? mount.value(spec.core) : null;
+  const coreRefusal = coreReading?.state === "refused" ? reasonOf(coreReading) : null;
+  const placement = { kind: readiness.kind, corePane, workFailure, subjectNotice };
   let says: string | null = null;
-  if (failure || (spec.core && mount.value(spec.core).state === "refused"))
-    return { kind: readiness.kind, says, blocked, detail: null, subjectNotice };
-  if (refused)
+  if (workFailure || coreRefusal) {
+    if (corePane) return { ...placement, says, blocked: true, detail: null };
+    if (workFailure)
+      return { ...placement, says: workFailure.label, blocked: true, detail: workFailure.detail };
+  }
+  if (refused || coreRefusal)
     says = pea
       ? "Pea couldn’t load connection information."
       : hasPaneData
@@ -338,12 +341,14 @@ export function bandStatus(mount: BandMount, folded: readonly string[]) {
   else if (mount.owner()?.absent) says = "There are no saved changes yet.";
   else if (problem) says = `Editing is unavailable in ${name}.`;
   return {
-    kind: readiness.kind,
+    ...placement,
     says,
-    blocked,
+    blocked: blocked || !!coreRefusal,
     detail:
-      blocked || (problem && readiness.kind === "ready" && !mount.owner()?.absent) ? detail : null,
-    subjectNotice,
+      coreRefusal ??
+      (blocked || (problem && readiness.kind === "ready" && !mount.owner()?.absent)
+        ? detail
+        : null),
   };
 }
 
