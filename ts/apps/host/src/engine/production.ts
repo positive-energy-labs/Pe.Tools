@@ -1,0 +1,65 @@
+import { randomBytes } from "node:crypto";
+import { join } from "node:path";
+import { Effect, Schema } from "effect";
+import { resolveKey } from "@pe/host-contracts/shared-keys";
+import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
+import { hostOwnership, hostState } from "../host-ownership.ts";
+import { RunRegistry } from "../run-registry.ts";
+import { registerT3ProviderHomes } from "../t3-provider-homes.ts";
+import { openEngine } from "./engine.ts";
+import { attachRunBinding } from "./run-binding.ts";
+
+const managedClaude = "pea-claude";
+const providerSettings = Schema.Struct({
+  providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
+});
+
+export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (hostBaseUrl: string) {
+  const machine = hostState();
+  const runs = yield* RunRegistry;
+  const openai = resolveKey(undefined, "openai.api-key", machine);
+  const anthropic = resolveKey(undefined, "anthropic.api-key", machine);
+  const exchangeSecret = randomBytes(32).toString("base64url");
+  // These are Pe-authored provider configuration homes. The sidecar database and runtime are foreign.
+  const codexHome = join(machine.state, "t3-provider-homes", "codex");
+  const claudeHome = join(machine.state, "t3-provider-homes", "claude");
+  const providerHomes = yield* registerT3ProviderHomes({
+    codexHome,
+    claudeHome,
+    codexAuth: "value" in openai ? "firm-key" : "personal",
+    sourceRoot: hostOwnership.sourceRoot,
+    hostBaseUrl,
+  });
+  const engine = yield* openEngine({
+    baseDir: join(machine.state, "t3"),
+    workspaceRoot: machine.agent,
+    env: {
+      CODEX_HOME: codexHome,
+      CLAUDE_CONFIG_DIR: claudeHome,
+      [T3_CONTEXT_SECRET_VARIABLE]: exchangeSecret,
+      ...("value" in openai ? { OPENAI_API_KEY: openai.value } : {}),
+      ...("value" in anthropic ? { ANTHROPIC_API_KEY: anthropic.value } : {}),
+    },
+    bindRuns: (feed) =>
+      attachRunBinding(feed, exchangeSecret).pipe(Effect.provideService(RunRegistry, runs)),
+  });
+  const { providerInstances } = yield* engine.settings
+    .getSettings()
+    .pipe(Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)));
+  if (!Object.hasOwn(providerInstances, managedClaude)) {
+    // The native MCP configuration is Pe-owned. Keep it on a dedicated provider instance.
+    yield* engine.settings.updateSettings({
+      patch: {},
+      providerInstanceMutation: {
+        operation: "create",
+        instanceId: managedClaude,
+        instance: {
+          driver: "claudeAgent",
+          displayName: "Pea Claude",
+          config: { homePath: claudeHome, launchArgs: providerHomes.claudeLaunchArgs },
+        },
+      },
+    });
+  }
+  return engine;
+});

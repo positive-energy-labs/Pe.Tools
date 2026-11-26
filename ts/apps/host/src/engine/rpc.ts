@@ -2,6 +2,7 @@ import { NodeSocket } from "@effect/platform-node";
 import { Effect, Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
+import type { T3SettingsClient } from "./agent-settings.ts";
 import { LaunchReceipt, Project, Projection, ShellFrame, ThreadFrame } from "./wire.ts";
 
 const sequence = Schema.optionalKey(Schema.Int);
@@ -15,19 +16,9 @@ const SettingsUpdate = Schema.Struct({
   patch: Schema.Record(Schema.String, Schema.Json),
   providerInstanceMutation: Schema.optionalKey(Schema.Json),
 });
-export class T3SettingsFailure extends Schema.TaggedError<T3SettingsFailure>()(
-  "T3SettingsFailure",
-  {
-    operation: Schema.Literals(["get", "update"]),
-  },
-) {}
-export interface T3SettingsClient {
-  getSettings(): Effect.Effect<unknown, T3SettingsFailure>;
-  updateSettings(input: {
-    patch: unknown;
-    providerInstanceMutation?: unknown;
-  }): Effect.Effect<unknown, T3SettingsFailure>;
-}
+class T3SettingsFailure extends Schema.TaggedError<T3SettingsFailure>()("T3SettingsFailure", {
+  operation: Schema.Literals(["get", "update"]),
+}) {}
 const rpcs = RpcGroup.make(
   Rpc.make("orchestration.subscribeShell", {
     payload: { afterSequence: sequence },
@@ -92,7 +83,11 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
         headers: { authorization: `Bearer ${sidecar.bearer}` },
         maxPayload: 64 * 1024 * 1024,
       });
-      if (recordFrame) ws.on("message", (frame) => recordFrame(frame.toString()));
+      if (recordFrame)
+        ws.on("message", (frame) => {
+          const bytes = Array.isArray(frame) ? Buffer.concat(frame) : Buffer.from(frame);
+          recordFrame(bytes.toString("utf8"));
+        });
       return ws;
     }),
   );
@@ -101,7 +96,7 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
     Effect.provide(RpcSerialization.layerJson),
   );
   const rpc = yield* RpcClient.make(rpcs).pipe(Effect.provideService(RpcClient.Protocol, protocol));
-  const settings: T3SettingsClient = {
+  const settings: T3SettingsClient<T3SettingsFailure> = {
     getSettings: () =>
       rpc["server.getSettings"]({}).pipe(
         Effect.timeout("10 seconds"),
@@ -118,5 +113,3 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
   };
   return { ...rpc, settings };
 });
-
-export type T3Rpc = Effect.Success<ReturnType<typeof connectT3>>;

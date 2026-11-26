@@ -11,6 +11,7 @@ const nullableId = Schema.NullOr(id);
 const optional = Schema.optionalKey;
 const date = Schema.DateTimeUtcFromString;
 const ordinal = Schema.Int;
+const NativeRef = Schema.Struct({ driver: id, nativeId: nullableId });
 const status = Schema.Union([RunPhase, Schema.Literals(["preparing", "rolled_back"])]);
 const itemStatus = Schema.Literals([
   "idle",
@@ -55,11 +56,12 @@ export const Thread = Schema.Struct({
   forkedFrom: Schema.NullOr(
     Schema.Union([
       Schema.Struct({ type: Schema.Literal("run"), threadId: SessionRef, runId: id }),
-      Schema.Struct({ type: Schema.Literals(["node", "provider_thread"]) }),
+      Schema.Struct({ type: Schema.Literal("node"), nodeId: id }),
+      Schema.Struct({ type: Schema.Literal("provider_thread") }),
     ]),
   ),
 });
-export const Background = Schema.Struct({
+const Background = Schema.Struct({
   taskId: id,
   description: optional(Schema.String),
   command: optional(Schema.String),
@@ -108,6 +110,13 @@ export const Run = Schema.Struct({
   activeAttemptId: nullableId,
   rootNodeId: nullableId,
 });
+export const Attempt = Schema.Struct({
+  id,
+  runId: id,
+  nativeThreadId: optional(id),
+  providerThreadId: id,
+  providerTurnId: nullableId,
+});
 export const Message = Schema.Struct({
   id,
   runId: nullableId,
@@ -124,6 +133,7 @@ export const TurnItem = Schema.Struct({
   type: id,
   status: itemStatus,
   title: Schema.NullOr(Schema.String),
+  nativeItemRef: Schema.NullOr(NativeRef),
   text: optional(Schema.String),
   streaming: optional(Schema.Boolean),
   messageId: optional(id),
@@ -133,7 +143,7 @@ export const TurnItem = Schema.Struct({
   message: optional(Schema.String),
   steps: optional(Schema.Array(Schema.Struct({ text: Schema.String, status: Schema.String }))),
   requestId: optional(id),
-  toolName: optional(Schema.String),
+  toolName: optional(Schema.NullOr(Schema.String)),
   input: optional(Schema.Json),
   output: optional(Schema.Json),
   result: optional(Schema.Json),
@@ -170,7 +180,7 @@ export const ProviderThread = Schema.Struct({
   appThreadId: Schema.NullOr(SessionRef),
   status: Schema.String,
   firstRunOrdinal: Schema.NullOr(ordinal),
-  nativeThreadRef: Schema.NullOr(Schema.Unknown),
+  nativeThreadRef: Schema.NullOr(NativeRef),
   contextUsage: optional(
     Schema.NullOr(
       Schema.Struct({
@@ -183,6 +193,9 @@ export const ProviderThread = Schema.Struct({
 export const ProviderTurn = Schema.Struct({
   id,
   runAttemptId: nullableId,
+  providerThreadId: id,
+  nativeThreadRef: optional(NativeRef),
+  nativeTurnRef: Schema.NullOr(NativeRef),
   tokenUsage: optional(
     Schema.Struct({ usedTokens: Schema.Number, maxTokens: optional(Schema.NullOr(Schema.Number)) }),
   ),
@@ -195,6 +208,7 @@ export const RuntimeRequest = Schema.Struct({
 export const Projection = Schema.Struct({
   thread: Thread,
   runs: Schema.Array(Run),
+  attempts: Schema.Array(Attempt),
   messages: Schema.Array(Message),
   subagents: Schema.Array(Subagent),
   providerThreads: Schema.Array(ProviderThread),

@@ -63,11 +63,9 @@ import { eligibleThreads, threadHistory } from "./thread-history.ts";
 import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
 import { createContributionContent, createPeRoutes, type HostWork } from "./pe-routes.ts";
-import { openEngine } from "./engine/engine.ts";
+import type { SessionEngine } from "./engine/engine.ts";
 import { observeEngine } from "./engine/host.ts";
-import { resolveKey } from "@pe/host-contracts/shared-keys";
-import { join } from "node:path";
-import { AgentSettingsDoor, makeAgentSettingsDoor } from "./engine/agent-settings.ts";
+import { AgentSettingsDoor } from "./engine/agent-settings.ts";
 
 /** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */
 const missingTelemetry = (): ReceiptExporter => {
@@ -83,7 +81,7 @@ function* hostPeRoutes(
   hostWork?: HostWork,
   captures?: ObservationFiles,
   telemetry: ReceiptExporter = missingTelemetry(),
-  agentEngine?: "t3",
+  engine?: SessionEngine,
 ) {
   const runtime = yield* Effect.context<never>();
   // Promise-shaped route callbacks share the route scope, including in-flight bridge reads.
@@ -107,20 +105,6 @@ function* hostPeRoutes(
   const sourceRoot = hostOwnership.sourceRoot;
   // Host startup prepares this fixed machine-state directory before any harness can spawn.
   const worldRoot = hostState().agent;
-  const engine = yield* Effect.gen(function* () {
-    if (agentEngine !== "t3") return;
-    const machine = hostState();
-    const openai = resolveKey(undefined, "openai.api-key", machine);
-    const anthropic = resolveKey(undefined, "anthropic.api-key", machine);
-    return yield* openEngine({
-      baseDir: join(machine.state, "t3"),
-      workspaceRoot: worldRoot,
-      env: {
-        ...("value" in openai ? { OPENAI_API_KEY: openai.value } : {}),
-        ...("value" in anthropic ? { ANTHROPIC_API_KEY: anthropic.value } : {}),
-      },
-    });
-  });
   // Unbound is a working state (ADR 0037 rule 2): the host starts, and the feed says where it looked.
   const rootsOwner = acquireContentRoots();
   yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
@@ -547,7 +531,6 @@ function* hostPeRoutes(
   };
   return {
     providers,
-    engine,
     threads,
     routes,
     catalog,

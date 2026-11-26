@@ -71,7 +71,7 @@ export type SessionRow = typeof SessionRow.Type;
 
 const itemBase = { ref: ItemRef, run: RunRef };
 const streamingItem = { ...itemBase, text: Schema.String, streaming: Schema.Boolean };
-export const ToolOutput = Schema.Json;
+const ToolOutput = Schema.Json;
 export const Item = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("user"),
@@ -142,7 +142,7 @@ export const SessionView = Schema.Struct({
 });
 export type SessionView = typeof SessionView.Type;
 
-export const Refusal = Schema.Literals(["stale", "missing", "closed", "unavailable", "refused"]);
+const Refusal = Schema.Literals(["stale", "missing", "closed", "unavailable", "refused"]);
 export const Outcome = <A extends Schema.Constraint>(value: A) =>
   Schema.Union([
     Schema.Struct({ ok: Schema.Literal(true), value }),

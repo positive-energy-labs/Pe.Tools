@@ -1,4 +1,6 @@
 import { makeHostPeRoutes } from "./pe-services.ts";
+import { AgentSettingsDoor, makeAgentSettingsDoor } from "./engine/agent-settings.ts";
+import { openHostEngine } from "./engine/production.ts";
 import { Option, Stream } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -454,19 +456,8 @@ export const peRoutesLayer = (
       const runs = yield* RunRegistry;
       const captures = Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore));
       const telemetry = yield* ReceiptExport;
-      const {
-        providers,
-        engine,
-        threads,
-        routes,
-        catalog,
-        machineSpec,
-        register,
-        plugins,
-        tasks,
-        shell,
-        inventoryInput,
-      } = yield* makeHostPeRoutes(
+      const engine = agentEngine === "t3" ? yield* openHostEngine(hostBaseUrl) : undefined;
+      const mount = makeHostPeRoutes(
         hostBaseUrl,
         bridge,
         runs,
@@ -476,8 +467,24 @@ export const peRoutesLayer = (
         hostWork,
         captures,
         telemetry,
-        agentEngine,
+        engine,
       );
+      const {
+        providers,
+        threads,
+        routes,
+        catalog,
+        machineSpec,
+        register,
+        plugins,
+        tasks,
+        shell,
+        inventoryInput,
+      } = yield* engine
+        ? mount.pipe(
+            Effect.provideService(AgentSettingsDoor, yield* makeAgentSettingsDoor(engine.settings)),
+          )
+        : mount;
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
       const machineContext = yield* Layer.build(
         MachineOwner.layer(machineSpec.sources, machineSpec.options),

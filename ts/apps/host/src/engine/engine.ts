@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { normalize } from "node:path";
-import { Effect, FiberSet, Schema, Stream } from "effect";
+import { Effect, FiberSet, Schema, type Scope, Stream } from "effect";
 import {
   PeContext,
   QueuedRef,
@@ -12,8 +12,10 @@ import {
   type SessionView,
 } from "../../../../packages/agent-contracts/src/pea-session.ts";
 import { connectT3 } from "./rpc.ts";
+import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
+import type { RunBindingFeed } from "./run-binding.ts";
 import { startSidecar } from "./sidecar.ts";
-import { active, sessionRow, ThreadView, type ViewChange } from "./view.ts";
+import { sessionRow, ThreadView, type ViewChange } from "./view.ts";
 import type * as Wire from "./wire.ts";
 
 export interface EngineOptions {
@@ -22,7 +24,13 @@ export interface EngineOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly model?: typeof Wire.ModelSelection.Type;
   readonly recordFrame?: (frame: string) => void;
-  readonly closeWriteAuthority?: (runs: readonly RunRef[]) => Effect.Effect<void>;
+  readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
+    {
+      closePeRunAuthority(ref: RunRef): void;
+    },
+    never,
+    Scope.Scope
+  >;
 }
 
 type Observed<T> = (value: T | { readonly error: string }) => void;
@@ -84,6 +92,73 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
   const rpc = yield* connectT3(sidecar, options.recordFrame);
   const observers = yield* FiberSet.make();
   const observe = yield* FiberSet.runtime(observers)();
+  const binding = options.bindRuns ? makeBindingFeed() : undefined;
+  const authority = binding ? yield* options.bindRuns!(binding.feed) : undefined;
+  // Only active work needs an authority feed. A settled watcher can be evicted to admit new work.
+  const boundThreads = new Map<SessionRef, { active: boolean; release(): void }>();
+  const watchBinding = (ref: SessionRef, isActive: boolean) => {
+    if (!binding) return;
+    const existing = boundThreads.get(ref);
+    if (existing) {
+      existing.active = isActive;
+      return;
+    }
+    if (!isActive) return;
+    if (boundThreads.size >= 64) {
+      const evict = [...boundThreads].find(([, observer]) => !observer.active);
+      if (!evict) return;
+      evict[1].release();
+      boundThreads.delete(evict[0]);
+    }
+    let afterSequence: number | undefined;
+    const projection = new BindingProjection(
+      ref,
+      binding.publish,
+      (childId, parent, childActive) => {
+        binding.publish({ kind: "thread-lineage", thread: childId, parent });
+        watchBinding(childId, childActive);
+      },
+    );
+    const run = Effect.suspend(() =>
+      rpc["orchestration.subscribeThread"]({
+        threadId: ref,
+        ...(afterSequence === undefined ? {} : { afterSequence }),
+      }).pipe(
+        Stream.runForEach(
+          Effect.fn("T3Engine.bindingFrame")(function* (frame) {
+            if (frame.kind === "snapshot") {
+              projection.load(frame.projection);
+              afterSequence = frame.snapshotSequence;
+            } else if (
+              frame.kind === "event" &&
+              (afterSequence === undefined || frame.sequence > afterSequence)
+            ) {
+              yield* projection.apply(frame.event);
+              afterSequence = frame.sequence;
+            }
+          }),
+        ),
+      ),
+    );
+    const fiber = observe(
+      run.pipe(
+        Effect.catchTag("SchemaError", () =>
+          Effect.sync(() => {
+            afterSequence = undefined;
+          }),
+        ),
+        Effect.ignore,
+        Effect.andThen(waitBeforeRetry),
+        Effect.forever,
+      ),
+    );
+    boundThreads.set(ref, {
+      active: isActive,
+      release: () => {
+        fiber.interruptUnsafe();
+      },
+    });
+  };
   const threads = new Map<SessionRef, typeof Wire.ShellThread.Type>();
   const projects = new Map<string, typeof Wire.Project.Type>();
   const rosterObservers = new Set<Observed<readonly SessionRow[]>>();
@@ -159,9 +234,14 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
         : frame.kind === "thread.updated"
           ? [frame.thread]
           : [];
-    for (const thread of changed)
+    for (const thread of changed) {
+      watchBinding(
+        thread.id,
+        thread.activeRunId !== null || !!thread.pendingBackgroundTasks?.length,
+      );
       if (thread.pendingRuntimeRequest)
         yield* requestRefusal(thread.id, thread.pendingRuntimeRequest);
+    }
   });
   const firstShell = yield* rpc["orchestration.subscribeShell"]({}).pipe(
     Stream.runHead,
@@ -328,6 +408,7 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
         workspaceStrategy: { type: "root" },
         initialMessage: message,
       }).pipe(Effect.timeout("20 seconds"));
+      watchBinding(launched.threadId, true);
       return findSent(launched.threadId, new ThreadView(launched.projection));
     }
     const session = input.session;
@@ -409,19 +490,30 @@ export const openEngine = Effect.fn("T3Engine.open")(function* (options: EngineO
     });
     if (!(yield* collect(before, run.id)))
       return refuse("stale", "The active run changed while locating its children");
-    // S3 closes Pe write authority for this exact run tree here, before any provider interrupt.
-    yield* options.closeWriteAuthority?.(stopped) ?? Effect.void;
+    // Close Pe write authority for this exact run tree before any provider interrupt.
+    for (const ref of stopped) authority?.closePeRunAuthority(ref);
     const current = yield* view(input.session);
     if (current.activeRun?.id !== run.id)
       return refuse("stale", "The active run changed before Stop");
-    yield* dispatch({
-      type: "run.interrupt",
-      commandId: stableId("stop", input.session, run.id),
-      threadId: input.session,
-      runId: run.id,
-      holdQueue: true,
-    });
-    return ok({ stopped });
+    const interrupt = (ref: RunRef) =>
+      dispatch({
+        type: "run.interrupt",
+        commandId: stableId("stop", ref.thread, ref.turn),
+        threadId: ref.thread,
+        runId: ref.turn,
+        // At the pin holdQueue also stops thread-wide delegated cohorts. Pe Stop owns these run IDs.
+        holdQueue: false,
+      });
+    const root = stopped[0]!;
+    yield* interrupt(root);
+    const acknowledged = [root];
+    for (const ref of stopped.slice(1)) {
+      const child = yield* view(ref.thread);
+      if (child.activeRun?.id !== ref.turn) continue;
+      yield* interrupt(ref);
+      acknowledged.push(ref);
+    }
+    return ok({ stopped: acknowledged });
   });
 
   const forkSession = Effect.fn("T3Engine.fork")(function* (
