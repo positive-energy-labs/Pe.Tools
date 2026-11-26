@@ -1,5 +1,5 @@
 [data-r4-desk] {
-  padding: 26px var(--gutter) var(--gutter);
+  padding: var(--gutter);
 }
 
 [data-r4-block] {
