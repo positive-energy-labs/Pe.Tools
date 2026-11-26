@@ -10,6 +10,7 @@ export type RequestPrincipal =
 
 export interface InvocationContext {
   readonly hostBaseUrl?: string;
+  readonly signal?: AbortSignal;
   readonly beforeTool?: (name: string) => Promise<void>;
   readonly principal?: RequestPrincipal;
   /** The host-minted caller of the request this context serves (host side only). */

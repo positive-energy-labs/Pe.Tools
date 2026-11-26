@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { ResourceConnectionOwner } from "./request-services.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import { readSessionScope } from "./sdk-session.ts";
-import { Deferred, Effect, Option } from "effect";
+import { Deferred, Effect, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   BRIDGE_PATH,
@@ -12,7 +12,12 @@ import {
   HOST_RUNTIME_SERVICE_QUERY,
 } from "@pe/host-contracts/contracts";
 import { hostOwnership } from "./host-ownership.ts";
-import { withInvocationContext, type RequestPrincipal } from "@pe/runtime/context";
+import {
+  T3_CONTEXT_PATH,
+  T3_CONTEXT_SECRET_HEADER,
+  withInvocationContext,
+  type RequestPrincipal,
+} from "@pe/runtime/context";
 import {
   receiptReasonCodeSchema,
   type AdmissionRefusalCode,
@@ -21,10 +26,12 @@ import {
   type ReceiptFact,
 } from "@pe/agent-contracts";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
+import { T3ContextRequest } from "@pe/mcps/server";
 import {
   admitRequest,
   callerOf,
   browserContextHeaders,
+  exchangeT3Context,
   mintBrowserContext,
   REFUSAL_HEADER,
   type RoutePermission,
@@ -257,6 +264,8 @@ export async function readRequestIdentity(
       }
     }
     const isRemote = result.principal.kind !== "local" || !!credential;
+    if (method === "POST" && pathname === T3_CONTEXT_PATH && (isRemote || browser))
+      return refuse("identity.local-only", "The T3 context exchange admits local MCP processes.");
     if (
       isRemote &&
       (matchPeRoute(method, pathname)?.route.localOnly ||
@@ -360,7 +369,7 @@ function requestPermission(path: string, method: string): RoutePermission {
   const declared = matchPeRoute(method === "HEAD" ? "GET" : method, path);
   if (declared) return declared.route.permission;
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return "read";
-  if (path === "/mcp") return "mcp";
+  if (path === "/mcp" || (method === "POST" && path === T3_CONTEXT_PATH)) return "mcp";
   if (path === "/admin/shutdown" || path === "/admin/window") return "service";
   if (method === "POST" && (path === "/host/update" || path === "/host/update/automatic"))
     return "admin";
@@ -420,7 +429,42 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
         );
         if ("refusal" in identity) {
           countRefusal(options.telemetry, identity.refusal.code);
-          return HttpServerResponse.jsonUnsafe(identity, { status: 403 });
+          return HttpServerResponse.jsonUnsafe(identity, {
+            status: 403,
+            headers: { [REFUSAL_HEADER]: identity.refusal.code },
+          });
+        }
+        if (request.method === "POST" && request.originalUrl.split("?")[0] === T3_CONTEXT_PATH) {
+          const body = yield* request.json.pipe(
+            Effect.flatMap(
+              Schema.decodeUnknownEffect(T3ContextRequest, { onExcessProperty: "error" }),
+            ),
+            Effect.result,
+          );
+          if (body._tag === "Failure")
+            return HttpServerResponse.jsonUnsafe(
+              { message: "Invalid T3 call identity." },
+              { status: 400 },
+            );
+          const exchange = yield* exchangeT3Context(
+            request.headers[T3_CONTEXT_SECRET_HEADER] ?? "",
+            body.success,
+          ).pipe(Effect.result);
+          if (exchange._tag === "Failure") {
+            const { code, detail } = exchange.failure;
+            if (code === "t3.disabled") return HttpServerResponse.empty({ status: 404 });
+            countRefusal(options.telemetry, code);
+            return HttpServerResponse.jsonUnsafe(
+              { refusal: { code, detail } },
+              {
+                status: code === "context.unknown" ? 403 : 409,
+                headers: { [REFUSAL_HEADER]: code },
+              },
+            );
+          }
+          return HttpServerResponse.jsonUnsafe(exchange.success, {
+            headers: { "cache-control": "no-store" },
+          });
         }
         const admission = yield* Effect.try({
           try: () => admittedRequestIdentity(identity.caller, readSessionScope(request.headers)),

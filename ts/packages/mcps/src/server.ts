@@ -1,11 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { withInvocationContext, type InvocationContext } from "@pe/runtime/context";
+import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { Effect, Schema } from "effect";
 /** Pea's tool registration shared by stdio and HTTP transports. */
 import { McpServer, type CallToolResult, type ServerContext } from "@modelcontextprotocol/server";
 import { peaProductTools } from "./pea/index.ts";
 import { peaAgentInstructions } from "./pea/instructions.ts";
 import { capResultText } from "./shared/spill.ts";
 import type { McpTool } from "./shared/tool.ts";
+
+const id = Schema.NonEmptyString;
+export const T3ContextRequest = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("claude-startup"), thread: id }),
+  Schema.Struct({ kind: Schema.Literal("claude"), thread: id, toolUse: id }),
+  Schema.Struct({ kind: Schema.Literal("codex"), thread: id, turn: id }),
+]);
+export type T3ContextRequest = typeof T3ContextRequest.Type;
+
+type CallBinding = (meta: unknown) => Effect.Effect<Record<string, string>, Error>;
 
 /** A tool result as MCP content: model output parts when the tool shapes them, else JSON text. */
 export function toContent(tool: McpTool, result: unknown): CallToolResult {
@@ -36,26 +48,38 @@ export function toContent(tool: McpTool, result: unknown): CallToolResult {
   return { content: [{ type: "text", text: capResultText(tool.id, result, text) }] };
 }
 
-export async function createPeaMcpServer(context: InvocationContext): Promise<McpServer> {
+export async function createPeaMcpServer(
+  context: InvocationContext,
+  bindCall?: CallBinding,
+): Promise<McpServer> {
   const bound = { ...context, headers: Object.freeze({ ...context.headers }) };
   const server = new McpServer(
     { name: "pea", version: "0.0.0" },
     { instructions: peaAgentInstructions },
   );
-  const calls = new Map<string | number, string>();
+  const calls = new Map<string, string>();
   for (const tool of Object.values(peaProductTools))
     server.registerTool(
       tool.id,
       { description: tool.description, inputSchema: tool.inputSchema },
-      (input: unknown, ctx: ServerContext) =>
-        withInvocationContext(bound, async (): Promise<CallToolResult> => {
-          try {
+      async (input: unknown, ctx: ServerContext): Promise<CallToolResult> => {
+        const { id: requestId, signal, _meta } = ctx.mcpReq;
+        try {
+          signal.throwIfAborted();
+          // The SDK owns the request and cancellation outside Effect.
+          // effect-edge: als-crossing
+          const binding = bindCall
+            ? await Effect.runPromise(bindCall(_meta), { signal })
+            : undefined;
+          const headers = { ...bound.headers, ...binding };
+          return await withInvocationContext({ ...bound, headers, signal }, async () => {
             await bound.beforeTool?.(tool.id);
-            const requestId = ctx.mcpReq.id;
-            let id = calls.get(requestId);
+            signal.throwIfAborted();
+            const key = JSON.stringify([headers[HOST_CONTEXT_HEADER], requestId]);
+            let id = calls.get(key);
             if (!id) {
               id = randomUUID();
-              calls.set(requestId, id);
+              calls.set(key, id);
             }
             return toContent(
               tool,
@@ -65,15 +89,16 @@ export async function createPeaMcpServer(context: InvocationContext): Promise<Mc
                 mcp: { extra: { requestId } },
               }),
             );
-          } catch (error) {
-            return {
-              isError: true,
-              content: [
-                { type: "text", text: error instanceof Error ? error.message : String(error) },
-              ],
-            };
-          }
-        }),
+          });
+        } catch (error) {
+          return {
+            isError: true,
+            content: [
+              { type: "text", text: error instanceof Error ? error.message : String(error) },
+            ],
+          };
+        }
+      },
     );
   return server;
 }
