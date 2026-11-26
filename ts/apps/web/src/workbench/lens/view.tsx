@@ -1,21 +1,26 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { ArrowDown } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
-import { useWorkbench } from "#/workbench/provider";
 import { annotation } from "#/components/anatomy";
 import { Moments } from "../moments";
 import { EmptyState, emptyMark } from "@pe/kit/lang/empty";
 import { toTurns } from "./moments";
 import { TurnPeek } from "./peek";
 import { useLensModel } from "./model";
-import type { ChatState } from "@pe/agent-contracts/chat-state";
+import type { SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
+import type { ChatMessage } from "../transcript";
 
-export function Lens({ state }: { state: ChatState }) {
+export function Lens({
+  session,
+  messages,
+  open,
+}: {
+  session?: SessionView;
+  messages: ChatMessage[];
+  open: (ref: SessionRef) => void;
+}) {
   const {
-    messages,
     moments,
-    showEmpty,
-    cache,
     frameRef,
     scrollerRef,
     chatRef,
@@ -26,57 +31,47 @@ export function Lens({ state }: { state: ChatState }) {
     registerMoment,
     goTo,
     awayFromTail,
-  } = useLensModel({ state });
+  } = useLensModel(messages);
   const laneRef = useRef<HTMLDivElement>(null);
   const turns = toTurns(moments);
-  const { updateThread, threads } = useWorkbench();
-  const updateRead = useRef(updateThread);
-  updateRead.current = updateThread;
-  const observedRevision = useRef<number | undefined>(undefined);
-  let seenSeq = 0;
-  for (let index = state.events.length - 1; index >= 0; index--) {
-    const event = state.events[index]!;
-    if (event.kind === "turn_end" || event.kind === "error") {
-      seenSeq = event.seq;
-      break;
-    }
-  }
-  const summary = threads.find(
-    (thread) => thread.id === state.id && thread.activity.lastSeq >= seenSeq,
-  );
-  const observed = summary ?? (state.activity.lastSeq >= seenSeq ? state : undefined);
-  observedRevision.current = observed?.lifecycle.revision;
-  const readReady = observed !== undefined;
-  useEffect(() => {
-    const scroller = scrollerRef.current;
-    if (!scroller || !state.id || !readReady) return;
-    const expectedRevision = observedRevision.current;
-    let acknowledged = false;
-    const read = () => {
-      if (
-        acknowledged ||
-        document.visibilityState !== "visible" ||
-        scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight > 40
-      )
-        return;
-      acknowledged = true;
-      void updateRead.current(state.id, { expectedRevision, readSeq: seenSeq });
-    };
-    const timer = setTimeout(read, 300);
-    scroller.addEventListener("scroll", read);
-    document.addEventListener("visibilitychange", read);
-    return () => {
-      clearTimeout(timer);
-      scroller.removeEventListener("scroll", read);
-      document.removeEventListener("visibilitychange", read);
-    };
-  }, [readReady, scrollerRef, seenSeq, state.id]);
-
   return (
     <div {...annotation("frame")} ref={frameRef}>
       <div {...annotation("scroller")} ref={scrollerRef}>
         <div {...annotation("chat")} ref={chatRef}>
-          {showEmpty ? (
+          {session?.lineage.parent ? (
+            <Button
+              kind="quiet"
+              label="Parent session"
+              onClick={() => open(session.lineage.parent!)}
+            >
+              Parent session
+            </Button>
+          ) : null}
+          {session?.children.length ? (
+            <ul aria-label="Child sessions" className="hairline-rows">
+              {session.children.map((child) => (
+                <li key={child.ref} className="flex items-center justify-between gap-2">
+                  <Button kind="quiet" label={child.title} onClick={() => open(child.ref)}>
+                    {child.title}
+                  </Button>
+                  <span>
+                    {child.kind} · {child.phase}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {session?.background.length ? (
+            <ul aria-label="Background tasks" className="hairline-rows">
+              {session.background.map((task) => (
+                <li key={task.id} className="flex justify-between gap-2">
+                  <span>{task.title}</span>
+                  <span>{task.phase}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {!messages.length ? (
             <div className="grid min-h-[60vh] place-content-center justify-items-center gap-1.5 px-6 text-center">
               <h1 className={emptyMark()} data-tone="pea">
                 Pea
@@ -89,8 +84,8 @@ export function Lens({ state }: { state: ChatState }) {
           <Moments
             messages={messages}
             register={registerMoment}
-            harness={state.harness}
-            thread={state.id}
+            harness={session?.model.provider ?? ""}
+            thread={session?.ref}
           />
         </div>
       </div>
@@ -111,7 +106,6 @@ export function Lens({ state }: { state: ChatState }) {
               data-key={turn.first}
               data-index={index}
               {...annotation("dial-band")}
-              data-delta={cache.changed.size > 0 && index === turns.length - 1 ? "" : undefined}
               ref={(el) => {
                 if (el) bandRefs.current.set(turn.first, el);
                 else bandRefs.current.delete(turn.first);

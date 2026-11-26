@@ -1,7 +1,4 @@
-import { EmptyState } from "@pe/kit/lang/empty";
-import type { Item, SessionView } from "@pe/agent-contracts/pea-session";
 import { deepEqual } from "@tanstack/react-router";
-import { EndpointError } from "./endpoint-error";
 import {
   Component,
   memo,
@@ -32,20 +29,19 @@ import {
 import { useCurrentThreadView } from "./thread-view";
 import {
   readRecord,
-  skillInvocation,
   toolDetail,
   toolOutputForDisplay,
   type ChatMessage,
   type ChatPart,
   type ToolCall,
   formatBytes,
-} from "@pe/agent-contracts/chat-state";
+} from "./transcript";
 import { actionCall, proposedRecord } from "./chat-plugins";
 import { ActionLine, ProposedLine } from "./record-lines";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
 import { PressContent } from "@pe/kit/anatomy/press-content";
-import { FactChip, FileChip, MentionChip } from "@pe/kit/lang/chip";
+import { FileChip, MentionChip } from "@pe/kit/lang/chip";
 import { mentionWord } from "#/workbench/mention-kind";
 import { isPdf, openPdf } from "./open-pdf";
 import { Thumbnail } from "./thumbnail";
@@ -109,7 +105,7 @@ export const Moments = memo(function Moments({
   register: RegisterMoment;
   /** The thread the turns belong to; without it, element ids stay plain text. */
   thread?: string;
-  /** The thread's harness: one thread is one ACP session on one harness, so it answered every Pea turn. */
+  /** The thread's harness: the provider that produced this transcript. */
   harness: string;
 }) {
   const groups = transcriptSegments(messages);
@@ -166,13 +162,9 @@ const Moment = memo(
     if (message.role === "system")
       return (
         <MomentSection message={message} register={register}>
-          {message.failure ? (
-            <EndpointError message={message.failure.message} failure={message.failure} />
-          ) : (
-            <p className="t-small text-ink-2">
-              {message.parts.map((part) => (part.type === "text" ? part.text : "")).join(" ")}
-            </p>
-          )}
+          <p role="status" className="t-small text-ink-2">
+            {message.parts.map((part) => (part.type === "text" ? part.text : "")).join(" ")}
+          </p>
         </MomentSection>
       );
     return (
@@ -278,12 +270,11 @@ function UserMoment({ message, head }: { message: ChatMessage; head: ReactNode }
   const attachments = message.parts.flatMap((part) =>
     part.type === "image" || part.type === "file" ? [part] : [],
   );
-  const skill = skillInvocation(text);
   return (
     <ConversationBody role="user">
       {head}
       <div className="ml-auto flex w-fit max-w-[76%] flex-col items-end gap-1.5">
-        {attachments.length > 0 || message.mentions ? (
+        {attachments.length > 0 || message.attachmentCount || message.mentions?.length ? (
           <div className="flex flex-wrap items-end justify-end gap-1.5">
             {/* What Pea received with the turn; the `@Title` tokens in the text stay plain. */}
             {message.mentions?.map((mention) => (
@@ -296,24 +287,19 @@ function UserMoment({ message, head }: { message: ChatMessage; head: ReactNode }
                 takenAt={mention.takenAt}
               />
             ))}
+            {message.attachmentCount ? (
+              <span>
+                {message.attachmentCount}{" "}
+                {message.attachmentCount === 1 ? "attachment" : "attachments"}
+              </span>
+            ) : null}
             {attachments.map((part, index) => (
               <Attachment key={index} part={part} />
             ))}
           </div>
         ) : null}
 
-        {text ? (
-          <MessageBubble>
-            {skill ? (
-              <span className="inline-flex flex-wrap items-baseline gap-1.5">
-                <FactChip title={`Ran the ${skill.name} skill`}>/{skill.name}</FactChip>
-                {skill.args ? <span>{skill.args}</span> : null}
-              </span>
-            ) : (
-              text
-            )}
-          </MessageBubble>
-        ) : null}
+        {text ? <MessageBubble>{text}</MessageBubble> : null}
       </div>
     </ConversationBody>
   );
@@ -693,90 +679,3 @@ const ToolCallPart = memo(
   },
   (prev, next) => deepEqual(prev, next),
 );
-
-export function SessionMoments({ session }: { session?: SessionView }) {
-  if (!session?.items.length)
-    return (
-      <EmptyState story="scope" exit="ask below or choose a thread">
-        No messages yet
-      </EmptyState>
-    );
-
-  return session.items.map((item, index, items) => (
-    <SessionMoment
-      key={item.ref}
-      item={item}
-      provider={session.model.provider}
-      continued={items[index - 1]?.kind === item.kind}
-    />
-  ));
-}
-
-function SessionMoment({
-  item,
-  provider,
-  continued,
-}: {
-  item: Item;
-  provider: string;
-  continued: boolean;
-}) {
-  switch (item.kind) {
-    case "user":
-    case "assistant": {
-      const role = item.kind;
-      return (
-        <ConversationBody role={role}>
-          {continued ? null : <MessageHead role={role} harness={provider} />}
-          {role === "user" ? (
-            <MessageBubble>
-              {item.text ? <Markdown text={item.text} /> : null}
-              {item.attachments.length ? (
-                <span>
-                  {item.attachments.length}{" "}
-                  {item.attachments.length === 1 ? "attachment" : "attachments"}
-                </span>
-              ) : null}
-            </MessageBubble>
-          ) : (
-            <Markdown text={item.text} />
-          )}
-        </ConversationBody>
-      );
-    }
-    case "reasoning":
-      return (
-        <details>
-          <summary>Reasoning</summary>
-          <Markdown text={item.text} />
-        </details>
-      );
-    case "plan":
-      return (
-        <ul aria-label="Plan">
-          {item.steps.map((step, index) => (
-            <li key={index}>
-              {step.done ? "✓ " : "○ "}
-              {step.text}
-            </li>
-          ))}
-        </ul>
-      );
-    case "notice":
-      return <p role="status">{item.text}</p>;
-    case "tool":
-      return (
-        <details>
-          <summary>
-            {item.title} <ToolStatus state={item.phase === "running" ? "working" : item.phase} />
-          </summary>
-          {item.input === undefined ? null : (
-            <Code code={stringify(item.input)} lang="json" title="in" />
-          )}
-          {item.output === undefined ? null : (
-            <Code code={stringify(item.output)} lang="json" title="out" />
-          )}
-        </details>
-      );
-  }
-}

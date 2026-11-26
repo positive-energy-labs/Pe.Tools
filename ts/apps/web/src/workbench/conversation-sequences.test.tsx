@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { harnessEventSchema } from "@pe/agent-contracts";
-import type { ChatMessage } from "@pe/agent-contracts/chat-state";
-import { emptyChatState, selectMessages } from "@pe/agent-contracts/chat-state";
+import { ItemRef } from "@pe/agent-contracts/pea-session";
+import { CHAT_SEEDS } from "#/design-system/chat-examples";
+import { sessionMessages, type ChatMessage } from "./transcript";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { type CallPart } from "./conversation-sequences";
@@ -96,25 +96,13 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-test("a classified turn error survives the event projection and discloses its raw body", () => {
-  const failure = {
-    kind: "billing",
-    message: "billing: Out of credit or billing limit reached.",
-    raw: '{"error":{"type":"insufficient_quota"}}',
-  };
-  const event = harnessEventSchema.parse({
-    seq: 1,
-    at: "2026-10-12T12:00:00Z",
-    kind: "error",
-    turnId: "turn",
-    message: failure.message,
-    failure,
+test("a session notice appears as a status line outside the assistant transcript", () => {
+  const messages = sessionMessages({
+    ...CHAT_SEEDS.new.work,
+    items: [{ kind: "notice", ref: ItemRef.make("notice"), text: "Provider connection closed" }],
   });
-  show(selectMessages({ ...emptyChatState(), events: [event] }));
-  expect(screen.getByText(failure.message)).toBeTruthy();
-  expect(screen.queryByText(failure.raw)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Raw error" }));
-  expect(screen.getByText(failure.raw)).toBeTruthy();
+  show(messages);
+  expect(screen.getByRole("status").textContent).toBe("Provider connection closed");
 });
 
 test("folding leaves images, diagrams, proposals and receipts visible outside details", () => {

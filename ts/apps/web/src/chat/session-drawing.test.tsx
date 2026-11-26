@@ -26,6 +26,7 @@ import type { ChatHandle } from "./route";
 
 const door = vi.hoisted(() => vi.fn());
 vi.mock("#/host/pe-client", () => ({ peClient: { call: door } }));
+vi.mock("#/machine/os-notices", () => ({ useThreadPresence() {} }));
 
 afterEach(() => {
   cleanup();

@@ -1,3 +1,6 @@
+import type { DocumentKey } from "@pe/agent-contracts";
+import { useShellNavigation } from "#/shell/kernel-root";
+import { useHeadWorks } from "./head-works";
 import { useMemo, useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { type CellGroup, type CellLike } from "@pe/agent-contracts";
@@ -300,4 +303,19 @@ function GroupRow({
       ) : null}
     </div>
   );
+}
+
+export function DocumentProposalHead({
+  documentKey,
+  subject,
+}: {
+  documentKey: DocumentKey | null;
+  subject: string;
+}) {
+  const navigation = useShellNavigation();
+  const works = useHeadWorks(documentKey, subject, {
+    // A review lands on the open tab and retains the person's chosen system.
+    open: (place) => void navigation?.open(place.route, place.page, place.carry, true),
+  });
+  return <ProposalHead asks={[]} works={works} />;
 }

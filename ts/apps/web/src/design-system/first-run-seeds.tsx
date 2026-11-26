@@ -1,132 +1,61 @@
-/**
- * First run, drawn from seeded providers: a brand-new install through each step to a working
- * turn, and the selected-provider repair. Nothing here reaches a host.
- */
 import { useState } from "react";
-import type { Provider } from "@pe/agent-contracts";
-
-import { FirstOpenCard, ProviderRepair } from "#/chat/first-open";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { SettingsBody } from "#/machine/body";
 import { UpdateGroup } from "#/machine/update";
 import { MACHINE_SEEDS } from "../machine/open-examples";
-import type { Login, ProvidersState } from "#/workbench/provider/providers";
-
+import { AgentSettingsForm } from "#/machine/agent-settings";
+import type { AgentSettingsField, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
 import { Demo } from "./exhibit";
 
-const provider = (
-  id: "claude" | "codex",
-  name: string,
-  readiness: Provider["readiness"],
-): Provider => ({
-  id,
-  harness: id,
-  name,
-  auth: { kind: "subscription" },
-  readiness,
-  models: [],
-  traits: [],
-  probedAt: "2026-10-13T09:00:00.000Z",
-});
-
-const MISSING = (name: string, cli: string): Provider["readiness"] => ({
-  state: "refused",
-  step: "installed",
-  message: `${name} is not installed: no ${cli}.exe in its installer's folder or on your PATH.`,
-});
-const SIGNED_OUT = (name: string): Provider["readiness"] => ({
-  state: "refused",
-  step: "signed-in",
-  message: `${name} is not signed in (Not logged in).`,
-});
-
-const claudeMissing = provider("claude", "Claude Code", MISSING("Claude Code", "claude"));
-const codexMissing = provider("codex", "Codex", MISSING("Codex", "codex"));
-
-type Seed = { providers: Provider[]; login?: Record<string, Login>; repair?: string };
-
-const SEEDS = {
-  "fresh install": { providers: [claudeMissing, codexMissing] },
-  "installing…": {
-    providers: [claudeMissing, codexMissing],
-    login: { codex: { state: "opening" } },
-  },
-  "console open": {
-    providers: [claudeMissing, codexMissing],
-    login: { codex: { state: "open", probedAt: "2026-10-13T09:00:00.000Z" } },
-  },
-  "console failed": {
-    providers: [claudeMissing, codexMissing],
-    login: {
-      codex: {
-        state: "failed",
-        message: "Could not open the Codex installer console: spawn cmd.exe ENOENT",
+const fieldDefaults = {
+  description: null,
+  choices: [],
+  secret: false,
+  hidden: false,
+} satisfies Partial<AgentSettingsField>;
+const example: AgentSettingsSnapshot = {
+  spec: {
+    source: { tag: "fixture", commit: "fixture" },
+    general: [
+      {
+        ...fieldDefaults,
+        driver: null,
+        path: ["continueThreadsAfterServerUpdate"],
+        type: "boolean",
+        title: "Continue threads after server update",
+        default: true,
       },
-    },
-  },
-  "installed, signed out": {
-    providers: [
-      provider("claude", "Claude Code", SIGNED_OUT("Claude Code")),
-      provider("codex", "Codex", SIGNED_OUT("Codex")),
     ],
-    login: { claude: { state: "open", probedAt: "2026-10-13T09:00:00.000Z" } },
-  },
-  "login expired": {
-    providers: [
-      provider("claude", "Claude Code", { state: "ready" }),
-      provider("codex", "Codex", {
-        state: "refused",
-        step: "signed-in",
-        message: "Codex sign-in expired. Sign in again.",
-      }),
+    drivers: [
+      {
+        driver: "codex",
+        label: "Codex",
+        fields: [
+          {
+            ...fieldDefaults,
+            driver: "codex",
+            path: ["binaryPath"],
+            type: "string",
+            title: "Binary path",
+            default: "",
+          },
+        ],
+      },
     ],
-    repair: "codex",
   },
-} satisfies Record<string, Seed>;
-
-type SeedName = keyof typeof SEEDS;
-
-const noop = () => {};
-const seeded = (seed: Seed): ProvidersState =>
-  ({
-    list: seed.providers,
-    error: undefined,
-    login: seed.login ?? {},
-    probe: noop,
-    openLogin: noop,
-    add: noop,
-    remove: noop,
-  }) as unknown as ProvidersState;
+  values: {},
+  instances: [{ id: "codex", driver: "codex", label: "codex", values: {} }],
+};
 
 export function FirstRunSeedsDemo() {
-  const [name, setName] = useState<SeedName>("fresh install");
-  const seed: Seed = SEEDS[name];
-  const providers = seeded(seed);
-  const repairing = seed.repair
-    ? seed.providers.find((item) => item.id === seed.repair)
-    : undefined;
   return (
     <Demo
-      label="First run · provider repair"
-      consumers="chat/composer.tsx (first-open card and selected-provider repair), machine/pea.tsx"
-      spec="A brand-new install reaches a working turn through the composer alone: the card names what each harness lacks and its one press; a press says what it is doing under its row; a failure names its reason. A login that expires mid-session reads expired on the selected provider, with its repair beside Send."
+      label="Agent settings"
+      consumers="machine/agent-settings.tsx"
+      spec="The Settings group renders agent defaults and provider instances from one host-supplied field projection."
     >
-      <Switcher
-        ariaLabel="first-run seed"
-        value={name}
-        onChange={setName}
-        options={(Object.keys(SEEDS) as SeedName[]).map((value) => ({
-          value,
-          label: value,
-          title: `the ${value} moment`,
-        }))}
-      />
       <div data-surface="page" className="w-[520px]">
-        {repairing ? (
-          <ProviderRepair provider={repairing} providers={providers} />
-        ) : (
-          <FirstOpenCard providers={providers} origin="http://127.0.0.1:5180" />
-        )}
+        <AgentSettingsForm snapshot={example} disabled apply={async () => {}} />
       </div>
     </Demo>
   );

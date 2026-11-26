@@ -1,16 +1,6 @@
-// The draft's attachments, headless: admit (size and count limits), read (text or base64), drag.
+// The draft's attachments, headless: admit by size and count, then stage through the composer.
 // Wire `fileInputProps` to a hidden input, `dropProps` to the drop box, `pasteHandler` to the field.
-import {
-  useEffect,
-  useRef,
-  useState,
-  type ClipboardEvent,
-  type Dispatch,
-  type DragEvent,
-  type SetStateAction,
-} from "react";
-import type { PromptAttachment } from "@pe/agent-contracts";
-import type { ChatDraft } from "#/workbench/prompt";
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 
 // ponytail: our own ceiling, 5 MB a file and 10 a message; the model provider's limit is the real
 // authority. Raise these when a provider accepts more and users hit them.
@@ -37,53 +27,8 @@ function admitFiles(files: File[], held: number): { admitted: File[]; refusal?: 
   return { admitted, refusal: reasons.length ? `Not added: ${reasons.join("; ")}` : undefined };
 }
 
-async function readAttachment(file: File): Promise<PromptAttachment> {
-  const textual =
-    file.type.startsWith("text/") ||
-    /\.(md|txt|json|jsonc|csv|tsv|ts|tsx|js|jsx|cs|py|rb|go|rs|java|yaml|yml|toml|xml|html|css)$/i.test(
-      file.name,
-    );
-  if (textual) {
-    return {
-      name: file.name,
-      mimeType: file.type || "text/plain",
-      size: file.size,
-      text: await file.text(),
-    };
-  }
-  return {
-    name: file.name,
-    mimeType: file.type || "application/octet-stream",
-    size: file.size,
-    data: base64FromBuffer(await file.arrayBuffer()),
-  };
-}
-
-function base64FromBuffer(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
-}
-
 const carriesFiles = (event: DragEvent) =>
   Array.from(event.dataTransfer?.types ?? []).includes("Files");
-
-export function useAttachments(draft: ChatDraft, setDraft: Dispatch<SetStateAction<ChatDraft>>) {
-  const { attachments } = draft;
-  return {
-    ...useFileIntake(attachments.length, async (admitted) => {
-      const next = await Promise.all(admitted.map(readAttachment));
-      setDraft((previous) => ({ ...previous, attachments: [...previous.attachments, ...next] }));
-    }),
-    attachments,
-    remove: (index: number) =>
-      setDraft((previous) => ({
-        ...previous,
-        attachments: previous.attachments.filter((_, position) => position !== index),
-      })),
-  };
-}
 
 export function useFileIntake(held: number, accept: (files: File[]) => Promise<void> | void) {
   const input = useRef<HTMLInputElement>(null);

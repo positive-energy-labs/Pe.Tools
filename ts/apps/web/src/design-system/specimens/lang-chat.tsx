@@ -1,6 +1,6 @@
-import { ThreadsSidebar } from "#/chat/threads-sidebar";
-import { demoThreads } from "#/workbench/thread-navigation";
-import { emptyChatState } from "@pe/agent-contracts/chat-state";
+import { SessionList } from "#/chat/threads-sidebar";
+import { CHAT_SEED_THREADS } from "../chat-examples";
+import { DateTime } from "effect";
 import {
   Composer,
   ComposerFrame,
@@ -9,50 +9,11 @@ import {
   MessageHead,
   ToolStatus,
 } from "#/components/lang/conversation";
-import { useState } from "react";
 import { ArrowUp, GitFork, Paperclip } from "lucide-react";
-import { Ladder } from "#/route/ladder";
-import { ProviderMark } from "#/components/lang/provider-mark";
 import { Button } from "@pe/kit/lang/button";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { Pane } from "@pe/kit/lang/pane";
 import { SpecimenFrame } from "./recipe-grid";
-
-/** The composer's picker: provider › model › effort › fast, one rung each. */
-function PickerSpecimen() {
-  const [model, setModel] = useState("Opus 5.5");
-  const [effort, setEffort] = useState("high");
-  const [fast, setFast] = useState("fast");
-  const rung = (key: string, now: string, set: (id: string) => void, ids: string[]) => ({
-    key,
-    label: now,
-    placeholder: `choose ${key}`,
-    options: ids.map((id) => ({ id, label: id })),
-    picked: (id: string) => id === now,
-    pick: set,
-  });
-  return (
-    <Ladder
-      face="control"
-      mark={<ProviderMark harness="claude" />}
-      openOn="model"
-      closeOn={["effort"]}
-      levels={[
-        {
-          key: "provider",
-          label: "Claude",
-          placeholder: "choose a provider",
-          options: [{ id: "Claude", label: "Claude", sub: "● ready" }],
-          picked: () => true,
-          pick: () => {},
-        },
-        rung("model", model, setModel, ["Opus 5.5", "Sonnet 5.5"]),
-        rung("effort", effort, setEffort, ["low", "medium", "high"]),
-        { ...rung("speed", fast, setFast, ["fast", "not fast"]), silent: fast === "not fast" },
-      ]}
-    />
-  );
-}
 
 export function LangChatSpecimens() {
   return (
@@ -71,22 +32,17 @@ export function LangChatSpecimens() {
       <SpecimenFrame name="Thread list" importPath="@pe/kit/lang/list-view">
         <div className="h-80 w-80">
           <Pane title="Threads" ground="artifact" scroll="clip" flush>
-            <ThreadsSidebar
-              threads={
-                demoThreads({
-                  ...emptyChatState(),
-                  id: "example",
-                  title: "Coordinate the Level 2 supply air path",
-                }) as never
-              }
-              currentThreadId="example"
-              providers={[]}
-              onSelect={() => {}}
-              onFork={() => {}}
-              onRename={() => {}}
-              onDelete={() => {}}
-              onUpdate={async () => true}
-              onNewTarget={() => {}}
+            <SessionList
+              rows={CHAT_SEED_THREADS.map(({ id, title, updatedAt }) => ({
+                ref: id,
+                root: id,
+                title,
+                updatedAt: DateTime.makeUnsafe(updatedAt),
+                kind: "thread",
+                phase: "idle",
+                archived: false,
+              }))}
+              onPick={() => {}}
             />
           </Pane>
         </div>
@@ -117,8 +73,7 @@ export function LangChatSpecimens() {
           <ComposerFrame>
             <Composer
               aria-label="Specimen message"
-              placeholder="Ask Pea, or type / for a skill"
-              pickers={<PickerSpecimen />}
+              placeholder="Ask Pea; @ to point at a thing"
               tools={<span>Ready</span>}
               fork={<Button kind="framed" icon={GitFork} label="Fork this thread" />}
               attach={<Button kind="framed" icon={Paperclip} label="Attach files" />}

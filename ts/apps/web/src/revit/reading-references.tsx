@@ -6,7 +6,7 @@ import {
   scheduleReadingSchema,
   type ActionReceipt,
 } from "@pe/agent-contracts";
-import { readRecord } from "@pe/agent-contracts/chat-state";
+import { readRecord } from "#/workbench/transcript";
 import { FactChip } from "@pe/kit/lang/chip";
 import type { RevitElementReference } from "@pe/kit/lang/revit-target";
 import { useRouteFixture } from "@pe/web-kernel/route/activity";

@@ -9,31 +9,26 @@ import {
 } from "@pe/agent-contracts/pea-session";
 import { Schema } from "effect";
 import * as Atom from "effect/reactivity/Atom";
-import { useEnvironmentAccess } from "#/host/environment-state";
-import { previousOf, useReading } from "#/host/resource-state";
+import { useEnvironmentReading } from "#/host/environment-state";
+import { previousOf } from "#/host/resource-state";
 import { peReadings } from "#/host/resource-stream";
 
-const rosterRequest = { kind: "agent-sessions" } as const;
 const decodeRoster = Schema.decodeUnknownOption(Schema.Array(SessionRow));
 const decodeSession = Schema.decodeUnknownOption(SessionView);
 const decodeItem = Schema.decodeUnknownOption(SessionItemUpdate);
 
 export function useSessionRoster() {
-  const { remote } = useEnvironmentAccess();
-  const reading = useReading(remote ? rosterRequest : null, peReadings);
+  const { reading } = useEnvironmentReading({ kind: "agent-sessions" });
   const observed = previousOf(reading);
   const result = useMemo(() => decodeRoster(observed), [observed]);
-  const rows = result._tag === "Some" ? result.value : undefined;
-  // ADR 0040: delete engine selection at cutover.
-  const engine =
-    !remote || (reading.state === "failed" && reading.message === "The session engine is disabled")
-      ? "acp"
-      : rows || reading.state === "ready"
-        ? "t3"
-        : reading.state === "failed"
-          ? "unavailable"
-          : "loading";
-  return { engine, rows: rows ?? [], reading };
+  if (result._tag === "Some") return { rows: result.value, reading };
+  return {
+    rows: [],
+    reading:
+      reading.state === "ready"
+        ? { state: "failed" as const, message: "The session roster could not be read" }
+        : reading,
+  };
 }
 
 const absent = Atom.make<Reading<SessionView>>({ state: "absent" });
@@ -111,4 +106,11 @@ const family = Atom.family((session: SessionRef) =>
 
 export const sessionAtom = (session: SessionRef | undefined) =>
   session ? family(session) : absent;
-export const useSession = (session: SessionRef | undefined) => useAtomValue(sessionAtom(session));
+export function useSession(session: SessionRef | undefined) {
+  const { remote, reading } = useEnvironmentReading<SessionView>(
+    null,
+    session ? `agent-session:${session}` : "agent-session",
+  );
+  const live = useAtomValue(sessionAtom(remote ? session : undefined));
+  return remote ? live : reading;
+}
