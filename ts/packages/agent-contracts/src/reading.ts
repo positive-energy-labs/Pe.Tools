@@ -11,6 +11,8 @@ import { sdkSessionSelectionSchema } from "./sdk-session.ts";
  * captures are Reading kinds, not nouns. A Reading never writes into Work.
  */
 import { z } from "zod";
+import { Schema } from "effect";
+import { AgentSessionReading } from "./pea-session.ts";
 export { shellActSchema, shellActResultSchema } from "./shell-state.ts";
 import { appliedScopeSchema } from "./families.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
@@ -111,7 +113,7 @@ export type HoldingsReadingResult =
 
 export type SdkReading = z.infer<typeof sdkReadingSchema>;
 
-export const readingRequestSchema = z.discriminatedUnion("kind", [
+const legacyReadingRequest = z.discriminatedUnion("kind", [
   /** Every thread's remembered documents and unfinished Work, one owner-backed batch. */
   z.strictObject({ kind: z.literal("thread-work") }),
   z.strictObject({ kind: z.literal("machine") }),
@@ -239,6 +241,11 @@ export type RetainedReadingEnvelope = z.infer<typeof retainedReadingEnvelopeSche
  * product adds nothing here by hand.
  */
 export interface ProductReadings {}
+// The resource multiplexer still accepts Zod decoders. Session requests are owned by Effect Schema.
+export const readingRequestSchema = z.union([
+  ...legacyReadingRequest.options,
+  z.custom<typeof AgentSessionReading.Type>(Schema.is(AgentSessionReading)),
+]);
 export type ReadingRequest =
   | z.infer<typeof readingRequestSchema>
   | ProductReadings[keyof ProductReadings];

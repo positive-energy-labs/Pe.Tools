@@ -221,6 +221,7 @@ export const hostProgram = (
         }),
       );
       const open = process.argv.includes("--open");
+      const agentEngine = process.argv.includes("--agent-engine=t3") ? ("t3" as const) : undefined;
       const showTray = process.argv.includes("--show-tray");
       if (showTray && hostOwnership.lane !== "installed")
         throw Error("Use tools/dev-tray.ps1 to show the checkout tray.");
@@ -288,11 +289,16 @@ export const hostProgram = (
         updateReader,
         receipts: telemetry,
         webRoot: resolveWebRoot(),
+        agentEngine,
       });
 
       yield* Effect.forkScoped(
         Deferred.await(latch).pipe(
-          Effect.andThen(Effect.sync(() => setTimeout(() => process.exit(0), 5_000).unref())),
+          Effect.andThen(
+            Effect.sync(() =>
+              setTimeout(() => process.exit(0), agentEngine ? 22_000 : 5_000).unref(),
+            ),
+          ),
         ),
       );
 
@@ -437,6 +443,7 @@ export const peRoutesLayer = (
   share?: MachineShareAdapter,
   hostWork?: HostWork,
   invocation?: PeInvocationFactory,
+  agentEngine?: "t3",
 ) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
@@ -449,6 +456,7 @@ export const peRoutesLayer = (
       const telemetry = yield* ReceiptExport;
       const {
         providers,
+        engine,
         threads,
         routes,
         catalog,
@@ -468,6 +476,7 @@ export const peRoutesLayer = (
         hostWork,
         captures,
         telemetry,
+        agentEngine,
       );
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
       const machineContext = yield* Layer.build(
@@ -549,6 +558,7 @@ export const peRoutesLayer = (
         router,
         handlers,
         Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext)),
+        engine,
       );
     }),
   ).pipe(Layer.provide(httpProblems));

@@ -1,4 +1,6 @@
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
+import { sessionDoor } from "./engine/host.ts";
+import type { SessionEngine } from "./engine/engine.ts";
 import {
   contentRootsReady,
   ContentHomeUnavailable,
@@ -1208,6 +1210,7 @@ export const addPeHttpRoutes = (
     >
   >,
   inputs?: HostInputContext["Service"],
+  engine?: SessionEngine,
 ) =>
   Effect.gen(function* () {
     for (const route of Object.values(peRoutes)) {
@@ -1232,6 +1235,7 @@ export const addPeHttpRoutes = (
             });
           const denied = historicalPeRefusal(inputs, request.method, id);
           if (denied) return yield* denied;
+          if (id.startsWith("agent-session.")) return yield* sessionDoor(engine, id);
           let failure: import("@pe/host-internal/request-contracts").DoorFailure | undefined;
           const response = yield* HttpEffect.fromWebHandler((web) =>
             servePeRoute(web, (req) =>

@@ -85,3 +85,20 @@ export { valueReadRequest, valueReadResponse } from "./value.ts";
 
 export { blobRefSchema, blobUploadSchema } from "./blob-ref.ts";
 export { placesFileSchema } from "./places.ts";
+
+// The HTTP door table uses Zod. Keep these adapters over the session schemas.
+import { Schema } from "effect";
+import {
+  CancelInput,
+  CancelOutcome,
+  ForkInput,
+  ForkOutcome,
+  SendInput,
+  SendOutcome,
+} from "./pea-session.ts";
+export const sessionSendInput = z.custom<typeof SendInput.Type>(Schema.is(SendInput));
+export const sessionCancelInput = z.custom<typeof CancelInput.Type>(Schema.is(CancelInput));
+export const sessionForkInput = z.custom<typeof ForkInput.Type>(Schema.is(ForkInput));
+export const sessionSendOutcome = z.custom<typeof SendOutcome.Type>(Schema.is(SendOutcome));
+export const sessionCancelOutcome = z.custom<typeof CancelOutcome.Type>(Schema.is(CancelOutcome));
+export const sessionForkOutcome = z.custom<typeof ForkOutcome.Type>(Schema.is(ForkOutcome));

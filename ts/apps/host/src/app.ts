@@ -285,6 +285,7 @@ export interface HttpLiveOptions {
   readonly receipts?: ReceiptExporter;
   /** Built SPA directory, or null to skip static serving (dev/vite). */
   readonly webRoot: string | null;
+  readonly agentEngine?: "t3";
   /** Route registrations for the host-owned route surface; tests inject their own. */
   readonly routeRegistrations?: Parameters<typeof peRoutesLayer>[0];
   /** Test sentinel for the complete Revit/SDK/proxy composition. */
@@ -412,7 +413,13 @@ function liveHttpLive(options: HttpLiveOptions) {
         adminShutdownRoute,
         adminWindowRoute,
         updateRoutes,
-        peRoutesLayer(options.routeRegistrations, share, work, reads.invocation),
+        peRoutesLayer(
+          options.routeRegistrations,
+          share,
+          work,
+          reads.invocation,
+          options.agentEngine,
+        ),
         demoRoutes(),
         webUrl
           ? HttpRouter.add(...requireHostMount("GET", "/*", "Reading").address, (req) =>
