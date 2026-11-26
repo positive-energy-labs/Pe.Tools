@@ -6,7 +6,7 @@ import type { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { Button } from "@pe/kit/lang/button";
 import { Input, Label } from "@pe/kit/lang/input";
 import { peClient } from "#/host/pe-client";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { PidChip } from "#/components/lang/process";
 import { hostAdmin } from "#/host/machine";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -25,29 +25,35 @@ export function HostGroup({
   stale: boolean;
 }) {
   const capability = useSurfaceHost();
-  const [said, setSaid] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ text: string; detail?: string } | null>(null);
   const host = machine.host;
   if (!host)
     return (
-      <p data-tone="caution">
-        Host identity unread{machine.legs.host?.error ? `: ${machine.legs.host.error}` : "."}
-      </p>
+      <OutcomeLine
+        kind="advisory"
+        label="Tools can’t identify this computer. Check the connection."
+        detail={machine.legs.host?.error}
+      />
     );
   const refusal = fixture
     ? SEED_REFUSAL
     : stale
-      ? "The host is not answering."
+      ? "Settings are out of date. This action is unavailable."
       : surface !== "tray" || !capability.native
-        ? "Host lifecycle controls need this native tray's service token."
+        ? "Use the Tools tray to open a window or quit Tools."
         : null;
   const run = (verb: "window" | "shutdown") =>
-    void hostAdmin(verb).then(setSaid, (caught: unknown) => setSaid(String(caught)));
+    void hostAdmin(verb).then(
+      (detail) =>
+        setSaid({ text: verb === "window" ? "Opening a window." : "Closing Tools.", detail }),
+      (caught: unknown) => setSaid({ text: "The action didn’t finish.", detail: message(caught) }),
+    );
   return (
-    <div className="flex flex-col gap-2" aria-label="Host runtime">
+    <div className="flex flex-col gap-2" aria-label="Tools build information">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-semibold">Pe.Tools</span>
         <span className="face-mono">
-          {host.version} · {host.payload}
+          {host.version} · {host.payload === "installed" ? "Installed" : "Development build"}
         </span>
         <PidChip pid={host.process.pid} />
         <span className="text-ink-2">up {uptimeWords(host.uptimeSeconds)}</span>
@@ -60,25 +66,31 @@ export function HostGroup({
       </p>
       {host.redirectionTrust === "enforced" && (
         <p data-tone="caution">
-          Windows RedirectionGuard is enforced on this host (inherited from its launcher): harness
-          CLIs it starts cannot traverse user junctions.
+          Windows RedirectionGuard is active. Command-line tools that Pea starts cannot follow
+          folder junctions created by users.
         </p>
       )}
-      {host.runtimeRefusal && <p data-tone="caution">{host.runtimeRefusal}</p>}
+      {host.runtimeRefusal && (
+        <OutcomeLine
+          kind="advisory"
+          label="This copy of Tools couldn’t connect to Revit."
+          detail={host.runtimeRefusal}
+        />
+      )}
       <div className="flex flex-wrap gap-2">
         <Button label="open window" refusal={refusal} onClick={() => run("window")}>
           open window
         </Button>
         <Button
-          label="quit host"
-          reason="Stop this host; every Revit keeps running."
+          label="Quit Tools"
+          reason="Quits Tools and leaves Revit running."
           refusal={refusal}
           onClick={() => run("shutdown")}
         >
-          quit host
+          Quit Tools
         </Button>
       </div>
-      {said && <OutcomeLine kind="advisory" label={said} />}
+      {said && <OutcomeLine kind="advisory" label={said.text} detail={said.detail} />}
     </div>
   );
 }
@@ -101,7 +113,7 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
   const [status, setStatus] = useState<HomesStatus | null>(null);
   const [firm, setFirm] = useState("");
   const [user, setUser] = useState("");
-  const [said, setSaid] = useState<string | null>(null);
+  const [said, setSaid] = useState<{ text: string; detail?: string } | null>(null);
   const [pending, startTransition] = useTransition();
   const show = (next: HomesStatus) => {
     setStatus(next);
@@ -110,7 +122,12 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
   };
   useEffect(() => {
     if (refusal) return;
-    void peClient.call("homes.get", {}).then(show, (error: unknown) => setSaid(message(error)));
+    void peClient.call("homes.get", {}).then(show, (error: unknown) =>
+      setSaid({
+        text: "Tools couldn’t load the content folder settings.",
+        detail: message(error),
+      }),
+    );
   }, [refusal]);
   const save = () =>
     startTransition(async () => {
@@ -121,9 +138,12 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
           ...(user.trim() ? { user: user.trim() } : {}),
         };
         show(await peClient.call("homes.put", { body }));
-        setSaid("Homes saved.");
+        setSaid({ text: "Folders saved." });
       } catch (error) {
-        setSaid(message(error));
+        setSaid({
+          text: "Folders couldn’t be saved.",
+          detail: message(error),
+        });
       }
     });
   return (
@@ -137,7 +157,12 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
         </p>
       ))}
       {status?.firmNotice && <p data-tone="caution">{status.firmNotice}</p>}
-      {status?.configError && <p data-tone="caution">{status.configError}</p>}
+      {status?.configError && (
+        <div>
+          <p data-tone="caution">Tools can’t read the folder settings. Choose the folders again.</p>
+          <OutcomeDetails detail={status.configError} />
+        </div>
+      )}
       <Label>
         Firm home
         <Input
@@ -160,13 +185,13 @@ export function HomesSettings({ refusal }: { refusal: string | null }) {
       <div className="flex flex-wrap gap-2">
         <Button
           label="save homes"
-          refusal={refusal ?? (pending ? "Waiting for the host." : null)}
+          refusal={refusal ?? (pending ? "Saving folders…" : null)}
           onClick={save}
         >
           save homes
         </Button>
       </div>
-      {said && <OutcomeLine kind="advisory" label={said} />}
+      {said && <OutcomeLine kind="advisory" label={said.text} detail={said.detail} />}
     </div>
   );
 }

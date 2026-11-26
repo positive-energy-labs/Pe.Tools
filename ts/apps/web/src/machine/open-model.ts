@@ -276,7 +276,7 @@ export function launchPlan(
     refusal =
       saved !== null && years.length
         ? `Revit ${saved} is not installed. Choose an installed year explicitly to upgrade a copy.`
-        : "No installed Revit year is known yet; the machine reading has none.";
+        : "Tools has no information about which Revit versions are installed.";
   else if (doc && saved !== null && saved > year)
     refusal = `${doc.title} was saved in Revit ${saved}; Revit ${year} cannot open a newer file.`;
   else if (target && executionRefusal(target.row)) refusal = executionRefusal(target.row);

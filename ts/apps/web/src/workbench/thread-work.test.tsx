@@ -133,9 +133,9 @@ test("a demo Work press asks the host nothing and opens its route", async () => 
 
 test("partial discovery says so once at the list's end", async () => {
   mount();
-  await screen.findByText("Work partly read");
+  await screen.findByText("Some work is unavailable");
   expect(document.querySelectorAll("[data-thread-work-partial]")).toHaveLength(1);
-  expect(screen.getByText("Work partly read")).toBeTruthy();
+  expect(screen.getByText("Some work is unavailable")).toBeTruthy();
 });
 
 test("the sidebar reads one batch however many rows it draws", () => {
@@ -158,7 +158,12 @@ test("outside demo the sidebar subscribes to one thread-work Reading and draws o
   const text = () => screen.getByRole("navigation", { name: "Threads" }).textContent ?? "";
   // No snapshot yet: conversation titles, and never the fixture.
   expect(text()).toContain("Draft the BIM handoff notes");
-  for (const fixture of ["Operations Demo.rvt", "Level 1.rvt", "unfinished", "Work partly read"])
+  for (const fixture of [
+    "Operations Demo.rvt",
+    "Level 1.rvt",
+    "unfinished",
+    "Some work is unavailable",
+  ])
     expect(text()).not.toContain(fixture);
   const reads = () =>
     subscribe.mock.calls.filter(([request]) => request.kind === "thread-work").length;
@@ -317,5 +322,5 @@ test("a thread whose old documents have no remembered name keeps its conversatio
   );
   expect(row("Draft the BIM handoff notes").textContent).toContain("2 unfinished");
   expect(row("Draft the BIM handoff notes").textContent).toContain("old work");
-  expect(screen.getByText("Work partly read")).toBeTruthy();
+  expect(screen.getByText("Some work is unavailable")).toBeTruthy();
 });

@@ -58,7 +58,7 @@ const readmit = () =>
   }));
 
 export async function hostFetch(url: string, init?: RequestInit): Promise<Response> {
-  if (currentFixture() !== null) throw Error("Fixture lane: real host requests are disabled");
+  if (currentFixture() !== null) throw Error("Requests are unavailable in this example.");
   if (!serviceName) throw new Error("This page has no runtime owner.");
   const headers = new Headers(init?.headers);
   if (typeof window !== "undefined") {
@@ -100,7 +100,7 @@ export async function hostFetch(url: string, init?: RequestInit): Promise<Respon
 }
 
 export function runtimeStreamUrl(url: string): string {
-  if (currentFixture() !== null) throw Error("Fixture lane: real host streams are disabled");
+  if (currentFixture() !== null) throw Error("Updates are unavailable in this example.");
   if (!serviceName) throw new Error("This page has no runtime owner.");
   const bound = new URL(url, window.location.href);
   bound.searchParams.set(HOST_RUNTIME_SERVICE_QUERY, serviceName);

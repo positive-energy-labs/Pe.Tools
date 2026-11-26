@@ -3,7 +3,7 @@ import type { ActionReceipt, Machine } from "@pe/agent-contracts";
 import { GENERATED_FROM } from "@pe/host-contracts/pe-revit-contract";
 import { bootstrapBlockers } from "@pe/host-contracts/pe-api";
 import { Button } from "@pe/kit/lang/button";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { alignRevitBootstrap } from "#/host/machine";
 import { useAction } from "#/actions/use-action";
 
@@ -26,12 +26,13 @@ export function BootstrapAlignment({
   const open = machine.revit.sessions
     ? bootstrapBlockers(machine.revit.sessions.map((session) => session.row))
     : undefined;
+  const sessionsError = machine.legs.sessions?.error;
   const blocked =
     refusal ??
-    (machine.legs.sessions?.error || open === undefined
-      ? "The complete Revit census is unavailable. Wait for a fresh reading."
+    (sessionsError || open === undefined
+      ? "Tools can’t confirm which Revit windows are open."
       : open.length
-        ? `Close every Revit first: ${open.join("; ")}.`
+        ? "Close every Revit window before installing the add-ins."
         : null);
   return (
     <section
@@ -41,8 +42,8 @@ export function BootstrapAlignment({
     >
       <span className="font-semibold">Align Revit add-ins with this build</span>
       <p className="text-ink-2">
-        Installs this host's pinned SDK <span className="face-mono">{GENERATED_FROM}</span> for the
-        selected Revit year. All Revit sessions must be closed.
+        Installs add-ins from SDK <span className="face-mono">{GENERATED_FROM}</span> for the
+        selected Revit year. Close all Revit windows before installing.
       </p>
       <div className="flex flex-wrap gap-2">
         {machine.revit.years?.map((value) => (
@@ -61,6 +62,7 @@ export function BootstrapAlignment({
         <p className="text-ink-2">No installed Revit year is known.</p>
       )}
       {blocked && <p data-tone="caution">{blocked}</p>}
+      <OutcomeDetails detail={sessionsError ?? open?.join("\n")} />
       {year && (
         <div
           className="flex flex-wrap items-center gap-2"
@@ -80,13 +82,23 @@ export function BootstrapAlignment({
           </Button>
         </div>
       )}
-      {install.isPending && <OutcomeLine kind="busy" label="Aligning Revit add-ins" />}
-      {install.error && <OutcomeLine kind="error" label={install.error.message} />}
+      {install.isPending && <OutcomeLine kind="busy" label="Installing Revit add-ins…" />}
+      {install.error && (
+        <OutcomeLine
+          kind="error"
+          label="The add-in installation request failed."
+          detail={install.error.message}
+        />
+      )}
       {receipt && (
         <OutcomeLine
           kind={receipt.state === "succeeded" ? "receipt" : "refused"}
-          label={`receipt ${receipt.id} · ${receipt.state}`}
-          says={"error" in receipt ? receipt.error : undefined}
+          label={
+            receipt.state === "succeeded"
+              ? "Revit add-in installed."
+              : "The add-in installation stopped."
+          }
+          detail={JSON.stringify(receipt, null, 2)}
         />
       )}
     </section>

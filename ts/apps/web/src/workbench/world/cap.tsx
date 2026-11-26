@@ -56,7 +56,7 @@ export const CACHE_TONE = {
 export function CacheBadge({ state }: { state: CacheState }) {
   if (state === "unknown") return null;
   return (
-    <TooltipHint content="≈ inferred from a frontend snapshot diff, not provider usage">
+    <TooltipHint content="Tools estimates this from changes between messages.">
       <span className={CACHE_BASE} data-tone={CACHE_TONE[state]} data-wash>
         {state === "cached" ? "≈ cached" : "≈ reproc"}
       </span>

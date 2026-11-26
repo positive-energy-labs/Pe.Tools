@@ -8,7 +8,7 @@ import type { Machine, Reading } from "@pe/agent-contracts";
 
 import { Button } from "@pe/kit/lang/button";
 import { LegStrip } from "#/components/lang/leg-strip";
-import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { PidChip } from "#/components/lang/process";
 import { SwitchRow } from "@pe/kit/lang/switch-row";
 import { dirty } from "#/host/resource-stream";
@@ -48,11 +48,15 @@ export function AutomaticUpdates({
         says="Installs a new version once no Revit has been open for two minutes and Pea is idle"
         checked={machine.update.automatic}
         onCheckedChange={(enabled) => toggle.mutate(enabled)}
-        refusal={
-          fixture ? SEED_REFUSAL : disconnected(reading) ? "The host is disconnected." : null
-        }
+        refusal={fixture ? SEED_REFUSAL : disconnected(reading) ? "Tools is disconnected." : null}
       />
-      {toggle.error ? <OutcomeLine kind="refused" label={toggle.error.message} /> : null}
+      {toggle.error ? (
+        <OutcomeLine
+          kind="error"
+          label="The automatic update setting couldn’t be saved."
+          detail={toggle.error.message}
+        />
+      ) : null}
     </>
   );
 }
@@ -69,41 +73,36 @@ function Receipt({ machine, gap }: { machine: Machine; gap: boolean }) {
         (leg.name.startsWith("reopen:") || leg.name === "relaunch") && leg.status === "failed",
     );
   return (
-    <div className="flex flex-col gap-1 pt-1" aria-label="update receipt">
+    <div className="flex flex-col gap-1 pt-1" aria-label="Update progress">
       <LegStrip
         legs={receipt?.legs ?? []}
-        unobserved={
-          gap ? "not observed: the host is down; the next host reads the receipt" : undefined
-        }
+        unobserved={gap ? "Waiting for Tools to reconnect." : undefined}
       />
       <span className="text-ink-2">
         {gap ? (
-          <>
-            Last confirmed <span className="face-mono">{last?.name ?? "admission"}</span> at{" "}
-            <span className="face-mono">{hhmm(last?.observedAtUtc)}</span> ·{" "}
-            <span data-tone="caution">disconnected</span>
-          </>
+          <>Tools lost its connection. The update status is unavailable.</>
         ) : receipt?.state === "ok" ? (
-          <span data-tone="done">updated · read from the receipt</span>
+          <span data-tone="done">Update installed.</span>
         ) : receipt?.state === "failed" || receipt?.state === "refused" ? (
           <span data-tone="caution">
-            update {receipt.state}
-            {last?.detail ? `: ${last.detail}` : ""}
+            {receipt.state === "refused" ? "The update didn’t start." : "The update failed."}
           </span>
-        ) : (
+        ) : !receiptLeg.error ? (
           <>
-            {receipt?.state ?? "awaiting receipt"} ·{" "}
-            <span className="face-mono">{last?.name ?? "admitted"}</span>
+            {last
+              ? legWords(last.name, machine.update.plan?.latest ?? null)
+              : "Starting the update…"}
           </>
-        )}
+        ) : null}
       </span>
-      {requestId ? <span className="face-mono text-ink-2">request {requestId}</span> : null}
       {receiptLeg.error ? (
-        <OutcomeLine
-          kind="refused"
-          label={`${receipt?.state === "failed" ? "Update failed" : "Receipt read failed"}: ${receiptLeg.error}`}
-        />
+        <OutcomeLine kind="refused" label="Tools couldn’t confirm the update." />
       ) : null}
+      <OutcomeDetails
+        detail={[requestId, last?.name, last?.observedAtUtc, last?.detail, receiptLeg.error]
+          .filter(Boolean)
+          .join("\n")}
+      />
       {restorationFailed ? (
         <span data-tone="caution">
           Updated. Some documents or the app did not reopen; reopen them from Open.
@@ -140,13 +139,13 @@ export function UpdateGroup({
       <Button
         label="recheck"
         reason={
-          fixture ? SEED_REFUSAL : "read the update feed again and re-plan against every Revit"
+          fixture ? SEED_REFUSAL : "Check for updates and check which Revit windows are open."
         }
         refusal={
           fixture || gap
             ? fixture
               ? SEED_REFUSAL
-              : "read the update feed again and re-plan against every Revit"
+              : "Check for updates and check which Revit windows are open."
             : null
         }
         busy={check.isPending}
@@ -154,7 +153,9 @@ export function UpdateGroup({
       >
         recheck
       </Button>
-      {check.error ? <OutcomeLine kind="refused" label={check.error.message} /> : null}
+      {check.error ? (
+        <OutcomeLine kind="error" label="The update check failed." detail={check.error.message} />
+      ) : null}
     </>
   );
   if (status.state === "idle" || status.state === "checking" || status.state === "failed") {
@@ -164,14 +165,16 @@ export function UpdateGroup({
       <div className="flex flex-col gap-1" aria-label={`update ${status.state}`}>
         <span className="flex items-center gap-2">
           {status.state === "checking" ? (
-            <OutcomeLine kind="busy" label="Reading the update feed" />
+            <OutcomeLine kind="busy" label="Checking for updates…" />
           ) : status.state === "failed" ? (
             // An apply's reason is the receipt's own line below; a check has no receipt to say it.
-            <span data-tone="caution">
-              {status.during === "check"
-                ? `Update check failed: ${status.message}`
-                : "Update failed. Recheck to plan again."}
-            </span>
+            status.during === "check" ? (
+              <OutcomeLine
+                kind="error"
+                label="Update information is unavailable."
+                detail={status.message}
+              />
+            ) : null
           ) : status.state === "idle" && plan ? (
             <>
               <span>
@@ -180,12 +183,16 @@ export function UpdateGroup({
               <span className="text-ink-2">checked {hhmm(plan.observedAtUtc)}</span>
             </>
           ) : status.state === "idle" ? (
-            <span className="text-ink-2">The update feed has not been read yet.</span>
+            <span className="text-ink-2">Tools hasn’t checked for updates yet.</span>
           ) : null}
           <span className="ml-auto">{recheck}</span>
         </span>
         {status.state === "idle" && status.checkError ? (
-          <span data-tone="caution">Update check failed: {status.checkError}</span>
+          <OutcomeLine
+            kind="error"
+            label="The last update check failed."
+            detail={status.checkError}
+          />
         ) : null}
         <AutomaticUpdates reading={reading} fixture={fixture} />
         <Receipt machine={machine} gap={gap} />
@@ -203,7 +210,6 @@ export function UpdateGroup({
                 ? `Downloading ${status.to ?? "the update"}`
                 : legWords(status.leg, status.to)
             }
-            says={machine.update.receipt?.legs.at(-1)?.detail ?? undefined}
           />
           <span className="ml-auto">{recheck}</span>
         </span>
@@ -250,9 +256,8 @@ export function UpdateGroup({
             ) : null}
             {revit ? <span className="text-ink-2">Revit {revit.year}</span> : null}
           </span>
-          <span className="text-ink-2">
-            {blocker.detail} <span className="face-mono">{blocker.code}</span>
-          </span>
+          <span className="text-ink-2">{blocker.detail}</span>
+          <OutcomeDetails detail={blocker.code} />
         </div>
       ))}
       <span className="text-ink-2">
@@ -290,7 +295,13 @@ export function UpdateGroup({
       {consent.refusal && blockers.length ? (
         <span data-tone="caution">Consent waits for the blocker above.</span>
       ) : null}
-      {consent.error ? <OutcomeLine kind="refused" label={consent.error.message} /> : null}
+      {consent.error ? (
+        <OutcomeLine
+          kind="error"
+          label="The update request failed."
+          detail={consent.error.message}
+        />
+      ) : null}
       <AutomaticUpdates reading={reading} fixture={fixture} />
       <Receipt machine={machine} gap={gap} />
     </div>

@@ -10,10 +10,12 @@ import { elementIndex } from "@pe/web-kernel/element-index";
 import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
 import { ValueScope } from "@pe/kit/lang/collection";
 import type { DrawContext } from "@pe/web-kernel/route/typed-route";
-import { gateActive } from "@pe/web-kernel/route/typed-route";
+import { gateActive, reasonOf, visibleReads } from "@pe/web-kernel/route/typed-route";
 import { useContext, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { GraphLayoutView, reduceLayout } from "@pe/kit";
 import { Button } from "@pe/kit/lang/button";
+import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
+import { PopoverBoundary } from "@pe/kit/lang/popover";
 import { PreviewAction } from "@pe/kit/lang/write-action";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
 import { canonicalRouteInput, type DocumentKey, type LayoutNode } from "@pe/agent-contracts";
@@ -30,8 +32,8 @@ import { SubjectPicker } from "#/shell/subject-picker";
 import { AttentionDocument } from "@pe/kit/lang/attention";
 import { Notes } from "#/route/slots/findings/notes.tsx";
 import { PointerCite } from "#/shell/pointer-list.tsx";
-import { absentLine, failureLine, retainedLine } from "#/shell/reading-line";
 import { typedSubjectDoor } from "#/shell/typed-mount.ts";
+import { failureLine } from "#/shell/reading-line";
 import { RouteBand } from "#/navigation/route-controls";
 import { leasesView } from "#/route/view-bridge";
 import { PlaceView } from "#/shell/kernel-root";
@@ -119,29 +121,23 @@ export function TypedChrome({
       }}
     />
   );
-  const head = (
-    <SituationBand
-      context={<BandContext mount={mount} />}
-      alerts={<BandAlerts mount={mount} />}
-      verbs={bandVerbs(mount)}
-      timeline={
-        visible &&
-        (timelineDocument ? (
-          <ShellTimelineBand
-            key={timelineDocument}
-            document={timelineDocument}
-            owner={mount}
-            recorded={recorded}
-          />
-        ) : mount.spec.edits || currentTarget?.kind === "document" ? (
-          <>
-            <TimelineButtons owner={mount} />
-            <HistoryControls owner={mount} document={null} recorded={recorded} />
-          </>
-        ) : null)
-      }
-    />
-  );
+  const status = bandStatus(mount, frame.solution.folded);
+  const verbs = bandVerbs(mount);
+  const timeline =
+    visible &&
+    (timelineDocument ? (
+      <ShellTimelineBand
+        key={timelineDocument}
+        document={timelineDocument}
+        owner={mount}
+        recorded={recorded}
+      />
+    ) : spec.edits || currentTarget?.kind === "document" ? (
+      <>
+        <TimelineButtons owner={mount} />
+        <HistoryControls owner={mount} document={null} recorded={recorded} />
+      </>
+    ) : null);
   // A route without a host view lease publishes nothing.
   const doc =
     (currentTarget?.kind === "document" ? currentTarget.key : null) ?? `${spec.key}:unbound`;
@@ -171,7 +167,21 @@ export function TypedChrome({
               })),
             )}
           />
-          <RouteBand route={spec.key}>{head}</RouteBand>
+          {!status.says && (
+            <span hidden aria-label="Route readiness" data-readiness={status.kind} />
+          )}
+          <RouteBand route={spec.key}>
+            <PopoverBoundary value={frame.host}>
+              <div className="min-w-0 [&>[data-slot=situation-band]]:flex-wrap [&_[data-slot=situation-alerts]]:min-w-0 [&_[data-slot=shell-timeline]]:min-w-min [&_[data-slot=shell-timeline-controls]]:shrink-0">
+                <SituationBand
+                  context={<BandContext mount={mount} />}
+                  alerts={<BandAlerts mount={mount} status={status} />}
+                  verbs={verbs}
+                  timeline={timeline}
+                />
+              </div>
+            </PopoverBoundary>
+          </RouteBand>
           <div ref={frame.host} className="flex size-full min-h-0 min-w-0 flex-1 flex-col">
             <GraphLayoutView
               layout={declared}
@@ -183,18 +193,43 @@ export function TypedChrome({
               bodies={Object.fromEntries(
                 Object.entries(spec.panes).map(([id, p]) => [
                   id,
-                  (pane) =>
-                    pane(
-                      mount.draw(id, (ctx) => (
+                  (pane) => {
+                    const core = spec.core && p.read === spec.core ? mount.value(spec.core) : null;
+                    const workFailed = id === status.corePane ? status.workFailure : null;
+                    // 5fde6a90 repeated the refusal in every pane. One cause can starve several
+                    // panes, so each still gets a line and only the core pane explains the cause.
+                    const waitingOnCore = core?.state === "refused" && id !== status.corePane;
+                    let body: ReactNode;
+                    if (waitingOnCore) {
+                      body = (
+                        <div data-reading="refused">
+                          <OutcomeLine kind="advisory" label={`Waiting on ${spec.name}.`} />
+                        </div>
+                      );
+                    } else if (workFailed && core && !("value" in core)) {
+                      body = null;
+                    } else {
+                      body = mount.draw(id, (ctx) => (
                         <TypedPane mount={mount} id={id} ctx={ctx} />
-                      )) as ReactNode,
+                      )) as ReactNode;
+                    }
+                    return pane(
+                      workFailed ? (
+                        <>
+                          {failureLine(workFailed.label, workFailed.detail)}
+                          {body}
+                        </>
+                      ) : (
+                        body
+                      ),
                       {
                         ...paneFrame(p.body),
                         ground: p.ground,
                         actions: slot(id),
                         busy: visible && paneBusy(mount, p),
                       },
-                    ),
+                    );
+                  },
                 ]),
               )}
             />
@@ -216,33 +251,131 @@ function BandContext({ mount }: { mount: TypedMount }) {
     </>
   );
 }
-/** Band alerts: readiness, the retained value, the problem, absent owners, reviews.
- *  A failure is a pane failure line (TypedPane), not a sentence in the Situation band (I2, 2026-11-11 caution). */
-function BandAlerts({ mount }: { mount: TypedMount }) {
-  const readiness = mount.readiness(),
-    failure = mount.failure(),
-    problem = failure ? null : mount.problem(),
-    subjectNotice = mount.subjectNotice(),
-    retained = retainedLine(mount.value());
+type BandMount = Pick<
+  TypedMount,
+  "spec" | "value" | "readiness" | "failure" | "problem" | "subjectNotice"
+> & {
+  page: Pick<TypedMount["page"], "read">;
+  owner(): { absent: boolean } | undefined;
+};
+
+/** Place Work failures and core refusals on the first visible core pane, with the band as fallback. */
+export function bandStatus(mount: BandMount, folded: readonly string[]) {
+  const { spec } = mount;
+  const page = mount.page.read();
+  const readiness = mount.readiness();
+  const reads = [...visibleReads(spec, page)].map((read) => mount.value(read));
+  const refused = reads.some((read) => read.state === "refused");
+  const stale = reads.some((read) => read.state === "stale");
+  const refreshing = reads.some((read) => read.state === "refreshing");
+  const reading = reads.some((read) => read.state === "reading");
+  const failure = mount.failure();
+  const problem = mount.problem();
+  const subjectNotice = mount.subjectNotice();
+  const reason = readiness.kind === "ready" ? null : readiness.reason;
+  const detail = [
+    ...new Set([
+      failure,
+      problem,
+      reason,
+      ...reads.filter((read) => "reason" in read).map(reasonOf),
+    ]),
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const blocked = !!failure || refused || stale || readiness.kind === "blocked";
+  const visiblePanes = orderedPanes(spec.panes).filter(
+    ([id, pane]) =>
+      !folded.includes(id) && (!pane.when || gateActive(pane.when, page, spec.subject?.field)),
+  );
+  const corePane = visiblePanes.find(([, pane]) => spec.core && pane.read === spec.core)?.[0];
+  const hasPaneData = visiblePanes.some(([, pane]) => {
+    const read = pane.read ?? spec.core;
+    return read && "value" in mount.value(read);
+  });
+  const pea = spec.key === "chat";
+  const name = spec.name;
+  const workFailure = failure
+    ? {
+        label: visiblePanes.some(([, pane]) => pane.read && "value" in mount.value(pane.read))
+          ? `${name} couldn’t load saved changes. Editing is unavailable.`
+          : `${name} couldn’t load saved changes.`,
+        detail: failure,
+      }
+    : null;
+  const coreReading = spec.core ? mount.value(spec.core) : null;
+  const coreRefusal = coreReading?.state === "refused" ? reasonOf(coreReading) : null;
+  const placement = { kind: readiness.kind, corePane, workFailure, subjectNotice };
+  let says: string | null = null;
+  if (workFailure || coreRefusal) {
+    if (corePane) return { ...placement, says, blocked: true, detail: null };
+    if (workFailure)
+      return { ...placement, says: workFailure.label, blocked: true, detail: workFailure.detail };
+  }
+  if (refused || coreRefusal)
+    says = pea
+      ? "Pea couldn’t load connection information."
+      : hasPaneData
+        ? `Some information for ${name} didn’t load.`
+        : `${name} couldn’t load the information it needs.`;
+  else if (stale)
+    says = pea
+      ? "Pea’s connection information may be out of date."
+      : hasPaneData
+        ? `Some information for ${name} may be out of date.`
+        : `${name} couldn’t confirm that its information is current.`;
+  else if (readiness.kind === "pending" && readiness.holder) says = readiness.holder;
+  else if (refreshing)
+    says = pea
+      ? "Pea is waiting for updated connection information."
+      : `${name} is waiting for updated results.`;
+  else if (reading)
+    says = pea
+      ? "Pea is loading connection information…"
+      : hasPaneData
+        ? `${name} is loading more information…`
+        : `Loading ${name}…`;
+  else if (readiness.kind === "pending")
+    says = hasPaneData ? `${name} is getting ready…` : `Opening ${name}…`;
+  else if (readiness.kind === "blocked") says = `${name} is unavailable.`;
+  else if (mount.owner()?.absent) says = "There are no saved changes yet.";
+  else if (problem) says = `Editing is unavailable in ${name}.`;
+  return {
+    ...placement,
+    says,
+    blocked: blocked || !!coreRefusal,
+    detail:
+      coreRefusal ??
+      (blocked || (problem && readiness.kind === "ready" && !mount.owner()?.absent)
+        ? detail
+        : null),
+  };
+}
+
+function BandAlerts({
+  mount,
+  status,
+}: {
+  mount: TypedMount;
+  status: ReturnType<typeof bandStatus>;
+}) {
   return (
     <>
-      <span role="status" aria-label="Route readiness" data-readiness={readiness.kind}>
-        {readiness.kind !== "ready" &&
-        readiness.reason !== problem &&
-        readiness.reason !== failure &&
-        readiness.reason !== retained
-          ? readiness.reason
-          : null}
-      </span>
-      {retained ? <span role="status">{retained}</span> : null}
-      {subjectNotice ? (
+      {status.says && (
+        <div className="min-w-0 whitespace-normal wrap-anywhere">
+          <span
+            role={status.blocked ? "alert" : "status"}
+            aria-label="Route readiness"
+            data-readiness={status.kind}
+          >
+            {status.says}
+          </span>
+          <OutcomeDetails detail={status.detail} />
+        </div>
+      )}
+      {status.subjectNotice ? (
         <span role="status" aria-label="Subject limit">
-          {subjectNotice}
-        </span>
-      ) : null}
-      {problem ? (
-        <span role={readiness.kind === "pending" || mount.owner()?.absent ? "status" : "alert"}>
-          {problem}
+          {status.subjectNotice}
         </span>
       ) : null}
       <CatalogWorkReviews mount={mount} />
@@ -270,7 +403,12 @@ export function TypedWrite({ mount, id }: { mount: TypedMount; id: string }) {
         >
           {handle.label}
         </Button>
-        {handle.failure ? <span role="alert">{handle.failure}</span> : null}
+        {handle.failure ? (
+          <div>
+            <span role="alert">The action didn’t finish.</span>
+            <OutcomeDetails detail={handle.failure} />
+          </div>
+        ) : null}
       </>
     );
   return <PreviewAction handle={handle} label={handle.label} />;
@@ -283,7 +421,7 @@ function TypedSubject({ mount }: { mount: TypedMount }) {
   // One capability has one choice path: a declared subject-list pane owns subject choice, even when hidden.
   if (Object.values(mount.spec.panes).some((pane) => pane.subjectList)) return null;
   const roster = mount.value(subject.read ?? mount.spec.core);
-  if (!("value" in roster)) return absentLine(roster, `Choose ${subject.noun}`);
+  if (!("value" in roster)) return null;
   return (
     <SubjectPicker
       data={mount.data}
@@ -332,9 +470,13 @@ export function TypedPane({
       ? { ...observed.scope, act: { key: document.key, fence: document.fence } }
       : observed.scope;
   const observation = { ...observed, scope };
-  // The shell overlays refreshing and stale: the body draws the held value, the shell says it is not current.
-  // A pane with no read has no value of its own (ctx.value is absent) and nothing to overlay.
-  const stale = ctx.value ? retainedLine(ctx.value) : null;
+  // The tool reports freshness. A held value still draws, with native observation disabled.
+  const stale = ctx.value?.state === "refreshing" || ctx.value?.state === "stale";
+  const paneContext: typeof ctx = {
+    ...ctx,
+    absent: (state: Parameters<typeof ctx.absent>[0]) =>
+      state.state === "not-yet-run" ? ctx.absent(state) : null,
+  };
   // Bindings rebuild their references every render; the index changes only when the pairs do.
   const refs = (observation.references ?? []) as readonly {
     elementId: number;
@@ -346,16 +488,10 @@ export function TypedPane({
     <ValueScope value={ctx.value}>
       <AttentionScope doc={doc} selected={selected} members={bindings?.members} elements={elements}>
         <NativeObservationScope value={stale ? { ...observation, scope: null } : observation}>
-          {stale && mount.spec.panes[id]!.read !== mount.spec.core ? (
-            <p role="status">{stale}</p>
-          ) : null}
           {titlePane(mount.spec) === id ? (
             <PaneTitle text={mount.spec.title!(ctx)} pane={id} />
           ) : null}
-          {(mount.spec.panes[id]!.read ?? mount.spec.core) === mount.spec.core && mount.failure()
-            ? failureLine(mount.failure()!)
-            : null}
-          {kernelPane(mount, id, ctx) ?? mount.spec.panes[id]!.draw(ctx).node}
+          {kernelPane(mount, id, paneContext) ?? mount.spec.panes[id]!.draw(paneContext).node}
         </NativeObservationScope>
       </AttentionScope>
     </ValueScope>

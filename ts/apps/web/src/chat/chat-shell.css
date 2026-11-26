@@ -36,9 +36,9 @@
   box-sizing: border-box;
   z-index: calc(var(--z-sticky) + 1);
   background:
-    linear-gradient(var(--pe-ink-2) 0 0) center bottom / 4px calc(100% * var(--context-share, 0))
+    linear-gradient(var(--pe-ink-2) 0 0) center bottom / 2px calc(100% * var(--context-share, 0))
       no-repeat content-box,
-    linear-gradient(var(--pe-line) 0 0) center / 4px 100% no-repeat content-box;
+    linear-gradient(var(--pe-line) 0 0) center / 2px 100% no-repeat content-box;
 }
 /* N6: a thread switch keeps the last transcript dimmed (the pane's work sweeps its header) until the
    next body reads. The dim waits a beat so a fast read never flickers. The inert wrapper is

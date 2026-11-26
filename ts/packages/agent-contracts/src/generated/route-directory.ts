@@ -42,7 +42,7 @@ export const routeDirectory: readonly {key: string; product?: string; directory:
         "assistant",
         "threads"
       ],
-      "runtimeNeed": "Host for conversation; Revit depends on the requested capability",
+      "runtimeNeed": "Chat requires Tools. Some tasks also require Revit.",
       "listed": true,
       "satellites": [],
       "path": "/pea",

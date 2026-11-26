@@ -30,12 +30,15 @@ export function LoginLine({
 }
 
 export function ProviderSetup({ providers }: { providers: ProvidersState }) {
+  const problem = providers.error ? (
+    <OutcomeLine
+      kind="error"
+      label="Pea can’t check its providers. Check the connection."
+      detail={providers.error}
+    />
+  ) : null;
   if (!providers.list)
-    return providers.error ? (
-      <OutcomeLine kind="error" label={providers.error} />
-    ) : (
-      <OutcomeLine kind="busy" label="reading providers" />
-    );
+    return problem ?? <OutcomeLine kind="busy" label="Checking Pea providers…" />;
   return (
     <div className="flex min-w-0 flex-col gap-1" aria-label="providers">
       {providers.list.map((provider) => (
@@ -44,12 +47,12 @@ export function ProviderSetup({ providers }: { providers: ProvidersState }) {
             <span className="font-semibold">{provider.name}</span>
             <TooltipHint content={readinessSub(provider)}>
               <span
-                className="min-w-0 break-words face-mono"
+                className="min-w-0 break-words"
                 data-tone={provider.readiness.state === "ready" ? undefined : "caution"}
               >
                 {provider.readiness.state === "refused" &&
                 (provider.readiness.failure || provider.readiness.detail)
-                  ? "refused"
+                  ? "Unavailable"
                   : readinessSub(provider)}
               </span>
             </TooltipHint>
@@ -86,18 +89,19 @@ export function ProviderSetup({ providers }: { providers: ProvidersState }) {
               }
             />
           ) : null}
-          <span className="break-all face-mono text-ink-2">
+          <span className="break-all text-ink-2">
             {provider.harness} ·{" "}
             {provider.auth.kind === "subscription"
               ? "subscription"
               : provider.id.startsWith("firm-")
                 ? `${new URL(provider.auth.baseUrl).host} · firm keys.json · …${provider.auth.keyLast4}`
                 : `${new URL(provider.auth.baseUrl).host} · …${provider.auth.keyLast4}`}{" "}
-            · probed {provider.probedAt ?? "never"}
+            · last checked{" "}
+            {provider.probedAt ? new Date(provider.probedAt).toLocaleString() : "never"}
           </span>
         </div>
       ))}
-      {providers.error ? <span data-tone="caution">{providers.error}</span> : null}
+      {problem}
       <AddEndpoint providers={providers} />
     </div>
   );

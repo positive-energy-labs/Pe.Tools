@@ -261,7 +261,7 @@ export function ModelTable({
         keep={(row) => row.openIn != null}
         empty={
           loading ? (
-            <OutcomeLine kind="busy" label="reading recents and the machine" />
+            <OutcomeLine kind="busy" label="Looking for documents…" />
           ) : (
             <EmptyState story="scope" exit="open a model in Revit once and it appears here">
               no recent documents in any installed year

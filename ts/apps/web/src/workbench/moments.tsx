@@ -216,7 +216,7 @@ function MomentSection({
     .join("\n\n");
   return (
     <section
-      aria-label={`${role === "user" ? "User" : role === "system" ? "Host" : "Assistant"} message`}
+      aria-label={`${role === "user" ? "User" : role === "system" ? "Tools" : "Assistant"} message`}
       data-key={id}
       data-role={role}
       {...annotation("moment")}

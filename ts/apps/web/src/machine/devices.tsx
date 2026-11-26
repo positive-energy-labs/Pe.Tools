@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@pe/kit/lang/button";
+import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { FactChip } from "@pe/kit/lang/chip";
 import { hostDescriptorSchema } from "@pe/host-contracts/host-descriptor";
 import { sourceProvenanceSchema, type SourceProvenance } from "@pe/agent-contracts";
@@ -80,7 +81,7 @@ export function DeviceSettings({
         setError(message(error));
       }
     });
-  const unavailable = refusal ?? (pending ? "Waiting for the host." : null);
+  const unavailable = refusal ?? (pending ? "Saving device settings…" : null);
   const columns: Column<DeviceSession>[] = [
     {
       key: "device",
@@ -193,9 +194,11 @@ export function DeviceSettings({
         </details>
       )}
       {error && (
-        <p role="alert" data-tone="caution">
-          {error}
-        </p>
+        <OutcomeLine
+          kind="error"
+          label="Tools couldn’t complete the device request."
+          detail={error}
+        />
       )}
     </section>
   );
@@ -254,7 +257,13 @@ function PairingInvite({ pairing, remoteUrl }: { pairing: Pairing; remoteUrl: st
             )}
           </>
         )}
-        {error && <p role="alert">QR unavailable: {error}. Enter the code instead.</p>}
+        {error && (
+          <OutcomeLine
+            kind="error"
+            label="The QR code is unavailable. Enter the pairing code instead."
+            detail={error}
+          />
+        )}
       </div>
       {!expired && qr && <img src={qr} width={180} height={180} alt="Scan to pair this device" />}
     </div>
@@ -351,7 +360,9 @@ function DevicePairing({
     >
       <div className="flex flex-col gap-2">
         <h1 className="t-head">Pair with Pea</h1>
-        <p className="text-ink-2">Ask the person at the host for a code, or scan their QR.</p>
+        <p className="text-ink-2">
+          Ask someone at the computer running Tools for a pairing code, or scan their QR code.
+        </p>
       </div>
       <label className="flex flex-col gap-2">
         Device name
@@ -377,7 +388,7 @@ function DevicePairing({
         label="Pair device"
         refusal={
           pending
-            ? "Pairing with the host."
+            ? "Pairing this device…"
             : !label.trim() || !/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/.test(code)
               ? "Enter the device name and pairing code."
               : null
@@ -396,17 +407,13 @@ function DevicePairing({
         </div>
       )}
       <p className="t-small text-ink-2">
-        Reading a shared Page or capture does not pair a device or grant host control.
+        Pair this device to control Tools. You can view shared Pages and captures without pairing.
       </p>
       <details className="t-small text-ink-2">
         <summary>Environment</summary>
         <p className="face-mono break-all">Environment {environmentId}</p>
       </details>
-      {error && (
-        <p role="alert" data-tone="caution">
-          {error}
-        </p>
-      )}
+      {error && <OutcomeLine kind="error" label="Pairing failed." detail={error} />}
     </section>
   );
 }
@@ -433,9 +440,7 @@ export function RemoteDeviceGate(props: DeviceGateProps) {
     mounted ? (
       <HostAccess.Provider value={{ kind: "fixture" }}>{props.children}</HostAccess.Provider>
     ) : (
-      <LoadingContext name={props.name} says="Loading fixture…">
-        {props.guidance}
-      </LoadingContext>
+      <LoadingContext name={props.name} says="Opening the example…" />
     )
   ) : (
     <HostDeviceGate {...props} />
@@ -489,10 +494,10 @@ function HostDeviceGate({ name, guidance, children }: DeviceGateProps) {
   }, [attempt]);
   if (!state)
     return (
-      <LoadingContext name={name} says="Connecting to this host…" error={error}>
+      <LoadingContext name={name} says="Connecting to Tools…" error={error}>
         {error ? (
           <Button
-            label="Retry host connection"
+            label="Retry connection"
             onClick={() => {
               setError(null);
               setAttempt((value) => value + 1);
@@ -501,8 +506,13 @@ function HostDeviceGate({ name, guidance, children }: DeviceGateProps) {
             Retry connection
           </Button>
         ) : null}
-        {guidance}
-        <noscript>Enable JavaScript to connect. This public guide remains readable.</noscript>
+        {error && (
+          <details>
+            <summary>Tutorial</summary>
+            {guidance}
+          </details>
+        )}
+        <noscript>Enable JavaScript to connect.</noscript>
       </LoadingContext>
     );
   if (state.kind === "device" && !state.local && !state.paired)

@@ -170,7 +170,7 @@ function PatchBayBody({
   const inHand: LaunchDraft =
     draft.doc === null && arrowed && visible[0] ? { ...draft, doc: visible[0].key } : draft;
   const plan = launchPlan(inHand, machine, allRows);
-  const refusal = fixture ? "Fixture: nothing on this page reaches a host." : shellRefusal;
+  const refusal = fixture ? "Actions are unavailable in this example." : shellRefusal;
   const jobs = useMemo(() => jobsOf(threads, sessions), [threads, sessions]);
 
   const unplug = () => {
@@ -369,8 +369,8 @@ function PatchBayBody({
           },
           {
             key: "links refuse",
-            label: "links refuse",
-            hint: "refuse when a link is missing",
+            label: "require links",
+            hint: "stop opening if a link is missing",
             take: () => setDraft((was) => ({ ...was, links: "refuse" })),
           },
         );
@@ -445,7 +445,15 @@ function PatchBayBody({
       aria-label="Revits on this machine"
     >
       {machine && machine.revit.sessions === null ? (
-        <OutcomeLine kind="error" label="the Revit census has not been read" />
+        <OutcomeLine
+          kind={machine.legs.sessions?.error ? "error" : "busy"}
+          label={
+            machine.legs.sessions?.error
+              ? "Tools couldn’t check for open Revit windows."
+              : "Checking for open Revit windows…"
+          }
+          detail={machine.legs.sessions?.error}
+        />
       ) : null}
       {sessions.map((session) => {
         const key = keyOf(session);
@@ -653,7 +661,7 @@ function LaunchStrip({
               {caution.text}{" "}
             </span>
           ))}
-          <TooltipHint content="what the host runs">
+          <TooltipHint content="What this action does">
             <span className="block face-mono" data-argv>
               {plan.argv.join("  then  ")}
             </span>
@@ -696,7 +704,7 @@ function LaunchStrip({
                 {
                   value: "allow",
                   label: "links: allow",
-                  title: "open without missing links; the receipt names them",
+                  title: "Opens the document and lists any missing links.",
                 },
               ]}
             />

@@ -1101,7 +1101,6 @@ tr.dl-row[data-active] {
   text-decoration-color: var(--pe-line-2);
   text-underline-offset: 3px;
   cursor: pointer;
-  outline: none;
 }
 /* The hit box grows past the glyphs by a hairline gutter, never the line box (no reflow). */
 .subject-ref::before {
