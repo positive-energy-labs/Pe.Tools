@@ -85,3 +85,4 @@ export { valueReadRequest, valueReadResponse } from "./value.ts";
 
 export { blobRefSchema, blobUploadSchema } from "./blob-ref.ts";
 export { placesFileSchema } from "./places.ts";
+export { agentSettingsActSchema, agentSettingsSnapshotSchema } from "./agent-settings.ts";

@@ -130,6 +130,8 @@ export function route<const P extends string, B extends z.ZodType, O extends z.Z
 /** The schemas a route table names; each domain owner supplies its own. */
 export type PeApiSchemas = Record<
   | "addProviderRequestSchema"
+  | "agentSettingsActSchema"
+  | "agentSettingsSnapshotSchema"
   | "placesFileSchema"
   | "shellActSchema"
   | "shellActResultSchema"
@@ -398,6 +400,24 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "caller",
       "gateway",
       "caller",
+    ),
+    "agent-settings.get": route(
+      "GET",
+      "/pe/agent-settings",
+      none,
+      schema("agentSettingsSnapshotSchema").nullable(),
+      "human",
+      "pe",
+      "admin",
+    ),
+    "agent-settings.act": route(
+      "POST",
+      "/pe/agent-settings",
+      schema("agentSettingsActSchema"),
+      schema("agentSettingsSnapshotSchema"),
+      "human",
+      "pe",
+      "admin",
     ),
     "providers.list": route(
       "GET",

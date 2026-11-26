@@ -109,6 +109,7 @@ import { PackageDiscoveryExceeded, requirePackageAvailable } from "./pod-capture
 import { userRoot } from "@pe/host-contracts/product-paths";
 import { graphRouteIds, peMountKind, requirePeMount } from "./command-registry.ts";
 import { type AgentReportContext, type ReceiptExporter } from "./receipt-export.ts";
+import { AgentSettingsRefusal, type AgentSettingsDoor } from "./engine/agent-settings.ts";
 import { readSessionScope } from "./sdk-session.ts";
 import type { DocumentRow } from "./session-inventory.ts";
 export { fileRouteDocumentStore } from "./route-document-store.ts";
@@ -122,6 +123,7 @@ export interface HostWork {
 
 export interface PeRoutesOptions {
   shell?: ShellState;
+  agentSettings?: AgentSettingsDoor["Service"];
   inputs?: HostInputContext["Service"];
   /** The receipt owner for a confirmed document-reader send. */
   journal?: ActionJournal;
@@ -374,6 +376,23 @@ export function createPeRoutes(options: PeRoutesOptions) {
     if (!declared || declared.route.owner !== "pe") return json({ error: "Unknown Pe route" }, 404);
     const denied = historicalPeRefusal(options.inputs, method, declared.id);
     if (denied) throw denied;
+    if (declared.id === "agent-settings.get" || declared.id === "agent-settings.act") {
+      const door = options.agentSettings;
+      try {
+        if (declared.id === "agent-settings.get") return json(door ? await door.read() : null);
+        if (!door) return json({ error: "Agent settings are unavailable." }, 503);
+        const act = peRoutes["agent-settings.act"].body.safeParse(
+          await request.json().catch(() => null),
+        );
+        if (!act.success) return json({ error: "Invalid agent settings change." }, 400);
+        return json(await door.act(act.data));
+      } catch (error) {
+        if (error instanceof AgentSettingsRefusal)
+          return json({ error: error.message }, error.status);
+        // Sidecar errors can include config or credential values. Keep the HTTP response fixed.
+        return json({ error: "The engine could not complete the settings request." }, 502);
+      }
+    }
     if (declared.id === "space.scene-artifact") {
       const id = declared.params.id!;
       if (!/^[a-f0-9]{64}$/.test(id)) return json({ error: "Invalid scene id" }, 400);
