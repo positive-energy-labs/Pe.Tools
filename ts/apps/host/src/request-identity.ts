@@ -436,6 +436,8 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
           door === "operation.call" ||
           door === "action.cancel" ||
           door === "blobs.put" ||
+          door === "agent-settings.get" ||
+          door === "agent-settings.act" ||
           door === "actions.read";
         const run = Effect.provideService(handler, RequestIdentity, admitted).pipe(
           Effect.provideService(

@@ -370,6 +370,8 @@ function hostRouteAxes(
     ),
     "actions.read": axes("Session", "One", ["Metadata"], "Read", "Bounded", []),
     "providers.list": axes("None", "One", ["Metadata"], "Read", "Cheap", []),
+    "agent-settings.get": axes("None", "One", ["Metadata"], "Read", "Cheap", []),
+    "agent-settings.act": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "providers.add": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "provider.get": axes("None", "One", ["Metadata"], "Read", "Cheap", []),
     "provider.remove": axes("None", "One", ["Metadata"], "SessionWrite", "Cheap", []),

@@ -549,6 +549,7 @@ export const peRoutesLayer = (
         router,
         handlers,
         Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext)),
+        routes.agentSettings,
       );
     }),
   ).pipe(Layer.provide(httpProblems));

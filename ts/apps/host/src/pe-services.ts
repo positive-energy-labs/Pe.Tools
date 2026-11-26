@@ -63,6 +63,7 @@ import { eligibleThreads, threadHistory } from "./thread-history.ts";
 import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
 import { createContributionContent, createPeRoutes, type HostWork } from "./pe-routes.ts";
+import { AgentSettingsDoor } from "./engine/agent-settings.ts";
 
 /** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */
 const missingTelemetry = (): ReceiptExporter => {
@@ -97,6 +98,7 @@ function* hostPeRoutes(
   const marks = yield* HostDocumentMarks;
   const pictures = yield* PictureCaptureStore;
   const inputContext = yield* Effect.serviceOption(HostInputContext);
+  const agentSettings = yield* Effect.serviceOption(AgentSettingsDoor);
   const sourceRoot = hostOwnership.sourceRoot;
   // Host startup prepares this fixed machine-state directory before any harness can spawn.
   const worldRoot = hostState().agent;
@@ -467,6 +469,7 @@ function* hostPeRoutes(
   );
   const routes = createPeRoutes({
     shell,
+    agentSettings: agentSettings._tag === "Some" ? agentSettings.value : undefined,
     inputs: inputContext._tag === "Some" ? inputContext.value : undefined,
     workspace: hostWork?.workspace,
     registrations,
