@@ -9,6 +9,8 @@ import {
   HOST_RUNTIME_SERVICE_HEADER,
 } from "@pe/host-contracts/contracts";
 import { invocationContext, type RequestPrincipal } from "@pe/runtime/context";
+import type { T3ContextRequest } from "@pe/mcps/server";
+import { Effect, Schema } from "effect";
 import type { RunRegistry } from "./run-registry.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import { pageKeyOf, parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
@@ -49,6 +51,7 @@ type MintSpec =
   | { kind: "external-mcp"; label: string; device?: string }
   | { kind: "human"; via: "cli" };
 const contexts = new Map<string, Caller>();
+const t3Runs = new Map<string, RunRegistry["Service"]>();
 const BROWSER_CONTEXT_COOKIE = `pe-browser-${hostOwnership.serviceName}`;
 const browserContexts = new Map<
   string,
@@ -100,7 +103,48 @@ export function mintContext(spec: MintSpec): string {
   );
   return token;
 }
-export const retireContext = (token: string) => void contexts.delete(token);
+export const retireContext = (token: string) => {
+  contexts.delete(token);
+  t3Runs.delete(token);
+};
+
+/** A context from the T3 exchange remains bound to its original registry and run. */
+export function mintT3RunContext(
+  spec: Extract<MintSpec, { kind: "pea" }>,
+  runs: RunRegistry["Service"],
+) {
+  const token = mintContext(spec);
+  t3Runs.set(token, runs);
+  return token;
+}
+
+export class T3ContextRefused extends Schema.TaggedError<T3ContextRefused>()("T3ContextRefused", {
+  code: Schema.Literals(["context.unknown", "run.none", "run.closed", "t3.disabled"]),
+  detail: Schema.String,
+}) {}
+
+type T3ContextExchange = (
+  secret: string,
+  evidence: T3ContextRequest,
+) => Effect.Effect<{ context: string }, T3ContextRefused>;
+let t3Exchange: T3ContextExchange | undefined;
+export const bindT3ContextExchange = (exchange: T3ContextExchange) => {
+  t3Exchange = exchange;
+  return () => {
+    if (t3Exchange === exchange) t3Exchange = undefined;
+  };
+};
+export const exchangeT3Context = (secret: string, evidence: T3ContextRequest) =>
+  Effect.suspend(
+    () =>
+      t3Exchange?.(secret, evidence) ??
+      Effect.fail(
+        new T3ContextRefused({
+          code: "t3.disabled",
+          detail: "No T3 context exchange is attached.",
+        }),
+      ),
+  );
 
 /** Origin comes only from authenticated transport, never a caller-supplied body. */
 export const originOf = (caller: Caller): Origin => ({
@@ -152,14 +196,19 @@ export function callerOf(
   const token = headers[HOST_CONTEXT_HEADER];
   const browser = headers.origin !== undefined || headers["sec-fetch-site"] !== undefined;
   if (token !== undefined) {
-    if (browser)
+    if (browser || (t3Runs.has(token) && principal.kind !== "local"))
       return {
         refusal: {
           code: "context.unknown",
-          detail: "A browser request cannot present a caller context.",
+          detail: browser
+            ? "A browser request cannot present a caller context."
+            : "T3 caller contexts require the local transport.",
         },
       };
     const caller = contexts.get(token);
+    const runs = t3Runs.get(token);
+    if (caller && runs && !runs.isOpen(originOf(caller)))
+      return { refusal: { code: "run.closed", detail: "This T3 run has ended." } };
     return caller
       ? { caller }
       : {
