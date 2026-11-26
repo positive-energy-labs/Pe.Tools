@@ -22,7 +22,7 @@ const mark = (phase: string) =>
  * Every source host entry awaits this BEFORE dynamically importing the host graph: static imports
  * link before any top-level code runs, so a missing closure would fail first. The pack producer's
  * baked commit identifies inlined closures in both Node and SEA; neither runs the source generator.
- * Browser-worker/ACP adapter modes never load the host graph. */
+ * Browser-worker mode never load the host graph. */
 export async function prepareSourceClosures() {
   if (typeof __PE_SOURCE_COMMIT__ !== "undefined") return;
   await prepareDevRouteProjection();

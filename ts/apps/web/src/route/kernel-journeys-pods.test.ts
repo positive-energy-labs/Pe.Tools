@@ -1,3 +1,5 @@
+import { Schema } from "effect";
+import { threadExportSchema } from "@pe/agent-contracts";
 import { memoryLanding } from "@pe/runtime";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { mkdtemp, stateFixture } from "../../../../tests/isolated-home/storage.ts";
@@ -19,7 +21,7 @@ import { AssetReel, threadAssets } from "../chat/asset-reel";
 import { ContextBar } from "../chat/chat-drawing";
 import { CHAT_SEEDS } from "../design-system/chat-examples";
 import { sessionMessages } from "../workbench/transcript";
-import { CallRef, ItemRef, SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
+import { CallRef, ItemRef, SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
 import { DIAGNOSTICS_MAX_PENDING, reportFault } from "../host/diagnostics";
 import { SettingsBody } from "../machine/body";
 import { MACHINE_SEEDS } from "../machine/open-examples";
@@ -31,6 +33,7 @@ test("JP3 reads session captures in transcript order and replaces corrected usag
   const session = {
     ...CHAT_SEEDS.new.work,
     ref,
+    usage: { used: 0 },
     items: [
       {
         kind: "tool",
@@ -45,12 +48,22 @@ test("JP3 reads session captures in transcript order and replaces corrected usag
       },
     ],
   } satisfies SessionView;
+  const exported = threadExportSchema.parse({
+    schemaVersion: 2,
+    kind: "pea-thread",
+    capturedAt: "2026-11-26T00:00:00.000Z",
+    threadId: ref,
+    session: Schema.encodeSync(SessionView)(session),
+    runs: [{ ref: { thread: ref, turn: "first" }, receipts: [] }],
+    unboundReceipts: [],
+  });
+  const transcript = sessionMessages(Schema.decodeUnknownSync(SessionView)(exported.session));
   const drawing = (usage?: SessionView["usage"]) =>
     createElement(
       TooltipProvider,
       null,
       createElement(ContextBar, { usage }),
-      createElement(AssetReel, { assets: threadAssets(sessionMessages(session)), onMention() {} }),
+      createElement(AssetReel, { assets: threadAssets(transcript), onMention() {} }),
     );
   const view = render(drawing());
   try {

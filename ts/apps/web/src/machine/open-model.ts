@@ -6,7 +6,7 @@
  */
 import type {
   MachineAccess,
-  HarnessThreadSummary,
+  SessionTargetRow,
   InstancesLaunch,
   InstancesStart,
   Machine,
@@ -412,13 +412,13 @@ export function launchPlan(
 }
 
 export interface PeaJob {
-  readonly thread: HarnessThreadSummary;
+  readonly thread: SessionTargetRow;
   readonly session: MachineSession;
 }
 
 /** Thread activity in Pea's sessions, one row per targeted document; this conveys no write authority. */
 export function jobsOf(
-  threads: readonly HarnessThreadSummary[] | null,
+  threads: readonly SessionTargetRow[] | null,
   sessions: readonly MachineSession[],
 ): PeaJob[] {
   return (threads ?? []).flatMap((thread) =>

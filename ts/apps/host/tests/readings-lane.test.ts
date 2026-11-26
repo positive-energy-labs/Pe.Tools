@@ -3,8 +3,8 @@ import { readingKey, type ReadingFrame, type ReadingRequest } from "@pe/agent-co
 import { resourceResponse, type ResourceObserver } from "@pe/runtime";
 
 const keys: ReadingRequest[] = [
-  { kind: "thread", thread: "a" },
-  { kind: "thread", thread: "b" },
+  { kind: "thread-head", thread: "a" },
+  { kind: "thread-head", thread: "b" },
 ];
 const [a, b] = keys.map(readingKey) as [string, string];
 function open(logFrames: number) {

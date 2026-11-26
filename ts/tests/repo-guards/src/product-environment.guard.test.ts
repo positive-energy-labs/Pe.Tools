@@ -62,30 +62,6 @@ const allowed: Record<string, { line: string; reason: string }[]> = {
       reason: "Reads Autodesk's per-user Revit Addins folder to count stale add-in manifests.",
     },
   ],
-  "ts/apps/host/src/harness/adapter.ts": [
-    {
-      line: "const home = env.USERPROFILE ?? homedir();",
-      reason: "Locates the third-party Claude and Codex installs, which own their own folders.",
-    },
-    {
-      line: 'const local = env.LOCALAPPDATA ?? join(home, "AppData", "Local");',
-      reason:
-        "Locates OpenAI's official Codex install; the Pea-owned package resolves through productRoot.",
-    },
-  ],
-  "ts/apps/host/src/harness/install.ts": [
-    {
-      line: "$installer = Join-Path $env:TEMP ('pea-claude-' + [guid]::NewGuid() + '.ps1')",
-      reason:
-        "Downloads Anthropic's installer script to a throwaway OS temp file; not product data.",
-    },
-  ],
-  "ts/apps/host/src/harness/user-shell.ts": [
-    {
-      line: 'join(process.env.CODEX_HOME?.trim() || join(homedir(), ".codex"), "config.toml");',
-      reason: "Reads the harness-owned Codex configuration.",
-    },
-  ],
   "ts/packages/mcps/src/shared/read-image.ts": [
     {
       line: "? path.join(os.homedir(), requested.slice(2))",

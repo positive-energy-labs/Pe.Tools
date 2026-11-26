@@ -10,8 +10,6 @@
     "apps/host/src/family-actions.ts": 1,
     "apps/host/src/family-spec.ts": 1,
     "apps/host/src/gateway-actions.ts": 1,
-    "apps/host/src/harness/providers.ts": 2,
-    "apps/host/src/harness/threads.ts": 1,
     "apps/host/src/machine.ts": 1,
     "apps/host/src/pages-route.ts": 1,
     "apps/host/src/pe-routes.ts": 5,

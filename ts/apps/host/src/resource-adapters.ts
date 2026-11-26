@@ -131,8 +131,6 @@ export const markReadings =
   ) =>
   (observe: ResourceObserver): ResourceObserver =>
   (request, publish, after) => {
-    // Thread logs have no document frame to capture; their bounded SSE lane owns cursor recovery.
-    if (request.kind === "thread") return observe(request, publish, after);
     let bound = documentOf(request as never);
     let latest: (ReadingFrame & { kind: "snapshot" }) | null = null;
     let servedAt: number | undefined;

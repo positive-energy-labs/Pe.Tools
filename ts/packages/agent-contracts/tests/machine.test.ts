@@ -20,7 +20,6 @@ test("Settings refuses malformed nested Machine evidence instead of accepting a 
       },
     },
     { ...value, update: { ...value.update, receiptLeg: { observedAtUtc: null } } },
-    { ...value, providers: [{ id: "invalid-provider" }] },
     { ...value, revit: { ...value.revit, years: ["2026"] } },
     {
       ...value,

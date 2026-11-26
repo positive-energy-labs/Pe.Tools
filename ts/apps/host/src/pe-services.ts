@@ -156,9 +156,9 @@ function* hostPeRoutes(
     (ref) => rows.some((row) => row.ref === ref),
   );
   if (engine) {
-    const previousArchive = hostState().harnessThreads;
+    const previousArchive = hostState().retiredConversations;
     if (existsSync(previousArchive)) {
-      const reason = "Earlier Pea conversations are kept on this computer. New sessions use T3.";
+      const reason = "Earlier Pea conversations are unavailable in T3. Start a new session in Pea.";
       note(hostState(), {
         class: "keep",
         place: "Earlier Pea conversations",

@@ -43,8 +43,6 @@ const INFRASTRUCTURE = new Set(
     "scene/artifact.ts",
     // Scene reading source owns subscriber demand, cancellation, busy retry and artifact leases.
     "scene/scene-data.ts",
-    // Typed harness-thread HTTP/SSE transport used by shared chat sources and owners.
-    "workbench/provider/harness-client.ts",
   ]
     .map((path) => WEB + path)
     .concat(

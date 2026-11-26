@@ -5,7 +5,9 @@ import { Button } from "@pe/kit/lang/button";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Scroll } from "@pe/kit/lang/scroll";
 import { useCopy } from "@pe/kit/lib/use-copy";
-import { peClient } from "#/host/pe-client";
+import { SessionRef } from "@pe/agent-contracts/pea-session";
+import { sessionPorts } from "#/chat/session-ports";
+import { useSession } from "#/workbench/session-reading";
 import { currentRegister, isUnseen, markSeen, useShellCut } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
 import { useDesk } from "#/shell/desk-act";
@@ -76,15 +78,7 @@ export function RegisterRows({
                 </span>
               )}
               {resume ? (
-                <Button
-                  kind="quiet"
-                  icon={RotateCcw}
-                  label={`Resume ${runTitle(row)}`}
-                  onPress={async () => {
-                    await resumeThread(resume);
-                    open(row);
-                  }}
-                />
+                <ResumeThread id={resume} title={runTitle(row)} onSent={() => open(row)} />
               ) : (
                 raw && (
                   <Button
@@ -103,19 +97,35 @@ export function RegisterRows({
   ));
 }
 
-async function resumeThread(id: string) {
-  const body = await peClient.call("thread.get", { params: { id } });
-  const turn = body.events.findLast((event) => event.kind === "prompt");
-  if (turn?.kind !== "prompt") throw Error("This thread has no turn to resume.");
-  await peClient.call("thread.prompt", {
-    params: { id },
-    body: {
-      id: crypto.randomUUID(),
-      text: turn.text,
-      attachments: turn.attachments,
-      mentions: turn.mentions,
-    },
-  });
+function ResumeThread({ id, title, onSent }: { id: string; title: string; onSent: () => void }) {
+  const session = SessionRef.make(id);
+  const reading = useSession(session);
+  const prompt =
+    reading.state === "ready"
+      ? reading.observation.items.findLast((item) => item.kind === "user")
+      : undefined;
+  return (
+    <Button
+      kind="quiet"
+      icon={RotateCcw}
+      label={`Resume ${title}`}
+      refusal={prompt ? null : "The last message is unavailable."}
+      onPress={async () => {
+        if (!prompt) return;
+        const { text, attachments, context } = prompt;
+        const outcome = await sessionPorts.agent.send({
+          session,
+          draftRevision: crypto.randomUUID(),
+          text,
+          attachments,
+          context,
+          mode: "queue",
+        });
+        if (!outcome.ok) throw Error(outcome.detail);
+        onSent();
+      }}
+    />
+  );
 }
 
 export function RegisterTray({ head }: { head?: ReactNode }) {

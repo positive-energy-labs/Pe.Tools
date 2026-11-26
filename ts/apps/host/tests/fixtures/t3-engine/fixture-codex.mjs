@@ -29,7 +29,7 @@ const thread = (id) => ({
 });
 const response = (threadId) => ({
   thread: thread(threadId),
-  model: "gpt-5.4",
+  model: "o4-mini",
   modelProvider: "openai",
   serviceTier: null,
   cwd,
@@ -93,7 +93,13 @@ for await (const line of createInterface({ input: process.stdin })) {
             ({ type, url }) => type === "image" && url === fixtureImage,
           )
             ? "PEA_FIXTURE_IMAGE"
-            : "PEA_FIXTURE";
+            : params.input?.some(({ text }) => text === "Inspect the retained elements")
+              ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
+              : params.input?.some(({ text }) => text === "pid")
+                ? `PID=${process.pid}`
+                : params.input?.some(({ text }) => text === "route-cutover-pages")
+                  ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
+                  : "PEA_FIXTURE";
           const itemId = randomUUID();
           const item = { id: itemId, type: "agentMessage", text: "", phase: null };
           notify(threadId, "item/started", { turnId: turn.id, item });

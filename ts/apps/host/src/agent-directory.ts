@@ -14,7 +14,7 @@ const instructionsKind = stateKind({
   segments: () => [...stateSegments("agent"), productPathNames.agentInstructionsFileName],
 });
 
-/** Refuse checkout inheritance before composing a host that can spawn a harness child. */
+/** Refuse checkout inheritance before composing a host that can start an agent session. */
 export function prepareAgentDirectory(): void {
   const agent = hostState().agent;
   // The dev default lives under .artifacts in the checkout by design; fence only dev overrides.
@@ -26,7 +26,7 @@ export function prepareAgentDirectory(): void {
       if (existsSync(join(ancestor, ".git")))
         throw Error(
           `Agent directory ${agent} has a git checkout ancestor at ${ancestor}. ` +
-            "The harness would inherit checkout instructions and MCP configuration. " +
+            "The agent would inherit checkout instructions and MCP configuration. " +
             "Set PE_TOOLS_PRODUCT_HOME to a directory outside every git checkout.",
         );
       if (dirname(ancestor) === ancestor) break;

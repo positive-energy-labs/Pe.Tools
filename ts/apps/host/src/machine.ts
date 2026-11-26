@@ -350,7 +350,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
     revit: { years, sessions: null, unclassifiedAttachments: [] },
     update: sources.update.current(),
     share: null,
-    providers: null,
     legs: { ...legs },
   };
   const stamp = machineClock();
@@ -733,7 +732,6 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       },
       update: sources.update.current(),
       share,
-      providers: null,
       legs: { ...legs },
     });
     publishShell?.(value);

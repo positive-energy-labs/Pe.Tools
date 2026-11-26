@@ -157,7 +157,6 @@ test("F8: web rows and pe_find preserve the same Machine identities, access and 
     ],
     actions: async () => [],
     years: async () => [2025],
-    providers: async () => ({ providers: [], access: { guarded: true } }),
     share: {
       read: async () => {
         throw Error("share unavailable");

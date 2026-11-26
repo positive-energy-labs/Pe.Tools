@@ -143,20 +143,8 @@ const legacyReadingRequest = z.discriminatedUnion("kind", [
     admission: workAdmissionSchema.optional(),
   }),
   z.strictObject({ kind: z.literal("thread-head"), thread: z.string().min(1).max(200) }),
-  /** Every harness thread's summary, one snapshot per change (coalesced). */
+  /** Session rows joined to their Pe-owned target heads. */
   z.strictObject({ kind: z.literal("threads") }),
-  /**
-   * One harness thread's events from the host log (`host-log.ts`): each `event` frame is one
-   * HarnessEvent and carries its log `id`. With no cursor, or one past retention, the first
-   * frame is a `gap` carrying the cursor: read the thread body, then apply events by `seq`.
-   * `after` is this key's own cursor: a tab's one stream carries many log tails, so the cursor
-   * rides the key, and a follower resumes by subscribing again after the last id it saw.
-   */
-  z.strictObject({
-    kind: z.literal("thread"),
-    thread: z.string().min(1).max(200),
-    after: z.number().int().nonnegative().optional(),
-  }),
   /**
    * One host read publication's invalidation (`reads.value`): each `snapshot` is metadata only,
    * `{ generation, version, state }`. `refresh-needed` tells the subscriber to read again; the
