@@ -223,7 +223,6 @@ export const hostProgram = (
         }),
       );
       const open = process.argv.includes("--open");
-      const agentEngine = process.argv.includes("--agent-engine=t3") ? ("t3" as const) : undefined;
       const showTray = process.argv.includes("--show-tray");
       if (showTray && hostOwnership.lane !== "installed")
         throw Error("Use tools/dev-tray.ps1 to show the checkout tray.");
@@ -291,16 +290,11 @@ export const hostProgram = (
         updateReader,
         receipts: telemetry,
         webRoot: resolveWebRoot(),
-        agentEngine,
       });
 
       yield* Effect.forkScoped(
         Deferred.await(latch).pipe(
-          Effect.andThen(
-            Effect.sync(() =>
-              setTimeout(() => process.exit(0), agentEngine ? 22_000 : 5_000).unref(),
-            ),
-          ),
+          Effect.andThen(Effect.sync(() => setTimeout(() => process.exit(0), 22_000).unref())),
         ),
       );
 
@@ -439,13 +433,12 @@ async function startInstalledTray(
   };
 }
 
-/** {@link makeHostPeRoutes} on the host's router. Harness children die when the launch scope closes. */
+/** {@link makeHostPeRoutes} on the host's router. The sidecar stops when the launch scope closes. */
 export const peRoutesLayer = (
   registrationsFactory?: Parameters<typeof makeHostPeRoutes>[3],
   share?: MachineShareAdapter,
   hostWork?: HostWork,
   invocation?: PeInvocationFactory,
-  agentEngine?: "t3",
 ) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
@@ -456,7 +449,7 @@ export const peRoutesLayer = (
       const runs = yield* RunRegistry;
       const captures = Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore));
       const telemetry = yield* ReceiptExport;
-      const engine = agentEngine === "t3" ? yield* openHostEngine(hostBaseUrl) : undefined;
+      const engine = yield* openHostEngine(hostBaseUrl);
       const mount = makeHostPeRoutes(
         hostBaseUrl,
         bridge,
@@ -470,21 +463,20 @@ export const peRoutesLayer = (
         engine,
       );
       const {
-        providers,
-        threads,
+        sessions,
+        threadHistory,
+        threadRoutes,
+        roster,
         routes,
         catalog,
         machineSpec,
         register,
         plugins,
-        tasks,
         shell,
         inventoryInput,
-      } = yield* engine
-        ? mount.pipe(
-            Effect.provideService(AgentSettingsDoor, yield* makeAgentSettingsDoor(engine.settings)),
-          )
-        : mount;
+      } = yield* mount.pipe(
+        Effect.provideService(AgentSettingsDoor, yield* makeAgentSettingsDoor(engine.settings)),
+      );
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.
       const machineContext = yield* Layer.build(
         MachineOwner.layer(machineSpec.sources, machineSpec.options),
@@ -505,8 +497,8 @@ export const peRoutesLayer = (
           inventoryInput,
           (moves, commit) =>
             routes.workspace.applyDocumentLineage(moves, () => {
-              const notify = threads.heads.rekey(moves);
-              commit(threads.shellSnapshot());
+              const notify = sessions.heads.rekey(moves);
+              commit(sessions.shellSnapshot(roster()));
               notify();
             }),
           log,
@@ -517,8 +509,8 @@ export const peRoutesLayer = (
         );
       const stopShellMachine = machine.observe(() => {});
       bindControl({
-        heads: threads.heads.read,
-        subscribeHeads: threads.heads.subscribe,
+        heads: sessions.heads.read,
+        subscribeHeads: sessions.heads.subscribe,
         acquired: machineAcquisition,
         acquiredSession: machineSessionAcquisition,
       });
@@ -536,7 +528,6 @@ export const peRoutesLayer = (
         }),
       );
       yield* Effect.addFinalizer(() => Effect.promise(() => plugins.close()));
-      yield* Effect.addFinalizer(() => Effect.promise(() => providers.close()));
       // With Revit present the op and pod rows describe the connected session, so a session
       // arriving or leaving drops the 30 s cache; without Revit there is no bridge to watch.
       if (bridge)
@@ -546,19 +537,10 @@ export const peRoutesLayer = (
             Stream.runForEach(() => Effect.sync(() => catalog.invalidate())),
           ),
         );
-      tasks.start();
-      yield* Effect.addFinalizer(() =>
-        Effect.promise(async () => {
-          const closing = tasks.close();
-          await threads.close();
-          await closing;
-        }),
-      );
       const handlers = {
-        tasks: tasks.fetch,
-        threads: threads.fetch,
+        history: threadHistory,
+        threads: threadRoutes,
         pe: peOwnerHandler(routes, invocation),
-        providers: providers.fetch,
         plugins: plugins.fetch,
       };
       yield* addPeHttpRoutes(
@@ -566,7 +548,20 @@ export const peRoutesLayer = (
         handlers,
         Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext)),
         routes.agentSettings,
-        engine,
+        {
+          ...engine,
+          handle: {
+            ...engine.handle,
+            send: (input) =>
+              update.automaticPending()
+                ? Effect.succeed({
+                    ok: false,
+                    refusal: "unavailable",
+                    detail: "An automatic update is starting",
+                  } as const)
+                : sessions.send(engine, input),
+          },
+        },
       );
     }),
   ).pipe(Layer.provide(httpProblems));

@@ -36,7 +36,6 @@ import { demoRoutes } from "./demo-owner.ts";
 import { deviceRoutes } from "./device-routes.ts";
 import { HostDocumentMarks } from "./document-marks.ts";
 import { FamiliesReader } from "./families-reader.ts";
-import { Spawner } from "./harness/spawner.ts";
 import {
   adminShutdownRoute,
   adminWindowRoute,
@@ -285,7 +284,6 @@ export interface HttpLiveOptions {
   readonly receipts?: ReceiptExporter;
   /** Built SPA directory, or null to skip static serving (dev/vite). */
   readonly webRoot: string | null;
-  readonly agentEngine?: "t3";
   /** Route registrations for the host-owned route surface; tests inject their own. */
   readonly routeRegistrations?: Parameters<typeof peRoutesLayer>[0];
   /** Test sentinel for the complete Revit/SDK/proxy composition. */
@@ -413,13 +411,7 @@ function liveHttpLive(options: HttpLiveOptions) {
         adminShutdownRoute,
         adminWindowRoute,
         updateRoutes,
-        peRoutesLayer(
-          options.routeRegistrations,
-          share,
-          work,
-          reads.invocation,
-          options.agentEngine,
-        ),
+        peRoutesLayer(options.routeRegistrations, share, work, reads.invocation),
         demoRoutes(),
         webUrl
           ? HttpRouter.add(...requireHostMount("GET", "/*", "Reading").address, (req) =>
@@ -454,7 +446,6 @@ function liveHttpLive(options: HttpLiveOptions) {
     Layer.provide(Layer.succeed(HostLifecycle, options.lifecycle)),
     Layer.provide(UpdateLive),
     Layer.provide(RunRegistry.layer),
-    Layer.provide(Spawner.live),
     Layer.provide(CaptureStore.layer()),
     Layer.provide(builtinFileLayer()),
     Layer.provide(PictureCaptureStore.layer()),

@@ -38,7 +38,6 @@ import {
   type TurnElementNamesRequest,
   type TurnElementNamesObservation,
   type Caller,
-  HOST_LOG_PAGE_MAX,
 } from "@pe/agent-contracts";
 import { receiptQuerySchema } from "@pe/agent-contracts";
 
@@ -84,7 +83,6 @@ import {
 } from "./control.ts";
 import { familySpecAsset } from "./family-spec.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
-import type { HostLog } from "./host-log.ts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import { httpProblems, isDoorFailure } from "./http-problems.ts";
 import { HostInputContext } from "./input-context.ts";
@@ -147,7 +145,6 @@ export interface PeRoutesOptions {
   /** The running turn and harness behind a thread, for an agent report's stamps. */
   reportContext?: (thread: string) => AgentReportContext | null;
   /** The log from the composing HostLogService. */
-  log?: HostLog;
   readGraph?: (request: unknown) => Promise<unknown>;
 }
 export interface PeRouteInvocation {
@@ -654,55 +651,6 @@ export function createPeRoutes(options: PeRoutesOptions) {
       } catch {
         return json({ error: "Feedback could not be kept locally" }, 503);
       }
-    }
-
-    // Web read of the receipt spine, including turn/permission facts. Local thread ids are mapped
-    // by the owner; query joins and the returned envelopes remain opaque.
-    if (method === "GET" && declared.id === "receipts.read") {
-      const journal = telemetryOf(options).journal;
-      let query: unknown;
-      try {
-        query = JSON.parse(url.searchParams.get("query") ?? "{}");
-      } catch {
-        return json({ error: "invalid receipt query" }, 400);
-      }
-      const parsed = receiptQuerySchema.safeParse(query);
-      if (!parsed.success) return json({ error: "invalid receipt query" }, 400);
-      const q = { ...parsed.data };
-      if (url.searchParams.has("thread"))
-        q.threadId = await journal.opaqueId("thread", url.searchParams.get("thread")!);
-      return json(await journal.read(q));
-    }
-
-    // The host log after a cursor, one bounded page: the read door for every ordered history.
-    if (method === "GET" && declared.id === "log.read") {
-      const query = z
-        .object({
-          after: z.coerce.number().int().nonnegative().default(0),
-          kind: z.enum(["thread", "receipt", "notice"]).optional(),
-          thread: z.string().min(1).optional(),
-          limit: z.coerce.number().int().min(1).max(HOST_LOG_PAGE_MAX).default(500),
-        })
-        .safeParse(Object.fromEntries(url.searchParams));
-      if (!query.success) return json({ error: "invalid log query" }, 400);
-      const { after, kind, thread, limit } = query.data;
-      const { gap, entries } = options.log!.read(after, ({ event }) => {
-        const of = event.kind === "oversize" ? event.of : event.kind;
-        const owner =
-          event.kind === "thread"
-            ? event.thread
-            : event.kind === "oversize"
-              ? event.ref.thread
-              : null;
-        return (!kind || of === kind) && (!thread || owner === thread);
-      });
-      const page = entries.slice(0, limit);
-      return json({
-        entries: page,
-        gap,
-        next: page.at(-1)?.id ?? after,
-        more: entries.length > limit,
-      });
     }
 
     // One channel for every route that leases a view (`leasesView`): builtin or registered opt-in.

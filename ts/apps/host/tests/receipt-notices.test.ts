@@ -1,3 +1,4 @@
+import { SessionRow, SessionView } from "@pe/agent-contracts/pea-session";
 /**
  * The one notice feed (ADR 0035 rule 7) over the host's own stores: the rows and their words, the
  * revisions people's followers key on, and the Reading that serves them. The receipt-to-card
@@ -5,16 +6,14 @@
  */
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
-  harnessEventSchema,
   actionReceiptSchema,
   held,
   registerRowSchema,
   persistedActionReceiptSchema,
   routeAddress,
-  type HarnessEvent,
 } from "@pe/agent-contracts";
 import { buildRuns, type NoticeSources } from "../src/runs.ts";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import { gatewayExecutor } from "../src/gateway-actions.ts";
 import { detachedBridge, testJournal } from "./effect-test.ts";
 import { approvedPea } from "./callers.ts";
@@ -23,25 +22,32 @@ import { z } from "zod";
 
 const NOW = Date.parse("2026-11-10T12:00:00Z");
 const at = "2026-11-10T11:59:00.000Z";
-const events = (...raw: object[]): HarnessEvent[] =>
-  raw.map((e, i) => harnessEventSchema.parse({ seq: i + 1, at, turnId: "u1", ...e }));
-/** Only the summary fields the feed reads; the thread store's summary carries more. */
-const thread = (
-  id: string,
-  activity: { state: "idle" | "running" | "waiting" | "failed"; message?: string },
-  log: HarnessEvent[] = [],
-  readSeq = log.length,
-) =>
-  ({
-    id,
-    title: `thread ${id}`,
-    providerName: "Claude",
+const thread = (ref: string, phase: SessionRow["phase"]) =>
+  Schema.decodeUnknownSync(SessionRow)({
+    ref,
+    root: ref,
+    title: `thread ${ref}`,
+    kind: "thread",
+    phase,
     updatedAt: at,
-    lastSeq: log.length,
-    activity: { pending: 0, lastSeq: log.length, message: null, ...activity },
-    lifecycle: { status: "active", explicitUnread: false, readSeq },
-    events: log,
-  }) as unknown as NoticeSources["threads"][number];
+    archived: false,
+  });
+const view = (row: SessionRow, reason?: string, reply?: string) => {
+  const run = { thread: row.ref, turn: "u1" };
+  return Schema.decodeUnknownSync(SessionView)({
+    ref: row.ref,
+    title: row.title,
+    lineage: { root: row.ref },
+    model: { provider: "codex", model: "fixture" },
+    runs: [{ ref: run, phase: row.phase, ...(reason ? { reason } : {}) }],
+    delivery: { busy: false },
+    queueHeld: false,
+    queue: [],
+    children: [],
+    background: [],
+    items: reply ? [{ kind: "assistant", ref: "reply", run, text: reply, streaming: false }] : [],
+  });
+};
 const receipt = (
   id: string,
   state: "failed" | "unknown" | "succeeded",
@@ -225,49 +231,18 @@ test.each(["stale", "invalid"] as const)(
 );
 
 test("every source speaks in its own words, grouped waits, working, interrupted, failed, unread", () => {
+  const cut = thread("cut", "interrupted");
+  const died = thread("died", "failed");
+  const done = thread("done", "completed");
   const rows = buildRuns(
     {
       ...none,
-      threads: [
-        thread("run", { state: "running" }, events({ kind: "prompt", text: "go" })),
-        thread(
-          "cut",
-          { state: "failed", message: "host restarted during this turn" },
-          events({ kind: "prompt", text: "go" }),
-        ),
-        thread(
-          "died",
-          { state: "failed", message: "The claude harness exited (code 3)." },
-          events(
-            { kind: "prompt", text: "go" },
-            {
-              kind: "error",
-              message: "The claude harness exited (code 3).",
-              failure: {
-                kind: "other",
-                message: "The claude harness exited (code 3).",
-                raw: "[session/create] durationMs=79",
-              },
-            },
-          ),
-        ),
-        thread(
-          "done",
-          { state: "idle" },
-          events(
-            { kind: "prompt", text: "resize" },
-            {
-              kind: "update",
-              update: {
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: "Resized 41 of 43." },
-              },
-            },
-            { kind: "turn_end", stopReason: "end_turn" },
-          ),
-          0,
-        ),
-      ],
+      threads: [thread("run", "running"), cut, died, done],
+      views: new Map([
+        [cut.ref, view(cut, "The host restarted during this turn.")],
+        [died.ref, view(died, "The run failed.")],
+        [done.ref, view(done, undefined, "Resized 41 of 43.")],
+      ]),
       receipts: [
         receipt("a1", "failed", 3, "Revit never answered"),
         receipt("a2", "unknown"),
@@ -285,13 +260,12 @@ test("every source speaks in its own words, grouped waits, working, interrupted,
     "waits",
     "working",
   ]);
-  expect(by["thread:cut"]?.act).toEqual({ kind: "resume", threadId: "cut" });
-  // A harness death says one sentence; its stderr is the detail to copy.
-  expect(by["thread:died"]).toMatchObject({
+  expect(by["thread:cut:u1"]?.act).toEqual({ kind: "resume", threadId: "cut" });
+  expect(by["thread:died:u1"]).toMatchObject({
     verb: "failed",
-    detail: "[session/create] durationMs=79",
+    says: "The run failed.",
   });
-  expect(by["thread:done"]).toMatchObject({
+  expect(by["thread:done:u1"]).toMatchObject({
     verb: "done",
     says: "Resized 41 of 43.",
     act: { kind: "reply", threadId: "done" },
@@ -373,7 +347,7 @@ afterEach(() => vi.useRealTimers());
 test("revisions are the sources' own: a restarted host builds the same revisions", () => {
   const sources = {
     ...none,
-    threads: [thread("t", { state: "running" }, events({ kind: "prompt", text: "go" }))],
+    threads: [thread("t", "running")],
     receipts: [receipt("a", "failed", 5, "x")],
   };
   const first = buildRuns(sources, NOW);

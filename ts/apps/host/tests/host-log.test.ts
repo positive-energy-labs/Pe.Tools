@@ -1,4 +1,3 @@
-import { memoryLanding } from "@pe/runtime";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { afterEach, expect, test } from "vite-plus/test";
@@ -7,9 +6,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HarnessEvent, HostEvent } from "@pe/agent-contracts";
 import { HostLog } from "../src/host-log.ts";
-import { createPeRoutes } from "../src/pe-routes.ts";
-import { createPeClient } from "@pe/agent-contracts/pe-api";
-import { servePeRoute } from "@pe/mcps/product-catalog";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -93,39 +89,4 @@ test("a legacy prompt is skipped without reusing its host log id", async () => {
   const reopened = new HostLog(stateFixture(path), Date.now);
   expect(reopened.read(0).entries.map((entry) => entry.id)).toEqual([1]);
   expect(reopened.append(said("a", 3)).id).toBe(3);
-});
-
-test("GET /pe/log pages the log after a cursor, by kind and thread", async () => {
-  const log = new HostLog(stateFixture(dir()), Date.now);
-  for (let seq = 1; seq <= 3; seq++) log.append(said("a", seq));
-  log.append(said("b", 1));
-  const routes = createPeRoutes({
-    registrations: [],
-    store: {
-      getState: async () => null,
-      ...memoryLanding(),
-      moveState: async () => false,
-      setState: async () => {},
-    },
-    heads: { observe: () => () => {} },
-    log,
-  });
-  const client = createPeClient("http://host", (url, init) =>
-    servePeRoute(new Request(url, init), routes.fetch),
-  );
-  const first = await client.call("log.read", {
-    query: { after: "1", thread: "a", limit: "1" },
-  });
-  expect([first.entries.map((e) => e.id), first.next, first.more, first.gap]).toEqual([
-    [2],
-    2,
-    true,
-    false,
-  ]);
-  const rest = await client.call("log.read", { query: { after: String(first.next), thread: "a" } });
-  expect([rest.entries.map((e) => e.id), rest.next, rest.more]).toEqual([[3], 3, false]);
-  expect((await client.call("log.read", { query: { kind: "receipt" } })).entries).toEqual([]);
-  await expect(client.call("log.read", { query: { after: "x" } })).rejects.toMatchObject({
-    status: 400,
-  });
 });

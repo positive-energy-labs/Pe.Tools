@@ -77,7 +77,6 @@ export type StateRoot = {
   readonly apsTokens: StatePath;
   readonly harnessThreads: StatePath;
   readonly peaWork: StatePath;
-  readonly providers: StatePath;
   readonly homesConfig: StatePath;
   readonly pluginDecisions: StatePath;
   readonly shippedPods: StatePath;

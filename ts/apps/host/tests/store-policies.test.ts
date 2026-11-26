@@ -3,7 +3,7 @@ import { hostState } from "../src/host-ownership.ts";
 import { notices as storedNotices } from "@pe/host-contracts/kinds";
 import { stateMachine, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { dirname as storedParent } from "node:path";
-import { scheduleFixture, updateFixture } from "./storage.ts";
+import { updateFixture } from "./storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 /**
  * ADR 0039 falsifiers, one seeded corrupt file per stored kind the host reads through `readStored`.
@@ -25,7 +25,6 @@ import { listPackages } from "../src/packages.ts";
 import { createDevices, devicesKind } from "../src/remote-device.ts";
 import { stateTree } from "@pe/host-contracts/service-identity";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
-import { createScheduledTasks } from "../src/scheduled-tasks.ts";
 import { shareIntentFile, shareKind } from "../src/share.ts";
 import { admitBuild } from "../src/receipt-export.ts";
 import { createUpdateReader } from "../src/update-reader.ts";
@@ -62,20 +61,7 @@ const rests = (bytes: string) => {
 
 /** A discard-class kind: `read` meets the seeded file the way the host does, and must not throw. */
 type Kind = { name: string; place: string; file: () => string; read: (path: string) => unknown };
-const scheduler = (path: string) =>
-  createScheduledTasks({
-    file: scheduleFixture(path),
-    receipts: { read: async () => [], subscribe: () => () => {} },
-    evidence: () => new Set<string>(),
-    launch: () => ({ threadId: "t", completion: Promise.resolve() }),
-  }).close();
 const kinds: Kind[] = [
-  {
-    name: "scheduled tasks",
-    place: "Scheduled tasks",
-    file: () => join(root, "scheduled-tasks.json"),
-    read: scheduler,
-  },
   {
     name: "paired devices",
     place: "Paired devices",
@@ -271,8 +257,7 @@ describe("keep: a person's file is listed \"can't read, kept\", its bytes never 
   );
 });
 
-test("host start throws 0 times over corrupt scheduled tasks, devices, a torn journal, a torn update admission and a torn recording", async () => {
-  const tasks = seed(join(root, "scheduled-tasks.json"), CORRUPT);
+test("host start throws 0 times over corrupt devices, a torn journal, a torn update admission and a torn recording", async () => {
   const devices = seed(devicesKind.in(stateTree(root), "devices").path, CORRUPT);
   const journal = seed(join(root, "journal", "journal.jsonl"), CORRUPT);
   const TORN_UPDATE = '{"requestId":"torn-update-admission';
@@ -302,7 +287,6 @@ test("host start throws 0 times over corrupt scheduled tasks, devices, a torn jo
     // `app.ts` builds the update reader and the machine reading refreshes it.
     () => updates(update).refresh(false),
     () => createDevices(devicesKind.in(stateTree(root), "devices")).list(),
-    () => scheduler(tasks),
   ])
     try {
       await start();
@@ -311,7 +295,6 @@ test("host start throws 0 times over corrupt scheduled tasks, devices, a torn jo
     }
   expect(thrown).toBe(0);
   // The host runs on fresh machine state, with recording off and the torn bundle untouched.
-  expect(JSON.parse(readFileSync(tasks, "utf8"))).toBeInstanceOf(Array);
   expect(JSON.parse(readFileSync(devices, "utf8"))).toMatchObject({ sessions: [] });
   // Each discard leaves only its own record in the fresh file, for the replay guards.
   expect(JSON.parse(readFileSync(journal, "utf8"))).toEqual({

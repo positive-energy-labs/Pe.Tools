@@ -1,20 +1,20 @@
+import { SessionRow } from "@pe/agent-contracts/pea-session";
+import { Schema } from "effect";
+import { sessionMetadataOwner } from "../src/session-metadata.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
-import { registryService, harnessThreads } from "./effect-test.ts";
 import { createHash } from "node:crypto";
-import { HostLog } from "../src/host-log.ts";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { z } from "zod";
-import { address, bindWork, emptyThreadLifecycle, workKey } from "@pe/agent-contracts";
+import { address, bindWork, workKey } from "@pe/agent-contracts";
 import { RouteWorkspace, type RouteWorkspaceRegistration } from "@pe/runtime";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { fileRouteDocumentStore } from "../src/route-document-store.ts";
-import { readWorkCensus, threadDirectory as directoryThreads } from "../src/navigation.ts";
-import type { HarnessThreadsOptions } from "../src/harness/threads.ts";
+import { readWorkCensus } from "../src/navigation.ts";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -89,58 +89,22 @@ test("discovery reports transplanted Work identity without mutating its file", a
   expect(await bytes(directory)).toEqual(before);
 });
 
-test("Pea navigation reads real persisted harness summaries and preserves thread identity", async () => {
+test("Pea navigation uses T3's opaque session reference without writing a file", async () => {
   const directory = await temporary();
-  // Seed the canonical disk record. POST /threads starts a harness; this proof is read-only.
-  const id = "actual-saved-thread";
-  const threadDirectory = join(directory, "threads", id);
-  await mkdir(threadDirectory, { recursive: true });
-  await writeFile(
-    join(threadDirectory, "meta.json"),
-    JSON.stringify({
-      id,
-      harness: "codex",
-      providerId: "codex",
-      providerName: "Codex",
-      title: "Actual saved conversation",
-      createdAt: "2026-10-12T00:00:00.000Z",
-      updatedAt: "2026-10-12T00:00:00.000Z",
-      modelId: null,
-      acpSessionId: null,
-      models: [],
-      traits: [],
-      traitValues: {},
-      head: { targets: [], revision: 0 },
-      forkOf: null,
-      promptCapabilities: null,
-      lifecycle: emptyThreadLifecycle(),
-    }),
-  );
-  const providers = {
-    get: () => ({ id: "codex", harness: "codex", name: "Codex", auth: { kind: "subscription" } }),
-    keys: () => [],
-  } as unknown as HarnessThreadsOptions["providers"];
-  const options: Omit<HarnessThreadsOptions, "runs"> = {
-    root: stateFixture(join(directory, "threads")),
-    log: new HostLog(stateFixture(join(directory, "log")), Date.now),
-    worldRoot: directory,
-    providers,
-    mcpServer: () => ({ name: "unused", command: "unused", args: [], env: [] }),
-  };
-  const threads = await harnessThreads({ ...options, runs: registryService() });
-  const before = await bytes(threadDirectory);
-  try {
-    const views = directoryThreads(threads.historySnapshot());
-    expect(views).toHaveLength(1);
-    expect(views[0]).toMatchObject({
-      id,
-      route: "chat",
-      label: "Actual saved conversation",
-      url: `/pea?thread=${id}`,
-      state: "idle",
-    });
-    expect(await bytes(threadDirectory)).toEqual(before);
-  } finally {
-    await threads.close();
-  }
+  const owner = sessionMetadataOwner(stateFixture(directory));
+  const ref = "thread:delegated-task:fixture";
+  const row = Schema.decodeUnknownSync(SessionRow)({
+    ref,
+    root: ref,
+    kind: "thread",
+    title: "Actual saved conversation",
+    updatedAt: "2026-10-12T00:00:00Z",
+    phase: "idle",
+    archived: false,
+  });
+  const views = owner.directory([row]);
+  expect(views).toHaveLength(1);
+  expect(views[0]).toMatchObject({ id: ref, route: "chat", label: row.title, state: "idle" });
+  expect(new URL(views[0]!.url!, "http://host").searchParams.get("thread")).toBe(ref);
+  expect(await bytes(directory)).toEqual([]);
 });

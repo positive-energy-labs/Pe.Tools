@@ -7,8 +7,7 @@ import { T3_CONTEXT_SECRET_VARIABLE, T3_PROVIDER_VARIABLE } from "@pe/runtime/co
 import { expect, vi } from "vite-plus/test";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { effectTest } from "./effect-test.ts";
-import { harnessManifest } from "../src/harness/manifest.ts";
-import { registerT3ProviderHomes } from "../src/t3-provider-homes.ts";
+import { claudeProviderPolicy, registerT3ProviderHomes } from "../src/t3-provider-homes.ts";
 
 effectTest(
   "T3-owned provider homes register Pea and project the strict Claude manifest without credentials",
@@ -44,14 +43,14 @@ effectTest(
           mcpServers: { pea: { type: "stdio", env: { [T3_PROVIDER_VARIABLE]: "claude" } } },
         });
         expect(JSON.parse(settings!)).toEqual({
-          ...harnessManifest.claude.settings,
-          env: harnessManifest.claude.env,
+          ...claudeProviderPolicy.settings,
+          env: claudeProviderPolicy.env,
         });
         expect(claude.claudeLaunchArgs).toContain(
           `--strict-mcp-config --mcp-config ${JSON.stringify(join(claudeHome, "pea-mcp.json"))}`,
         );
         expect(claude.claudeLaunchArgs).toContain(
-          `--tools ${harnessManifest.claude.tools.join(",")}`,
+          `--tools ${claudeProviderPolicy.tools.join(",")}`,
         );
         expect(files.join("\n") + claude.claudeLaunchArgs).not.toMatch(
           /firm-openai-value|firm-anthropic-value|t3-exchange-value/,

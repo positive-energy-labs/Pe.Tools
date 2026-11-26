@@ -34,6 +34,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (hostBase
   const engine = yield* openEngine({
     baseDir: join(machine.state, "t3"),
     workspaceRoot: machine.agent,
+    fallbackModel: { instanceId: "codex", model: "gpt-5.4" },
     env: {
       CODEX_HOME: codexHome,
       CLAUDE_CONFIG_DIR: claudeHome,

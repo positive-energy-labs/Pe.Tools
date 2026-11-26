@@ -146,7 +146,8 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(function* (
   if (isSea())
     return yield* new SidecarFailure({
       operation: "launch",
-      cause: "The T3 launcher requires a source host",
+      cause:
+        "T3 requires a source host until the installed payload includes its runtime and launcher",
     });
   const port = yield* Effect.tryPromise({
     try: freePort,

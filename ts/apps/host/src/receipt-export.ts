@@ -1,3 +1,5 @@
+import type { SessionView } from "@pe/agent-contracts/pea-session";
+import { DateTime } from "effect";
 import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { Context, Effect, Layer } from "effect";
@@ -23,7 +25,6 @@ import {
   type ReceiptFact,
   type ReceiptStamp,
   type ReceiptJoin,
-  type HarnessEvent,
 } from "@pe/agent-contracts";
 import { analyticsConfig, readOrCreateInstallId, writeFatalEvidence } from "@pe/runtime/analytics";
 import { isAnyOperationKey, isTsOnlyOperationKey } from "@pe/mcps/product-operations";
@@ -863,73 +864,47 @@ export function bindNativeProducers(exporter: ReceiptExporter) {
   return subscribeReceiptProducers((p) => exporter.track(acceptNativeProducer(exporter, p)));
 }
 
-type ThreadSnapshot = { id: string; title: string; events: readonly HarnessEvent[] };
-export function createThreadReceiptAdapter(
-  exporter: ReceiptExporter,
-  snapshot: () => readonly ThreadSnapshot[],
-) {
-  let tail = Promise.resolve();
-  const peaStamp = exporter.stamps.host
+/** Record facts by T3 run id. A replay uses the same source ids as the original observation. */
+export function recordSessionRuns(exporter: ReceiptExporter, view: SessionView) {
+  const stamp = exporter.stamps.host
     ? receiptStampSchema.parse({ ...exporter.stamps.host, component: "pea" })
     : null;
-  const threadJoin = (id: string) => exporter.journal.opaqueId("thread", id);
-  const accept = (id: string, _title: string, event: HarnessEvent) => {
-    if (!["prompt", "turn_end", "error"].includes(event.kind)) return;
-    const failure = event.kind === "error" ? event.failure?.kind : undefined;
-    tail = tail
-      .then(async () => {
-        // A turn's end carries its span and tool count, read after the thread owner has initialized, never its words.
-        const ended = event.kind === "turn_end" || event.kind === "error" ? event : undefined;
-        const events = ended?.turnId
-          ? (snapshot()
-              .find((t) => t.id === id)
-              ?.events.filter((e) => e.seq <= ended.seq) ?? [])
-          : [];
-        const prompt = events.find((e) => e.kind === "prompt" && e.turnId === ended?.turnId);
-        const span =
-          ended && prompt
-            ? {
-                durationMs: elapsed(prompt.at, ended.at),
-                toolCount: events.filter(
-                  (e) =>
-                    e.kind === "update" &&
-                    e.turnId === ended.turnId &&
-                    e.update.sessionUpdate === "tool_call",
-                ).length,
-              }
-            : {};
-        const threadId = await threadJoin(id);
-        const turnId =
-          "turnId" in event && event.turnId
-            ? await exporter.journal.opaqueId("turn", `${id}:${event.turnId}`)
-            : undefined;
-        const requestId = await exporter.journal.opaqueId(
-          "request",
-          `${id}:turn:${"turnId" in event ? event.turnId : event.seq}`,
+  const journal = exporter.journal;
+  exporter.track(
+    (async () => {
+      const threadId = await journal.opaqueId("thread", view.ref);
+      for (const run of view.runs) {
+        if (!run.startedAt) continue;
+        const key = `${run.ref.thread}:${run.ref.turn}`;
+        const turnId = await journal.opaqueId("turn", key);
+        const requestId = await journal.opaqueId("request", `session-run:${key}`);
+        const startedAt = DateTime.formatIso(run.startedAt);
+        const record = async (body: ReceiptFact, at: string) =>
+          exporter.record(body, { requestId, threadId, turnId }, stamp, {
+            id: await journal.opaqueId(
+              "request",
+              `session-run:${key}:${body.kind === "turn" ? body.phase : body.kind}`,
+            ),
+            at,
+          });
+        await record({ kind: "turn", phase: "started" }, startedAt);
+        if (!run.endedAt) continue;
+        const endedAt = DateTime.formatIso(run.endedAt);
+        await record(
+          {
+            kind: "turn",
+            phase: run.phase === "failed" ? "failed" : "finished",
+            ...(run.phase === "failed" ? { code: "turn.failed" as const } : {}),
+            durationMs: elapsed(startedAt, endedAt),
+            toolCount: view.items.filter(
+              (item) => item.kind === "tool" && item.run.turn === run.ref.turn,
+            ).length,
+          },
+          endedAt,
         );
-        const body: ReceiptFact = {
-          kind: "turn",
-          phase:
-            event.kind === "prompt" ? "started" : event.kind === "turn_end" ? "finished" : "failed",
-          ...(event.kind === "error"
-            ? {
-                code: failure && failure !== "other" ? (`turn.${failure}` as const) : "turn.failed",
-              }
-            : {}),
-          ...span,
-        };
-        const sourceId = await exporter.journal.opaqueId("request", `${id}:event:${event.seq}`);
-        await exporter.record(
-          body,
-          { requestId, threadId, ...(turnId ? { turnId } : {}) },
-          peaStamp,
-          { id: sourceId, at: event.at },
-        );
-      })
-      .catch((error) => console.warn("Thread receipt persistence failed", error));
-    exporter.track(tail);
-  };
-  return { accept, hydrate: () => Promise.all(snapshot().map((t) => threadJoin(t.id))) };
+      }
+    })().catch((error) => console.warn("Session run receipts could not be recorded", error)),
+  );
 }
 
 export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {
