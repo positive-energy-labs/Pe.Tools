@@ -14,11 +14,11 @@ import { peClient } from "#/host/pe-client";
 
 type Apply = (act: AgentSettingsAct) => Promise<boolean>;
 
-export function MachineAgentSettings({ stale, fixture }: { stale: boolean; fixture: boolean }) {
+export function MachineAgentSettings({ stale, remote }: { stale: boolean; remote: boolean }) {
   const [snapshot, setSnapshot] = useState<AgentSettingsSnapshot | null>();
   const [error, setError] = useState<string>();
   useEffect(() => {
-    if (fixture) return;
+    if (!remote) return;
     const request = new AbortController();
     void peClient
       .call("agent-settings.get", {}, { signal: request.signal })
@@ -26,8 +26,8 @@ export function MachineAgentSettings({ stale, fixture }: { stale: boolean; fixtu
         if (!request.signal.aborted) setError("Agent settings could not be read.");
       });
     return () => request.abort();
-  }, [fixture]);
-  if (fixture) return <OutcomeLine kind="refused" label="Agent settings require the host" />;
+  }, [remote]);
+  if (!remote) return <OutcomeLine kind="refused" label="Agent settings require the host" />;
   if (error) return <OutcomeLine kind="error" label={error} />;
   if (snapshot === null) return <OutcomeLine kind="error" label="Agent settings unavailable" />;
   if (!snapshot) return <OutcomeLine kind="busy" label="Reading agent settings" />;
@@ -49,7 +49,7 @@ export function AgentSettingsForm({
   apply: (act: AgentSettingsAct) => Promise<void>;
   disabled?: boolean;
 }) {
-  const [selected, setSelected] = useState<string>();
+  const [sectionId, setSectionId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const defaults = { key: "defaults", id: undefined, label: "Agent defaults" };
@@ -65,7 +65,7 @@ export function AgentSettingsForm({
       };
     }),
   ];
-  const target = targets.find(({ id }) => id === selected) ?? defaults;
+  const target = targets.find(({ id }) => id === sectionId) ?? defaults;
   const instance = snapshot.instances.find(({ id }) => id === target.id);
   const fields = instance
     ? (snapshot.spec.drivers.find(({ driver }) => driver === instance.driver)?.fields ?? [])
@@ -101,7 +101,7 @@ export function AgentSettingsForm({
           empty="No settings sections"
           searchAbove={7}
           onPick={({ id }) => {
-            setSelected(id);
+            setSectionId(id);
             setError(undefined);
           }}
           disabled={busy}
@@ -110,7 +110,7 @@ export function AgentSettingsForm({
           drivers={snapshot.spec.drivers}
           locked={locked}
           apply={save}
-          onCreate={setSelected}
+          onCreate={setSectionId}
         />
       </div>
       {error ? <OutcomeLine kind="error" label={error} /> : null}
@@ -124,7 +124,8 @@ export function AgentSettingsForm({
       {fields.map((field) => {
         const key = field.path.join(".");
         const condition = field.visibleWhen;
-        const value = Object.hasOwn(values, key) ? values[key]! : field.default;
+        const stored = Object.hasOwn(values, key) ? values[key] : undefined;
+        const value = stored === undefined ? field.default : stored;
         const configured = field.secret ? value === true : value !== null && value !== "";
         if (
           field.hidden ||

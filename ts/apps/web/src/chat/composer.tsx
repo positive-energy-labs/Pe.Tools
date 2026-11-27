@@ -12,6 +12,8 @@ import { documentKeySchema, type Machine } from "@pe/agent-contracts";
 import type { PeContext, SessionView } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
 import { ListPopup } from "@pe/kit/lang/list-popup";
+import { listOf } from "@pe/kit/lang/collection";
+import { TooltipHint } from "@pe/kit/lang/tooltip";
 import { FileChip, MentionChip } from "@pe/kit/lang/chip";
 import { Composer, ComposerFrame } from "#/components/lang/conversation";
 import { previousOf } from "#/host/resource-state";
@@ -24,10 +26,11 @@ import { OpenDocument } from "./composer-open";
 import { ComposerModel } from "./composer-model";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
-import { chatReading, type ChatHandle } from "./owner-ports";
-import { scopeChoices, sessionTargets } from "./scope";
+import { chatReading, type ChatReadingHandle } from "./owner-ports";
+import { scopeChoices } from "./scope";
+import { sessionTargets } from "#/workbench/session-reading";
 import { useFileIntake } from "./use-attachments";
-import type { useComposer } from "./use-composer";
+import type { useComposer } from "#/workbench/use-composer";
 import { dropMention, withText } from "./use-mentions";
 
 const label = { send: "Send", steer: "Steer", queue: "Queue", stop: "Stop", save: "Save" };
@@ -37,17 +40,17 @@ export function ComposerDrawing({
   handle,
   session,
   messages,
-  fixture,
+  remote,
   draft: isNew,
   lineage,
   target,
   prompt,
 }: {
   composer: ReturnType<typeof useComposer>;
-  handle: ChatHandle;
+  handle: ChatReadingHandle;
   session?: SessionView;
   messages?: ChatMessage[];
-  fixture: boolean;
+  remote: boolean;
   draft: boolean;
   lineage?: ReactNode;
   target?: string;
@@ -58,7 +61,7 @@ export function ComposerDrawing({
   const assets = useMemo(() => (messages ? threadAssets(messages) : []), [messages]);
   const [area, setArea] = useState<HTMLTextAreaElement | null>(null);
   const files = useFileIntake(editor.attachments.length, (files) =>
-    fixture ? undefined : dispatch({ kind: "stage", files }),
+    remote ? dispatch({ kind: "stage", files }) : undefined,
   );
   const draft: ChatDraft = {
     text: editor.text,
@@ -74,7 +77,8 @@ export function ComposerDrawing({
   };
   const mentions = useComposerMentions(handle, draft, setDraft, area, false);
   const { draftTarget } = useTargetReader();
-  const machine = previousOf(chatReading<Machine>(handle, "machine")) ?? null;
+  const machineReading = chatReading<Machine>(handle, "machine");
+  const machine = previousOf(machineReading) ?? null;
   const request = target || !session ? draftTarget(target, machine) : null;
   const targets: PeContext["targets"] =
     editor.context.targets ??
@@ -87,10 +91,12 @@ export function ComposerDrawing({
           : sessionTargets(session));
   const workTarget = targets?.length === 1 ? targets[0] : undefined;
   const workKey = documentKeySchema.safeParse(workTarget?.request.key);
-  const choices = useMemo(() => scopeChoices(machine), [machine]);
   const scopeLabel = targets?.map(({ label, request }) => label ?? request.key).join(", ");
   const selected = targets?.map(({ request }) => request.key) ?? [];
   const clear = { key: "", title: "Clear document context" };
+  const choices = listOf(machineReading, (value) =>
+    selected.length ? [clear, ...scopeChoices(value)] : scopeChoices(value),
+  );
   const changeTargets = ({ key, title }: { key: string; title: string }) => {
     const previous = targets ?? [];
     const next = !key
@@ -112,7 +118,7 @@ export function ComposerDrawing({
   }, [prompt]);
 
   const submit = (alternate: boolean) => {
-    if (fixture || view.disabled) return;
+    if (!remote || view.disabled) return;
     if (view.primary !== "stop" && !view.editing) {
       const workLink = navigation?.workLink();
       if (targets || workLink)
@@ -146,15 +152,17 @@ export function ComposerDrawing({
                 subject={workTarget?.label ?? "document"}
               />
               {lineage}
-              {!fixture && session?.queue.length ? (
+              {remote && session?.queue.length ? (
                 <section aria-label="Queued messages" className="hairline-rows">
                   {session.queueHeld ? <p role="status">Queue held until the next send</p> : null}
                   {session.queue.map((row) => (
                     <div key={row.id}>
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className="min-w-0 flex-1 truncate" title={row.text}>
-                          {row.text || `${row.attachments.length} attachment(s)`}
-                        </span>
+                        <TooltipHint content={row.text || undefined}>
+                          <span className="min-w-0 flex-1 truncate">
+                            {row.text || `${row.attachments.length} attachment(s)`}
+                          </span>
+                        </TooltipHint>
                         <Button
                           label={`Edit queued message: ${row.text || "attachment"}`}
                           kind="quiet"
@@ -242,13 +250,15 @@ export function ComposerDrawing({
           refusal={files.refusal ?? view.error}
           tools={
             <>
-              <ListPopup
+              <ListPopup<{ key: string; title: string }>
                 anchor="trigger"
                 side="top"
                 aria-label="Document context"
                 triggerLabel="Choose document context"
                 trigger={scopeLabel || "Document context"}
-                items={selected.length ? [clear, ...choices] : choices}
+                status={choices.status}
+                failure={choices.failure}
+                items={choices.items}
                 keyOf={({ key }) => key}
                 labelOf={({ title }) => title}
                 selected={selected}
@@ -257,7 +267,7 @@ export function ComposerDrawing({
                 onPick={changeTargets}
               />
               <OpenDocument />
-              {!fixture ? (
+              {remote ? (
                 <ComposerModel
                   session={session}
                   isNew={isNew}
@@ -273,7 +283,7 @@ export function ComposerDrawing({
                 icon={Paperclip}
                 label="Attach files"
                 refusal={
-                  fixture
+                  !remote
                     ? "Fixture: nothing here reaches a host"
                     : view.staging
                       ? "Staging attachments"
@@ -285,7 +295,7 @@ export function ComposerDrawing({
             </>
           }
           fork={
-            !fixture && view.canStop && view.primary !== "stop" ? (
+            remote && view.canStop && view.primary !== "stop" ? (
               <Button icon={Square} label="Stop" onClick={() => dispatch({ kind: "stop" })} />
             ) : undefined
           }
@@ -294,7 +304,7 @@ export function ComposerDrawing({
               kind="commit"
               label={label[view.primary]}
               icon={view.primary === "stop" ? Square : ArrowUp}
-              refusal={fixture ? "Fixture: nothing here reaches a host" : view.refusal}
+              refusal={remote ? view.refusal : "Fixture: nothing here reaches a host"}
               onClick={(event) => submit(event.metaKey || event.ctrlKey)}
             >
               {label[view.primary]}

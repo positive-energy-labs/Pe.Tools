@@ -101,6 +101,9 @@ test("Pea navigation uses T3's opaque session reference without writing a file",
     updatedAt: "2026-10-12T00:00:00Z",
     phase: "idle",
     archived: false,
+    pinned: false,
+    shelf: "active",
+    autoSettle: true,
   });
   const views = owner.directory([row]);
   expect(views).toHaveLength(1);

@@ -31,6 +31,9 @@ const thread = (ref: string, phase: SessionRow["phase"]) =>
     phase,
     updatedAt: at,
     archived: false,
+    pinned: false,
+    shelf: "active",
+    autoSettle: true,
   });
 const view = (row: SessionRow, reason?: string, reply?: string) => {
   const run = { thread: row.ref, turn: "u1" };

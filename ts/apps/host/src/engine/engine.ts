@@ -124,8 +124,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   const rpc = yield* connectT3(sidecar, options.recordFrame);
   const observers = yield* FiberSet.make();
   const observe = yield* FiberSet.runtime(observers)();
-  const binding = options.bindRuns ? makeBindingFeed() : undefined;
-  const authority = binding ? yield* options.bindRuns!(binding.feed) : undefined;
+  const { bindRuns } = options;
+  const binding = bindRuns ? makeBindingFeed() : undefined;
+  const authority = binding && bindRuns ? yield* bindRuns(binding.feed) : undefined;
   // Only active work needs an authority feed. A settled watcher can be evicted to admit new work.
   const boundThreads = new Map<SessionRef, { active: boolean; release(): void }>();
   const watchBinding = (ref: SessionRef, isActive: boolean) => {

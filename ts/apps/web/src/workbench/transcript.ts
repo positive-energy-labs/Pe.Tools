@@ -1,6 +1,6 @@
 import type { Mention } from "@pe/agent-contracts";
 import type { Item, SessionView } from "@pe/agent-contracts/pea-session";
-import { DateTime } from "effect";
+import { DateTime, Schema } from "effect";
 
 type ToolOutcome = { result?: unknown } & (
   | { status: "in_progress" }
@@ -120,7 +120,7 @@ function toolValue(result: unknown): unknown {
   }
   if (typeof result !== "string" || !/^\s*[[{]/.test(result)) return result;
   try {
-    return JSON.parse(result) as unknown;
+    return JSON.parse(result);
   } catch {
     return result;
   }
@@ -241,11 +241,8 @@ function toolTarget(args: unknown): string | undefined {
   return undefined;
 }
 
-export function readRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
+const isRecord = Schema.is(Schema.Record(Schema.String, Schema.Unknown));
+export const readRecord = (value: unknown) => (isRecord(value) ? value : undefined);
 
 function readString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;

@@ -36,11 +36,7 @@ export const threadWorkContextSchema = z.object({
   works: z.array(z.object({ key: workKeySchema, documentId: z.string().min(1).nullable() })),
 });
 export type ThreadWorkContext = z.infer<typeof threadWorkContextSchema>;
-const emptyWorkContext = (): ThreadWorkContext => ({ documents: [], works: [] });
-export const readWorkContext = (value: unknown): ThreadWorkContext | null =>
-  value === undefined
-    ? emptyWorkContext()
-    : (threadWorkContextSchema.safeParse(value).data ?? null);
+export const emptyWorkContext = (): ThreadWorkContext => ({ documents: [], works: [] });
 
 function rememberDocument(
   context: ThreadWorkContext,

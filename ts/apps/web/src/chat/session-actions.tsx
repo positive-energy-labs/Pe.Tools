@@ -5,7 +5,7 @@ import { Button } from "@pe/kit/lang/button";
 import { Dialog, DialogContent, DialogTitle } from "@pe/kit/lang/dialog";
 import { Input } from "@pe/kit/lang/input";
 import { ListPopup } from "@pe/kit/lang/list-popup";
-import { exportSession, organizeSession } from "./session-ports";
+import { exportSession, organizeSession } from "#/workbench/session-ports";
 
 export type SessionActionTarget = { session: SessionRef; anchor: HTMLElement };
 type Edit = { kind: "rename" | "custom"; session: SessionRef; anchor: HTMLElement; title: string };

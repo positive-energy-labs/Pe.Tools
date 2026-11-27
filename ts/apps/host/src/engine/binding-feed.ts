@@ -31,7 +31,10 @@ export function makeBindingFeed() {
             : JSON.stringify([event.kind, event.thread]);
     replay.delete(key);
     replay.set(key, event);
-    if (replay.size > 8192) replay.delete(replay.keys().next().value!);
+    if (replay.size > 8192) {
+      const oldest = replay.keys().next();
+      if (!oldest.done) replay.delete(oldest.value);
+    }
     for (const listener of listeners) listener(event);
   };
   const feed: RunBindingFeed = {

@@ -31,6 +31,11 @@ export function useThreadWorks() {
   );
 }
 
+export function documentsLabel(work: ThreadWork): string | undefined {
+  const [first, ...rest] = work.documents;
+  return first ? `${first.name}${rest.length ? ` +${rest.length}` : ""}` : undefined;
+}
+
 /** The Work a row's press opens: the most unfinished one; `unfinished` is the host's count. */
 export const leadWork = (work: ThreadWork | undefined) =>
   work?.works.reduce<ThreadWork["works"][number] | undefined>(

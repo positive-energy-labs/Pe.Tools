@@ -50,7 +50,7 @@ test("companion transcript is a declared fixture reading on tool routes", async 
     throw Error("Real transport reached");
   });
   vi.stubGlobal("fetch", fetch);
-  const hook = renderHook(() => useEnvironmentReading(null, "transcript"));
+  const hook = renderHook(() => useEnvironmentReading(null, "agent-session"));
   await waitFor(() => expect(hook.result.current.reading.state).toBe("ready"));
   expect(hook.result.current.remote).toBe(false);
   expect(fetch).not.toHaveBeenCalled();

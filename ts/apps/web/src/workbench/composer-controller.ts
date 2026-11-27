@@ -228,7 +228,7 @@ export function createComposer(deps: {
         return;
       case "stage":
         if (slot.staging || intent.files.length === 0) return;
-        // Reserve a new revision before staging so an older Save cannot clear this editor.
+        // Reserve a revision before staging so an in-flight Save cannot clear this editor.
         patch(key, slot, {});
         return run(slot, "staging", async () => {
           for (const file of intent.files) {

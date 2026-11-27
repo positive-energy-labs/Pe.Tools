@@ -3,19 +3,18 @@ import { RegistryContext } from "@effect/atom-react";
 import { Link, useRouter } from "@tanstack/react-router";
 import { type SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
-import { PaneCrumb } from "@pe/kit/lang/pane-crumb";
 import { Work } from "@pe/kit/lang/work";
 import { PaneActions } from "#/shell/contributions";
 import { previousOf } from "#/host/resource-state";
 import { sessionMessages } from "#/workbench/transcript";
 import { Lens } from "#/workbench/lens/view";
 import { sessionAtom, useSession } from "#/workbench/session-reading";
-import { createComposer, type DraftKey } from "./composer-controller";
-import type { ChatHandle } from "./owner-ports";
+import { createComposer, type DraftKey } from "#/workbench/composer-controller";
+import type { ChatReadingHandle } from "./owner-ports";
 import { useChatColumn } from "./chat-column";
-import { forkSession, sessionPorts } from "./session-ports";
+import { forkSession, sessionPorts } from "#/workbench/session-ports";
 import { ComposerDrawing } from "./composer";
-import { useComposer } from "./use-composer";
+import { useComposer } from "#/workbench/use-composer";
 
 import { sessionDestination, useSessionAddress } from "./session-address";
 import { SessionLineage } from "./session-lineage";
@@ -41,7 +40,7 @@ function sessionStorageForTab() {
   }
 }
 
-export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
+export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
   const { ref, open, target, prompt, turn, composing } = useSessionAddress();
   const router = useRouter();
   const compact = useSurfaceHost().shell.mount === "compact";
@@ -121,12 +120,17 @@ export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
         <PaneActions pane="chat">
           <span data-slot="pane-subject" className="min-w-0 truncate">
             {session && parent ? (
-              <PaneCrumb
-                segments={[
-                  { label: parentTitle, onPress: () => open(parent) },
-                  { label: session.title },
-                ]}
-              />
+              <span
+                role="group"
+                aria-label="Session lineage"
+                className="flex min-w-0 items-center gap-1"
+              >
+                <Button kind="quiet" label={parentTitle} onClick={() => open(parent)}>
+                  {parentTitle}
+                </Button>
+                <span aria-hidden>/</span>
+                <span className="truncate">{session.title}</span>
+              </span>
             ) : (
               (session?.title ?? (ref ? "Reading thread" : "New thread"))
             )}
@@ -188,7 +192,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
             handle={ctx}
             session={session}
             messages={switching ? undefined : messages}
-            fixture={!remote}
+            remote={remote}
             draft={!ref}
             lineage={
               <>

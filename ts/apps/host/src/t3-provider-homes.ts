@@ -7,6 +7,7 @@ import {
 } from "@pe/host-contracts/contracts";
 import { checkoutLayout, sourceRootVariable } from "@pe/host-contracts/service-identity";
 import { firmHome } from "@pe/host-contracts/product-paths";
+import { generatedKind, writeGenerated } from "@pe/host-contracts/kinds";
 import { hostOwnership } from "./host-ownership.ts";
 import {
   PE_AGENT_SHELL_VARIABLE,
@@ -98,11 +99,18 @@ export function peaMcpServer(
 }
 
 const header = "# Pea-managed T3 provider home";
+const codexConfigKind = generatedKind(["config.toml"]);
+const claudeConfigKind = generatedKind(["pea-mcp.json"]);
+const claudeSettingsKind = generatedKind(["pea-settings.json"]);
 class ProviderHomeOccupied extends Schema.TaggedError<ProviderHomeOccupied>()(
   "ProviderHomeOccupied",
   {
     message: Schema.String,
   },
+) {}
+class ProviderHomeWriteFailed extends Schema.TaggedError<ProviderHomeWriteFailed>()(
+  "ProviderHomeWriteFailed",
+  { message: Schema.String, cause: Schema.Defect() },
 ) {}
 /** Configure isolated provider homes before T3 launches either provider. Credentials ride spawn env. */
 export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(function* (input: {
@@ -115,11 +123,11 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
   const fs = yield* FileSystem.FileSystem;
   const pea = peaMcpServer(input.sourceRoot, input.hostBaseUrl);
   const env = Object.fromEntries(pea.env.map(({ name, value }) => [name, value]));
-  const codexConfig = join(input.codexHome, "config.toml");
-  const claudeConfig = join(input.claudeHome, "pea-mcp.json");
-  const claudeSettings = join(input.claudeHome, "pea-settings.json");
+  const codexConfig = codexConfigKind.in(input.codexHome);
+  const claudeConfig = claudeConfigKind.in(input.claudeHome);
+  const claudeSettings = claudeSettingsKind.in(input.claudeHome);
   const existing = yield* fs
-    .readFileString(codexConfig)
+    .readFileString(codexConfig.path)
     .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
   if (existing.trim() && !existing.startsWith(`${header}\n`))
     return yield* new ProviderHomeOccupied({
@@ -170,18 +178,18 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
     ...claudeProviderPolicy.settings,
     env: claudeProviderPolicy.env,
   };
-  yield* Effect.all(
-    [input.codexHome, input.claudeHome].map((home) => fs.makeDirectory(home, { recursive: true })),
-    { concurrency: "unbounded", discard: true },
-  );
-  yield* Effect.all(
-    [
-      fs.writeFileString(codexConfig, toml),
-      fs.writeFileString(claudeConfig, JSON.stringify(claudeMcp, null, 2)),
-      fs.writeFileString(claudeSettings, JSON.stringify(claudePolicy, null, 2)),
-    ],
-    { concurrency: "unbounded", discard: true },
-  );
+  yield* Effect.try({
+    try: () => {
+      writeGenerated(codexConfig, toml);
+      writeGenerated(claudeConfig, JSON.stringify(claudeMcp, null, 2));
+      writeGenerated(claudeSettings, JSON.stringify(claudePolicy, null, 2));
+    },
+    catch: (cause) =>
+      new ProviderHomeWriteFailed({
+        message: "Could not publish Pea's T3 provider settings.",
+        cause,
+      }),
+  });
 
   return {
     // The pin passes these launch flags to the SDK. Explicit config uses the home under strict MCP
@@ -189,9 +197,9 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
     claudeLaunchArgs: [
       "--strict-mcp-config",
       "--mcp-config",
-      JSON.stringify(claudeConfig),
+      JSON.stringify(claudeConfig.path),
       "--settings",
-      JSON.stringify(claudeSettings),
+      JSON.stringify(claudeSettings.path),
       "--setting-sources",
       "project,local",
       "--tools",

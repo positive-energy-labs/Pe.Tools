@@ -28,7 +28,7 @@ const row = (title: string, options: Partial<SessionRow> = {}): SessionRow => {
 };
 
 test("session shelves and search use host row state, and picking addresses the session identity", () => {
-  const active = row("Office ducts", { phase: "running" });
+  const active = row("Office review", { phase: "running" });
   const onPick = vi.fn();
   render(
     <SessionList
@@ -44,15 +44,15 @@ test("session shelves and search use host row state, and picking addresses the s
   );
   expect(screen.getAllByRole("option").map((item) => item.textContent)).toEqual([
     expect.stringContaining("Pinned office"),
-    expect.stringContaining("Office ducts"),
+    expect.stringContaining("Office review"),
     expect.stringContaining("Tomorrow's work"),
     expect.stringContaining("Review notes"),
     expect.stringContaining("Old office"),
   ]);
   const search = screen.getByRole("combobox", { name: /search threads/i });
-  fireEvent.change(search, { target: { value: "ducts" } });
+  fireEvent.change(search, { target: { value: "office" } });
   expect(screen.queryByRole("option", { name: /Review notes/ })).toBeNull();
-  fireEvent.click(screen.getByRole("option", { name: /Office ducts/ }));
+  fireEvent.click(screen.getByRole("option", { name: /Office review/ }));
   expect(onPick).toHaveBeenCalledWith(active.ref);
 });
 
@@ -127,12 +127,12 @@ test("the context menu uses the feed, dispatches snooze and rename, and restores
   fireEvent.click(snoozed.getByRole("option", { name: "Rename" }));
   const editor = within(await screen.findByRole("dialog", { name: "Rename thread" }));
   fireEvent.change(editor.getByRole("textbox", { name: "Title" }), {
-    target: { value: "Office ducts" },
+    target: { value: "Office review" },
   });
   fireEvent.click(editor.getByRole("button", { name: "Rename" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(call).toHaveBeenLastCalledWith("agent-session.organize", {
-    body: { session: session.ref, act: { kind: "rename", title: "Office ducts" } },
+    body: { session: session.ref, act: { kind: "rename", title: "Office review" } },
   });
 
   rerender(list({ ...session, archived: true }));

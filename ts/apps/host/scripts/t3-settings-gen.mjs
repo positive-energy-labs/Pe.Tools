@@ -33,12 +33,14 @@ if (mode !== "--project") {
   writeFileSync(output, formatted);
 } else {
   const at = (path) => pathToFileURL(resolve(checkout, path)).href;
-  const require = createRequire(at("packages/contracts/package.json"));
-  const Schema = await import(pathToFileURL(require.resolve("effect/Schema")).href);
-  const AST = await import(pathToFileURL(require.resolve("effect/SchemaAST")).href);
+  // Resolve from the pinned T3 packages, so the settings schemas and Effect share one instance.
+  const loadContract = createRequire(at("packages/contracts/package.json"));
+  const loadClient = createRequire(at("packages/client-runtime/package.json"));
+  const Schema = loadContract("effect/Schema");
+  const AST = loadContract("effect/SchemaAST");
   const { ServerSettings, ClientServerSettingsPatch, DEFAULT_SERVER_SETTINGS, isSecretSetting } =
-    await import(at("packages/contracts/src/settings.ts"));
-  const { providerClients } = await import(at("packages/client-runtime/src/providerClients.ts"));
+    loadContract("./src/settings.ts");
+  const { providerClients } = loadClient("./src/providerClients.ts");
   const allowlist = JSON.parse(
     readFileSync(new URL("./t3-settings-allowlist.json", import.meta.url), "utf8"),
   );

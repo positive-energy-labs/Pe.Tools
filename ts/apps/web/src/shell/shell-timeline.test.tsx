@@ -8,7 +8,7 @@ import {
   shellTimelineEventSchema,
   type ShellTimelineEvent,
 } from "@pe/agent-contracts";
-import type { ReceiptCursor } from "../../../../packages/agent-contracts/src/work-journal-door";
+import { receiptCursorSchema } from "../../../../packages/agent-contracts/src/work-journal-door";
 import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture";
 import { peReadings } from "../host/resource-stream";
 import * as timeline from "./timeline";
@@ -208,7 +208,7 @@ test("the band renders every host occurrence, with actor details and typed run a
         updateReceipt = (cancellationRequested) =>
           deliver({
             kind: "receipt",
-            cursor: 1 as ReceiptCursor,
+            cursor: receiptCursorSchema.parse(1),
             receipt: { ...status, cancellationRequested },
           });
         updateReceipt(false);

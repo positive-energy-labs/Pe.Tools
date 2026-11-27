@@ -23,7 +23,7 @@ import {
 import { peReadings, type Readings } from "../host/resource-stream";
 import { PaneActionSlots, usePaneActionSlot } from "#/shell/contributions";
 import { ChatDrawing, ThreadsDrawing } from "./chat-drawing";
-import type { ChatHandle } from "./route";
+import { CHAT_SEEDS } from "../design-system/chat-examples";
 
 const door = vi.hoisted(() => vi.fn());
 vi.mock("#/host/pe-client", () => ({ peClient: { call: door } }));
@@ -162,7 +162,7 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
         delivery: { busy: true, steerBlocked: false, run },
         runs: [{ ref: run, phase: "running" }],
         children,
-        background: [{ id: "task", title: "Takeoff", phase: "waiting" }],
+        background: [{ id: "task", title: "Review", phase: "waiting" }],
       });
       emit({
         key,
@@ -199,9 +199,12 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
   });
 
   const handle = {
-    value: { state: "ready", value: {} },
-    page: { read: () => ({ threadSearch: threadSearchDefault(), threadSort: "" }), query() {} },
-  } as unknown as ChatHandle;
+    value: { state: "ready" as const, value: CHAT_SEEDS.attach.readings },
+    page: {
+      read: () => ({ threadSearch: threadSearchDefault(), threadSort: "" as const }),
+      query() {},
+    },
+  };
   const registry = AtomRegistry.make();
   function Drawings() {
     const slot = usePaneActionSlot();
@@ -265,9 +268,7 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     expect(screen.getAllByRole("status").some((status) => status.textContent === "running")).toBe(
       true,
     );
-    expect(screen.getByRole("list", { name: "Background tasks" }).textContent).toContain(
-      "Takeoffwaiting",
-    );
+    expect(screen.getByText("Review").nextElementSibling?.textContent).toBe("waiting");
     await waitFor(() => expect((message as HTMLTextAreaElement).value).toBe(""));
 
     fireEvent.change(message, { target: { value: "Second message" } });
@@ -294,7 +295,7 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     expect(childrenList.getByRole("option", { name: /Sizing.*completed/ })).toBeTruthy();
     fireEvent.click(childrenList.getByRole("option", { name: /Duct study.*running/ }));
     expect(await screen.findByText("Child transcript")).toBeTruthy();
-    const breadcrumb = within(screen.getByRole("group", { name: "scope and selection" }));
+    const breadcrumb = within(screen.getByRole("group", { name: "Session lineage" }));
     expect(breadcrumb.getByRole("button", { name: "Project conversation" })).toBeTruthy();
     expect(breadcrumb.getByText("Duct study")).toBeTruthy();
     expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(

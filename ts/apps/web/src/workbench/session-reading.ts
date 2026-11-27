@@ -17,6 +17,10 @@ const decodeRoster = Schema.decodeUnknownOption(Schema.Array(SessionRow));
 const decodeSession = Schema.decodeUnknownOption(SessionView);
 const decodeItem = Schema.decodeUnknownOption(SessionItemUpdate);
 
+/** A reply keeps the document context the person last sent in this session. */
+export const sessionTargets = (session?: SessionView) =>
+  session?.items.findLast((item) => item.kind === "user")?.context.targets;
+
 export function useSessionRoster() {
   const { reading, remote } = useEnvironmentReading({ kind: "agent-sessions" });
   const observed = previousOf(reading);

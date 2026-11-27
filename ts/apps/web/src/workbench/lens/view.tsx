@@ -31,14 +31,14 @@ export function Lens({ session, messages }: { session?: SessionView; messages: C
       <div {...annotation("scroller")} ref={scrollerRef}>
         <div {...annotation("chat")} ref={chatRef}>
           {session?.background.length ? (
-            <ul aria-label="Background tasks" className="hairline-rows">
+            <dl aria-label="Background tasks" className="hairline-rows">
               {session.background.map((task) => (
-                <li key={task.id} className="flex justify-between gap-2">
-                  <span>{task.title}</span>
-                  <span>{task.phase}</span>
-                </li>
+                <div key={task.id} className="flex justify-between gap-2">
+                  <dt>{task.title}</dt>
+                  <dd>{task.phase}</dd>
+                </div>
               ))}
-            </ul>
+            </dl>
           ) : null}
           {!messages.length ? (
             <div className="grid min-h-[60vh] place-content-center justify-items-center gap-1.5 px-6 text-center">
