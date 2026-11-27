@@ -72,6 +72,59 @@ public sealed class SyncDigestTests {
         });
     }
 
+    [Test]
+    public void A_delta_that_does_not_link_to_the_chain_starts_a_fresh_base() {
+        SyncDigestStore.Store(this._folder, Digest(1, Row(1, 'a', 0)), Entry());
+        SyncDigestStore.Store(this._folder, Digest(2, Row(1, 'b', 0)), Entry());
+        var path = Path.Combine(this._folder, "deltas", "000001.json.gz");
+        ElementVersionDelta delta;
+        using (var file = File.OpenRead(path)) delta = ElementVersionDigests.ReadDelta(file);
+        using (var file = File.Create(path)) ElementVersionDigests.WriteDelta(file, delta with { From = "not the base" });
+
+        var v3 = Digest(3, Row(1, 'c', 0));
+        SyncDigestStore.Store(this._folder, v3, Entry());
+
+        Assert.Multiple(() => {
+            Assert.That(Directory.Exists(Path.Combine(this._folder, "deltas")), Is.False, "the broken chain is cleared");
+            Assert.That(SyncDigestStore.Replay(this._folder).Rows, Is.EqualTo(v3.Rows));
+        });
+    }
+
+    [Test]
+    public void A_sequence_gap_refuses_the_replay() {
+        foreach (var saves in new[] { 1, 2, 3 }) SyncDigestStore.Store(this._folder, Digest(saves, Row(1, (char)('a' + saves), 0)), Entry());
+        File.Delete(Path.Combine(this._folder, "deltas", "000001.json.gz"));
+
+        _ = Assert.Throws<InvalidDataException>(() => SyncDigestStore.Replay(this._folder));
+    }
+
+    [Test]
+    public void Only_a_synchronize_Revit_reports_Succeeded_is_digested() {
+        // RevitAPIEventStatus: Failed -1, Succeeded 0, Cancelled 1.
+        Assert.That(new[] { -1, 0, 1 }.Select(SyncDigestStore.Digests), Is.EqualTo(new[] { false, true, false }));
+    }
+
+    [Test]
+    public void The_counter_keeps_distinct_ids_per_key_until_taken_and_a_restore_returns_them() {
+        var counter = new SyncDigestStore.ChangeCounter();
+        counter.Add("a", [3, 1, 3]);
+        counter.Add("a", [2]);
+        counter.Add("b", [9]);
+        counter.Rekey("b", "c");
+        var taken = counter.Take("a");
+        var afterTake = counter.Peek("a");
+        counter.Add("a", [5]);
+        counter.Add("a", taken); // a failed store restores what it took
+        counter.Forget("c");
+
+        Assert.Multiple(() => {
+            Assert.That(taken, Is.EqualTo(new long[] { 1, 2, 3 }));
+            Assert.That(afterTake, Is.Empty);
+            Assert.That(counter.Peek("a"), Is.EqualTo(new long[] { 1, 2, 3, 5 }));
+            Assert.That(counter.Peek("b").Concat(counter.Peek("c")), Is.Empty);
+        });
+    }
+
     private static bool SameRows(ElementVersionDigest a, ElementVersionDigest b) => a.Rows.SequenceEqual(b.Rows);
 
     private static SyncDigestStore.JournalEntry Entry() =>

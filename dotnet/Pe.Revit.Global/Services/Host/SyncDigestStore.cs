@@ -15,19 +15,18 @@ namespace Pe.Revit.Global.Services.Host;
 /// <summary>
 ///     An element version digest at every synchronize, under <see cref="SyncDigestPolicy" /> (kaitpw, 2026-11-27).
 ///     Per machine, one folder per SDK Source, so every local of one central on this machine writes one history:
-///     <c>base.json.gz</c> (the first full digest), <c>latest.json.gz</c>, <c>deltas/&lt;utc ticks&gt;.json.gz</c>
-///     (each from the checkpoint before it), and <c>journal.jsonl</c> (one line per synchronize, written or skipped).
-///     An optional <c>policy.json</c> in the root folder overrides the policy defaults, read at every synchronize.
+///     <c>base.json.gz</c> (the first full digest), <c>latest.json.gz</c>, <c>deltas/&lt;sequence&gt;.json.gz</c>
+///     (each naming the hashes of the digest it starts from and the one it produces), and <c>journal.jsonl</c> (one
+///     line per synchronize). An optional <c>policy.json</c> in the root folder overrides the policy defaults.
 ///     The digest is collected inside the Synchronized event, on the Revit thread (the event is a post-event, so the
-///     document reads but cannot change); reading the previous digest, the delta and every write run off it.
+///     document reads but cannot change); everything after runs on one ordered writer per process, under a
+///     per-folder file lock across processes.
 /// </summary>
 public static class SyncDigestStore {
     private const string Place = "Element version digests";
-
-    // By document key: the distinct element ids DocumentChanged reported since this process last wrote a digest.
-    // ponytail: counted per process, so a second local on this machine does not see this one's count; a shared
-    // count only matters if a policy above MinChangedElements 1 is measured to skip a sync it should not.
-    private static readonly Dictionary<string, HashSet<long>> Changed = new(StringComparer.Ordinal);
+    private static readonly ChangeCounter Changed = new();
+    private static readonly object WriterGate = new();
+    private static Task _writer = Task.CompletedTask;
 
     internal static string Root => Path.Combine(StorageClient.Default.Global().State().DirectoryPath, "element-digests");
 
@@ -39,73 +38,87 @@ public static class SyncDigestStore {
     /// </summary>
     public static void Wire(IDocumentTracker documents, ControlledApplication application) {
         documents.Changed += (tracked, change) => {
-            if (tracked.Resolve().IsWorkshared) Count(tracked.Key.Value, change);
+            if (tracked.Resolve().IsWorkshared)
+                Changed.Add(tracked.Key.Value, change.GetAddedElementIds().Concat(change.GetModifiedElementIds())
+                    .Concat(change.GetDeletedElementIds()).Select(id => id.Value()));
         };
-        documents.Closed += key => Forget(key.Value);
-        documents.KeyChanged += (tracked, oldKey) => Rekey(oldKey.Value, tracked.Key.Value);
+        documents.Closed += key => Changed.Forget(key.Value);
+        documents.KeyChanged += (tracked, oldKey) => Changed.Rekey(oldKey.Value, tracked.Key.Value);
         application.DocumentSynchronizedWithCentral += (_, synchronized) => {
-            if (synchronized.Status == RevitAPIEventStatus.Succeeded)
-                OnSynchronized(synchronized.Document, PeDocumentIdentity.KeyOf(synchronized.Document).Value);
-            else Log.Information("Sync digest skipped: the synchronize ended {Status}", synchronized.Status);
+            // Nothing may escape into Revit's own event, document identity included (document.identity-unavailable).
+            try {
+                if (Digests((int)synchronized.Status))
+                    OnSynchronized(synchronized.Document, PeDocumentIdentity.KeyOf(synchronized.Document).Value);
+                else Log.Information("Sync digest skipped: the synchronize ended {Status}", synchronized.Status);
+            } catch (Exception error) {
+                Log.Warning(error, "Sync digest skipped: the synchronize finished, but no digest was taken.");
+            }
         };
     }
 
-    private static void Count(string key, DocumentChangedEventArgs change) {
-        lock (Changed) {
-            if (!Changed.TryGetValue(key, out var ids)) Changed[key] = ids = [];
-            foreach (var id in change.GetAddedElementIds().Concat(change.GetModifiedElementIds()).Concat(change.GetDeletedElementIds()))
-                _ = ids.Add(id.Value());
-        }
-    }
-
-    private static void Forget(string key) { lock (Changed) _ = Changed.Remove(key); }
-
-    private static void Rekey(string oldKey, string newKey) {
-        lock (Changed)
-            if (Changed.TryGetValue(oldKey, out var ids) && Changed.Remove(oldKey)) Changed[newKey] = ids;
-    }
+    /// <summary>Only a synchronize Revit reports Succeeded is digested. An int, so it tests without RevitAPI loaded.</summary>
+    internal static bool Digests(int status) => status == (int)RevitAPIEventStatus.Succeeded;
 
     private static void OnSynchronized(RevitDocument document, string key) {
-        try {
-            var source = PeDocumentIdentity.SourceOf(document).Value;
-            var directory = DirectoryOf(source);
-            var policy = ReadPolicy();
-            long[] ids;
-            lock (Changed) ids = Changed.TryGetValue(key, out var seen) ? seen.OrderBy(id => id).ToArray() : [];
-            var latest = Path.Combine(directory, "latest.json.gz");
-            TimeSpan? sinceLast = File.Exists(latest) ? DateTime.UtcNow - File.GetLastWriteTimeUtc(latest) : null;
-            var entry = new JournalEntry(DateTimeOffset.UtcNow, key, source, policy, ids.Length, ids.Take(200).ToArray(),
-                sinceLast?.TotalSeconds, Written: false);
-            if (!policy.ShouldWrite(ids.Length, sinceLast)) {
-                _ = Task.Run(() => Guarded(directory, () => Append(directory, entry)));
-                return;
-            }
+        var source = PeDocumentIdentity.SourceOf(document).Value;
+        var directory = DirectoryOf(source);
+        var policy = ReadPolicy();
+        var ids = Changed.Peek(key);
+        var latest = Path.Combine(directory, "latest.json.gz");
+        TimeSpan? sinceLast = File.Exists(latest) ? DateTime.UtcNow - File.GetLastWriteTimeUtc(latest) : null;
+        var entry = new JournalEntry(DateTimeOffset.UtcNow, key, source, policy, ids.Count, ids.Take(200).ToArray(),
+            sinceLast?.TotalSeconds, Written: false);
+        if (!policy.ShouldWrite(ids.Count, sinceLast)) {
+            Enqueue(directory, () => Append(directory, entry), restore: null);
+            return;
+        }
 
-            lock (Changed) _ = Changed.Remove(key);
+        var taken = Changed.Take(key);
+        try {
             var clock = Stopwatch.StartNew();
             var digest = document.CollectElementVersionDigest();
             entry = entry with { Written = true, CollectMs = clock.ElapsedMilliseconds, Rows = digest.Rows.Count };
-            _ = Task.Run(() => Guarded(directory, () => Store(directory, digest, entry)));
-        } catch (Exception error) {
-            Log.Warning(error, "Sync digest skipped: the synchronize finished, but no digest was taken.");
+            Enqueue(directory, () => Store(directory, digest, entry), restore: () => Changed.Add(key, taken));
+        } catch {
+            Changed.Add(key, taken); // a failed collect loses no count
+            throw;
         }
     }
 
-    /// <summary>Writes one checkpoint: the base when the folder holds none, otherwise a delta from the latest.</summary>
+    // One ordered writer per process: each write starts after the one before it, in synchronize order.
+    private static void Enqueue(string directory, Action write, Action? restore) {
+        lock (WriterGate) _writer = _writer.ContinueWith(_ => Guarded(directory, write, restore), TaskScheduler.Default);
+    }
+
+    /// <summary>
+    ///     Writes one checkpoint. The folder is verified first: the base, then an unbroken chain of deltas whose hashes
+    ///     link, must replay to <c>latest</c>. Any break, or no latest, clears the folder (deltas first) and writes a
+    ///     fresh base. A digest whose save count is not above latest's is refused: a synchronize raises NumberOfSaves
+    ///     (both beds' checkpoints, 2026-11-27), so the count orders the locals of one central that share this folder.
+    /// </summary>
     internal static void Store(string directory, ElementVersionDigest digest, JournalEntry entry) {
         var clock = Stopwatch.StartNew();
         var latest = Path.Combine(directory, "latest.json.gz");
         ElementVersionDigest? previous = null;
-        if (File.Exists(latest)) {
-            try { previous = ReadFile(latest, ElementVersionDigests.Read); }
-            catch (Exception error) {
-                // A broken latest breaks the chain behind it, so the whole history goes and a new base starts.
-                // The journal stays: it is the record of what happened, and nothing is rebuilt from it.
+        if (File.Exists(latest) || File.Exists(Path.Combine(directory, "base.json.gz")) || DeltaFiles(directory).Length > 0) {
+            try {
+                previous = ReadFile(latest, ElementVersionDigests.Read);
+                if (ElementVersionDigests.HashOf(Replay(directory)) != ElementVersionDigests.HashOf(previous))
+                    throw new InvalidDataException("The stored chain does not replay to latest.");
+            } catch (Exception error) {
+                // A break loses the history behind it; the journal stays as the record of what happened.
                 StoredFile.Note(latest, StoredPolicy.Discard, Place, error);
-                File.Delete(latest);
-                File.Delete(Path.Combine(directory, "base.json.gz"));
-                if (Directory.Exists(Path.Combine(directory, "deltas"))) Directory.Delete(Path.Combine(directory, "deltas"), recursive: true);
+                Clear(directory);
+                previous = null;
             }
+        }
+
+        if (previous is not null && digest.NumberOfSaves <= previous.NumberOfSaves) {
+            Append(directory, entry with {
+                Written = false, StoreMs = clock.ElapsedMilliseconds,
+                Refused = $"not newer than latest ({digest.NumberOfSaves} <= {previous.NumberOfSaves} saves)"
+            });
+            return;
         }
 
         int changedRows = digest.Rows.Count, deletedRows = 0;
@@ -113,19 +126,46 @@ public static class SyncDigestStore {
         else {
             var delta = ElementVersionDigests.DeltaOf(previous, digest);
             (changedRows, deletedRows) = (delta.Changed.Rows.Count, delta.DeletedUniqueIds.Count);
-            WriteFile(Path.Combine(directory, "deltas", $"{DateTime.UtcNow.Ticks:D19}.json.gz"), stream => ElementVersionDigests.WriteDelta(stream, delta));
+            WriteFile(Path.Combine(directory, "deltas", $"{DeltaFiles(directory).Length + 1:D6}.json.gz"),
+                stream => ElementVersionDigests.WriteDelta(stream, delta));
         }
         WriteFile(latest, stream => ElementVersionDigests.Write(stream, digest));
         Append(directory, entry with { StoreMs = clock.ElapsedMilliseconds, DeltaRows = changedRows, DeletedRows = deletedRows });
     }
 
-    /// <summary>The latest digest as the chain rebuilds it: the base, then every delta in the order it was written.</summary>
+    /// <summary>
+    ///     The latest digest as the chain rebuilds it: the base, then each delta in sequence, refusing a gap in the
+    ///     sequence or a delta that does not start where the chain ends. The caller compares the result with latest.
+    /// </summary>
     internal static ElementVersionDigest Replay(string directory) {
+        var digest = ReadFile(Path.Combine(directory, "base.json.gz"), ElementVersionDigests.Read);
+        var tip = ElementVersionDigests.HashOf(digest);
+        var deltas = DeltaFiles(directory);
+        for (var index = 0; index < deltas.Length; index++) {
+            if (Path.GetFileName(deltas[index]) != $"{index + 1:D6}.json.gz")
+                throw new InvalidDataException($"Delta sequence broken at {deltas[index]}.");
+            var delta = ReadFile(deltas[index], ElementVersionDigests.ReadDelta);
+            if (delta.From != tip) throw new InvalidDataException($"Delta {deltas[index]} does not start where the chain ends.");
+            (digest, tip) = (ElementVersionDigests.Apply(digest, delta), delta.To);
+        }
+        return ElementVersionDigests.HashOf(digest) == tip
+            ? digest
+            : throw new InvalidDataException("The replayed chain does not produce its last hash.");
+    }
+
+    private static string[] DeltaFiles(string directory) {
         var deltas = Path.Combine(directory, "deltas");
-        return (Directory.Exists(deltas) ? Directory.GetFiles(deltas, "*.json.gz") : [])
-            .OrderBy(path => path, StringComparer.Ordinal)
-            .Aggregate(ReadFile(Path.Combine(directory, "base.json.gz"), ElementVersionDigests.Read),
-                (digest, path) => ElementVersionDigests.Apply(digest, ReadFile(path, ElementVersionDigests.ReadDelta)));
+        return Directory.Exists(deltas)
+            ? Directory.GetFiles(deltas, "*.json.gz").OrderBy(path => path, StringComparer.Ordinal).ToArray()
+            : [];
+    }
+
+    // Deltas first, then base, then latest: a delete that stops part way never leaves a delta over a newer base.
+    private static void Clear(string directory) {
+        var deltas = Path.Combine(directory, "deltas");
+        if (Directory.Exists(deltas)) Directory.Delete(deltas, recursive: true);
+        File.Delete(Path.Combine(directory, "base.json.gz"));
+        File.Delete(Path.Combine(directory, "latest.json.gz"));
     }
 
     internal static string DirectoryOf(string source) {
@@ -139,13 +179,15 @@ public static class SyncDigestStore {
             text => JsonConvert.DeserializeObject<SyncDigestPolicy>(text) ?? throw new InvalidDataException("Empty sync digest policy"))
         ?? new SyncDigestPolicy();
 
-    // One writer per folder across processes: two locals of one central on this machine share it.
-    private static void Guarded(string directory, Action write) {
+    // One writer per folder across processes: two locals of one central on this machine share it. The lock only
+    // serializes; order across processes comes from the save count in Store.
+    private static void Guarded(string directory, Action write, Action? restore) {
         try {
             _ = Directory.CreateDirectory(directory);
             using var gate = Acquire(Path.Combine(directory, ".lock"), DateTime.UtcNow.AddMinutes(2));
             write();
         } catch (Exception error) {
+            restore?.Invoke(); // a failed store loses no count
             Log.Warning(error, "Sync digest write failed at {Directory}", directory);
         }
     }
@@ -185,6 +227,40 @@ public static class SyncDigestStore {
         long? StoreMs = null,
         int? Rows = null,
         int? DeltaRows = null,
-        int? DeletedRows = null
+        int? DeletedRows = null,
+        string? Refused = null
     );
+
+    /// <summary>By document key: the distinct element ids DocumentChanged reported since this process last wrote a digest.</summary>
+    // ponytail: counted per process, so a second local on this machine does not see this one's count; a shared
+    // count only matters if a policy above MinChangedElements 1 is measured to skip a sync it should not.
+    internal sealed class ChangeCounter {
+        private readonly Dictionary<string, HashSet<long>> _ids = new(StringComparer.Ordinal);
+
+        public void Add(string key, IEnumerable<long> ids) {
+            lock (this._ids) {
+                if (!this._ids.TryGetValue(key, out var set)) this._ids[key] = set = [];
+                set.UnionWith(ids);
+            }
+        }
+
+        public IReadOnlyList<long> Peek(string key) {
+            lock (this._ids) return this._ids.TryGetValue(key, out var set) ? set.OrderBy(id => id).ToList() : [];
+        }
+
+        public IReadOnlyList<long> Take(string key) {
+            lock (this._ids) {
+                var ids = this.Peek(key);
+                _ = this._ids.Remove(key);
+                return ids;
+            }
+        }
+
+        public void Forget(string key) { lock (this._ids) _ = this._ids.Remove(key); }
+
+        public void Rekey(string oldKey, string newKey) {
+            lock (this._ids)
+                if (this._ids.TryGetValue(oldKey, out var set) && this._ids.Remove(oldKey)) this._ids[newKey] = set;
+        }
+    }
 }

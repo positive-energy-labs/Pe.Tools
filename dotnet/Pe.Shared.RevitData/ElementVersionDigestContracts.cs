@@ -1,6 +1,7 @@
 using Newtonsoft.Json;
 using Pe.Shared.RevitData.Serialization;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Pe.Shared.RevitData;
@@ -52,8 +53,10 @@ public sealed record ElementVersionDiff(
 ///     One stored checkpoint after the first: <c>Changed</c> is a digest of only the rows that differ in any field
 ///     from the previous checkpoint (new rows included), and <c>DeletedUniqueIds</c> are the rows that left. So
 ///     history costs deltas, and <see cref="ElementVersionDigests.Apply" /> rebuilds the next full digest exactly.
+///     <c>From</c> and <c>To</c> are <see cref="ElementVersionDigests.HashOf" /> of the digest it starts from and the
+///     one it produces, so a chain proves its own links.
 /// </summary>
-public sealed record ElementVersionDelta(ElementVersionDigest Changed, IReadOnlyList<string> DeletedUniqueIds);
+public sealed record ElementVersionDelta(ElementVersionDigest Changed, IReadOnlyList<string> DeletedUniqueIds, string From, string To);
 
 /// <summary>
 ///     When a synchronize writes a digest (kaitpw, 2026-11-27). A sync with no changed element never writes.
@@ -114,7 +117,16 @@ public static class ElementVersionDigests {
             if (!old.TryGetValue(row.UniqueId, out var was) || was != row) changed.Add(row);
             _ = old.Remove(row.UniqueId);
         }
-        return new ElementVersionDelta(after with { Rows = changed }, old.Keys.ToList());
+        return new ElementVersionDelta(after with { Rows = changed }, old.Keys.ToList(), HashOf(before), HashOf(after));
+    }
+
+    /// <summary>SHA-256 of the digest's stored JSON (header and rows), streamed so no whole-document string is held.</summary>
+    public static string HashOf(ElementVersionDigest digest) {
+        using var sha = SHA256.Create();
+        using (var hashing = new CryptoStream(Stream.Null, sha, CryptoStreamMode.Write))
+        using (var writer = new JsonTextWriter(new StreamWriter(hashing, new UTF8Encoding(false))))
+            RevitDataJson.CreateStoredSerializer().Serialize(writer, digest);
+        return BitConverter.ToString(sha.Hash!).Replace("-", "");
     }
 
     /// <summary>The digest <paramref name="delta" /> was taken from, rows ordered by element id as the collector writes them.</summary>
@@ -136,7 +148,7 @@ public static class ElementVersionDigests {
     public static void WriteDelta(Stream stream, ElementVersionDelta delta) => WriteStored(stream, delta);
 
     public static ElementVersionDelta ReadDelta(Stream stream) =>
-        ReadStored<ElementVersionDelta>(stream) is { Changed: { SchemaVersion: SchemaVersion, Rows: not null }, DeletedUniqueIds: not null } delta
+        ReadStored<ElementVersionDelta>(stream) is { Changed: { SchemaVersion: SchemaVersion, Rows: not null }, DeletedUniqueIds: not null, From: not null, To: not null } delta
             ? delta
             : throw new InvalidDataException($"Not an element version delta of schema {SchemaVersion}.");
 
