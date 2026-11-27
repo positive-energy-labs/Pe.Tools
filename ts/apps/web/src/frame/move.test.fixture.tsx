@@ -48,13 +48,16 @@ function Page() {
           {...piece("sheet", { travel: "reveal", home: "card" })}
           style={{ ...at(300, 150, 400, 300), background: "blue" }}
         >
-          {/* Near the card it rises from, and in the far corner it reaches last. */}
-          <button style={at(140, 100, 80, 40)} onClick={() => presses.push("sheet")}>
-            Near
-          </button>
-          <button style={at(370, 270, 20, 20)} onClick={() => presses.push("sheet-far")}>
-            Far
-          </button>
+          {/* Near the card it rises from, and in the far corner it reaches last; wrapped as a
+              pane's content is, in a box that draws nothing (display: contents). */}
+          <div style={{ display: "contents" }}>
+            <button style={at(140, 100, 80, 40)} onClick={() => presses.push("sheet")}>
+              Near
+            </button>
+            <button style={at(370, 270, 20, 20)} onClick={() => presses.push("sheet-far")}>
+              Far
+            </button>
+          </div>
         </div>
       )}
       <div
@@ -141,7 +144,7 @@ const properties = (animation: Animation) => {
   const effect = animation.effect as KeyframeEffect;
   const target = effect.target as HTMLElement;
   return {
-    piece: target.dataset.piece ?? target.parentElement?.dataset.piece ?? "",
+    piece: target.closest<HTMLElement>("[data-piece]")?.dataset.piece ?? "",
     duration: Number(effect.getTiming().duration),
     properties: [
       ...new Set(

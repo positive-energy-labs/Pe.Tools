@@ -178,6 +178,16 @@ test("a press inside a revealing piece lands on what is drawn there, and never p
   expect(drawn.x + drawn.w).toBeGreaterThan(520);
   expect(drawn.y + drawn.h).toBeGreaterThan(290);
   expect(drawn.x + drawn.w).toBeLessThan(670);
+  // The content is drawn still where it is laid out while its box grows around it.
+  const near = await page.evaluate(() => {
+    const { x, y, width, height } = [...document.querySelectorAll("button")]
+      .find((button) => button.textContent === "Near")!
+      .getBoundingClientRect();
+    return [x, y, width, height];
+  });
+  near.forEach((value, index) =>
+    expect(value, `near ${index}`).toBeCloseTo([440, 250, 80, 40][index]!, 0),
+  );
   await press(480, 270);
   await press(680, 430);
   expect(await S((s) => s.presses)).toEqual(["sheet"]);

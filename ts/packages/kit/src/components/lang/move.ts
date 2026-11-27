@@ -168,13 +168,14 @@ function fly(name: Move, now: Map<string, HTMLElement>, first: Map<string, Seen>
       // first keyframe, not where it is drawn, so its content could not be pressed until it
       // landed. The box grows out of its home under a held clip, and every child is drawn still
       // by the inverse: the same picture, on transforms the hit test follows.
-      const corners = [...el.children].map((child) => {
+      const children = boxesIn(el);
+      const corners = children.map((child) => {
         const at = rectOf(child);
         return `${last.x - at.x}px ${last.y - at.y}px`;
       });
       const { box, content } = revealFrames(from, last);
       run(el, { transformOrigin: ["0 0", "0 0"], transform: box, clipPath: [INSET, INSET] });
-      [...el.children].forEach((child, index) =>
+      children.forEach((child, index) =>
         run(child, { transformOrigin: [corners[index]!, corners[index]!], transform: content }),
       );
     } else if (travel === "slide") {
@@ -246,6 +247,16 @@ const rectOf = (el: Element): Rect => {
 };
 const matrixOf = (transform: string) =>
   new DOMMatrixReadOnly(transform === "none" ? undefined : transform);
+
+/** The boxes a piece's content is drawn in: its children, and through a child that draws no box
+ *  (display: contents, as a pane's content wrapper is) its children. ponytail: text directly in
+ *  a reveal piece or a contents wrapper is not held still; no reveal piece has any (build-3-4b
+ *  census), and a piece that is a direct child of a reveal piece would trade its counter for its
+ *  own flight; none is. */
+const boxesIn = (el: Element): Element[] =>
+  [...el.children].flatMap((child) =>
+    getComputedStyle(child).display === "contents" ? boxesIn(child) : [child],
+  );
 
 /** A flight counts only while it runs: a landed piece is where its box is. */
 function flying(id: string, el: HTMLElement) {
