@@ -21,7 +21,7 @@ import { type PeaRuntimeCapabilities } from "@pe/runtime";
 import { Context, Deferred, Effect, Layer, Option } from "effect";
 import { HttpRouter, HttpServerResponse as Response } from "effect/http";
 import { readFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, maxHeaderSize, type Server } from "node:http";
 import { join } from "node:path";
 import { hostLoadedFamilies } from "../../../packages/mcps/src/pea/families-admission.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -442,6 +442,8 @@ function liveHttpLive(options: HttpLiveOptions) {
     Layer.provideMerge(
       HttpRouter.serve(
         AppRoutes.pipe(Layer.provide(identity), nativeReadRoot(SdkDriverLive, options.inputs)),
+        // T3 delegated session IDs exceed the router's default 100-character parameter limit.
+        { routerConfig: { maxParamLength: maxHeaderSize } },
       ).pipe(Layer.provideMerge(ServerLive)),
     ),
     Layer.provide(NodeHttpClient.layerUndici),

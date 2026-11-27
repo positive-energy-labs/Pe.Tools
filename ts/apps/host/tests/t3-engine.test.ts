@@ -7,9 +7,12 @@ import { Clock, DateTime, Deferred, Effect, Fiber, Schedule, Schema, Stream } fr
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
+import { z } from "zod";
+import { bindWork, threadExportSchema } from "@pe/agent-contracts";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { fixtureModel, fixtureProvider } from "./fixtures/t3-engine/provider.ts";
 import { effectTest } from "./effect-test.ts";
+import { bootHost } from "./real-server.ts";
 import {
   AgentModels,
   CancelOutcome,
@@ -33,6 +36,7 @@ import {
   type EngineOptions,
   type SessionEngine,
 } from "../src/engine/engine.ts";
+import * as Engine from "../src/engine/engine.ts";
 import { observeEngine, sessionDoor } from "../src/engine/host.ts";
 import { connectT3 } from "../src/engine/rpc.ts";
 import * as Rpc from "../src/engine/rpc.ts";
@@ -605,6 +609,197 @@ const activateFixture = Effect.fn("T3Engine.activateFixture")(function* (
   // updateSettings persists before the provider registry finishes activating the driver.
   yield* Effect.sleep("2 seconds");
 });
+
+const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (omitDelegatedRows = false) {
+  // bootHost gives authored content a fresh home, while the service receipt remains in the worker's state root.
+  const productHome = process.env.PE_TOOLS_PRODUCT_HOME;
+  const root = yield* Effect.tryPromise(() =>
+    mkdtemp(join(process.env.PE_TEST_HOME_ROOT!, "t3-host-")),
+  );
+  const provider = yield* Effect.tryPromise(() => fixtureProvider(root));
+  const ready = yield* Deferred.make<{
+    engine: SessionEngine;
+    sidecar: Effect.Success<ReturnType<typeof startSidecar>>;
+  }>();
+  const restore = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
+    Effect.gen(function* () {
+      const configured = {
+        ...options,
+        baseDir: join(root, "t3"),
+        model: provider.model,
+        env: {
+          ...options.env,
+          ...provider.env,
+          PE_TEST_CODEX_PRODUCT_HOME: productHome,
+        },
+      };
+      const sidecar = yield* startSidecar(configured.baseDir, configured.env);
+      const engine = yield* openEngineOnSidecar(configured, sidecar);
+      yield* activateFixture(engine, provider.binaryPath).pipe(Effect.orDie);
+      yield* Deferred.succeed(ready, { engine, sidecar });
+      return omitDelegatedRows
+        ? {
+            ...engine,
+            observeRoster: (emit: Parameters<SessionEngine["observeRoster"]>[0]) =>
+              engine.observeRoster((rows) =>
+                emit("error" in rows ? rows : rows.filter((row) => row.kind !== "delegated")),
+              ),
+          }
+        : engine;
+    }),
+  );
+  yield* Effect.addFinalizer(() => Effect.sync(() => restore.mockRestore()));
+  const host = yield* Effect.acquireRelease(
+    Effect.tryPromise(() =>
+      bootHost({
+        capabilities: { revit: false },
+        routeRegistrations: () => [
+          {
+            spec: {
+              route: "sample",
+              title: "Sample",
+              description: "Fixture Work",
+              schema: z.object({ count: z.number() }),
+            },
+          },
+        ],
+      }),
+    ),
+    (host) => Effect.promise(() => host.close()),
+  );
+  const { engine, sidecar } = yield* Deferred.await(ready).pipe(Effect.timeout("90 seconds"));
+  const exportSession = (session: SessionRef) =>
+    Effect.tryPromise(() =>
+      fetch(`${host.base}/pe/threads/${encodeURIComponent(session)}/export`, {
+        headers: { [HOST_CONTEXT_HEADER]: host.terminal },
+        signal: AbortSignal.timeout(15_000),
+      }),
+    );
+  return { engine, sidecar, exportSession };
+});
+
+const writePrompt = (work: string) =>
+  `fixture-write ${JSON.stringify({
+    key: bindWork("sample", null, work),
+    seed: { count: 1 },
+  })}`;
+
+const sendFixture = Effect.fn("T3Engine.sendFixture")(function* (
+  engine: SessionEngine,
+  text: string,
+  session?: SessionRef,
+) {
+  const sent = yield* engine.handle.send({
+    session,
+    draftRevision: text,
+    text,
+    attachments: [],
+    context: {},
+    mode: "auto",
+  });
+  if (!sent.ok) return yield* Effect.fail(sent);
+  if (sent.value.run) return sent.value.run;
+  const view = yield* waitView(engine, sent.value.session, (view) => !!runForPrompt(view, text));
+  return runForPrompt(view, text)!.ref;
+});
+const settledFixture = (engine: SessionEngine, run: RunRef) =>
+  waitView(engine, run.thread, (view) =>
+    view.runs.some(({ ref, endedAt }) => ref.turn === run.turn && endedAt !== undefined),
+  );
+const toolReply = (view: SessionView, run: RunRef) => {
+  const item = view.items.findLast(
+    (item) => item.kind === "assistant" && item.run.turn === run.turn,
+  );
+  return item?.kind === "assistant" ? item.text : undefined;
+};
+const workReceipt = (run: RunRef, root = run) =>
+  expect.objectContaining({
+    body: {
+      kind: "action",
+      value: expect.objectContaining({
+        key: "work.start",
+        state: "succeeded",
+        caller: expect.objectContaining({ kind: "pea", thread: run.thread, run, root }),
+      }),
+    },
+  });
+
+effectTest(
+  "pinned Codex sends Pea MCP writes under both consecutive runs",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { engine, exportSession } = yield* hostFixture();
+        const first = yield* sendFixture(engine, writePrompt("first"));
+        const firstView = yield* settledFixture(engine, first);
+        const second = yield* sendFixture(engine, writePrompt("second"), first.thread);
+        const secondView = yield* settledFixture(engine, second);
+        for (const [run, view] of [
+          [first, firstView],
+          [second, secondView],
+        ] as const) {
+          const reply = toolReply(view, run);
+          expect.soft(reply, run.turn).toMatch(/"ok"\s*:\s*true/);
+        }
+        const response = yield* exportSession(first.thread);
+        const archive = threadExportSchema.parse(yield* Effect.tryPromise(() => response.json()));
+        for (const run of [first, second]) {
+          expect
+            .soft(archive.runs.find(({ ref }) => ref.turn === run.turn)?.receipts)
+            .toContainEqual(workReceipt(run));
+        }
+      }),
+    ),
+  120_000,
+);
+
+effectTest(
+  "pinned T3 child rows open and export the delegated session and its receipts",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        // A child opened from its parent remains exportable without a matching roster row.
+        const { engine, sidecar, exportSession } = yield* hostFixture(true);
+        const root = yield* sendFixture(engine, "Keep running as parent");
+        const rpc = yield* connectT3(sidecar);
+        const state = yield* rpc["orchestration.getThreadProjection"]({ threadId: root.thread });
+        const parentNodeId = state.runs.find((run) => run.id === root.turn)?.rootNodeId;
+        if (!parentNodeId) return yield* Effect.fail("Root run has no execution node");
+        yield* rpc["orchestration.dispatchCommand"]({
+          type: "delegated_task.request",
+          commandId: `command:mcp:${crypto.randomUUID()}:delegate-task:${crypto.randomUUID()}`,
+          parentThreadId: root.thread,
+          parentRunId: root.turn,
+          parentNodeId,
+          task: writePrompt("child"),
+          title: "Fixture child",
+          modelSelection: fixtureModel,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const parent = yield* waitView(engine, root.thread, (view) => view.children.length > 0);
+        const child = parent.children[0]!.ref;
+        const view = yield* waitView(engine, child, (view) =>
+          view.runs.some(({ endedAt }) => endedAt !== undefined),
+        );
+        expect(view.lineage).toMatchObject({ root: root.thread, parent: root.thread });
+        const response = yield* exportSession(child);
+        const body = yield* Effect.tryPromise(() => response.json());
+        expect(response.status, JSON.stringify(body)).toBe(200);
+        const archive = threadExportSchema.parse(body);
+        expect(archive.threadId).toBe(child);
+        const run = view.runs[0]!.ref;
+        expect(archive.runs.find(({ ref }) => ref.turn === run.turn)?.receipts).toContainEqual(
+          workReceipt(run, root),
+        );
+        const missing = yield* exportSession(SessionRef.make("missing-fixture-session"));
+        expect(missing.status, yield* Effect.tryPromise(() => missing.text())).toBe(404);
+      }),
+    ),
+  120_000,
+);
 
 effectTest(
   "pinned sidecar round-trips settings, settles and cancels fixture turns, and reaps its provider tree",

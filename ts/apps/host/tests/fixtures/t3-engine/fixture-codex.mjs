@@ -2,10 +2,69 @@ import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 const send = (message) => console.log(JSON.stringify(message));
 const cwd = process.cwd();
 const activeTurns = new Map();
+let peaClient;
+async function connectPea() {
+  const config = await readFile(join(process.env.CODEX_HOME, "config.toml"), "utf8");
+  const [, server, environment] = config.split(/^\[mcp_servers\.pea(?:\.env)?\]\r?$/m);
+  const setting = (section, key) =>
+    JSON.parse(
+      section
+        .split(/\r?\n/)
+        .find((line) => line.startsWith(key + " = "))
+        .slice(key.length + 3),
+    );
+  const client = new Client({ name: "fixture-codex", version: "1" });
+  const transport = new StdioClientTransport({
+    command: setting(server, "command"),
+    args: setting(server, "args"),
+    cwd: setting(server, "cwd"),
+    env: {
+      ...process.env,
+      ...Object.fromEntries(
+        environment
+          .trim()
+          .split(/\r?\n/)
+          .map((line) => {
+            const [name, value] = line.split(/ = (.*)/);
+            return [name, JSON.parse(value)];
+          }),
+      ),
+      PE_CONTEXT: "",
+      PE_TOOLS_PRODUCT_HOME: process.env.PE_TEST_CODEX_PRODUCT_HOME,
+    },
+    stderr: "pipe",
+  });
+  let stderr = "";
+  transport.stderr.on("data", (chunk) => {
+    stderr += chunk;
+  });
+  try {
+    await client.connect(transport);
+  } catch (error) {
+    await client.close();
+    throw Error(stderr.trim() || error.message);
+  }
+  return client;
+}
+
+async function writeWork(thread, turn, input) {
+  const client = await (peaClient ??= connectPea());
+  const _meta = { "x-codex-turn-metadata": { thread_id: thread, turn_id: turn } };
+  const read = await client.callTool({ name: "pe_find", arguments: {}, _meta });
+  if (read.isError) throw Error(JSON.stringify(read));
+  const result = await client.callTool({
+    name: "pe_do",
+    arguments: { key: "op:work.start", input },
+    _meta,
+  });
+  return result.content.find(({ type }) => type === "text")?.text ?? JSON.stringify(result);
+}
 const fixtureImage =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 const notify = (threadId, method, body) => send({ method, params: { threadId, ...body } });
@@ -165,24 +224,29 @@ for await (const line of createInterface({ input: process.stdin })) {
       activeTurns.set(threadId, turn);
       reply({ turn });
       notify(threadId, "turn/started", { turn });
+      const write = params.input?.find(({ text }) => text?.startsWith("fixture-write "))?.text;
       if (!params.input?.some(({ text }) => text?.includes("Keep running")))
         setTimeout(async () => {
           if (activeTurns.get(threadId)?.id !== turn.id) return;
-          const text = params.input?.some(
-            ({ type, url }) => type === "image" && url === fixtureImage,
-          )
-            ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
-            : params.input?.some(({ text }) => text === "route-cutover-open")
-              ? await openRoute(threadId, turn.id).catch(
-                  (error) => `Fixture route command failed: ${error.message}`,
-                )
-              : params.input?.some(({ text }) => text === "Inspect the retained elements")
-                ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
-                : params.input?.some(({ text }) => text === "pid")
-                  ? `PID=${process.pid}`
-                  : params.input?.some(({ text }) => text === "route-cutover-pages")
-                    ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
-                    : "PEA_FIXTURE";
+          const text = write
+            ? await writeWork(
+                threadId,
+                turn.id,
+                JSON.parse(write.slice("fixture-write ".length)),
+              ).catch((error) => `Fixture MCP failed: ${error.message}`)
+            : params.input?.some(({ type, url }) => type === "image" && url === fixtureImage)
+              ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
+              : params.input?.some(({ text }) => text === "route-cutover-open")
+                ? await openRoute(threadId, turn.id).catch(
+                    (error) => `Fixture route command failed: ${error.message}`,
+                  )
+                : params.input?.some(({ text }) => text === "Inspect the retained elements")
+                  ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
+                  : params.input?.some(({ text }) => text === "pid")
+                    ? `PID=${process.pid}`
+                    : params.input?.some(({ text }) => text === "route-cutover-pages")
+                      ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
+                      : "PEA_FIXTURE";
           if (activeTurns.get(threadId)?.id !== turn.id) return;
           const itemId = randomUUID();
           const item = { id: itemId, type: "agentMessage", text: "", phase: null };
