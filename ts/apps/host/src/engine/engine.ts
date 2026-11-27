@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { normalize } from "node:path";
 import {
   Clock,
+  Context,
   DateTime,
   Deferred,
   Effect,
@@ -48,6 +49,11 @@ export interface EngineOptions {
     Scope.Scope
   >;
 }
+
+/** The host owns the thread head. Persist the human selection before T3 can call Pea MCP. */
+export const SetSendTargets = Context.Reference<
+  (session: SessionRef, initial: boolean) => Effect.Effect<void, unknown>
+>("T3Engine.SetSendTargets", { defaultValue: () => () => Effect.void });
 
 type Observed<T> = (value: T | { readonly error: string }) => void;
 type SessionUpdate = { readonly snapshot: SessionView } | Extract<ViewChange, { kind: "item" }>;
@@ -705,9 +711,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       const modelSelection = project.defaultModelSelection ?? options.model;
       if (!modelSelection)
         return refuse("refused", "Choose a model in the composer before starting a session.");
+      const threadId = SessionRef.make(stableId("session", commandId));
+      const initialMessage = yield* wireJson(message);
+      yield* (yield* SetSendTargets)(threadId, true);
       const launched = yield* rpc["orchestration.launchThread"]({
         commandId,
-        threadId: stableId("session", commandId),
+        threadId,
         creationSource: "web",
         projectId: project.id,
         title: input.text.trim().slice(0, 100) || "Pea",
@@ -715,7 +724,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         runtimeMode: "full-access",
         interactionMode: "default",
         workspaceStrategy: { type: "root" },
-        initialMessage: yield* wireJson(message),
+        initialMessage,
       }).pipe(Effect.timeout("20 seconds"));
       watchBinding(launched.threadId, true);
       return findSent(launched.threadId, new ThreadView(launched.projection));
@@ -732,6 +741,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       (!input.attachments.length || state.steering?.activeSteeringAcceptsAttachments !== false);
     if (input.mode === "steer" && !stopping && !steerable)
       return refuse("refused", "This run cannot accept a steer");
+    yield* (yield* SetSendTargets)(session, false);
     const queue = {
       dispatchMode: { type: "queue_after_active" },
       ...(input.mode === "queue" ? { explicitQueue: true } : {}),

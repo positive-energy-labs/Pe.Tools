@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { DateTime, Effect, Schema } from "effect";
 import { z } from "zod";
 import {
-  documentKeySchema,
   emptyThreadHead,
   putTargetSchema,
   readingKey,
@@ -32,6 +31,8 @@ import {
 import { documentAcquisition, emitRevoke } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
 import type { SessionEnginePort } from "./engine/background.ts";
+import { SetSendTargets } from "./engine/engine.ts";
+import { SendScopeWriter } from "./request-identity.ts";
 import { readTurnElementNames, type TurnElementNamesNativeRead } from "./turn-element-names.ts";
 import {
   readWorkContext,
@@ -267,12 +268,23 @@ export function sessionMetadataOwner(
         .map(({ ref }) => ({ threadId: ref, context: get(ref).work })),
     send: (engine: SessionEnginePort, input: typeof SendInput.Type) =>
       Effect.gen(function* () {
-        const contextTargets = (input.context.targets ?? []).flatMap(({ request, label }) => {
-          const key = documentKeySchema.safeParse(request.key);
-          return key.success ? [{ request: { ...request, key: key.data }, label }] : [];
+        const scopeWriter = yield* SendScopeWriter;
+        const selection = putTargetSchema.safeParse({
+          targets: input.context.targets ?? [],
+          expectedRevision: 0,
         });
-        if (contextTargets.length !== (input.context.targets?.length ?? 0))
+        if (!selection.success)
           return { ok: false, refusal: "refused", detail: "A document target is invalid" } as const;
+        const { targets: contextTargets } = selection.data;
+        if (
+          new Set(contextTargets.map(({ request }) => targetKey(request))).size !==
+          contextTargets.length
+        )
+          return {
+            ok: false,
+            refusal: "refused",
+            detail: "A thread targets each document once.",
+          } as const;
 
         const before = input.session
           ? yield* engine.readSession(input.session).pipe(Effect.option)
@@ -283,7 +295,33 @@ export function sessionMetadataOwner(
           document: observeDocument?.(request) ?? null,
         }));
         const capturedAt = Date.now();
-        const result = yield* engine.handle.send(input);
+        const result = yield* engine.handle.send(input).pipe(
+          Effect.provideService(SetSendTargets, (session, initial) =>
+            Effect.try(() => {
+              if (!scopeWriter || input.context.targets === undefined) return;
+              const head = heads.read(session);
+              // A repeated initial send must not overwrite later scope changes.
+              if (initial && head.revision !== 0) return;
+              if (
+                head.targets.length === contextTargets.length &&
+                contextTargets.every(({ request, label }, index) => {
+                  const held = head.targets[index]!;
+                  return (
+                    targetKey(held.request) === targetKey(request) &&
+                    (!label || held.label === label)
+                  );
+                })
+              )
+                return;
+              heads.set(
+                session,
+                { targets: contextTargets, expectedRevision: head.revision },
+                scopeWriter,
+                "/pe/agent-sessions/send",
+              );
+            }),
+          ),
+        );
         if (!result.ok) return result;
         const { session, run } = result.value;
         const alreadyKnown =
