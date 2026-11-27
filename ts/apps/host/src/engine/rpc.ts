@@ -115,7 +115,8 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
       return ws;
     }),
   );
-  const protocol = yield* RpcClient.makeProtocolSocket().pipe(
+  // Match the pinned T3 client's allowance for a busy sidecar between five-second pings.
+  const protocol = yield* RpcClient.makeProtocolSocket({ pingTimeout: "15 seconds" }).pipe(
     Effect.provideService(Socket.Socket, socket),
     Effect.provide(RpcSerialization.layerJson),
   );
