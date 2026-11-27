@@ -19,9 +19,9 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react"
 
 import { Button } from "./button";
 import { move, piece } from "./move";
-import { PaneEar } from "./pane-ear";
 import { tv } from "../../lib/tv";
 import { TooltipHint } from "./tooltip";
+import "./pane.css";
 
 export type PaneSide = "start" | "end";
 /** The planes lang.css draws. A frame picks its panes' ground and its splits' own ground from these. */
@@ -59,45 +59,60 @@ export interface PaneRail {
   expands?: string;
 }
 
-const kitRail = ({
+/** A chevron points the way the seam moves: toward the edge a side goes aside to, or back out. */
+const CHEVRON = {
+  horizontal: { start: ChevronLeft, end: ChevronRight },
+  vertical: { start: ChevronUp, end: ChevronDown },
+} as const;
+const opposite = (side: PaneSide): PaneSide => (side === "start" ? "end" : "start");
+
+/** The seam holds a folded side: its lip, one bordered press the side's length, the chevron back
+ * out above the title. It grows out of the seam's put-aside glyph and is the pane's home. */
+function Lip({
+  split,
   side,
   axis,
   title,
   refusal,
   expands,
   expand,
-}: PaneRail & { side: PaneSide; axis: "horizontal" | "vertical"; expand: () => void }) => (
-  <>
+}: PaneRail & {
+  split?: string;
+  side: PaneSide;
+  axis: "horizontal" | "vertical";
+  expand: () => void;
+}) {
+  return (
     <Button
+      kind="quiet"
       label={`Expand ${title}`}
+      icon={CHEVRON[axis][opposite(side)]}
+      aria-expanded={false}
+      data-slot="pane-rail"
+      data-axis={axis}
+      data-pane-rail-side={side}
+      data-pane-rail-split={split}
       data-expands={expands}
-      icon={
-        axis === "horizontal"
-          ? side === "start"
-            ? ChevronRight
-            : ChevronLeft
-          : side === "start"
-            ? ChevronDown
-            : ChevronUp
-      }
       refusal={refusal}
-      onClick={expand}
-    />
-    <PaneRailTitle
-      title={title}
-      orientation={axis === "horizontal" ? "vertical" : "horizontal"}
-      refused={refusal != null}
-    />
-  </>
-);
+      onClick={() => void move("unfold", expand)}
+      {...(split &&
+        piece(`lip:${split}-${side}`, { travel: "reveal", home: `aside:${split}-${side}` }))}
+    >
+      <PaneRailTitle
+        title={title}
+        orientation={axis === "horizontal" ? "vertical" : "horizontal"}
+        refused={refusal != null}
+      />
+    </Button>
+  );
+}
 
-type Corners = Readonly<{ start: readonly ReactNode[]; end: readonly ReactNode[] }>;
-export const NO_CORNERS: Corners = { start: [], end: [] };
 /** Fold controls operate the seam without reaching the pane underneath. */
 export const reaches = (event: { target: EventTarget | null }) =>
-  !(event.target instanceof Element && event.target.closest('[data-slot="pane-rail"], [data-ear]'));
-/** Corners owed to the first pane head on each edge. A Pane draws them and gives its body none. */
-export const PaneCorners = createContext<Corners>(NO_CORNERS);
+  !(
+    event.target instanceof Element &&
+    event.target.closest('[data-slot="pane-rail"], [data-slot="pane-aside"]')
+  );
 
 /** Folding is the split's, not the consumer's: one state names the folded side, so the shared
  * seam always keeps the other open, and either side folds only to its rail. A side folds when a
@@ -109,8 +124,8 @@ export interface PaneCollapseSpec {
   end?: PaneRail;
 }
 
-/** A rail is one control plus a gutter (32px comfort), the same box on every split. */
-const RAIL = "calc(var(--control-h) + var(--gutter))";
+/** A lip is one control thick (24px comfort); its seam stays beside it, so a drag brings it back. */
+const LIP = "var(--control-h)";
 
 interface PaneSizeSpec {
   defaultSize: number;
@@ -146,7 +161,6 @@ function usePaneSize(spec: PaneSizeSpec & { target: PaneSide }) {
   const [available, setAvailable] = useState(0);
   const chosen = spec.collapse?.collapsed ?? null;
   const other: PaneSide = spec.target === "start" ? "end" : "start";
-  const opposite = (side: PaneSide): PaneSide => (side === "start" ? "end" : "start");
   const lastOpen = useRef(chosen ? opposite(chosen) : other);
   const previous = useRef(chosen);
   if (previous.current !== chosen) {
@@ -400,9 +414,6 @@ interface PaneSplitProps {
   resize?: PaneSizeSpec & { target: PaneSide };
   grow?: boolean;
   solved?: PaneSolved;
-  /** Horizontal folds attach to the pane head when the children are kit Panes. */
-  corners?: boolean;
-  openEars?: boolean;
   /** Keep the gutter interactive at rest and reveal its marks on hover, keyboard focus or drag. */
   resizeReveal?: PaneResizeHandleProps["reveal"];
   /** The frame's ground for this split; given, no side recedes to the support plane. */
@@ -460,8 +471,6 @@ export function PaneSplit({
   grow,
   solved,
   ground,
-  corners,
-  openEars = true,
   resizeReveal,
 }: PaneSplitProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -508,7 +517,7 @@ export function PaneSplit({
     !bothSides || axis !== "horizontal"
       ? minimumWidth
       : fallback
-        ? survivorMinimum + (corners ? 0 : gutter + railSize)
+        ? survivorMinimum + gutter + railSize
         : Math.max(ownCompact, otherCompact);
   const openWidth = !bothSides
     ? start != null
@@ -547,55 +556,9 @@ export function PaneSplit({
     }
   };
   const railSpec = folded && resize?.collapse?.[folded];
-  const cornered = !!(horizontal && corners && railSpec);
-  const railNode =
-    folded && railSpec && !cornered
-      ? kitRail({
-          ...railSpec,
-          side: folded,
-          axis: horizontal ? "horizontal" : "vertical",
-          expand: () => expand(folded),
-        })
-      : undefined;
-  const railTrack = cornered ? "0px" : RAIL;
-  const seam = cornered ? "0px" : "var(--gutter)";
-  // A horizontal split passes each edge's corners to that side; a vertical one, both to its top.
-  const inherited = useContext(PaneCorners);
   const hidden = railSpec ? folded : null;
-  const cornersOf = (side: PaneSide): Corners => {
-    if (side === hidden) return NO_CORNERS;
-    const survivor = !bothSides || hidden !== null;
-    const top = side === "start" || survivor;
-    const passed = {
-      start: top ? inherited.start : NO_CORNERS.start,
-      end: (horizontal ? side === "end" || survivor : top) ? inherited.end : NO_CORNERS.end,
-    };
-    const edge = hidden ?? side;
-    const spec =
-      corners && axis === "horizontal" && bothSides && (hidden !== null || openEars)
-        ? resize?.collapse?.[edge]
-        : undefined;
-    if (!spec)
-      return passed.start === inherited.start && passed.end === inherited.end
-        ? inherited
-        : passed.start === NO_CORNERS.start && passed.end === NO_CORNERS.end
-          ? NO_CORNERS
-          : passed;
-    const ear = (
-      <PaneEar
-        key={`${id}:${edge}`}
-        {...spec}
-        side={edge}
-        split={id}
-        folded={hidden !== null}
-        onPress={() => void move("unfold", () => (hidden ? expand(edge) : state.fold(edge)))}
-      />
-    );
-    return { ...passed, [edge]: [...passed[edge], ear] };
-  };
-  const sized =
-    folded == null ? "var(--pane-size)" : folded === target ? railTrack : "minmax(0, 1fr)";
-  const rest = folded != null && folded !== target ? railTrack : "minmax(0, 1fr)";
+  const sized = folded == null ? "var(--pane-size)" : folded === target ? LIP : "minmax(0, 1fr)";
+  const rest = folded != null && folded !== target ? LIP : "minmax(0, 1fr)";
   const tracks = !bothSides
     ? "minmax(0, 1fr)"
     : stacked
@@ -603,8 +566,8 @@ export function PaneSplit({
       : resize == null
         ? `minmax(${horizontal ? startMinimum.compact : 0}px, 1fr) var(--gutter) minmax(${horizontal ? endMinimum.compact : 0}px, 1fr)`
         : target === "start"
-          ? `${sized} ${seam} ${rest}`
-          : `${rest} ${seam} ${sized}`;
+          ? `${sized} var(--gutter) ${rest}`
+          : `${rest} var(--gutter) ${sized}`;
   const gridStyle = {
     "--pane-size": `${solved?.size ?? state.renderedSize}px`,
     [horizontal ? "gridTemplateColumns" : "gridTemplateRows"]: tracks,
@@ -628,10 +591,9 @@ export function PaneSplit({
       setGutter(gutter);
       setAvailableWidth(rect.width);
       setRailSize(
-        gutter +
-          (rootRef.current
-            ? parseFloat(getComputedStyle(rootRef.current).getPropertyValue("--control-h")) || 24
-            : 24),
+        rootRef.current
+          ? parseFloat(getComputedStyle(rootRef.current).getPropertyValue("--control-h")) || 24
+          : 24,
       );
       const constrained =
         bothSides && axis === "horizontal" && rect.width > 0 && rect.width < minimumWidth;
@@ -655,32 +617,27 @@ export function PaneSplit({
 
   const renderSide = (side: PaneSide, child: ReactNode) => {
     const rail = hidden === side;
-    const strip = rail && !cornered && railNode != null;
     const style = horizontal
       ? { gridColumn: bothSides ? (side === "start" ? 1 : 3) : 1, gridRow: 1 }
       : { gridColumn: 1, gridRow: bothSides ? (side === "start" ? 1 : 3) : 1 };
     return (
       <>
-        {strip && (
-          <div
-            data-slot="pane-rail"
-            data-pane-rail-side={side}
-            data-pane-rail-split={id}
-            className={
-              horizontal
-                ? "flex min-h-0 flex-col items-center gap-2 py-2"
-                : "flex min-w-0 items-center gap-2 px-2"
-            }
-            style={style}
-          >
-            {railNode}
+        {rail && railSpec && (
+          <div data-slot="pane-lip" style={style}>
+            <Lip
+              {...railSpec}
+              split={id}
+              side={side}
+              axis={horizontal ? "horizontal" : "vertical"}
+              expand={() => expand(side)}
+            />
           </div>
         )}
         <div
           data-pane-side={side}
-          // A column that folds to an ear unfolds out of it and is the ear's home piece.
+          // A side that folds to a lip unfolds out of it.
           {...(resize?.collapse?.[side] &&
-            piece(`pane:${id}-${side}`, { travel: "reveal", home: `ear:${id}-${side}` }))}
+            piece(`pane:${id}-${side}`, { travel: "reveal", home: `lip:${id}-${side}` }))}
           data-surface={
             bothSides &&
             !ground &&
@@ -700,11 +657,9 @@ export function PaneSplit({
           {/* Responsive rails keep intrinsic measurements mounted so ancestors cannot oscillate.
               Explicit folds release effects and retain edits until the person expands them. */}
           <PaneMinimum value={side === "start" ? registerStart : registerEnd}>
-            <PaneCorners value={cornersOf(side)}>
-              <Activity mode={rail && resize?.collapse?.collapsed === side ? "hidden" : "visible"}>
-                {child}
-              </Activity>
-            </PaneCorners>
+            <Activity mode={rail && resize?.collapse?.collapsed === side ? "hidden" : "visible"}>
+              {child}
+            </Activity>
           </PaneMinimum>
         </div>
       </>
@@ -727,9 +682,9 @@ export function PaneSplit({
       style={gridStyle}
     >
       {renderSide("start", start)}
-      {bothSides && resize && !stacked && !cornered && (
+      {bothSides && resize && !stacked && (
         <div
-          className="size-full min-h-0 min-w-0"
+          className="relative size-full min-h-0 min-w-0"
           style={horizontal ? { gridColumn: 2, gridRow: 1 } : { gridColumn: 1, gridRow: 2 }}
         >
           <PaneResizeHandle
@@ -740,6 +695,28 @@ export function PaneSplit({
             containerSize={measuredContainer}
             reveal={resizeReveal}
           />
+          {/* The seam puts either side aside: a quiet glyph each side of its grip, always drawn so
+              a first press finds it, and after the grip in the tab order. */}
+          {horizontal &&
+            folded == null &&
+            (["start", "end"] as const).map((side) => {
+              const rail = resize.collapse?.[side];
+              return (
+                rail && (
+                  <Button
+                    key={side}
+                    kind="quiet"
+                    label={`Fold ${rail.title}`}
+                    icon={CHEVRON.horizontal[side]}
+                    aria-expanded
+                    data-slot="pane-aside"
+                    data-side={side}
+                    onClick={() => void move("unfold", () => state.fold(side))}
+                    {...(id && piece(`aside:${id}-${side}`))}
+                  />
+                )
+              );
+            })}
         </div>
       )}
       {renderSide("end", end)}

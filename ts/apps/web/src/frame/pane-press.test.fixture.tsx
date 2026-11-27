@@ -32,7 +32,7 @@ const dockRead = solveFrame({
     caption: null,
     minimums: {},
     gutter: 8,
-    rail: 32,
+    rail: 24,
   },
   pose: { folded: ["right"], sizes: {} },
   history: { focused: "left", expanded: "left" },
@@ -89,7 +89,7 @@ function DockFixture({ toolsFolded }: { toolsFolded: boolean }) {
       caption: null,
       minimums: {},
       gutter: 8,
-      rail: 32,
+      rail: 24,
     },
     pose: { folded: toolsFolded ? ["tools"] : [], sizes: {} },
     history: { focused: "pea", expanded: null },
@@ -104,7 +104,6 @@ function DockFixture({ toolsFolded }: { toolsFolded: boolean }) {
           solution,
           dispatch: noop,
           ground: "desk",
-          openEars: false,
           resizeReveal: "interaction",
         }}
         bodies={{

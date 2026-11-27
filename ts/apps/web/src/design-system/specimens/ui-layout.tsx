@@ -59,12 +59,11 @@ export function UiLayoutSpecimens() {
           </div>
         )}
       />
-      <SpecimenFrame name="Pane fold corners" importPath="@pe/kit/lang/pane-ear">
+      <SpecimenFrame name="Pane fold" importPath="@pe/kit/lang/pane-resize">
         <div className="h-32 w-80">
           <PaneSplit
             axis="horizontal"
-            corners
-            start={<Pane title="Subject">Drag the seam or press its corner</Pane>}
+            start={<Pane title="Subject">Drag the seam or press its chevrons</Pane>}
             end={<Pane title="Notes">Both panes can fold</Pane>}
             resize={{
               target: "end",

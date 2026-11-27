@@ -65,7 +65,8 @@ test("the narrow composer wraps its controls and keeps Send inside the box", asy
       paneWidth: box.closest('[data-slot="pane"]')!.getBoundingClientRect().width,
     };
   });
-  expect(dimensions.paneWidth).toBe(248);
+  // 248 less the folded Tools lip (24) and its seam (8).
+  expect(dimensions.paneWidth).toBe(216);
   expect(dimensions.sendRight).toBeLessThan(dimensions.right);
   expect(dimensions.sendTop).toBeGreaterThan(dimensions.leadTop);
 });
@@ -121,36 +122,81 @@ test("a framed press collapses its resting shadow", async () => {
   }
 });
 
-test.each(["Left", "Right"])("the %s ear stays flush when folded and open", async (name) => {
-  const measure = (label: string) =>
-    page.evaluate((label) => {
-      if (document.documentElement.hasAttribute("data-move")) return null;
-      const ear = document.querySelector(`[aria-label="${label}"]`);
-      const pane = ear?.closest('[data-slot="pane"]');
-      if (!ear || !pane) return null;
-      const mark = ear.querySelector("[data-ear-mark]")!.getBoundingClientRect();
-      const bounds = pane.getBoundingClientRect();
-      return {
-        top: mark.top - bounds.top,
-        edge:
-          ear.getAttribute("data-ear") === "start"
-            ? mark.left - bounds.left
-            : bounds.right - mark.right,
-        width: mark.width,
-        height: mark.height,
-      };
-    }, label);
-  const open = await measure(`Fold ${name}`);
-  expect(open).toMatchObject({ top: 0, edge: 0 });
-  expect(await gestures(page).click({ role: "button", name: `Fold ${name}` })).toMatchObject({
-    outcome: "done",
-  });
-  await vi.waitFor(async () => expect(await measure(`Expand ${name}`)).toEqual(open));
-  expect(await gestures(page).click({ role: "button", name: `Expand ${name}` })).toMatchObject({
-    outcome: "done",
-  });
-  await vi.waitFor(async () => expect(await measure(`Fold ${name}`)).toEqual(open));
-});
+test.each([
+  ["Left", "start"],
+  ["Right", "end"],
+])(
+  "the seam folds %s to a bordered lip on its own axis, and the lip opens it",
+  async (name, side) => {
+    // Every mark is measured against the axis of the box that holds it: the glyph and the title on
+    // the lip's, the put-aside glyph on the seam's.
+    const read = () =>
+      page.evaluate((name) => {
+        if (document.documentElement.hasAttribute("data-move")) return null;
+        const box = (el: Element) => el.getBoundingClientRect();
+        const centre = (r: DOMRect) => r.left + r.width / 2;
+        const aside = document.querySelector(`[aria-label="Fold ${name}"]`);
+        if (aside) {
+          let cell = aside.parentElement;
+          while (cell && !cell.querySelector('[role="separator"]')) cell = cell.parentElement;
+          const seam = box(cell!.querySelector('[role="separator"]')!);
+          const glyph = box(aside.querySelector("svg")!);
+          return {
+            open: true,
+            off: Math.abs(centre(glyph) - centre(seam)),
+            glyph: [glyph.width, glyph.height],
+            side: aside.getAttribute("data-side"),
+          };
+        }
+        const lip = document.querySelector(`[aria-label="Expand ${name}"]`);
+        if (!lip) return null;
+        const style = getComputedStyle(lip);
+        const probe = document.createElement("span");
+        probe.style.color = "var(--pe-edge)";
+        lip.append(probe);
+        const edge = getComputedStyle(probe).color;
+        probe.remove();
+        const own = box(lip);
+        const glyph = box(lip.querySelector("svg")!);
+        const title = box(lip.querySelector('[data-slot="pane-rail-title"]')!);
+        return {
+          open: false,
+          width: own.width,
+          border: ["Top", "Right", "Bottom", "Left"].map(
+            (at) =>
+              `${style.getPropertyValue(`border-${at.toLowerCase()}-width`)} ${style.getPropertyValue(`border-${at.toLowerCase()}-color`) === edge}`,
+          ),
+          glyph: [glyph.width, glyph.height],
+          glyphOff: Math.abs(centre(glyph) - centre(own)),
+          titleOff: Math.abs(centre(title) - centre(own)),
+          // The title runs on below the glyph and stays inside the lip: nothing covers it.
+          titleClear:
+            title.top >= glyph.bottom && title.right <= own.right && title.left >= own.left,
+          rail: lip.getAttribute("data-pane-rail-side"),
+        };
+      }, name);
+    await vi.waitFor(async () => expect(await read()).toMatchObject({ open: true }));
+    expect(await read()).toEqual({ open: true, off: 0, glyph: [16, 16], side });
+    expect(await gestures(page).click({ role: "button", name: `Fold ${name}` })).toMatchObject({
+      outcome: "done",
+    });
+    await vi.waitFor(async () => expect(await read()).toMatchObject({ open: false }));
+    const folded = (await read())!;
+    expect(folded).toMatchObject({
+      width: 24,
+      border: Array(4).fill("1px true"),
+      glyph: [16, 16],
+      titleClear: true,
+      rail: side,
+    });
+    expect(folded.glyphOff).toBeLessThanOrEqual(0.5);
+    expect(folded.titleOff).toBeLessThanOrEqual(0.5);
+    expect(await gestures(page).click({ role: "button", name: `Expand ${name}` })).toMatchObject({
+      outcome: "done",
+    });
+    await vi.waitFor(async () => expect(await read()).toMatchObject({ open: true }));
+  },
+);
 
 const dockCases = [526, 900, 1440].flatMap((width) =>
   (["open", "folded"] as const).map((mode) => ({ width, mode })),
@@ -202,13 +248,14 @@ test.each(dockCases)(
         const panes = own('[data-slot="pane"]')
           .map(box)
           .filter((pane) => pane.right > pane.left);
-        const ears = own("[data-ear]").map(box);
+        // The seam's own put-aside glyphs sit on it; a pane or a lip never does.
+        const lips = own('[data-slot="pane-rail"]').map(box);
         return {
           id,
           seam,
           panes,
-          ears,
-          intersects: !!seam && [...panes, ...ears].some((bounds) => overlaps(seam, bounds)),
+          lips,
+          intersects: !!seam && [...panes, ...lips].some((bounds) => overlaps(seam, bounds)),
           gutter: parseFloat(getComputedStyle(split).getPropertyValue("--gutter")),
         };
       });
@@ -218,9 +265,12 @@ test.each(dockCases)(
       geometry.map(({ intersects }) => intersects),
       JSON.stringify(geometry),
     ).toEqual([false, false]);
-    expect(threads!.seam).toBeNull();
+    // A folded side is a lip with its seam beside it, between the lip and the open side.
+    const [lip] = threads!.lips;
+    expect(threads!.seam).toMatchObject({ left: lip!.right, right: lip!.right + threads!.gutter });
     if (mode === "folded") {
-      expect(dock!.seam).toBeNull();
+      const [tools] = dock!.lips;
+      expect(dock!.seam).toMatchObject({ left: tools!.right, right: dock!.panes[0]!.left });
       return;
     }
     const [tool, pea] = dock!.panes;

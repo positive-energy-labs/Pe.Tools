@@ -137,7 +137,7 @@ test("folding a leaf does not fold its containing support branch", () => {
   expect(sidebar.dataset.paneFolded).toBeUndefined();
 });
 
-test("the Systems ear addresses the declared column stack in the frame solver", () => {
+test("the Systems fold addresses the declared column stack in the frame solver", () => {
   const layout = arrange(ductsGraph.panes);
   const active = () => true;
   const tree = reduceLayout(layout, active);
@@ -214,7 +214,8 @@ for (const width of [900, 1280]) {
       />,
     );
     const outer = container.querySelector<HTMLElement>('[data-layout-split="outer"]')!;
-    expect(outer.style.getPropertyValue("--pane-size")).toBe(width < 916 ? "400px" : "628px");
+    // Compact: Picture's 360 beside the folded Rulings lip (24) and its seam (8).
+    expect(outer.style.getPropertyValue("--pane-size")).toBe(width < 916 ? "392px" : "628px");
     expect(outer.dataset.paneStacked).toBeUndefined();
     expect(changed).not.toHaveBeenCalled();
   });

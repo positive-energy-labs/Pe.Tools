@@ -124,7 +124,7 @@ function Page(props: FrameProps) {
           layout={SHEETS}
           panes={PANES}
           active={() => true}
-          frame={{ ...frame, ground: "desk", openEars: false, resizeReveal: "interaction" }}
+          frame={{ ...frame, ground: "desk", resizeReveal: "interaction" }}
           bodies={{
             end: (body) => body(...sheet(parts.tools, parts.toolHead, place)),
             start: (body) => body(...sheet(parts.pea, parts.peaHead)),
