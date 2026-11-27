@@ -83,13 +83,13 @@ public sealed class SpaceGeometryOwnershipProofTests {
                 Assert.That(repair.Read("b", () => throw new InvalidOperationException("A good entry read before the anomaly is served")).Rows.Single().ElementId, Is.EqualTo(2));
                 Assert.That(repair.Read("a", () => { captures++; return Sample(3); }).Rows.Single().ElementId, Is.EqualTo(3));
                 Assert.That(repair.Stats.Discarded, Is.True);
-                Assert.That(File.Exists(path), Is.False, "One corrupt record discards the whole pack.");
+                Assert.That(Directory.GetFiles(directory).Select(Path.GetFileName), Is.EqualTo(new[] { "geometry.pack" }), "The pack is emptied in place, never renamed.");
                 Assert.That(repair.Read("b", () => { captures++; return Sample(2); }).Rows.Single().ElementId, Is.EqualTo(2));
             }
             Assert.That(captures, Is.EqualTo(2), "After the discard every element is captured fresh.");
-            using (var refill = new LinkedGeometryStore(directory).Open()) refill.Read("a", () => Sample(5));
             using (var reopened = new LinkedGeometryStore(directory).Open())
-                Assert.That(reopened.Read("a", () => throw new InvalidOperationException("The refilled pack serves")).Rows.Single().ElementId, Is.EqualTo(5));
+                Assert.That(reopened.Read("a", () => throw new InvalidOperationException("The refilled pack serves")).Rows.Single().ElementId, Is.EqualTo(3),
+                    "The discarding operation refilled the emptied pack.");
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 
@@ -136,7 +136,7 @@ public sealed class SpaceGeometryOwnershipProofTests {
             using (var recovered = new LinkedGeometryStore(directory).Open()) {
                 // No torn append writes an impossible length, so it is an anomaly, not a tail to cut off.
                 Assert.That(recovered.Stats.Discarded, Is.True);
-                Assert.That(File.Exists(path), Is.False);
+                Assert.That(new FileInfo(path).Length, Is.EqualTo(25), "Emptied in place to a fresh header.");
                 Assert.That(recovered.Read("a", () => Sample(2)).Rows.Single().ElementId, Is.EqualTo(2));
             }
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }

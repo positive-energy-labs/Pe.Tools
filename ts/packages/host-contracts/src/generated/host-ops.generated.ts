@@ -8083,8 +8083,8 @@ export namespace RevitDetailSpaceCensus {
      * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
      *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
      *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
-     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Retired: most of the
-     *                 tripwire's sample was dead, so the pack was deleted before any hit, to refill with live versions.
+     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Held: another process held
+     *                 the pack, so this operation read nothing from it and wrote nothing to it.
      */
     export interface GeometryReuse {
       hits: number;
@@ -8096,7 +8096,7 @@ export namespace RevitDetailSpaceCensus {
       mismatched: number;
       discarded: boolean;
       full: boolean;
-      retired: boolean;
+      held: boolean;
       tripwireMilliseconds: number;
     }
     /**
@@ -8349,8 +8349,8 @@ export namespace RevitDetailSpaceProbe {
      * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
      *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
      *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
-     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Retired: most of the
-     *                 tripwire's sample was dead, so the pack was deleted before any hit, to refill with live versions.
+     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Held: another process held
+     *                 the pack, so this operation read nothing from it and wrote nothing to it.
      */
     export interface GeometryReuse {
       hits: number;
@@ -8362,7 +8362,7 @@ export namespace RevitDetailSpaceProbe {
       mismatched: number;
       discarded: boolean;
       full: boolean;
-      retired: boolean;
+      held: boolean;
       tripwireMilliseconds: number;
     }
     /**
@@ -8606,8 +8606,8 @@ export namespace RevitDetailSpaceRows {
      * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
      *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
      *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
-     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Retired: most of the
-     *                 tripwire's sample was dead, so the pack was deleted before any hit, to refill with live versions.
+     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Held: another process held
+     *                 the pack, so this operation read nothing from it and wrote nothing to it.
      */
     export interface GeometryReuse {
       hits: number;
@@ -8619,7 +8619,7 @@ export namespace RevitDetailSpaceRows {
       mismatched: number;
       discarded: boolean;
       full: boolean;
-      retired: boolean;
+      held: boolean;
       tripwireMilliseconds: number;
     }
     /**
@@ -8972,8 +8972,8 @@ export namespace RevitDetailSpaceScene {
      * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
      *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
      *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
-     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Retired: most of the
-     *                 tripwire's sample was dead, so the pack was deleted before any hit, to refill with live versions.
+     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Held: another process held
+     *                 the pack, so this operation read nothing from it and wrote nothing to it.
      */
     export interface GeometryReuse {
       hits: number;
@@ -8985,7 +8985,7 @@ export namespace RevitDetailSpaceScene {
       mismatched: number;
       discarded: boolean;
       full: boolean;
-      retired: boolean;
+      held: boolean;
       tripwireMilliseconds: number;
     }
     export interface SceneElement {
@@ -9400,8 +9400,8 @@ export namespace RevitDetailSpaceSlice {
      * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
      *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
      *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
-     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Retired: most of the
-     *                 tripwire's sample was dead, so the pack was deleted before any hit, to refill with live versions.
+     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Held: another process held
+     *                 the pack, so this operation read nothing from it and wrote nothing to it.
      */
     export interface GeometryReuse {
       hits: number;
@@ -9413,7 +9413,7 @@ export namespace RevitDetailSpaceSlice {
       mismatched: number;
       discarded: boolean;
       full: boolean;
-      retired: boolean;
+      held: boolean;
       tripwireMilliseconds: number;
     }
     /**
@@ -9610,8 +9610,8 @@ export namespace RevitDetailSpaceStatus {
      * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
      *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
      *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
-     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Retired: most of the
-     *                 tripwire's sample was dead, so the pack was deleted before any hit, to refill with live versions.
+     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Held: another process held
+     *                 the pack, so this operation read nothing from it and wrote nothing to it.
      */
     export interface GeometryReuse {
       hits: number;
@@ -9623,7 +9623,7 @@ export namespace RevitDetailSpaceStatus {
       mismatched: number;
       discarded: boolean;
       full: boolean;
-      retired: boolean;
+      held: boolean;
       tripwireMilliseconds: number;
     }
     /**
@@ -9834,8 +9834,8 @@ export namespace RevitDetailSpaceSweep {
      * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
      *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
      *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
-     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Retired: most of the
-     *                 tripwire's sample was dead, so the pack was deleted before any hit, to refill with live versions.
+     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Held: another process held
+     *                 the pack, so this operation read nothing from it and wrote nothing to it.
      */
     export interface GeometryReuse {
       hits: number;
@@ -9847,7 +9847,7 @@ export namespace RevitDetailSpaceSweep {
       mismatched: number;
       discarded: boolean;
       full: boolean;
-      retired: boolean;
+      held: boolean;
       tripwireMilliseconds: number;
     }
     /**
@@ -10060,8 +10060,8 @@ export namespace RevitDetailSpaceTree {
      * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
      *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
      *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
-     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Retired: most of the
-     *                 tripwire's sample was dead, so the pack was deleted before any hit, to refill with live versions.
+     *                 Full: the pack reached its size limit, admitted nothing new and kept serving what it holds. Held: another process held
+     *                 the pack, so this operation read nothing from it and wrote nothing to it.
      */
     export interface GeometryReuse {
       hits: number;
@@ -10073,7 +10073,7 @@ export namespace RevitDetailSpaceTree {
       mismatched: number;
       discarded: boolean;
       full: boolean;
-      retired: boolean;
+      held: boolean;
       tripwireMilliseconds: number;
     }
     /**

@@ -21,7 +21,7 @@ public sealed class SpaceGeometryIndexBoundProofTests {
                     "An over-limit pack fails closed when scanned, without returning stale cached geometry.");
                 Assert.That(overflow.Stats.Discarded, Is.True);
             }
-            Assert.That(File.Exists(path), Is.False, "An over-limit pack is discarded whole.");
+            File.Delete(path); // The discard refilled the pack with "cached"; the next case starts from none.
 
             using (var initial = new LinkedGeometryStore(directory).Open()) initial.Read("cached", () => Sample(1));
             var original = File.ReadAllBytes(path);

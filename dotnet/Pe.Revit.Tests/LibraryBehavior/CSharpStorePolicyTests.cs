@@ -41,7 +41,7 @@ public class CSharpStorePolicyTests {
             using (var store = new LinkedGeometryStore(folder).Open()) {
                 var captured = new LinkedGeometryStore.Geometry([], [], new Acquisition(new Pe.Revit.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None));
                 Assert.That(store.Read("bad", () => captured), Is.SameAs(captured));
-                Assert.That(File.Exists(path), Is.False, "A checksum failure is an identity anomaly: the whole pack is discarded");
+                Assert.That(store.Stats.Discarded, Is.True, "A checksum failure is an identity anomaly: the whole pack is discarded");
                 Assert.That(store.Read("good", () => captured), Is.SameAs(captured), "Nothing more is served from a discarded pack");
             }
         } finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
@@ -59,7 +59,7 @@ public class CSharpStorePolicyTests {
             var pack = Path.Combine(folder, "geometry.pack");
             File.WriteAllText(pack, "bad");
             using (var store = new LinkedGeometryStore(folder).Open()) {
-                Assert.That(File.Exists(pack), Is.False);
+                Assert.That(new FileInfo(pack).Length, Is.EqualTo(25), "The bad bytes are replaced in place by a fresh header.");
                 var captured = new LinkedGeometryStore.Geometry([], [], new Acquisition(new Pe.Revit.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None));
                 Assert.That(store.Read("test", () => captured), Is.SameAs(captured));
             }

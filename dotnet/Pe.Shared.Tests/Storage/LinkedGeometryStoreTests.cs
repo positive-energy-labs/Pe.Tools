@@ -5,8 +5,8 @@ using Pe.Revit.Space;
 
 namespace Pe.Shared.Tests.Storage;
 
-/// <summary>The geometry pack's identity rules, without Revit: header identity, tripwire generation, rejection custody,
-///     record length anomalies, and capacity.</summary>
+/// <summary>The geometry pack's identity and ownership rules, without Revit: header identity, tripwire generation and lifetime,
+///     one owner per pack, in-place discard, Prune custody, record length anomalies, and capacity.</summary>
 [TestFixture]
 public sealed class LinkedGeometryStoreTests {
     private string _folder = null!;
@@ -25,36 +25,72 @@ public sealed class LinkedGeometryStoreTests {
     [Test]
     public void A_pack_refilled_at_the_same_path_runs_the_tripwire_again() {
         Fill("a", "b", "c");
-        using (var first = new LinkedGeometryStore(this._folder).Open(Fresh)) Assert.That(first.Stats.Sampled, Is.EqualTo(3));
-        File.Delete(this.Pack); // pruned, evicted or discarded
+        using (var first = new LinkedGeometryStore(this._folder) { Lifetime = "open-1" }.Open(Fresh)) Assert.That(first.Stats.Sampled, Is.EqualTo(3));
+        File.Delete(this.Pack); // pruned
         Fill("a", "b", "c");
-        using (var refilled = new LinkedGeometryStore(this._folder).Open(Fresh))
+        using (var refilled = new LinkedGeometryStore(this._folder) { Lifetime = "open-1" }.Open(Fresh))
             Assert.That(refilled.Stats.Sampled, Is.EqualTo(3), "A new pack generation is not witnessed by the old one's pass.");
-        using var again = new LinkedGeometryStore(this._folder).Open(Fresh);
-        Assert.That(again.Stats.Sampled, Is.Zero, "A passed generation is witnessed once per process.");
+        using var again = new LinkedGeometryStore(this._folder) { Lifetime = "open-1" }.Open(Fresh);
+        Assert.That(again.Stats.Sampled, Is.Zero, "A passed generation is witnessed once per link lifetime.");
     }
 
     [Test]
-    public void A_rejected_pack_is_never_opened_by_the_next_reader_even_when_its_delete_is_blocked() {
+    public void A_witness_from_one_open_id_does_not_cover_a_new_open_id() {
+        Fill("a", "b", "c");
+        using (var first = new LinkedGeometryStore(this._folder) { Lifetime = "open-1" }.Open(Fresh)) Assert.That(first.Stats.Sampled, Is.EqualTo(3));
+        using (var reloaded = new LinkedGeometryStore(this._folder) { Lifetime = "open-2" }.Open(Fresh))
+            Assert.That(reloaded.Stats.Sampled, Is.EqualTo(3), "A link reload is a new lifetime: the tripwire runs again.");
+        using (var anonymous = new LinkedGeometryStore(this._folder).Open(Fresh))
+            Assert.That(anonymous.Stats.Sampled, Is.EqualTo(3), "With no open id the tripwire runs on every open.");
+        using var again = new LinkedGeometryStore(this._folder).Open(Fresh);
+        Assert.That(again.Stats.Sampled, Is.EqualTo(3));
+    }
+
+    [Test]
+    public void A_second_opener_while_the_pack_is_held_gets_no_cache_and_leaves_the_file_intact() {
+        Fill("a", "b");
+        var before = File.ReadAllBytes(this.Pack);
+        using (var holder = new LinkedGeometryStore(this._folder).Open()) {
+            using (var second = new LinkedGeometryStore(this._folder).Open(Fresh)) {
+                Assert.That(second.Read("a", () => Sample("a", 9)).Rows.Single().ElementId, Is.EqualTo(9), "No read from a held pack.");
+                Assert.That(second.Read("new", () => Sample("new")).Rows.Single().ElementId, Is.EqualTo(1));
+                Assert.That((second.Stats.Held, second.Stats.Hits, second.Stats.Appended, second.Stats.Sampled, second.Stats.Discarded),
+                    Is.EqualTo((true, 0, 0, 0, false)));
+            }
+            Assert.That(holder.Read("a", () => throw new AssertionException("The holder keeps serving")).Rows.Single().ElementId, Is.EqualTo(1));
+        }
+        Assert.That(File.ReadAllBytes(this.Pack), Is.EqualTo(before), "The second opener wrote nothing.");
+    }
+
+    [Test]
+    public void A_discard_truncates_in_place_and_the_next_opener_starts_empty() {
         Fill("a", "b", "c", "d");
         Corrupt("a");
-        // Another reader holds the pack without delete sharing, so neither a delete nor a rename can complete: the window
-        // between this process letting go of the rejected pack and its removal stays open.
-        using (new FileStream(this.Pack, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
-            using (var rejecting = new LinkedGeometryStore(this._folder).Open(Fresh))
-                Assert.That((rejecting.Stats.Mismatched, rejecting.Stats.Discarded), Is.EqualTo((1, true)));
-            // The next process, whose tripwire sample missed the bad record, or a reader with no tripwire.
-            using var next = new LinkedGeometryStore(this._folder).Open();
-            Assert.That(next.Read("a", () => Sample("a", 9)).Rows.Single().ElementId, Is.EqualTo(9), "The rejected record is not served.");
+        using (var rejecting = new LinkedGeometryStore(this._folder).Open(Fresh)) {
+            Assert.That((rejecting.Stats.Mismatched, rejecting.Stats.Discarded), Is.EqualTo((1, true)));
+            Assert.That(new FileInfo(this.Pack).Length, Is.EqualTo(25), "Emptied to a fresh header under the held handle.");
         }
+        Assert.That(Directory.GetFiles(this._folder).Select(Path.GetFileName), Is.EqualTo(new[] { "geometry.pack" }), "No tombstone.");
+        using var next = new LinkedGeometryStore(this._folder).Open();
+        foreach (var name in new[] { "a", "b", "c", "d" })
+            Assert.That(next.Read(name, () => Sample(name, 9)).Rows.Single().ElementId, Is.EqualTo(9), $"{name} is captured fresh.");
+        Assert.That((next.Stats.Hits, next.Stats.Discarded), Is.EqualTo((0, false)));
     }
 
     [Test]
-    public void A_rejected_pack_leaves_its_path_and_no_tombstone() {
-        Fill("a", "b");
-        Corrupt("a");
-        using (var rejecting = new LinkedGeometryStore(this._folder).Open(Fresh)) Assert.That(rejecting.Stats.Discarded, Is.True);
-        Assert.That(Directory.GetFiles(this._folder), Is.Empty);
+    public void Prune_skips_a_held_pack_and_deletes_an_unheld_old_one() {
+        var held = Path.Combine(this._folder, "held");
+        var free = Path.Combine(this._folder, "free");
+        foreach (var folder in new[] { held, free }) {
+            using (var store = new LinkedGeometryStore(folder).Open()) store.Read("a", () => Sample("a"));
+            File.SetLastWriteTimeUtc(Path.Combine(folder, "geometry.pack"), DateTime.UtcNow.AddDays(-40));
+        }
+        using (var holder = new LinkedGeometryStore(held).Open()) {
+            LinkedGeometryStore.Prune(this._folder);
+            Assert.That(holder.Read("a", () => throw new AssertionException("A held pack survives Prune")).Rows.Single().ElementId, Is.EqualTo(1));
+        }
+        Assert.That(File.Exists(Path.Combine(held, "geometry.pack")), Is.True);
+        Assert.That(Directory.Exists(free), Is.False, "The unheld old pack and its folder are gone.");
     }
 
     [Test]
@@ -97,13 +133,13 @@ public sealed class LinkedGeometryStoreTests {
     }
 
     [Test]
-    public void A_pack_whose_sample_is_mostly_dead_is_retired_without_a_notice() {
+    public void A_pack_whose_sample_is_all_dead_keeps_serving() {
         Fill("a", "b", "c");
         using (var store = new LinkedGeometryStore(this._folder).Open(_ => null)) {
-            Assert.That((store.Stats.Dead, store.Stats.Retired, store.Stats.Discarded), Is.EqualTo((3, true, false)));
-            Assert.That(store.Read("a", () => Sample("a", 9)).Rows.Single().ElementId, Is.EqualTo(9));
+            Assert.That((store.Stats.Dead, store.Stats.Discarded), Is.EqualTo((3, false)));
+            Assert.That(store.Read("a", () => throw new AssertionException("No whole-pack retirement")).Rows.Single().ElementId, Is.EqualTo(1));
         }
-        Assert.That(File.Exists(this.Pack), Is.False);
+        Assert.That(typeof(GeometryReuse).GetProperty("Retired"), Is.Null);
     }
 
     private void Fill(params string[] names) {

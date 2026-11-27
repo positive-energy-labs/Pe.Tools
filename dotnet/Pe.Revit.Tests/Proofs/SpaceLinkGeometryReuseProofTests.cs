@@ -93,8 +93,13 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         var read = fixture.Read();
         Assert.That(read.Reuse!.Hits, Is.Zero, "No record is served from a pack the tripwire refused.");
         Assert.That((read.Reuse.Discarded, read.Reuse.Mismatched), Is.EqualTo((true, mismatched)));
-        Assert.That(File.Exists(path), Is.False, "The anomaly discards the whole pack.");
         fixture.AssertFresh(read);
+        // The pack was emptied in place and refilled with fresh captures under a new generation, whose tripwire now runs
+        // over the record that was corrupted and finds it fresh.
+        var again = fixture.Read();
+        Assert.That((again.Reuse!.Hits, again.Reuse.Mismatched, again.Reuse.Discarded), Is.EqualTo((read.Reuse.Appended, 0, false)));
+        Assert.That(again.Reuse.Sampled, Is.EqualTo(read.Reuse.Appended), "Every record of the refilled pack was re-read.");
+        fixture.AssertFresh(again);
     }
 
     private sealed class Fixture : IDisposable {
