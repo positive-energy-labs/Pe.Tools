@@ -85,7 +85,7 @@ AssetPort {   // Pe-owned, separate from agent acts
 
 - `ok` means accepted. The session feed, not the act's reply, is the authority for the transcript and the queue.
 - A send that arrives while a Stop is settling is queued by the host, never refused.
-- Cancel stops by T3's subtree stop. F5 needs a race test where new delegated work starts between Pe's fence and T3's deferred child stop. If T3's stop catches later work, the host stops children by identity instead.
+- Pe fences the named run and any descendant whose ancestry includes it. T3 v0.1.13 defers the child interrupt. The pinned-sidecar test starts a child after Pe's fence and observes both the refused context and T3's later interrupt.
 
 ### Composer
 

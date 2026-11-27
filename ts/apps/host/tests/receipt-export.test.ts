@@ -396,6 +396,18 @@ test("replaying a T3 run after host restart keeps its original committed receipt
       "Session run receipts could not be recorded",
       expect.anything(),
     );
+    const original = committed.find(
+      ({ body }) => body.kind === "turn" && body.phase === "started",
+    )!;
+    await expect(
+      restarted.journal.recordRunFact(
+        { kind: "turn", phase: "started" },
+        original.join,
+        original.stamp,
+        { id: original.id, at: new Date(Date.parse(original.at) + 1).toISOString() },
+      ),
+    ).rejects.toThrow("Receipt id conflicts with its committed fact");
+    expect(await restarted.journal.read({ kinds: ["turn"] })).toEqual(committed);
   } finally {
     warning.mockRestore();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });

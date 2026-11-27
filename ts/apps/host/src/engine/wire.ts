@@ -84,7 +84,11 @@ const shellSnapshot = Schema.Struct({
   projects: Schema.Array(Project),
 });
 export const ShellFrame = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("snapshot"), snapshot: shellSnapshot }),
+  Schema.Struct({
+    kind: Schema.Literal("snapshot"),
+    snapshot: shellSnapshot,
+    resolvedRepositoryIdentityRoots: optional(Schema.Array(Schema.String)),
+  }),
   Schema.Struct({ kind: Schema.Literal("thread.updated"), sequence: ordinal, thread: ShellThread }),
   Schema.Struct({
     kind: Schema.Literal("thread.removed"),

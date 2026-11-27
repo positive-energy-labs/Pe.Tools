@@ -197,7 +197,9 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     expect(await spa.text()).toContain("pe-spa");
 
     // (4) the settings door has an HTTP response even during engine startup.
-    const access = await fetch(`${base}/pe/agent-settings`);
+    const access = await fetch(`${base}/pe/agent-settings`, {
+      headers: { "x-pe-context": terminal },
+    });
     expect([200, 503]).toContain(access.status);
     expect(access.headers.get("content-type")).toContain("application/json");
 

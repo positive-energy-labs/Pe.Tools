@@ -185,6 +185,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
   const applyShell = (frame: typeof Wire.ShellFrame.Type) => {
     if (frame.kind === "snapshot") {
+      // T3 sends repository enrichment as a partial snapshot with no thread or archive rows.
+      if (frame.resolvedRepositoryIdentityRoots !== undefined) return;
       threads.clear();
       projects.clear();
       for (const item of [...frame.snapshot.threads, ...frame.snapshot.archivedThreads])
@@ -261,7 +263,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     Effect.timeout("10 seconds"),
     Effect.mapError(() => new RosterUnavailable({ reason: "read" })),
   );
-  if (firstShell._tag === "None" || firstShell.value.kind !== "snapshot")
+  if (
+    firstShell._tag === "None" ||
+    firstShell.value.kind !== "snapshot" ||
+    firstShell.value.resolvedRepositoryIdentityRoots !== undefined
+  )
     return yield* new RosterUnavailable({ reason: "ended" });
   yield* consumeShell(firstShell.value);
 

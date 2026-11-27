@@ -1,6 +1,6 @@
 import { testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { get, type IncomingMessage } from "node:http";
@@ -11,6 +11,8 @@ import { makeHttpLive } from "../src/app.ts";
 import { hostOwnership } from "../src/host-ownership.ts";
 import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
 import { readServiceFile } from "@pe/host-contracts/pe-service";
+import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { hostContextTokenPath } from "@pe/host-contracts/service-identity";
 import { checkoutIngress, devHostProxy } from "../../web/dev-proxy.ts";
 
 function socketMessage(socket: WebSocket, predicate: (data: string) => boolean) {
@@ -113,7 +115,10 @@ test("Vite owns HMR, proxies the claimed backend, and restarts without replacing
     expect(await fetch(`${browser}/host/status`).then((r) => r.json())).toEqual(
       await fetch(`${backend}/host/status`).then((r) => r.json()),
     );
-    const settings = await fetch(`${browser}/pe/agent-settings`);
+    const terminal = readFileSync(hostContextTokenPath(appBase, hostOwnership.serviceName), "utf8");
+    const settings = await fetch(`${browser}/pe/agent-settings`, {
+      headers: { [HOST_CONTEXT_HEADER]: terminal },
+    });
     expect([200, 503]).toContain(settings.status);
     expect(await settings.json()).toHaveProperty(settings.ok ? "spec" : "error");
     const world = encodeURIComponent(JSON.stringify([{ kind: "world" }]));

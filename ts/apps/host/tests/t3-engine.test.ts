@@ -40,7 +40,7 @@ const chunk = Schema.Struct({
   values: Schema.Array(Schema.Unknown),
 });
 
-effectTest("Stop that becomes stale during its final read leaves the whole tree open", () =>
+effectTest("only a matching Stop fences active or children-only work", () =>
   Effect.gen(function* () {
     const text = yield* Effect.tryPromise(() =>
       readFile(new URL("./fixtures/t3-engine/v0.1.13.ndjson", import.meta.url), "utf8"),
@@ -123,6 +123,22 @@ effectTest("Stop that becomes stale during its final read leaves the whole tree 
     expect(get).toHaveBeenCalledTimes(4);
     expect(fence).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
+
+    const idle = { ...before, runs: [{ ...run, status: "completed" as const }] };
+    get
+      .mockReturnValueOnce(Effect.succeed(idle))
+      .mockReturnValueOnce(Effect.succeed(childView))
+      .mockReturnValueOnce(Effect.succeed(idle))
+      .mockReturnValueOnce(Effect.succeed(idle));
+    const stopped = [
+      { thread: session, turn: run.id },
+      { thread: child, turn: childRun.id },
+    ];
+    expect(yield* engine.handle.cancel({ session })).toEqual({ ok: true, value: { stopped } });
+    expect(fence.mock.calls).toEqual(stopped.map((ref) => [ref]));
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ threadId: session, runId: run.id, type: "run.interrupt" }),
+    );
   }),
 );
 
@@ -139,6 +155,18 @@ effectTest("v0.1.13 shell, thread and turn frames decode and reduce to Pe sessio
     expect(
       shell!.values.map((value) => Schema.decodeUnknownSync(ShellFrame)(value)),
     ).toContainEqual(expect.objectContaining({ kind: "snapshot" }));
+    const shellFrames = [shell!, ...frames]
+      .flatMap((frame) => frame.values)
+      .flatMap((value) => {
+        const decoded = Schema.decodeUnknownOption(ShellFrame)(value);
+        return decoded._tag === "Some" ? [decoded.value] : [];
+      });
+    expect(shellFrames).toContainEqual(
+      expect.objectContaining({
+        kind: "snapshot",
+        resolvedRepositoryIdentityRoots: expect.any(Array),
+      }),
+    );
     let view: ThreadView | undefined;
     const changes = new Set<string>();
     for (const raw of frames.flatMap((frame) => frame.values)) {
