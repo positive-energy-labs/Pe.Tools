@@ -142,6 +142,53 @@ public sealed class LinkedGeometryStoreTests {
         Assert.That(typeof(GeometryReuse).GetProperty("Retired"), Is.Null);
     }
 
+    [Test]
+    public void A_rejection_whose_truncation_fails_is_still_never_served() {
+        Fill("a", "b", "c", "d");
+        var lifetime = Guid.NewGuid().ToString("N");
+        using (var first = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(Fresh)) Assert.That(first.Stats.Sampled, Is.EqualTo(4));
+        Corrupt("a");
+        using (var file = new FileStream(this.Pack, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        using (var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(file, null, 0, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read,
+                   HandleInheritability.None, true))
+        using (map.CreateViewAccessor(0, 0, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read)) {
+            file.Dispose(); // only the section remains, so an unshared open succeeds and its truncation is refused
+            using (var rejecting = new LinkedGeometryStore(this._folder).Open(Fresh))
+                Assert.That((rejecting.Stats.Mismatched, rejecting.Stats.Discarded), Is.EqualTo((1, true)));
+            Assert.That(new FileInfo(this.Pack).Length, Is.GreaterThan(25), "The map refused the truncation.");
+        }
+        using var later = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(Fresh);
+        Assert.That(later.Read("a", () => Sample("a", 9)).Rows.Single().ElementId, Is.EqualTo(9), "The rejected record is not served on the old witness.");
+        Assert.That(later.Stats.Hits, Is.Zero);
+    }
+
+    [Test]
+    public void An_all_dead_tripwire_pass_covers_no_later_record() {
+        Fill("a", "b", "c");
+        var lifetime = Guid.NewGuid().ToString("N");
+        using (var dead = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(_ => null)) Assert.That(dead.Stats.Dead, Is.EqualTo(3));
+        Fill("d"); // another owner appends under the same nonce
+        using var reopened = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(name => name == "d" ? Sample("d", 2) : null);
+        Assert.That((reopened.Stats.Mismatched, reopened.Stats.Discarded), Is.EqualTo((1, true)), "The appended record was sampled.");
+        Assert.That(reopened.Read("d", () => Sample("d", 2)).Rows.Single().ElementId, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void A_witness_covers_only_the_records_it_saw() {
+        Fill("a", "b", "c");
+        var lifetime = Guid.NewGuid().ToString("N");
+        using (var first = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(Fresh)) {
+            Assert.That(first.Stats.Sampled, Is.EqualTo(3));
+            first.Read("own", () => Sample("own"));
+        }
+        using (var again = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(Fresh))
+            Assert.That(again.Stats.Sampled, Is.Zero, "The witness's own appends are covered.");
+        Fill("d"); // another owner appends under the same nonce
+        using var grown = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(name => name == "d" ? Sample("d", 2) : Fresh(name));
+        Assert.That((grown.Stats.Sampled, grown.Stats.Mismatched, grown.Stats.Discarded), Is.EqualTo((1, 1, true)), "Only the record past the witness is sampled.");
+        Assert.That(grown.Read("d", () => Sample("d", 2)).Rows.Single().ElementId, Is.EqualTo(2));
+    }
+
     private void Fill(params string[] names) {
         using var store = new LinkedGeometryStore(this._folder).Open();
         foreach (var name in names) store.Read(name, () => Sample(name));
