@@ -21,32 +21,19 @@ public sealed record GeometryCost(int PlannedCount, double PlannedCost, IReadOnl
 
 internal static class GeometryLedger {
     private static readonly Dictionary<string, HashSet<TessellatedElement>> Retained = new();
-    private static readonly Dictionary<string, HashSet<string>> SourcesByHost = new();
     private static readonly object Sync = new();
-    internal static void Sources(string host, IEnumerable<string> sources) {
-        lock (Sync) {
-            if (!SourcesByHost.TryGetValue(host, out var keys)) SourcesByHost[host] = keys = [];
-            keys.UnionWith(sources);
-        }
-    }
+    /// <summary>beta.227: every document key closes when its native document dies, a link's on unload, reload or its last
+    ///     host closing, so the closing key's own ids are all that go (SpaceGeometryLedgerLinksProofTests).</summary>
     internal static void Closed(string key) {
-        lock (Sync) {
-            // beta.227: a link's key closes when its native document dies (unload, reload, or its last host closing),
-            // so the closing key's own ids always go, even while a host that stays open records it as a source.
-            // ponytail: SourcesByHost predates link close events and is now redundant; purge it with the reuse rewrite.
-            SourcesByHost.TryGetValue(key, out var sources);
-            SourcesByHost.Remove(key);
-            Retained.Remove(key);
-            foreach (var source in sources ?? [])
-                if (!SourcesByHost.Values.Any(keys => keys.Contains(source))) Retained.Remove(source);
-        }
+        lock (Sync) Retained.Remove(key);
     }
+    /// <summary>First save or SaveAs: the same native document, so its ids follow the new key the tracker will close.</summary>
     internal static void Renamed(string oldKey, string newKey) {
         lock (Sync) {
-            if (SourcesByHost.TryGetValue(oldKey, out var sources)) {
-                SourcesByHost.Remove(oldKey);
-                Sources(newKey, sources);
-            }
+            if (!Retained.TryGetValue(oldKey, out var ids)) return;
+            Retained.Remove(oldKey);
+            if (!Retained.TryGetValue(newKey, out var into)) Retained[newKey] = into = [];
+            into.UnionWith(ids.Select(id => id with { DocumentKey = newKey }));
         }
     }
     internal static void Touch(Element element) {

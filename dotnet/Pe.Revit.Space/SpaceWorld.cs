@@ -15,13 +15,6 @@ public static class SpaceWorld {
         };
         documents.Closed += key => {
             lock (Sync) States.Remove(key.Value);
-            // An open host can keep a shared link loaded even before its first Space read.
-            foreach (var tracked in documents.Open) {
-                var host = tracked.Resolve();
-                using var links = new FilteredElementCollector(host).OfClass(typeof(RevitLinkInstance));
-                GeometryLedger.Sources(tracked.Key.Value, links.Cast<RevitLinkInstance>()
-                    .Select(link => link.GetLinkDocument()).OfType<Document>().Select(doc => PeDocumentIdentity.KeyOf(doc).Value));
-            }
             GeometryLedger.Closed(key.Value);
         };
         documents.KeyChanged += (tracked, oldKey) => {
@@ -138,8 +131,6 @@ public sealed class World {
             new SourceRevision(RevisionKind.Observed, SpaceWorld.Epoch(p.Doc), Version(p.Doc), null), Matrix(p.Transform), SceneSourceState.Loaded))
             .Concat(this._unread.Select(p => new SourceObservation(new Placement(this.HostDocumentKey, p.UniqueId), null,
                 new SourceRevision(RevisionKind.Unavailable, null, null, RevisionUnavailableReason.SourceUnread), Matrix(p.Transform), p.State))).ToArray();
-        // Host rows and the sources under each speak the key the tracker closes them by.
-        GeometryLedger.Sources(SpaceWorld.OpenKey(host), this._partitions.Select(p => p.DocumentKey));
         this.BuiltUtc = DateTime.UtcNow;
     }
 

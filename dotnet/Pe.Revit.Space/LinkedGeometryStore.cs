@@ -19,7 +19,8 @@ namespace Pe.Revit.Space;
 /// <param name="directory">The pack's own directory, which holds <c>geometry.pack</c>.</param>
 /// <param name="identity">Written into the pack header and verified on open, so a pack serves only the identity it was built for.</param>
 internal sealed class LinkedGeometryStore(string directory, string identity = "") : IDisposable {
-    private const int Schema = 4;
+    // 5: link packs key on the SDK Source; packs written under the interim Source miss.
+    private const int Schema = 5;
     /// <summary>Bump whenever <see cref="Ingest" /> output changes: every stored record is then a different pack.</summary>
     private const string Representation = "medium-fine-symbol-v3";
     private const int PackMagic = 0x314B5047; // GPK1.
@@ -45,18 +46,13 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     internal string PackPath => Path.Combine(directory, "geometry.pack");
     private static string Root => ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-linked-geometry");
 
-    /// <summary>The link's Source, the one identity reuse is keyed on; reuse never crosses Sources.</summary>
-    // Rule: Source is the SDK's document identity. It does not apply yet: the SDK names no linked document, so the
-    // interim is GetDocumentKey (cloud model id, else path). Boundary: a renamed or moved link misses; nothing is served
-    // stale, because every record is keyed on its element's own VersionGuid. Swap this one line for the SDK Source.
-    internal static string LinkSource(Document doc) => PeDocumentIdentity.KeyOf(doc).Value;
-
-    /// <summary>A loaded link's pack: one per Revit build, representation, link Source, open worksets and placement. Rows are host-frame.</summary>
+    /// <summary>A loaded link's pack: one per Revit build, representation, link Source, open worksets and placement. Rows are host-frame.
+    ///     Reuse never crosses SDK Sources; nothing is served stale within one, because every record keys on its element's own VersionGuid.</summary>
     internal static LinkedGeometryStore? ForLink(Document doc, Transform transform) {
         try {
             if (!doc.IsLinked || doc.IsModified) return null;
             using var loaded = Document.GetDocumentVersion(doc);
-            var identity = $"{Schema}|{Representation}|{doc.Application.VersionNumber}|{doc.Application.VersionBuild}|link|{LinkSource(doc)}|{Worksets(doc)}|{Placement(transform)}";
+            var identity = $"{Schema}|{Representation}|{doc.Application.VersionNumber}|{doc.Application.VersionBuild}|link|{PeDocumentIdentity.SourceOf(doc).Value}|{Worksets(doc)}|{Placement(transform)}";
             return new LinkedGeometryStore(Directory(identity), identity) { _session = loaded.VersionGUID };
         } catch (Exception ex) {
             Log.Debug(ex, "Linked geometry cache identity unavailable; extracting current geometry");
