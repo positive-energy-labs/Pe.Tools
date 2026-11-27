@@ -52,7 +52,7 @@ effectTest("only a matching Stop fences active or children-only work", () =>
     const roster = Schema.decodeUnknownSync(ShellFrame)(shell!.values[0]);
     const snapshot = frames
       .flatMap((frame) => frame.values)
-      .map(Schema.decodeUnknownSync(ThreadFrame))
+      .map((frame) => Schema.decodeUnknownSync(ThreadFrame)(frame))
       .find((frame) => frame.kind === "snapshot");
     if (roster.kind !== "snapshot" || !snapshot) return yield* Effect.die("Missing T3 snapshot");
     const { projection } = snapshot;

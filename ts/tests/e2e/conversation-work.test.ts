@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vite-plus/test";
 import { receiptBuildStamp } from "../../apps/host/src/build-stamp.ts";
-import { connect, type Page } from "./cdp.ts";
+import { connect, CTRL, type Page } from "./cdp.ts";
 import {
   workEvidence,
   CONVERSATION_THREADS,
@@ -239,14 +239,16 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           `[...document.querySelectorAll('textarea[aria-label="Message"],input[aria-label="Message"]')].some(${visible})`,
         ),
       );
+    const threadRow = (thread: string) =>
+      `[role="listbox"][aria-label="Threads"] [role="option"][data-key="${thread}"]`;
     const pickThread = async (thread: string) => {
       await revealThreads();
       // The row's label may change after an explicit Work reference. Identity does not.
-      await p.clickAt(`[data-thread-sidebar] [data-key="${thread}"] .dl-row-title`);
+      await p.clickAt(`${threadRow(thread)} .dl-row-title`);
     };
     const openWork = async (thread: string) => {
       await revealThreads();
-      await p.click("Open Fans", `[data-thread-sidebar] [data-key="${thread}"]`);
+      await p.click("Open Fans", threadRow(thread));
     };
     const toolsCollapsed = async () =>
       new URL(await p.url()).pathname === "/pea" &&
@@ -255,19 +257,22 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         const root = document.querySelector('section[data-slot="pane"][data-pane-id="end"]');
         return Boolean(root && [...root.querySelectorAll('[data-route-tab]')].every(e => !e.getClientRects().length));
       })()`));
+    const find = 'input[aria-label="Find across the app"]';
+    const findFor = async (query: string, chord: "k" | "l" = "k") => {
+      await p.press(chord, CTRL);
+      await p.until(async () => (await p.count(find)) === 1, "Find across the app");
+      await p.press("a", CTRL);
+      await p.type(query);
+    };
+    const goInShell = async (path: string) => {
+      await findFor(path, "l");
+      await p.clickAt('[role="option"][data-key="link"]');
+    };
     const openPea = async (what: string) => {
-      await p.click("Open Pea");
+      const current = new URL(await p.url());
+      const thread = current.searchParams.get("thread");
+      await goInShell(thread ? `/pea?thread=${encodeURIComponent(thread)}` : "/pea");
       await p.until(toolsCollapsed, what);
-      // Appbar hover opens the floating Situation; dismiss it before pressing its underlay.
-      await p.press("Escape");
-      await p.until(
-        () =>
-          p.read<boolean>(`(() => {
-          const drawer = document.querySelector('#pe-situation-drawer');
-          return !drawer || (drawer.getAttribute('data-state') === 'closed' && drawer.getAttribute('aria-hidden') === 'true' && getComputedStyle(drawer).pointerEvents === 'none');
-        })()`),
-        "Escape closes the floating Situation drawer",
-      );
     };
     const toolPicker = /^Tool: .*; choose a Place$/;
     const places = '[role="listbox"][aria-label="Places and tools"]';
@@ -568,14 +573,12 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           composer: number;
           pea: number;
           tools: number;
-          density: string | null;
         }>(`(() => {
           const composer = [...document.querySelectorAll('[data-chat-composer]')].find(${visible});
           return { viewport: innerWidth, document: document.documentElement.scrollWidth,
             composer: composer?.getBoundingClientRect().width ?? 0,
             pea: [...document.querySelectorAll('[data-chat="surface"]')].find(e => e.getClientRects().length)?.getBoundingClientRect().width ?? 0,
-            tools: document.querySelector('[data-pane-id="end"]')?.getBoundingClientRect().width ?? 0,
-            density: document.documentElement.getAttribute('data-density') };
+            tools: document.querySelector('[data-pane-id="end"]')?.getBoundingClientRect().width ?? 0 };
         })()`);
         expect(layout.viewport).toBe(width);
         expect(Number.isFinite(layout.composer)).toBe(true);
@@ -591,7 +594,8 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       receipt.coverage.layout = layouts;
     });
     await step("Home and Back preserve the composer", async () => {
-      await p.click("Home / tool directory");
+      const thread = new URL(await p.url()).searchParams.get("thread");
+      await goInShell(thread ? `/?thread=${encodeURIComponent(thread)}` : "/");
       await p.until(async () => new URL(await p.url()).pathname !== "/fans", "Home navigation");
       const history = await p.send("Page.getNavigationHistory");
       const back = history.entries[history.currentIndex - 1];
@@ -610,22 +614,16 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         const beforeHistory = await p.send("Page.getNavigationHistory");
         const retainedEntry = beforeHistory.entries[beforeHistory.currentIndex];
         const requests = network.length;
-        await p.click("Home / tool directory");
-        await p.waitText("Find a tool");
-        await p.click("Show All exposure");
-        await p.clickAt('input[aria-label="Search tools and saved Works"]');
-        await p.type("Fans");
+        await findFor("Fans");
         await p.until(
           () =>
             p.read<boolean>(`(() => {
-            const rows = [...document.querySelectorAll('[data-list-view][aria-label="tools and saved Works"] [role="treeitem"][data-key]')].filter(${visible});
-            return rows.length > 0 && rows.every(row => row.getAttribute('data-key') === '/fans' || row.getAttribute('data-key').startsWith('work:fans/'));
+            const tools = [...document.querySelectorAll('[role="option"][data-key^="tool:"]')].filter(${visible});
+            return tools.length === 1 && tools[0].getAttribute('data-key') === 'tool:fans';
           })()`),
-          "the directory filter has rendered only Fans and its saved Works",
+          "Find shows Fans as the matching tool",
         );
-        await p.clickAt(
-          '[data-list-view][aria-label="tools and saved Works"] [data-key="/fans"] .dl-row-label',
-        );
+        await p.clickAt('[role="option"][data-key="tool:fans"]');
         await p.until(
           async () => new URL(await p.url()).pathname === "/fans",
           "directory opens Fans",
@@ -645,7 +643,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
               (event) =>
                 event.method === "POST" &&
                 event.url &&
-                /\/pe\/threads$|\/scope\/|\/place$/.test(new URL(event.url).pathname),
+                /\/pe\/agent-sessions\/send$|\/scope\/|\/place$/.test(new URL(event.url).pathname),
             ),
           "ordinary tool navigation creates no chat, document admission or Work association",
         ).toEqual([]);

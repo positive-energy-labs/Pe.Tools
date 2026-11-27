@@ -189,7 +189,8 @@ export const sessionView = ({
 });
 
 /** A fresh synchronous run registry. */
-export const testRegistry = (): RunRegistry["Service"] => registryService();
+export const testRegistry = (): RunRegistry["Service"] =>
+  Context.get(testScoped(RunRegistry.layer), RunRegistry);
 
 /** {@link FamiliesReader} for Promise tests, built over the node services in a scope the test closes. */
 /** Pass `owned` to close the reader yourself; otherwise the running test closes it. */
