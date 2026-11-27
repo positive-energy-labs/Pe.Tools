@@ -34,9 +34,10 @@ public sealed class SpaceSceneScopeProofTests {
             }
             var captures = 0;
             LinkedGeometryStore.Geometry Capture() { captures++; return new([], [], new Acquisition(new Pe.Revit.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None)); }
+            var key = $"identity-proof-{Guid.NewGuid():N}"; // one shared pack per Revit build: a fixed key would hit an earlier run
             var store = LinkedGeometryStore.ForLink(link.GetLinkDocument()!, link.GetTotalTransform());
             Assert.That(store, Is.Not.Null, "A clean saved loaded linked snapshot is cacheable.");
-            store!.Read("identity-proof", Capture);
+            store!.Read(key, Capture);
             using var bytes = new MemoryStream();
             var scene = Scene.Write(doc, new SceneRequest([focus.Id.Value()], 3, ContextRepresentation: SceneContextRepresentation.Meshes), bytes);
             using var repeated = new MemoryStream();
@@ -47,7 +48,7 @@ public sealed class SpaceSceneScopeProofTests {
                 Cube(doc, 200);
                 transaction.Commit();
             }
-            LinkedGeometryStore.ForLink(link.GetLinkDocument()!, link.GetTotalTransform())!.Read("identity-proof", Capture);
+            LinkedGeometryStore.ForLink(link.GetLinkDocument()!, link.GetTotalTransform())!.Read(key, Capture);
             Assert.That(captures, Is.EqualTo(1), "Ordinary host edits preserve linked geometry reuse.");
             var linked = scene.Elements.Where(e => e.Handle.LinkInstanceId == link.Id.Value()).ToList();
             Assert.That(linked.Any(e => e.Handle.ElementId == nearId), Is.True);
@@ -64,8 +65,8 @@ public sealed class SpaceSceneScopeProofTests {
                 ElementTransformUtils.MoveElement(doc, link.Id, new XYZ(1, 0, 0));
                 transaction.Commit();
             }
-            LinkedGeometryStore.ForLink(link.GetLinkDocument()!, link.GetTotalTransform())!.Read("identity-proof", Capture);
-            Assert.That(captures, Is.EqualTo(2), "A link placement change cannot read old host-coordinate triangles.");
+            LinkedGeometryStore.ForLink(link.GetLinkDocument()!, link.GetTotalTransform())!.Read(key, Capture);
+            Assert.That(captures, Is.EqualTo(1), "A link placement change reuses the link-frame record; the store places it on read.");
         } finally {
             doc.Close(false);
             if (File.Exists(path)) File.Delete(path);

@@ -9,7 +9,8 @@ namespace Pe.Revit.Tests;
 /// <summary>
 ///     Documents how the link geometry pack follows Revit element versions (slice 1 of Space geometry reuse, falsifiers F4
 ///     and F5a): a record serves only an element whose live <c>VersionGuid</c> it was stored under, every served row equals a
-///     fresh capture, and a corrupted pack is discarded by the tripwire before any record is served.
+///     fresh capture, and a corrupted pack is discarded by the tripwire before any record is served. Records are link-frame and
+///     addressed by element version alone, so another file or a moved instance reuses them (kaitpw, 2026-11-27).
 /// </summary>
 public sealed class SpaceLinkGeometryReuseProofTests {
     [Test]
@@ -23,7 +24,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
 
         var repeat = fixture.Read();
         Assert.That((repeat.Reuse!.Hits, repeat.Reuse.Appended, repeat.Reuse.Mismatched, repeat.Reuse.Discarded), Is.EqualTo((n, 0, 0, false)));
-        Assert.That(repeat.Reuse.Sampled, Is.EqualTo(Math.Min(n, 8)), "The tripwire re-read its sample before the first hit.");
+        Assert.That(repeat.Reuse.Sampled, Is.EqualTo(1), "The tripwire re-read its sample before the first hit.");
         fixture.AssertFresh(repeat);
 
         fixture.Type.Unload(null);
@@ -43,7 +44,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
 
         fixture.Type.LoadFrom(ModelPathUtils.ConvertUserVisiblePathToModelPath(fixture.Version1), null);
         var other = fixture.Read();
-        Assert.That((other.Reuse!.Hits, other.Reuse.Appended), Is.EqualTo((0, n)), "Reuse never crosses Sources: Reload From another file reads fresh.");
+        Assert.That((other.Reuse!.Hits, other.Reuse.Appended), Is.EqualTo((n, 0)), "Reuse crosses Sources: Reload From another file serves every stored element version.");
         fixture.AssertFresh(other);
 
         using (var transaction = new Transaction(fixture.Host, "Move link instance")) {
@@ -52,7 +53,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             transaction.Commit();
         }
         var moved = fixture.Read();
-        Assert.That((moved.Reuse!.Hits, moved.Reuse.Appended), Is.EqualTo((0, n)), "A moved instance cannot read old host-frame triangles.");
+        Assert.That((moved.Reuse!.Hits, moved.Reuse.Appended), Is.EqualTo((n, 0)), "A moved instance places the same link-frame records.");
         Assert.That(moved.Prims.Min(row => row.Box.MinX), Is.EqualTo(3).Within(1e-5));
         fixture.AssertFresh(moved);
     }
@@ -80,12 +81,12 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         reader.ReadInt32();
         var text = reader.ReadString();
         var start = (int)reader.BaseStream.Position - Encoding.UTF8.GetByteCount(text);
-        reader.ReadString(); reader.ReadString();
+        reader.ReadString(); reader.ReadString(); reader.ReadString(); // worksets, rows, acquisition
         return (text, start, reader.ReadInt32());
     }
 
     private static void AssertCorruptionDiscarded(UIApplication uiApplication, Func<byte[], bool> corrupt, int mismatched) {
-        // Only the cubes are read, so the pack holds fewer records than the tripwire's minimum sample and every one is re-read.
+        // Only the moved cube is read, so the pack holds one record and the tripwire's one-record sample is that record.
         using var fixture = new Fixture(uiApplication.Application, cubesOnly: true);
         var path = fixture.Read().Store!.PackPath;
         Fixture.Rewrite(path, corrupt);
@@ -104,7 +105,6 @@ public sealed class SpaceLinkGeometryReuseProofTests {
 
     private sealed class Fixture : IDisposable {
         private readonly string _folder = Path.Combine(Path.GetTempPath(), "pe-link-reuse-" + Guid.NewGuid().ToString("N"));
-        private readonly List<string> _packs = [];
         public string Version1 => Path.Combine(this._folder, "v1.rvt");
         public string Version2 => Path.Combine(this._folder, "v2.rvt");
         public string LinkPath => Path.Combine(this._folder, "link.rvt");
@@ -118,6 +118,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         public Fixture(Autodesk.Revit.ApplicationServices.Application application, bool cubesOnly = false) {
             this._cubesOnly = cubesOnly;
             Directory.CreateDirectory(this._folder);
+            LinkedGeometryStore.RootOverride = Path.Combine(this._folder, "packs"); // the shared pack of a real cache is never touched
             // An element edited in a file's last save session carries the document version GUID the link loads with
             // (all 83 elements of a one-session file did, R2026), and is never stored. So each version ends with a
             // separate save session that only adds a far cube, and the cubes under test are older than it.
@@ -147,21 +148,26 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             var doc = this.Link.GetLinkDocument()!;
             var partition = new Pe.Revit.Space.Partition(1, doc, SourceKind.RevitLink, this.Link.Id.Value(), this.Link.GetTotalTransform(), null, this.Link.UniqueId);
             partition.Build(0, this.Elements(doc), false);
-            if (partition.Store is { } store) this._packs.Add(store.PackPath);
             return partition;
         }
 
         private IList<Element> Elements(Document doc) {
             using var collector = new FilteredElementCollector(doc).WhereElementIsNotElementType();
-            return collector.ToElements().Where(e => !this._cubesOnly || e is DirectShape).ToList();
+            return collector.ToElements().Where(e => !this._cubesOnly || e.UniqueId == this.Moved).ToList();
         }
 
-        /// <summary>Every served row and triangle equals a capture that bypasses the pack.</summary>
+        /// <summary>Every served row and triangle equals a link-frame capture that bypasses the pack, placed by the one placement law.</summary>
         public void AssertFresh(Pe.Revit.Space.Partition partition) {
             var rows = new List<PrimRow>();
             var triangles = new List<Tri>();
-            foreach (var element in this.Elements(partition.Doc).Where(Ingest.Allowed))
-                Ingest.Element(element, partition.Source, rows.Count, triangles, partition.Transform, rows, new GeometryRead(), false);
+            foreach (var element in this.Elements(partition.Doc).Where(Ingest.Allowed)) {
+                var (own, mesh) = (new List<PrimRow>(), new List<Tri>());
+                Ingest.Element(element, 0, 0, mesh, Transform.Identity, own, new GeometryRead(), false);
+                var placed = LinkedGeometryStore.Place(new LinkedGeometryStore.Geometry(own.ToArray(), mesh.ToArray(),
+                    new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Empty, AcquisitionReason.None)), partition.Store!.Frame);
+                triangles.AddRange(placed.Triangles.Select(t => t with { Prim = rows.Count + t.Prim }));
+                rows.AddRange(placed.Rows.Select(row => row with { Source = partition.Source }));
+            }
             Assert.That(JsonConvert.SerializeObject(partition.Prims), Is.EqualTo(JsonConvert.SerializeObject(rows)), "Served rows equal fresh rows.");
             Assert.That(partition.Tris, Is.EqualTo(triangles.ToArray()), "Served triangles equal fresh triangles.");
         }
@@ -192,8 +198,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
 
         public void Dispose() {
             this.Host.Close(false);
-            foreach (var pack in this._packs.Select(Path.GetDirectoryName).Distinct())
-                if (Directory.Exists(pack)) Directory.Delete(pack!, true);
+            LinkedGeometryStore.RootOverride = null;
             if (Directory.Exists(this._folder)) Directory.Delete(this._folder, true);
         }
 
