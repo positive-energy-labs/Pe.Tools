@@ -53,11 +53,16 @@ async function connectPea() {
   return client;
 }
 
-async function writeWork(thread, { id: turn }, input) {
+async function writeWork(thread, { id: turn }, { expectedDocument, ...input }) {
   const client = await (peaClient ??= connectPea());
   const _meta = { "x-codex-turn-metadata": { thread_id: thread, turn_id: turn } };
   const read = await client.callTool({ name: "pe_find", arguments: {}, _meta });
   if (read.isError) throw Error(JSON.stringify(read));
+  if (expectedDocument) {
+    const reply = read.content.find(({ type }) => type === "text")?.text;
+    if (JSON.parse(reply).defaultDocument !== expectedDocument)
+      throw Error("Pea MCP did not see the composer's document as its default");
+  }
   const result = await client.callTool({
     name: "pe_do",
     arguments: { key: "op:work.start", input },

@@ -3,15 +3,16 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Clock, DateTime, Deferred, Effect, Fiber, Schedule, Schema, Stream } from "effect";
+import { Clock, DateTime, Deferred, Effect, Fiber, Layer, Schedule, Schema, Stream } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
 import { z } from "zod";
-import { bindWork, threadExportSchema } from "@pe/agent-contracts";
+import { bindWork, documentKeySchema, threadExportSchema } from "@pe/agent-contracts";
+import { RevitBridge } from "@pe/host-internal/bridge";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { fixtureModel, fixtureProvider } from "./fixtures/t3-engine/provider.ts";
-import { effectTest } from "./effect-test.ts";
+import { detachedBridge, effectTest, sessionView } from "./effect-test.ts";
 import { bootHost } from "./real-server.ts";
 import {
   AgentModels,
@@ -28,7 +29,9 @@ import {
   type RunRef,
 } from "@pe/agent-contracts/pea-session";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
-import { callerOf, exchangeT3Context } from "../src/control.ts";
+import { ReadOwner } from "../src/builtin-inputs.ts";
+import { makeCallRoute } from "../src/call-route.ts";
+import { admitPage, callerOf, exchangeT3Context } from "../src/control.ts";
 import { attachRunBinding, type RunBindingEvent } from "../src/engine/run-binding.ts";
 import { RunRegistry } from "../src/run-registry.ts";
 import {
@@ -611,7 +614,10 @@ const activateFixture = Effect.fn("T3Engine.activateFixture")(function* (
   yield* Effect.sleep("2 seconds");
 });
 
-const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (omitDelegatedRows = false) {
+const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
+  omitDelegatedRows = false,
+  inventory?: ReturnType<typeof sessionView>,
+) {
   // bootHost gives authored content a fresh home, while the service receipt remains in the worker's state root.
   const productHome = process.env.PE_TOOLS_PRODUCT_HOME;
   const root = yield* Effect.tryPromise(() =>
@@ -653,7 +659,25 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (omitDelegatedRo
   const host = yield* Effect.acquireRelease(
     Effect.tryPromise(() =>
       bootHost({
-        capabilities: { revit: false },
+        capabilities: { revit: inventory !== undefined },
+        ...(inventory && {
+          revitCompositionFactory: (_spa, origin) => ({
+            provider: Layer.succeed(
+              RevitBridge,
+              detachedBridge({ list: Effect.succeed([inventory]) }),
+            ),
+            routes: Layer.unwrap(
+              Effect.gen(function* () {
+                const { work } = yield* ReadOwner;
+                return yield* makeCallRoute(
+                  undefined,
+                  { workspace: work.workspace, workReads: work.reads },
+                  { origin },
+                );
+              }),
+            ),
+          }),
+        }),
         routeRegistrations: () => [
           {
             spec: {
@@ -676,7 +700,7 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (omitDelegatedRo
         signal: AbortSignal.timeout(15_000),
       }),
     );
-  return { engine, sidecar, exportSession };
+  return { engine, sidecar, exportSession, host };
 });
 
 const writePrompt = (work: string, nativeChild = false) =>
@@ -724,6 +748,73 @@ const workReceipt = (run: RunRef, root = run) =>
       }),
     },
   });
+
+effectTest(
+  "a pinned T3 composer send admits only the chosen document to a thread-bound Page",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const inventory = sessionView({
+          sessionId: "fixture-revit",
+          connected: true,
+          state: { openDocuments: [{ openId: "A" }, { openId: "B" }] },
+        });
+        const [a, b] = inventory.state!.openDocuments;
+        const key = documentKeySchema.parse(a!.key);
+        const { engine, host } = yield* hostFixture(false, inventory);
+        const text = `fixture-write ${JSON.stringify({
+          key: bindWork("sample", key, "chosen-document"),
+          seed: { count: 1 },
+          expectedDocument: key,
+        })}`;
+        const headers = {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: host.terminal,
+        };
+        // The fixture reports ready before host provider registration returns to the send door.
+        yield* Effect.tryPromise(() =>
+          expect
+            .poll(async () => {
+              const response = await fetch(`${host.base}/pe/agent-settings`, { headers });
+              await response.text();
+              return response.status;
+            })
+            .toBe(200),
+        );
+        const sent = yield* Effect.tryPromise(async () => {
+          const response = await fetch(`${host.base}/pe/agent-sessions/send`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              draftRevision: text,
+              text,
+              attachments: [],
+              context: { targets: [{ request: { kind: "document", key } }] },
+              mode: "auto",
+            }),
+          });
+          return Schema.decodeUnknownSync(SendOutcome)(await response.json());
+        });
+        if (!sent.ok) return yield* Effect.fail(sent);
+        const thread = sent.value.session;
+        const slot = { kind: "thread", thread } as const;
+        const target = (openId: string) =>
+          ({ kind: "document", ref: { session: "fixture-revit", openId } }) as const;
+        expect(admitPage(slot, target(a!.openId), "/pages/carriage/act")).toMatchObject({
+          kind: "grant",
+          thread,
+        });
+        expect(() => admitPage(slot, target(b!.openId), "/pages/carriage/act")).toThrow(
+          expect.objectContaining({ problem: "grant.required" }),
+        );
+        const view = yield* waitView(engine, thread, (view) =>
+          view.runs.some(({ endedAt }) => endedAt !== undefined),
+        );
+        expect(toolReply(view, view.runs[0]!.ref)).toMatch(/"ok"\s*:\s*true/);
+      }),
+    ),
+  120_000,
+);
 
 effectTest(
   "pinned Codex attributes a native subagent's Pea MCP write to its spawning run",

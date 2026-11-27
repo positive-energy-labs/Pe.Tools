@@ -291,6 +291,8 @@ function DeviceName({
             <Input
               aria-label={`Thread for ${session.label}`}
               value={thread}
+              onMouseDown={(event) => event.stopPropagation()}
+              onMouseUp={(event) => event.stopPropagation()}
               onChange={(event) => setThread(event.target.value)}
               placeholder="Thread id"
             />

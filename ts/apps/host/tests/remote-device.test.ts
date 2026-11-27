@@ -105,6 +105,24 @@ test("access-005/006: paired remote browser cannot grant rw or reach local pairi
   expect(
     await readRequestIdentity(headers, "/pe/share/pair", { ...options, devices }, "POST"),
   ).toHaveProperty("refusal");
+  const send = (allowRemoteAdministration: boolean) =>
+    readRequestIdentity(
+      headers,
+      "/pe/agent-sessions/send",
+      {
+        ...options,
+        devices,
+        share: {
+          ...options.share,
+          read: async () => ({ ...(await options.share.read()), allowRemoteAdministration }),
+        },
+      },
+      "POST",
+    );
+  const remoteSend = await send(false);
+  expect(remoteSend).toMatchObject({ caller: { kind: "human" } });
+  expect(remoteSend).not.toHaveProperty("canSetSendTargets");
+  expect(await send(true)).toMatchObject({ canSetSendTargets: true });
 });
 
 test("access-029/030: shared content navigation never grants host control", async () => {
