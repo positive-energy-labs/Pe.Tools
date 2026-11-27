@@ -556,34 +556,31 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     return project;
   });
 
-  const setDefaultModel = Effect.fn("T3Engine.setDefaultModel")(function* (choice: ModelChoice) {
-    if (!(yield* availableModel(choice)))
-      return refuse("refused", "This model is no longer offered");
-    const project = yield* ensureProject();
-    const updated = yield* rpc["projects.mutate"]({
-      type: "project.update",
-      commandId: randomUUID(),
-      projectId: project.id,
-      defaultModelSelection: choice,
-    }).pipe(Effect.timeout("10 seconds"));
-    rememberProject(updated);
-    return ok(choice);
-  });
-
-  const setSessionModel = Effect.fn("T3Engine.setSessionModel")(function* ({
+  const setModel = Effect.fn("T3Engine.setModel")(function* ({
     session,
     ...choice
-  }: Parameters<AgentHandle["setSessionModel"]>[0]) {
-    const state = yield* view(session);
-    if (state.archived) return refuse("closed", "The session is archived");
+  }: Parameters<AgentHandle["setModel"]>[0]) {
+    if (session && (yield* view(session)).archived)
+      return refuse("closed", "The session is archived");
     if (!(yield* availableModel(choice)))
       return refuse("refused", "This model is no longer offered");
-    yield* dispatch({
-      type: "thread.model-selection.set",
-      commandId: randomUUID(),
-      threadId: session,
-      modelSelection: choice,
-    });
+    if (session) {
+      yield* dispatch({
+        type: "thread.model-selection.set",
+        commandId: randomUUID(),
+        threadId: session,
+        modelSelection: choice,
+      });
+    } else {
+      const project = yield* ensureProject();
+      const updated = yield* rpc["projects.mutate"]({
+        type: "project.update",
+        commandId: randomUUID(),
+        projectId: project.id,
+        defaultModelSelection: choice,
+      }).pipe(Effect.timeout("10 seconds"));
+      rememberProject(updated);
+    }
     return ok(choice);
   });
 
@@ -874,8 +871,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         }),
       ),
     fork: (input) => act(forkSession(input)),
-    setDefaultModel: (input) => act(setDefaultModel(input)),
-    setSessionModel: (input) => act(setSessionModel(input)),
+    setModel: (input) => act(setModel(input)),
     editQueued: (input) => act(editQueued(input)),
     promoteQueued: (input) => act(promoteQueued(input)),
   };

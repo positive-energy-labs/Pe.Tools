@@ -49,8 +49,7 @@ AgentHandle {  // host acts; each returns one typed outcome, never throws across
                 context: PeContext; mode: "auto" | "queue" | "steer" }): Outcome<{ session: SessionRef; run?: RunRef; queued?: QueuedRef }>
   cancel(input: { session: SessionRef; run?: RunRef }): Outcome<{ stopped: ReadonlyArray<RunRef> }>  // stops the run and its subtree
   fork(input: { session: SessionRef; at?: MessageRef }): Outcome<{ session: SessionRef }>
-  setDefaultModel(input: ModelChoice): Outcome<ModelChoice>
-  setSessionModel(input: { session: SessionRef } & ModelChoice): Outcome<ModelChoice>
+  setModel(input: { session?: SessionRef } & ModelChoice): Outcome<ModelChoice>
 }
 ModelChoice = { instanceId: string; model: string }
 AgentModels = { defaultModel?: ModelChoice; models: ReadonlyArray<ModelChoice & { provider: string; label: string; enabled: boolean }> }
@@ -59,7 +58,7 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 
 - `send` with no `session` creates the thread and sends its first message as one act.
 - The `agent-models` reading projects T3's provider catalog and the workspace's saved default. Disabled instances are omitted. The composer groups choices by instance and reads an existing thread's selection from `SessionView.model`.
-- `setDefaultModel` writes the T3 project's default. `setSessionModel` writes the existing T3 thread's selection. A first send without a model points back to the composer picker.
+- `setModel` writes the T3 project's default when the input omits `session`. With `session`, it writes that T3 thread's selection. A first send without a model points back to the composer picker.
 - Owed: model options such as reasoning effort.
 - `mode: "auto"` follows T3's own rule: steer the active run unless steering is blocked, else queue. `PeContext` carries the Pe targets, mentions and Work links of the existing composer, unchanged.
 - `cancel` requires the observed run while delivery is busy. A request without a run can stop background or child work while delivery is idle. The host checks the observed state before closing Pe write authority and interrupting T3 (F5).

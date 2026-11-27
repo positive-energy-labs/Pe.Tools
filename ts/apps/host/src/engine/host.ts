@@ -14,7 +14,6 @@ import {
   EditQueuedInput,
   ForkInput,
   ForkOutcome,
-  ModelChoice,
   PromoteQueuedInput,
   QueueOutcome,
   SendInput,
@@ -22,8 +21,8 @@ import {
   SessionItemUpdate,
   SessionRow,
   SessionView,
+  SetModelInput,
   SetModelOutcome,
-  SetSessionModelInput,
   StageAssetOutcome,
 } from "@pe/agent-contracts/pea-session";
 import type { SessionEnginePort } from "./background.ts";
@@ -117,16 +116,9 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
         yield* Schema.encodeEffect(ForkOutcome)(outcome).pipe(Effect.orDie),
       );
     }
-    case "agent-session.set-default-model": {
-      const input = yield* decodeBody(ModelChoice);
-      const outcome = yield* engine.handle.setDefaultModel(input);
-      return HttpServerResponse.jsonUnsafe(
-        yield* Schema.encodeEffect(SetModelOutcome)(outcome).pipe(Effect.orDie),
-      );
-    }
     case "agent-session.set-model": {
-      const input = yield* decodeBody(SetSessionModelInput);
-      const outcome = yield* engine.handle.setSessionModel(input);
+      const input = yield* decodeBody(SetModelInput);
+      const outcome = yield* engine.handle.setModel(input);
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(SetModelOutcome)(outcome).pipe(Effect.orDie),
       );

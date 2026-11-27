@@ -139,11 +139,11 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     emit({ key, kind: "snapshot", value: encode(next) });
   };
   door.mockImplementation(async (id: string, { body }) => {
-    if (id === "agent-session.set-model") {
+    if (id === "agent-session.set-model" && body.session) {
       publish({ model: { provider: "fixture", ...alternate } });
       return { ok: true, value: alternate };
     }
-    if (id === "agent-session.set-default-model") {
+    if (id === "agent-session.set-model") {
       defaultModel = body;
       const key = readingKey({ kind: "agent-models" });
       for (const accept of subscribers.get(key) ?? [])
@@ -300,14 +300,14 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     await waitFor(() => expect(picker().textContent).toContain("First model"));
     fireEvent.click(picker());
     fireEvent.click(await screen.findByRole("option", { name: /Other model/ }));
-    expect(door).toHaveBeenCalledWith("agent-session.set-default-model", { body: alternate });
+    expect(door).toHaveBeenCalledWith("agent-session.set-model", { body: alternate });
     await waitFor(() => expect(picker().textContent).toContain("Other model"));
     expect(door.mock.calls.map(([id]) => id)).toEqual([
       "agent-session.set-model",
       "agent-session.send",
       "agent-session.send",
       "agent-session.edit-queued",
-      "agent-session.set-default-model",
+      "agent-session.set-model",
     ]);
   } finally {
     act(cleanup);
