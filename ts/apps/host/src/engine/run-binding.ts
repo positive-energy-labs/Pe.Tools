@@ -25,6 +25,12 @@ export type RunBindingEvent =
   | { readonly kind: "thread-deleted"; readonly thread: string }
   | { readonly kind: "claude-session"; readonly thread: string }
   | {
+      readonly kind: "codex-native-child";
+      readonly thread: string;
+      readonly parentTurn: string;
+      readonly codex: CodexTurn;
+    }
+  | {
       readonly kind: "claude-tool";
       /** Only Pea MCP items. The app thread owns the Claude process, including its native subagents. */
       readonly processThread: string;
@@ -37,6 +43,7 @@ export type RunBindingEvent =
       readonly phase: Phase;
       /** The provider thread and turn pair from the attempt belonging to this exact run. */
       readonly codex?: CodexTurn;
+      readonly providerTurnId?: string;
     };
 
 export interface RunBindingFeed {
@@ -74,6 +81,8 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   const deleted = new Set<string>();
   const phases = new Map<string, Phase>();
   const codex = new Map<string, RunRef | null>();
+  const codexProviderTurns = new Map<string, RunRef | null>();
+  const codexChildren = new Map<string, RunRef | null>();
   const claude = new Map<string, RunRef | null>();
   const activeRuns = new Map<string, Map<string, RunRef>>();
   const contexts = new Map<string, { readonly ref: RunRef; readonly token: string }>();
@@ -130,6 +139,10 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
       index(claude, key({ thread: event.processThread, turn: event.toolUse }), event.ref);
       return;
     }
+    if (event.kind === "codex-native-child") {
+      index(codexChildren, key(event.codex), { thread: event.thread, turn: event.parentTurn });
+      return;
+    }
     const { ref, phase } = event;
     const id = key(ref);
     const previous = phases.get(id);
@@ -150,6 +163,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
       }
     }
     if (event.codex) index(codex, key(event.codex), ref);
+    if (event.providerTurnId) index(codexProviderTurns, event.providerTurnId, ref);
   };
   const receive = (event: RunBindingEvent) => {
     apply(event);
@@ -195,7 +209,13 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     while (!ended) {
       if (evidence.kind === "claude" && deleted.has(evidence.thread))
         return yield* refused("run.closed", "This T3 thread was deleted.");
-      const ref = aliases.get(alias);
+      let ref = aliases.get(alias);
+      if (evidence.kind === "codex" && ref === undefined) {
+        const child = codexChildren.get(alias);
+        if (child && deleted.has(child.thread))
+          return yield* refused("run.closed", "This T3 subagent thread was deleted.");
+        ref = child ? codexProviderTurns.get(child.turn) : child;
+      }
       if (ref === null)
         return yield* refused(
           "run.none",
@@ -240,7 +260,12 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     }
     const matched = yield* awaitRun(evidence).pipe(Effect.timeoutOption("3 seconds"));
     if (Option.isNone(matched))
-      return yield* refused("run.none", "No T3 run matches this tool call.");
+      return yield* refused(
+        "run.none",
+        evidence.kind === "codex"
+          ? "T3 has no run or parent-run link for this Codex turn. Call Pea from the parent turn or through a T3-delegated thread."
+          : "No T3 run matches this tool call.",
+      );
     if (ended) return yield* refused("t3.disabled", "The T3 context exchange has stopped.");
     const ref = matched.value;
     const id = key(ref);

@@ -434,8 +434,9 @@ effectTest(
 
           yield* roundTrip({ kind: "pin" }, (row) => row.pinned && row.shelf === "active");
           yield* roundTrip({ kind: "unpin" }, (row) => !row.pinned);
-          yield* roundTrip({ kind: "settle" }, (row) => row.shelf === "settled");
-          yield* roundTrip({ kind: "unsettle" }, (row) => row.shelf === "active");
+          yield* roundTrip({ kind: "pin" }, (row) => row.pinned && row.shelf === "active");
+          yield* roundTrip({ kind: "settle" }, (row) => row.shelf === "settled" && !row.pinned);
+          yield* roundTrip({ kind: "unsettle" }, (row) => row.shelf === "active" && !row.pinned);
           const now = yield* Clock.currentTimeMillis;
           const until = DateTime.makeUnsafe(now + 60_000);
           yield* roundTrip(
@@ -678,8 +679,8 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (omitDelegatedRo
   return { engine, sidecar, exportSession };
 });
 
-const writePrompt = (work: string) =>
-  `fixture-write ${JSON.stringify({
+const writePrompt = (work: string, nativeChild = false) =>
+  `${nativeChild ? "fixture-native-write" : "fixture-write"} ${JSON.stringify({
     key: bindWork("sample", null, work),
     seed: { count: 1 },
   })}`;
@@ -723,6 +724,26 @@ const workReceipt = (run: RunRef, root = run) =>
       }),
     },
   });
+
+effectTest(
+  "pinned Codex attributes a native subagent's Pea MCP write to its spawning run",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const { engine, exportSession } = yield* hostFixture();
+        const run = yield* sendFixture(engine, writePrompt("native-child", true));
+        const view = yield* settledFixture(engine, run);
+        expect(view.children).toContainEqual(expect.objectContaining({ kind: "subagent" }));
+        expect(toolReply(view, run)).toMatch(/"ok"\s*:\s*true/);
+        const response = yield* exportSession(run.thread);
+        const archive = threadExportSchema.parse(yield* Effect.tryPromise(() => response.json()));
+        expect(archive.runs.find(({ ref }) => ref.turn === run.turn)?.receipts).toContainEqual(
+          workReceipt(run),
+        );
+      }),
+    ),
+  120_000,
+);
 
 effectTest(
   "pinned Codex sends Pea MCP writes under both consecutive runs",

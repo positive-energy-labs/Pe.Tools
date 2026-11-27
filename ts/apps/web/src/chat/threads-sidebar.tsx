@@ -14,7 +14,6 @@ import { useSessionAddress } from "./session-address";
 import { useSessionRoster } from "#/workbench/session-reading";
 import { useShellNavigation } from "#/shell/kernel-root";
 import {
-  documentsLabel,
   leadWork,
   partialWork,
   resumeWork,
@@ -73,7 +72,6 @@ export function ThreadsDrawing({ ctx }: { ctx: ChatHandle }) {
       );
     };
     return {
-      label: documentsLabel(work) ?? row.title,
       title: [workHint(work, row.title), refusals.get(row.ref)].filter(Boolean).join(" ? "),
       lines: lead ? 2 : 1,
       sub:

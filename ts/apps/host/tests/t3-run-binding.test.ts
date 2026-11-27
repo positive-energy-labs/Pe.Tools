@@ -33,7 +33,7 @@ const later = { thread: "T", turn: "next" };
 const child = { thread: "child", turn: "child-run" };
 const grandchild = { thread: "grandchild", turn: "grandchild-run" };
 const secret = "fixture-exchange-credential";
-const running = (ref: typeof root): RunBindingEvent => ({
+const running = (ref: typeof root): Extract<RunBindingEvent, { kind: "run" }> => ({
   kind: "run",
   ref,
   phase: "running",
@@ -238,6 +238,43 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
         [later, ["mcp"]],
       ]);
       expect(archive.unboundReceipts.map(({ id }) => id)).toEqual([unbound.id]);
+    });
+  }).pipe(Effect.provide(RunRegistry.layer)),
+);
+
+effectTest("a native Codex child retains its spawning run's Stop fence across parent turns", () =>
+  Effect.gen(function* () {
+    const native = codex(child);
+    const source = fakeFeed(
+      lineage(root.thread, null),
+      { ...running(root), providerTurnId: "provider-turn" },
+      {
+        kind: "codex-native-child",
+        thread: child.thread,
+        parentTurn: "provider-turn",
+        codex: native,
+      },
+    );
+    const binding = yield* attachRunBinding(source.feed, secret);
+    const exchange = () => exchangeT3Context(secret, native);
+    const { context } = yield* exchange();
+    expect(callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: context })).toMatchObject({
+      caller: { run: root, root },
+    });
+    binding.closePeRunAuthority(root);
+    source.publish(running(later));
+    expect(yield* Effect.result(exchange())).toMatchObject({
+      _tag: "Failure",
+      failure: { code: "run.closed" },
+    });
+    const missing = yield* exchangeT3Context(secret, { ...native, turn: "unlinked" }).pipe(
+      Effect.result,
+      Effect.forkScoped,
+    );
+    yield* TestClock.adjust("3 seconds");
+    expect(yield* Fiber.join(missing)).toMatchObject({
+      _tag: "Failure",
+      failure: { code: "run.none", detail: expect.stringContaining("parent-run link") },
     });
   }).pipe(Effect.provide(RunRegistry.layer)),
 );

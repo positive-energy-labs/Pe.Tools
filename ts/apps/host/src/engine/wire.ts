@@ -223,6 +223,9 @@ export const ProviderThread = Schema.Struct({
   status: Schema.String,
   firstRunOrdinal: Schema.NullOr(ordinal),
   nativeThreadRef: Schema.NullOr(NativeRef),
+  forkedFrom: optional(
+    Schema.NullOr(Schema.Struct({ providerThreadId: id, providerTurnId: optional(id) })),
+  ),
   contextUsage: optional(
     Schema.NullOr(
       Schema.Struct({
@@ -236,6 +239,7 @@ export const ProviderTurn = Schema.Struct({
   id,
   runAttemptId: nullableId,
   providerThreadId: id,
+  ordinal: optional(ordinal),
   nativeThreadRef: optional(NativeRef),
   nativeTurnRef: Schema.NullOr(NativeRef),
   status: optional(Schema.String),
