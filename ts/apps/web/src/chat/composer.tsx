@@ -1,5 +1,12 @@
 import { useShellNavigation } from "#/shell/kernel-root";
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import { ArrowUp, Paperclip, Square } from "lucide-react";
 import { documentKeySchema, type Machine } from "@pe/agent-contracts";
 import type { PeContext, SessionView } from "@pe/agent-contracts/pea-session";
@@ -32,6 +39,7 @@ export function ComposerDrawing({
   messages,
   fixture,
   draft: isNew,
+  lineage,
   target,
   prompt,
 }: {
@@ -41,6 +49,7 @@ export function ComposerDrawing({
   messages?: ChatMessage[];
   fixture: boolean;
   draft: boolean;
+  lineage?: ReactNode;
   target?: string;
   prompt?: string;
 }) {
@@ -136,6 +145,7 @@ export function ComposerDrawing({
                 documentKey={workKey.data ?? null}
                 subject={workTarget?.label ?? "document"}
               />
+              {lineage}
               {!fixture && session?.queue.length ? (
                 <section aria-label="Queued messages" className="hairline-rows">
                   {session.queueHeld ? <p role="status">Queue held until the next send</p> : null}

@@ -57,12 +57,14 @@ export const PeContext = Schema.Struct({
 });
 export type PeContext = typeof PeContext.Type;
 
+const SessionKind = Schema.Literals(["thread", "fork", "delegated", "subagent"]);
+
 export const SessionRow = Schema.Struct({
   ref: SessionRef,
   title: Schema.String,
   root: SessionRef,
   parent: optional(SessionRef),
-  kind: Schema.Literals(["thread", "fork", "delegated", "subagent"]),
+  kind: SessionKind,
   phase: Phase,
   updatedAt: DateTime,
   archived: Schema.Boolean,
@@ -153,6 +155,8 @@ export const SessionView = Schema.Struct({
   lineage: Schema.Struct({
     root: SessionRef,
     parent: optional(SessionRef),
+    parentTitle: optional(Schema.String),
+    kind: optional(SessionKind),
     forkedFrom: optional(Schema.Struct({ session: SessionRef, message: MessageRef })),
   }),
   model: Schema.Struct({

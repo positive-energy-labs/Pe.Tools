@@ -56,6 +56,35 @@ test("session shelves and search use host row state, and picking addresses the s
   expect(onPick).toHaveBeenCalledWith(active.ref);
 });
 
+test("subagents and delegated children stay out of the roster and its search while forks remain", () => {
+  const parent = row("Project");
+  const lineage = { root: parent.ref, parent: parent.ref };
+  render(
+    <SessionList
+      rows={[
+        parent,
+        row("Project subagent", { ...lineage, kind: "subagent" }),
+        row("Project delegate", { ...lineage, kind: "delegated" }),
+        row("Project fork", { ...lineage, kind: "fork" }),
+        row("Project stand-alone delegate", { kind: "delegated" }),
+      ]}
+      selected={SessionRef.make("Project subagent")}
+      onPick={vi.fn()}
+    />,
+  );
+  const titles = () => screen.getAllByRole("option").map((item) => item.textContent);
+  const expected = [
+    expect.stringContaining("Projectidle"),
+    expect.stringContaining("Project fork"),
+    expect.stringContaining("Project stand-alone delegate"),
+  ];
+  expect(titles()).toEqual(expected);
+  fireEvent.change(screen.getByRole("combobox", { name: /search threads/i }), {
+    target: { value: "Project" },
+  });
+  expect(titles()).toEqual(expected);
+});
+
 test("the context menu uses the feed, dispatches snooze and rename, and restores archive rows", async () => {
   const session = row("Office");
   const call = vi.spyOn(peClient, "call").mockResolvedValue({ ok: true, value: null });

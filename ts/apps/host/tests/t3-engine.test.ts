@@ -781,10 +781,19 @@ effectTest(
         });
         const parent = yield* waitView(engine, root.thread, (view) => view.children.length > 0);
         const child = parent.children[0]!.ref;
-        const view = yield* waitView(engine, child, (view) =>
-          view.runs.some(({ endedAt }) => endedAt !== undefined),
+        const view = yield* waitView(
+          engine,
+          child,
+          (view) =>
+            view.lineage.parentTitle === parent.title &&
+            view.runs.some(({ endedAt }) => endedAt !== undefined),
         );
-        expect(view.lineage).toMatchObject({ root: root.thread, parent: root.thread });
+        expect(view.lineage).toMatchObject({
+          root: root.thread,
+          parent: root.thread,
+          parentTitle: parent.title,
+          kind: "subagent",
+        });
         const response = yield* exportSession(child);
         const body = yield* Effect.tryPromise(() => response.json());
         expect(response.status, JSON.stringify(body)).toBe(200);

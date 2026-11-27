@@ -202,6 +202,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     projectChanged();
   };
   const rosterObservers = new Set<Observed<readonly SessionRow[]>>();
+  const parentTitleObservers = new Set<() => void>();
+  const parentTitleOf = ({ parent }: ThreadView) =>
+    parent ? threads.get(parent)?.title : undefined;
   const clock = yield* Clock.clockWith(Effect.succeed);
   let shellSequence: number | undefined;
   let archiveSequence = -1;
@@ -209,6 +212,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   let cancelWake: (() => void) | undefined;
   const roster = () => sessionRows(threads, clock.currentTimeMillisUnsafe());
   const broadcast = () => {
+    for (const update of parentTitleObservers) update();
     cancelWake?.();
     cancelWake = undefined;
     if (!rosterReady || !rosterObservers.size) return;
@@ -499,6 +503,15 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   });
   const observeSession = (session: SessionRef, emit: Observed<SessionUpdate>) => {
     let current: ThreadView | undefined;
+    let parentTitle: string | undefined;
+    const publish = (view: ThreadView) => {
+      parentTitle = parentTitleOf(view);
+      emit({ snapshot: view.snapshot(parentTitle) });
+    };
+    const parentTitleChanged = () => {
+      if (current && parentTitleOf(current) !== parentTitle) publish(current);
+    };
+    parentTitleObservers.add(parentTitleChanged);
     let afterSequence: number | undefined;
     const watching = Effect.suspend(() =>
       rpc["orchestration.subscribeThread"]({
@@ -511,7 +524,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             if (frame.kind === "snapshot") {
               current = new ThreadView(frame.projection);
               afterSequence = frame.snapshotSequence;
-              emit({ snapshot: current.snapshot() });
+              publish(current);
               for (const request of current.requests.values())
                 if (request.status === "pending") yield* requestRefusal(session, request);
               return;
@@ -524,7 +537,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             if (change === "refetch") return yield* new ReloadProjection();
             afterSequence = frame.sequence;
             if (change.kind === "item") emit(change);
-            if (change.kind === "refresh") emit({ snapshot: current.snapshot() });
+            if (change.kind === "refresh") publish(current);
             if (frame.event.type === "runtime-request.updated")
               for (const request of current.requests.values())
                 if (request.status === "pending") yield* requestRefusal(session, request);
@@ -548,6 +561,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       ),
     );
     return () => {
+      parentTitleObservers.delete(parentTitleChanged);
       fiber.interruptUnsafe();
     };
   };
@@ -983,7 +997,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     },
     readSession: (session: SessionRef) =>
       view(session).pipe(
-        Effect.map((value) => value.snapshot()),
+        Effect.map((value) => value.snapshot(parentTitleOf(value))),
         Effect.mapError(
           ({ refusal, detail }) =>
             new InvalidRead({

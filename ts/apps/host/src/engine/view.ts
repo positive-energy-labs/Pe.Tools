@@ -92,6 +92,9 @@ export function sessionRows(threads: ReadonlyMap<SessionRef, ShellThread>, now: 
   );
 }
 
+const sessionKind = (thread: Thread): SessionRow["kind"] =>
+  thread.delegatedFrom ? "delegated" : (thread.lineage.relationshipToParent ?? "thread");
+
 const sessionRow = (thread: ShellThread, snoozedUntil: DateTime.Utc | undefined): SessionRow => {
   const runtime = thread.activityRunStatus ?? thread.status;
   const archiveBlocked =
@@ -104,7 +107,7 @@ const sessionRow = (thread: ShellThread, snoozedUntil: DateTime.Utc | undefined)
     title: thread.title,
     root: thread.lineage.rootThreadId,
     ...(thread.lineage.parentThreadId ? { parent: thread.lineage.parentThreadId } : {}),
-    kind: thread.delegatedFrom ? "delegated" : (thread.lineage.relationshipToParent ?? "thread"),
+    kind: sessionKind(thread),
     phase: thread.status === "idle" ? "idle" : phase(thread.status),
     updatedAt: thread.updatedAt,
     archived: thread.archivedAt !== null,
@@ -470,7 +473,11 @@ export class ThreadView {
     }
   });
 
-  snapshot(): SessionView {
+  get parent() {
+    return this.thread.lineage.parentThreadId;
+  }
+
+  snapshot(parentTitle?: string): SessionView {
     const { id: ref, title, lineage, modelSelection, forkedFrom } = this.thread;
     const runs = [...this.runs.values()].sort((left, right) => left.ordinal - right.ordinal);
     const items = [...this.items.values()]
@@ -493,7 +500,13 @@ export class ThreadView {
       title,
       lineage: {
         root: lineage.rootThreadId,
-        ...(lineage.parentThreadId ? { parent: lineage.parentThreadId } : {}),
+        ...(lineage.parentThreadId
+          ? {
+              parent: lineage.parentThreadId,
+              kind: sessionKind(this.thread),
+              ...(parentTitle !== undefined ? { parentTitle } : {}),
+            }
+          : {}),
         ...(source?.run
           ? {
               forkedFrom: {

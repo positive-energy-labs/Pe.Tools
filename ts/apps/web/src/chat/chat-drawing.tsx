@@ -1,8 +1,9 @@
 import { useContext, useMemo, useRef, useState } from "react";
 import { RegistryContext } from "@effect/atom-react";
-import { useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { type SessionRef, type SessionView } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
+import { PaneCrumb } from "@pe/kit/lang/pane-crumb";
 import { Work } from "@pe/kit/lang/work";
 import { PaneActions } from "#/shell/contributions";
 import { previousOf } from "#/host/resource-state";
@@ -16,7 +17,8 @@ import { forkSession, sessionPorts } from "./session-ports";
 import { ComposerDrawing } from "./composer";
 import { useComposer } from "./use-composer";
 
-import { useSessionAddress } from "./session-address";
+import { sessionDestination, useSessionAddress } from "./session-address";
+import { SessionLineage } from "./session-lineage";
 import { CurrentThreadViewOwner } from "#/workbench/thread-view";
 import { useEnvironmentAccess } from "#/host/environment-state";
 import { useSurfaceHost } from "#/navigation/surface-host";
@@ -62,6 +64,8 @@ export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
   );
   const reading = useSession(ref);
   const session = previousOf(reading);
+  const { parent, parentTitle = "Parent session", kind } = session?.lineage ?? {};
+  const isSubagent = kind === "delegated" || kind === "subagent";
   const key = ref ? { session: ref } : newDraft;
   const [alternate, setAlternate] = useState(false);
   const composer = useComposer(controller, key, alternate);
@@ -116,7 +120,16 @@ export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
       <div data-chat-column="" ref={columnRef} className="chat-column min-h-0 min-w-0 flex-1">
         <PaneActions pane="chat">
           <span data-slot="pane-subject" className="min-w-0 truncate">
-            {session?.title ?? (ref ? "Reading thread" : "New thread")}
+            {session && parent ? (
+              <PaneCrumb
+                segments={[
+                  { label: parentTitle, onPress: () => open(parent) },
+                  { label: session.title },
+                ]}
+              />
+            ) : (
+              (session?.title ?? (ref ? "Reading thread" : "New thread"))
+            )}
           </span>
           {phase ? <span role="status">{phase}</span> : null}
           {reading.state === "stale" ? (
@@ -163,7 +176,6 @@ export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
                   key={shown.current?.ref ?? "new"}
                   session={shown.current}
                   messages={messages}
-                  open={open}
                 />
               </CurrentThreadViewOwner>
             </div>
@@ -178,6 +190,18 @@ export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
             messages={switching ? undefined : messages}
             fixture={!remote}
             draft={!ref}
+            lineage={
+              <>
+                {parent && isSubagent ? (
+                  <Link {...sessionDestination(parent)} className="veil self-start">
+                    Subagent of {parentTitle}
+                  </Link>
+                ) : null}
+                {session?.children.length ? (
+                  <SessionLineage children={session.children} open={open} />
+                ) : null}
+              </>
+            }
             target={typeof target === "string" ? target : undefined}
             prompt={typeof prompt === "string" ? prompt : undefined}
           />
