@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import type { SessionRef, SessionRow } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
@@ -148,9 +148,14 @@ export function SessionList({
   persist?: Parameters<typeof useList<SessionRow, "recent" | "title">>[0]["persist"];
 }) {
   const [target, setTarget] = useState<SessionActionTarget>();
-  const targetRow = canOrganize && rows.find((row) => row.ref === target?.session);
+  const listed = useMemo(
+    () =>
+      rows.filter(({ parent, kind }) => !parent || (kind !== "delegated" && kind !== "subagent")),
+    [rows],
+  );
+  const targetRow = canOrganize && listed.find((row) => row.ref === target?.session);
   const list = useList<SessionRow, "recent" | "title">({
-    items: rows,
+    items: listed,
     keyOf: rosterKey,
     persist,
     groups: {

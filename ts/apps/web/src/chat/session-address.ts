@@ -1,4 +1,4 @@
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useNavigate, useRouterState, type HistoryState } from "@tanstack/react-router";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
 
 declare module "@tanstack/react-router" {
@@ -7,6 +7,17 @@ declare module "@tanstack/react-router" {
   }
 }
 
+export const sessionDestination = (session?: SessionRef) => ({
+  to: "." as const,
+  search: (previous: Record<string, unknown>) => ({
+    ...previous,
+    thread: session,
+    turn: undefined,
+    prompt: undefined,
+  }),
+  state: (previous: HistoryState) => ({ ...previous, peaCompose: !session }),
+});
+
 export function useSessionAddress() {
   const navigate = useNavigate();
   const search = useRouterState({ select: (state) => state.location.search });
@@ -14,16 +25,6 @@ export function useSessionAddress() {
   const ref =
     typeof search.thread === "string" && search.thread ? SessionRef.make(search.thread) : undefined;
   const open = (session?: SessionRef, replace = false) =>
-    void navigate({
-      to: ".",
-      search: (previous: Record<string, unknown>) => ({
-        ...previous,
-        thread: session,
-        turn: undefined,
-        prompt: undefined,
-      }),
-      replace,
-      state: (previous) => ({ ...previous, peaCompose: !session }),
-    });
+    void navigate({ ...sessionDestination(session), replace });
   return { ref, open, composing, target: search.target, prompt: search.prompt, turn: search.turn };
 }

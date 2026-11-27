@@ -7,18 +7,10 @@ import { EmptyState, emptyMark } from "@pe/kit/lang/empty";
 import { toTurns } from "./moments";
 import { TurnPeek } from "./peek";
 import { useLensModel } from "./model";
-import type { SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
+import type { SessionView } from "@pe/agent-contracts/pea-session";
 import type { ChatMessage } from "../transcript";
 
-export function Lens({
-  session,
-  messages,
-  open,
-}: {
-  session?: SessionView;
-  messages: ChatMessage[];
-  open: (ref: SessionRef) => void;
-}) {
+export function Lens({ session, messages }: { session?: SessionView; messages: ChatMessage[] }) {
   const {
     moments,
     frameRef,
@@ -38,29 +30,6 @@ export function Lens({
     <div {...annotation("frame")} ref={frameRef}>
       <div {...annotation("scroller")} ref={scrollerRef}>
         <div {...annotation("chat")} ref={chatRef}>
-          {session?.lineage.parent ? (
-            <Button
-              kind="quiet"
-              label="Parent session"
-              onClick={() => open(session.lineage.parent!)}
-            >
-              Parent session
-            </Button>
-          ) : null}
-          {session?.children.length ? (
-            <ul aria-label="Child sessions" className="hairline-rows">
-              {session.children.map((child) => (
-                <li key={child.ref} className="flex items-center justify-between gap-2">
-                  <Button kind="quiet" label={child.title} onClick={() => open(child.ref)}>
-                    {child.title}
-                  </Button>
-                  <span>
-                    {child.kind} · {child.phase}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
           {session?.background.length ? (
             <ul aria-label="Background tasks" className="hairline-rows">
               {session.background.map((task) => (

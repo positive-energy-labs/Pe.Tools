@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
 import {
@@ -65,6 +65,7 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
   let defaultModel = original;
   const children = [
     { ref: child, title: "Duct study", phase: "running", kind: "subagent" },
+    { ref: SessionRef.make("sizing"), title: "Sizing", phase: "completed", kind: "delegated" },
   ] as const;
   const snapshotOf = (ref: SessionRef, extra?: Partial<SessionView>): SessionView => ({
     ref,
@@ -86,7 +87,7 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
       child,
       snapshotOf(child, {
         title: "Duct study",
-        lineage: { root: parent, parent },
+        lineage: { root: parent, parent, parentTitle: "Project conversation", kind: "subagent" },
         items: [{ kind: "notice", ref: ItemRef.make("child-note"), text: "Child transcript" }],
       }),
     ],
@@ -243,6 +244,7 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     );
     const picker = () => screen.getByRole("button", { name: /^Choose a model/ });
     await waitFor(() => expect(picker().textContent).toContain("First model"));
+    expect(screen.queryByRole("listbox", { name: "Lineage" })).toBeNull();
     fireEvent.click(picker());
     expect(await screen.findByRole("option", { name: "First model", selected: true })).toBeTruthy();
     expect(await screen.findByText("Other instance")).toBeTruthy();
@@ -285,12 +287,20 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     await waitFor(() => expect((message as HTMLTextAreaElement).value).toBe(""));
 
     fireEvent.change(message, { target: { value: "Unsent parent draft" } });
-    fireEvent.click(await screen.findByRole("option", { name: /Duct study/ }));
+    const lineage = await screen.findByRole("listbox", { name: "Lineage" });
+    expect(lineage.closest("[data-chat-composer]")).toBe(message.closest("[data-chat-composer]"));
+    const childrenList = within(lineage);
+    expect(childrenList.getByText("1 running")).toBeTruthy();
+    expect(childrenList.getByRole("option", { name: /Sizing.*completed/ })).toBeTruthy();
+    fireEvent.click(childrenList.getByRole("option", { name: /Duct study.*running/ }));
     expect(await screen.findByText("Child transcript")).toBeTruthy();
+    const breadcrumb = within(screen.getByRole("group", { name: "scope and selection" }));
+    expect(breadcrumb.getByRole("button", { name: "Project conversation" })).toBeTruthy();
+    expect(breadcrumb.getByText("Duct study")).toBeTruthy();
     expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
       "",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Parent session" }));
+    fireEvent.click(screen.getByRole("link", { name: "Subagent of Project conversation" }));
     await waitFor(() => {
       expect(router.state.location.search.thread).toBe(parent);
       expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(

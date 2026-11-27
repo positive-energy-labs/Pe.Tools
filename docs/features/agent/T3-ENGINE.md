@@ -28,7 +28,9 @@ SessionRow {   // one roster entry
 }
 
 SessionView {  // one open conversation
-  ref: SessionRef; title: string; lineage: { root: SessionRef; parent?: SessionRef; forkedFrom?: { session: SessionRef; message: MessageRef } }
+  ref: SessionRef; title: string
+  lineage: { root: SessionRef; parent?: SessionRef; parentTitle?: string
+    kind?: SessionRow["kind"]; forkedFrom?: { session: SessionRef; message: MessageRef } }
   model: { provider: string; model: string; instanceId?: string }
   runs: ReadonlyArray<{ ref: RunRef; phase: RunPhase; startedAt?: DateTime; endedAt?: DateTime; reason?: string }>
   queue: ReadonlyArray<{ id: QueuedRef; text: string }>        // messages waiting behind the active run
@@ -67,6 +69,7 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 ```
 
 - `send` with no `session` creates the thread and sends its first message as one act.
+- The host supplies the parent title from its thread shell feed when available. Delegated and subagent sessions with a parent open from Lineage by the composer and link back to the parent. The sidebar and its search list forks as threads.
 - The `agent-models` reading projects T3's provider catalog and the workspace's saved default. Disabled instances are omitted. The composer groups choices by instance and reads an existing thread's selection from `SessionView.model`.
 - `setModel` writes the T3 project's default when the input omits `session`. With `session`, it writes that T3 thread's selection. A first send without a model points back to the composer picker.
 - `organize` uses `POST /pe/agent-sessions/organize`. Its empty success is encoded as `{ ok: true, value: null }`. The roster feed owns the resulting row, including title changes that arrive after acceptance. The host projects effective snooze and settlement from T3 and republishes when a snooze expires.
