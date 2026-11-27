@@ -393,7 +393,7 @@ function useNavigationInput() {
   useLayoutEffect(() => {
     const at: Drawn = {
       href: location.href,
-      tab: historyOf(location.state).__peRouteTab?.id ?? null,
+      tab: tagged?.id ?? null,
       places: streamed,
     };
     drawn.current = at;
