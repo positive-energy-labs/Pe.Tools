@@ -171,25 +171,18 @@ function* hostPeRoutes(
   const roster = () => rows;
   const sessionViews = new Map<SessionRef, SessionView>();
   const version = new Map<SessionRef, number>();
-  const readSession = (ref: SessionRef) => {
-    if (!engine || !rosterReady)
-      return Promise.reject(
-        new InvalidRead({
-          problem: "session.unavailable",
-          status: 503,
-          message: "Session engine is unavailable",
-        }),
-      );
-    if (!rows.some((row) => row.ref === ref))
-      return Promise.reject(
-        new InvalidRead({
-          problem: "session.missing",
-          status: 404,
-          message: "No such T3 session",
-        }),
-      );
-    return runCallback(engine.readSession(ref));
-  };
+  const sessionUnavailable = () =>
+    new InvalidRead({
+      problem: "session.unavailable",
+      status: 503,
+      message: "Session engine is unavailable",
+    });
+  const readSession = (ref: SessionRef) =>
+    runCallback(
+      (engine?.readSession(ref) ?? Effect.fail(sessionUnavailable())).pipe(
+        Effect.mapError((error) => (error instanceof InvalidRead ? error : sessionUnavailable())),
+      ),
+    );
   const readHistory = threadHistory({ roster, readSession, journal: telemetry.journal });
   const decodeSession = Schema.decodeUnknownSync(SessionRef);
   const threadRoutes = async (request: Request) => {

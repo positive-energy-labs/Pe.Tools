@@ -76,7 +76,12 @@ export async function serveRoutes<E, R>(
 export async function bootHost(
   options: Pick<
     Partial<import("../src/app.ts").HttpLiveOptions>,
-    "inputs" | "reads" | "webRoot" | "revitCompositionFactory"
+    | "inputs"
+    | "reads"
+    | "webRoot"
+    | "revitCompositionFactory"
+    | "capabilities"
+    | "routeRegistrations"
   > & { clock?: number; productHome?: null } = {},
 ) {
   const base = process.env.PE_TEST_HOME_ROOT ?? tmpdir();
@@ -107,7 +112,8 @@ export async function bootHost(
           inputs: options.inputs ?? testInputContext(),
           reads: options.reads,
           revitCompositionFactory: options.revitCompositionFactory,
-          capabilities: { revit: true },
+          capabilities: options.capabilities ?? { revit: true },
+          routeRegistrations: options.routeRegistrations,
           port: 0,
           lifecycle: { latch, handle },
           webRoot: options.webRoot === undefined ? webDir : options.webRoot,

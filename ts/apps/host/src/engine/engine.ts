@@ -30,6 +30,7 @@ import { connectT3 } from "./rpc.ts";
 import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
 import type { RunBindingFeed } from "./run-binding.ts";
 import { startSidecar } from "./sidecar.ts";
+import { InvalidRead } from "@pe/host-internal/read-errors";
 import { sessionRows, ThreadView, type ViewChange } from "./view.ts";
 import * as Wire from "./wire.ts";
 
@@ -981,7 +982,17 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       };
     },
     readSession: (session: SessionRef) =>
-      view(session).pipe(Effect.map((value) => value.snapshot())),
+      view(session).pipe(
+        Effect.map((value) => value.snapshot()),
+        Effect.mapError(
+          ({ refusal, detail }) =>
+            new InvalidRead({
+              problem: refusal === "missing" ? "session.missing" : "session.unavailable",
+              status: refusal === "missing" ? 404 : 503,
+              message: detail,
+            }),
+        ),
+      ),
   };
 });
 

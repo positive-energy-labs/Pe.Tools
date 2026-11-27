@@ -14,6 +14,7 @@ import {
   type MachineShareAdapter,
 } from "./machine.ts";
 import { bindControl } from "./control.ts";
+import { RunRegistry } from "./run-registry.ts";
 import { bindRevoke } from "./revoke.ts";
 import { httpProblems } from "./http-problems.ts";
 import {
@@ -447,6 +448,7 @@ export const peRoutesLayer = (
       const update = yield* UpdateReader;
       const captures = Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore));
       const telemetry = yield* ReceiptExport;
+      const runs = yield* RunRegistry;
       const inputs = Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext));
       // A recording reads its own inputs and never connects to the machine's session store.
       const starting =
@@ -519,6 +521,7 @@ export const peRoutesLayer = (
         );
       const stopShellMachine = machine.observe(() => {});
       bindControl({
+        runs,
         heads: sessions.heads.read,
         subscribeHeads: sessions.heads.subscribe,
         acquired: machineAcquisition,
@@ -530,6 +533,7 @@ export const peRoutesLayer = (
           unbindRevoke?.();
           stopShellMachine();
           bindControl({
+            runs: undefined,
             heads: null,
             subscribeHeads: undefined,
             acquired: () => null,

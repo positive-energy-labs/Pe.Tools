@@ -3,6 +3,7 @@
 import os
 import platform
 import shutil
+import stat
 import sys
 import tempfile
 import unittest
@@ -51,6 +52,17 @@ class TeardownTests(unittest.TestCase):
         a.teardown("fixture")
         self.assertFalse(self.container.exists())
 
+    @unittest.skipUnless(os.name == "nt", "Windows read-only file deletion")
+    def test_read_only_git_pack(self):
+        pack = self.home / ".local-state/state/t3-provider-homes/codex/.tmp/plugins/.git/objects/pack"
+        pack.mkdir(parents=True)
+        index = pack / "pack-fixture.idx"
+        index.write_text("owned pack index")
+        self.addCleanup(lambda: index.chmod(stat.S_IWRITE) if index.exists() else None)
+        index.chmod(stat.S_IREAD)
+        a.teardown("fixture")
+        self.assertFalse(self.container.exists())
+
     def test_resolves_before_removal(self):
         self.state["home"] = str(self.container / "unused" / ".." / "Pe.Tools")
         with patch.object(a.shutil, "rmtree", wraps=shutil.rmtree) as remove:
@@ -70,7 +82,7 @@ class TeardownTests(unittest.TestCase):
             paths.return_value.resolve.side_effect = [home, temp]
             paths.return_value.exists.return_value = False
             a.teardown("fixture")
-        remove.assert_called_once_with(r"\\?\UNC\server\share\temp\pe-accept-fixture")
+        remove.assert_called_once_with(r"\\?\UNC\server\share\temp\pe-accept-fixture", onexc=a.writable)
 
     @unittest.skipUnless(os.name == "nt", "Windows long-path filesystem behavior")
     def test_long_recording_paths(self):
