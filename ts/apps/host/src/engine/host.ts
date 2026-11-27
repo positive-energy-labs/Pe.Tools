@@ -14,6 +14,8 @@ import {
   EditQueuedInput,
   ForkInput,
   ForkOutcome,
+  OrganizeInput,
+  OrganizeOutcome,
   PromoteQueuedInput,
   QueueOutcome,
   SendInput,
@@ -121,6 +123,13 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
       const outcome = yield* engine.handle.setModel(input);
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(SetModelOutcome)(outcome).pipe(Effect.orDie),
+      );
+    }
+    case "agent-session.organize": {
+      const input = yield* decodeBody(OrganizeInput);
+      const outcome = yield* engine.handle.organize(input);
+      return HttpServerResponse.jsonUnsafe(
+        yield* Schema.encodeEffect(OrganizeOutcome)(outcome).pipe(Effect.orDie),
       );
     }
     case "agent-session.edit-queued": {

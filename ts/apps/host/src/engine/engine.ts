@@ -30,7 +30,7 @@ import { connectT3 } from "./rpc.ts";
 import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
 import type { RunBindingFeed } from "./run-binding.ts";
 import { startSidecar } from "./sidecar.ts";
-import { sessionRow, ThreadView, type ViewChange } from "./view.ts";
+import { sessionRows, ThreadView, type ViewChange } from "./view.ts";
 import * as Wire from "./wire.ts";
 
 export interface EngineOptions {
@@ -201,40 +201,82 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     projectChanged();
   };
   const rosterObservers = new Set<Observed<readonly SessionRow[]>>();
+  const clock = yield* Clock.clockWith(Effect.succeed);
   let shellSequence: number | undefined;
+  let archiveSequence = -1;
   let rosterReady = false;
-  const roster = () => [...threads.values()].map(sessionRow);
+  let cancelWake: (() => void) | undefined;
+  const roster = () => sessionRows(threads, clock.currentTimeMillisUnsafe());
   const broadcast = () => {
-    if (!rosterObservers.size) return;
+    cancelWake?.();
+    cancelWake = undefined;
+    if (!rosterReady || !rosterObservers.size) return;
     const rows = roster();
     for (const emit of rosterObservers) emit(rows);
+    scheduleWake(rows);
   };
-  const applyShell = (frame: typeof Wire.ShellFrame.Type) => {
+  const scheduleWake = (rows: readonly SessionRow[]) => {
+    if (cancelWake) return;
+    const wakeAt = rows.reduce(
+      (first, row) =>
+        row.snoozedUntil ? Math.min(first, DateTime.toEpochMillis(row.snoozedUntil)) : first,
+      Infinity,
+    );
+    if (!Number.isFinite(wakeAt)) return;
+    const fiber = observe(
+      Effect.sleep(Math.max(1, wakeAt - clock.currentTimeMillisUnsafe())).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            cancelWake = undefined;
+            broadcast();
+          }),
+        ),
+      ),
+    );
+    cancelWake = () => fiber.interruptUnsafe();
+  };
+  const readArchive = () =>
+    rpc["orchestration.getArchivedShellSnapshot"]().pipe(
+      Effect.timeout("10 seconds"),
+      Effect.mapError(() => new RosterUnavailable({ reason: "read" })),
+    );
+  const applyShell = Effect.fn("T3Engine.applyShell")(function* (
+    frame: typeof Wire.ShellFrame.Type,
+  ) {
     if (frame.kind === "snapshot") {
-      // T3 sends repository enrichment as a partial snapshot with no thread or archive rows.
+      // Repository enrichment is a partial snapshot and carries no roster.
       if (frame.resolvedRepositoryIdentityRoots !== undefined) return;
+      const archive = yield* readArchive();
       threads.clear();
       projects.clear();
-      for (const item of [...frame.snapshot.threads, ...frame.snapshot.archivedThreads])
+      for (const item of [...frame.snapshot.threads, ...archive.threads])
         threads.set(item.id, item);
       for (const project of frame.snapshot.projects) projects.set(project.id, project);
       projectChanged();
       shellSequence = frame.snapshot.snapshotSequence;
+      archiveSequence = archive.snapshotSequence;
       rosterReady = true;
       broadcast();
     } else if (frame.kind !== "synchronized") {
-      // A thread may leave active and enter archive at the same sequence.
       if (shellSequence !== undefined && frame.sequence < shellSequence) return;
       shellSequence = frame.sequence;
       switch (frame.kind) {
         case "thread.updated":
+          if (frame.sequence <= archiveSequence && threads.get(frame.thread.id)?.archivedAt != null)
+            break;
           threads.set(frame.thread.id, frame.thread);
           broadcast();
           break;
-        case "thread.removed":
+        case "thread.removed": {
+          // T3's active feed reports an archive or archived-row change as a removal.
+          const archive = yield* readArchive();
           threads.delete(frame.threadId);
+          for (const [id, thread] of threads) if (thread.archivedAt !== null) threads.delete(id);
+          for (const thread of archive.threads) threads.set(thread.id, thread);
+          archiveSequence = archive.snapshotSequence;
           broadcast();
           break;
+        }
         case "project.updated":
           rememberProject(frame.project);
           break;
@@ -244,12 +286,46 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           break;
       }
     }
-  };
+  });
   const dispatch = (command: Schema.Json) =>
     rpc["orchestration.dispatchCommand"](command).pipe(
       Effect.timeout("12 seconds"),
       Effect.mapError(commandFailure),
     );
+  const organize = Effect.fn("T3Engine.organize")(function* ({
+    session,
+    act,
+  }: Parameters<AgentHandle["organize"]>[0]) {
+    const base = { threadId: session, commandId: randomUUID() };
+    const command = (() => {
+      switch (act.kind) {
+        case "pin":
+          return { type: "thread.pin" };
+        case "unpin":
+          return { type: "thread.unpin" };
+        case "settle":
+          return { type: "thread.settle" };
+        case "unsettle":
+          return { type: "thread.unsettle", reason: "user" };
+        case "snooze":
+          return { type: "thread.snooze", snoozedUntil: DateTime.formatIso(act.until) };
+        case "unsnooze":
+          return { type: "thread.unsnooze", reason: "user" };
+        case "rename":
+          return { type: "thread.metadata.update", title: act.title };
+        case "regenerateTitle":
+          return { type: "thread.metadata.update", regenerateTitle: true };
+        case "autoSettle":
+          return { type: "thread.auto-settle.set", enabled: act.enabled };
+        case "archive":
+          return { type: "thread.archive" };
+        case "restore":
+          return { type: "thread.unarchive" };
+      }
+    })();
+    yield* dispatch(yield* wireJson({ ...base, ...command }));
+    return ok(null);
+  });
   const requestRefusal = Effect.fn("T3Engine.refuseRequest")(function* (
     session: SessionRef,
     request: Pick<typeof Wire.RuntimeRequest.Type, "kind" | "id">,
@@ -270,10 +346,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   const consumeShell = Effect.fn("T3Engine.consumeRoster")(function* (
     frame: typeof Wire.ShellFrame.Type,
   ) {
-    applyShell(frame);
+    yield* applyShell(frame);
     const changed =
       frame.kind === "snapshot"
-        ? [...frame.snapshot.threads, ...frame.snapshot.archivedThreads]
+        ? frame.snapshot.threads
         : frame.kind === "thread.updated"
           ? [frame.thread]
           : [];
@@ -307,6 +383,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     Effect.catch(() =>
       Effect.sync(() => {
         rosterReady = false;
+        cancelWake?.();
+        cancelWake = undefined;
         shellSequence = undefined;
         for (const emit of rosterObservers) emit({ error: "The session roster is unavailable" });
       }),
@@ -872,6 +950,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       ),
     fork: (input) => act(forkSession(input)),
     setModel: (input) => act(setModel(input)),
+    organize: (input) => act(organize(input)),
     editQueued: (input) => act(editQueued(input)),
     promoteQueued: (input) => act(promoteQueued(input)),
   };
@@ -888,9 +967,17 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     origin: sidecar.origin,
     observeRoster: (emit: Observed<readonly SessionRow[]>) => {
       rosterObservers.add(emit);
-      if (rosterReady) emit(roster());
+      if (rosterReady) {
+        const rows = roster();
+        emit(rows);
+        scheduleWake(rows);
+      }
       return () => {
         rosterObservers.delete(emit);
+        if (!rosterObservers.size) {
+          cancelWake?.();
+          cancelWake = undefined;
+        }
       };
     },
     readSession: (session: SessionRef) =>

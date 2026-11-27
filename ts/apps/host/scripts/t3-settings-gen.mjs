@@ -57,7 +57,14 @@ if (mode !== "--project") {
     const encoded = AST.toEncoded(schema.ast);
     // Defaults accept undefined on the encoded side. It is absence, not an editable choice.
     const members = variants(encoded);
-    const scalar = members.length === 1 ? members[0] : encoded;
+    const number = members.find(AST.isNumber);
+    const nullableNumber = number && members.length === 2 && members.some(AST.isNull);
+    const scalar = nullableNumber ? number : members.length === 1 ? members[0] : encoded;
+    const bounds = nullableNumber
+      ? (number.checks?.find(
+          ({ annotations }) => annotations?.representation?.id === "effect/schema/isBetween",
+        )?.annotations?.representation?.payload ?? {})
+      : {};
     const choices =
       form?.options ??
       (members.every(AST.isLiteral)
@@ -88,6 +95,9 @@ if (mode !== "--project") {
       secret,
       driver,
       hidden: form?.hidden ?? false,
+      ...(nullableNumber ? { nullable: true } : {}),
+      ...(typeof bounds.minimum === "number" ? { minimum: bounds.minimum } : {}),
+      ...(typeof bounds.maximum === "number" ? { maximum: bounds.maximum } : {}),
       ...(form?.placeholder === undefined ? {} : { placeholder: form.placeholder }),
       ...(form?.control === "textarea" ? { multiline: true } : {}),
       ...(form?.visibleWhen === undefined ? {} : { visibleWhen: form.visibleWhen }),

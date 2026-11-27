@@ -219,7 +219,7 @@ restated here.
 
 ## Owed
 
-- 2026-11-26, the T3 roster lacks pin, archive and restore, rename, manual reorder, delete, export and unread acknowledgement (W3b, `t3e/w3b-web` f0658502). Search, sort, shelves and the archived filter work. Each returns as a host act over a T3 thread command, not as Pe-side roster state.
+- 2026-11-26, manual reorder is outside the roster action slice. If adopted, it must write ordering through T3 and read it back through the roster feed. [Roster contract](T3-ENGINE.md#the-contract)
 - 2026-11-26, the packaged host refuses to start the T3 sidecar (`ts/apps/host/src/engine/sidecar.ts:146`, "requires a source host"). T3 runs on source hosts only until its runtime payload and launcher ship in the installer; this gates release, not the branch.
 - 2026-11-26, `pea --prompt` is deleted with the ACP engine (W3a). Headless Pea parity (J1 with zero presses) needs a rewrite against the session doors.
 

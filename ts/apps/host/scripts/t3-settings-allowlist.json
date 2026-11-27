@@ -4,6 +4,8 @@
   "idleCompaction",
   "snoozeLimitedThreads",
   "autoResumeLimitedThreads",
+  "sidebarAutoSettleAfterDays",
+  "sidebarAutoSettleOnMerge",
   "promptSuggestionsEnabled",
   "threadTitleInstructions"
 ]

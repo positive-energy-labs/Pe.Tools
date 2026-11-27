@@ -65,6 +65,7 @@ export const Thread = Schema.Struct({
     rootThreadId: SessionRef,
     parentThreadId: Schema.NullOr(SessionRef),
     relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
+    sideChat: optional(Schema.Boolean),
   }),
   delegatedFrom: optional(Schema.Unknown),
   activeProviderThreadId: nullableId,
@@ -86,8 +87,24 @@ export const ShellThread = Schema.Struct({
   ...Thread.fields,
   status: Schema.Union([status, Schema.Literal("idle")]),
   activeRunId: nullableId,
+  activityRunStatus: optional(Schema.NullOr(status)),
+  creationSource: optional(id),
   pendingBackgroundTasks: optional(Schema.Array(Background)),
-  pendingRuntimeRequest: Schema.NullOr(PendingRequest),
+  pendingRuntimeRequest: Schema.NullOr(
+    Schema.Struct({
+      ...PendingRequest.fields,
+      createdAt: date,
+      userOnly: optional(Schema.Boolean),
+    }),
+  ),
+  pendingGuestMessageCount: optional(Schema.Int),
+  latestRunCompletedAt: optional(Schema.NullOr(date)),
+  settledOverride: Schema.NullOr(Schema.Literals(["active", "settled"])),
+  snoozedUntil: optional(Schema.NullOr(date)),
+  snoozedAt: optional(Schema.NullOr(date)),
+  pinnedAt: optional(Schema.NullOr(date)),
+  autoSettleDisabledAt: optional(Schema.NullOr(date)),
+  titleRegeneration: optional(Schema.NullOr(Schema.Struct({ requestId: id }))),
 });
 export const Project = Schema.Struct({
   id,

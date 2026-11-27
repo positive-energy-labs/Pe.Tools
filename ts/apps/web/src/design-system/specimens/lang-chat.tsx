@@ -41,6 +41,9 @@ export function LangChatSpecimens() {
                 kind: "thread",
                 phase: "idle",
                 archived: false,
+                pinned: false,
+                shelf: "active",
+                autoSettle: true,
               }))}
               onPick={() => {}}
             />

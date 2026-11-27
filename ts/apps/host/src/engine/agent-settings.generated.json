@@ -64,6 +64,31 @@
       "hidden": false
     },
     {
+      "path": ["sidebarAutoSettleAfterDays"],
+      "type": "number",
+      "title": "Sidebar Auto Settle After Days",
+      "description": null,
+      "choices": [],
+      "default": 7,
+      "secret": false,
+      "driver": null,
+      "hidden": false,
+      "nullable": true,
+      "minimum": 1,
+      "maximum": 90
+    },
+    {
+      "path": ["sidebarAutoSettleOnMerge"],
+      "type": "boolean",
+      "title": "Sidebar Auto Settle On Merge",
+      "description": null,
+      "choices": [],
+      "default": true,
+      "secret": false,
+      "driver": null,
+      "hidden": false
+    },
+    {
       "path": ["promptSuggestionsEnabled"],
       "type": "boolean",
       "title": "Prompt Suggestions Enabled",

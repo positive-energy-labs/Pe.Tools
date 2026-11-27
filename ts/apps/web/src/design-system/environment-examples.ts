@@ -15,6 +15,9 @@ export function environmentExample(name: string, slot: string): Reading<unknown>
     root: id,
     kind: "thread",
     archived: false,
+    pinned: false,
+    shelf: "active",
+    autoSettle: true,
     phase: id === seed.work.ref && seed.work.delivery.busy ? "running" : "idle",
   }));
   if (slot === "agent-sessions") return { state: "ready", observation: rows };

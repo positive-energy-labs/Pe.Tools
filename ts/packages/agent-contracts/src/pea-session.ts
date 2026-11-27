@@ -66,6 +66,12 @@ export const SessionRow = Schema.Struct({
   phase: Phase,
   updatedAt: DateTime,
   archived: Schema.Boolean,
+  pinned: Schema.Boolean,
+  shelf: Schema.Literals(["active", "snoozed", "settled"]),
+  snoozedUntil: optional(DateTime),
+  autoSettle: Schema.Boolean,
+  archiveBlocked: optional(Schema.Boolean),
+  regeneratingTitle: optional(Schema.Boolean),
 });
 export type SessionRow = typeof SessionRow.Type;
 
@@ -233,6 +239,26 @@ export const PromoteQueuedInput = Schema.Struct({
   to: QueueDestination,
 });
 export const QueueOutcome = Outcome(Schema.Null);
+
+export const RosterAct = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("pin") }),
+  Schema.Struct({ kind: Schema.Literal("unpin") }),
+  Schema.Struct({ kind: Schema.Literal("settle") }),
+  Schema.Struct({ kind: Schema.Literal("unsettle") }),
+  Schema.Struct({ kind: Schema.Literal("snooze"), until: DateTime }),
+  Schema.Struct({ kind: Schema.Literal("unsnooze") }),
+  Schema.Struct({
+    kind: Schema.Literal("rename"),
+    title: Schema.Trimmed.check(Schema.isMinLength(1)),
+  }),
+  Schema.Struct({ kind: Schema.Literal("regenerateTitle") }),
+  Schema.Struct({ kind: Schema.Literal("autoSettle"), enabled: Schema.Boolean }),
+  Schema.Struct({ kind: Schema.Literal("archive") }),
+  Schema.Struct({ kind: Schema.Literal("restore") }),
+]);
+export type RosterAct = typeof RosterAct.Type;
+export const OrganizeInput = Schema.Struct({ session: SessionRef, act: RosterAct });
+export const OrganizeOutcome = Outcome(Schema.Null);
 export const StageAssetInput = Schema.Struct({
   name: Schema.NonEmptyString,
   mimeType: Schema.NonEmptyString,
@@ -258,6 +284,7 @@ export interface AgentHandle {
   cancel(input: typeof CancelInput.Type): Effect.Effect<typeof CancelOutcome.Type>;
   fork(input: typeof ForkInput.Type): Effect.Effect<typeof ForkOutcome.Type>;
   setModel(input: typeof SetModelInput.Type): Effect.Effect<typeof SetModelOutcome.Type>;
+  organize(input: typeof OrganizeInput.Type): Effect.Effect<typeof OrganizeOutcome.Type>;
   editQueued(input: typeof EditQueuedInput.Type): Effect.Effect<typeof QueueOutcome.Type>;
   /** Steer the entry into the active run, or start it when the session is idle. */
   promoteQueued(input: typeof PromoteQueuedInput.Type): Effect.Effect<typeof QueueOutcome.Type>;

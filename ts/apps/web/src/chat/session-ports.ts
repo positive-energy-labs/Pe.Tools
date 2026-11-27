@@ -3,6 +3,8 @@ import { StageAssetJson } from "@pe/agent-contracts";
 import {
   CancelOutcome,
   ForkOutcome,
+  OrganizeInput,
+  OrganizeOutcome,
   QueueOutcome,
   SendOutcome,
   SetModelOutcome,
@@ -39,3 +41,21 @@ export const sessionPorts: Ports = {
 
 export const forkSession = async (session: SessionRef) =>
   decodeFork(await peClient.call("agent-session.fork", { body: { session } }));
+
+const encodeOrganize = Schema.encodeSync(OrganizeInput);
+const decodeOrganize = Schema.decodeUnknownSync(OrganizeOutcome);
+export const organizeSession = async (input: typeof OrganizeInput.Type) =>
+  decodeOrganize(await peClient.call("agent-session.organize", { body: encodeOrganize(input) }));
+
+export async function exportSession(session: SessionRef) {
+  const response = await peClient.response("thread.export", { params: { id: session } });
+  if (!response.ok) return false;
+  const link = document.createElement("a");
+  link.download =
+    /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "")?.[1] ??
+    "session.json";
+  link.href = URL.createObjectURL(await response.blob());
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 0);
+  return true;
+}

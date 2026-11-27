@@ -20,6 +20,14 @@ test("renders the checked-in settings projection and submits a checkbox edit fro
     "Paragraph",
   );
   expect(view.getByRole("textbox", { name: /^thread title instructions$/i })).toBeTruthy();
+  const days = view.getByRole("spinbutton", { name: "Sidebar Auto Settle After Days" });
+  expect(days.getAttribute("min")).toBe("1");
+  expect(days.getAttribute("max")).toBe("90");
+  expect(days).toHaveProperty("value", "7");
+  expect(view.getByRole("checkbox", { name: "Sidebar Auto Settle On Merge" })).toHaveProperty(
+    "checked",
+    true,
+  );
   expect(view.queryByText("Binary path")).toBeNull();
   fireEvent.click(checkbox);
   await waitFor(() =>
@@ -27,6 +35,15 @@ test("renders the checked-in settings projection and submits a checkbox edit fro
       kind: "field",
       path: ["continueThreadsAfterServerUpdate"],
       value: false,
+    }),
+  );
+  fireEvent.change(days, { target: { value: "" } });
+  fireEvent.click(view.getByRole("button", { name: "Save Sidebar Auto Settle After Days" }));
+  await waitFor(() =>
+    expect(apply).toHaveBeenCalledWith({
+      kind: "field",
+      path: ["sidebarAutoSettleAfterDays"],
+      value: null,
     }),
   );
 });

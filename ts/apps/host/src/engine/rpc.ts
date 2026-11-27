@@ -10,6 +10,7 @@ import {
   Project,
   Projection,
   ShellFrame,
+  ShellThread,
   ThreadFrame,
 } from "./wire.ts";
 
@@ -33,6 +34,11 @@ const rpcs = RpcGroup.make(
     success: ShellFrame,
     error: wireError,
     stream: true,
+  }),
+  Rpc.make("orchestration.getArchivedShellSnapshot", {
+    payload: {},
+    success: Schema.Struct({ snapshotSequence: Schema.Int, threads: Schema.Array(ShellThread) }),
+    error: wireError,
   }),
   Rpc.make("orchestration.subscribeThread", {
     payload: {
@@ -152,6 +158,7 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
   };
   const subscribeShell = rpc["orchestration.subscribeShell"];
   const subscribeThread = rpc["orchestration.subscribeThread"];
+  const getArchivedShellSnapshot = rpc["orchestration.getArchivedShellSnapshot"];
   const subscribeConfig = rpc.subscribeServerConfig;
   const dispatchCommand = rpc["orchestration.dispatchCommand"];
   return {
@@ -160,6 +167,7 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
       subscribeShell(input),
     "orchestration.subscribeThread": (input: Parameters<typeof subscribeThread>[0]) =>
       subscribeThread(input),
+    "orchestration.getArchivedShellSnapshot": () => getArchivedShellSnapshot({}),
     subscribeServerConfig: (input: Parameters<typeof subscribeConfig>[0]) => subscribeConfig(input),
     "orchestration.dispatchCommand": (input: Parameters<typeof dispatchCommand>[0]) =>
       dispatchCommand(input),
