@@ -11,7 +11,7 @@ namespace Pe.Revit.Space;
 
 /// <summary>One operation's buffered geometry pack and derived offset index. No geometry or native object is retained.</summary>
 internal sealed class LinkedGeometryStore(string directory) : IDisposable {
-    private const int Schema = 2;
+    private const int Schema = 3;
     private const int PackMagic = 0x314B5047; // GPK1.
     private const int RecordHeaderBytes = 32 + 4 + 32; // Key, payload length, checksum.
     private const long MaxEntryBytes = 32L * 1024 * 1024;
@@ -35,7 +35,7 @@ internal sealed class LinkedGeometryStore(string directory) : IDisposable {
             if (loaded.VersionGUID == Guid.Empty || loaded.NumberOfSaves < 1) return null;
             var placement = new[] { transform.Origin, transform.BasisX, transform.BasisY, transform.BasisZ }
                 .SelectMany(p => new[] { p.X, p.Y, p.Z }).Select(v => v.ToString("R", CultureInfo.InvariantCulture));
-            var identity = $"{Schema}|medium-fine-symbol-v3|{doc.Application.VersionNumber}|{doc.Application.VersionBuild}|{generation}|{linkId}|{doc.GetDocumentKey()}|{loaded.VersionGUID:D}|{loaded.NumberOfSaves}|{string.Join(",", placement)}";
+            var identity = $"{Schema}|medium-fine-symbol-v3|{doc.Application.VersionNumber}|{doc.Application.VersionBuild}|{generation}|{linkId}|{Pe.Revit.Loader.Documents.PeDocumentIdentity.SourceOf(doc).Value}|{loaded.VersionGUID:D}|{loaded.NumberOfSaves}|{string.Join(",", placement)}";
             using var hash = SHA256.Create();
             return new LinkedGeometryStore(Path.Combine(Root, Key(hash.ComputeHash(Encoding.UTF8.GetBytes(identity)))));
         } catch (Exception ex) {
