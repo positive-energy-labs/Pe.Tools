@@ -3,7 +3,7 @@ import { DateTime } from "effect";
 import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { Context, Effect, Layer } from "effect";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isSea } from "node:sea";
 import { receiptBuildStamp } from "./build-stamp.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -875,27 +875,35 @@ export function recordSessionRuns(exporter: ReceiptExporter, view: SessionView) 
       const threadId = await journal.opaqueId("thread", view.ref);
       for (const run of view.runs) {
         if (!run.startedAt) continue;
-        const key = `${run.ref.thread}:${run.ref.turn}`;
-        const turnId = await journal.opaqueId("turn", key);
-        const requestId = await journal.opaqueId("request", `session-run:${key}`);
-        const startedAt = DateTime.formatIso(run.startedAt);
-        const record = async (body: Extract<ReceiptFact, { kind: "turn" }>, at: string) =>
-          journal.recordRunFact(body, { requestId, threadId, turnId }, stamp, {
-            id: await journal.opaqueId("request", `session-run:${key}:${body.phase}`),
-            at,
-          });
-        await record({ kind: "turn", phase: "started" }, startedAt);
-        if (!run.endedAt) continue;
-        const endedAt = DateTime.formatIso(run.endedAt);
-        await record(
-          {
-            kind: "turn",
-            phase: run.phase === "failed" ? "failed" : "finished",
-            ...(run.phase === "failed" ? { code: "turn.failed" as const } : {}),
-            durationMs: elapsed(startedAt, endedAt),
-          },
-          endedAt,
-        );
+        try {
+          const { thread, turn } = run.ref;
+          const key = `${thread}:${turn}`;
+          const turnId = await journal.opaqueId("turn", key);
+          const requestId = await journal.opaqueId("request", `session-run:${key}`);
+          const startedAt = DateTime.formatIso(run.startedAt);
+          const record = (body: Extract<ReceiptFact, { kind: "turn" }>, at: string) => {
+            const hash = createHash("sha256")
+              .update(JSON.stringify(["session-run", thread, turn, body.phase]))
+              .digest("hex");
+            // UUIDv8 with an RFC variant. No mapping is needed to replay this source id.
+            const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+            return journal.recordRunFact(body, { requestId, threadId, turnId }, stamp, { id, at });
+          };
+          await record({ kind: "turn", phase: "started" }, startedAt);
+          if (!run.endedAt) continue;
+          const endedAt = DateTime.formatIso(run.endedAt);
+          await record(
+            {
+              kind: "turn",
+              phase: run.phase === "failed" ? "failed" : "finished",
+              ...(run.phase === "failed" ? { code: "turn.failed" as const } : {}),
+              durationMs: elapsed(startedAt, endedAt),
+            },
+            endedAt,
+          );
+        } catch (error) {
+          console.warn("Session run receipts could not be recorded", error);
+        }
       }
     })().catch((error) => console.warn("Session run receipts could not be recorded", error)),
   );
