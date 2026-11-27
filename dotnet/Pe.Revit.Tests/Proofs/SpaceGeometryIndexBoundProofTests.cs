@@ -6,7 +6,7 @@ namespace Pe.Revit.Tests;
 
 public sealed class SpaceGeometryIndexBoundProofTests {
     [Test]
-    public void GeometryPackAtItsKeyLimitIsDiscardedWholeAndServesCurrentGeometry() {
+    public void GeometryPackAtItsKeyLimitAdmitsNothingNewAndKeepsServing() {
         const int limit = LinkedGeometryStore.MaxIndexEntries;
         var directory = Path.Combine(Path.GetTempPath(), "pe-index-bound-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(directory, "geometry.pack");
@@ -29,7 +29,7 @@ public sealed class SpaceGeometryIndexBoundProofTests {
             using (var writer = new BinaryWriter(stream)) {
                 for (var i = 0; i < limit - 1; i++) WriteStructuralRecord(writer, i);
                 // Duplicate keys replace their offset; they must not consume another index entry.
-                writer.Write(original, 8, original.Length - 8);
+                writer.Write(original, 25, original.Length - 25); // The first record, after the pack header.
             }
             using (var bounded = new LinkedGeometryStore(directory).Open()) {
                 Assert.That(bounded.Read("cached", () => throw new InvalidOperationException("Exactly the distinct-key limit remains readable"))
@@ -38,15 +38,15 @@ public sealed class SpaceGeometryIndexBoundProofTests {
                 LinkedGeometryStore.Geometry Fresh() { captures++; return Sample(2); }
                 Assert.That(bounded.Read("one-more-distinct-key", Fresh).Rows.Single().ElementId, Is.EqualTo(2),
                     "A full pack returns the just-captured geometry.");
-                Assert.That(bounded.Read("cached", Fresh).Rows.Single().ElementId, Is.EqualTo(2),
-                    "A full pack serves nothing more in this operation.");
-                Assert.That(captures, Is.EqualTo(2));
-                Assert.That(bounded.Stats.Full, Is.True);
+                Assert.That(bounded.Read("cached", Fresh).Rows.Single().ElementId, Is.EqualTo(1),
+                    "A full pack keeps serving what it holds.");
+                Assert.That(captures, Is.EqualTo(1));
+                Assert.That((bounded.Stats.Full, bounded.Stats.Discarded), Is.EqualTo((true, false)));
             }
-            Assert.That(File.Exists(path), Is.False, "A full pack is discarded whole, to refill on later reads.");
-            using (var refill = new LinkedGeometryStore(directory).Open()) refill.Read("cached", () => Sample(4));
-            using (var refilled = new LinkedGeometryStore(directory).Open())
-                Assert.That(refilled.Read("cached", () => throw new InvalidOperationException("The refilled pack serves")).Rows.Single().ElementId, Is.EqualTo(4));
+            using (var reopened = new LinkedGeometryStore(directory).Open()) {
+                Assert.That(reopened.Read("cached", () => throw new InvalidOperationException("A full pack stays")).Rows.Single().ElementId, Is.EqualTo(1));
+                Assert.That(reopened.Read("one-more-distinct-key", () => Sample(2)).Rows.Single().ElementId, Is.EqualTo(2), "The refused key was never admitted.");
+            }
         } finally {
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }

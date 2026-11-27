@@ -18,7 +18,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         var first = fixture.Read();
         Assert.That(first.Prims.Select(row => row.UniqueId).Distinct().Count(), Is.EqualTo(4), "Three cubes and the later far cube have geometry.");
         var n = first.Reuse!.Misses;
-        Assert.That(first.Reuse, Is.EqualTo(new GeometryReuse(0, n, n, 1, 0, 0, 0, false, false)),
+        Assert.That(first.Reuse, Is.EqualTo(new GeometryReuse(0, n, n, 1, 0, 0, 0, false, false, false)),
             "A cold pack stores every element older than the last save session; the far cube from that session is refused.");
 
         var repeat = fixture.Read();
@@ -89,7 +89,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         using var fixture = new Fixture(uiApplication.Application, cubesOnly: true);
         var path = fixture.Read().Store!.PackPath;
         Fixture.Rewrite(path, corrupt);
-        LinkedGeometryStore.Witnessed.Remove(path); // as a new process: the tripwire has not run on this pack
+        LinkedGeometryStore.Witnessed.Clear(); // as a new process: the tripwire has not run on this pack
         var read = fixture.Read();
         Assert.That(read.Reuse!.Hits, Is.Zero, "No record is served from a pack the tripwire refused.");
         Assert.That((read.Reuse.Discarded, read.Reuse.Mismatched), Is.EqualTo((true, mismatched)));
@@ -166,7 +166,9 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         public static void Rewrite(string pack, Func<byte[], bool> corrupt) {
             var bytes = File.ReadAllBytes(pack);
             const int key = 32, length = 4, checksum = 32;
-            for (var at = 8; at < bytes.Length;) {
+            using var header = new BinaryReader(new MemoryStream(bytes), Encoding.UTF8);
+            header.ReadInt64(); header.ReadString(); header.ReadBytes(16); // signature and schema, identity, generation nonce
+            for (var at = (int)header.BaseStream.Position; at < bytes.Length;) {
                 var size = BitConverter.ToInt32(bytes, at + key);
                 var body = at + key + length + checksum;
                 var payload = bytes.Skip(body).Take(size).ToArray();

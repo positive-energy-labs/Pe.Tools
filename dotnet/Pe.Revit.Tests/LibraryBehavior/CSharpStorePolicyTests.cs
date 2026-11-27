@@ -35,7 +35,7 @@ public class CSharpStorePolicyTests {
             }
             var path = Path.Combine(folder, "geometry.pack");
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Write)) {
-                stream.Position = 8 + 32 + 4; // First record checksum, after the pack header, key and length.
+                stream.Position = 25 + 32 + 4; // First record checksum, after the pack header (signature, schema, empty identity, nonce), key and length.
                 stream.WriteByte(0xFF);
             }
             using (var store = new LinkedGeometryStore(folder).Open()) {

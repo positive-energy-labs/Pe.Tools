@@ -71,9 +71,9 @@ public sealed class SpaceGeometryOwnershipProofTests {
                 first.Read("b", () => Sample(2));
             }
             var path = Path.Combine(directory, "geometry.pack");
-            // Header: pack signature/schema (8), entry key (32), length (4), checksum (32).
+            // Pack header: signature/schema (8), empty identity (1), generation nonce (16); then entry key (32), length (4), checksum (32).
             using (var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite)) {
-                file.Position = 8 + 32 + 4 + 32;
+                file.Position = 25 + 32 + 4 + 32;
                 var original = file.ReadByte();
                 file.Position--;
                 file.WriteByte((byte)(original ^ 1));
@@ -122,12 +122,11 @@ public sealed class SpaceGeometryOwnershipProofTests {
     }
 
     [Test]
-    public void GeometryPackRejectsAnInvalidRecordLengthBeforeAllocatingItsPayload() {
+    public void GeometryPackDiscardsAnImpossibleRecordLengthBeforeAllocatingItsPayload() {
         var directory = Path.Combine(Path.GetTempPath(), "pe-linked-pack-" + Guid.NewGuid().ToString("N"));
         try {
             var path = Path.Combine(directory, "geometry.pack");
             using (var first = new LinkedGeometryStore(directory).Open()) first.Read("a", () => Sample(1));
-            var completeLength = new FileInfo(path).Length;
             using (var file = new FileStream(path, FileMode.Append, FileAccess.Write))
             using (var writer = new BinaryWriter(file)) {
                 writer.Write(new byte[32]);
@@ -135,8 +134,10 @@ public sealed class SpaceGeometryOwnershipProofTests {
                 writer.Write(new byte[32]);
             }
             using (var recovered = new LinkedGeometryStore(directory).Open()) {
-                Assert.That(new FileInfo(path).Length, Is.EqualTo(completeLength));
-                Assert.That(recovered.Read("a", () => throw new InvalidOperationException("Valid prefix must survive invalid length")).Rows.Single().ElementId, Is.EqualTo(1));
+                // No torn append writes an impossible length, so it is an anomaly, not a tail to cut off.
+                Assert.That(recovered.Stats.Discarded, Is.True);
+                Assert.That(File.Exists(path), Is.False);
+                Assert.That(recovered.Read("a", () => Sample(2)).Rows.Single().ElementId, Is.EqualTo(2));
             }
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }

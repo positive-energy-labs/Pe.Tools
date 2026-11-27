@@ -14,10 +14,12 @@ namespace Pe.Revit.Space;
 ///     One operation's buffered geometry pack and derived offset index. No geometry or native object is retained.
 ///     A link pack is keyed per element version, so it is reused across Revit restarts and link versions: a record
 ///     serves only the element whose live <c>VersionGuid</c> it was stored under. Any identity anomaly (checksum,
-///     decode, key, header or tripwire mismatch) discards the whole file (kaitpw, 2026-11-24).
+///     decode, key, header identity, record length or tripwire mismatch) discards the whole file (kaitpw, 2026-11-24).
 /// </summary>
-internal sealed class LinkedGeometryStore(string directory) : IDisposable {
-    private const int Schema = 3;
+/// <param name="directory">The pack's own directory, which holds <c>geometry.pack</c>.</param>
+/// <param name="identity">Written into the pack header and verified on open, so a pack serves only the identity it was built for.</param>
+internal sealed class LinkedGeometryStore(string directory, string identity = "") : IDisposable {
+    private const int Schema = 4;
     /// <summary>Bump whenever <see cref="Ingest" /> output changes: every stored record is then a different pack.</summary>
     private const string Representation = "medium-fine-symbol-v3";
     private const int PackMagic = 0x314B5047; // GPK1.
@@ -27,13 +29,15 @@ internal sealed class LinkedGeometryStore(string directory) : IDisposable {
     // Walden ARCH has 571,120 elements. ponytail: about 200 B of index per key (1M keys is about 200 MB while a pack is open);
     // byte-array keys would halve it if a pack ever holds that many.
     internal const int MaxIndexEntries = 1 << 20;
-    /// <summary>Packs whose tripwire ran in this process; it runs once per pack, before the pack's first hit.</summary>
-    internal static readonly HashSet<string> Witnessed = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Pack generations (the random header nonce) whose tripwire passed in this process. It runs once per generation,
+    ///     before its first hit; a pack discarded, retired or pruned and refilled at the same path is a new generation.</summary>
+    internal static readonly HashSet<string> Witnessed = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (long Offset, int Length)> _index = new(StringComparer.Ordinal);
     private FileStream? _stream;
     private SHA256? _hash;
     private bool _operation;
     private bool _unavailable;
+    private string _generation = "";
     /// <summary>A link pack's document version GUID this session: an element carrying it was touched in this open.</summary>
     private Guid? _session;
     internal sealed record Geometry(PrimRow[] Rows, Tri[] Triangles, Acquisition Acquisition);
@@ -47,13 +51,13 @@ internal sealed class LinkedGeometryStore(string directory) : IDisposable {
     // stale, because every record is keyed on its element's own VersionGuid. Swap this one line for the SDK Source.
     internal static string LinkSource(Document doc) => PeDocumentIdentity.KeyOf(doc).Value;
 
-    /// <summary>A loaded link's pack: one per Revit build, representation, link Source and placement. Rows are host-frame.</summary>
+    /// <summary>A loaded link's pack: one per Revit build, representation, link Source, open worksets and placement. Rows are host-frame.</summary>
     internal static LinkedGeometryStore? ForLink(Document doc, Transform transform) {
         try {
             if (!doc.IsLinked || doc.IsModified) return null;
             using var loaded = Document.GetDocumentVersion(doc);
-            var identity = $"{Schema}|{Representation}|{doc.Application.VersionNumber}|{doc.Application.VersionBuild}|link|{LinkSource(doc)}|{Placement(transform)}";
-            return new LinkedGeometryStore(Directory(identity)) { _session = loaded.VersionGUID };
+            var identity = $"{Schema}|{Representation}|{doc.Application.VersionNumber}|{doc.Application.VersionBuild}|link|{LinkSource(doc)}|{Worksets(doc)}|{Placement(transform)}";
+            return new LinkedGeometryStore(Directory(identity), identity) { _session = loaded.VersionGUID };
         } catch (Exception ex) {
             Log.Debug(ex, "Linked geometry cache identity unavailable; extracting current geometry");
             return null;
@@ -67,12 +71,17 @@ internal sealed class LinkedGeometryStore(string directory) : IDisposable {
             using var loaded = Document.GetDocumentVersion(doc);
             if (loaded.VersionGUID == Guid.Empty || loaded.NumberOfSaves < 1) return null;
             var identity = $"{Schema}|{Representation}|{doc.Application.VersionNumber}|{doc.Application.VersionBuild}|{generation}||{PeDocumentIdentity.SourceOf(doc).Value}|{loaded.VersionGUID:D}|{loaded.NumberOfSaves}|{Placement(Transform.Identity)}";
-            return new LinkedGeometryStore(Directory(identity));
+            return new LinkedGeometryStore(Directory(identity), identity);
         } catch (Exception ex) {
             Log.Debug(ex, "Host geometry cache identity unavailable; extracting current geometry");
             return null;
         }
     }
+
+    /// <summary>The link's open user worksets. A closed neighbour can change the join geometry of an element whose VersionGuid
+    ///     is kept, so another workset state opens another pack. UNPROVEN on Revit: no workshared link fixture has run it.</summary>
+    private static string Worksets(Document doc) => !doc.IsWorkshared ? "" : string.Join(",", new FilteredWorksetCollector(doc)
+        .OfKind(WorksetKind.UserWorkset).Where(w => w.IsOpen).Select(w => w.Id.IntegerValue).OrderBy(id => id));
 
     private static string Placement(Transform transform) => string.Join(",", new[] { transform.Origin, transform.BasisX, transform.BasisY, transform.BasisZ }
         .SelectMany(p => new[] { p.X, p.Y, p.Z }).Select(v => v.ToString("R", CultureInfo.InvariantCulture)));
@@ -90,7 +99,8 @@ internal sealed class LinkedGeometryStore(string directory) : IDisposable {
         try {
             System.IO.Directory.CreateDirectory(directory);
             this._hash = SHA256.Create();
-            this._stream = new FileStream(this.PackPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read, 65536);
+            // Delete sharing lets Discard rename a rejected pack while still holding it; no other process can write it meanwhile.
+            this._stream = new FileStream(this.PackPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete, 65536);
         } catch (Exception ex) {
             // Another process holding the pack is not an anomaly: this operation reads fresh.
             this._unavailable = true;
@@ -103,16 +113,23 @@ internal sealed class LinkedGeometryStore(string directory) : IDisposable {
             if (this._stream.Length == 0) {
                 this._stream.Position = 0;
                 using var writer = new BinaryWriter(this._stream, Encoding.UTF8, true);
-                writer.Write(PackMagic); writer.Write(Schema); writer.Flush();
+                writer.Write(PackMagic); writer.Write(Schema); writer.Write(identity); writer.Write(Guid.NewGuid().ToByteArray()); writer.Flush();
             } else if (this._stream.Length < 8 || reader.ReadInt32() != PackMagic || reader.ReadInt32() != Schema)
                 throw new InvalidDataException("Invalid geometry pack header");
-            long complete = 8;
-            this._stream.Position = complete;
+            this._stream.Position = 8;
+            if (reader.ReadString() != identity) throw new InvalidDataException("Geometry pack identity mismatch");
+            var nonce = reader.ReadBytes(16);
+            if (nonce.Length != 16) throw new InvalidDataException("Invalid geometry pack header");
+            this._generation = Key(nonce);
+            var complete = this._stream.Position;
             while (this._stream.Length - this._stream.Position >= RecordHeaderBytes) {
                 var key = reader.ReadBytes(32);
                 var length = reader.ReadInt32();
                 this._stream.Position += 32; // Payload checksum is verified only when this entry is read.
-                if (length < 1 || length + (long)RecordHeaderBytes > MaxEntryBytes || this._stream.Length - this._stream.Position < length) break;
+                if (length < 1 || length + (long)RecordHeaderBytes > MaxEntryBytes) throw new InvalidDataException("Impossible geometry record length");
+                // ponytail: only the last record can run past EOF, so that is a torn append. A middle length corrupted into a
+                // possible value that also runs past EOF looks the same; the records it hides are dropped, never served.
+                if (this._stream.Length - this._stream.Position < length) break;
                 var name = Key(key);
                 if (this._index.Count >= MaxIndexEntries && !this._index.ContainsKey(name)) throw new InvalidDataException("Geometry pack exceeds its index limit");
                 this._index[name] = (this._stream.Position, length);
@@ -121,10 +138,14 @@ internal sealed class LinkedGeometryStore(string directory) : IDisposable {
             }
             // Only a complete structural prefix is authoritative after an interrupted append. A torn tail is not an anomaly.
             if (complete != this._stream.Length) this._stream.SetLength(complete);
-            if (witness is not null && this._index.Count > 0 && Witnessed.Add(this.PackPath)) {
+            if (witness is not null && this._index.Count > 0 && !Witnessed.Contains(this._generation)) {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 try { this.Tripwire(witness); }
                 finally { this.Stats.TripwireMilliseconds = clock.Elapsed.TotalMilliseconds; }
+                // The pruning rule: a sample that is mostly dead records means the pack holds mostly old versions, so it is
+                // retired whole and refills with live ones. A full pack of live records stays and serves what it holds.
+                if (this.Stats.Dead * 2 > this.Stats.Sampled) { this.Retire(); return this; }
+                Witnessed.Add(this._generation);
             }
         } catch (Exception ex) {
             this.Discard(ex);
@@ -199,12 +220,9 @@ internal sealed class LinkedGeometryStore(string directory) : IDisposable {
             if (bytes.Length + RecordHeaderBytes > MaxEntryBytes) return;
             var append = this._stream!.Length;
             if (append + RecordHeaderBytes + bytes.Length > MaxStoreBytes || (this._index.Count >= MaxIndexEntries && !this._index.ContainsKey(name))) {
-                // ponytail: discard-when-full. Old element versions are dead records inside a live file, and compaction would
-                // visit every element. Ceiling: one cold read per link when its pack fills. Upgrade: keep records hit in the
-                // last N sessions through a hit-log sidecar.
+                // A full pack admits nothing new and keeps serving what it holds. It leaves through the tripwire's dead-majority
+                // retirement (Open), or Prune: 30 days unused, or least recently used past the 1 GiB store cap.
                 this.Stats.Full = true;
-                this.Close();
-                File.Delete(this.PackPath);
                 return;
             }
             this._stream.Position = append;
@@ -249,8 +267,36 @@ internal sealed class LinkedGeometryStore(string directory) : IDisposable {
 
     private void Discard(Exception exception) {
         this.Stats.Discarded = true;
+        StoredFile.Refuse(this.Remove(), StoredPolicy.Discard, "Geometry cache", exception);
+    }
+
+    /// <summary>Not an anomaly, so no notice: the pack leaves its path and is deleted.</summary>
+    private void Retire() {
+        this.Stats.Retired = true;
+        var path = this.Remove();
+        try { File.Delete(path); }
+        catch (Exception ex) { Log.Debug(ex, "Retired geometry pack delete ignored at {Path}", path); }
+    }
+
+    /// <summary>
+    ///     Takes the pack out of its path while this process still holds the write handle, so no other process can open what
+    ///     this one rejected: a rename to a unique tombstone or, when another handle blocks the rename, an empty file in place.
+    ///     Returns the path that now holds the rejected bytes.
+    /// </summary>
+    private string Remove() {
+        var path = this.PackPath;
+        if (this._stream is not null) {
+            var tombstone = $"{path}.{Guid.NewGuid():N}.rejected";
+            try {
+                File.Move(path, tombstone);
+                path = tombstone;
+            } catch (Exception ex) {
+                Log.Debug(ex, "Geometry pack rename refused at {Path}; emptying it in place", path);
+                this._stream.SetLength(0);
+            }
+        }
         this.Close();
-        StoredFile.Refuse(this.PackPath, StoredPolicy.Discard, "Geometry cache", exception);
+        return path;
     }
 
     private byte[] Digest(byte[] key, byte[] payload) {
@@ -335,9 +381,9 @@ internal sealed class LinkedGeometryStore(string directory) : IDisposable {
     /// <summary>One operation's reuse, reported per source in <see cref="GeometrySourceCost.Reuse" />.</summary>
     internal sealed class Counters {
         public int Hits, Misses, Appended, Volatile, Dead, Sampled, Mismatched;
-        public bool Discarded, Full;
+        public bool Discarded, Full, Retired;
         public double TripwireMilliseconds;
-        public GeometryReuse Report() => new(this.Hits, this.Misses, this.Appended, this.Volatile, this.Sampled, this.Dead, this.Mismatched, this.Discarded, this.Full) {
+        public GeometryReuse Report() => new(this.Hits, this.Misses, this.Appended, this.Volatile, this.Sampled, this.Dead, this.Mismatched, this.Discarded, this.Full, this.Retired) {
             TripwireMilliseconds = Math.Round(this.TripwireMilliseconds, 1)
         };
     }
