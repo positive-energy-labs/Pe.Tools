@@ -1,6 +1,7 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { HOST_CONTEXT_HEADER, HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import {
+  PE_AGENT_SHELL_VARIABLE,
   T3_CONTEXT_PATH,
   T3_CONTEXT_SECRET_HEADER,
   T3_CONTEXT_SECRET_VARIABLE,
@@ -32,9 +33,10 @@ vi.mock("./pea/index.ts", () => ({
 }));
 
 const host = "http://127.0.0.1:1234";
-const connect = async (provider: "codex" | "claude") => {
+const connect = async (provider?: "codex" | "claude") => {
+  vi.stubEnv(PE_AGENT_SHELL_VARIABLE, provider ? "t3" : undefined);
   vi.stubEnv(T3_PROVIDER_VARIABLE, provider);
-  vi.stubEnv(T3_CONTEXT_SECRET_VARIABLE, "fixture-secret");
+  vi.stubEnv(T3_CONTEXT_SECRET_VARIABLE, provider ? "fixture-secret" : undefined);
   vi.stubEnv("T3CODE_THREAD_ID", "T3-thread-from-env");
   vi.stubEnv(HOST_CONTEXT_VARIABLE, "operator-context");
   const [server, transport] = InMemoryTransport.createLinkedPair();
@@ -55,18 +57,35 @@ afterEach(() => {
 });
 
 test("a T3 shell without binding evidence refuses even an inherited operator context", async () => {
+  vi.stubEnv(PE_AGENT_SHELL_VARIABLE, "t3");
   vi.stubEnv("T3CODE_THREAD_ID", "T3-thread-from-env");
   vi.stubEnv(T3_CONTEXT_SECRET_VARIABLE, undefined);
   vi.stubEnv(HOST_CONTEXT_VARIABLE, "operator-context");
-  await expect(Promise.resolve().then(() => adoptTerminalContext())).rejects.toThrow(/T3/);
+  await expect(adoptTerminalContext()).rejects.toThrow(/T3/);
   expect(process.env[HOST_CONTEXT_VARIABLE]).toBeUndefined();
 });
 
 test("T3 shell stdio refuses an inherited operator context before opening a transport", async () => {
-  vi.stubEnv("T3CODE_THREAD_ID", "T3-thread-from-env");
+  vi.stubEnv(PE_AGENT_SHELL_VARIABLE, "t3");
   vi.stubEnv(T3_PROVIDER_VARIABLE, undefined);
   vi.stubEnv(HOST_CONTEXT_VARIABLE, "operator-context");
   await expect(startPeaMcp(host)).rejects.toThrow("A T3 shell cannot start pea mcp");
+});
+
+test("a desktop T3 Code thread keeps the operator context in shell and MCP calls", async () => {
+  vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
+    expect(new URL(input).pathname).toBe("/probe");
+    return Response.json({ context: new Headers(init?.headers).get(HOST_CONTEXT_HEADER) });
+  });
+  const client = await connect();
+  try {
+    await adoptTerminalContext();
+    expect((await client.callTool({ name: "probe" })).content).toEqual([
+      { type: "text", text: '{"context":"operator-context"}' },
+    ]);
+  } finally {
+    await client.close();
+  }
 });
 
 test("Codex calls bind both native IDs and concurrent calls keep their own context", async () => {

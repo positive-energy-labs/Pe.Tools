@@ -24,7 +24,7 @@ export {
 } from "./shared/host-config.ts";
 export { HostRpcCaller } from "./shared/host-rpc-caller.ts";
 export { startPeaMcp } from "./stdio.ts";
-export { T3_THREAD_VARIABLE } from "./t3-context.ts";
+export { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 export {
   ScriptingTools,
   bootstrapScriptWorkspace,

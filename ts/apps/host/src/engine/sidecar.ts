@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { isSea } from "node:sea";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
+import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 import { Effect, Schema } from "effect";
 
 const t3Version = "0.1.13";
@@ -49,7 +50,7 @@ function launch(baseDir: string, port: number, extraEnv: NodeJS.ProcessEnv) {
       CLAUDE_CONFIG_DIR: join(baseDir, "claude"),
     },
     extraEnv,
-    { T3CODE_HOME: baseDir, T3CODE_TELEMETRY_ENABLED: "false" },
+    { T3CODE_HOME: baseDir, T3CODE_TELEMETRY_ENABLED: "false", [PE_AGENT_SHELL_VARIABLE]: "t3" },
   );
   // Effect's child-process port at 4.0.2 has no IPC channel, which the Windows service Stop requires.
   const child = spawn(

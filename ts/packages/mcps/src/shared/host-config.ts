@@ -14,7 +14,7 @@ import {
   runtimeOwnerRejection,
 } from "@pe/host-contracts/service-identity";
 import { firstNonBlank } from "./cli-values.ts";
-import { T3_CONTEXT_SECRET_VARIABLE, T3_PROVIDER_VARIABLE } from "@pe/runtime/context";
+import { PE_AGENT_SHELL_VARIABLE } from "@pe/runtime/context";
 import { exchangeT3Context, T3_THREAD_VARIABLE, t3ExchangeCredential } from "../t3-context.ts";
 
 export { resolveLaneAndRoot } from "@pe/runtime/runtime-owner";
@@ -130,14 +130,10 @@ export function resolveWorkspaceKey(value?: string): string {
 }
 
 /**
- * T3 shells need their own run context. An operator terminal can adopt its host's human token.
+ * Pea agent shells need their own run context. An operator terminal can adopt its host's human token.
  */
 export async function adoptTerminalContext() {
-  if (
-    process.env[T3_THREAD_VARIABLE] !== undefined ||
-    process.env[T3_CONTEXT_SECRET_VARIABLE] !== undefined ||
-    process.env[T3_PROVIDER_VARIABLE] !== undefined
-  ) {
+  if (process.env[PE_AGENT_SHELL_VARIABLE] !== undefined) {
     delete process.env[HOST_CONTEXT_VARIABLE];
     const thread = process.env[T3_THREAD_VARIABLE]?.trim();
     const credential = t3ExchangeCredential();

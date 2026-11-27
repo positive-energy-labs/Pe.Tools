@@ -6,7 +6,7 @@ const { browser, adopt } = vi.hoisted(() => ({ browser: vi.fn(async () => {}), a
 vi.mock("@pe/browser/cli", () => ({ runBrowserCli: browser }));
 vi.mock("@pe/mcps", () => ({
   adoptTerminalContext: adopt,
-  T3_THREAD_VARIABLE: "T3CODE_THREAD_ID",
+  PE_AGENT_SHELL_VARIABLE: "PE_AGENT_SHELL",
   PeaCliCommands: class {
     commands() {
       return {};
@@ -21,8 +21,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-test("browser delegates the untouched CLI tail before terminal context adoption", async () => {
-  vi.stubEnv("T3CODE_THREAD_ID", undefined);
+test("browser delegates the untouched CLI tail in an operator T3 Code thread", async () => {
+  vi.stubEnv("T3CODE_THREAD_ID", "desktop-thread");
   const tail = [
     "session",
     "Runtime.evaluate",
@@ -39,8 +39,8 @@ test("browser delegates the untouched CLI tail before terminal context adoption"
   expect(getPeaCliCommandNames()).toContain("browser");
 });
 
-test("T3 shell browser refuses an inherited operator context before delegation", async () => {
-  vi.stubEnv("T3CODE_THREAD_ID", "thread");
+test("Pea agent shell browser refuses an inherited operator context before delegation", async () => {
+  vi.stubEnv("PE_AGENT_SHELL", "t3");
   vi.stubEnv(HOST_CONTEXT_VARIABLE, "operator-context");
   await expect(runPeaMain(["browser", "guide"])).rejects.toThrow(
     "A T3 shell cannot start pea browser",

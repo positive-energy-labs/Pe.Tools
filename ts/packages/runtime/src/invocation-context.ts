@@ -26,6 +26,8 @@ export const T3_CONTEXT_PATH = "/t3/context";
 export const T3_CONTEXT_SECRET_HEADER = "x-pe-t3-secret";
 export const T3_CONTEXT_SECRET_VARIABLE = "PE_T3_SIDECAR_SECRET";
 export const T3_PROVIDER_VARIABLE = "PE_T3_PROVIDER";
+// Codex shell policy excludes PE_T3_* and credential-like names.
+export const PE_AGENT_SHELL_VARIABLE = "PE_AGENT_SHELL";
 
 const context = new AsyncLocalStorage<InvocationContext>();
 export const invocationContext = () => context.getStore();

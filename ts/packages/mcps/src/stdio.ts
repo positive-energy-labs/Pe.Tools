@@ -4,7 +4,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { Server } from "@modelcontextprotocol/server";
 import { HOST_CONTEXT_HEADER, HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import { resolveHostBaseUrl } from "./shared/host-config.ts";
-import { T3_PROVIDER_VARIABLE, contextFetch } from "@pe/runtime/context";
+import { PE_AGENT_SHELL_VARIABLE, T3_PROVIDER_VARIABLE, contextFetch } from "@pe/runtime/context";
 import { Effect, Schema } from "effect";
 import {
   exchangeT3Context,
@@ -16,8 +16,9 @@ import {
 /** T3 stdio exchanges per-call evidence. External stdio initializes at the host's MCP door. */
 export async function startPeaMcp(hostBaseUrl?: string) {
   const context = process.env[HOST_CONTEXT_VARIABLE]?.trim();
-  const provider = process.env[T3_PROVIDER_VARIABLE];
-  if (!provider && process.env[T3_THREAD_VARIABLE] !== undefined)
+  const agentShell = process.env[PE_AGENT_SHELL_VARIABLE] !== undefined;
+  const provider = agentShell ? process.env[T3_PROVIDER_VARIABLE] : undefined;
+  if (agentShell && !provider)
     throw new T3ExchangeError({ message: "A T3 shell cannot start pea mcp. Use Pea's MCP tools." });
   if (!provider && !context) return startExternalMcp(hostBaseUrl);
   const base = hostBaseUrl ?? resolveHostBaseUrl();

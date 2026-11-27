@@ -171,7 +171,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           const text = params.input?.some(
             ({ type, url }) => type === "image" && url === fixtureImage,
           )
-            ? "PEA_FIXTURE_IMAGE"
+            ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
             : params.input?.some(({ text }) => text === "route-cutover-open")
               ? await openRoute(threadId, turn.id).catch(
                   (error) => `Fixture route command failed: ${error.message}`,

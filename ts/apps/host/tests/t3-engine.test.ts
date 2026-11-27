@@ -511,7 +511,7 @@ effectTest(
                 expect.objectContaining({ kind: "user", attachments: [staged.value], context }),
                 expect.objectContaining({
                   kind: "assistant",
-                  text: "PEA_FIXTURE_IMAGE",
+                  text: "PEA_FIXTURE_IMAGE shell=t3",
                 }),
               ]),
             );

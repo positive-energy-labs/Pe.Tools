@@ -8,7 +8,11 @@ import {
 import { checkoutLayout, sourceRootVariable } from "@pe/host-contracts/service-identity";
 import { firmHome } from "@pe/host-contracts/product-paths";
 import { hostOwnership } from "./host-ownership.ts";
-import { T3_CONTEXT_SECRET_VARIABLE, T3_PROVIDER_VARIABLE } from "@pe/runtime/context";
+import {
+  PE_AGENT_SHELL_VARIABLE,
+  T3_CONTEXT_SECRET_VARIABLE,
+  T3_PROVIDER_VARIABLE,
+} from "@pe/runtime/context";
 const CLAUDE_TOOLS = [
   "Bash",
   "PowerShell",
@@ -143,7 +147,7 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
     `command = ${JSON.stringify(pea.command)}`,
     `args = ${JSON.stringify(pea.args)}`,
     ...(input.sourceRoot ? [`cwd = ${JSON.stringify(input.sourceRoot)}`] : []),
-    `env_vars = ${JSON.stringify([T3_CONTEXT_SECRET_VARIABLE])}`,
+    `env_vars = ${JSON.stringify([T3_CONTEXT_SECRET_VARIABLE, PE_AGENT_SHELL_VARIABLE])}`,
     "startup_timeout_sec = 60",
     "",
     "[mcp_servers.pea.env]",
