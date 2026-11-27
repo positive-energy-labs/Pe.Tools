@@ -10,7 +10,7 @@ process.env.PE_TOOLS_PRODUCT_HOME = join(home, "product");
 delete process.env.PE_TOOLS_SHARED_ROOT;
 // A suite run from a T3 agent's shell inherits its run markers; spawned `pea` would then refuse
 // to act as the operator. Tests that exercise shell binding set these themselves.
-delete process.env.T3CODE_THREAD_ID;
+delete process.env.PE_AGENT_SHELL;
 delete process.env.PE_T3_SIDECAR_SECRET;
 process.env.LOCALAPPDATA = join(home, "local");
 // SDK known-folder discovery needs exclusive roots, not LOCALAPPDATA alone.

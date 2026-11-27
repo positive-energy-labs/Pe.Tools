@@ -1,9 +1,13 @@
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, matchesGlob } from "node:path";
 import { NodeFileSystem } from "@effect/platform-node";
 import { Effect, FileSystem } from "effect";
 import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
-import { T3_CONTEXT_SECRET_VARIABLE, T3_PROVIDER_VARIABLE } from "@pe/runtime/context";
+import {
+  PE_AGENT_SHELL_VARIABLE,
+  T3_CONTEXT_SECRET_VARIABLE,
+  T3_PROVIDER_VARIABLE,
+} from "@pe/runtime/context";
 import { expect, vi } from "vite-plus/test";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { effectTest } from "./effect-test.ts";
@@ -36,7 +40,12 @@ effectTest(
         ]);
         const [codex, mcp, settings] = files;
         expect(codex).toContain("[mcp_servers.pea]");
-        expect(codex).toContain(`env_vars = ["${T3_CONTEXT_SECRET_VARIABLE}"]`);
+        const shellPolicy = codex!.split("[shell_environment_policy]")[1]!.split("\n[")[0]!;
+        const excluded: string[] = JSON.parse(shellPolicy.match(/^exclude = (.+)$/m)![1]!);
+        expect(excluded.some((glob) => matchesGlob(PE_AGENT_SHELL_VARIABLE, glob))).toBe(false);
+        expect(codex).toContain(
+          `env_vars = ["${T3_CONTEXT_SECRET_VARIABLE}","${PE_AGENT_SHELL_VARIABLE}"]`,
+        );
         expect(codex).toContain(`${T3_PROVIDER_VARIABLE} = "codex"`);
         expect(codex).toContain('env_key = "OPENAI_API_KEY"');
         expect(JSON.parse(mcp!)).toMatchObject({
