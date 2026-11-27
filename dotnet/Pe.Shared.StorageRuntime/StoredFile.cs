@@ -62,6 +62,17 @@ public static class StoredFile {
         }
     }
 
+    /// <summary>A notice for a file this process holds without sharing, hashed from <paramref name="held" />.</summary>
+    public static void Note(string path, StoredPolicy policy, string place, Exception exception, Stream held, string? notices = null) {
+        try {
+            held.Position = 0;
+            using var sha = SHA256.Create();
+            NoteOrThrow(Path.GetFullPath(path), policy, place, exception.Message, Hex(sha.ComputeHash(held)), notices);
+        } catch (Exception) {
+            // The notice feed cannot report its own write failure or stop a stored-file reader (ADR 0039).
+        }
+    }
+
     /// <summary>
     ///     ADR 0057 rule 3: keeps the original, then posts its one notice. Either failure throws, so the caller
     ///     replaces nothing. A notice already in the feed is not posted again.
@@ -103,8 +114,10 @@ public static class StoredFile {
 
     private static string Hash(byte[] bytes) {
         using var sha = SHA256.Create();
-        return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+        return Hex(sha.ComputeHash(bytes));
     }
+
+    private static string Hex(byte[] digest) => BitConverter.ToString(digest).Replace("-", "").ToLowerInvariant();
 
     private static void NoteOrThrow(string path, StoredPolicy policy, string place, string message, string? hash, string? notices, string? documentKey = null) {
         notices ??= Path.Combine(ProductRuntimeLayout.Current.State.RootPath, ProductPathNames.StoredNoticesFileName);
