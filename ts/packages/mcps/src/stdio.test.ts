@@ -36,6 +36,7 @@ const connect = async (provider: "codex" | "claude") => {
   vi.stubEnv(T3_PROVIDER_VARIABLE, provider);
   vi.stubEnv(T3_CONTEXT_SECRET_VARIABLE, "fixture-secret");
   vi.stubEnv("T3CODE_THREAD_ID", "T3-thread-from-env");
+  vi.stubEnv(HOST_CONTEXT_VARIABLE, "operator-context");
   const [server, transport] = InMemoryTransport.createLinkedPair();
   wire.transport = server;
   await startPeaMcp(host);
@@ -59,6 +60,13 @@ test("a T3 shell without binding evidence refuses even an inherited operator con
   vi.stubEnv(HOST_CONTEXT_VARIABLE, "operator-context");
   await expect(Promise.resolve().then(() => adoptTerminalContext())).rejects.toThrow(/T3/);
   expect(process.env[HOST_CONTEXT_VARIABLE]).toBeUndefined();
+});
+
+test("T3 shell stdio refuses an inherited operator context before opening a transport", async () => {
+  vi.stubEnv("T3CODE_THREAD_ID", "T3-thread-from-env");
+  vi.stubEnv(T3_PROVIDER_VARIABLE, undefined);
+  vi.stubEnv(HOST_CONTEXT_VARIABLE, "operator-context");
+  await expect(startPeaMcp(host)).rejects.toThrow("A T3 shell cannot start pea mcp");
 });
 
 test("Codex calls bind both native IDs and concurrent calls keep their own context", async () => {

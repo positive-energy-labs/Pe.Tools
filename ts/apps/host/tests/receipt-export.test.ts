@@ -1,5 +1,5 @@
 import { SessionView } from "@pe/agent-contracts/pea-session";
-import { Schema } from "effect";
+import { DateTime, Schema } from "effect";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
@@ -366,7 +366,7 @@ test("thread and update adapters keep opaque joins and honest endings", async ()
   }
 });
 
-test("replaying a T3 run after host restart keeps its original committed receipts", async () => {
+test("replaying a T3 run before and after compaction leaves its committed receipts unchanged", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pe-export-restart-"));
   const path = join(dir, "journal.json");
   const open = (processSessionId: string) => {
@@ -392,6 +392,20 @@ test("replaying a T3 run after host restart keeps its original committed receipt
     recordSessionRuns(restarted.exporter, view);
     await restarted.exporter.close();
     expect(await restarted.journal.read({ kinds: ["turn"] })).toEqual(committed);
+    await restarted.journal.close();
+
+    // A torn tail forces a reload compaction, which prunes mappings not named by a receipt join.
+    const torn = readFileSync(path, "utf8") + "{";
+    writeFileSync(path, torn);
+    const compacted = open(randomUUID());
+    expect(await compacted.journal.read({ kinds: ["turn"] })).toEqual(committed);
+    const bytes = readFileSync(path, "utf8");
+    expect(bytes).not.toBe(torn);
+    expect(bytes.endsWith("\n")).toBe(true);
+    recordSessionRuns(compacted.exporter, view);
+    await compacted.exporter.close();
+    expect(await compacted.journal.read({ kinds: ["turn"] })).toEqual(committed);
+    expect(readFileSync(path, "utf8")).toBe(bytes);
     expect(warning).not.toHaveBeenCalledWith(
       "Session run receipts could not be recorded",
       expect.anything(),
@@ -400,17 +414,48 @@ test("replaying a T3 run after host restart keeps its original committed receipt
       ({ body }) => body.kind === "turn" && body.phase === "started",
     )!;
     await expect(
-      restarted.journal.recordRunFact(
+      compacted.journal.recordRunFact(
         { kind: "turn", phase: "started" },
         original.join,
         original.stamp,
         { id: original.id, at: new Date(Date.parse(original.at) + 1).toISOString() },
       ),
     ).rejects.toThrow("Receipt id conflicts with its committed fact");
-    expect(await restarted.journal.read({ kinds: ["turn"] })).toEqual(committed);
+    expect(await compacted.journal.read({ kinds: ["turn"] })).toEqual(committed);
   } finally {
     warning.mockRestore();
     rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test("a conflicting run fact is reported and later runs still record", async () => {
+  const f = fixture();
+  const warning = vi.spyOn(console, "warn");
+  try {
+    const view = sentSession();
+    const run = view.runs[0]!;
+    recordSessionRuns(f.exporter, view);
+    await expect.poll(async () => (await f.journal.read({ kinds: ["turn"] })).length).toBe(2);
+    const committed = await f.journal.read({ kinds: ["turn"] });
+    const later = { ...run, ref: { ...run.ref, turn: "later" } };
+    recordSessionRuns(f.exporter, {
+      ...view,
+      runs: [{ ...run, startedAt: DateTime.add(run.startedAt!, { seconds: 1 }) }, later],
+    });
+    await f.exporter.close();
+    const rows = await f.journal.read({ kinds: ["turn"] });
+    expect(rows).toHaveLength(4);
+    expect(rows.slice(0, 2)).toEqual(committed);
+    expect(rows.slice(2).map(({ join }) => join.turnId)).toEqual(
+      Array(2).fill(await f.journal.opaqueId("turn", `${later.ref.thread}:${later.ref.turn}`)),
+    );
+    expect(warning).toHaveBeenCalledExactlyOnceWith(
+      "Session run receipts could not be recorded",
+      expect.objectContaining({ message: "Receipt id conflicts with its committed fact" }),
+    );
+  } finally {
+    warning.mockRestore();
+    await f.close();
   }
 });
 

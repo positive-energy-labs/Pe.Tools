@@ -75,7 +75,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   const phases = new Map<string, Phase>();
   const codex = new Map<string, RunRef | null>();
   const claude = new Map<string, RunRef | null>();
-  const shellRuns = new Map<string, RunRef | null>();
+  const activeRuns = new Map<string, Map<string, RunRef>>();
   const contexts = new Map<string, { readonly ref: RunRef; readonly token: string }>();
   let ended = false;
   let changed = Deferred.makeUnsafe<void>();
@@ -139,9 +139,17 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
       phases.set(id, phase);
       const ended = closed[phase];
       if (ended) registry.close(ref, ended);
+      const active = activeRuns.get(ref.thread);
+      if (ended || phase === "queued") {
+        active?.delete(id);
+        if (active?.size === 0) activeRuns.delete(ref.thread);
+      } else if (active) {
+        active.set(id, ref);
+      } else {
+        activeRuns.set(ref.thread, new Map([[id, ref]]));
+      }
     }
     if (event.codex) index(codex, key(event.codex), ref);
-    if (phase !== "queued") index(shellRuns, ref.thread, ref);
   };
   const receive = (event: RunBindingEvent) => {
     apply(event);
@@ -165,23 +173,29 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   const awaitRun = Effect.fn("T3.awaitToolRun")(function* (
     evidence: Exclude<T3ContextRequest, { kind: "claude-startup" }>,
   ) {
-    const lookup = () => {
-      switch (evidence.kind) {
-        case "codex":
-          return codex.get(key(evidence));
-        case "claude":
-          return claude.get(key({ thread: evidence.thread, turn: evidence.toolUse }));
-        case "shell":
-          // The pin supplies a thread id only. Never let a shell left by one run bind to another.
-          return shellRuns.get(evidence.thread);
-      }
-    };
+    if (evidence.kind === "shell") {
+      // Thread and secret attribute cooperative full-access calls, not hostile local callers.
+      // Native subagent shells inherit the parent binding and its Stop fence.
+      const active = activeRuns.get(evidence.thread);
+      if (active && active.size > 1)
+        return yield* refused(
+          "run.none",
+          "More than one run matches this call. Use Pea's MCP tools.",
+        );
+      const ref = active?.values().next().value;
+      if (!ref) return yield* refused("run.none", "No active T3 run matches this shell.");
+      return ref;
+    }
+    const [aliases, alias] =
+      evidence.kind === "codex"
+        ? [codex, key(evidence)]
+        : [claude, key({ thread: evidence.thread, turn: evidence.toolUse })];
     // A tools/call can arrive before its provider item reaches the feed. Await changes to the
     // projection for a bounded interval. The HTTP request owns the wait and its interruption.
     while (!ended) {
       if (evidence.kind === "claude" && deleted.has(evidence.thread))
         return yield* refused("run.closed", "This T3 thread was deleted.");
-      const ref = lookup();
+      const ref = aliases.get(alias);
       if (ref === null)
         return yield* refused(
           "run.none",

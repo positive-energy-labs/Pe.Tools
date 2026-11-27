@@ -242,7 +242,7 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
   }).pipe(Effect.provide(RunRegistry.layer)),
 );
 
-effectTest("thread-only shell evidence binds a sole run and cannot attach to its successor", () =>
+effectTest("shell calls bind the second run and refuse overlapping or settled runs", () =>
   Effect.gen(function* () {
     const source = fakeFeed(lineage(root.thread, null), running(root));
     const binding = yield* attachRunBinding(source.feed, secret);
@@ -257,6 +257,16 @@ effectTest("thread-only shell evidence binds a sole run and cannot attach to its
       failure: { code: "run.closed" },
     });
     source.publish(running(later));
+    expect(yield* Effect.result(shell())).toMatchObject({
+      _tag: "Failure",
+      failure: { code: "run.none" },
+    });
+    source.publish({ kind: "run", ref: root, phase: "interrupted" });
+    const second = yield* shell();
+    expect(callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: second.context })).toMatchObject({
+      caller: { run: later },
+    });
+    source.publish({ kind: "run", ref: later, phase: "completed" });
     expect(yield* Effect.result(shell())).toMatchObject({
       _tag: "Failure",
       failure: { code: "run.none" },

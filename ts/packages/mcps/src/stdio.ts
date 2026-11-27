@@ -17,6 +17,8 @@ import {
 export async function startPeaMcp(hostBaseUrl?: string) {
   const context = process.env[HOST_CONTEXT_VARIABLE]?.trim();
   const provider = process.env[T3_PROVIDER_VARIABLE];
+  if (!provider && process.env[T3_THREAD_VARIABLE] !== undefined)
+    throw new T3ExchangeError({ message: "A T3 shell cannot start pea mcp. Use Pea's MCP tools." });
   if (!provider && !context) return startExternalMcp(hostBaseUrl);
   const base = hostBaseUrl ?? resolveHostBaseUrl();
   const server = await createPeaMcpServer(

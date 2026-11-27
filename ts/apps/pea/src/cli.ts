@@ -2,6 +2,7 @@ import { cli, define } from "gunshi";
 import { renderUsage } from "gunshi/renderer";
 import {
   PeaCliCommands,
+  T3_THREAD_VARIABLE,
   adoptTerminalContext,
   discoverHostBaseUrl,
   resolveWorkspaceKey,
@@ -11,6 +12,8 @@ import {
 
 export async function runPeaMain(args = process.argv.slice(2)): Promise<void> {
   if (args[0] === "browser") {
+    if (process.env[T3_THREAD_VARIABLE] !== undefined)
+      throw Error("A T3 shell cannot start pea browser. Use Pea's MCP tools.");
     await (await import("@pe/browser/cli")).runBrowserCli(args.slice(1), "pea browser");
     return;
   }
