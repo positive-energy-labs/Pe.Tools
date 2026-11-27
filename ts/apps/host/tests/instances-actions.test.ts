@@ -263,7 +263,8 @@ async function setup(
           documents: census.documents.map((id) => ({
             openId: id,
             title: id,
-            isModified: census.modified,
+            // The CLI's own spelling: CLR names on the nested stamp.
+            stamp: census.modified === null ? null : { Saves: 0, IsModified: census.modified },
             isFamily: census.family,
           })),
         },
@@ -1553,7 +1554,7 @@ test.each(Object.keys(discardDoors))(
     expect("error" in row && row.error).toMatch(/^Held, not done/);
     expect("error" in row && row.error).not.toMatch(/refus|reject|declin|denied/i);
     expect(sdkActs(f)).toEqual([]);
-    // An `isModified` that cannot be read is held too.
+    // A stamp that cannot be read is held too.
     f.census.modified = null;
     expect(await f.invoke(key, discardDoors[key]!, "agent")).toMatchObject({
       state: "failed",

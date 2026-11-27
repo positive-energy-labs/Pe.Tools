@@ -81,7 +81,9 @@ const docs: DocListResult = {
       openId: "sdk-open",
       title: "Model",
       path: null,
-      isModified: false,
+      stamp: null,
+      source: null,
+      hosts: null,
       isActive: true,
       key: null,
       fence: null,
@@ -541,15 +543,20 @@ test("SDK adapter uses the all-row census and pid document read, refusing a diff
     expect(sdkRun).toHaveBeenLastCalledWith(["doc", "list", "--pid", "42", "--json"]);
     const key = "project:unsaved:one";
     const rawFence = { IncarnationId: "sdk-incarnation", OpenId: "sdk-open", KeyEpoch: 1 };
+    const rawStamp = { Saves: 3, IsModified: true };
     sdkRun.mockResolvedValueOnce(
       envelope(
-        { ...docs, documents: [{ ...docs.documents[0], key, fence: rawFence }] },
+        { ...docs, documents: [{ ...docs.documents[0], key, fence: rawFence, stamp: rawStamp }] },
         row.process,
       ),
     );
     expect(await settle(sources.documents(row.process))).toMatchObject({
       documents: [
-        { key, fence: { incarnationId: "sdk-incarnation", openId: "sdk-open", keyEpoch: 1 } },
+        {
+          key,
+          fence: { incarnationId: "sdk-incarnation", openId: "sdk-open", keyEpoch: 1 },
+          stamp: { saves: 3, isModified: true },
+        },
       ],
     });
     sdkRun.mockResolvedValueOnce(

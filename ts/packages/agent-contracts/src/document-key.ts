@@ -70,11 +70,19 @@ export const liveDocumentSchema = z
     centralPath: z.string().nullable(),
     window: z.enum(["windowed", "headless"]).nullable(),
     isActive: z.boolean(),
-    isModified: z.boolean(),
+    // beta.227: the model the bytes descend from, the save count and modified flag, and the documents
+    // that load this one. A non-empty `hosts` is a loaded link, read-only through its hosts.
+    source: documentKeySchema,
+    stamp: z.strictObject({ saves: z.int().nonnegative(), isModified: z.boolean() }).readonly(),
+    hosts: z.array(documentKeySchema).readonly(),
     changeRevision: z.int().nonnegative(),
   })
   .readonly();
 export type LiveDocument = z.infer<typeof liveDocumentSchema>;
+
+/** Does a document row hold unsaved work? An absent or unread stamp counts as unsaved (fail closed). */
+export const unsaved = (doc: { readonly stamp?: { readonly isModified: boolean } | null }) =>
+  doc.stamp?.isModified !== false;
 
 export type DocumentResolutionRefusal = "document-closed" | "ambiguous" | "stale-fence";
 export type DocumentResolution =

@@ -77,7 +77,12 @@ import {
 } from "./acquisition.ts";
 
 import { resolveStartProject } from "./session-route.ts";
-import { readMachineSession, receiptProcessOf, withinLifecycleCensus } from "./machine.ts";
+import {
+  cliStamp,
+  readMachineSession,
+  receiptProcessOf,
+  withinLifecycleCensus,
+} from "./machine.ts";
 import { downloadCloudVersion } from "./cloud-version.ts";
 import {
   readSdk,
@@ -284,7 +289,11 @@ async function listDocuments(
     envelope.resolved.processStartUtc !== process.processStartUtc
   )
     throw refused("The SDK cannot list the documents of the original process");
-  return envelope.result.documents;
+  // The CLI writes the stamp with CLR names; one that does not decode is unread, so the guard holds.
+  return envelope.result.documents.map((doc) => ({
+    ...doc,
+    stamp: cliStamp.safeParse(doc.stamp ?? null).data ?? null,
+  }));
 }
 
 const lifecycleTargetSchema = z.strictObject({
@@ -445,7 +454,7 @@ async function bindControl(
     signal,
   );
   if (!target) throw refused("The original SDK process is unavailable");
-  // The guards' evidence is the SDK's own `doc list`: the session census carries no `isModified`.
+  // The guards' evidence is the SDK's own `doc list`: the session census carries no stamp.
   // A list that cannot be read stands as one unread document, so the act is held.
   if (guards(ctx.caller))
     guard(
@@ -1201,7 +1210,8 @@ function cleanupCommand(read: SdkReceiptReader, peaWork: string) {
           const origin = acquired.intent.document?.origin;
           const saved = acquired.handover ? acquired.handover.work : acquired.baseline;
           const changed =
-            held?.isModified ||
+            // An unread stamp counts as changed (fail closed).
+            (held && held.stamp?.isModified !== false) ||
             (origin &&
               "work" in origin &&
               saved &&

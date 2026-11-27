@@ -71,7 +71,9 @@ test("roster and lineage decode an unsaved key and its first Save As", () => {
     centralPath: null,
     window: "windowed",
     isActive: true,
-    isModified: true,
+    source: key,
+    stamp: { saves: 0, isModified: true },
+    hosts: [],
     changeRevision: 0,
   };
   expect(liveDocumentSchema.parse(rosterRow)).toEqual(rosterRow);
