@@ -2,6 +2,7 @@ import {
   type AgentHandle,
   type AssetPort,
   MessageDraft,
+  type ModelChoice,
   QueuedRef,
   type QueueDestination,
   type SessionRef,
@@ -15,7 +16,13 @@ const Draft = Schema.Struct({ normal: Editor, edit: Schema.optionalKey(Edit) });
 type Draft = typeof Draft.Type;
 type Editor = typeof Editor.Type;
 export type DraftKey = { session: SessionRef } | { local: string };
-type AgentActs = "send" | "cancel" | "editQueued" | "promoteQueued";
+type AgentActs =
+  | "send"
+  | "cancel"
+  | "editQueued"
+  | "promoteQueued"
+  | "setDefaultModel"
+  | "setSessionModel";
 type PromisePort<T, K extends keyof T> = {
   [P in K]: T[P] extends (input: infer I) => Effect.Effect<infer O>
     ? (input: I) => Promise<O>
@@ -23,6 +30,7 @@ type PromisePort<T, K extends keyof T> = {
 };
 type Intent =
   | { kind: "patch"; value: Partial<MessageDraft>; revision: string }
+  | { kind: "chooseModel"; choice: ModelChoice }
   | { kind: "stage"; files: readonly File[] }
   | { kind: "submit"; alternate: boolean }
   | { kind: "stop" | "discardEdit" | "recoverEdit" }
@@ -133,7 +141,7 @@ export function createComposer(deps: {
           : primary === "stop"
             ? undefined
             : slot.pending
-              ? "Waiting for the host to accept the message"
+              ? "Waiting for the host"
               : slot.staging
                 ? "Staging attachments"
                 : !hasContent(current)
@@ -150,6 +158,7 @@ export function createComposer(deps: {
       error: slot.error,
       rowError: slot.rowError,
       pending: Boolean(slot.pending),
+      canChooseModel: !slot.pending && ("local" in key || session !== undefined),
       staging: Boolean(slot.staging),
       canRecover: consumed && !hasContent(normal),
       promoteTo: destination(session, slot),
@@ -209,6 +218,16 @@ export function createComposer(deps: {
     const current = edit ?? normal;
     const row = "id" in intent ? session?.queue.find(({ id }) => id === intent.id) : undefined;
     switch (intent.kind) {
+      case "chooseModel":
+        if (view(key, false).canChooseModel)
+          return run(slot, "pending", async () => {
+            requireAccepted(
+              "session" in key
+                ? await deps.agent.setSessionModel({ session: key.session, ...intent.choice })
+                : await deps.agent.setDefaultModel(intent.choice),
+            );
+          });
+        return;
       case "patch":
         if (current.revision === intent.revision) patch(key, slot, intent.value);
         return;

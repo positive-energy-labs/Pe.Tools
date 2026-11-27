@@ -1,14 +1,26 @@
 import { createHash, randomUUID } from "node:crypto";
 import { normalize } from "node:path";
-import { Clock, Deferred, Effect, FiberSet, Schema, type Scope, Stream } from "effect";
+import {
+  Clock,
+  DateTime,
+  Deferred,
+  Effect,
+  FiberSet,
+  Result,
+  Schema,
+  type Scope,
+  Stream,
+} from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import {
   QueuedRef,
   SessionRef,
   type AgentHandle,
+  type AgentModels,
   type AssetPort,
   type AssetRef,
   type MessageDraft,
+  type ModelChoice,
   type Outcome,
   type RunRef,
   type SessionRow,
@@ -174,6 +186,20 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
   const threads = new Map<SessionRef, typeof Wire.ShellThread.Type>();
   const projects = new Map<string, typeof Wire.Project.Type>();
+  const projectObservers = new Set<() => void>();
+  const workspaceProject = () =>
+    [...projects.values()].find(({ workspaceRoot }) =>
+      samePath(workspaceRoot, options.workspaceRoot),
+    );
+  const projectChanged = () => {
+    for (const emit of projectObservers) emit();
+  };
+  const rememberProject = (project: typeof Wire.Project.Type) => {
+    const current = projects.get(project.id);
+    if (current && DateTime.isGreaterThan(current.updatedAt, project.updatedAt)) return;
+    projects.set(project.id, project);
+    projectChanged();
+  };
   const rosterObservers = new Set<Observed<readonly SessionRow[]>>();
   let shellSequence: number | undefined;
   let rosterReady = false;
@@ -192,6 +218,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       for (const item of [...frame.snapshot.threads, ...frame.snapshot.archivedThreads])
         threads.set(item.id, item);
       for (const project of frame.snapshot.projects) projects.set(project.id, project);
+      projectChanged();
       shellSequence = frame.snapshot.snapshotSequence;
       rosterReady = true;
       broadcast();
@@ -209,10 +236,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           broadcast();
           break;
         case "project.updated":
-          projects.set(frame.project.id, frame.project);
+          rememberProject(frame.project);
           break;
         case "project.removed":
           projects.delete(frame.projectId);
+          projectChanged();
           break;
       }
     }
@@ -445,9 +473,76 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     };
   };
 
+  const defaultModel = () => workspaceProject()?.defaultModelSelection ?? options.model;
+  const catalog = () =>
+    rpc.subscribeServerConfig({ workspaceSnapshotsOnDemand: true }).pipe(
+      Stream.filterMap((frame) => {
+        const providers =
+          frame.type === "snapshot"
+            ? frame.config.providers
+            : frame.type === "providerStatuses"
+              ? frame.payload.providers
+              : undefined;
+        if (!providers) return Result.failVoid;
+        return Result.succeed(
+          providers
+            .filter(({ enabled }) => enabled)
+            .flatMap((provider) =>
+              provider.models.map(({ slug, name }) => ({
+                instanceId: provider.instanceId,
+                provider: provider.displayName ?? provider.instanceId,
+                model: slug,
+                label: name,
+                enabled: provider.availability !== "unavailable",
+              })),
+            ),
+        );
+      }),
+    );
+
+  const observeModels = (emit: Observed<AgentModels>) => {
+    let models: AgentModels["models"] | undefined;
+    const publish = () => {
+      const selection = defaultModel();
+      if (models) emit({ models, ...(selection ? { defaultModel: selection } : {}) });
+    };
+    projectObservers.add(publish);
+    const fiber = observe(
+      catalog().pipe(
+        Stream.runForEach((next) =>
+          Effect.sync(() => {
+            models = next;
+            publish();
+          }),
+        ),
+        Effect.catch(() =>
+          Effect.sync(() => {
+            models = undefined;
+            emit({ error: "The model catalog is unavailable" });
+          }),
+        ),
+        Effect.andThen(waitBeforeRetry),
+        Effect.forever,
+      ),
+    );
+    return () => {
+      projectObservers.delete(publish);
+      fiber.interruptUnsafe();
+    };
+  };
+  const availableModel = Effect.fn("T3Engine.availableModel")(function* (choice: ModelChoice) {
+    const models = yield* catalog().pipe(Stream.runHead, Effect.timeout("10 seconds"));
+    return (
+      models._tag === "Some" &&
+      models.value.some(
+        (row) => row.enabled && row.instanceId === choice.instanceId && row.model === choice.model,
+      )
+    );
+  });
+
   const ensureProject = Effect.fn("T3Engine.ensureProject")(function* () {
-    for (const project of projects.values())
-      if (samePath(project.workspaceRoot, options.workspaceRoot)) return project;
+    const existing = workspaceProject();
+    if (existing) return existing;
     const id = stableId("Pea workspace", normalize(options.workspaceRoot));
     const project = yield* rpc["projects.mutate"]({
       type: "project.create",
@@ -457,8 +552,39 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       workspaceRoot: options.workspaceRoot,
       createWorkspaceRootIfMissing: true,
     }).pipe(Effect.timeout("10 seconds"));
-    projects.set(project.id, project);
+    rememberProject(project);
     return project;
+  });
+
+  const setDefaultModel = Effect.fn("T3Engine.setDefaultModel")(function* (choice: ModelChoice) {
+    if (!(yield* availableModel(choice)))
+      return refuse("refused", "This model is no longer offered");
+    const project = yield* ensureProject();
+    const updated = yield* rpc["projects.mutate"]({
+      type: "project.update",
+      commandId: randomUUID(),
+      projectId: project.id,
+      defaultModelSelection: choice,
+    }).pipe(Effect.timeout("10 seconds"));
+    rememberProject(updated);
+    return ok(choice);
+  });
+
+  const setSessionModel = Effect.fn("T3Engine.setSessionModel")(function* ({
+    session,
+    ...choice
+  }: Parameters<AgentHandle["setSessionModel"]>[0]) {
+    const state = yield* view(session);
+    if (state.archived) return refuse("closed", "The session is archived");
+    if (!(yield* availableModel(choice)))
+      return refuse("refused", "This model is no longer offered");
+    yield* dispatch({
+      type: "thread.model-selection.set",
+      commandId: randomUUID(),
+      threadId: session,
+      modelSelection: choice,
+    });
+    return ok(choice);
   });
 
   const send = Effect.fn("T3Engine.send")(function* (input: Parameters<AgentHandle["send"]>[0]) {
@@ -486,9 +612,9 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     };
     if (!input.session || !state) {
       const project = yield* ensureProject();
-      const modelSelection = options.model ?? project.defaultModelSelection;
+      const modelSelection = project.defaultModelSelection ?? options.model;
       if (!modelSelection)
-        return refuse("refused", "Pick a model in settings before starting a session.");
+        return refuse("refused", "Choose a model in the composer before starting a session.");
       const launched = yield* rpc["orchestration.launchThread"]({
         commandId,
         threadId: stableId("session", commandId),
@@ -748,6 +874,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         }),
       ),
     fork: (input) => act(forkSession(input)),
+    setDefaultModel: (input) => act(setDefaultModel(input)),
+    setSessionModel: (input) => act(setSessionModel(input)),
     editQueued: (input) => act(editQueued(input)),
     promoteQueued: (input) => act(promoteQueued(input)),
   };
@@ -758,6 +886,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     handle,
     assets,
     observeSession,
+    observeModels,
     settings: rpc.settings,
     pid: sidecar.pid,
     origin: sidecar.origin,

@@ -119,7 +119,6 @@ export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
             {session?.title ?? (ref ? "Reading thread" : "New thread")}
           </span>
           {phase ? <span role="status">{phase}</span> : null}
-          {session?.model.model ? <span>{session.model.model}</span> : null}
           {reading.state === "stale" ? (
             <span role="status">Session reading disconnected</span>
           ) : null}
@@ -178,6 +177,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatHandle }) {
             session={session}
             messages={switching ? undefined : messages}
             fixture={!remote}
+            draft={!ref}
             target={typeof target === "string" ? target : undefined}
             prompt={typeof prompt === "string" ? prompt : undefined}
           />

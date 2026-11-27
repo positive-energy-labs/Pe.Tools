@@ -30,6 +30,8 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
   const cells = new Map<string, string>();
   const agent = {
     send: vi.fn<Deps["agent"]["send"]>().mockResolvedValue(accepted),
+    setDefaultModel: vi.fn<Deps["agent"]["setDefaultModel"]>(),
+    setSessionModel: vi.fn<Deps["agent"]["setSessionModel"]>(),
     cancel: vi
       .fn<Deps["agent"]["cancel"]>()
       .mockResolvedValue({ ok: true, value: { stopped: [run] } }),

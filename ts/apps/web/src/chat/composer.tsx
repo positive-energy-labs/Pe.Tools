@@ -14,6 +14,7 @@ import type { ChatMessage } from "#/workbench/transcript";
 import { AssetReel, referModel, threadAssets } from "./asset-reel";
 import type { ChatDraft } from "#/workbench/prompt";
 import { OpenDocument } from "./composer-open";
+import { ComposerModel } from "./composer-model";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
 import { chatReading, type ChatHandle } from "./owner-ports";
@@ -30,6 +31,7 @@ export function ComposerDrawing({
   session,
   messages,
   fixture,
+  draft: isNew,
   target,
   prompt,
 }: {
@@ -38,6 +40,7 @@ export function ComposerDrawing({
   session?: SessionView;
   messages?: ChatMessage[];
   fixture: boolean;
+  draft: boolean;
   target?: string;
   prompt?: string;
 }) {
@@ -244,6 +247,14 @@ export function ComposerDrawing({
                 onPick={changeTargets}
               />
               <OpenDocument />
+              {!fixture ? (
+                <ComposerModel
+                  session={session}
+                  isNew={isNew}
+                  disabled={!view.canChooseModel}
+                  onPick={(choice) => dispatch({ kind: "chooseModel", choice })}
+                />
+              ) : null}
             </>
           }
           attach={

@@ -124,6 +124,23 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply({ account: { type: "apiKey" }, requiresOpenaiAuth: false });
       break;
     case "model/list":
+      reply({
+        data: [
+          { model: "o4-mini", displayName: "Fixture Mini" },
+          { model: "fixture-alternate", displayName: "Fixture Alternate" },
+        ].map(({ model, displayName }) => ({
+          id: model,
+          model,
+          displayName,
+          description: displayName,
+          hidden: false,
+          isDefault: model === "o4-mini",
+          defaultReasoningEffort: "medium",
+          supportedReasoningEfforts: [],
+        })),
+        nextCursor: null,
+      });
+      break;
     case "skills/list":
       reply({ data: [], nextCursor: null });
       break;
