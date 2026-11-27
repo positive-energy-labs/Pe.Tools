@@ -18,7 +18,7 @@ import {
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
 
 import { Button } from "./button";
-import { earMove, move } from "./move";
+import { move, piece } from "./move";
 import { PaneEar } from "./pane-ear";
 import { tv } from "../../lib/tv";
 import { TooltipHint } from "./tooltip";
@@ -588,8 +588,7 @@ export function PaneSplit({
         side={edge}
         split={id}
         folded={hidden !== null}
-        style={earMove(id + "-" + edge)}
-        onPress={() => move("unfold", () => (hidden ? expand(edge) : state.fold(edge)))}
+        onPress={() => void move("unfold", () => (hidden ? expand(edge) : state.fold(edge)))}
       />
     );
     return { ...passed, [edge]: [...passed[edge], ear] };
@@ -679,6 +678,9 @@ export function PaneSplit({
         )}
         <div
           data-pane-side={side}
+          // A column that folds to an ear unfolds out of it and is the ear's home piece.
+          {...(resize?.collapse?.[side] &&
+            piece(`pane:${id}-${side}`, { travel: "reveal", home: `ear:${id}-${side}` }))}
           data-surface={
             bothSides &&
             !ground &&

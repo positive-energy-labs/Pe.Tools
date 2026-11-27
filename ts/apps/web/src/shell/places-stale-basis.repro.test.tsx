@@ -9,6 +9,7 @@ import { searchCodec } from "#/route/address-transport";
 import { ShellKernelRoot, ShellNavigation, useShellNavigation } from "./kernel-root";
 import { createMemoryEntryHistory } from "./router-entry-history";
 import { createShellKernel } from "./kernel";
+import type { Landing } from "./places-navigation";
 
 const tab: ThreadTab = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -175,10 +176,16 @@ test("the picker uses its accepted Place edit while the stream is held", async (
   expect(window.read().tabs).toEqual([tab]);
 
   const otherKey = documentKeySchema.parse("project:file:c:/models/b.rvt");
-  await act(() => window.read().retarget(null, otherKey));
+  let landing!: Promise<Landing>;
+  await act(async () => {
+    landing = window.read().retarget(null, otherKey);
+  });
+  await waitFor(() => expect(window.read().target).toBe(otherKey));
   expect(intents[1]).toMatchObject({ kind: "retarget-place", prior: accepted });
   expect(window.read().failure).toBeNull();
-  expect(window.read().target).toBe(otherKey);
+  // The retarget lands once the stream draws the basis its receipt was saved at.
+  await act(async () => window.resume());
+  expect((await landing).kind).toBe("landed");
 });
 
 test("two independent closes in one window both reach the host", async () => {

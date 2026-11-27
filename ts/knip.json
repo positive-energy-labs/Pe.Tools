@@ -47,6 +47,7 @@
         "src/routes/**/*.{ts,tsx}!",
         "src/revit/revit.js",
         "src/route/ducts-chooser-layout.test.fixture.tsx",
+        "src/frame/move.test.fixture.tsx",
         "src/frame/pane-press.test.fixture.tsx",
         "scripts/*"
       ]

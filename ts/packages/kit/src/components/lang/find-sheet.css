@@ -8,10 +8,8 @@
   --find-plate-press: light-dark(#f1ece1, color-mix(in srgb, var(--pe-ink) 6%, var(--pe-page)));
   --find-plate-cast: 0 1px 0 var(--pe-cast-near), 0 6px 12px -6px var(--pe-cast-far);
   --find-plate-flat: 0 0 0 transparent, 0 0 0 transparent;
-  /* The plate's glide between rows; the sheet unrolls on open and rolls up a little faster. */
+  /* The plate's glide between rows. */
   --find-glide: 130ms;
-  --find-open: 240ms;
-  --find-close: 170ms;
 }
 
 [data-find-scrim] {
@@ -23,8 +21,6 @@
   align-items: flex-start;
   padding-inline: 1rem;
   background: color-mix(in srgb, var(--pe-scrim) 28%, transparent);
-  /* Its own group, so the move fades the scrim and the page under it never cross-fades. */
-  view-transition-name: pe-find-scrim;
 }
 [data-find] {
   display: flex;
@@ -219,45 +215,6 @@
   font-family: var(--font-mono);
   font-size-adjust: var(--mono-adjust);
   font-weight: var(--weight-mono);
-}
-
-/* The move. Opening, the sheet unrolls down from the line and settles; closing, it rolls back up.
-   The scrim fades on its own group; the page under both holds still and never cross-fades (the
-   page picture is the same before and after, so the old one is dropped: no slab under anything).
-   `:root:root` outranks the generic find rule in motion.css, which this replaces. */
-:root:root[data-move="find"]::view-transition-old(root) {
-  display: none;
-}
-:root:root[data-move="find"]::view-transition-new(root) {
-  animation: none;
-}
-:root:root[data-move="find"]::view-transition-group(pe-find) {
-  animation-duration: var(--find-open);
-}
-:root:root[data-move="find"]::view-transition-new(pe-find) {
-  animation: pe-find-unroll var(--find-open) var(--ease-settle) both;
-}
-:root:root[data-move="find"]::view-transition-old(pe-find) {
-  /* Played backward, the settle curve is mirrored (0.8 0 0.8 0.2) so the roll-up starts at once
-     and lands soft in the line; the settle curve itself would hold the sheet still for half the move. */
-  animation: pe-find-unroll var(--find-close) cubic-bezier(0.8, 0, 0.8, 0.2) reverse both;
-}
-:root:root[data-move]::view-transition-new(pe-find-scrim) {
-  animation: pe-move-in var(--find-open) linear both;
-}
-:root:root[data-move]::view-transition-old(pe-find-scrim) {
-  animation: pe-move-out var(--find-close) linear both;
-}
-/* The shadow lives outside the sheet's box, so the clip reaches past it on three sides. */
-@keyframes pe-find-unroll {
-  from {
-    clip-path: inset(0 -3rem 100% -3rem);
-    translate: 0 -6px;
-  }
-  to {
-    clip-path: inset(0 -3rem -4rem -3rem);
-    translate: 0 0;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

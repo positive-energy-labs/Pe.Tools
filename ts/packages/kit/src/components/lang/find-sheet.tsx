@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { KeyHint } from "./key-hint";
 import { List } from "./list-popup";
-import { moveGroup } from "./move";
+import { piece } from "./move";
 import type { CollectionOptions } from "./collection";
 import type { RowState } from "./row";
 import { SearchControl } from "./search-control";
@@ -79,7 +79,7 @@ export function FindSheet<T>({
       aria-label={label}
       data-find=""
       data-inline={inline || undefined}
-      style={inline ? undefined : { viewTransitionName: moveGroup.find }}
+      {...(!inline && piece("find", { travel: "reveal", home: "line" }))}
       // Focus never leaves the sheet for the page under it: Tab stays in the field.
       onKeyDown={(event) => {
         if (event.key === "Tab") event.preventDefault();
@@ -142,6 +142,7 @@ export function FindSheet<T>({
     // modal that takes it away.
     <div
       data-find-scrim=""
+      {...piece("find-scrim", { travel: "fade" })}
       onPointerDown={(event) => event.target === event.currentTarget && onClose()}
     >
       {body}

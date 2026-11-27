@@ -10,6 +10,7 @@ import {
 import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { openShellState } from "./places.ts";
+import type { AdmittedRoutes } from "./shell-place-intent.ts";
 import type { ShellVector } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { settleOnce } from "@pe/runtime/obligation";
 import type { Receipt } from "@pe/agent-contracts";
@@ -141,8 +142,9 @@ function* hostPeRoutes(
   // Every provider is probed once in the background; the list says `unknown` until then.
   const providers = createProviders({ shellPath, spawner: yield* Spawner });
   const receiptThreads = createThreadReceiptAdapter(telemetry, () => threads.receiptSnapshot());
+  const admittedRoutes: AdmittedRoutes = () => routes.workspace.admittedRoutes();
   const threads = yield* makeHarnessThreads({
-    admittedRoutes: () => routes.workspace.admittedRoutes(),
+    admittedRoutes,
     runs,
     prepare: () => content.read(),
     providers,
@@ -238,7 +240,7 @@ function* hostPeRoutes(
       );
     },
   };
-  const shell = openShellState();
+  const shell = openShellState(hostState(), admittedRoutes);
   const inventoryInput: { current?: object; committed?: object } = {};
   let headInput = {};
   type Census = {
