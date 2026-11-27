@@ -100,6 +100,9 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
       phase: "idle",
       updatedAt: DateTime.makeUnsafe(0),
       archived: false,
+      pinned: false,
+      shelf: "active",
+      autoSettle: true,
     },
     {
       ref: child,
@@ -110,6 +113,9 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
       phase: "running",
       updatedAt: DateTime.makeUnsafe(1),
       archived: false,
+      pinned: false,
+      shelf: "active",
+      autoSettle: true,
     },
   ]);
   type Accept = Parameters<Readings["subscribe"]>[1];

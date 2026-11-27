@@ -61,6 +61,13 @@ const objectValue = (value: unknown, key: string): unknown =>
     : undefined;
 
 function admits(field: AgentSettingsField, value: AgentSettingsValue) {
+  if (value === null && field.nullable) return true;
+  if (field.type === "number")
+    return (
+      typeof value === "number" &&
+      value >= (field.minimum ?? -Infinity) &&
+      value <= (field.maximum ?? Infinity)
+    );
   if (field.type === "choice") return field.choices.some((choice) => choice.value === value);
   if (field.type === "json") return true;
   return typeof value === field.type;

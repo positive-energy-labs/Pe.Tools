@@ -22,6 +22,8 @@ import {
   workHint,
 } from "#/workbench/thread-work";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
+import { Ellipsis } from "lucide-react";
+import { SessionActions, type SessionActionTarget } from "./session-actions";
 
 const rosterKey = (row: SessionRow) => row.ref;
 const rosterSearch = (row: SessionRow) => ({ text: [row.title, row.kind, row.phase, row.ref] });
@@ -36,7 +38,7 @@ const needsAttention = (row: SessionRow) =>
   working(row.phase) || row.phase === "waiting" || row.phase === "failed";
 
 export function ThreadsDrawing({ ctx }: { ctx: ChatHandle }) {
-  const { rows, reading } = useSessionRoster();
+  const { rows, reading, remote } = useSessionRoster();
   const works = useThreadWorks();
   const partial = partialWork(works.snapshot);
   const navigation = useShellNavigation();
@@ -113,6 +115,7 @@ export function ThreadsDrawing({ ctx }: { ctx: ChatHandle }) {
         rowWork={rowWork}
         selected={ref}
         onPick={pick}
+        canOrganize={remote && reading.state === "ready"}
         persist={{
           scope: pathname,
           search,
@@ -135,21 +138,33 @@ export function SessionList({
   onPick,
   persist,
   rowWork,
+  canOrganize = false,
 }: {
   rows: readonly SessionRow[];
   selected?: SessionRef;
   onPick: (session: SessionRef) => void;
   rowWork?: (row: SessionRow) => Partial<ListRowParts>;
+  canOrganize?: boolean;
   persist?: Parameters<typeof useList<SessionRow, "recent" | "title">>[0]["persist"];
 }) {
+  const [target, setTarget] = useState<SessionActionTarget>();
+  const targetRow = canOrganize && rows.find((row) => row.ref === target?.session);
   const list = useList<SessionRow, "recent" | "title">({
     items: rows,
     keyOf: rosterKey,
     persist,
     groups: {
       of: (row) =>
-        row.archived ? "Archived" : needsAttention(row) ? "Attention" : "Conversations",
-      order: ["Attention", "Conversations", "Archived"],
+        row.archived
+          ? "Archived"
+          : row.shelf === "snoozed"
+            ? "Snoozed"
+            : row.shelf === "settled"
+              ? "Settled"
+              : row.pinned
+                ? "Pinned"
+                : "Active",
+      order: ["Pinned", "Active", "Snoozed", "Settled", "Archived"],
     },
     search: rosterSearch,
     sorts: rosterSorts,
@@ -199,8 +214,29 @@ export function SessionList({
               ? row.phase
               : `${row.kind} · ${row.phase}`,
           ...rowWork?.(row),
+          ...(canOrganize
+            ? {
+                onContextMenu: (event) => {
+                  event.preventDefault();
+                  setTarget({ session: row.ref, anchor: event.currentTarget });
+                },
+                actions: (
+                  <Button
+                    label={`Actions for ${row.title}`}
+                    icon={Ellipsis}
+                    onClick={(event) => {
+                      setTarget({ session: row.ref, anchor: event.currentTarget });
+                    }}
+                  />
+                ),
+              }
+            : {}),
         })}
         empty={{ message: "No sessions here", exit: "Clear your search or start a new thread" }}
+      />
+      <SessionActions
+        target={targetRow && target ? { ...target, row: targetRow } : undefined}
+        close={() => setTarget(undefined)}
       />
     </Scroll>
   );

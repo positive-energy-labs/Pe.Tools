@@ -16,6 +16,9 @@ const field = Schema.Struct({
   secret: Schema.Boolean,
   driver: Schema.NullOr(Schema.String),
   hidden: Schema.Boolean,
+  nullable: Schema.optionalKey(Schema.Boolean),
+  minimum: Schema.optionalKey(Schema.Number),
+  maximum: Schema.optionalKey(Schema.Number),
   placeholder: Schema.optionalKey(Schema.String),
   multiline: Schema.optionalKey(Schema.Boolean),
   visibleWhen: Schema.optionalKey(

@@ -87,12 +87,15 @@ export { placesFileSchema } from "./places.ts";
 
 // The HTTP door table uses Zod. Keep these adapters over the session schemas.
 import { Schema } from "effect";
+import { effectDecoder } from "@pe/host-contracts/decoders";
 import {
   CancelInput,
   CancelOutcome,
   EditQueuedInput,
   ForkInput,
   ForkOutcome,
+  OrganizeInput,
+  OrganizeOutcome,
   PromoteQueuedInput,
   QueueOutcome,
   SendInput,
@@ -119,6 +122,8 @@ export const sessionPromoteQueuedInput = z.custom<typeof PromoteQueuedInput.Type
   Schema.is(PromoteQueuedInput),
 );
 export const sessionQueueOutcome = z.custom<typeof QueueOutcome.Type>(Schema.is(QueueOutcome));
+export const sessionOrganizeInput = effectDecoder(Schema.toEncoded(OrganizeInput));
+export const sessionOrganizeOutcome = effectDecoder(OrganizeOutcome);
 export const StageAssetJson = StageAssetInput.mapFields((fields) => ({
   ...fields,
   bytes: Schema.Uint8ArrayFromBase64,

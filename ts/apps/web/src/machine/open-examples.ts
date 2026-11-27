@@ -614,7 +614,18 @@ const thread = (
   phase: SessionTargetRow["session"]["phase"],
   updatedAt: string,
 ): SessionTargetRow => ({
-  session: { ref: id, root: id, title, kind: "thread", phase, updatedAt, archived: false },
+  session: {
+    ref: id,
+    root: id,
+    title,
+    kind: "thread",
+    phase,
+    updatedAt,
+    archived: false,
+    pinned: false,
+    shelf: "active",
+    autoSettle: true,
+  },
   head: {
     targets: [
       {

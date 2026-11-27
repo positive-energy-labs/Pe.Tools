@@ -23,6 +23,8 @@ SessionRow {   // one roster entry
   ref: SessionRef; title: string; root: SessionRef; parent?: SessionRef
   kind: "thread" | "fork" | "delegated" | "subagent"
   phase: RunPhase | "idle"; updatedAt: DateTime; archived: boolean
+  pinned: boolean; shelf: "active" | "snoozed" | "settled"; snoozedUntil?: DateTime
+  autoSettle: boolean; archiveBlocked?: boolean; regeneratingTitle?: boolean
 }
 
 SessionView {  // one open conversation
@@ -50,7 +52,15 @@ AgentHandle {  // host acts; each returns one typed outcome, never throws across
   cancel(input: { session: SessionRef; run?: RunRef }): Outcome<{ stopped: ReadonlyArray<RunRef> }>  // stops the run and its subtree
   fork(input: { session: SessionRef; at?: MessageRef }): Outcome<{ session: SessionRef }>
   setModel(input: { session?: SessionRef } & ModelChoice): Outcome<ModelChoice>
+  organize(input: { session: SessionRef; act: RosterAct }): Outcome<void>
 }
+RosterAct =
+  | { kind: "pin" } | { kind: "unpin" }
+  | { kind: "settle" } | { kind: "unsettle" }
+  | { kind: "snooze"; until: DateTime } | { kind: "unsnooze" }
+  | { kind: "rename"; title: string } | { kind: "regenerateTitle" }
+  | { kind: "autoSettle"; enabled: boolean }
+  | { kind: "archive" } | { kind: "restore" }
 ModelChoice = { instanceId: string; model: string }
 AgentModels = { defaultModel?: ModelChoice; models: ReadonlyArray<ModelChoice & { provider: string; label: string; enabled: boolean }> }
 Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" | "closed" | "unavailable" | "refused"; detail: string }
@@ -59,6 +69,9 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 - `send` with no `session` creates the thread and sends its first message as one act.
 - The `agent-models` reading projects T3's provider catalog and the workspace's saved default. Disabled instances are omitted. The composer groups choices by instance and reads an existing thread's selection from `SessionView.model`.
 - `setModel` writes the T3 project's default when the input omits `session`. With `session`, it writes that T3 thread's selection. A first send without a model points back to the composer picker.
+- `organize` uses `POST /pe/agent-sessions/organize`. Its empty success is encoded as `{ ok: true, value: null }`. The roster feed owns the resulting row, including title changes that arrive after acceptance. The host projects effective snooze and settlement from T3 and republishes when a snooze expires.
+- `autoSettle` on a row says whether the session follows T3's settings. T3's server runs auto-settlement even with Pea as the only client. The settings form exposes the age threshold and merge toggle. A blank age threshold turns off age-based auto-settlement.
+- Export uses `GET /pe/threads/:id/export` to download the session and its Pe receipts as JSON.
 - Owed: model options such as reasoning effort.
 - `mode: "auto"` follows T3's own rule: steer the active run unless steering is blocked, else queue. `PeContext` carries the Pe targets, mentions and Work links of the existing composer, unchanged.
 - `cancel` requires the observed run while delivery is busy. A request without a run can stop background or child work while delivery is idle. The host checks the observed state before closing Pe write authority and interrupting T3 (F5).

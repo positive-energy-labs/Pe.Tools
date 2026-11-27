@@ -18,12 +18,13 @@ const decodeSession = Schema.decodeUnknownOption(SessionView);
 const decodeItem = Schema.decodeUnknownOption(SessionItemUpdate);
 
 export function useSessionRoster() {
-  const { reading } = useEnvironmentReading({ kind: "agent-sessions" });
+  const { reading, remote } = useEnvironmentReading({ kind: "agent-sessions" });
   const observed = previousOf(reading);
   const result = useMemo(() => decodeRoster(observed), [observed]);
-  if (result._tag === "Some") return { rows: result.value, reading };
+  if (result._tag === "Some") return { rows: result.value, reading, remote };
   return {
     rows: [],
+    remote,
     reading:
       reading.state === "ready"
         ? { state: "failed" as const, message: "The session roster could not be read" }

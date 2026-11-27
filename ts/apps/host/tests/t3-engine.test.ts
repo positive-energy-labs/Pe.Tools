@@ -3,7 +3,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Deferred, Effect, Fiber, Schedule, Schema, Stream } from "effect";
+import { Clock, DateTime, Deferred, Effect, Fiber, Schedule, Schema, Stream } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
@@ -13,11 +13,15 @@ import { effectTest } from "./effect-test.ts";
 import {
   AgentModels,
   CancelOutcome,
+  OrganizeInput,
+  OrganizeOutcome,
   StageAssetOutcome,
   SendOutcome,
   SessionRef,
+  SessionRow,
   SetModelOutcome,
   type SessionView,
+  type RosterAct,
   type RunRef,
 } from "@pe/agent-contracts/pea-session";
 import { makeAgentSettingsDoor } from "../src/engine/agent-settings.ts";
@@ -33,7 +37,7 @@ import { observeEngine, sessionDoor } from "../src/engine/host.ts";
 import { connectT3 } from "../src/engine/rpc.ts";
 import * as Rpc from "../src/engine/rpc.ts";
 import { startSidecar } from "../src/engine/sidecar.ts";
-import { ThreadView } from "../src/engine/view.ts";
+import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
 
 // The published binary emitted these frames. The fixture model name is normalized.
@@ -41,6 +45,58 @@ const chunk = Schema.Struct({
   _tag: Schema.Literal("Chunk"),
   values: Schema.Array(Schema.Unknown),
 });
+
+effectTest("a snoozed shelf wakes on new requests, child approvals and fresh failures", () =>
+  Effect.gen(function* () {
+    const frames = yield* Effect.tryPromise(() =>
+      readFile(new URL("./fixtures/t3-engine/v0.1.13.ndjson", import.meta.url), "utf8"),
+    );
+    const roster = frames
+      .trim()
+      .split("\n")
+      .flatMap((line) => Schema.decodeUnknownSync(chunk)(JSON.parse(line)).values)
+      .flatMap((raw) => {
+        const frame = Schema.decodeUnknownOption(ShellFrame)(raw);
+        return frame._tag === "Some" && frame.value.kind === "snapshot"
+          ? frame.value.snapshot.threads
+          : [];
+      });
+    const base = roster[0];
+    if (!base) return yield* Effect.die("Missing T3 shell thread");
+    const snoozedAt = DateTime.makeUnsafe(10_000);
+    const snoozedUntil = DateTime.makeUnsafe(20_000);
+    const waiting = { ...base, status: "waiting" as const, snoozedAt, snoozedUntil };
+    const oldQuestion = { id: "question", kind: "user_input", createdAt: snoozedAt };
+    const fresh = DateTime.makeUnsafe(11_000);
+    const child = {
+      ...waiting,
+      id: SessionRef.make("child"),
+      creationSource: "mcp",
+      activityRunStatus: "waiting" as const,
+      lineage: {
+        ...waiting.lineage,
+        parentThreadId: waiting.id,
+        relationshipToParent: "subagent" as const,
+      },
+      pendingRuntimeRequest: { id: "approval", kind: "approval", createdAt: fresh },
+    };
+    const project = (thread: typeof base, related: readonly (typeof base)[] = []) =>
+      sessionRows(new Map([thread, ...related].map((row) => [row.id, row])), 12_000)[0]?.shelf;
+    expect(project({ ...waiting, pendingRuntimeRequest: oldQuestion })).toBe("snoozed");
+    expect(
+      project({ ...waiting, pendingRuntimeRequest: { ...oldQuestion, createdAt: fresh } }),
+    ).toBe("active");
+    expect(project(waiting, [child])).toBe("active");
+    expect(
+      project({
+        ...waiting,
+        status: "failed",
+        activityRunStatus: null,
+        latestRunCompletedAt: fresh,
+      }),
+    ).toBe("active");
+  }),
+);
 
 effectTest("only a matching Stop fences active or children-only work", () =>
   Effect.gen(function* () {
@@ -95,6 +151,8 @@ effectTest("only a matching Stop fences active or children-only work", () =>
           snapshot: { ...roster.snapshot, threads: [], archivedThreads: [] },
         }).pipe(Stream.concat(Stream.never)),
       "orchestration.subscribeThread": () => Stream.never,
+      "orchestration.getArchivedShellSnapshot": () =>
+        Effect.succeed({ snapshotSequence: roster.snapshot.snapshotSequence, threads: [] }),
       "orchestration.getThreadProjection": get,
       "orchestration.dispatchCommand": dispatch,
       "orchestration.launchThread": unused,
@@ -322,6 +380,118 @@ const act = (engine: SessionEngine, id: string, body: unknown) =>
   );
 
 effectTest(
+  "pinned T3 round-trips roster acts through the host door and reading",
+  () =>
+    TestClock.withLive(
+      isolatedEngine((engine, binaryPath, sidecar) =>
+        Effect.gen(function* () {
+          yield* activateFixture(engine, binaryPath);
+          yield* engine.settings.updateSettings({
+            patch: { textGenerationModelSelection: fixtureModel },
+          });
+          const sent = yield* act(engine, "agent-session.send", {
+            draftRevision: "roster",
+            text: "Summarize the duct sizing work",
+            context: {},
+            attachments: [],
+            mode: "auto",
+          }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)));
+          if (!sent.ok) return yield* Effect.die(sent.detail);
+          const { session } = sent.value;
+          yield* waitView(engine, session, (view) =>
+            view.runs.some(({ phase }) => phase === "completed"),
+          );
+
+          const rows: SessionRow[] = [];
+          const decode = Schema.decodeUnknownSync(Schema.Array(SessionRow));
+          const release = observeEngine(engine, { kind: "agent-sessions" }, (frame) => {
+            if (frame.kind !== "snapshot") return;
+            const row = decode(frame.value).find(({ ref }) => ref === session);
+            if (row) rows.push(row);
+          });
+          if (release) yield* Effect.addFinalizer(() => Effect.sync(release));
+          const waitForRow = (from: number, match: (row: SessionRow) => boolean) =>
+            Effect.sync(() => rows.slice(from).find(match)).pipe(
+              Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: (row) => !!row }),
+              Effect.timeout("10 seconds"),
+            );
+          const organize = (action: RosterAct) =>
+            act(
+              engine,
+              "agent-session.organize",
+              Schema.encodeSync(OrganizeInput)({ session, act: action }),
+            ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(OrganizeOutcome)));
+          const roundTrip = (action: RosterAct, match: (row: SessionRow) => boolean) =>
+            Effect.gen(function* () {
+              const from = rows.length;
+              expect(yield* organize(action), action.kind).toEqual({ ok: true, value: null });
+              expect(yield* waitForRow(from, match), action.kind).toBeDefined();
+            });
+
+          yield* roundTrip({ kind: "pin" }, (row) => row.pinned && row.shelf === "active");
+          yield* roundTrip({ kind: "unpin" }, (row) => !row.pinned);
+          yield* roundTrip({ kind: "settle" }, (row) => row.shelf === "settled");
+          yield* roundTrip({ kind: "unsettle" }, (row) => row.shelf === "active");
+          const now = yield* Clock.currentTimeMillis;
+          const until = DateTime.makeUnsafe(now + 60_000);
+          yield* roundTrip(
+            { kind: "snooze", until },
+            (row) =>
+              row.shelf === "snoozed" &&
+              row.snoozedUntil?.epochMilliseconds === until.epochMilliseconds,
+          );
+          yield* roundTrip(
+            { kind: "unsnooze" },
+            (row) => row.shelf === "active" && !row.snoozedUntil,
+          );
+          const shortSnooze = DateTime.makeUnsafe((yield* Clock.currentTimeMillis) + 4_000);
+          yield* roundTrip(
+            { kind: "snooze", until: shortSnooze },
+            (row) => row.shelf === "snoozed",
+          );
+          expect(
+            yield* waitForRow(
+              rows.findLastIndex((row) => row.shelf === "snoozed") + 1,
+              (row) => row.shelf === "active" && !row.snoozedUntil,
+            ),
+          ).toBeDefined();
+          yield* roundTrip(
+            { kind: "rename", title: "Duct review" },
+            (row) => row.title === "Duct review",
+          );
+          yield* roundTrip({ kind: "regenerateTitle" }, (row) => row.regeneratingTitle === true);
+          const finished = yield* waitForRow(
+            rows.findLastIndex((row) => row.regeneratingTitle) + 1,
+            (row) => !row.regeneratingTitle,
+          );
+          expect(finished?.title).toBe("Duct sizing summary");
+          yield* roundTrip({ kind: "autoSettle", enabled: false }, (row) => !row.autoSettle);
+          yield* roundTrip({ kind: "autoSettle", enabled: true }, (row) => row.autoSettle);
+          yield* roundTrip({ kind: "archive" }, (row) => row.archived);
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const reconnected = yield* openEngineOnSidecar(
+                { baseDir: "", workspaceRoot: "" },
+                sidecar,
+              );
+              const archive = Deferred.makeUnsafe<readonly SessionRow[]>();
+              const stop = reconnected.observeRoster((value) => {
+                if (!("error" in value)) Deferred.doneUnsafe(archive, Effect.succeed(value));
+              });
+              yield* Effect.addFinalizer(() => Effect.sync(stop));
+              expect(
+                yield* Deferred.await(archive).pipe(Effect.timeout("10 seconds")),
+              ).toContainEqual(expect.objectContaining({ ref: session, archived: true }));
+            }),
+          );
+          yield* roundTrip({ kind: "restore" }, (row) => !row.archived);
+        }),
+      ),
+    ),
+  120_000,
+);
+
+effectTest(
   "pinned T3 offers fixture models and persists the draft default and thread choice separately",
   () =>
     TestClock.withLive(
@@ -460,6 +630,18 @@ effectTest(
             });
             expect(changed.values.promptSuggestionsEnabled).toBe(!before);
             expect((yield* settings.read()).values.promptSuggestionsEnabled).toBe(!before);
+            expect((yield* settings.read()).values).toMatchObject({
+              sidebarAutoSettleAfterDays: 7,
+              sidebarAutoSettleOnMerge: true,
+            });
+            for (const [path, value] of [
+              ["sidebarAutoSettleAfterDays", null],
+              ["sidebarAutoSettleAfterDays", 90],
+              ["sidebarAutoSettleOnMerge", false],
+            ] as const) {
+              yield* settings.act({ kind: "field", path: [path], value });
+              expect((yield* settings.read()).values[path]).toBe(value);
+            }
             yield* activateFixture(engine, binaryPath);
             const send = (text: string, session?: SessionRef) =>
               act(engine, "agent-session.send", {

@@ -75,6 +75,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
       cancel: (input) => Effect.suspend(() => ready?.handle.cancel(input) ?? unavailable),
       fork: (input) => Effect.suspend(() => ready?.handle.fork(input) ?? unavailable),
       setModel: (input) => Effect.suspend(() => ready?.handle.setModel(input) ?? unavailable),
+      organize: (input) => Effect.suspend(() => ready?.handle.organize(input) ?? unavailable),
       editQueued: (input) => Effect.suspend(() => ready?.handle.editQueued(input) ?? unavailable),
       promoteQueued: (input) =>
         Effect.suspend(() => ready?.handle.promoteQueued(input) ?? unavailable),

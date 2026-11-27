@@ -313,7 +313,10 @@ function TextSetting({
     id,
     value: draft,
     disabled,
-    placeholder: field.secret && value === true ? "Configured" : field.placeholder,
+    placeholder:
+      field.secret && value === true
+        ? "Configured"
+        : (field.placeholder ?? (field.nullable ? "Off" : undefined)),
     onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       setDraft(event.target.value);
       setInvalid(false);
@@ -329,8 +332,8 @@ function TextSetting({
         try {
           if (field.type === "json") next = JSON.parse(draft);
           if (field.type === "number") {
-            next = Number(draft);
-            if (!draft.trim() || !Number.isFinite(next)) throw new Error();
+            next = draft.trim() ? Number(draft) : null;
+            if (next === null ? !field.nullable : !Number.isFinite(next)) throw new Error();
           }
         } catch {
           setInvalid(true);
@@ -347,6 +350,9 @@ function TextSetting({
           <Input
             {...props}
             type={field.secret ? "password" : field.type === "number" ? "number" : "text"}
+            min={field.minimum}
+            max={field.maximum}
+            step={field.type === "number" && field.nullable ? "any" : undefined}
             autoComplete={field.secret ? "new-password" : undefined}
           />
         )}

@@ -72,6 +72,9 @@ const thread = (id: string, title: string): SessionTargetRow => ({
     phase: "idle",
     kind: "thread",
     archived: false,
+    pinned: false,
+    shelf: "active",
+    autoSettle: true,
     updatedAt: "2026-11-26T00:00:00.000Z",
   },
   head: {
