@@ -121,7 +121,8 @@ public static class RevitTabColorizer {
         var tracker = DocumentTrackerAccessor.Current;
         if (tracker == null) return documents;
 
-        foreach (var tracked in tracker.Open) {
+        // A loaded link has no tab; left in, a link titled like an open host could take that host's tab.
+        foreach (var tracked in tracker.Open.Where(tracked => !tracked.IsLinked)) {
             try {
                 var document = tracked.Resolve();
                 if (document is { IsValidObject: true })

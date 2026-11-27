@@ -20,10 +20,13 @@ internal static class GeometryLedger {
     }
     internal static void Closed(string key) {
         lock (Sync) {
-            // The tracker excludes linked documents; their ids live until the last host releases them.
+            // beta.227: a link's key closes when its native document dies (unload, reload, or its last host closing),
+            // so the closing key's own ids always go, even while a host that stays open records it as a source.
+            // ponytail: SourcesByHost predates link close events and is now redundant; purge it with the reuse rewrite.
             SourcesByHost.TryGetValue(key, out var sources);
             SourcesByHost.Remove(key);
-            foreach (var source in (sources ?? []).Append(key))
+            Retained.Remove(key);
+            foreach (var source in sources ?? [])
                 if (!SourcesByHost.Values.Any(keys => keys.Contains(source))) Retained.Remove(source);
         }
     }
