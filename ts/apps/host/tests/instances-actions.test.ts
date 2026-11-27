@@ -263,8 +263,13 @@ async function setup(
           documents: census.documents.map((id) => ({
             openId: id,
             title: id,
-            // The CLI's own spelling: CLR names on the nested stamp.
-            stamp: census.modified === null ? null : { Saves: 0, IsModified: census.modified },
+            // The CLI's own spelling is CLR names on the nested stamp; camelStamp is the TS contract's.
+            stamp:
+              census.modified === null
+                ? null
+                : census.camelStamp
+                  ? { saves: 0, isModified: census.modified }
+                  : { Saves: 0, IsModified: census.modified },
             isFamily: census.family,
           })),
         },
@@ -312,6 +317,8 @@ async function setup(
     },
     /** What `doc list` says about unsaved edits; null is a read that failed. */
     modified: false as boolean | null,
+    /** Write the stamp in the camelCase the SDK's TS contract advertises, not the CLI's CLR names. */
+    camelStamp: false,
     /** What `doc list` says each document is: a family document, or a project document. */
     family: false,
     /** The bridge snapshot's SDK identity marker; null is a payload that did not attest. */
@@ -1582,6 +1589,18 @@ test.each(
   expect(row.state, JSON.stringify(row)).toBe("succeeded");
   expect(sdkActs(f)).toHaveLength(1);
 });
+test.each([true, false])(
+  "guard 2 reads a camelCase stamp: a discard is held only while modified (%s)",
+  async (modified) => {
+    const f = await guardSetup();
+    f.census.camelStamp = true;
+    f.census.modified = modified;
+    const key = Object.keys(discardDoors)[0]!;
+    const row = await f.admit(key, discardDoors[key]!, undefined, "agent");
+    expect(row.state, JSON.stringify(row)).toBe(modified ? "failed" : "succeeded");
+    expect(sdkActs(f)).toHaveLength(modified ? 0 : 1);
+  },
+);
 test("guards 1 and 2: Pea's save over a project document is held; a Save As, a family document and the person's save are not", async () => {
   const f = await guardSetup();
   const input = (to: Record<string, unknown>) => ({ session, document: sdkDocument, to });

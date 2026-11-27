@@ -289,11 +289,8 @@ async function listDocuments(
     envelope.resolved.processStartUtc !== process.processStartUtc
   )
     throw refused("The SDK cannot list the documents of the original process");
-  // The CLI writes the stamp with CLR names; one that does not decode is unread, so the guard holds.
-  return envelope.result.documents.map((doc) => ({
-    ...doc,
-    stamp: cliStamp.safeParse(doc.stamp ?? null).data ?? null,
-  }));
+  // A stamp that does not decode is unread, so the guard holds.
+  return envelope.result.documents.map((doc) => ({ ...doc, stamp: cliStamp.parse(doc.stamp) }));
 }
 
 const lifecycleTargetSchema = z.strictObject({

@@ -1111,11 +1111,18 @@ const cliFence = z
   }))
   .pipe(openFenceSchema)
   .nullable();
-// beta.227: the stamp replaces top-level `isModified` and keeps CLR names too. Null is an unread stamp.
+// beta.227: the stamp replaces top-level `isModified`. The CLI writes CLR names; the SDK's TS contract
+// advertises camelCase. Either decodes. Absent or unreadable is null, an unread stamp: the row stays,
+// and every guard counts null as modified (fail closed).
+const stampSpellings = z.union([
+  z
+    .strictObject({ Saves: z.number(), IsModified: z.boolean() })
+    .transform(({ Saves, IsModified }) => ({ saves: Saves, isModified: IsModified })),
+  z.strictObject({ saves: z.number(), isModified: z.boolean() }),
+]);
 export const cliStamp = z
-  .strictObject({ Saves: z.number(), IsModified: z.boolean() })
-  .transform(({ Saves, IsModified }) => ({ saves: Saves, isModified: IsModified }))
-  .nullable();
+  .unknown()
+  .transform((value) => stampSpellings.safeParse(value).data ?? null);
 const cliLineageEvent = z
   .strictObject({
     LineageId: z.string(),
@@ -1150,7 +1157,7 @@ function machineSessionRow(row: SessionObservation): SessionObservation {
         bridge.documents?.map((document) => ({
           ...document,
           fence: cliFence.parse(document.fence),
-          stamp: cliStamp.parse(document.stamp ?? null),
+          stamp: cliStamp.parse(document.stamp),
         })) ?? null,
       lineage: bridge.lineage?.map((event) => cliLineageEvent.parse(event)) ?? null,
     },
