@@ -11,10 +11,12 @@ import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { fixtureModel, fixtureProvider } from "./fixtures/t3-engine/provider.ts";
 import { effectTest } from "./effect-test.ts";
 import {
+  AgentModels,
   CancelOutcome,
   StageAssetOutcome,
   SendOutcome,
   SessionRef,
+  SetModelOutcome,
   type SessionView,
   type RunRef,
 } from "@pe/agent-contracts/pea-session";
@@ -100,6 +102,7 @@ effectTest("only a matching Stop fences active or children-only work", () =>
       "attachments.createUploadUrl": unused,
       "attachments.delete": unused,
       "server.getSettings": unused,
+      subscribeServerConfig: () => Stream.never,
       "server.updateSettings": unused,
       settings: { getSettings: unused, updateSettings: unused },
     };
@@ -319,25 +322,96 @@ const act = (engine: SessionEngine, id: string, body: unknown) =>
   );
 
 effectTest(
-  "send refuses a new session until a model is selected",
+  "pinned T3 offers fixture models and persists the draft default and thread choice separately",
   () =>
-    isolatedEngine(
-      (engine) =>
-        Effect.gen(function* () {
-          const result = yield* act(engine, "agent-session.send", {
-            draftRevision: "no-model",
-            text: "Start a session",
-            context: {},
-            attachments: [],
-            mode: "auto",
-          });
-          expect(Schema.decodeUnknownSync(SendOutcome)(result)).toEqual({
-            ok: false,
-            refusal: "refused",
-            detail: "Pick a model in settings before starting a session.",
-          });
-        }),
-      { model: undefined },
+    TestClock.withLive(
+      isolatedEngine(
+        (engine, binaryPath) =>
+          Effect.gen(function* () {
+            const message = {
+              draftRevision: "no-model",
+              text: "Start a session",
+              context: {},
+              attachments: [],
+              mode: "auto",
+            };
+            const send = () =>
+              act(engine, "agent-session.send", message).pipe(
+                Effect.map(Schema.decodeUnknownSync(SendOutcome)),
+              );
+            expect(yield* send()).toEqual({
+              ok: false,
+              refusal: "refused",
+              detail: "Choose a model in the composer before starting a session.",
+            });
+            yield* activateFixture(engine, binaryPath);
+
+            const ready = yield* Deferred.make<AgentModels>();
+            const saved = yield* Deferred.make<AgentModels>();
+            const decode = Schema.decodeUnknownSync(AgentModels);
+            const release = observeEngine(engine, { kind: "agent-models" }, (frame) => {
+              if (frame.kind !== "snapshot") return;
+              const catalog = decode(frame.value);
+              if (
+                catalog.models.some(
+                  (row) => row.instanceId === fixtureModel.instanceId && row.enabled,
+                )
+              )
+                Deferred.doneUnsafe(ready, Effect.succeed(catalog));
+              if (catalog.defaultModel) Deferred.doneUnsafe(saved, Effect.succeed(catalog));
+            });
+            yield* Effect.addFinalizer(() => Effect.sync(() => release?.()));
+            const catalog = yield* Deferred.await(ready).pipe(Effect.timeout("30 seconds"));
+            expect(catalog.defaultModel).toBeUndefined();
+            expect(catalog.models).toContainEqual({
+              ...fixtureModel,
+              provider: "Pea test provider",
+              label: "Fixture Mini",
+              enabled: true,
+            });
+            const alternate = { instanceId: fixtureModel.instanceId, model: "fixture-alternate" };
+            expect(catalog.models).toContainEqual({
+              ...alternate,
+              provider: "Pea test provider",
+              label: "Fixture Alternate",
+              enabled: true,
+            });
+            const decodeOutcome = Schema.decodeUnknownSync(SetModelOutcome);
+            expect(
+              decodeOutcome(yield* act(engine, "agent-session.set-default-model", fixtureModel)),
+            ).toEqual({ ok: true, value: fixtureModel });
+            expect(
+              (yield* Deferred.await(saved).pipe(Effect.timeout("10 seconds"))).defaultModel,
+            ).toEqual(fixtureModel);
+
+            const sent = yield* send();
+            if (!sent.ok || !sent.value.run) throw Error(JSON.stringify(sent));
+            const session = sent.value.session;
+            const completed = yield* waitView(
+              engine,
+              session,
+              (view) => runForPrompt(view, message.text)?.phase === "completed",
+            );
+            expect(completed.model).toMatchObject(fixtureModel);
+            expect(
+              decodeOutcome(
+                yield* act(engine, "agent-session.set-model", { session, ...alternate }),
+              ),
+            ).toEqual({ ok: true, value: alternate });
+            yield* waitView(engine, session, (view) => view.model.model === alternate.model);
+
+            const first = yield* act(engine, "agent-session.send", {
+              ...message,
+              draftRevision: "another-draft",
+            });
+            const next = Schema.decodeUnknownSync(SendOutcome)(first);
+            if (!next.ok) throw Error(JSON.stringify(next));
+            expect((yield* engine.readSession(next.value.session)).model).toMatchObject(
+              fixtureModel,
+            );
+          }),
+        { model: undefined },
+      ),
     ),
   150_000,
 );

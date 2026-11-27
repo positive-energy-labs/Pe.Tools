@@ -8,11 +8,13 @@ import { Effect, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
+  AgentModels,
   CancelInput,
   CancelOutcome,
   EditQueuedInput,
   ForkInput,
   ForkOutcome,
+  ModelChoice,
   PromoteQueuedInput,
   QueueOutcome,
   SendInput,
@@ -20,6 +22,8 @@ import {
   SessionItemUpdate,
   SessionRow,
   SessionView,
+  SetModelOutcome,
+  SetSessionModelInput,
   StageAssetOutcome,
 } from "@pe/agent-contracts/pea-session";
 import type { SessionEnginePort } from "./background.ts";
@@ -27,13 +31,19 @@ import type { SessionEnginePort } from "./background.ts";
 const encodeRoster = Schema.encodeSync(Schema.Array(SessionRow));
 const encodeView = Schema.encodeSync(SessionView);
 const encodeItem = Schema.encodeSync(SessionItemUpdate);
+const encodeModels = Schema.encodeSync(AgentModels);
 
 export function observeEngine(
   engine: SessionEnginePort | undefined,
   request: ReadingRequest,
   publish: (frame: ReadingFrame) => void,
 ) {
-  if (request.kind !== "agent-sessions" && request.kind !== "agent-session") return;
+  if (
+    request.kind !== "agent-sessions" &&
+    request.kind !== "agent-session" &&
+    request.kind !== "agent-models"
+  )
+    return;
   const key = readingKey(request);
   if (!engine) {
     publish({ key, kind: "failure", error: "This surface has no attached session engine" });
@@ -45,6 +55,14 @@ export function observeEngine(
         "error" in result
           ? { key, kind: "failure", error: result.error }
           : { key, kind: "snapshot", value: encodeRoster(result) },
+      ),
+    );
+  if (request.kind === "agent-models")
+    return engine.observeModels((result) =>
+      publish(
+        "error" in result
+          ? { key, kind: "failure", error: result.error }
+          : { key, kind: "snapshot", value: encodeModels(result) },
       ),
     );
   return engine.observeSession(request.session, (result) => {
@@ -97,6 +115,20 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
       const outcome = yield* engine.handle.fork(input);
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(ForkOutcome)(outcome).pipe(Effect.orDie),
+      );
+    }
+    case "agent-session.set-default-model": {
+      const input = yield* decodeBody(ModelChoice);
+      const outcome = yield* engine.handle.setDefaultModel(input);
+      return HttpServerResponse.jsonUnsafe(
+        yield* Schema.encodeEffect(SetModelOutcome)(outcome).pipe(Effect.orDie),
+      );
+    }
+    case "agent-session.set-model": {
+      const input = yield* decodeBody(SetSessionModelInput);
+      const outcome = yield* engine.handle.setSessionModel(input);
+      return HttpServerResponse.jsonUnsafe(
+        yield* Schema.encodeEffect(SetModelOutcome)(outcome).pipe(Effect.orDie),
       );
     }
     case "agent-session.edit-queued": {

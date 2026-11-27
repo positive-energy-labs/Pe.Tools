@@ -38,6 +38,23 @@ export const ContextRecord = Schema.Struct({
 const context = Schema.Struct({ records: Schema.Array(Schema.Unknown) });
 
 export const ModelSelection = Schema.Struct({ instanceId: id, model: id });
+const Providers = Schema.Array(
+  Schema.Struct({
+    instanceId: id,
+    displayName: optional(id),
+    enabled: Schema.Boolean,
+    availability: optional(Schema.Literals(["available", "unavailable"])),
+    models: Schema.Array(Schema.Struct({ slug: id, name: id })),
+  }),
+);
+const ProviderCatalog = Schema.Struct({ providers: Providers });
+export const ConfigFrame = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("snapshot"), config: ProviderCatalog }),
+  Schema.Struct({ type: Schema.Literal("providerStatuses"), payload: ProviderCatalog }),
+  Schema.Struct({
+    type: Schema.Literals(["keybindingsUpdated", "settingsUpdated"]),
+  }),
+]);
 export const Thread = Schema.Struct({
   id: SessionRef,
   title: Schema.String,
@@ -75,6 +92,7 @@ export const ShellThread = Schema.Struct({
 export const Project = Schema.Struct({
   id,
   workspaceRoot: Schema.String,
+  updatedAt: date,
   defaultModelSelection: optional(Schema.NullOr(ModelSelection)),
 });
 const shellSnapshot = Schema.Struct({

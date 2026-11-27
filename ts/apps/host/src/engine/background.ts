@@ -4,7 +4,7 @@ import { openHostEngine } from "./production.ts";
 
 export type SessionEnginePort = Pick<
   SessionEngine,
-  "handle" | "assets" | "observeRoster" | "observeSession"
+  "handle" | "assets" | "observeRoster" | "observeSession" | "observeModels"
 > & {
   readSession(
     ref: Parameters<SessionEngine["readSession"]>[0],
@@ -74,12 +74,17 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
       send: (input) => Effect.suspend(() => ready?.handle.send(input) ?? unavailable),
       cancel: (input) => Effect.suspend(() => ready?.handle.cancel(input) ?? unavailable),
       fork: (input) => Effect.suspend(() => ready?.handle.fork(input) ?? unavailable),
+      setDefaultModel: (input) =>
+        Effect.suspend(() => ready?.handle.setDefaultModel(input) ?? unavailable),
+      setSessionModel: (input) =>
+        Effect.suspend(() => ready?.handle.setSessionModel(input) ?? unavailable),
       editQueued: (input) => Effect.suspend(() => ready?.handle.editQueued(input) ?? unavailable),
       promoteQueued: (input) =>
         Effect.suspend(() => ready?.handle.promoteQueued(input) ?? unavailable),
     },
     assets: { stage: (input) => Effect.suspend(() => ready?.assets.stage(input) ?? unavailable) },
     observeRoster: (emit) => observe(emit, (owner) => owner.observeRoster(emit)),
+    observeModels: (emit) => observe(emit, (owner) => owner.observeModels(emit)),
     observeSession: (ref, emit) => observe(emit, (owner) => owner.observeSession(ref, emit)),
     readSession: (ref) =>
       Effect.suspend(

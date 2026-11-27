@@ -93,10 +93,13 @@ import {
   EditQueuedInput,
   ForkInput,
   ForkOutcome,
+  ModelChoice,
   PromoteQueuedInput,
   QueueOutcome,
   SendInput,
   SendOutcome,
+  SetModelOutcome,
+  SetSessionModelInput,
   StageAssetInput,
   StageAssetOutcome,
 } from "./pea-session.ts";
@@ -106,6 +109,13 @@ export const sessionForkInput = z.custom<typeof ForkInput.Type>(Schema.is(ForkIn
 export const sessionSendOutcome = z.custom<typeof SendOutcome.Type>(Schema.is(SendOutcome));
 export const sessionCancelOutcome = z.custom<typeof CancelOutcome.Type>(Schema.is(CancelOutcome));
 export const sessionForkOutcome = z.custom<typeof ForkOutcome.Type>(Schema.is(ForkOutcome));
+export const sessionSetDefaultModelInput = z.custom<ModelChoice>(Schema.is(ModelChoice));
+export const sessionSetModelInput = z.custom<typeof SetSessionModelInput.Type>(
+  Schema.is(SetSessionModelInput),
+);
+export const sessionSetModelOutcome = z.custom<typeof SetModelOutcome.Type>(
+  Schema.is(SetModelOutcome),
+);
 export const sessionEditQueuedInput = z.custom<typeof EditQueuedInput.Type>(
   Schema.is(EditQueuedInput),
 );

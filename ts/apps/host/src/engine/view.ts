@@ -426,6 +426,7 @@ export class ThreadView {
           : {}),
       },
       model: {
+        instanceId: modelSelection.instanceId,
         provider: this.provider?.driver ?? modelSelection.instanceId,
         model: modelSelection.model,
       },

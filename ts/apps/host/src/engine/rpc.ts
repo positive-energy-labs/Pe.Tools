@@ -3,7 +3,15 @@ import { Effect, Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import type { T3SettingsClient } from "./agent-settings.ts";
-import { Attachment, LaunchReceipt, Project, Projection, ShellFrame, ThreadFrame } from "./wire.ts";
+import {
+  Attachment,
+  ConfigFrame,
+  LaunchReceipt,
+  Project,
+  Projection,
+  ShellFrame,
+  ThreadFrame,
+} from "./wire.ts";
 
 const sequence = Schema.optionalKey(Schema.Int);
 const threadId = Schema.NonEmptyString;
@@ -81,6 +89,12 @@ const rpcs = RpcGroup.make(
     success: Schema.Unknown,
     error: wireError,
   }),
+  Rpc.make("subscribeServerConfig", {
+    payload: { workspaceSnapshotsOnDemand: Schema.Boolean },
+    success: ConfigFrame,
+    error: wireError,
+    stream: true,
+  }),
   Rpc.make("server.updateSettings", {
     payload: SettingsUpdate,
     success: Schema.Unknown,
@@ -138,6 +152,7 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
   };
   const subscribeShell = rpc["orchestration.subscribeShell"];
   const subscribeThread = rpc["orchestration.subscribeThread"];
+  const subscribeConfig = rpc.subscribeServerConfig;
   const dispatchCommand = rpc["orchestration.dispatchCommand"];
   return {
     ...rpc,
@@ -145,6 +160,7 @@ export const connectT3 = Effect.fn("T3Rpc.connect")(function* (
       subscribeShell(input),
     "orchestration.subscribeThread": (input: Parameters<typeof subscribeThread>[0]) =>
       subscribeThread(input),
+    subscribeServerConfig: (input: Parameters<typeof subscribeConfig>[0]) => subscribeConfig(input),
     "orchestration.dispatchCommand": (input: Parameters<typeof dispatchCommand>[0]) =>
       dispatchCommand(input),
     settings,

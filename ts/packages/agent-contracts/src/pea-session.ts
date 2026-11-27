@@ -123,6 +123,24 @@ export type Delivery = typeof Delivery.Type;
 export const QueueEntry = Schema.Struct({ id: QueuedRef, ...MessageDraft.fields });
 export type QueueEntry = typeof QueueEntry.Type;
 
+export const ModelChoice = Schema.Struct({
+  instanceId: Schema.NonEmptyString,
+  model: Schema.NonEmptyString,
+});
+export type ModelChoice = typeof ModelChoice.Type;
+export const AgentModels = Schema.Struct({
+  defaultModel: optional(ModelChoice),
+  models: Schema.Array(
+    Schema.Struct({
+      ...ModelChoice.fields,
+      provider: Schema.String,
+      label: Schema.String,
+      enabled: Schema.Boolean,
+    }),
+  ),
+});
+export type AgentModels = typeof AgentModels.Type;
+
 export const SessionView = Schema.Struct({
   ref: SessionRef,
   title: Schema.String,
@@ -131,7 +149,11 @@ export const SessionView = Schema.Struct({
     parent: optional(SessionRef),
     forkedFrom: optional(Schema.Struct({ session: SessionRef, message: MessageRef })),
   }),
-  model: Schema.Struct({ provider: Schema.String, model: Schema.String }),
+  model: Schema.Struct({
+    provider: Schema.String,
+    model: Schema.String,
+    instanceId: optional(Schema.NonEmptyString),
+  }),
   runs: Schema.Array(
     Schema.Struct({
       ref: RunRef,
@@ -180,6 +202,8 @@ export const SendInput = Schema.Struct({
 });
 export const CancelInput = Schema.Struct({ session: SessionRef, run: optional(RunRef) });
 export const ForkInput = Schema.Struct({ session: SessionRef, at: optional(MessageRef) });
+export const SetSessionModelInput = Schema.Struct({ session: SessionRef, ...ModelChoice.fields });
+export const SetModelOutcome = Outcome(ModelChoice);
 export const SendOutcome = Outcome(
   Schema.Struct({
     session: SessionRef,
@@ -218,6 +242,7 @@ export const ForkOutcome = Outcome(Schema.Struct({ session: SessionRef }));
 export const AgentSessionReading = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("agent-sessions") }),
   Schema.Struct({ kind: Schema.Literal("agent-session"), session: SessionRef }),
+  Schema.Struct({ kind: Schema.Literal("agent-models") }),
 ]);
 export const SessionItemUpdate = Schema.Struct({
   kind: Schema.Literal("item"),
@@ -229,6 +254,10 @@ export interface AgentHandle {
   send(input: typeof SendInput.Type): Effect.Effect<typeof SendOutcome.Type>;
   cancel(input: typeof CancelInput.Type): Effect.Effect<typeof CancelOutcome.Type>;
   fork(input: typeof ForkInput.Type): Effect.Effect<typeof ForkOutcome.Type>;
+  setDefaultModel(input: ModelChoice): Effect.Effect<typeof SetModelOutcome.Type>;
+  setSessionModel(
+    input: typeof SetSessionModelInput.Type,
+  ): Effect.Effect<typeof SetModelOutcome.Type>;
   editQueued(input: typeof EditQueuedInput.Type): Effect.Effect<typeof QueueOutcome.Type>;
   /** Steer the entry into the active run, or start it when the session is idle. */
   promoteQueued(input: typeof PromoteQueuedInput.Type): Effect.Effect<typeof QueueOutcome.Type>;

@@ -12,6 +12,7 @@ import { DateTime, Schema } from "effect";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { readingKey, threadSearchDefault } from "@pe/agent-contracts";
 import {
+  AgentModels,
   ItemRef,
   QueuedRef,
   SessionItemUpdate,
@@ -35,7 +36,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test("T3 pane sends, renders a running turn, edits its queue, and reopens the parent's draft", async () => {
+test("T3 pane picks models, sends, edits the queue, and reopens the parent's draft", async () => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -48,6 +49,20 @@ test("T3 pane sends, renders a running turn, edits its queue, and reopens the pa
   const child = SessionRef.make("child");
   const run = { thread: parent, turn: "first-run" };
   const queued = QueuedRef.make("queued");
+  const original = { instanceId: "instance-one", model: "first-model" };
+  const alternate = { instanceId: "instance-two", model: "other-model" };
+  const models: AgentModels["models"] = [
+    { ...original, provider: "First instance", label: "First model", enabled: true },
+    { ...alternate, provider: "Other instance", label: "Other model", enabled: true },
+    {
+      instanceId: "instance-three",
+      model: "disabled-model",
+      provider: "Unavailable instance",
+      label: "Disabled model",
+      enabled: false,
+    },
+  ];
+  let defaultModel = original;
   const children = [
     { ref: child, title: "Duct study", phase: "running", kind: "subagent" },
   ] as const;
@@ -55,7 +70,7 @@ test("T3 pane sends, renders a running turn, edits its queue, and reopens the pa
     ref,
     title: "Project conversation",
     lineage: { root: parent },
-    model: { provider: "codex", model: "fixture" },
+    model: { provider: "fixture", ...original },
     runs: [],
     queue: [],
     items: [],
@@ -108,6 +123,8 @@ test("T3 pane sends, renders a running turn, edits its queue, and reopens the pa
     if (request.kind === "agent-sessions") accept({ key, kind: "snapshot", value: roster });
     if (request.kind === "agent-session")
       accept({ key, kind: "snapshot", value: encode(sessions.get(request.session)!) });
+    if (request.kind === "agent-models")
+      accept({ key, kind: "snapshot", value: { defaultModel, models } });
     return () => {
       listeners.delete(accept);
     };
@@ -122,6 +139,17 @@ test("T3 pane sends, renders a running turn, edits its queue, and reopens the pa
     emit({ key, kind: "snapshot", value: encode(next) });
   };
   door.mockImplementation(async (id: string, { body }) => {
+    if (id === "agent-session.set-model") {
+      publish({ model: { provider: "fixture", ...alternate } });
+      return { ok: true, value: alternate };
+    }
+    if (id === "agent-session.set-default-model") {
+      defaultModel = body;
+      const key = readingKey({ kind: "agent-models" });
+      for (const accept of subscribers.get(key) ?? [])
+        accept({ key, kind: "snapshot", value: { defaultModel, models } });
+      return { ok: true, value: defaultModel };
+    }
     if (id === "agent-session.send" && body.mode === "auto") {
       publish({
         delivery: { busy: true, steerBlocked: false, run },
@@ -207,6 +235,21 @@ test("T3 pane sends, renders a running turn, edits its queue, and reopens the pa
     await waitFor(() =>
       expect(stream.mock.calls.map(([request]) => request.kind)).toContain("agent-sessions"),
     );
+    const picker = () => screen.getByRole("button", { name: /^Choose a model/ });
+    await waitFor(() => expect(picker().textContent).toContain("First model"));
+    fireEvent.click(picker());
+    expect(await screen.findByRole("option", { name: "First model", selected: true })).toBeTruthy();
+    expect(await screen.findByText("Other instance")).toBeTruthy();
+    const disabledModel = screen.getByRole("option", { name: /Disabled model/ });
+    expect(disabledModel.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(disabledModel);
+    expect(door).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("option", { name: /Other model/ }));
+    expect(door).toHaveBeenCalledWith("agent-session.set-model", {
+      body: { session: parent, ...alternate },
+    });
+    await waitFor(() => expect(picker().textContent).toContain("Other model"));
+
     const message = await screen.findByRole("textbox", { name: "Message" });
     fireEvent.change(message, { target: { value: "Inspect the duct layout" } });
     fireEvent.keyDown(message, { key: "Enter" });
@@ -253,10 +296,18 @@ test("T3 pane sends, renders a running turn, edits its queue, and reopens the pa
         ([request]) => request.kind === "agent-session" && request.session === child,
       ),
     ).toBe(true);
+    await act(() => router.navigate({ to: "/", search: { thread: undefined } }));
+    await waitFor(() => expect(picker().textContent).toContain("First model"));
+    fireEvent.click(picker());
+    fireEvent.click(await screen.findByRole("option", { name: /Other model/ }));
+    expect(door).toHaveBeenCalledWith("agent-session.set-default-model", { body: alternate });
+    await waitFor(() => expect(picker().textContent).toContain("Other model"));
     expect(door.mock.calls.map(([id]) => id)).toEqual([
+      "agent-session.set-model",
       "agent-session.send",
       "agent-session.send",
       "agent-session.edit-queued",
+      "agent-session.set-default-model",
     ]);
   } finally {
     act(cleanup);

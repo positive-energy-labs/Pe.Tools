@@ -5,6 +5,7 @@ import {
   ForkOutcome,
   QueueOutcome,
   SendOutcome,
+  SetModelOutcome,
   StageAssetOutcome,
   type SessionRef,
 } from "@pe/agent-contracts/pea-session";
@@ -13,6 +14,7 @@ import type { createComposer } from "./composer-controller";
 
 type Ports = Pick<Parameters<typeof createComposer>[0], "agent" | "assets">;
 const decodeSend = Schema.decodeUnknownSync(SendOutcome);
+const decodeModel = Schema.decodeUnknownSync(SetModelOutcome);
 const decodeCancel = Schema.decodeUnknownSync(CancelOutcome);
 const decodeFork = Schema.decodeUnknownSync(ForkOutcome);
 const decodeQueue = Schema.decodeUnknownSync(QueueOutcome);
@@ -22,6 +24,10 @@ const encodeAsset = Schema.encodeSync(StageAssetJson);
 export const sessionPorts: Ports = {
   agent: {
     send: async (body) => decodeSend(await peClient.call("agent-session.send", { body })),
+    setDefaultModel: async (body) =>
+      decodeModel(await peClient.call("agent-session.set-default-model", { body })),
+    setSessionModel: async (body) =>
+      decodeModel(await peClient.call("agent-session.set-model", { body })),
     cancel: async (body) => decodeCancel(await peClient.call("agent-session.cancel", { body })),
     editQueued: async (body) =>
       decodeQueue(await peClient.call("agent-session.edit-queued", { body })),
