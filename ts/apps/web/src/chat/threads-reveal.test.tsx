@@ -126,9 +126,10 @@ test("picking a thread while the chat pane is folded reveals the chat pane", asy
   expect(draft.closest(".hidden"), "the picked thread's chat pane is shown").toBeNull();
 });
 
-test("a document-backed roster row displays its session title", async () => {
+test("a document-backed roster row displays its session title and document", async () => {
   await mount();
   fireEvent.click(screen.getByRole("button", { name: "Expand threads" }));
   const row = screen.getByRole("option", { name: /Office model/ });
   expect(row.textContent).toContain("Office model");
+  expect(row.textContent).toContain("A.rvt");
 });

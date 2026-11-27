@@ -51,6 +51,7 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
     const work = works.of.get(row.ref);
     if (!work) return {};
     const lead = leadWork(work);
+    const documentLabel = documentsLabel(work);
     const press = async () => {
       if (!lead || !navigation) return;
       const document = work.documents.find(({ id }) => id === lead.documentId);
@@ -77,23 +78,26 @@ export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
       );
     };
     return {
-      label: documentsLabel(work) ?? row.title,
       title: [workHint(work, row.title), refusals.get(row.ref)].filter(Boolean).join(" · "),
-      lines: lead ? 2 : 1,
-      sub:
-        lead && navigation ? (
-          <Button
-            label={`Open ${lead.intent}`}
-            kind="quiet"
-            onClick={(event) => {
-              event.stopPropagation();
-              void press();
-            }}
-          >
-            {lead.intent}
-            {lead.unfinished ? ` · ${lead.unfinished} unfinished` : ""}
-          </Button>
-        ) : undefined,
+      lines: documentLabel || (lead && navigation) ? 2 : 1,
+      sub: (
+        <>
+          {documentLabel ? <span className="truncate">{documentLabel}</span> : null}
+          {lead && navigation ? (
+            <Button
+              label={`Open ${lead.intent}`}
+              kind="quiet"
+              onClick={(event) => {
+                event.stopPropagation();
+                void press();
+              }}
+            >
+              {lead.intent}
+              {lead.unfinished ? ` · ${lead.unfinished} unfinished` : ""}
+            </Button>
+          ) : null}
+        </>
+      ),
     };
   };
   const { ref, open } = useSessionAddress();
