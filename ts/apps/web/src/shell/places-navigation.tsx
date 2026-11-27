@@ -276,10 +276,10 @@ function useNavigationInput() {
   const subject = subjectState(route ?? "", Object.fromEntries(rawQuery(router)));
   const link =
     subject.link ?? (route ? unowned(route, String(rawQuery(router)), search, !remote) : null);
-  const restoring = Object.keys(search).some((key) => !(key in location.search));
   const { places: tabs, ready, error } = snapshot;
   const [failure, setFailure] = useState<string | null>(null);
   const receipt = useRef<Extract<PlaceCommit, { kind: "place-saved" }> | null>(null);
+  const enrolled = useRef<string | null>(null);
   const adopted = useRef<ThreadTab | null>(null);
   const lastIntent = useRef(0);
   const fail = (error: unknown) =>
@@ -307,15 +307,12 @@ function useNavigationInput() {
     const checked = canonical(tabRoute, tabLink);
     if (!checked.ok) throw Error(checked.error);
     const at = new Date().toISOString();
+    const place = { id: crypto.randomUUID(), route: tabRoute, link: checked.link, at };
+    if (!prior) enrolled.current = place.id;
     const result = await commit(
       prior
         ? { kind: "retarget-place", reads: {}, prior, link: checked.link, at }
-        : {
-            kind: "enroll-place",
-            reads: {},
-            place: { id: crypto.randomUUID(), route: tabRoute, link: checked.link, at },
-            mode,
-          },
+        : { kind: "enroll-place", reads: {}, place, mode },
     );
     if (result.kind !== "place-saved") throw Error("The host did not return the saved Place.");
     receipt.current = result;
@@ -342,6 +339,12 @@ function useNavigationInput() {
           tabs.find((tab) => tab.id === snapshot.focus && matchesBinding(tab)) ??
           tabs.find(matchesBinding))
       : undefined;
+  // An untagged entry waits for its page to be restored from the Place remembered on its path,
+  // unless that Place is the one this window enrolled for it: the stream can show that row before
+  // the history tag naming it is written, and the entry is never restored from itself.
+  const restoring =
+    (!current || current.id !== enrolled.current) &&
+    Object.keys(search).some((key) => !(key in location.search));
   const priorForCurrent = () =>
     current && adopted.current?.id === current.id ? adopted.current : current;
   // The visible tool is a Place: record its current link and tag history with its id.
