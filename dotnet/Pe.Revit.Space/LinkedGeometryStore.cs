@@ -115,8 +115,8 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     /// <param name="witness">A link pack's tripwire: given a stored record's key text, a fresh capture of that element, or null when
     ///     the element is gone or its version moved on (a dead record). Runs before any hit, once per <see cref="Witnessed" /> pair.</param>
     /// <param name="planned">The key texts this operation will read; the tripwire samples only those the pack holds, because a shared
-    ///     pack is mostly other links' records. Null samples the whole pack.</param>
-    internal LinkedGeometryStore Open(Func<string, Geometry?>? witness = null, IReadOnlyCollection<string>? planned = null) {
+    ///     pack is mostly other links' records. Null samples the whole pack. Enumerated once, only when the tripwire runs.</param>
+    internal LinkedGeometryStore Open(Func<string, Geometry?>? witness = null, IEnumerable<string>? planned = null) {
         if (this._operation) return this;
         this._operation = true;
         try {
@@ -191,20 +191,19 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     }
 
     /// <summary>
-    ///     Re-reads <c>clamp(ceil(0.05%), 1, 4)</c> random records against a fresh capture. A dead record, or one captured under
+    ///     Re-reads <c>clamp(ceil(0.25%), 4, 16)</c> random records against a fresh capture. A dead record, or one captured under
     ///     other worksets, is churn; any other
     ///     difference is an anomaly and throws, so <see cref="Open" /> discards the pack before any record is served.
     ///     The comparison is byte-exact over the encoded payload (rows, acquisition outcome and reason, float32 vertices).
     /// </summary>
     /// <returns>Whether the sample held a live record.</returns>
-    private bool Tripwire(Func<string, Geometry?> witness, long after, IReadOnlyCollection<string>? planned) {
+    private bool Tripwire(Func<string, Geometry?> witness, long after, IEnumerable<string>? planned) {
         var names = (planned?.Select(text => Key(this._hash!.ComputeHash(Encoding.UTF8.GetBytes(text)))).Distinct() ?? this._index.Keys)
             .Where(name => this._index.TryGetValue(name, out var r) && r.Offset > after).ToArray();
         var live = false;
-        // ponytail: a 5% budget on the first Walden box (kaitpw, 2026-11-27). A sample costs about 14 ms; a first box that hits is
-        // about 300 ms, so 1 sample per 2,000 planned hits (1 to 4). A canary for a broken identity law, not per-record proof;
-        // running it after the first answer would buy a bigger sample, if a ruling allows serving before it.
-        var take = Math.Min(names.Length, Math.Max(1, Math.Min(4, (names.Length + 1999) / 2000)));
+        // The first fresh read after a link load costs 50 to 66 ms whatever the sample (1 or 4 on Walden), so the sample stays at
+        // 4 and the cost moves to Revit idle (Partition.Prewitness); this inline pass runs only when no idle pass has (kaitpw, 2026-11-27).
+        var take = Math.Min(names.Length, Math.Max(4, Math.Min(16, (names.Length + 399) / 400)));
         using var random = RandomNumberGenerator.Create();
         var bytes = new byte[4];
         for (var i = 0; i < take; i++) {

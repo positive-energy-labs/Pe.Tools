@@ -57,7 +57,14 @@ public sealed class AppCore : IPePayload {
         var documents = context.Documents;
         DocumentTrackerAccessor.Current = documents;
         DocumentCacheMaintenance.Wire(documents);
-        Pe.Revit.Space.SpaceWorld.Wire(documents);
+        Pe.Revit.Space.SpaceWorld.Wire(documents, work => {
+            EventHandler<Autodesk.Revit.UI.Events.IdlingEventArgs>? once = null;
+            once = (_, _) => {
+                app.Idling -= once;
+                try { work(); } catch (Exception ex) { Log.Debug(ex, "Space idle work failed"); }
+            };
+            app.Idling += once;
+        });
         documents.ViewActivated += (doc, viewId) => {
             MruViewBuffer.Instance.RecordViewActivation(doc, viewId);
             // Tab coloring hooks lazily here: the docking manager only exists once a document is open.

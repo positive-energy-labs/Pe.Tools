@@ -5,8 +5,7 @@ using Pe.Revit.Space;
 
 namespace Pe.Shared.Tests.Storage;
 
-/// <summary>A pack this small gets a one-record tripwire sample, so a corruption proof names the record it plans to read.
-///     The geometry pack's identity and ownership rules, without Revit: header identity, tripwire generation and lifetime,
+/// <summary>The geometry pack's identity and ownership rules, without Revit: header identity, tripwire generation and lifetime,
 ///     one owner per pack, in-place discard, Prune custody, record length anomalies, and capacity.</summary>
 [TestFixture]
 public sealed class LinkedGeometryStoreTests {
@@ -26,11 +25,11 @@ public sealed class LinkedGeometryStoreTests {
     [Test]
     public void A_pack_refilled_at_the_same_path_runs_the_tripwire_again() {
         Fill("a", "b", "c");
-        using (var first = new LinkedGeometryStore(this._folder) { Lifetime = "open-1" }.Open(Fresh)) Assert.That(first.Stats.Sampled, Is.EqualTo(1));
+        using (var first = new LinkedGeometryStore(this._folder) { Lifetime = "open-1" }.Open(Fresh)) Assert.That(first.Stats.Sampled, Is.EqualTo(3));
         File.Delete(this.Pack); // pruned
         Fill("a", "b", "c");
         using (var refilled = new LinkedGeometryStore(this._folder) { Lifetime = "open-1" }.Open(Fresh))
-            Assert.That(refilled.Stats.Sampled, Is.EqualTo(1), "A new pack generation is not witnessed by the old one's pass.");
+            Assert.That(refilled.Stats.Sampled, Is.EqualTo(3), "A new pack generation is not witnessed by the old one's pass.");
         using var again = new LinkedGeometryStore(this._folder) { Lifetime = "open-1" }.Open(Fresh);
         Assert.That(again.Stats.Sampled, Is.Zero, "A passed generation is witnessed once per link lifetime.");
     }
@@ -38,13 +37,13 @@ public sealed class LinkedGeometryStoreTests {
     [Test]
     public void A_witness_from_one_open_id_does_not_cover_a_new_open_id() {
         Fill("a", "b", "c");
-        using (var first = new LinkedGeometryStore(this._folder) { Lifetime = "open-1" }.Open(Fresh)) Assert.That(first.Stats.Sampled, Is.EqualTo(1));
+        using (var first = new LinkedGeometryStore(this._folder) { Lifetime = "open-1" }.Open(Fresh)) Assert.That(first.Stats.Sampled, Is.EqualTo(3));
         using (var reloaded = new LinkedGeometryStore(this._folder) { Lifetime = "open-2" }.Open(Fresh))
-            Assert.That(reloaded.Stats.Sampled, Is.EqualTo(1), "A link reload is a new lifetime: the tripwire runs again.");
+            Assert.That(reloaded.Stats.Sampled, Is.EqualTo(3), "A link reload is a new lifetime: the tripwire runs again.");
         using (var anonymous = new LinkedGeometryStore(this._folder).Open(Fresh))
-            Assert.That(anonymous.Stats.Sampled, Is.EqualTo(1), "With no open id the tripwire runs on every open.");
+            Assert.That(anonymous.Stats.Sampled, Is.EqualTo(3), "With no open id the tripwire runs on every open.");
         using var again = new LinkedGeometryStore(this._folder).Open(Fresh);
-        Assert.That(again.Stats.Sampled, Is.EqualTo(1));
+        Assert.That(again.Stats.Sampled, Is.EqualTo(3));
     }
 
     [Test]
@@ -137,7 +136,7 @@ public sealed class LinkedGeometryStoreTests {
     public void A_pack_whose_sample_is_all_dead_keeps_serving() {
         Fill("a", "b", "c");
         using (var store = new LinkedGeometryStore(this._folder).Open(_ => null)) {
-            Assert.That((store.Stats.Dead, store.Stats.Discarded), Is.EqualTo((1, false)));
+            Assert.That((store.Stats.Dead, store.Stats.Discarded), Is.EqualTo((3, false)));
             Assert.That(store.Read("a", () => throw new AssertionException("No whole-pack retirement")).Rows.Single().ElementId, Is.EqualTo(1));
         }
         Assert.That(typeof(GeometryReuse).GetProperty("Retired"), Is.Null);
@@ -147,7 +146,7 @@ public sealed class LinkedGeometryStoreTests {
     public void A_rejection_whose_truncation_fails_is_still_never_served() {
         Fill("a", "b", "c", "d");
         var lifetime = Guid.NewGuid().ToString("N");
-        using (var first = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(Fresh)) Assert.That(first.Stats.Sampled, Is.EqualTo(1));
+        using (var first = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(Fresh)) Assert.That(first.Stats.Sampled, Is.EqualTo(4));
         Corrupt("a");
         using (var file = new FileStream(this.Pack, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
         using (var map = System.IO.MemoryMappedFiles.MemoryMappedFile.CreateFromFile(file, null, 0, System.IO.MemoryMappedFiles.MemoryMappedFileAccess.Read,
@@ -167,7 +166,7 @@ public sealed class LinkedGeometryStoreTests {
     public void An_all_dead_tripwire_pass_covers_no_later_record() {
         Fill("a", "b", "c");
         var lifetime = Guid.NewGuid().ToString("N");
-        using (var dead = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(_ => null)) Assert.That(dead.Stats.Dead, Is.EqualTo(1));
+        using (var dead = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(_ => null)) Assert.That(dead.Stats.Dead, Is.EqualTo(3));
         Fill("d"); // another owner appends under the same nonce
         using var reopened = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(name => name == "d" ? Sample("d", 2) : null, ["d"]);
         Assert.That((reopened.Stats.Mismatched, reopened.Stats.Discarded), Is.EqualTo((1, true)), "The appended record was sampled.");
@@ -179,7 +178,7 @@ public sealed class LinkedGeometryStoreTests {
         Fill("a", "b", "c");
         var lifetime = Guid.NewGuid().ToString("N");
         using (var first = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(Fresh)) {
-            Assert.That(first.Stats.Sampled, Is.EqualTo(1));
+            Assert.That(first.Stats.Sampled, Is.EqualTo(3));
             first.Read("own", () => Sample("own"));
         }
         using (var again = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(Fresh))
@@ -233,7 +232,23 @@ public sealed class LinkedGeometryStoreTests {
         Fill(Enumerable.Range(0, 30).Select(i => $"r{i}").ToArray());
         var seen = new List<string>();
         using var store = new LinkedGeometryStore(this._folder).Open(name => { seen.Add(name); return Fresh(name); }, ["r3", "r7", "absent"]);
-        Assert.That(seen, Has.Count.EqualTo(1).And.SubsetOf(new[] { "r3", "r7" }), "Records of other links and keys the pack lacks are never sampled.");
+        Assert.That(seen, Is.EquivalentTo(new[] { "r3", "r7" }), "Records of other links and keys the pack lacks are never sampled.");
+    }
+
+    [Test]
+    public void An_idle_pass_witnesses_the_pack_so_the_first_request_pays_no_tripwire() {
+        Fill(Enumerable.Range(0, 30).Select(i => $"r{i}").ToArray());
+        var lifetime = Guid.NewGuid().ToString("N");
+        var probed = 0;
+        IEnumerable<string> Probes() { foreach (var name in new[] { "r1", "r2", "r3", "r4", "r5", "other-link" }) { probed++; yield return name; } }
+        using (var idle = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(Fresh, Probes())) Assert.That(idle.Stats.Sampled, Is.EqualTo(4));
+        Assert.That(probed, Is.EqualTo(6), "The idle pass probes once.");
+        using (var request = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(_ => throw new AssertionException("No inline tripwire after an idle pass"), ["r9"])) {
+            Assert.That((request.Stats.Sampled, request.Stats.TripwireMilliseconds), Is.EqualTo((0, 0.0)));
+            Assert.That(request.Read("r9", () => throw new AssertionException("Served")).Rows.Single().ElementId, Is.EqualTo(1));
+        }
+        using var unwitnessed = new LinkedGeometryStore(this._folder) { Lifetime = Guid.NewGuid().ToString("N") }.Open(Fresh, ["r9"]);
+        Assert.That(unwitnessed.Stats.Sampled, Is.EqualTo(1), "With no idle pass the request runs the tripwire inline first.");
     }
 
     private void Fill(params string[] names) {

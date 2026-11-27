@@ -131,6 +131,33 @@ internal sealed class Partition {
     }
 
     /// <summary>The tripwire's fresh read of a stored link record (`UniqueId|VersionGuid|kind`); null when the record is dead.</summary>
+    /// <summary>The tripwire off the request path: Revit idle after a link loads runs it over random elements of this link that the
+    ///     pack holds, so the first box finds the pack witnessed. Probes stop at 5,000 or 100 ms; a pack holding none of them is
+    ///     left unwitnessed, and the first box runs the tripwire inline as before.</summary>
+    internal void Prewitness() {
+        if (this.Kind == SourceKind.Host || this._store is not { } store) return;
+        using var collector = new FilteredElementCollector(this.Doc).WhereElementIsNotElementType();
+        var ids = collector.ToElementIds().ToArray();
+        using (store.Open(this.Witness, Probes())) { }
+
+        IEnumerable<string> Probes() {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var random = new Random();
+            for (var i = 0; i < 5000 && ids.Length > 0 && clock.ElapsedMilliseconds < 100; i++)
+                if (this.Doc.GetElement(ids[random.Next(ids.Length)]) is { } element && Ingest.Allowed(element))
+                    foreach (var curves in new[] { false, true })
+                        if (store.Address(element, curves) is { } text) yield return text;
+        }
+    }
+
+    /// <summary>Queues <see cref="Prewitness" /> for a loaded link, or for every loaded link of a host, on <paramref name="idle" />.</summary>
+    internal static void PrewitnessOnIdle(Document document, Action<Action> idle) => idle(() => {
+        if (!document.IsValidObject) return;
+        var links = document.IsLinked ? [document] : new FilteredElementCollector(document).OfClass(typeof(RevitLinkInstance))
+            .Cast<RevitLinkInstance>().Select(l => l.GetLinkDocument()).OfType<Document>().Distinct().ToList();
+        foreach (var link in links) new Partition(1, link, SourceKind.RevitLink, null, Transform.Identity).Prewitness();
+    });
+
     private LinkedGeometryStore.Geometry? Witness(string key) {
         var parts = key.Split('|');
         if (parts.Length != 3 || this.Doc.GetElement(parts[0]) is not { } element

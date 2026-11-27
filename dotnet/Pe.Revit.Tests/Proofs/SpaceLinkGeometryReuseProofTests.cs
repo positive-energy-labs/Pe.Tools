@@ -24,7 +24,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
 
         var repeat = fixture.Read();
         Assert.That((repeat.Reuse!.Hits, repeat.Reuse.Appended, repeat.Reuse.Mismatched, repeat.Reuse.Discarded), Is.EqualTo((n, 0, 0, false)));
-        Assert.That(repeat.Reuse.Sampled, Is.EqualTo(1), "The tripwire re-read its sample before the first hit.");
+        Assert.That(repeat.Reuse.Sampled, Is.EqualTo(Math.Min(n, 4)), "The tripwire re-read its sample before the first hit.");
         fixture.AssertFresh(repeat);
 
         fixture.Type.Unload(null);
@@ -59,6 +59,20 @@ public sealed class SpaceLinkGeometryReuseProofTests {
     }
 
     [Test]
+    public void AnIdlePrewitnessLeavesTheFirstReadNoTripwireAndItsAbsenceRunsItInline(UIApplication uiApplication) {
+        using var fixture = new Fixture(uiApplication.Application);
+        var n = fixture.Read().Reuse!.Appended;
+        LinkedGeometryStore.Witnessed.Clear(); // as a new process
+        new Pe.Revit.Space.Partition(1, fixture.Link.GetLinkDocument()!, SourceKind.RevitLink, null, Transform.Identity).Prewitness();
+        var first = fixture.Read();
+        Assert.That((first.Reuse!.Hits, first.Reuse.Sampled, first.Reuse.TripwireMilliseconds), Is.EqualTo((n, 0, 0.0)), "The idle pass witnessed the pack.");
+        LinkedGeometryStore.Witnessed.Clear(); // no idle pass ran
+        var inline = fixture.Read();
+        Assert.That((inline.Reuse!.Hits, inline.Reuse.Sampled), Is.EqualTo((n, Math.Min(n, 4))), "Without it the first read runs the tripwire inline.");
+        fixture.AssertFresh(first);
+    }
+
+    [Test]
     public void TripwireDiscardsAPackWithOneCorruptedVertexBeforeAnyHit(UIApplication uiApplication) =>
         AssertCorruptionDiscarded(uiApplication, payload => {
             if (Fields(payload).Triangles == 0) return false;
@@ -86,7 +100,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
     }
 
     private static void AssertCorruptionDiscarded(UIApplication uiApplication, Func<byte[], bool> corrupt, int mismatched) {
-        // Only the moved cube is read, so the pack holds one record and the tripwire's one-record sample is that record.
+        // Only the cubes are read, so the pack holds fewer records than the tripwire's minimum sample and every one is re-read.
         using var fixture = new Fixture(uiApplication.Application, cubesOnly: true);
         var path = fixture.Read().Store!.PackPath;
         Fixture.Rewrite(path, corrupt);
@@ -153,7 +167,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
 
         private IList<Element> Elements(Document doc) {
             using var collector = new FilteredElementCollector(doc).WhereElementIsNotElementType();
-            return collector.ToElements().Where(e => !this._cubesOnly || e.UniqueId == this.Moved).ToList();
+            return collector.ToElements().Where(e => !this._cubesOnly || e is DirectShape).ToList();
         }
 
         /// <summary>Every served row and triangle equals a link-frame capture that bypasses the pack, placed by the one placement law.</summary>
