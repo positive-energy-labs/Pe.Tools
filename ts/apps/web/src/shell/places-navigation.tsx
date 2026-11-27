@@ -64,13 +64,14 @@ export const saveHostFields: NonNullable<Parameters<typeof createShellKernel>[0]
 export const sendHostPlace: Parameters<typeof createShellKernel>[0]["sendPlace"] = (body) =>
   peClient.call("places.put", { body });
 
+/** The Place an untagged entry on `pathname` is restored from: the focused one, else the last. */
 function remembered(snapshot: ShellFrame, pathname: string) {
   const matches = snapshot.places.filter(
     (tab) => new URL(tab.link, "http://tab.invalid").pathname === pathname,
   );
-  const tab = matches.find(({ id }) => id === snapshot.focus) ?? matches.at(-1);
-  return tab ? params(tab.link) : undefined;
+  return matches.find(({ id }) => id === snapshot.focus) ?? matches.at(-1);
 }
+const memoryOf = (tab: ThreadTab | undefined) => (tab ? params(tab.link) : undefined);
 
 /** Restore only an unclaimed entry, before device and tool admission. */
 export function RestoreShellPage() {
@@ -81,7 +82,7 @@ export function RestoreShellPage() {
   const memory =
     "__pePageMove" in at.state || "__peRouteTab" in at.state
       ? undefined
-      : restorableTabSearch(at.pathname, raw, remembered(snapshot, at.pathname));
+      : restorableTabSearch(at.pathname, raw, memoryOf(remembered(snapshot, at.pathname)));
   const missing = Object.entries(memory ?? {}).filter(([key]) => !raw.has(key));
   useEffect(() => {
     if (!missing.length) return;
@@ -260,16 +261,13 @@ function useNavigationInput() {
     carry.target ?? null,
   );
   useSubjects();
+  const memory = remembered(snapshot, location.pathname);
   const explicit = new Set(new URLSearchParams(location.searchStr).keys());
   const search =
     restorePageSearch(
       "__pePageMove" in location.state || "__peRouteTab" in location.state
         ? undefined
-        : restorableTabSearch(
-            location.pathname,
-            rawQuery(router),
-            remembered(snapshot, location.pathname),
-          ),
+        : restorableTabSearch(location.pathname, rawQuery(router), memoryOf(memory)),
       Object.fromEntries(Object.entries(location.search).filter(([key]) => explicit.has(key))),
     ) ?? {};
   // Admitted codecs consume raw history text; router JSON parsing is not their decoder.
@@ -279,7 +277,6 @@ function useNavigationInput() {
   const { places: tabs, ready, error } = snapshot;
   const [failure, setFailure] = useState<string | null>(null);
   const receipt = useRef<Extract<PlaceCommit, { kind: "place-saved" }> | null>(null);
-  const enrolled = useRef<string | null>(null);
   const adopted = useRef<ThreadTab | null>(null);
   const lastIntent = useRef(0);
   const fail = (error: unknown) =>
@@ -308,7 +305,6 @@ function useNavigationInput() {
     if (!checked.ok) throw Error(checked.error);
     const at = new Date().toISOString();
     const place = { id: crypto.randomUUID(), route: tabRoute, link: checked.link, at };
-    if (!prior) enrolled.current = place.id;
     const result = await commit(
       prior
         ? { kind: "retarget-place", reads: {}, prior, link: checked.link, at }
@@ -340,10 +336,10 @@ function useNavigationInput() {
           tabs.find(matchesBinding))
       : undefined;
   // An untagged entry waits for its page to be restored from the Place remembered on its path,
-  // unless that Place is the one this window enrolled for it: the stream can show that row before
-  // the history tag naming it is written, and the entry is never restored from itself.
+  // unless that Place already holds this entry's own link: then there is nothing to restore. The
+  // stream can show a row this window just enrolled before the history tag naming it is written.
   const restoring =
-    (!current || current.id !== enrolled.current) &&
+    !(current && current.id === memory?.id && current.link === link) &&
     Object.keys(search).some((key) => !(key in location.search));
   const priorForCurrent = () =>
     current && adopted.current?.id === current.id ? adopted.current : current;
