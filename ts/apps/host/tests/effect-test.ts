@@ -15,7 +15,7 @@ import { HostDocumentMarks } from "../src/document-marks.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import type { ReceiptStamp } from "@pe/agent-contracts";
 import { makeCallRoute } from "../src/call-route.ts";
-import { NodeCrypto, NodeServices } from "@effect/platform-node";
+import { NodeServices } from "@effect/platform-node";
 import { FetchHttpClient } from "effect/http";
 import { Cause, Context, Effect, Exit, Layer, Logger, References, Scope } from "effect";
 import { TestClock } from "effect/testing";
@@ -102,17 +102,6 @@ const testScoped = <S, E>(layer: Layer.Layer<S, E>) => {
   }
   // effect-edge: test-runner
   return Effect.runSync(Layer.buildWithScope(layer, scope));
-};
-
-/**
- * {@link RunRegistry} for Promise tests: the live layer, built in a scope the running test closes
- * (a module-level fixture's scope lives with its worker). Closing it closes every registered run.
- */
-export const registryService = (): RunRegistry["Service"] => {
-  return Context.get(
-    testScoped(RunRegistry.layer.pipe(Layer.provide(NodeCrypto.layer))),
-    RunRegistry,
-  );
 };
 
 /** {@link RevitBridgeDetached} as a value, built in a scope the running test closes. */

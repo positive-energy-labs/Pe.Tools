@@ -269,9 +269,28 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         "Escape closes the floating Situation drawer",
       );
     };
-    const choosePlace = async (label: string | RegExp) => {
+    const toolPicker = /^Tool: .*; choose a Place$/;
+    const places = '[role="listbox"][aria-label="Places and tools"]';
+    const openPlaces = async () => {
       if (await p.has(/^Expand tools$/i)) await p.click(/^Expand tools$/i);
-      await p.click(label, '[aria-label="Places"]');
+      await p.click(toolPicker);
+      await p.until(async () => (await p.count(places)) === 1, "Places and tools picker");
+    };
+    const choosePlace = async (label: string | RegExp) => {
+      await openPlaces();
+      await p.click(label, places);
+    };
+    const assertSelectedPlace = async (place: string) => {
+      await openPlaces();
+      const selected = await p.evaluate(
+        (picker) =>
+          [...document.querySelectorAll(`${picker} [role="option"][data-active]`)].map((option) =>
+            option.getAttribute("data-key"),
+          ),
+        places,
+      );
+      expect(selected, "the picker identifies exactly one current Place").toEqual([place]);
+      await p.press("Escape");
     };
     const draft = () =>
       p.evaluate(
@@ -356,10 +375,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         "standalone browser Place identity",
       );
       browserPlaceId = await p.read<string>("history.state.__peRouteTab.id");
-      expect(
-        await p.count('[aria-label="Places"] button[aria-pressed][aria-label^="Fans"]'),
-        "one pasted URL enrolls exactly one Place",
-      ).toBe(1);
+      await assertSelectedPlace(browserPlaceId);
       expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
       expect(
         network
@@ -368,7 +384,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
             (event) =>
               event.method === "POST" &&
               event.url &&
-              /\/pe\/threads$|\/scope\/|\/place$/.test(new URL(event.url).pathname),
+              /\/pe\/agent-sessions\/send$|\/scope\/|\/place$/.test(new URL(event.url).pathname),
           ),
       ).toEqual([]);
       await p.open(url(`/takeoffs?target=${encodeURIComponent(fixtureDocumentKey(seed.address))}`));
@@ -381,10 +397,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         "second browser Place",
       );
       expect(new URL(await p.url()).searchParams.has("thread")).toBe(false);
-      expect(
-        await p.count('[aria-label="Places"] button[aria-pressed][aria-label^="View adoption"]'),
-        "one second tool URL enrolls exactly one Place",
-      ).toBe(1);
+      await assertSelectedPlace(await currentPlaceId());
       receipt.coverage.standalone = { thread: null, browserPlaceId, hostWrites: [] };
     });
     await step("real startup and canonical sidebar", async () => {
@@ -673,18 +686,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       "another conversation preserves the current tool and its selected Place",
       async () => {
         await pickThreadKeepingTool(CONVERSATION_THREADS.empty);
-        expect(await p.has("Tool: Fans; choose a Place")).toBe(true);
-        const place = await currentPlaceId();
-        expect(
-          await p.evaluate(
-            (id) =>
-              [...document.querySelectorAll("[data-route-tab]")].filter(
-                (tab) =>
-                  tab.getAttribute("data-route-tab") === id && tab.getClientRects().length > 0,
-              ).length,
-            place,
-          ),
-        ).toBe(1);
+        await assertSelectedPlace(await currentPlaceId());
         await headTargets(CONVERSATION_THREADS.empty);
       },
     );

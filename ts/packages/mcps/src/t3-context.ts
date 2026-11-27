@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect";
+import { Option, Schema } from "effect";
 import {
   T3_CONTEXT_PATH,
   T3_CONTEXT_SECRET_HEADER,
@@ -19,35 +19,35 @@ export class T3ExchangeError extends Schema.TaggedError<T3ExchangeError>()("T3Ex
   cause: Schema.optional(Schema.Unknown),
 }) {}
 
-export const exchangeT3Context = Effect.fn("Pea.exchangeT3Context")(function* (
+export async function exchangeT3Context(
   base: string,
   evidence: T3ContextRequest,
   credential: string,
-) {
-  const { response, body } = yield* Effect.tryPromise({
-    try: async (signal) => {
-      const response = await fetch(new URL(T3_CONTEXT_PATH, base), {
-        method: "POST",
-        redirect: "error",
-        headers: { "content-type": "application/json", [T3_CONTEXT_SECRET_HEADER]: credential },
-        body: JSON.stringify(evidence),
-        signal,
-      });
-      const body: unknown = response.ok
-        ? await response.json()
-        : await response.json().catch(() => undefined);
-      return { response, body };
-    },
-    catch: (cause) => new T3ExchangeError({ message: "T3 context exchange failed.", cause }),
-  });
+  signal?: AbortSignal,
+): Promise<string> {
+  let response: Response;
+  let body: unknown;
+  try {
+    response = await fetch(new URL(T3_CONTEXT_PATH, base), {
+      method: "POST",
+      redirect: "error",
+      headers: { "content-type": "application/json", [T3_CONTEXT_SECRET_HEADER]: credential },
+      body: JSON.stringify(evidence),
+      signal,
+    });
+    body = await response.json().catch(() => undefined);
+  } catch (cause) {
+    throw new T3ExchangeError({ message: "T3 context exchange failed.", cause });
+  }
   if (!response.ok) {
     const problem = Schema.decodeUnknownOption(refusal)(body);
     const detail = Option.isSome(problem)
       ? ` ${problem.value.refusal.code}: ${problem.value.refusal.detail}`
       : "";
-    return yield* new T3ExchangeError({
-      message: `T3 context refused: ${response.status}${detail}`,
-    });
+    throw new T3ExchangeError({ message: `T3 context refused: ${response.status}${detail}` });
   }
-  return (yield* Schema.decodeUnknownEffect(exchanged)(body)).context;
-});
+  const result = Schema.decodeUnknownOption(exchanged)(body);
+  if (Option.isNone(result))
+    throw new T3ExchangeError({ message: "The host returned an invalid T3 context." });
+  return result.value.context;
+}

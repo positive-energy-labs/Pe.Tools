@@ -14,7 +14,7 @@ import {
   CancelOutcome,
   StageAssetOutcome,
   SendOutcome,
-  type SessionRef,
+  SessionRef,
   type SessionView,
   type RunRef,
 } from "@pe/agent-contracts/pea-session";
@@ -60,9 +60,28 @@ effectTest("Stop that becomes stale during its final read leaves the whole tree 
     if (!source) return yield* Effect.die("Missing T3 run");
     const run = { ...source, status: "running" as const };
     const session = projection.thread.id;
+    const child = SessionRef.make("child-session");
+    const delegated = {
+      id: "child-task",
+      runId: run.id,
+      childThreadId: child,
+      title: null,
+      origin: "provider_native" as const,
+      status: "running" as const,
+    };
+    const before = { ...projection, runs: [run], subagents: [delegated] };
+    const childRun = { ...run, id: "child-run" };
+    const childView = {
+      ...projection,
+      thread: { ...projection.thread, id: child },
+      runs: [childRun],
+      subagents: [],
+    };
     const get = vi
       .fn()
-      .mockReturnValueOnce(Effect.succeed({ ...projection, runs: [run], subagents: [] }))
+      .mockReturnValueOnce(Effect.succeed(before))
+      .mockReturnValueOnce(Effect.succeed(childView))
+      .mockReturnValueOnce(Effect.succeed(before))
       .mockReturnValueOnce(Effect.succeed({ ...projection, runs: [], subagents: [] }));
     const dispatch = vi.fn(() => Effect.succeed({ sequence: 1 }));
     const fence = vi.fn(() => Effect.void);
@@ -101,7 +120,7 @@ effectTest("Stop that becomes stale during its final read leaves the whole tree 
     expect(
       yield* engine.handle.cancel({ session, run: { thread: session, turn: run.id } }),
     ).toMatchObject({ ok: false, refusal: "stale" });
-    expect(get).toHaveBeenCalledTimes(2);
+    expect(get).toHaveBeenCalledTimes(4);
     expect(fence).not.toHaveBeenCalled();
     expect(dispatch).not.toHaveBeenCalled();
   }),

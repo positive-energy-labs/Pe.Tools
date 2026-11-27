@@ -154,9 +154,8 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     let thread = ref.thread;
     while (true) {
       const parent = lineage.get(thread);
-      if (parent === null) return ancestors;
-      if (parent === undefined) return;
-      if (seen.has(parent.thread)) return;
+      if (parent === null) return { ancestors, complete: true };
+      if (parent === undefined || seen.has(parent.thread)) return { ancestors, complete: false };
       seen.add(parent.thread);
       ancestors.push(parent);
       thread = parent.thread;
@@ -191,9 +190,14 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
       if (ref) {
         const id = key(ref);
         const phase = phases.get(id);
-        if (registry.isStopped(ref) || deleted.has(ref.thread) || (phase && closed[phase]))
+        const lineage = ancestorsOf(ref);
+        if (
+          registry.isStopped(ref, lineage.ancestors) ||
+          deleted.has(ref.thread) ||
+          (phase && closed[phase])
+        )
           return ref;
-        if (phase && phase !== "queued" && ancestorsOf(ref)) return ref;
+        if (phase && phase !== "queued" && lineage.complete) return ref;
       }
       yield* Deferred.await(changed);
     }
@@ -227,7 +231,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     const ref = matched.value;
     const id = key(ref);
     const phase = phases.get(id);
-    const ancestors = ancestorsOf(ref);
+    const { ancestors, complete } = ancestorsOf(ref);
     if (
       registry.isStopped(ref, ancestors) ||
       deleted.has(ref.thread) ||
@@ -235,7 +239,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
       (phase && closed[phase])
     )
       return yield* refused("run.closed", "This T3 run has ended.");
-    if (!phase || phase === "queued" || !ancestors)
+    if (!phase || phase === "queued" || !complete)
       return yield* refused("run.none", "This T3 run has not started.");
     const existing = contexts.get(id);
     if (existing) return { context: existing.token };

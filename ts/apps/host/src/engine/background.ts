@@ -21,6 +21,7 @@ const unavailable = Effect.succeed({ ok: false, refusal: "unavailable", detail: 
 
 export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: string) {
   let ready: SessionEngine | undefined;
+  let ended = false;
   const waiting = new Set<(engine: SessionEngine) => void>();
   yield* Effect.forkScoped(
     Effect.scoped(
@@ -40,6 +41,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
       Effect.ensuring(
         Effect.sync(() => {
           ready = undefined;
+          ended = true;
           waiting.clear();
         }),
       ),
@@ -51,6 +53,10 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
     attach: (engine: SessionEngine) => () => void,
   ) {
     if (ready) return attach(ready);
+    if (ended) {
+      emit({ error });
+      return () => {};
+    }
     let release: (() => void) | undefined;
     const start = (engine: SessionEngine) => {
       release = attach(engine);

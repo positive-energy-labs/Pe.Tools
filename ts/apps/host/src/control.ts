@@ -30,7 +30,7 @@ import type {
 
 /**
  * The control spine (ADR 0017): who is calling, whether a crossing into Revit is admitted, and
- * whether the reason it was admitted still holds when a step begins. Contexts live in memory only;
+ * whether the reason it was admitted still holds when a step begins. Contexts live in memory only.
  * A host restart retires its T3 sidecar and every token it minted.
  */
 

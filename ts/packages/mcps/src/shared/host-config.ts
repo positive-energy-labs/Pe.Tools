@@ -14,7 +14,6 @@ import {
   runtimeOwnerRejection,
 } from "@pe/host-contracts/service-identity";
 import { firstNonBlank } from "./cli-values.ts";
-import { Effect } from "effect";
 import { T3_CONTEXT_SECRET_VARIABLE, T3_PROVIDER_VARIABLE } from "@pe/runtime/context";
 import { exchangeT3Context, T3_THREAD_VARIABLE, t3ExchangeCredential } from "../t3-context.ts";
 
@@ -145,9 +144,11 @@ export async function adoptTerminalContext() {
     if (!thread || !credential)
       throw Error("This T3 shell has no run binding credential. Use Pea's MCP tools.");
     const base = resolveHostBaseUrl();
-    // effect-edge: cli-main
-    process.env[HOST_CONTEXT_VARIABLE] = await Effect.runPromise(
-      exchangeT3Context(base, { kind: "shell", thread }, credential),
+    process.env[HOST_CONTEXT_VARIABLE] = await exchangeT3Context(
+      base,
+      { kind: "shell", thread },
+      credential,
+      AbortSignal.timeout(5_000),
     );
     return;
   }
