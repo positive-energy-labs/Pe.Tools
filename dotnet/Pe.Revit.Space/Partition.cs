@@ -8,7 +8,8 @@ internal sealed class Partition {
     private int[] _start = [0];
     private readonly LinkedGeometryStore? _store;
 
-    public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, string? generation = null, string? linkInstanceUniqueId = null) {
+    /// <param name="hostGeneration">The host's SDK open identity and epoch; a host without one reads no pack. Links key their pack per element version.</param>
+    public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, string? hostGeneration = null, string? linkInstanceUniqueId = null) {
         this.Source = source;
         this.Doc = doc;
         this.Kind = kind;
@@ -18,7 +19,9 @@ internal sealed class Partition {
         this.DocumentKey = PeDocumentIdentity.KeyOf(doc).Value;
         this.Placement = new Placement(this.DocumentKey, linkInstanceUniqueId);
         this.Bvh = Bvh.Build([]);
-        this._store = generation is null ? null : LinkedGeometryStore.For(doc, linkInstanceId, transform, generation);
+        this._store = kind == SourceKind.Host
+            ? hostGeneration is null ? null : LinkedGeometryStore.ForHost(doc, hostGeneration)
+            : LinkedGeometryStore.ForLink(doc, transform);
     }
 
     public int Source { get; }
@@ -30,6 +33,8 @@ internal sealed class Partition {
     public string DocumentKey { get; }
     internal Placement Placement { get; set; } = null!;
     internal List<Acquisition> Outcomes { get; } = [];
+    internal GeometryReuse? Reuse => this._store?.Stats.Report();
+    internal LinkedGeometryStore? Store => this._store;
     internal bool Wants(Filter filter, PrimRow row) => filter.Wants(row, this.DocumentKey, this.Placement);
 
     public Tri[] Tris => this._tris;
@@ -48,7 +53,7 @@ internal sealed class Partition {
     /// <summary>The verb ingest: every given element whole, curves included, then the query tree. Without
     ///     <paramref name="elements" /> it walks the whole document, which only status, rows and tree ask for.</summary>
     public void Build(long epoch, IEnumerable<Element>? elements = null, bool includeCurves = true) {
-        using var cache = this._store?.Open();
+        using var cache = this._store?.Open(this.Witness);
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
@@ -63,7 +68,7 @@ internal sealed class Partition {
     }
 
     internal void BuildElements(IEnumerable<Element> elements, long epoch, Aabb? region = null) {
-        using var cache = this._store?.Open();
+        using var cache = this._store?.Open(this.Witness);
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
@@ -86,13 +91,7 @@ internal sealed class Partition {
             return count;
         }
         // Disk rows are uncropped and source-neutral. The caller's region is applied only after capture.
-        var captured = this._store.Read(element.UniqueId + (includeCurves ? "/curves" : "/mesh"), () => {
-            var triangles = new List<Tri>();
-            var prims = new List<PrimRow>();
-            var read = new GeometryRead();
-            Ingest.Element(element, 0, 0, triangles, this.Transform, prims, read, includeCurves);
-            return new LinkedGeometryStore.Geometry(prims.ToArray(), triangles.ToArray(), read.Finish(this.Placement, element.UniqueId, prims.Count));
-        });
+        var captured = this._store.Read(element, includeCurves, () => this.Capture(element, includeCurves));
         this.Outcomes.Add(captured.Acquisition with { Placement = this.Placement });
         var start = 0;
         var added = 0;
@@ -116,7 +115,21 @@ internal sealed class Partition {
         this.Categories = this.Categories.Concat(geometry.Rows.Select(row => row.Category)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    internal IDisposable? OpenScene() => this._store?.Open();
+    private LinkedGeometryStore.Geometry Capture(Element element, bool includeCurves) {
+        var triangles = new List<Tri>();
+        var prims = new List<PrimRow>();
+        var read = new GeometryRead();
+        Ingest.Element(element, 0, 0, triangles, this.Transform, prims, read, includeCurves);
+        return new LinkedGeometryStore.Geometry(prims.ToArray(), triangles.ToArray(), read.Finish(this.Placement, element.UniqueId, prims.Count));
+    }
+
+    /// <summary>The tripwire's fresh read of a stored link record (`UniqueId|VersionGuid|kind`); null when the record is dead.</summary>
+    private LinkedGeometryStore.Geometry? Witness(string key) {
+        var parts = key.Split('|');
+        if (parts.Length != 3 || this.Doc.GetElement(parts[0]) is not { } element
+            || element.VersionGuid.ToString("D") != parts[1]) return null;
+        return this.Capture(element, parts[2] == "curves");
+    }
 
     /// <summary>
     ///     The one context query of this source instance, split in two so planning precedes acquisition:

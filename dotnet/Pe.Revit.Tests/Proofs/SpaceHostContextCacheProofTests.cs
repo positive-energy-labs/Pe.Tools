@@ -37,7 +37,7 @@ public sealed class SpaceHostContextCacheProofTests {
             }
             // The retained pack belongs to verb preparation; scene capture may bypass it entirely.
             SpaceWorld.Prepare(document);
-            using (var cached = LinkedGeometryStore.For(document, null, Transform.Identity, generation!)) {
+            using (var cached = LinkedGeometryStore.ForHost(document, generation!)) {
                 var whole = cached!.Read(compound.UniqueId + "/curves",
                     () => throw new InvalidOperationException("Uncropped compound geometry must already be cached."));
                 Assert.That(whole.Triangles.Length, Is.EqualTo(24));
@@ -53,7 +53,7 @@ public sealed class SpaceHostContextCacheProofTests {
 
             // A separate test generation marks one valid cached row so a native fallback cannot mimic a hit.
             var interiorGeneration = "interior-context-proof-" + Guid.NewGuid().ToString("N");
-            using (var cached = LinkedGeometryStore.For(document, null, Transform.Identity, interiorGeneration)) {
+            using (var cached = LinkedGeometryStore.ForHost(document, interiorGeneration)) {
                 var triangles = new List<Tri>();
                 var rows = new List<PrimRow>();
                 Ingest.Element(interior, 0, 0, triangles, Transform.Identity, rows, new GeometryRead(), false);

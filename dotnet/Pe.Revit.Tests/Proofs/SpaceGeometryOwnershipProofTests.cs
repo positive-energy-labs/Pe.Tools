@@ -31,7 +31,7 @@ public sealed class SpaceGeometryOwnershipProofTests {
             store.Read("element", Capture);
             Assert.That(captures, Is.EqualTo(3), "Missing entries recapture.");
             new LinkedGeometryStore(Path.Combine(directory, "new-generation")).Read("element", Capture);
-            Assert.That(captures, Is.EqualTo(4), "Link generations cannot reuse old entries.");
+            Assert.That(captures, Is.EqualTo(4), "Another pack identity cannot reuse its entries.");
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 
@@ -63,7 +63,7 @@ public sealed class SpaceGeometryOwnershipProofTests {
     }
 
     [Test]
-    public void CorruptPackEntryRecapturesWithoutDroppingOtherEntriesAndLatestRecordWins() {
+    public void CorruptPackEntryDiscardsTheWholePack() {
         var directory = Path.Combine(Path.GetTempPath(), "pe-linked-pack-" + Guid.NewGuid().ToString("N"));
         try {
             using (var first = new LinkedGeometryStore(directory).Open()) {
@@ -80,16 +80,16 @@ public sealed class SpaceGeometryOwnershipProofTests {
             }
             var captures = 0;
             using (var repair = new LinkedGeometryStore(directory).Open()) {
-                Assert.That(repair.Read("b", () => throw new InvalidOperationException("Good entry must remain cached")).Rows.Single().ElementId, Is.EqualTo(2));
-                var replacement = repair.Read("a", () => { captures++; return Sample(3); });
-                Assert.That(replacement.Rows.Single().ElementId, Is.EqualTo(3));
-                Assert.That(repair.Read("a", () => throw new InvalidOperationException("Repaired entry must remain cached")).Rows.Single().ElementId, Is.EqualTo(3));
+                Assert.That(repair.Read("b", () => throw new InvalidOperationException("A good entry read before the anomaly is served")).Rows.Single().ElementId, Is.EqualTo(2));
+                Assert.That(repair.Read("a", () => { captures++; return Sample(3); }).Rows.Single().ElementId, Is.EqualTo(3));
+                Assert.That(repair.Stats.Discarded, Is.True);
+                Assert.That(File.Exists(path), Is.False, "One corrupt record discards the whole pack.");
+                Assert.That(repair.Read("b", () => { captures++; return Sample(2); }).Rows.Single().ElementId, Is.EqualTo(2));
             }
-            using (var reopened = new LinkedGeometryStore(directory).Open()) {
-                Assert.That(reopened.Read("a", () => throw new InvalidOperationException("Latest duplicate must win after reopening")).Rows.Single().ElementId, Is.EqualTo(3));
-                Assert.That(reopened.Read("b", () => throw new InvalidOperationException("Unrelated entry must survive repair")).Rows.Single().ElementId, Is.EqualTo(2));
-            }
-            Assert.That(captures, Is.EqualTo(1));
+            Assert.That(captures, Is.EqualTo(2), "After the discard every element is captured fresh.");
+            using (var refill = new LinkedGeometryStore(directory).Open()) refill.Read("a", () => Sample(5));
+            using (var reopened = new LinkedGeometryStore(directory).Open())
+                Assert.That(reopened.Read("a", () => throw new InvalidOperationException("The refilled pack serves")).Rows.Single().ElementId, Is.EqualTo(5));
         } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 

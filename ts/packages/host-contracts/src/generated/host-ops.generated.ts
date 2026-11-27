@@ -8074,6 +8074,28 @@ export namespace RevitDetailSpaceCensus {
       count: number;
       loadOnlyCount: number;
       cost: number;
+      /**
+       * What this source's geometry pack served; null when the source read no pack.
+       */
+      reuse?: null | GeometryReuse;
+    }
+    /**
+     * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
+     *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
+     *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
+     *                 Full: the pack reached its size limit and was discarded whole, to refill on later reads.
+     */
+    export interface GeometryReuse {
+      hits: number;
+      misses: number;
+      appended: number;
+      volatile: number;
+      sampled: number;
+      dead: number;
+      mismatched: number;
+      discarded: boolean;
+      full: boolean;
+      tripwireMilliseconds: number;
     }
     /**
      * How much of the world the verb had to touch to answer. The honesty counter.
@@ -8316,6 +8338,28 @@ export namespace RevitDetailSpaceProbe {
       count: number;
       loadOnlyCount: number;
       cost: number;
+      /**
+       * What this source's geometry pack served; null when the source read no pack.
+       */
+      reuse?: null | GeometryReuse;
+    }
+    /**
+     * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
+     *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
+     *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
+     *                 Full: the pack reached its size limit and was discarded whole, to refill on later reads.
+     */
+    export interface GeometryReuse {
+      hits: number;
+      misses: number;
+      appended: number;
+      volatile: number;
+      sampled: number;
+      dead: number;
+      mismatched: number;
+      discarded: boolean;
+      full: boolean;
+      tripwireMilliseconds: number;
     }
     /**
      * How much of the world the verb had to touch to answer. The honesty counter.
@@ -8549,6 +8593,28 @@ export namespace RevitDetailSpaceRows {
       count: number;
       loadOnlyCount: number;
       cost: number;
+      /**
+       * What this source's geometry pack served; null when the source read no pack.
+       */
+      reuse?: null | GeometryReuse;
+    }
+    /**
+     * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
+     *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
+     *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
+     *                 Full: the pack reached its size limit and was discarded whole, to refill on later reads.
+     */
+    export interface GeometryReuse {
+      hits: number;
+      misses: number;
+      appended: number;
+      volatile: number;
+      sampled: number;
+      dead: number;
+      mismatched: number;
+      discarded: boolean;
+      full: boolean;
+      tripwireMilliseconds: number;
     }
     /**
      * How much of the world the verb had to touch to answer. The honesty counter.
@@ -8891,6 +8957,28 @@ export namespace RevitDetailSpaceScene {
       count: number;
       loadOnlyCount: number;
       cost: number;
+      /**
+       * What this source's geometry pack served; null when the source read no pack.
+       */
+      reuse?: null | GeometryReuse;
+    }
+    /**
+     * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
+     *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
+     *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
+     *                 Full: the pack reached its size limit and was discarded whole, to refill on later reads.
+     */
+    export interface GeometryReuse {
+      hits: number;
+      misses: number;
+      appended: number;
+      volatile: number;
+      sampled: number;
+      dead: number;
+      mismatched: number;
+      discarded: boolean;
+      full: boolean;
+      tripwireMilliseconds: number;
     }
     export interface SceneElement {
       handle: Handle;
@@ -9295,6 +9383,28 @@ export namespace RevitDetailSpaceSlice {
       count: number;
       loadOnlyCount: number;
       cost: number;
+      /**
+       * What this source's geometry pack served; null when the source read no pack.
+       */
+      reuse?: null | GeometryReuse;
+    }
+    /**
+     * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
+     *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
+     *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
+     *                 Full: the pack reached its size limit and was discarded whole, to refill on later reads.
+     */
+    export interface GeometryReuse {
+      hits: number;
+      misses: number;
+      appended: number;
+      volatile: number;
+      sampled: number;
+      dead: number;
+      mismatched: number;
+      discarded: boolean;
+      full: boolean;
+      tripwireMilliseconds: number;
     }
     /**
      * How much of the world the verb had to touch to answer. The honesty counter.
@@ -9481,6 +9591,28 @@ export namespace RevitDetailSpaceStatus {
       count: number;
       loadOnlyCount: number;
       cost: number;
+      /**
+       * What this source's geometry pack served; null when the source read no pack.
+       */
+      reuse?: null | GeometryReuse;
+    }
+    /**
+     * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
+     *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
+     *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
+     *                 Full: the pack reached its size limit and was discarded whole, to refill on later reads.
+     */
+    export interface GeometryReuse {
+      hits: number;
+      misses: number;
+      appended: number;
+      volatile: number;
+      sampled: number;
+      dead: number;
+      mismatched: number;
+      discarded: boolean;
+      full: boolean;
+      tripwireMilliseconds: number;
     }
     /**
      * One partition's categories, so a filter can be built without a rows read.
@@ -9681,6 +9813,28 @@ export namespace RevitDetailSpaceSweep {
       count: number;
       loadOnlyCount: number;
       cost: number;
+      /**
+       * What this source's geometry pack served; null when the source read no pack.
+       */
+      reuse?: null | GeometryReuse;
+    }
+    /**
+     * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
+     *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
+     *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
+     *                 Full: the pack reached its size limit and was discarded whole, to refill on later reads.
+     */
+    export interface GeometryReuse {
+      hits: number;
+      misses: number;
+      appended: number;
+      volatile: number;
+      sampled: number;
+      dead: number;
+      mismatched: number;
+      discarded: boolean;
+      full: boolean;
+      tripwireMilliseconds: number;
     }
     /**
      * How much of the world the verb had to touch to answer. The honesty counter.
@@ -9883,6 +10037,28 @@ export namespace RevitDetailSpaceTree {
       count: number;
       loadOnlyCount: number;
       cost: number;
+      /**
+       * What this source's geometry pack served; null when the source read no pack.
+       */
+      reuse?: null | GeometryReuse;
+    }
+    /**
+     * One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
+     *                 (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
+     *                 hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
+     *                 Full: the pack reached its size limit and was discarded whole, to refill on later reads.
+     */
+    export interface GeometryReuse {
+      hits: number;
+      misses: number;
+      appended: number;
+      volatile: number;
+      sampled: number;
+      dead: number;
+      mismatched: number;
+      discarded: boolean;
+      full: boolean;
+      tripwireMilliseconds: number;
     }
     /**
      * One BVH node: its index, depth, leaf flag, subtree triangle count, and six host-feet bounds.

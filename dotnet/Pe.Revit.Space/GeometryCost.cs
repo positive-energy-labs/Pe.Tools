@@ -2,7 +2,17 @@ using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.Space;
 
 internal sealed record TessellatedElement(string DocumentKey, long Epoch, long ElementId);
-public sealed record GeometrySourceCost(string Source, long? LinkInstanceId, int Count, int LoadOnlyCount, double Cost);
+public sealed record GeometrySourceCost(string Source, long? LinkInstanceId, int Count, int LoadOnlyCount, double Cost) {
+    /// <summary>What this source's geometry pack served; null when the source read no pack.</summary>
+    public GeometryReuse? Reuse { get; init; }
+}
+/// <summary>One source's geometry pack in one operation. Hits were served from disk; Misses were captured; Volatile elements
+///     (no version, or this session's version) were captured and never stored. The tripwire re-read Sampled records before any
+///     hit: Dead ones belong to a deleted or newer element version, and one Mismatched record discards the pack (Discarded).
+///     Full: the pack reached its size limit and was discarded whole, to refill on later reads.</summary>
+public sealed record GeometryReuse(int Hits, int Misses, int Appended, int Volatile, int Sampled, int Dead, int Mismatched, bool Discarded, bool Full) {
+    public double TripwireMilliseconds { get; init; }
+}
 /// <summary>Acquisition evidence, not a memory cap. Native geometry remains allocated until document close.</summary>
 public sealed record GeometryCost(int PlannedCount, double PlannedCost, IReadOnlyList<GeometrySourceCost> PerSource,
     int NewlyTessellatedCount, int CumulativeTessellatedCount);
@@ -56,7 +66,7 @@ internal static class GeometryLedger {
         internal GeometryCost Report() {
             var after = Snapshot(plans.Select(p => p.Source.DocumentKey));
             var sources = plans.Select(p => new GeometrySourceCost(p.Source.Doc.Title, p.Source.LinkInstanceId,
-                p.Keep.Count, overview ? p.Keep.Count : 0, overview ? 0 : p.Keep.Count)).ToArray();
+                p.Keep.Count, overview ? p.Keep.Count : 0, overview ? 0 : p.Keep.Count) { Reuse = p.Source.Reuse }).ToArray();
             return new GeometryCost(sources.Sum(p => p.Count), sources.Sum(p => p.Cost), sources,
                 after.Except(this._before).Count(), after.Count);
         }

@@ -25,20 +25,20 @@ public sealed class SpaceCleanHostGeometryProofTests {
             Assert.That(document.IsModified, Is.False, "Fixture must be saved and clean before reuse.");
             var generation = SpaceWorld.HostGeneration(document);
             Assert.That(generation, Is.Not.Null, "SDK native open identity is required for host reuse.");
-            using (var firstStore = LinkedGeometryStore.For(document, null, Transform.Identity, generation!))
+            using (var firstStore = LinkedGeometryStore.ForHost(document, generation!))
                 Assert.That(firstStore, Is.Not.Null, "A saved clean host is eligible.");
 
             var first = ReadScene(document, subject.Id);
             Assert.That(first.Length, Is.GreaterThan(0));
             SpaceWorld.Prepare(document);
-            using (var cached = LinkedGeometryStore.For(document, null, Transform.Identity, generation!)) {
+            using (var cached = LinkedGeometryStore.ForHost(document, generation!)) {
                 Assert.That(cached, Is.Not.Null);
                 var geometry = cached!.Read(subject.UniqueId + "/curves",
                     () => throw new InvalidOperationException("Verb preparation must have populated the shared geometry store."));
                 Assert.That(geometry.Triangles.Length, Is.EqualTo(12));
             }
             Assert.That(ReadScene(document, subject.Id), Is.EqualTo(first), "Repeated clean host scopes preserve exact geometry bytes.");
-            Assert.That(SpaceWorld.HostGeneration(document), Is.EqualTo(generation), "Link-manifest reconciliation must not alter host generation.");
+            Assert.That(SpaceWorld.HostGeneration(document), Is.EqualTo(generation), "Verb preparation must not alter host generation.");
 
             // Hold generation fixed so this probe isolates the loaded version component of the store identity.
             var versionGeneration = "host-version-proof-" + Guid.NewGuid().ToString("N");
@@ -50,14 +50,14 @@ public sealed class SpaceCleanHostGeometryProofTests {
                 Ingest.Element(subject, 0, 0, triangles, Transform.Identity, rows, new GeometryRead(), false);
                 return new LinkedGeometryStore.Geometry(rows.ToArray(), triangles.ToArray(), new Acquisition(new Pe.Revit.Space.Placement(PeDocumentIdentity.KeyOf(document).Value, null), subject.UniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None));
             }
-            using (var versionStore = LinkedGeometryStore.For(document, null, Transform.Identity, versionGeneration))
+            using (var versionStore = LinkedGeometryStore.ForHost(document, versionGeneration))
                 versionStore!.Read("version-proof", Capture);
             using var originalVersion = Document.GetDocumentVersion(document);
 
             using (var transaction = new Transaction(document, "Host cache cannot reuse inside transaction")) {
                 transaction.Start();
                 Assert.That(document.IsModifiable, Is.True);
-                using var unavailable = LinkedGeometryStore.For(document, null, Transform.Identity, generation!);
+                using var unavailable = LinkedGeometryStore.ForHost(document, generation!);
                 Assert.That(unavailable, Is.Null, "An active transaction disables host reuse even before its first edit.");
                 transaction.RollBack();
             }
@@ -67,7 +67,7 @@ public sealed class SpaceCleanHostGeometryProofTests {
                 transaction.Commit();
             }
             Assert.That(document.IsModified, Is.True);
-            using (var unavailable = LinkedGeometryStore.For(document, null, Transform.Identity, generation!))
+            using (var unavailable = LinkedGeometryStore.ForHost(document, generation!))
                 Assert.That(unavailable, Is.Null, "Unsaved host edits must use current native geometry.");
             Assert.That(SpaceWorld.HostGeneration(document), Is.Not.EqualTo(generation), "A committed edit advances the host epoch.");
             var dirty = ReadScene(document, subject.Id);
@@ -82,7 +82,7 @@ public sealed class SpaceCleanHostGeometryProofTests {
             using var changedVersion = Document.GetDocumentVersion(document);
             Assert.That((changedVersion.VersionGUID, changedVersion.NumberOfSaves),
                 Is.Not.EqualTo((originalVersion.VersionGUID, originalVersion.NumberOfSaves)));
-            using (var versionStore = LinkedGeometryStore.For(document, null, Transform.Identity, versionGeneration)) {
+            using (var versionStore = LinkedGeometryStore.ForHost(document, versionGeneration)) {
                 Assert.That(versionStore, Is.Not.Null);
                 var changed = versionStore!.Read("version-proof", Capture);
                 Assert.That(changed.Rows.Min(row => row.Box.MinX), Is.EqualTo(10).Within(1e-6));

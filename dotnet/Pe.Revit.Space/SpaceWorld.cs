@@ -10,10 +10,7 @@ public static class SpaceWorld {
     public static void Wire(IDocumentTracker documents) {
         documents.Changed += (tracked, change) => {
             lock (Sync) {
-                var state = State(OpenKey(tracked.Resolve()));
-                state.Epoch++;
-                if (change.GetAddedElementIds().Concat(change.GetModifiedElementIds()).Concat(change.GetDeletedElementIds())
-                    .Any(id => state.LinkIds.Contains(id.Value()))) state.Generation = Guid.NewGuid().ToString("N");
+                State(OpenKey(tracked.Resolve())).Epoch++;
             }
         };
         documents.Closed += key => {
@@ -82,31 +79,11 @@ public static class SpaceWorld {
     }
     private sealed class ChangeState {
         public long Epoch;
-        public string Generation = Guid.NewGuid().ToString("N");
-        public string Manifest = "";
-        public HashSet<long> LinkIds = [];
     }
 
     private static ChangeState State(string key) {
         if (!States.TryGetValue(key, out var state)) States[key] = state = new ChangeState();
         return state;
-    }
-
-    internal static string LinkGeneration(Document host, IReadOnlyList<RevitLinkInstance> links) {
-        // Loaded documents and worksets are reconciled every operation, including unload/reload without an instance-id delta.
-        var manifest = string.Join("|", links.OrderBy(l => l.UniqueId, StringComparer.Ordinal).Select(link => {
-            var doc = link.GetLinkDocument();
-            var worksets = doc is null ? "unloaded" : string.Join(",", new FilteredWorksetCollector(doc)
-                .OfKind(WorksetKind.UserWorkset).ToWorksets().OrderBy(w => w.Id.IntegerValue)
-                .Select(w => $"{w.Id.IntegerValue}:{w.IsOpen}"));
-            return $"{link.UniqueId}:{link.GetTypeId()}:{(doc is null ? null : PeDocumentIdentity.KeyOf(doc).Value)}:{worksets}";
-        }));
-        lock (Sync) {
-            var state = State(OpenKey(host));
-            if (state.Manifest != manifest) { state.Manifest = manifest; state.Generation = Guid.NewGuid().ToString("N"); }
-            state.LinkIds = new HashSet<long>(links.SelectMany(l => new[] { l.Id.Value(), l.GetTypeId().Value() }));
-            return state.Generation;
-        }
     }
 
 }
@@ -141,7 +118,6 @@ public sealed class World {
     internal void InitializeSources(Document host) {
         this._partitions.Add(new Partition(0, host, SourceKind.Host, null, Transform.Identity, SpaceWorld.HostGeneration(host)));
         var links = new FilteredElementCollector(host).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>().ToList();
-        var generation = SpaceWorld.LinkGeneration(host, links);
         var source = 1;
         foreach (var link in links) {
             var linked = link.GetLinkDocument();
@@ -154,7 +130,7 @@ public sealed class World {
                 continue;
             }
             var kind = linked.Title.IndexOf(".ifc", StringComparison.OrdinalIgnoreCase) >= 0 ? SourceKind.IfcLink : SourceKind.RevitLink;
-            this._partitions.Add(new Partition(source++, linked, kind, link.Id.Value(), link.GetTotalTransform(), generation, link.UniqueId));
+            this._partitions.Add(new Partition(source++, linked, kind, link.Id.Value(), link.GetTotalTransform(), null, link.UniqueId));
         }
         foreach (var partition in this._partitions)
             partition.Placement = new Placement(this.HostDocumentKey, partition.LinkInstanceUniqueId);

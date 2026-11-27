@@ -26,7 +26,7 @@ public class CSharpStorePolicyTests {
     }
 
     [Test]
-    public void Geometry_checksum_miss_evicts_only_that_entry() {
+    public void Geometry_checksum_miss_discards_the_whole_pack() {
         var folder = Path.Combine(Path.GetTempPath(), "pe-pack-" + Guid.NewGuid().ToString("N"));
         try {
             using (var store = new LinkedGeometryStore(folder).Open()) {
@@ -41,7 +41,8 @@ public class CSharpStorePolicyTests {
             using (var store = new LinkedGeometryStore(folder).Open()) {
                 var captured = new LinkedGeometryStore.Geometry([], [], new Acquisition(new Pe.Revit.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None));
                 Assert.That(store.Read("bad", () => captured), Is.SameAs(captured));
-                store.Read("good", () => throw new AssertionException("An unrelated entry must stay cached"));
+                Assert.That(File.Exists(path), Is.False, "A checksum failure is an identity anomaly: the whole pack is discarded");
+                Assert.That(store.Read("good", () => captured), Is.SameAs(captured), "Nothing more is served from a discarded pack");
             }
         } finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
