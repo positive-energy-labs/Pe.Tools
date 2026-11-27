@@ -25,9 +25,16 @@ public static class DocumentCacheMaintenance {
         // persistence lives exclusively on the Saved event (all three kinds).
         documents.Saved += (tracked, _) => FamilySnapshotStore.Persist(tracked.Resolve());
 
+        // A digest at a synchronize, counted from the changes since this process last wrote one.
+        documents.Saved += (tracked, kind) => {
+            if (kind == DocumentSaveKind.Synchronized) SyncDigestStore.OnSynchronized(tracked.Resolve(), tracked.Key.Value);
+        };
+
         documents.Closed += key => DocShadow.Evict(key.Value);
+        documents.Closed += key => SyncDigestStore.Forget(key.Value);
         // KeyChanged is raised before Saved, so the save-boundary Persist above reads the moved shadow.
         documents.KeyChanged += (tracked, oldKey) => DocShadow.Rekey(oldKey.Value, tracked.Key.Value);
+        documents.KeyChanged += (tracked, oldKey) => SyncDigestStore.Rekey(oldKey.Value, tracked.Key.Value);
 
         // Granular eviction runs synchronously per event with the element ids — never throttled,
         // never coalesced.
@@ -37,5 +44,8 @@ public static class DocumentCacheMaintenance {
             e.GetDeletedElementIds().Select(id => id.Value()).ToList(),
             e.GetTransactionNames().ToList()
         ));
+        documents.Changed += (tracked, e) => {
+            if (tracked.Resolve().IsWorkshared) SyncDigestStore.Count(tracked.Key.Value, e);
+        };
     }
 }

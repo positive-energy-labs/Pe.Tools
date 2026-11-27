@@ -1,0 +1,86 @@
+using Newtonsoft.Json.Linq;
+using NUnit.Framework;
+using Pe.Revit.Global.Services.Host;
+using Pe.Shared.RevitData;
+
+namespace Pe.Shared.Tests.RevitData;
+
+/// <summary>The sync digest policy and the stored checkpoint chain, without Revit.</summary>
+[TestFixture]
+public sealed class SyncDigestTests {
+    private string _folder = null!;
+    [SetUp] public void SetUp() => this._folder = Path.Combine(Path.GetTempPath(), "pe-sync-digest-" + Guid.NewGuid().ToString("N"));
+    [TearDown] public void TearDown() { if (Directory.Exists(this._folder)) Directory.Delete(this._folder, true); }
+
+    private static readonly TimeSpan Hour = TimeSpan.FromHours(1);
+
+    [Test]
+    public void The_policy_trips_on_count_or_interval_and_never_on_a_sync_that_changed_nothing() {
+        var defaults = new SyncDigestPolicy();
+        var gated = new SyncDigestPolicy(MinChangedElements: 50, MinInterval: Hour);
+        Assert.Multiple(() => {
+            Assert.That(defaults.ShouldWrite(1, TimeSpan.Zero), Is.True, "defaults: every sync with a change");
+            Assert.That(defaults.ShouldWrite(0, TimeSpan.FromDays(9)), Is.False, "zero changes never writes");
+            Assert.That(defaults.ShouldWrite(0, null), Is.False, "zero changes never writes, even with no digest stored");
+            Assert.That(gated.ShouldWrite(50, TimeSpan.FromMinutes(1)), Is.True, "count reached");
+            Assert.That(gated.ShouldWrite(49, TimeSpan.FromMinutes(59)), Is.False, "neither threshold reached");
+            Assert.That(gated.ShouldWrite(1, Hour), Is.True, "interval reached");
+            Assert.That(gated.ShouldWrite(1, null), Is.True, "no stored digest: the first change writes the base");
+            Assert.That(gated.ShouldWrite(0, Hour), Is.False, "interval alone with zero changes does not write");
+        });
+    }
+
+    [Test]
+    public void The_stored_chain_replays_to_the_latest_digest_exactly() {
+        var v1 = Digest(1, Row(1, 'a', 0), Row(2, 'a', 0), Row(3, 'a', 0), Row(4, 'a', null));
+        var v2 = Digest(2, Row(1, 'a', 0), Row(2, 'b', 5), Row(4, 'a', null), Row(7, 'a', 1)); // 2 changed, 3 gone, 7 new
+        // 1 keeps its VersionGuid but moves its box and takes a new element id (a worksharing renumber), which the
+        // version diff alone would call unchanged; the delta must carry it anyway.
+        var v3 = Digest(3, Row(4, 'c', 2), Row(7, 'a', 1), Row(9, 'a', 0), Row(1, 'a', 3) with { ElementId = 11 });
+
+        foreach (var digest in new[] { v1, v2, v3 }) {
+            SyncDigestStore.Store(this._folder, digest, Entry());
+            Thread.Sleep(2); // delta files are named by UTC ticks
+        }
+
+        var deltas = Directory.GetFiles(Path.Combine(this._folder, "deltas"));
+        var journal = File.ReadAllLines(Path.Combine(this._folder, "journal.jsonl")).Select(JObject.Parse).ToList();
+        var replayed = SyncDigestStore.Replay(this._folder);
+        var expected = v3.Rows.OrderBy(row => row.ElementId).ToList();
+        Assert.Multiple(() => {
+            Assert.That(deltas, Has.Length.EqualTo(2), "one base, then one delta per later checkpoint");
+            Assert.That(replayed.Rows, Is.EqualTo(expected), "the chain rebuilds every row of the latest");
+            Assert.That((replayed.DocumentKey, replayed.DocumentVersionGuid, replayed.NumberOfSaves, replayed.Path),
+                Is.EqualTo((v3.DocumentKey, v3.DocumentVersionGuid, v3.NumberOfSaves, v3.Path)), "and its document header");
+            Assert.That(journal.Select(line => ((int?)line["DeltaRows"], (int?)line["DeletedRows"])),
+                Is.EqualTo(new[] { ((int?)4, (int?)0), (2, 1), (3, 1) }), "deltas carry only what moved");
+        });
+    }
+
+    [Test]
+    public void A_broken_latest_discards_the_chain_and_starts_a_new_base() {
+        SyncDigestStore.Store(this._folder, Digest(1, Row(1, 'a', 0)), Entry());
+        SyncDigestStore.Store(this._folder, Digest(2, Row(1, 'b', 0)), Entry());
+        File.WriteAllText(Path.Combine(this._folder, "latest.json.gz"), "not gzip");
+
+        var v3 = Digest(3, Row(1, 'c', 0), Row(2, 'a', 0));
+        SyncDigestStore.Store(this._folder, v3, Entry());
+
+        Assert.Multiple(() => {
+            Assert.That(Directory.Exists(Path.Combine(this._folder, "deltas")), Is.False, "the old deltas are gone");
+            Assert.That(SyncDigestStore.Replay(this._folder), Is.EqualTo(v3).Using<ElementVersionDigest>(SameRows));
+        });
+    }
+
+    private static bool SameRows(ElementVersionDigest a, ElementVersionDigest b) => a.Rows.SequenceEqual(b.Rows);
+
+    private static SyncDigestStore.JournalEntry Entry() =>
+        new(DateTimeOffset.UtcNow, "project:file:c:/local.rvt", "project:file:c:/central.rvt", new SyncDigestPolicy(), 1, [1], null, true);
+
+    private static ElementVersionRow Row(long id, char version, double? x) =>
+        new(id, $"uid-{id}", new Guid(new string(version, 8) + "-0000-0000-0000-000000000000"), -2008000,
+            x is { } min ? new ElementVersionBox(min, 0, 0, min + 1, 1, 1) : null);
+
+    private static ElementVersionDigest Digest(int saves, params ElementVersionRow[] rows) =>
+        new("project:file:c:/local.rvt", "Model", "c:/local.rvt", new Guid($"00000000-0000-0000-0000-{saves:D12}"), saves, false, rows);
+}
