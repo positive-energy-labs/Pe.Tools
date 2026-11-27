@@ -139,7 +139,7 @@ const makeRunRegistry = Effect.gen(function* () {
 /**
  * The run registry (ADR 0038). A run is a turn's causal identity: a Pea command needs an open run
  * to start, and a Stop, a failed turn or a host restart ends the commands of its run. Nothing here
- * asks a person and nothing waits: the three guarded acts return "held" at their own doors
+ * asks a person and nothing waits. The guarded acts return "held" at their own doors
  * (`guards.ts`). Runs live in memory only, so a host restart closes every one.
  * Operations are synchronous so admission and Stop take effect before the caller continues.
  */

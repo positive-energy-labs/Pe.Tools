@@ -258,14 +258,14 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         return Boolean(root && [...root.querySelectorAll('[data-route-tab]')].every(e => !e.getClientRects().length));
       })()`));
     const find = '[role="dialog"][aria-label="Find across the app"] input';
-    const findFor = async (query: string, chord: "k" | "l" = "k") => {
-      await p.press(chord, CTRL);
+    const findFor = async (query: string) => {
+      await p.press("l", CTRL);
       await p.until(async () => (await p.count(find)) === 1, "Find across the app");
       await p.press("a", CTRL);
       await p.type(query);
     };
     const goInShell = async (path: string) => {
-      await findFor(path, "l");
+      await findFor(path);
       await p.clickAt('[role="option"][data-key="link"]');
     };
     const openPea = async (what: string) => {
