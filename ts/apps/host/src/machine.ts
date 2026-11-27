@@ -1100,7 +1100,7 @@ const sdk = Effect.fn("machine.sdk")(function* <A>(args: string[], acceptedExitC
 
 const unreadable = (message: string) => new MachineReadFailed({ message });
 
-// beta.226's CLI envelope keeps CLR property names on the nested identity records.
+// The CLI envelope (beta.226 on) keeps CLR property names on the nested identity records.
 // Decode those wire records before publishing the camelCase identity shared with the bridge.
 const cliFence = z
   .strictObject({ IncarnationId: z.string(), OpenId: z.string(), KeyEpoch: z.number() })
@@ -1111,6 +1111,18 @@ const cliFence = z
   }))
   .pipe(openFenceSchema)
   .nullable();
+// beta.227: the stamp replaces top-level `isModified`. The CLI writes CLR names; the SDK's TS contract
+// advertises camelCase. Either decodes. Absent or unreadable is null, an unread stamp: the row stays,
+// and every guard counts null as modified (fail closed).
+const stampSpellings = z.union([
+  z
+    .strictObject({ Saves: z.number(), IsModified: z.boolean() })
+    .transform(({ Saves, IsModified }) => ({ saves: Saves, isModified: IsModified })),
+  z.strictObject({ saves: z.number(), isModified: z.boolean() }),
+]);
+export const cliStamp = z
+  .unknown()
+  .transform((value) => stampSpellings.safeParse(value).data ?? null);
 const cliLineageEvent = z
   .strictObject({
     LineageId: z.string(),
@@ -1145,6 +1157,7 @@ function machineSessionRow(row: SessionObservation): SessionObservation {
         bridge.documents?.map((document) => ({
           ...document,
           fence: cliFence.parse(document.fence),
+          stamp: cliStamp.parse(document.stamp),
         })) ?? null,
       lineage: bridge.lineage?.map((event) => cliLineageEvent.parse(event)) ?? null,
     },
@@ -1235,7 +1248,9 @@ export function machineSources(
                 changeRevision: z.number().nullable(),
                 title: z.string().nullable(),
                 path: z.string().nullable(),
-                isModified: z.boolean(),
+                stamp: cliStamp,
+                source: documentKeySchema.nullable(),
+                hosts: z.array(documentKeySchema).nullable(),
                 isActive: z.boolean(),
                 isFamily: z.boolean(),
                 window: z.string().nullable(),

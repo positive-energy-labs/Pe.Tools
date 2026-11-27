@@ -1,5 +1,6 @@
 using Pe.Revit.Space;
 using System.IO;
+using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Tests;
 
@@ -101,7 +102,7 @@ public sealed class SpaceRegionAdmissionProofTests {
             Assert.That(scene.Evidence.GeometryCost.CumulativeTessellatedCount, Is.Zero);
             Assert.That(scene.Work.NativeGeometryCalls, Is.Zero);
             Assert.That(scene.Triangles, Is.Zero);
-        } finally { GeometryLedger.Closed(doc.GetDocumentKey()); doc.Close(false); }
+        } finally { GeometryLedger.Closed(PeDocumentIdentity.KeyOf(doc).Value); doc.Close(false); }
     }
 
     [Test]
@@ -120,7 +121,7 @@ public sealed class SpaceRegionAdmissionProofTests {
             Assert.That(next.Evidence.GeometryCost!.NewlyTessellatedCount, Is.Zero);
             Assert.That(next.Evidence.GeometryCost.CumulativeTessellatedCount, Is.EqualTo(firstRead.Evidence.GeometryCost.CumulativeTessellatedCount));
             Assert.That(SpaceWorld.Prepare(doc).GeometryCost!.PlannedCount, Is.GreaterThanOrEqualTo(3));
-        } finally { GeometryLedger.Closed(doc.GetDocumentKey()); doc.Close(false); }
+        } finally { GeometryLedger.Closed(PeDocumentIdentity.KeyOf(doc).Value); doc.Close(false); }
     }
 
     [Test]
@@ -143,7 +144,7 @@ public sealed class SpaceRegionAdmissionProofTests {
             Assert.That(plan.Keep, Does.Contain(imported));
             var world = SpaceWorld.Prepare(doc, scope, curves: true);
             Assert.That(world.GeometryCost!.PlannedCount, Is.GreaterThanOrEqualTo(1));
-        } finally { GeometryLedger.Closed(doc.GetDocumentKey()); doc.Close(false); File.Delete(path); }
+        } finally { GeometryLedger.Closed(PeDocumentIdentity.KeyOf(doc).Value); doc.Close(false); File.Delete(path); }
     }
 
     [Test]
@@ -179,7 +180,7 @@ public sealed class SpaceRegionAdmissionProofTests {
             var cost = new GeometryLedger.Read([plan]).Report();
             Assert.That(cost.PlannedCost, Is.EqualTo(2));
             Assert.That(cost.PerSource.Single().LoadOnlyCount, Is.Zero);
-        } finally { familyDoc.Close(false); GeometryLedger.Closed(doc.GetDocumentKey()); doc.Close(false); }
+        } finally { familyDoc.Close(false); GeometryLedger.Closed(PeDocumentIdentity.KeyOf(doc).Value); doc.Close(false); }
     }
 
     /// <summary>A lower block, one 10 ft above it, and one far away; returns the lower block's id.</summary>

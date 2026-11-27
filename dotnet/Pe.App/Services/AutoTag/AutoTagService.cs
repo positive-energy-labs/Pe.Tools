@@ -113,7 +113,9 @@ public class AutoTagService {
 
     private void OnDocumentOpened(TrackedDocument tracked) {
         try {
-            if (this._updater == null)
+            // beta.227 admits loaded links. A link is read-only through its host and must never hand
+            // its rules to the one shared updater, which then tags the host by them.
+            if (this._updater == null || tracked.IsLinked)
                 return;
 
             var doc = tracked.Resolve();

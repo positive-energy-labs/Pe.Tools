@@ -48,7 +48,7 @@ public sealed class SpaceCleanHostGeometryProofTests {
                 var triangles = new List<Tri>();
                 var rows = new List<PrimRow>();
                 Ingest.Element(subject, 0, 0, triangles, Transform.Identity, rows, new GeometryRead(), false);
-                return new LinkedGeometryStore.Geometry(rows.ToArray(), triangles.ToArray(), new Acquisition(new Pe.Revit.Space.Placement(document.GetDocumentKey(), null), subject.UniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None));
+                return new LinkedGeometryStore.Geometry(rows.ToArray(), triangles.ToArray(), new Acquisition(new Pe.Revit.Space.Placement(PeDocumentIdentity.KeyOf(document).Value, null), subject.UniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None));
             }
             using (var versionStore = LinkedGeometryStore.For(document, null, Transform.Identity, versionGeneration))
                 versionStore!.Read("version-proof", Capture);

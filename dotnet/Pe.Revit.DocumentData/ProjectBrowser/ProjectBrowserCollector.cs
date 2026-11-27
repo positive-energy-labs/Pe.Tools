@@ -1,5 +1,6 @@
 using Pe.Revit.DocumentData.Schedules;
 using Pe.Shared.RevitData;
+using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.DocumentData.ProjectBrowser;
 
@@ -323,7 +324,7 @@ public static class ProjectBrowserCollector {
             ProjectBrowserSection.Schedules => RevitAgentContextHandleKind.Schedule,
             _ => RevitAgentContextHandleKind.View
         };
-        return new RevitAgentContextHandle(kind, document.GetDocumentKey(), element.Id.Value(), element.UniqueId, CreateElementLabel(element), element.Category?.Name);
+        return new RevitAgentContextHandle(kind, PeDocumentIdentity.KeyOf(document).Value, element.Id.Value(), element.UniqueId, CreateElementLabel(element), element.Category?.Name);
     }
 
     private static string CreateElementLabel(Element element) => element switch {
@@ -340,7 +341,7 @@ public static class ProjectBrowserCollector {
     private static string CreateSnapshotId(Document document, IReadOnlyDictionary<ProjectBrowserSection, BrowserOrganization?> organizations) => string.Join(
         ":",
         [
-            document.GetDocumentKey(),
+            PeDocumentIdentity.KeyOf(document).Value,
             .. organizations.OrderBy(pair => pair.Key).Select(pair => $"{pair.Key}:{pair.Value?.UniqueId}:{pair.Value?.VersionGuid}")
         ]
     );

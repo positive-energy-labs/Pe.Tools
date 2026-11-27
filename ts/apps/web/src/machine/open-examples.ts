@@ -10,6 +10,7 @@ import {
   type Machine,
   type MachineSession,
   type Reading,
+  unsaved,
 } from "@pe/agent-contracts";
 import type {
   DocumentInfo,
@@ -26,6 +27,8 @@ const exe = (year: number) => `C:\\Program Files\\Autodesk\\Revit ${year}\\Revit
 const read = { observedAtUtc: AT, attemptedAtUtc: AT, error: null };
 /** The SDK doc list's native facts when the seed does not say: unread, as a failed native read. */
 const unreadFacts = {
+  source: null,
+  hosts: null,
   changeRevision: null,
   fence: null,
   key: null,
@@ -63,7 +66,9 @@ const doc = (
   isCloud: false,
   isDetached: false,
   isFamily: false,
-  isModified: false,
+  stamp: { saves: 0, isModified: false },
+  source: null,
+  hosts: null,
   isWorkshared: false,
   modelGuid: null,
   observedAtUtc: AT,
@@ -81,7 +86,7 @@ const TOWER = doc("project-a Tower.rvt", "cld://US/{p-a}/{tower}project-a Tower.
   openId: "2501-tower",
   isActive: true,
   isCloud: true,
-  isModified: true,
+  stamp: { saves: 0, isModified: true },
   isWorkshared: true,
   persistence: "cloud",
 });
@@ -154,7 +159,7 @@ export const OBSERVED_ICON: MachineSession = {
     {
       isActive: true,
       isFamily: false,
-      isModified: false,
+      stamp: { saves: 0, isModified: false },
       openId: "2402-clinic",
       path: "C:\\Models\\Clinic Renovation.rvt",
       sessionId: "2402",
@@ -230,7 +235,7 @@ const revitOf = (session: MachineSession, blocked: boolean): UpdateRevit => {
   return {
     answering: session.documents !== null,
     blockers:
-      blocked && session.documents?.some((document) => document.isModified)
+      blocked && session.documents?.some(unsaved)
         ? [
             {
               code: "update.modified-cloud-document",
@@ -241,7 +246,7 @@ const revitOf = (session: MachineSession, blocked: boolean): UpdateRevit => {
     custody: session.row.case === "observed-active" ? "observed" : "controlled",
     documents: (session.documents ?? []).map((document) => ({
       central: null,
-      isModified: document.isModified,
+      isModified: unsaved(document),
       openId: document.openId,
       path: document.path,
       persistence: document.persistence,
@@ -497,7 +502,7 @@ export const BAY_YOURS_25: MachineSession = {
     {
       isActive: true,
       isFamily: false,
-      isModified: true,
+      stamp: { saves: 0, isModified: true },
       openId: "18244-hospital",
       path: HOSPITAL,
       sessionId: "18244",
@@ -510,7 +515,7 @@ export const BAY_YOURS_25: MachineSession = {
     {
       isActive: false,
       isFamily: true,
-      isModified: false,
+      stamp: { saves: 0, isModified: false },
       openId: "18244-sd",
       path: SD_DIFFUSER,
       sessionId: "18244",
@@ -580,7 +585,7 @@ const BAY_PEA_25 = peaSession("pea-25-schedules", 2025, 22910, [
   doc("Hospital-MEP_kaitp.rvt", `${PEA_WORK}\\7f3a\\Hospital-MEP_kaitp.rvt`, {
     openId: "22910-copy",
     isActive: true,
-    isModified: true,
+    stamp: { saves: 0, isModified: true },
   }),
 ]);
 

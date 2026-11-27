@@ -21,9 +21,7 @@ namespace Pe.Revit.Global.Services.Host;
 ///         access (verified live — two reads in one request are not reference-equal), so a
 ///         ConditionalWeakTable keyed on the wrapper mints a new empty shadow per request and the cache
 ///         never survives a request boundary. The store, <see cref="Evict" /> and <see cref="Rekey" /> must
-///         speak the one key the tracker's Closed and KeyChanged events carry; a shadow stored under
-///         <see cref="DocumentIdentityExtensions.GetDocumentKey" /> was never evicted and a reopen reused it
-///         (DocumentCacheKeyProofTests). The persisted FamilySnapshotStore keeps its own GetDocumentKey path.
+///         speak the one key the tracker's Closed and KeyChanged events carry (DocumentCacheKeyProofTests).
 ///     </para>
 ///     <para>
 ///         Eviction policy: stale beats slow, never the reverse. Family snapshots evict on Family or
@@ -44,12 +42,7 @@ internal sealed class DocShadow : IProjectBrowserIndexProvider, IFamilySnapshotC
     public static DocShadow For(RevitDocument document) =>
         Shadows.GetOrAdd(KeyOf(document), _ => new DocShadow());
 
-    // FOOTGUN: the SDK refuses linked documents, and names none without its authority. Those fall back to
-    // GetDocumentKey, a different spelling that no tracker event carries, so such a shadow is never evicted.
-    private static string KeyOf(RevitDocument document) =>
-        PeDocumentIdentity.TryGetOpenId(document, out var openId) && PeDocumentIdentity.TryGetKey(openId, out var key)
-            ? key
-            : document.GetDocumentKey();
+    private static string KeyOf(RevitDocument document) => PeDocumentIdentity.KeyOf(document).Value;
 
     /// <summary>Routes a DocumentChanged delta to the changed document's shadow, if one exists.</summary>
     public static void HandleChange(RevitDocument document, DocumentDelta delta) {

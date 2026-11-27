@@ -1,3 +1,5 @@
+using System.IO;
+using Pe.Revit.Loader.Documents;
 using Pe.Revit.Extensions.ProjDocument;
 
 namespace Pe.Revit.Tests;
@@ -5,6 +7,15 @@ namespace Pe.Revit.Tests;
 [TestFixture]
 public sealed class EditFamilyTempPathBehaviorTests {
     private const string ProbeParameterName = "_PE_EditFamily_TempPath_Probe";
+
+    private static string Key(Document document) => PeDocumentIdentity.KeyOf(document).Value;
+
+    // The SDK file key spelling (DocumentKey.File): full path, forward slashes, lower case. An EditFamily document
+    // keeps its draft key until Save As, although its PathName names the loaded family (ADR 0060 witness 7).
+    private const string Draft = "family:unsaved:";
+
+    private static string FileKey(string path) =>
+        $"family:file:{Path.GetFullPath(path).Replace('\\', '/').TrimEnd('/').ToLowerInvariant()}";
 
     [Test]
     public void EditFamily_reuses_the_dirty_open_family_document_backed_by_the_loaded_family_path(
@@ -48,10 +59,10 @@ public sealed class EditFamilyTempPathBehaviorTests {
             Assert.Multiple(() => {
                 Assert.That(editedFamilyDocument.PathName, Is.EqualTo(savedFamilyPath));
                 Assert.That(editedFamilyDocument.GetDocumentPath(), Is.EqualTo(savedFamilyPath));
-                Assert.That(editedFamilyDocument.GetDocumentKey(), Is.EqualTo($"family:path:{savedFamilyPath}"));
+                Assert.That(Key(editedFamilyDocument), Does.StartWith(Draft));
                 Assert.That(reopenedEditedFamilyDocument.PathName, Is.EqualTo(savedFamilyPath));
-                Assert.That(reopenedEditedFamilyDocument.GetDocumentKey(),
-                    Is.EqualTo(editedFamilyDocument.GetDocumentKey()));
+                Assert.That(Key(reopenedEditedFamilyDocument),
+                    Is.EqualTo(Key(editedFamilyDocument)));
                 Assert.That(
                     RevitFamilyFixtureHarness.CollectFamilyParameterProbes(reopenedEditedFamilyDocument)
                         .Any(probe => string.Equals(probe.Name, ProbeParameterName, StringComparison.Ordinal)),
@@ -114,7 +125,7 @@ public sealed class EditFamilyTempPathBehaviorTests {
             Assert.Multiple(() => {
                 Assert.That(File.Exists(tempSavedFamilyPath), Is.True);
                 Assert.That(editedFamilyDocument.PathName, Is.EqualTo(tempSavedFamilyPath));
-                Assert.That(editedFamilyDocument.GetDocumentKey(), Is.EqualTo($"family:path:{tempSavedFamilyPath}"));
+                Assert.That(Key(editedFamilyDocument), Is.EqualTo(FileKey(tempSavedFamilyPath)));
                 Assert.That(
                     RevitFamilyFixtureHarness.CollectFamilyParameterProbes(tempSavedOpenDocument)
                         .Any(probe => string.Equals(probe.Name, ProbeParameterName, StringComparison.Ordinal)),
@@ -122,10 +133,9 @@ public sealed class EditFamilyTempPathBehaviorTests {
 
                 Assert.That(openFamilyDocuments, Has.Count.EqualTo(2));
                 Assert.That(reopenedProjectFamilyDocument.PathName, Is.EqualTo(savedFamilyPath));
-                Assert.That(reopenedProjectFamilyDocument.GetDocumentKey(),
-                    Is.EqualTo($"family:path:{savedFamilyPath}"));
-                Assert.That(reopenedProjectFamilyDocument.GetDocumentKey(),
-                    Is.Not.EqualTo(editedFamilyDocument.GetDocumentKey()));
+                Assert.That(Key(reopenedProjectFamilyDocument), Does.StartWith(Draft));
+                Assert.That(Key(reopenedProjectFamilyDocument),
+                    Is.Not.EqualTo(Key(editedFamilyDocument)));
                 Assert.That(
                     RevitFamilyFixtureHarness.CollectFamilyParameterProbes(reopenedProjectFamilyDocument)
                         .Any(probe => string.Equals(probe.Name, ProbeParameterName, StringComparison.Ordinal)),

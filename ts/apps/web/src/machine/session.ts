@@ -3,6 +3,7 @@
  * SDK's (`row.case`, the bridge observation); nothing here infers either, and nothing reads the
  * host bridge socket as a phase (connected-or-not left product chrome, host ledger 2026-10-09).
  */
+import { unsaved } from "@pe/agent-contracts";
 import type { MachineSession } from "@pe/agent-contracts";
 import type { ProcessIdentity, SessionObservation } from "@pe/host-contracts/pe-revit-contract";
 
@@ -88,5 +89,4 @@ export const keyOf = (session: MachineSession) =>
 export const nameOf = (row: SessionObservation) =>
   row.case === "observed-active" ? "started from the Revit icon" : row.id;
 
-export const unsavedOf = (session: MachineSession) =>
-  (session.documents ?? []).filter((document) => document.isModified);
+export const unsavedOf = (session: MachineSession) => (session.documents ?? []).filter(unsaved);

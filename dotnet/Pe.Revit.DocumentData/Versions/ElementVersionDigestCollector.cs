@@ -1,3 +1,4 @@
+using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.DocumentData.Versions;
 
 public static class ElementVersionDigestCollector {
@@ -23,7 +24,7 @@ public static class ElementVersionDigestCollector {
             .ToList();
 
         return new ElementVersionDigest(
-            document.GetDocumentKey(),
+            PeDocumentIdentity.KeyOf(document).Value,
             document.Title,
             document.GetDocumentPath(),
             version.VersionGUID,

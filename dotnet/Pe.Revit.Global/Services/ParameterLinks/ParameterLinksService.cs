@@ -123,7 +123,8 @@ public sealed class ParameterLinksService {
     private void OnDocumentOpened(TrackedDocument tracked) {
         try {
             var document = tracked.Resolve();
-            if (document.IsFamilyDocument)
+            // A loaded link is read-only through its host: nothing in it can change, so it needs no triggers.
+            if (document.IsFamilyDocument || tracked.IsLinked)
                 return;
             var read = this._storage.Read(document);
             var state = tracked.State(_ => new DocumentState());

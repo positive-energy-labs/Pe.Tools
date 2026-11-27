@@ -81,7 +81,9 @@ const docs: DocListResult = {
       openId: "sdk-open",
       title: "Model",
       path: null,
-      isModified: false,
+      stamp: null,
+      source: null,
+      hosts: null,
       isActive: true,
       key: null,
       fence: null,
@@ -514,6 +516,53 @@ test("a keyed SDK census survives the chat machine decoder", async () => {
   }
 });
 
+// The CLI writes CLR names; the SDK's TS contract advertises camelCase. Absent or malformed is unread (null).
+const stampCases = [
+  ["camelCase", { saves: 2, isModified: false }, { saves: 2, isModified: false }],
+  ["capitalised", { Saves: 3, IsModified: true }, { saves: 3, isModified: true }],
+  ["omitted", undefined, null],
+  ["malformed", { Saves: "3", IsModified: true }, null],
+] as const;
+
+test.each(stampCases)(
+  "the %s stamp decodes in the census and the document list",
+  async (_, raw, stamp) => {
+    const sources = machineSources(
+      testJournal(),
+      undefined,
+      createProviders({ spawner: testSpawner(), probeOnStart: false }),
+      fixture().sources.update,
+    );
+    const census = { openId: "sdk-open", key: "project:unsaved:one", fence: null, stamp: raw };
+    sdkRun.mockResolvedValueOnce(
+      replay("session-list", {
+        result: { sessions: [{ case: "controlled-active", bridge: { documents: [census] } }] },
+      }),
+    );
+    const listed = { ...docs.documents[0], stamp: raw };
+    sdkRun.mockResolvedValueOnce(
+      JSON.stringify({
+        result: { state: "ok", documents: [listed] },
+        resolved: row.process,
+        exitCode: 0,
+        diagnostics: [],
+        binary: sdkBinary,
+        command: sdkCommand,
+        nextSteps: [],
+        guide: "session",
+        related: [],
+      }),
+    );
+    try {
+      const [session] = await settle(sources.sessions());
+      expect(session).toMatchObject({ bridge: { documents: [{ stamp }] } });
+      expect((await settle(sources.documents(row.process))).documents).toMatchObject([{ stamp }]);
+    } finally {
+      sdkRun.mockReset();
+    }
+  },
+);
+
 test("SDK adapter uses the all-row census and pid document read, refusing a different incarnation", async () => {
   const f = fixture();
   const envelope = (result: unknown, resolved: unknown = null, diagnostics: unknown[] = []) =>
@@ -541,15 +590,20 @@ test("SDK adapter uses the all-row census and pid document read, refusing a diff
     expect(sdkRun).toHaveBeenLastCalledWith(["doc", "list", "--pid", "42", "--json"]);
     const key = "project:unsaved:one";
     const rawFence = { IncarnationId: "sdk-incarnation", OpenId: "sdk-open", KeyEpoch: 1 };
+    const rawStamp = { Saves: 3, IsModified: true };
     sdkRun.mockResolvedValueOnce(
       envelope(
-        { ...docs, documents: [{ ...docs.documents[0], key, fence: rawFence }] },
+        { ...docs, documents: [{ ...docs.documents[0], key, fence: rawFence, stamp: rawStamp }] },
         row.process,
       ),
     );
     expect(await settle(sources.documents(row.process))).toMatchObject({
       documents: [
-        { key, fence: { incarnationId: "sdk-incarnation", openId: "sdk-open", keyEpoch: 1 } },
+        {
+          key,
+          fence: { incarnationId: "sdk-incarnation", openId: "sdk-open", keyEpoch: 1 },
+          stamp: { saves: 3, isModified: true },
+        },
       ],
     });
     sdkRun.mockResolvedValueOnce(

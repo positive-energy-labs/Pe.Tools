@@ -29,7 +29,7 @@ export type GuardedDocument = {
   key?: unknown;
   title?: string | null;
   isFamily?: unknown;
-  isModified?: unknown;
+  stamp?: { isModified?: unknown } | null;
 };
 /** Guards 1 and 2 cover project documents only: a family document is never held (rule 3). */
 const isProject = (doc: GuardedDocument) => doc.isFamily !== true;
@@ -62,11 +62,11 @@ export function guardSave(
 
 /**
  * Pea stopping, closing, resetting, restarting or cleaning up over unsaved changes on a project
- * document. `docs` are the documents the act closes; `isModified` that is not a boolean is held.
+ * document. `docs` are the documents the act closes; a stamp that is absent or not `isModified: false` is held.
  */
 export function guardDiscard(caller: Caller, docs: readonly GuardedDocument[], verb: string): void {
   if (!guards(caller)) return;
-  const unsaved = docs.find((doc) => isProject(doc) && doc.isModified !== false);
+  const unsaved = docs.find((doc) => isProject(doc) && doc.stamp?.isModified !== false);
   if (unsaved)
     throw hold(
       "overwrite-or-discard",
