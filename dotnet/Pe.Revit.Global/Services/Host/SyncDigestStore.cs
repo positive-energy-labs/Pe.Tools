@@ -1,3 +1,5 @@
+using Autodesk.Revit.ApplicationServices;
+using Autodesk.Revit.DB.Events;
 using Newtonsoft.Json;
 using Pe.Revit.DocumentData.Versions;
 using Pe.Revit.Loader.Documents;
@@ -19,7 +21,7 @@ namespace Pe.Revit.Global.Services.Host;
 ///     The digest is collected inside the Synchronized event, on the Revit thread (the event is a post-event, so the
 ///     document reads but cannot change); reading the previous digest, the delta and every write run off it.
 /// </summary>
-internal static class SyncDigestStore {
+public static class SyncDigestStore {
     private const string Place = "Element version digests";
 
     // By document key: the distinct element ids DocumentChanged reported since this process last wrote a digest.
@@ -29,7 +31,26 @@ internal static class SyncDigestStore {
 
     internal static string Root => Path.Combine(StorageClient.Default.Global().State().DirectoryPath, "element-digests");
 
-    public static void Count(string key, Autodesk.Revit.DB.Events.DocumentChangedEventArgs change) {
+    /// <summary>
+    ///     Counts on the SDK tracker, so sandbox churn its change filter drops is never counted. The digest itself
+    ///     hangs on the raw Revit event: the tracker raises <c>Saved(Synchronized)</c> for a synchronize Revit reports
+    ///     as Cancelled (session <c>sdB</c>, 2026-11-27: a Reload Latest that rolled back), and only the raw
+    ///     event carries the status.
+    /// </summary>
+    public static void Wire(IDocumentTracker documents, ControlledApplication application) {
+        documents.Changed += (tracked, change) => {
+            if (tracked.Resolve().IsWorkshared) Count(tracked.Key.Value, change);
+        };
+        documents.Closed += key => Forget(key.Value);
+        documents.KeyChanged += (tracked, oldKey) => Rekey(oldKey.Value, tracked.Key.Value);
+        application.DocumentSynchronizedWithCentral += (_, synchronized) => {
+            if (synchronized.Status == RevitAPIEventStatus.Succeeded)
+                OnSynchronized(synchronized.Document, PeDocumentIdentity.KeyOf(synchronized.Document).Value);
+            else Log.Information("Sync digest skipped: the synchronize ended {Status}", synchronized.Status);
+        };
+    }
+
+    private static void Count(string key, DocumentChangedEventArgs change) {
         lock (Changed) {
             if (!Changed.TryGetValue(key, out var ids)) Changed[key] = ids = [];
             foreach (var id in change.GetAddedElementIds().Concat(change.GetModifiedElementIds()).Concat(change.GetDeletedElementIds()))
@@ -37,14 +58,14 @@ internal static class SyncDigestStore {
         }
     }
 
-    public static void Forget(string key) { lock (Changed) _ = Changed.Remove(key); }
+    private static void Forget(string key) { lock (Changed) _ = Changed.Remove(key); }
 
-    public static void Rekey(string oldKey, string newKey) {
+    private static void Rekey(string oldKey, string newKey) {
         lock (Changed)
             if (Changed.TryGetValue(oldKey, out var ids) && Changed.Remove(oldKey)) Changed[newKey] = ids;
     }
 
-    public static void OnSynchronized(RevitDocument document, string key) {
+    private static void OnSynchronized(RevitDocument document, string key) {
         try {
             var source = PeDocumentIdentity.SourceOf(document).Value;
             var directory = DirectoryOf(source);

@@ -72,6 +72,8 @@ public sealed class AppCore : IPePayload {
         RevitReceipts.Boot(context.Application.ControlledApplication.VersionNumber);
         // Raw Revit pre-events, not the SDK tracker: the tracker carries no cancellable save event.
         Pe.Revit.Scripting.Execution.ScriptSaveHold.Register(context.Application.ControlledApplication);
+        // An element version digest at each synchronize (the raw event carries the sync's status; see the store).
+        Pe.Revit.Global.Services.Host.SyncDigestStore.Wire(documents, context.Application.ControlledApplication);
         Autodesk.Windows.ComponentManager.ItemExecuted += OnRibbonItemExecuted;
 
         HostRuntime.Initialize(
