@@ -55,23 +55,6 @@ public static class DocumentIdentityExtensions {
         return string.IsNullOrWhiteSpace(doc.PathName) ? null : doc.PathName;
     }
 
-    public static string GetDocumentKey(this Document doc) {
-        if (doc == null)
-            throw new ArgumentNullException(nameof(doc));
-
-        var documentKind = doc.IsFamilyDocument ? "family" : "project";
-        var cloudProjectGuid = doc.GetCloudProjectGuid();
-        var cloudModelGuid = doc.GetCloudModelGuid();
-        if (!string.IsNullOrWhiteSpace(cloudProjectGuid) && !string.IsNullOrWhiteSpace(cloudModelGuid))
-            return $"{documentKind}:cloud:{cloudProjectGuid}:{cloudModelGuid}";
-
-        var documentPath = doc.GetDocumentPath();
-        if (!string.IsNullOrWhiteSpace(documentPath))
-            return $"{documentKind}:path:{documentPath}";
-
-        return $"{documentKind}:unsaved:{doc.Title}:{doc.GetHashCode()}";
-    }
-
     public static string? GetCloudProjectGuid(this Document doc) {
         if (doc == null)
             throw new ArgumentNullException(nameof(doc));
