@@ -123,7 +123,7 @@ test("a piece that leaves stays drawn for its move, with its canvas, and is neve
   const held = await S((s) => s.ghost());
   expect(held).toEqual({ copies: 2, visibility: "visible", drawn: true });
   const { data } = await page.send("Page.captureScreenshot", { format: "png" });
-  const [r, g, b] = await S(
+  const [r, g, b] = await S<number[]>(
     new Function("s", `return s.sample(${JSON.stringify(data)}, 750, 550)`) as never,
   );
   // The canvas's green, faded part way toward the white page: drawn by the compositor.
