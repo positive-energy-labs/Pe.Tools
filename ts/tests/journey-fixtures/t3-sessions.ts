@@ -40,8 +40,15 @@ export async function seedT3Sessions(
           title: "Pea",
           workspaceRoot: machine.agent,
           createWorkspaceRootIfMissing: true,
+        });
+        const configured = yield* rpc["projects.mutate"]({
+          type: "project.update",
+          commandId: randomUUID(),
+          projectId: project.id,
           defaultModelSelection: fixtureModel,
         });
+        if (configured.defaultModelSelection?.instanceId !== fixtureModel.instanceId)
+          throw new Error("T3 did not save the journey fixture's default model");
         return yield* Effect.forEach(sessions, ({ id, title, prompt }) =>
           Effect.gen(function* () {
             const launched = yield* rpc["orchestration.launchThread"]({
