@@ -53,7 +53,7 @@ internal sealed class Partition {
     /// <summary>The verb ingest: every given element whole, curves included, then the query tree. Without
     ///     <paramref name="elements" /> it walks the whole document, which only status, rows and tree ask for.</summary>
     public void Build(long epoch, IEnumerable<Element>? elements = null, bool includeCurves = true) {
-        using var cache = this._store?.Open(this.Witness);
+        using var cache = this._store?.Open(this.Kind == SourceKind.Host ? null : this.Witness);
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
@@ -68,7 +68,7 @@ internal sealed class Partition {
     }
 
     internal void BuildElements(IEnumerable<Element> elements, long epoch, Aabb? region = null) {
-        using var cache = this._store?.Open(this.Witness);
+        using var cache = this._store?.Open(this.Kind == SourceKind.Host ? null : this.Witness);
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
