@@ -588,7 +588,7 @@ export function PaneSplit({
         side={edge}
         split={id}
         folded={hidden !== null}
-        onPress={() => move("unfold", () => (hidden ? expand(edge) : state.fold(edge)))}
+        onPress={() => void move("unfold", () => (hidden ? expand(edge) : state.fold(edge)))}
       />
     );
     return { ...passed, [edge]: [...passed[edge], ear] };
