@@ -273,7 +273,7 @@ test.each([
     );
     const runs = testRegistry();
     const run = { thread: "rooms-recorded", turn: "write" };
-    runs.open(run);
+    runs.register(run);
     bindControl({ runs });
     const post = native.actions(
       { workspace: work, marks: testDocumentMarks(native.bridge) },
@@ -621,7 +621,7 @@ test.each(["live", "reopened"] as const)(
       );
       const run = { thread: `plan-fence-${open}`, turn: "write" };
       const runs = testRegistry();
-      runs.open(run);
+      runs.register(run);
       bindControl({ runs });
       const post = native.actions(
         { workspace: work, marks: testDocumentMarks(native.bridge) },
@@ -760,7 +760,7 @@ async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
         },
       }),
     );
-    runs.open({ thread: "attempt-cut", turn: "write" });
+    runs.register({ thread: "attempt-cut", turn: "write" });
     bindControl({ runs });
     const post = native.actions(
       { workspace: work, marks: testDocumentMarks(native.bridge) },

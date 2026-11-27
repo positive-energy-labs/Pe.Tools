@@ -12,6 +12,10 @@ vi.mock("../src/pe-revit-launch.ts", async (original) => ({
   ...(await original<typeof import("../src/pe-revit-launch.ts")>()),
   peRevitLauncher: () => ({ cmd: process.execPath, args: [] }),
 }));
+vi.mock("../src/engine/production.ts", async () => {
+  const { Effect } = await import("effect");
+  return { openHostEngine: () => Effect.never };
+});
 
 type Answer = { status: number; code: string | undefined; text: string };
 const send = async (
@@ -128,9 +132,7 @@ test("administration doors refuse every principal except a human", async () => {
   const host = await bootHost();
   try {
     const doors: [string, string, unknown][] = [
-      ["POST", "/pe/providers", {}],
-      ["DELETE", "/pe/providers/nobody", undefined],
-      ["POST", "/pe/providers/nobody/open-login", undefined],
+      ["POST", "/pe/agent-settings", { kind: "remove-instance", instanceId: "nobody" }],
       ["POST", "/host/update/automatic", { enabled: "not-a-boolean" }],
       ["POST", "/host/update", { planId: "not-a-plan" }],
       ["PUT", "/pe/share", {}],
@@ -153,6 +155,16 @@ test("administration doors refuse every principal except a human", async () => {
         expect(reached.status, `${door}: ${reached.text}`).not.toBe(403);
       }
     }
+    const pending = await send(
+      `${host.base}/pe/agent-sessions/send`,
+      "POST",
+      token(host.terminal),
+      { draftRevision: "fixture", text: "hello", attachments: [], context: {}, mode: "auto" },
+    );
+    expect(JSON.parse(pending.text)).toMatchObject({ ok: false, refusal: "unavailable" });
+    expect((await send(`${host.base}/pe/agent-settings`, "GET", token(host.terminal))).status).toBe(
+      503,
+    );
   } finally {
     await host.close();
   }
@@ -162,7 +174,7 @@ test("administration doors refuse every principal except a human", async () => {
  * Every caller-reading door outside `/actions`: each sees its caller after its body arrived on the
  * socket. A lost caller would show as `context.missing` for the human.
  */
-test("the harness, Page and route-state doors carry their caller through the real HTTP server", async () => {
+test("the scope, Page and route-state doors carry their caller through the real HTTP server", async () => {
   const host = await bootHost();
   const pea = token(mintContext({ kind: "pea", thread: "t-doors" }));
   const human = token(host.terminal);
@@ -179,8 +191,8 @@ test("the harness, Page and route-state doors carry their caller through the rea
     expect((await at("PUT", "/pe/scope/t-doors", {}, none)).code).toBe("context.missing");
     humanReached(await at("PUT", "/pe/scope/t-doors", human, none));
     // PUT /pe/scope/self: Pea's own thread comes from its context, never a path.
-    const self = await at("PUT", "/pe/scope/self", pea, { kind: "none" });
-    expect(self.text).not.toMatch(/answers only a Pea harness context/);
+    const self = await at("PUT", "/pe/scope/self", pea, none);
+    expect(self.status, self.text).toBe(200);
     // PUT /pe/pages/:slug/binding: a person binds; a Page never binds itself.
     const binding = "/pe/pages/carriage/binding";
     expect((await at("PUT", binding, {}, { kind: "none" })).code).toBe("context.missing");

@@ -15,6 +15,8 @@ import { Row } from "@pe/kit/lang/row";
 import { Composer } from "#/components/lang/conversation";
 import { sessionTargets } from "#/chat/scope";
 import { sessionPorts } from "#/chat/session-ports";
+import { createComposer } from "#/chat/composer-controller";
+import { useComposer } from "#/chat/use-composer";
 import { useAtomValue } from "@effect/atom-react";
 import { sessionAtom } from "#/workbench/session-reading";
 import { previousOf } from "#/host/resource-state";
@@ -240,11 +242,27 @@ function Reply({
   onTyped: () => void;
   onError: (error: OutcomeLineProps | null) => void;
 }) {
-  const [text, setText] = useState("");
   /** The turn this reply started: Stop holds the slot until it is stopped. */
   const [run, setRun] = useState<RunRef>();
   const session = SessionRef.make(threadId);
   const observed = previousOf(useAtomValue(sessionAtom(fixture ? undefined : session)));
+  const observedRef = useRef(observed);
+  observedRef.current = observed;
+  const [controller] = useState(() =>
+    createComposer({
+      ...sessionPorts,
+      readSession: () => observedRef.current,
+      storage: {
+        getItem: (key) => sessionStorage.getItem(`notice:${key}`),
+        setItem: (key, value) => sessionStorage.setItem(`notice:${key}`, value),
+      },
+      onCreated: () => {},
+      onSent: setRun,
+    }),
+  );
+  const key = { session };
+  const { view, dispatch } = useComposer(controller, key, false);
+  const text = view.editor.text;
   const phase = observed?.runs.find(({ ref }) => ref.turn === run?.turn)?.phase;
   const active =
     run &&
@@ -253,34 +271,12 @@ function Reply({
     phase !== "interrupted" &&
     phase !== "failed";
   const targets = sessionTargets(observed);
-  const reply = useAction(
-    async (input: string) => {
-      const outcome = await sessionPorts.agent.send({
-        session,
-        draftRevision: crypto.randomUUID(),
-        text: input,
-        attachments: [],
-        context: targets ? { targets } : {},
-        mode: "auto",
-      });
-      if (!outcome.ok) throw new Error(outcome.detail);
-      return outcome.value;
-    },
-    ({ run }) => {
-      setText((current) => (current === sent.current ? "" : current));
-      setRun(run);
-      onError(null);
-    },
-  );
-  const sent = useRef("");
   const send = () => {
-    if (fixture || reply.isPending || !text.trim()) return;
-    sent.current = text;
-    reply
-      .mutateAsync(text)
-      .catch((caught: unknown) =>
-        onError({ kind: "error", label: "Pea couldn’t send this reply.", detail: String(caught) }),
-      );
+    if (fixture || view.disabled || !text.trim()) return;
+    void controller.dispatch({ key, intent: { kind: "submit", alternate: false } }).then(() => {
+      const detail = controller.view(key, false).error;
+      onError(detail ? { kind: "error", label: "Pea couldn’t send this reply.", detail } : null);
+    });
   };
   const stop = useAction(
     async () => {
@@ -301,7 +297,14 @@ function Reply({
         placeholder="Reply to Pea"
         value={text}
         onChange={(event) => {
-          setText(event.currentTarget.value);
+          dispatch({
+            kind: "patch",
+            revision: view.editor.revision,
+            value: {
+              text: event.currentTarget.value,
+              context: targets ? { targets } : {},
+            },
+          });
           onTyped();
         }}
         onSend={send}
@@ -329,8 +332,10 @@ function Reply({
               kind="commit"
               icon={ArrowUp}
               label="Send"
-              busy={reply.isPending}
-              refusal={fixture ? FIXTURE : text.trim() ? null : "Write a reply first."}
+              busy={view.pending}
+              refusal={
+                fixture ? FIXTURE : text.trim() ? (view.refusal ?? null) : "Write a reply first."
+              }
               onClick={send}
             />
           )

@@ -37,7 +37,8 @@ import {
   type RoutePermission,
 } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
-import { recordHostFact, type ReceiptExporter } from "./receipt-export.ts";
+import { recordHostFact, ReceiptExport, type ReceiptExporter } from "./receipt-export.ts";
+import { recordBoundMcpCall } from "./mcp-analytics.ts";
 import { HostLifecycle } from "./host-lifecycle.ts";
 import { authorizeShutdownFor } from "@pe/host-contracts/pe-service-host";
 import { deviceCredential, DEVICE_COOKIE, type Devices } from "./remote-device.ts";
@@ -461,6 +462,17 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
                 headers: { [REFUSAL_HEADER]: code },
               },
             );
+          }
+          const evidence = body.success;
+          if ("toolName" in evidence && evidence.toolName) {
+            const telemetry =
+              options.telemetry ??
+              Option.getOrUndefined(yield* Effect.serviceOption(ReceiptExport));
+            const bound = callerOf(identity.principal, {
+              [HOST_CONTEXT_HEADER]: exchange.success.context,
+            });
+            if (telemetry && "caller" in bound)
+              recordBoundMcpCall(telemetry, bound.caller, evidence.toolName);
           }
           return HttpServerResponse.jsonUnsafe(exchange.success, {
             headers: { "cache-control": "no-store" },

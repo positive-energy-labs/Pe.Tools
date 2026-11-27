@@ -113,9 +113,9 @@ test("Vite owns HMR, proxies the claimed backend, and restarts without replacing
     expect(await fetch(`${browser}/host/status`).then((r) => r.json())).toEqual(
       await fetch(`${backend}/host/status`).then((r) => r.json()),
     );
-    expect(await fetch(`${browser}/pe/providers`).then((r) => r.json())).toEqual(
-      await fetch(`${backend}/pe/providers`).then((r) => r.json()),
-    );
+    const settings = await fetch(`${browser}/pe/agent-settings`);
+    expect([200, 503]).toContain(settings.status);
+    expect(await settings.json()).toHaveProperty(settings.ok ? "spec" : "error");
     const world = encodeURIComponent(JSON.stringify([{ kind: "world" }]));
     const events = await fetch(`${browser}/pe/resources?keys=${world}`);
     const reader = events.body!.getReader();

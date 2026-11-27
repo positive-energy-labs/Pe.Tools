@@ -638,10 +638,10 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       return refuse("stale", "The run belongs to another session");
     const before = yield* view(input.session);
     const run = before.activeRun;
-    if (input.run && input.run.turn !== run?.id)
-      return refuse("stale", "The run is no longer active");
-    if (!run) return refuse("closed", "There is no active run");
-    const stopped: RunRef[] = [{ thread: input.session, turn: run.id }];
+    if (input.run?.turn !== run?.id) return refuse("stale", "The run is no longer active");
+    const targets = run ? [run.id] : before.idleStopTargets;
+    if (!targets.length) return refuse("closed", "There is no work to stop");
+    const stopped: RunRef[] = targets.map((turn) => ({ thread: input.session, turn }));
     const visited = new Set([input.session]);
     const collect = Effect.fn("T3Engine.collectStopTree")(function* collectStopTree(
       state: ThreadView,
@@ -653,7 +653,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         const ref = child.childThreadId;
         const childState = yield* view(ref);
         const current = yield* view(input.session);
-        if (current.activeRun?.id !== run.id) return false;
+        if (current.activeRun?.id !== run?.id) return false;
         const childRun = childState.activeRun;
         if (
           !childRun ||
@@ -666,22 +666,27 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       }
       return true;
     });
-    if (!(yield* collect(before, run.id)))
-      return refuse("stale", "The active run changed while locating its children");
-    // Close Pe write authority for this exact run tree before any provider interrupt.
-    if (authority) for (const ref of stopped) yield* authority.closePeRunAuthority(ref);
+    for (const target of targets)
+      if (!(yield* collect(before, target)))
+        return refuse("stale", "The active run changed while locating its children");
     const current = yield* view(input.session);
-    if (current.activeRun?.id !== run.id)
+    if (
+      current.activeRun?.id !== run?.id ||
+      (!run && targets.some((target) => !current.idleStopTargets.includes(target)))
+    )
       return refuse("stale", "The active run changed before Stop");
-    yield* dispatch({
-      type: "run.interrupt",
-      commandId: stableId("stop", input.session, run.id),
-      threadId: input.session,
-      runId: run.id,
-      // T3 v0.1.13 couples the queue hold to a deferred child walk that can reach new work.
-      // Upstream ask: let a run interrupt hold the queue without scheduling that walk.
-      holdQueue: true,
-    });
+    // Close Pe write authority only after all stale checks and before any provider interrupt.
+    if (authority) for (const ref of stopped) yield* authority.closePeRunAuthority(ref);
+    for (const target of targets)
+      yield* dispatch({
+        type: "run.interrupt",
+        commandId: stableId("stop", input.session, target),
+        threadId: input.session,
+        runId: target,
+        // T3 v0.1.13 couples the queue hold to a deferred child walk that can reach new work.
+        // Upstream ask: let a run interrupt hold the queue without scheduling that walk.
+        holdQueue: true,
+      });
     return ok({ stopped });
   });
 

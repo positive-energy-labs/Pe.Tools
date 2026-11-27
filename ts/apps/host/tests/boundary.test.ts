@@ -196,9 +196,10 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     expect(spa.status).toBe(200);
     expect(await spa.text()).toContain("pe-spa");
 
-    // (4) the host-owned harness surface answers at its absolute path.
-    const access = await fetch(`${base}/pe/providers`);
-    expect(access.status).toBe(200);
+    // (4) the settings door has an HTTP response even during engine startup.
+    const access = await fetch(`${base}/pe/agent-settings`);
+    expect([200, 503]).toContain(access.status);
+    expect(access.headers.get("content-type")).toContain("application/json");
 
     // (5) the release readout is lane-truthful: a source-lane host reports no installed release.
     const installStatus = await fetch(`${base}/host/install`);

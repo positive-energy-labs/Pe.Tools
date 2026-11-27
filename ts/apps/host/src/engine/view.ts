@@ -186,6 +186,25 @@ export class ThreadView {
       );
   }
 
+  get idleStopTargets() {
+    const targets = new Set(
+      [...this.subagents.values()].flatMap(({ runId, status }) =>
+        runId && (status === "pending" || status === "running" || status === "waiting")
+          ? [runId]
+          : [],
+      ),
+    );
+    if (this.provider?.pendingBackgroundTasks?.length) {
+      const latest = [...this.runs.values()].reduce<Run | undefined>(
+        (previous, run) =>
+          run.status !== "queued" && (!previous || previous.ordinal < run.ordinal) ? run : previous,
+        undefined,
+      );
+      if (latest) targets.add(latest.id);
+    }
+    return [...targets];
+  }
+
   get archived() {
     return this.thread.archivedAt !== null;
   }
@@ -221,14 +240,12 @@ export class ThreadView {
     const message = this.messages.get(run.userMessageId);
     const compactCommand =
       !message?.attachments.length && /^\/compact(?:\s|$)/i.test(message?.text.trim() ?? "");
-    if (
+    const steerBlocked =
       !supportsSteering ||
       this.stopRequested.has(run.id) ||
       compactCommand ||
-      (this.compacting.has(run.id) && turns?.activeSteeringDuringCompaction !== true)
-    )
-      return { busy: true, steerBlocked: true };
-    return { busy: true, steerBlocked: false, run: runRef(this.thread.id, run.id) };
+      (this.compacting.has(run.id) && turns?.activeSteeringDuringCompaction !== true);
+    return { busy: true, steerBlocked, run: runRef(this.thread.id, run.id) };
   }
 
   get promotionReady() {

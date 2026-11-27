@@ -48,11 +48,10 @@ import { stopPackageDiscovery } from "./pod-capture.ts";
 import { recordSessionRuns, type ReceiptExporter } from "./receipt-export.ts";
 import { hostResourceObserver, markReadings } from "./resource-adapters.ts";
 import { fileRouteDocumentStore } from "./route-document-store.ts";
-import { RunRegistry } from "./run-registry.ts";
 import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
 import { createContributionContent, createPeRoutes, type HostWork } from "./pe-routes.ts";
-import type { SessionEngine } from "./engine/engine.ts";
+import type { SessionEnginePort } from "./engine/background.ts";
 import { observeEngine } from "./engine/host.ts";
 import { activeSession, sessionMetadataOwner } from "./session-metadata.ts";
 import { threadHistory } from "./thread-history.ts";
@@ -71,14 +70,13 @@ const missingTelemetry = (): ReceiptExporter => {
 function* hostPeRoutes(
   hostBaseUrl: string,
   bridge: RevitBridge["Service"] | undefined,
-  _runs: RunRegistry["Service"],
   registrationsFactory: typeof createRouteRegistrations = createRouteRegistrations,
   update: UpdateReader["Service"] = makeInstalledUpdateReader(),
   share?: MachineShareAdapter,
   hostWork?: HostWork,
   captures?: ObservationFiles,
   telemetry: ReceiptExporter = missingTelemetry(),
-  engine?: SessionEngine,
+  engine?: SessionEnginePort,
 ) {
   const runtime = yield* Effect.context<never>();
   // Promise-shaped route callbacks share the route scope, including in-flight bridge reads.
@@ -174,6 +172,14 @@ function* hostPeRoutes(
   const sessionViews = new Map<SessionRef, SessionView>();
   const version = new Map<SessionRef, number>();
   const readSession = (ref: SessionRef) => {
+    if (!engine || !rosterReady)
+      return Promise.reject(
+        new InvalidRead({
+          problem: "session.unavailable",
+          status: 503,
+          message: "Session engine is unavailable",
+        }),
+      );
     if (!rows.some((row) => row.ref === ref))
       return Promise.reject(
         new InvalidRead({
@@ -182,7 +188,6 @@ function* hostPeRoutes(
           message: "No such T3 session",
         }),
       );
-    if (!engine) return Promise.reject(Error("Session engine is unavailable"));
     return runCallback(engine.readSession(ref));
   };
   const readHistory = threadHistory({ roster, readSession, journal: telemetry.journal });

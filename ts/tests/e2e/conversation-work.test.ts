@@ -197,9 +197,13 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           url: params.request.url,
           method: params.request.method,
           data:
-            ["/pe/turn-element-names", "/pe/agent-sessions/send", "/call"].includes(
-              new URL(params.request.url).pathname,
-            ) || /\/prompt$|\/place$|\/pe\/route-view\//.test(new URL(params.request.url).pathname)
+            [
+              "/pe/turn-element-names",
+              "/pe/agent-sessions/send",
+              "/pe/resource-subscriptions",
+              "/call",
+            ].includes(new URL(params.request.url).pathname) ||
+            /\/prompt$|\/place$|\/pe\/route-view\//.test(new URL(params.request.url).pathname)
               ? params.request.postData
               : undefined,
           build: builds[0],
@@ -669,8 +673,18 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       "another conversation preserves the current tool and its selected Place",
       async () => {
         await pickThreadKeepingTool(CONVERSATION_THREADS.empty);
-        expect(await p.count('[aria-label="Places"] button[aria-pressed]')).toBeGreaterThan(0);
-        expect(await p.count('[aria-label="Places"] button[aria-pressed="true"]')).toBe(1);
+        expect(await p.has("Tool: Fans; choose a Place")).toBe(true);
+        const place = await currentPlaceId();
+        expect(
+          await p.evaluate(
+            (id) =>
+              [...document.querySelectorAll("[data-route-tab]")].filter(
+                (tab) =>
+                  tab.getAttribute("data-route-tab") === id && tab.getClientRects().length > 0,
+              ).length,
+            place,
+          ),
+        ).toBe(1);
         await headTargets(CONVERSATION_THREADS.empty);
       },
     );
@@ -1119,16 +1133,21 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           network.some(
             (event) =>
               event.at >= shownAt &&
-              event.method === "GET" &&
-              event.url?.endsWith(`/pe/threads/${thread}`) &&
+              event.method === "POST" &&
+              event.url &&
+              new URL(event.url).pathname === "/pe/resource-subscriptions" &&
+              (JSON.parse(event.data ?? "{}").add ?? []).some(
+                (key: { kind: string; session?: string }) =>
+                  key.kind === "agent-session" && key.session === thread,
+              ) &&
               network.some(
                 (response) =>
                   response.id === event.id &&
                   response.event === "Network.responseReceived" &&
-                  response.status === 200,
+                  response.status >= 200 &&
+                  response.status < 300,
               ),
-          ) &&
-          !(await p.text()).includes("This thread is not current; re-reading it from the host."),
+          ) && !(await p.text()).includes("Session reading disconnected"),
         "showing the window refreshes the thread and clears the stale alert",
       );
       receipt.coverage.visibilityFence = {

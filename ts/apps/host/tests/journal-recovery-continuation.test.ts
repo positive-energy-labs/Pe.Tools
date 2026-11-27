@@ -49,7 +49,7 @@ test.each([
     const captures = captureStore(join(directory, "captures"));
     const runs = testRegistry();
     const run = { thread: "retirement", turn: "original" };
-    runs.open(run);
+    runs.register(run);
     bindControl({ runs });
     const caller: Caller = pea
       ? { kind: "pea", context: "host-minted", thread: run.thread, run, root: run }

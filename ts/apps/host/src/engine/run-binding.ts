@@ -75,7 +75,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
   const phases = new Map<string, Phase>();
   const codex = new Map<string, RunRef | null>();
   const claude = new Map<string, RunRef | null>();
-  const stopped = new Set<string>();
+  const shellRuns = new Map<string, RunRef | null>();
   const contexts = new Map<string, { readonly ref: RunRef; readonly token: string }>();
   let ended = false;
   let changed = Deferred.makeUnsafe<void>();
@@ -87,7 +87,6 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
 
   /** Call for each exact run being stopped, synchronously before interrupting T3. */
   const closePeRunAuthority = (ref: RunRef) => {
-    stopped.add(key(ref));
     registry.stop(ref);
     wake();
   };
@@ -142,31 +141,42 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
       if (ended) registry.close(ref, ended);
     }
     if (event.codex) index(codex, key(event.codex), ref);
+    if (phase !== "queued") index(shellRuns, ref.thread, ref);
   };
   const receive = (event: RunBindingEvent) => {
     apply(event);
     wake();
   };
 
-  const resolveRoot = (ref: RunRef) => {
-    const seen = new Set<string>();
-    let root = ref;
-    while (!seen.has(root.thread)) {
-      seen.add(root.thread);
-      const parent = lineage.get(root.thread);
-      if (parent === null) return root;
+  const ancestorsOf = (ref: RunRef) => {
+    const seen = new Set([ref.thread]);
+    const ancestors: RunRef[] = [];
+    let thread = ref.thread;
+    while (true) {
+      const parent = lineage.get(thread);
+      if (parent === null) return ancestors;
       if (parent === undefined) return;
-      root = parent;
+      if (seen.has(parent.thread)) return;
+      seen.add(parent.thread);
+      ancestors.push(parent);
+      thread = parent.thread;
     }
   };
 
   const awaitRun = Effect.fn("T3.awaitToolRun")(function* (
     evidence: Exclude<T3ContextRequest, { kind: "claude-startup" }>,
   ) {
-    const lookup =
-      evidence.kind === "codex"
-        ? () => codex.get(key(evidence))
-        : () => claude.get(key({ thread: evidence.thread, turn: evidence.toolUse }));
+    const lookup = () => {
+      switch (evidence.kind) {
+        case "codex":
+          return codex.get(key(evidence));
+        case "claude":
+          return claude.get(key({ thread: evidence.thread, turn: evidence.toolUse }));
+        case "shell":
+          // The pin supplies a thread id only. Never let a shell left by one run bind to another.
+          return shellRuns.get(evidence.thread);
+      }
+    };
     // A tools/call can arrive before its provider item reaches the feed. Await changes to the
     // projection for a bounded interval. The HTTP request owns the wait and its interruption.
     while (!ended) {
@@ -174,12 +184,16 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
         return yield* refused("run.closed", "This T3 thread was deleted.");
       const ref = lookup();
       if (ref === null)
-        return yield* refused("run.none", "The provider call identity is ambiguous.");
+        return yield* refused(
+          "run.none",
+          "More than one run matches this call. Use Pea's MCP tools.",
+        );
       if (ref) {
         const id = key(ref);
         const phase = phases.get(id);
-        if (stopped.has(id) || deleted.has(ref.thread) || (phase && closed[phase])) return ref;
-        if (phase && phase !== "queued" && resolveRoot(ref)) return ref;
+        if (registry.isStopped(ref) || deleted.has(ref.thread) || (phase && closed[phase]))
+          return ref;
+        if (phase && phase !== "queued" && ancestorsOf(ref)) return ref;
       }
       yield* Deferred.await(changed);
     }
@@ -213,21 +227,21 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
     const ref = matched.value;
     const id = key(ref);
     const phase = phases.get(id);
+    const ancestors = ancestorsOf(ref);
     if (
-      stopped.has(id) ||
+      registry.isStopped(ref, ancestors) ||
       deleted.has(ref.thread) ||
       (evidence.kind === "claude" && deleted.has(evidence.thread)) ||
       (phase && closed[phase])
     )
       return yield* refused("run.closed", "This T3 run has ended.");
-    if (!phase || phase === "queued")
+    if (!phase || phase === "queued" || !ancestors)
       return yield* refused("run.none", "This T3 run has not started.");
     const existing = contexts.get(id);
     if (existing) return { context: existing.token };
-    const root = resolveRoot(ref);
-    if (!root) return yield* refused("run.none", "The T3 run's causal lineage is unavailable.");
-    if (!registry.openIndependent(ref, root))
+    if (!registry.register(ref, ancestors))
       return yield* refused("run.closed", "This T3 run identity cannot be reopened.");
+    const root = ancestors.at(-1) ?? ref;
     const token = mintT3RunContext({ kind: "pea", thread: ref.thread, run: ref, root }, registry);
     contexts.set(id, { ref, token });
     return { context: token };

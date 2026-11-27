@@ -31,7 +31,7 @@ import type {
 /**
  * The control spine (ADR 0017): who is calling, whether a crossing into Revit is admitted, and
  * whether the reason it was admitted still holds when a step begins. Contexts live in memory only;
- * a host restart kills every harness child, so a token from before it is `context.unknown`.
+ * A host restart retires its T3 sidecar and every token it minted.
  */
 
 /** A door's 403 names its refusal code here; request admission counts it (request-identity.ts). */
@@ -155,9 +155,8 @@ export const originOf = (caller: Caller): Origin => ({
 
 /**
  * BUILD-RULES ruling 1: the owner's own terminal is a human. The host writes one `human/cli`
- * token beside its service receipt; the `pea` CLI reads it when it carries no context of its own.
- * Anything running as this Windows user can read it, Pea's shell included: this is a caller
- * marker for a cooperating agent, not a boundary against one.
+ * token beside its service receipt. Operator terminals read it. T3 shells use the run exchange.
+ * The token file's access follows the Windows account. The context marks cooperating callers.
  */
 export function writeTerminalContext(serviceName: string) {
   // The host never calls itself under a context it inherited from the shell that started it.
@@ -410,7 +409,7 @@ export const subscribeRunChanges = (listener: () => void) =>
   sources.runs?.subscribe(listener) ?? (() => {});
 export const assertRunAdmission = (origin: Origin) => {
   if (origin.caller.kind !== "pea") return;
-  if (!sources.runs) throw refuse("run.none", "/actions", "No harness run owns this write.");
+  if (!sources.runs) throw refuse("run.none", "/actions", "No Pea run owns this write.");
   if (!origin.run || !origin.root)
     throw refuse(
       "run.none",

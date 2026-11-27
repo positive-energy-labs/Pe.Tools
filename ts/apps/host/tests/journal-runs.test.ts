@@ -47,7 +47,7 @@ async function files() {
   for (const file of ["a.txt", "b.txt", "c.txt"])
     await writeFile(join(podsRoot, "design", file), "original");
   const runs = testRegistry();
-  runs.open(run);
+  runs.register(run);
   bindControl({ runs, acquired: () => null });
   const bridge = detachedBridge();
   const captures = new ObservationFiles(
@@ -189,7 +189,7 @@ test.each(["stop", "child-completed", "restart"] as const)(
   async (mode) => {
     const f = await files();
     const child = { thread: "child", turn: "child-turn" };
-    f.runs.open(child, run);
+    f.runs.register(child, [run]);
     const author: Caller =
       mode === "child-completed"
         ? { kind: "pea", context: "child", thread: child.thread, run: child, root: run }

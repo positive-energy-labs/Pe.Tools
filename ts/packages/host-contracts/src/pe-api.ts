@@ -136,6 +136,7 @@ export type PeApiSchemas = Record<
   | "shellActResultSchema"
   | "pluginStatusSchema"
   | "threadHeadSchema"
+  | "threadExportSchema"
   | "putTargetSchema"
   | "putTargetResultSchema"
   | "capabilityCatalogSchema"
@@ -485,7 +486,7 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "GET",
       "/pe/threads/:id/export",
       none,
-      object,
+      schemas.threadExportSchema,
       "read",
       "threads",
       "read",
@@ -605,7 +606,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "read",
     ),
-    /** Query `after`, `kind`, `thread`, `limit`: one page of the host log after a cursor. */
     "work.list": route("GET", "/pe/route-state", none, z.array(object), "read", "pe", "read"),
     "work.get": route("GET", "/pe/route-state/:route", none, object, "read", "pe", "read"),
     "work.apply": route(

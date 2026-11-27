@@ -1,11 +1,10 @@
 import { makeHostPeRoutes } from "./pe-services.ts";
 import { AgentSettingsDoor, makeAgentSettingsDoor } from "./engine/agent-settings.ts";
-import { openHostEngine } from "./engine/production.ts";
+import { EngineUnavailable, startHostEngine } from "./engine/background.ts";
 import { Option, Stream } from "effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { CaptureStore } from "./observation-store.ts";
-import { RunRegistry } from "./run-registry.ts";
 import { UpdateReader } from "./update-reader.ts";
 import { bindShellInventory } from "./session-inventory.ts";
 import {
@@ -435,7 +434,7 @@ async function startInstalledTray(
 
 /** {@link makeHostPeRoutes} on the host's router. The sidecar stops when the launch scope closes. */
 export const peRoutesLayer = (
-  registrationsFactory?: Parameters<typeof makeHostPeRoutes>[3],
+  registrationsFactory?: Parameters<typeof makeHostPeRoutes>[2],
   share?: MachineShareAdapter,
   hostWork?: HostWork,
   invocation?: PeInvocationFactory,
@@ -446,17 +445,16 @@ export const peRoutesLayer = (
       const hostBaseUrl = `http://127.0.0.1:${address._tag === "UnixPathAddress" ? 0 : address.port}`;
       const bridge = Option.getOrUndefined(yield* Effect.serviceOption(RevitBridge));
       const update = yield* UpdateReader;
-      const runs = yield* RunRegistry;
       const captures = Option.getOrUndefined(yield* Effect.serviceOption(CaptureStore));
       const telemetry = yield* ReceiptExport;
       const inputs = Option.getOrUndefined(yield* Effect.serviceOption(HostInputContext));
       // A recording reads its own inputs and never connects to the machine's session store.
-      const engine =
-        inputs && inputs.lane.kind !== "live" ? undefined : yield* openHostEngine(hostBaseUrl);
+      const starting =
+        inputs && inputs.lane.kind !== "live" ? undefined : yield* startHostEngine(hostBaseUrl);
+      const engine = starting?.engine;
       const mount = makeHostPeRoutes(
         hostBaseUrl,
         bridge,
-        runs,
         registrationsFactory,
         update,
         share,
@@ -477,9 +475,16 @@ export const peRoutesLayer = (
         plugins,
         shell,
         inventoryInput,
-      } = yield* engine
+      } = yield* starting
         ? mount.pipe(
-            Effect.provideService(AgentSettingsDoor, yield* makeAgentSettingsDoor(engine.settings)),
+            Effect.provideService(
+              AgentSettingsDoor,
+              yield* makeAgentSettingsDoor({
+                getSettings: () => starting.settings()?.getSettings() ?? new EngineUnavailable(),
+                updateSettings: (input) =>
+                  starting.settings()?.updateSettings(input) ?? new EngineUnavailable(),
+              }),
+            ),
           )
         : mount;
       // Scoped: the layer closes with this one, which stops its poll and unsets the host face.

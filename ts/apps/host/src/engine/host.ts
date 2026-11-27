@@ -22,14 +22,14 @@ import {
   SessionView,
   StageAssetOutcome,
 } from "@pe/agent-contracts/pea-session";
-import type { SessionEngine } from "./engine.ts";
+import type { SessionEnginePort } from "./background.ts";
 
 const encodeRoster = Schema.encodeSync(Schema.Array(SessionRow));
 const encodeView = Schema.encodeSync(SessionView);
 const encodeItem = Schema.encodeSync(SessionItemUpdate);
 
 export function observeEngine(
-  engine: SessionEngine | undefined,
+  engine: SessionEnginePort | undefined,
   request: ReadingRequest,
   publish: (frame: ReadingFrame) => void,
 ) {
@@ -68,7 +68,7 @@ const decodeBody = <A>(codec: Schema.ConstraintDecoder<A, never>) =>
   );
 
 export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
-  engine: SessionEngine | undefined,
+  engine: SessionEnginePort | undefined,
   id: string,
 ) {
   if (!engine)

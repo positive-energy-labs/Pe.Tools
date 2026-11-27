@@ -11,7 +11,7 @@ import { PostHog } from "posthog-node";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { receiptBodySchema, type Receipt } from "@pe/agent-contracts";
 import {
   projectReceipt,
@@ -363,6 +363,42 @@ test("thread and update adapters keep opaque joins and honest endings", async ()
     });
   } finally {
     await f.close();
+  }
+});
+
+test("replaying a T3 run after host restart keeps its original committed receipts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-export-restart-"));
+  const path = join(dir, "journal.json");
+  const open = (processSessionId: string) => {
+    const journal = journalAt(path, Date.now, () => stamp);
+    const exporter = createReceiptExport({
+      journal,
+      root: stateFixture(dir),
+      stamps: { host: { ...stamp, component: "host", processSessionId }, web: null },
+    });
+    return { journal, exporter };
+  };
+  const warning = vi.spyOn(console, "warn");
+  try {
+    const view = sentSession();
+    const first = open(randomUUID());
+    recordSessionRuns(first.exporter, view);
+    await first.exporter.close();
+    const committed = await first.journal.read({ kinds: ["turn"] });
+    expect(committed).toHaveLength(2);
+
+    const restarted = open(randomUUID());
+    expect(await restarted.journal.read({ kinds: ["turn"] })).toEqual(committed);
+    recordSessionRuns(restarted.exporter, view);
+    await restarted.exporter.close();
+    expect(await restarted.journal.read({ kinds: ["turn"] })).toEqual(committed);
+    expect(warning).not.toHaveBeenCalledWith(
+      "Session run receipts could not be recorded",
+      expect.anything(),
+    );
+  } finally {
+    warning.mockRestore();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 

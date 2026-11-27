@@ -1,19 +1,19 @@
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
-import { createPeaMcpServer, type T3ContextRequest } from "./server.ts";
+import { createPeaMcpServer } from "./server.ts";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { Server } from "@modelcontextprotocol/server";
 import { HOST_CONTEXT_HEADER, HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import { resolveHostBaseUrl } from "./shared/host-config.ts";
+import { T3_PROVIDER_VARIABLE, contextFetch } from "@pe/runtime/context";
+import { Effect, Schema } from "effect";
 import {
-  T3_CONTEXT_PATH,
-  T3_CONTEXT_SECRET_HEADER,
-  T3_CONTEXT_SECRET_VARIABLE,
-  T3_PROVIDER_VARIABLE,
-  contextFetch,
-} from "@pe/runtime/context";
-import { Effect, Option, Schema } from "effect";
+  exchangeT3Context,
+  T3ExchangeError,
+  T3_THREAD_VARIABLE,
+  t3ExchangeCredential,
+} from "./t3-context.ts";
 
-/** Harness stdio carries PE_CONTEXT; external stdio initializes at the host's one MCP door. */
+/** T3 stdio exchanges per-call evidence. External stdio initializes at the host's MCP door. */
 export async function startPeaMcp(hostBaseUrl?: string) {
   const context = process.env[HOST_CONTEXT_VARIABLE]?.trim();
   const provider = process.env[T3_PROVIDER_VARIABLE];
@@ -40,74 +40,44 @@ const codexMeta = Schema.Struct({
   }),
 });
 const claudeMeta = Schema.Struct({ "claudecode/toolUseId": Schema.NonEmptyString });
-const exchanged = Schema.Struct({ context: Schema.NonEmptyString });
-const refusal = Schema.Struct({
-  refusal: Schema.Struct({ code: Schema.String, detail: Schema.String }),
-});
-class T3ExchangeError extends Schema.TaggedError<T3ExchangeError>()("T3ExchangeError", {
-  message: Schema.String,
-  cause: Schema.optional(Schema.Unknown),
-}) {}
-
 const t3CallBinding = Effect.fn("PeaMcp.t3CallBinding")(function* (base: string, provider: string) {
-  const secret = process.env[T3_CONTEXT_SECRET_VARIABLE]?.trim();
+  const secret = t3ExchangeCredential();
   if (!secret)
     return yield* new T3ExchangeError({ message: "T3 context exchange has no credential." });
-  const exchange = Effect.fn("PeaMcp.exchangeT3Context")(function* (
-    evidence: T3ContextRequest,
-    credential: string,
-  ) {
-    const { response, body } = yield* Effect.tryPromise({
-      try: async (signal) => {
-        const response = await fetch(new URL(T3_CONTEXT_PATH, base), {
-          method: "POST",
-          redirect: "error",
-          headers: { "content-type": "application/json", [T3_CONTEXT_SECRET_HEADER]: credential },
-          body: JSON.stringify(evidence),
-          signal,
-        });
-        const body: unknown = response.ok
-          ? await response.json()
-          : await response.json().catch(() => undefined);
-        return { response, body };
-      },
-      catch: (cause) => new T3ExchangeError({ message: "T3 context exchange failed.", cause }),
-    });
-    if (!response.ok) {
-      const problem = Schema.decodeUnknownOption(refusal)(body);
-      const detail = Option.isSome(problem)
-        ? ` ${problem.value.refusal.code}: ${problem.value.refusal.detail}`
-        : "";
-      return yield* new T3ExchangeError({
-        message: `T3 context refused: ${response.status}${detail}`,
-      });
-    }
-    return (yield* Schema.decodeUnknownEffect(exchanged)(body)).context;
-  });
 
   if (provider === "claude") {
-    const thread = process.env.T3CODE_THREAD_ID?.trim();
+    const thread = process.env[T3_THREAD_VARIABLE]?.trim();
     if (!thread)
       return yield* new T3ExchangeError({
         message: "Claude MCP launch has no T3 thread identity.",
       });
-    const credential = yield* exchange({ kind: "claude-startup", thread }, secret);
-    return Effect.fn("PeaMcp.bindClaudeCall")(function* (meta: unknown) {
+    const credential = yield* exchangeT3Context(base, { kind: "claude-startup", thread }, secret);
+    return Effect.fn("PeaMcp.bindClaudeCall")(function* (meta: unknown, toolName: string) {
       const { "claudecode/toolUseId": toolUse } =
         yield* Schema.decodeUnknownEffect(claudeMeta)(meta);
       return {
-        [HOST_CONTEXT_HEADER]: yield* exchange({ kind: "claude", thread, toolUse }, credential),
+        [HOST_CONTEXT_HEADER]: yield* exchangeT3Context(
+          base,
+          { kind: "claude", thread, toolUse, toolName },
+          credential,
+        ),
       };
     });
   }
   if (provider !== "codex")
     return yield* new T3ExchangeError({ message: "Unknown T3 MCP provider." });
 
-  return Effect.fn("PeaMcp.bindCodexCall")(function* (meta: unknown) {
+  return Effect.fn("PeaMcp.bindCodexCall")(function* (meta: unknown, toolName: string) {
     // At the pin Codex can also receive T3CODE_THREAD_ID. Only its call metadata has the turn.
     const decoded = yield* Schema.decodeUnknownEffect(codexMeta)(meta);
     const { thread_id: thread, turn_id: turn } = decoded["x-codex-turn-metadata"];
-    return { [HOST_CONTEXT_HEADER]: yield* exchange({ kind: "codex", thread, turn }, secret) };
+    return {
+      [HOST_CONTEXT_HEADER]: yield* exchangeT3Context(
+        base,
+        { kind: "codex", thread, turn, toolName },
+        secret,
+      ),
+    };
   });
 });
 

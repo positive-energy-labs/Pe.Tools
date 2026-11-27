@@ -141,7 +141,7 @@ test.each(["human", "pea"] as const)(
     const work = await stage(f);
     // Every Pea command belongs to an open run (ADR 0038), a plan with no effects included.
     const run = { thread: "plan-inputs", turn: "plan-turn" };
-    if (actor === "pea") f.runs.open(run);
+    if (actor === "pea") f.runs.register(run);
     const caller = actor === "human" ? human : { ...pea("plan-inputs"), run, root: run };
     const fans = (await f.saved.view({ ...f.key, route: "fans" }, "fans"))!;
     const held = await settle(Deferred.make<void>());
@@ -242,7 +242,7 @@ test.each(["stopped", "open"] as const)(
     const f = await fixture();
     const work = await stage(f);
     const run = { thread: `fans-${mode}`, turn: "one" };
-    f.runs.open(run);
+    f.runs.register(run);
     const caller: Caller = {
       kind: "pea",
       context: "fixture-minted",
