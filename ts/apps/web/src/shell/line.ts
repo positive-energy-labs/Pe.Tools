@@ -59,21 +59,12 @@ export function chordOf(
   return key === "." ? "desk" : key === "l" ? "link" : null;
 }
 
+/** The panel opening, changing page or closing is one desk move; its pages fade (`frame/panel.tsx`). */
 function panelMove(
   from: PanelPage | null,
   to: PanelPage | null,
 ): { move: Move; way: MoveWay } | null {
-  if (from === to) return null;
-  if (from === null || to === null) {
-    const page = from ?? to;
-    return { move: page === "documents" ? "desk" : "drawer", way: to === null ? "back" : "fore" };
-  }
-  if (from === "documents" || to === "documents")
-    return { move: "drawer", way: to === "documents" ? "back" : "fore" };
-  return {
-    move: "leaf",
-    way: PANEL_PAGES.indexOf(to) > PANEL_PAGES.indexOf(from) ? "fore" : "back",
-  };
+  return from === to ? null : { move: "desk", way: to === null ? "back" : "fore" };
 }
 
 /** The page a person sees: the Desk is the first screen at Home. */

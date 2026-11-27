@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { piece } from "./move";
 import { Button } from "./button";
 import "./pane-ear.css";
 
@@ -10,7 +10,6 @@ export function PaneEar({
   expands,
   refusal,
   onPress,
-  style,
 }: {
   title: string;
   side: "start" | "end";
@@ -19,7 +18,6 @@ export function PaneEar({
   expands?: string;
   refusal?: string;
   onPress: () => void;
-  style?: CSSProperties;
 }) {
   return (
     <Button
@@ -35,7 +33,7 @@ export function PaneEar({
       data-expands={folded ? expands : undefined}
       refusal={refusal}
       onClick={onPress}
-      style={style}
+      {...(split && piece(`ear:${split}-${side}`))}
     >
       <span data-ear-mark="" aria-hidden />
       {folded && <span className="min-w-0 truncate t-sentence">{title}</span>}

@@ -13,7 +13,7 @@ import { canonicalRouteInput } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 import { KeyHint } from "@pe/kit/lang/key-hint";
 import { ListPopup } from "@pe/kit/lang/list-popup";
-import { moveGroup } from "@pe/kit/lang/move";
+import { piece } from "@pe/kit/lang/move";
 import { RecordedSourceChip } from "#/machine/devices";
 import { PanelSettingsButton } from "./panel";
 import { useOpenRegisterRow } from "./register-rows";
@@ -57,7 +57,8 @@ export function LineShell({ children }: { children: ReactNode }) {
         ref={attach}
         data-line-shell=""
         data-surface="page"
-        style={{ viewTransitionName: moveGroup.line }}
+        // The fixed point of every move, and the find's home: it never flies.
+        {...piece("line", { travel: "fade" })}
       >
         <Edge value={edge}>
           <Arrived value={arrived}>

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useReducer, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
   documentKeyCodec,
@@ -17,7 +18,7 @@ import { useMachineSlice } from "#/machine/use-machine";
 import { currentRegister, isUnseen } from "#/navigation/notice-feed";
 import { publicRoutes } from "#/route/route-discovery";
 import { rawQuery } from "#/route/url";
-import { useShellNavigation } from "./places-navigation";
+import { useShellNavigation, type Landing } from "./places-navigation";
 import { useKernelFrame } from "./kernel-scope";
 import { chordOf, line, lineMove, LINE_START, type LineEvent, type PanelPage } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
@@ -206,7 +207,7 @@ function useLineValue(compact: boolean) {
   const onTool = location.pathname !== "/";
   const act = (event: LineEvent) => {
     const step = lineMove(state, event, onTool);
-    if (step) move(step.move, () => send(event), { way: step.way });
+    if (step) void move(step.move, () => send(event), { way: step.way });
     else send(event);
   };
   const openPicker = (slot: SlotName) => {
@@ -238,6 +239,14 @@ function useLineValue(compact: boolean) {
     return () => window.removeEventListener("keydown", onKey, true);
   });
   const openPanel = (page: PanelPage, focus?: string | null) => act({ kind: "panel", page, focus });
+  /** Open a Place as one move. It plays in the shell commit that draws the verb's landing, and the
+   *  line's own reset (the desk and the find close) is flushed before that commit paints. */
+  const arrive = (verb: () => Promise<Landing> | undefined) =>
+    void move("open", async () => {
+      const landing = (await verb()) ?? { kind: "stayed" as const, reason: "refused" as const };
+      flushSync(() => send({ kind: "address" }));
+      return landing;
+    });
   return {
     state,
     onTool,
@@ -298,26 +307,11 @@ function useLineValue(compact: boolean) {
       search.set("stage", id);
       void nav?.write(search, "push");
     },
-    select: (tab: ThreadTab) =>
-      move(
-        "open",
-        () => {
-          send({ kind: "address" });
-          void nav?.select(tab);
-        },
-        { settle: true },
-      ),
+    select: (tab: ThreadTab) => arrive(() => nav?.select(tab)),
     closePlace: (tab: ThreadTab) => void nav?.close(tab),
     duplicate: () => void nav?.duplicate(),
     openTool: (route: NonNullable<ReturnType<typeof routeOf>>, target?: string) =>
-      move(
-        "open",
-        () => {
-          send({ kind: "address" });
-          void nav?.open(route, undefined, target ? { target } : undefined);
-        },
-        { settle: true },
-      ),
+      arrive(() => nav?.open(route, undefined, target ? { target } : undefined)),
   };
 }
 

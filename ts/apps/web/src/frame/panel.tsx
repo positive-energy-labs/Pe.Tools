@@ -4,7 +4,7 @@ import { Settings2 } from "lucide-react";
 import { Button } from "@pe/kit/lang/button";
 import { IndexTabs } from "@pe/kit/lang/index-tabs";
 import { KeyHint } from "@pe/kit/lang/key-hint";
-import { moveGroup } from "@pe/kit/lang/move";
+import { piece } from "@pe/kit/lang/move";
 import { Scroll } from "@pe/kit/lang/scroll";
 import { TeachLive, TeachPage, TeachReference, useTeaching } from "@pe/kit/lang/use-teach";
 import { SettingsBody } from "#/machine/body";
@@ -57,7 +57,7 @@ export function ControlPanel() {
       data-r4-panel=""
       data-panel={page}
       data-surface="desk"
-      style={{ viewTransitionName: moveGroup.desk }}
+      {...piece("desk", { travel: "fade" })}
       className="absolute inset-0 z-(--z-modal) flex flex-col"
     >
       <div data-panel-tabs="">
@@ -76,7 +76,7 @@ export function ControlPanel() {
           }
         />
       </div>
-      <div data-panel-body="" style={desk ? { viewTransitionName: moveGroup.boards } : undefined}>
+      <div data-panel-body="">
         {desk ? (
           <div
             id="panel-sheet"
@@ -87,7 +87,7 @@ export function ControlPanel() {
             <RegisterDesk focus={open?.focus ?? null} />
           </div>
         ) : (
-          <div data-panel-page={page} style={{ viewTransitionName: moveGroup.sheet }}>
+          <div data-panel-page={page} {...piece(`sheet:${page}`, { travel: "fade" })}>
             <article
               id="panel-sheet"
               role="tabpanel"

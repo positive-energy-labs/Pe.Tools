@@ -7,7 +7,7 @@ import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { chipRecipe } from "@pe/kit/lang/chip";
 import { PaneFloorBoundary } from "@pe/kit/lang/pane-resize";
-import { moveGroup, placeMove } from "@pe/kit/lang/move";
+import { piece } from "@pe/kit/lang/move";
 import { paneFrame } from "@pe/web-kernel/route/body";
 import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { TypedShell } from "#/shell/typed-shell";
@@ -99,7 +99,10 @@ function Page(props: FrameProps) {
   const covered = !line.onTool || !!line.state.panel;
   const sheet = (content: ReactNode, block: ReactNode, id?: string | null) =>
     [
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col" style={placeMove(id)}>
+      <div
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        {...(id && piece(`tool:${id}`, { travel: "fade" }))}
+      >
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">{content}</div>
         <div data-r4-block="">{block}</div>
       </div>,
@@ -110,7 +113,6 @@ function Page(props: FrameProps) {
       data-r4-desk=""
       data-surface="desk"
       inert={covered || !!line.state.find}
-      style={covered ? undefined : { viewTransitionName: moveGroup.desk }}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <div
