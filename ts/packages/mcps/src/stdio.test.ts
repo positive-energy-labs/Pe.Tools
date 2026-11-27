@@ -1,5 +1,5 @@
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { HOST_CONTEXT_HEADER, HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
 import {
   T3_CONTEXT_PATH,
   T3_CONTEXT_SECRET_HEADER,
@@ -10,6 +10,7 @@ import {
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Schema } from "effect";
 import { startPeaMcp } from "./stdio.ts";
+import { adoptTerminalContext } from "./shared/host-config.ts";
 
 const wire = vi.hoisted(() => ({ transport: undefined as InMemoryTransport | undefined }));
 vi.mock("@modelcontextprotocol/server/stdio", () => ({
@@ -52,6 +53,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+test("a T3 shell without binding evidence refuses even an inherited operator context", async () => {
+  vi.stubEnv("T3CODE_THREAD_ID", "T3-thread-from-env");
+  vi.stubEnv(T3_CONTEXT_SECRET_VARIABLE, undefined);
+  vi.stubEnv(HOST_CONTEXT_VARIABLE, "operator-context");
+  await expect(Promise.resolve().then(() => adoptTerminalContext())).rejects.toThrow(/T3/);
+  expect(process.env[HOST_CONTEXT_VARIABLE]).toBeUndefined();
+});
+
 test("Codex calls bind both native IDs and concurrent calls keep their own context", async () => {
   const observed = deferred<void>();
   const release = deferred<void>();
@@ -90,9 +99,9 @@ test("Codex calls bind both native IDs and concurrent calls keep their own conte
       content: [{ type: "text", text: expect.stringContaining("run.closed") }],
     });
     expect(requests).toEqual([
-      { kind: "codex", thread: "T", turn: "R1" },
-      { kind: "codex", thread: "T", turn: "R2" },
-      { kind: "codex", thread: "T", turn: "closed" },
+      { kind: "codex", thread: "T", turn: "R1", toolName: "probe" },
+      { kind: "codex", thread: "T", turn: "R2", toolName: "probe" },
+      { kind: "codex", thread: "T", turn: "closed", toolName: "probe" },
     ]);
   } finally {
     release.resolve();
@@ -146,6 +155,7 @@ test("Claude exchanges its startup identity and MCP cancellation aborts the boun
     expect(requests[1]).toEqual({
       kind: "claude",
       thread: "T3-thread-from-env",
+      toolName: "probe",
       toolUse: "toolu_fixture",
     });
   } finally {

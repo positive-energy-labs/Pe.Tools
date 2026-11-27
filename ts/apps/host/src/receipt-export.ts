@@ -879,12 +879,9 @@ export function recordSessionRuns(exporter: ReceiptExporter, view: SessionView) 
         const turnId = await journal.opaqueId("turn", key);
         const requestId = await journal.opaqueId("request", `session-run:${key}`);
         const startedAt = DateTime.formatIso(run.startedAt);
-        const record = async (body: ReceiptFact, at: string) =>
-          exporter.record(body, { requestId, threadId, turnId }, stamp, {
-            id: await journal.opaqueId(
-              "request",
-              `session-run:${key}:${body.kind === "turn" ? body.phase : body.kind}`,
-            ),
+        const record = async (body: Extract<ReceiptFact, { kind: "turn" }>, at: string) =>
+          journal.recordRunFact(body, { requestId, threadId, turnId }, stamp, {
+            id: await journal.opaqueId("request", `session-run:${key}:${body.phase}`),
             at,
           });
         await record({ kind: "turn", phase: "started" }, startedAt);
@@ -896,9 +893,6 @@ export function recordSessionRuns(exporter: ReceiptExporter, view: SessionView) 
             phase: run.phase === "failed" ? "failed" : "finished",
             ...(run.phase === "failed" ? { code: "turn.failed" as const } : {}),
             durationMs: elapsed(startedAt, endedAt),
-            toolCount: view.items.filter(
-              (item) => item.kind === "tool" && item.run.turn === run.ref.turn,
-            ).length,
           },
           endedAt,
         );

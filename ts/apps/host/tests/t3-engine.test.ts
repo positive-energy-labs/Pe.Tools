@@ -3,10 +3,10 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { Deferred, Effect, Fiber, Schedule, Schema } from "effect";
+import { Deferred, Effect, Fiber, Schedule, Schema, Stream } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import { TestClock } from "effect/testing";
-import { expect } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
 import { fixtureModel, fixtureProvider } from "./fixtures/t3-engine/provider.ts";
 import { effectTest } from "./effect-test.ts";
@@ -14,7 +14,7 @@ import {
   CancelOutcome,
   StageAssetOutcome,
   SendOutcome,
-  type SessionRef,
+  SessionRef,
   type SessionView,
   type RunRef,
 } from "@pe/agent-contracts/pea-session";
@@ -29,6 +29,7 @@ import {
 } from "../src/engine/engine.ts";
 import { observeEngine, sessionDoor } from "../src/engine/host.ts";
 import { connectT3 } from "../src/engine/rpc.ts";
+import * as Rpc from "../src/engine/rpc.ts";
 import { startSidecar } from "../src/engine/sidecar.ts";
 import { ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
@@ -38,6 +39,108 @@ const chunk = Schema.Struct({
   _tag: Schema.Literal("Chunk"),
   values: Schema.Array(Schema.Unknown),
 });
+
+effectTest("only a matching Stop fences active or children-only work", () =>
+  Effect.gen(function* () {
+    const text = yield* Effect.tryPromise(() =>
+      readFile(new URL("./fixtures/t3-engine/v0.1.13.ndjson", import.meta.url), "utf8"),
+    );
+    const [shell, ...frames] = text
+      .trim()
+      .split("\n")
+      .map((line) => Schema.decodeUnknownSync(chunk)(JSON.parse(line)));
+    const roster = Schema.decodeUnknownSync(ShellFrame)(shell!.values[0]);
+    const snapshot = frames
+      .flatMap((frame) => frame.values)
+      .map((frame) => Schema.decodeUnknownSync(ThreadFrame)(frame))
+      .find((frame) => frame.kind === "snapshot");
+    if (roster.kind !== "snapshot" || !snapshot) return yield* Effect.die("Missing T3 snapshot");
+    const { projection } = snapshot;
+    const source = projection.runs[0];
+    if (!source) return yield* Effect.die("Missing T3 run");
+    const run = { ...source, status: "running" as const };
+    const session = projection.thread.id;
+    const child = SessionRef.make("child-session");
+    const delegated = {
+      id: "child-task",
+      runId: run.id,
+      childThreadId: child,
+      title: null,
+      origin: "provider_native" as const,
+      status: "running" as const,
+    };
+    const before = { ...projection, runs: [run], subagents: [delegated] };
+    const childRun = { ...run, id: "child-run" };
+    const childView = {
+      ...projection,
+      thread: { ...projection.thread, id: child },
+      runs: [childRun],
+      subagents: [],
+    };
+    const get = vi
+      .fn()
+      .mockReturnValueOnce(Effect.succeed(before))
+      .mockReturnValueOnce(Effect.succeed(childView))
+      .mockReturnValueOnce(Effect.succeed(before))
+      .mockReturnValueOnce(Effect.succeed({ ...projection, runs: [], subagents: [] }));
+    const dispatch = vi.fn(() => Effect.succeed({ sequence: 1 }));
+    const fence = vi.fn(() => Effect.void);
+    const unused = () => Effect.die("Unexpected T3 RPC");
+    const fake: Effect.Success<ReturnType<typeof connectT3>> = {
+      "orchestration.subscribeShell": () =>
+        Stream.make({
+          ...roster,
+          snapshot: { ...roster.snapshot, threads: [], archivedThreads: [] },
+        }).pipe(Stream.concat(Stream.never)),
+      "orchestration.subscribeThread": () => Stream.never,
+      "orchestration.getThreadProjection": get,
+      "orchestration.dispatchCommand": dispatch,
+      "orchestration.launchThread": unused,
+      "projects.mutate": unused,
+      "attachments.createUploadUrl": unused,
+      "attachments.delete": unused,
+      "server.getSettings": unused,
+      "server.updateSettings": unused,
+      settings: { getSettings: unused, updateSettings: unused },
+    };
+    const stub = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(Effect.succeed(fake));
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        stub.mockRestore();
+      }),
+    );
+    const engine = yield* openEngineOnSidecar(
+      {
+        baseDir: "",
+        workspaceRoot: "",
+        bindRuns: () => Effect.succeed({ closePeRunAuthority: fence }),
+      },
+      { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
+    );
+    expect(
+      yield* engine.handle.cancel({ session, run: { thread: session, turn: run.id } }),
+    ).toMatchObject({ ok: false, refusal: "stale" });
+    expect(get).toHaveBeenCalledTimes(4);
+    expect(fence).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+
+    const idle = { ...before, runs: [{ ...run, status: "completed" as const }] };
+    get
+      .mockReturnValueOnce(Effect.succeed(idle))
+      .mockReturnValueOnce(Effect.succeed(childView))
+      .mockReturnValueOnce(Effect.succeed(idle))
+      .mockReturnValueOnce(Effect.succeed(idle));
+    const stopped = [
+      { thread: session, turn: run.id },
+      { thread: child, turn: childRun.id },
+    ];
+    expect(yield* engine.handle.cancel({ session })).toEqual({ ok: true, value: { stopped } });
+    expect(fence.mock.calls).toEqual(stopped.map((ref) => [ref]));
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ threadId: session, runId: run.id, type: "run.interrupt" }),
+    );
+  }),
+);
 
 effectTest("v0.1.13 shell, thread and turn frames decode and reduce to Pe session state", () =>
   Effect.gen(function* () {
@@ -52,6 +155,18 @@ effectTest("v0.1.13 shell, thread and turn frames decode and reduce to Pe sessio
     expect(
       shell!.values.map((value) => Schema.decodeUnknownSync(ShellFrame)(value)),
     ).toContainEqual(expect.objectContaining({ kind: "snapshot" }));
+    const shellFrames = [shell!, ...frames]
+      .flatMap((frame) => frame.values)
+      .flatMap((value) => {
+        const decoded = Schema.decodeUnknownOption(ShellFrame)(value);
+        return decoded._tag === "Some" ? [decoded.value] : [];
+      });
+    expect(shellFrames).toContainEqual(
+      expect.objectContaining({
+        kind: "snapshot",
+        resolvedRepositoryIdentityRoots: expect.any(Array),
+      }),
+    );
     let view: ThreadView | undefined;
     const changes = new Set<string>();
     for (const raw of frames.flatMap((frame) => frame.values)) {
@@ -351,6 +466,10 @@ effectTest(
               run: settled.runs.at(-1)!.ref,
             });
             expect(lateStop).toMatchObject({ ok: false, refusal: "stale" });
+            expect(yield* engine.handle.cancel({ session })).toMatchObject({
+              ok: false,
+              refusal: "stale",
+            });
             expect(closed).toEqual([]);
             expect((yield* engine.readSession(session)).runs.at(-1)?.phase).toBe("running");
             const queue = (text: string) =>
@@ -611,10 +730,9 @@ effectTest(
               yield* Deferred.await(fenced).pipe(Effect.timeout("15 seconds"));
               expect(closed).toEqual([root, original]);
               const later = yield* delegate("later child");
-              const laterContext = yield* exchangeT3Context(secret, yield* evidence(later));
-              expect(admit(laterContext.context)).toMatchObject({ caller: { run: later } });
+              const laterEvidence = yield* evidence(later);
               expect(admit(rootContext.context)).toMatchObject({ refusal: { code: "run.closed" } });
-              for (const captured of [rootEvidence, originalEvidence])
+              for (const captured of [rootEvidence, originalEvidence, laterEvidence])
                 expect(yield* Effect.result(exchangeT3Context(secret, captured))).toMatchObject({
                   _tag: "Failure",
                   failure: { code: "run.closed" },

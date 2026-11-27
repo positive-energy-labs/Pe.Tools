@@ -79,7 +79,7 @@ All under `<install folder>\state\` for the installed product, and `<checkout>\.
 | `Pages\<slug>\` | A Page's binding, text, event log and exports | Pages, /bind | Pages, /bind |
 | `Blobs\sha256\` and `home-writes.jsonl` | The bytes each home write replaced, and the list of home writes (this is what settings undo uses) | /settings, /fans, /duct-systems (undo of a save) | every write into a home |
 | `Derived\` | Document parses for a source that sits in no project | Pea's document reader, /family | the same |
-| `harness-threads\`, `providers.json`, `Agent\` | Pea's conversations, the providers and keys you added, Pea's working folder and skills | /chat, /settings | /chat, /settings |
+| `t3\`, `t3-provider-homes\`, `Agent\` | T3 conversations and settings, Pea-managed provider configuration, and Pea's working folder and skills | /chat, /settings | /chat, /settings |
 | `pea-work\` | The copies of models Pea opens, so your own file is never its scratch | Pea, /open | Pea |
 | `captures\`, `ducts\analyses\`, `families\read-costs.json` | Captured view images, stored duct calculations, how long family reads took | /captures, /takeoffs, /duct-loss, /families | the same |
 | `homes.json`, `plugins.json`, `places.json`, `share.json`, `<service>\devices.json`, `scheduled-tasks.json`, `host-update.json`, `install.json`, `aps-auth\`, `shipped-pods*`, `pod-imports\`, `stored-notices.jsonl`, `pod-discovery.jsonl`, `browser\` | Machine settings: which folders are your homes, which Pods are on, pairing, scheduled tasks, update state, install id, Autodesk sign-in, the notice feed | /settings, /pods, /open, the notice feed on every route | /settings, /pods, the host at start |

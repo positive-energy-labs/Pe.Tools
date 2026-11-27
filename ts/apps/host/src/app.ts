@@ -343,19 +343,24 @@ function liveHttpLive(options: HttpLiveOptions) {
   const devices =
     options.devices ?? createDevices(devicesKind.in(hostState(), hostOwnership.serviceName));
   bindControl({ deviceThread: (device) => devices.active(device).thread });
-  const identity = requestIdentityLayer({
-    devices,
-    port,
-    // Read on each request's fiber: the dev frontend's URL settles after the layer is built.
-    frontendOrigin: options.webUrl
-      ? Deferred.poll(options.webUrl).pipe(
-          Effect.flatMap(
-            Option.match({ onNone: () => Effect.succeed(undefined), onSome: (url) => url }),
-          ),
-        )
-      : Effect.succeed(undefined),
-    share,
-  }).pipe(Layer.provide(peApiErrorsLayer));
+  const identity = Layer.unwrap(
+    Effect.map(ReceiptExport, (telemetry) =>
+      requestIdentityLayer({
+        devices,
+        port,
+        telemetry,
+        // Read on each request's fiber: the dev frontend's URL settles after the layer is built.
+        frontendOrigin: options.webUrl
+          ? Deferred.poll(options.webUrl).pipe(
+              Effect.flatMap(
+                Option.match({ onNone: () => Effect.succeed(undefined), onSome: (url) => url }),
+              ),
+            )
+          : Effect.succeed(undefined),
+        share,
+      }),
+    ),
+  ).pipe(Layer.provide(peApiErrorsLayer));
 
   const webUrl = options.webUrl;
   const webRoot = options.webRoot;

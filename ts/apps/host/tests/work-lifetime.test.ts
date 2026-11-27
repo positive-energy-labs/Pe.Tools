@@ -44,7 +44,7 @@ import { createReceiptExport } from "../src/receipt-export.ts";
 import { createShellState } from "../src/shell-state.ts";
 import { lineageWorkMoves, shellRoster } from "../src/session-inventory.ts";
 import { human, pea, actAs } from "./callers.ts";
-import { detachedBridge, registryService, sessionView, settle } from "./effect-test.ts";
+import { detachedBridge, sessionView, settle } from "./effect-test.ts";
 
 afterAll(captureWorkTrace());
 
@@ -450,7 +450,6 @@ test("host HTTP preserves addressless Work through close and replacement bridge 
           const { routes: host, machineSpec } = yield* makeHostPeRoutes(
             "http://127.0.0.1:0",
             bridge,
-            registryService(),
             () => registrations,
             undefined,
             undefined,

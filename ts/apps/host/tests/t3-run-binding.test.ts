@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Context, Effect, Fiber, Layer } from "effect";
+import { Context, Effect, Fiber, Layer, Schema } from "effect";
 import { FetchHttpClient, HttpRouter, HttpServerResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 import { NodeHttpServer } from "@effect/platform-node";
@@ -11,7 +11,9 @@ import { command } from "@pe/host-internal/command-executor";
 import { T3_CONTEXT_PATH, T3_CONTEXT_SECRET_HEADER } from "@pe/runtime/context";
 import { expect } from "vite-plus/test";
 import { z } from "zod";
-import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
+import { mkdtempSync, stateFixture } from "../../../tests/isolated-home/storage.ts";
+import { SessionView } from "@pe/agent-contracts/pea-session";
+import { threadExportSchema } from "@pe/agent-contracts";
 import { bindControl, callerOf, exchangeT3Context, originOf } from "../src/control.ts";
 import {
   attachRunBinding,
@@ -23,6 +25,8 @@ import { requestIdentityLayer } from "../src/request-identity.ts";
 import { RunRegistry } from "../src/run-registry.ts";
 import { effectTest } from "./effect-test.ts";
 import { journalFixture } from "./storage.ts";
+import { createReceiptExport } from "../src/receipt-export.ts";
+import { exportThread } from "../src/thread-export.ts";
 
 const root = { thread: "T", turn: "R" };
 const later = { thread: "T", turn: "next" };
@@ -111,6 +115,12 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
       ),
     );
     const journal = Context.get(journalServices, ActionJournalService);
+    const telemetry = createReceiptExport({
+      journal,
+      root: stateFixture(dir),
+      stamps: { host: null, web: null },
+    });
+    yield* Effect.addFinalizer(() => Effect.promise(() => telemetry.close()));
     journal.bindCommands({
       probe: async () => null,
       resolve: () =>
@@ -130,6 +140,7 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
     const port = () => (server.address() as import("node:net").AddressInfo).port;
     const identity = requestIdentityLayer({
       port,
+      telemetry,
       frontendOrigin: Effect.succeed(undefined),
       share: {
         read: async () => {
@@ -167,7 +178,7 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
             [T3_CONTEXT_SECRET_HEADER]: credential,
             ...headers,
           },
-          body: JSON.stringify(codex(ref)),
+          body: JSON.stringify({ ...codex(ref), toolName: "pe_find" }),
         });
       const probe = (context: string) =>
         fetch(`${base}/probe`, { method: "POST", headers: { [HOST_CONTEXT_HEADER]: context } });
@@ -190,6 +201,65 @@ effectTest("Codex's exact T3 run and delegated root reach the receipt through ho
       expect((await exchange(later, "bad")).status).toBe(403);
       expect((await exchange(later, secret, { origin: base })).status).toBe(403);
       expect((await exchange(later)).status).toBe(200);
+      await telemetry.close();
+      const session = Schema.decodeUnknownSync(SessionView)({
+        ref: root.thread,
+        title: "Fixture",
+        lineage: { root: root.thread },
+        model: { provider: "codex", model: "fixture" },
+        delivery: { busy: true, steerBlocked: false, run: later },
+        queueHeld: false,
+        queue: [],
+        items: [],
+        children: [],
+        background: [],
+        runs: [
+          { ref: root, phase: "completed" },
+          { ref: later, phase: "running" },
+        ],
+      });
+      const threadId = await journal.opaqueId("thread", root.thread);
+      const unbound = await journal.recordFact(
+        { kind: "turn", phase: "started" },
+        { requestId: crypto.randomUUID(), threadId },
+      );
+      const exported = await exportThread(session, journal);
+      expect(exported.headers.get("content-disposition")).toMatch(
+        /^attachment; filename="session-/,
+      );
+      const archive = threadExportSchema.parse(await exported.json());
+      expect(
+        archive.runs.map(({ ref, receipts }) => [
+          ref,
+          receipts.map(({ body }) => body.kind).sort(),
+        ]),
+      ).toEqual([
+        [root, ["action", "mcp"]],
+        [later, ["mcp"]],
+      ]);
+      expect(archive.unboundReceipts.map(({ id }) => id)).toEqual([unbound.id]);
+    });
+  }).pipe(Effect.provide(RunRegistry.layer)),
+);
+
+effectTest("thread-only shell evidence binds a sole run and cannot attach to its successor", () =>
+  Effect.gen(function* () {
+    const source = fakeFeed(lineage(root.thread, null), running(root));
+    const binding = yield* attachRunBinding(source.feed, secret);
+    const shell = () => exchangeT3Context(secret, { kind: "shell", thread: root.thread });
+    const { context } = yield* shell();
+    expect(callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: context })).toMatchObject({
+      caller: { run: root },
+    });
+    binding.closePeRunAuthority(root);
+    expect(yield* Effect.result(shell())).toMatchObject({
+      _tag: "Failure",
+      failure: { code: "run.closed" },
+    });
+    source.publish(running(later));
+    expect(yield* Effect.result(shell())).toMatchObject({
+      _tag: "Failure",
+      failure: { code: "run.none" },
     });
   }).pipe(Effect.provide(RunRegistry.layer)),
 );
@@ -235,6 +305,29 @@ effectTest("the feed closes exact runs, preserves ancestry, and tombstones delet
     binding.closePeRunAuthority(later); // A cancel may win before the feed publishes the run.
     source.publish(running(later));
     expect(yield* Effect.result(exchange(later))).toMatchObject(refusal);
+  }).pipe(Effect.provide(RunRegistry.layer)),
+);
+
+effectTest("an explicit ancestor Stop fences existing calls and children admitted afterwards", () =>
+  Effect.gen(function* () {
+    const source = fakeFeed(
+      lineage(root.thread, null),
+      lineage(child.thread, root),
+      running(root),
+      running(child),
+    );
+    const binding = yield* attachRunBinding(source.feed, secret);
+    const { context } = yield* exchangeT3Context(secret, codex(child));
+    const caller = () => callerOf({ kind: "local" }, { [HOST_CONTEXT_HEADER]: context });
+    expect(caller()).toHaveProperty("caller");
+    binding.closePeRunAuthority(root);
+    source.publish(lineage(grandchild.thread, child));
+    source.publish(running(grandchild));
+    const late = yield* Effect.result(exchangeT3Context(secret, codex(grandchild)));
+    expect({ late, existing: caller() }).toMatchObject({
+      late: { _tag: "Failure", failure: { code: "run.closed" } },
+      existing: { refusal: { code: "run.closed" } },
+    });
   }).pipe(Effect.provide(RunRegistry.layer)),
 );
 

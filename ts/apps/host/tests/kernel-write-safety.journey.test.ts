@@ -57,7 +57,7 @@ async function fixture(withPage = false) {
   const { id: _id, ...definition } = body.profile.definitions[0];
   const runs = testRegistry();
   const run = { thread: crypto.randomUUID(), turn: "write" };
-  runs.open(run);
+  runs.register(run);
   bindControl({ runs });
   const caller: Caller = { kind: "pea", context: "safety", thread: run.thread, run, root: run };
   // The thread read the selected open before it writes (owner ruling 5).

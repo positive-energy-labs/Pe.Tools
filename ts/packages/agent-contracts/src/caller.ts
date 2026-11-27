@@ -23,7 +23,7 @@ export const callerSchema = z.discriminatedUnion("kind", [
     login: z.string().optional(),
     device: z.string().optional(),
   }),
-  // A harness child and its shell, bound to one thread at spawn.
+  // Pea carries the run and its causal root when the host has bound the call.
   z.strictObject({
     kind: z.literal("pea"),
     context: z.string(),

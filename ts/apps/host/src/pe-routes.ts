@@ -1,6 +1,6 @@
 import { resourceReadingSchema } from "@pe/mcps/product-contracts";
 import { sessionDoor } from "./engine/host.ts";
-import type { SessionEngine } from "./engine/engine.ts";
+import { EngineUnavailable, type SessionEnginePort } from "./engine/background.ts";
 import {
   contentRootsReady,
   ContentHomeUnavailable,
@@ -1191,11 +1191,13 @@ const settingsResponse = Effect.fn("AgentSettingsDoor.respond")(function* (
         return Effect.succeed(HttpServerResponse.jsonUnsafe({ error }, { status }));
       },
       // Sidecar errors can include config or credential values. Keep the HTTP response fixed.
-      AgentSettingsUnavailable: () =>
+      AgentSettingsUnavailable: ({ cause }) =>
         Effect.succeed(
           HttpServerResponse.jsonUnsafe(
-            { error: "The engine could not complete the settings request." },
-            { status: 502 },
+            cause instanceof EngineUnavailable
+              ? { error: "Agent settings are unavailable." }
+              : { error: "The engine could not complete the settings request." },
+            { status: cause instanceof EngineUnavailable ? 503 : 502 },
           ),
         ),
     }),
@@ -1213,7 +1215,7 @@ export const addPeHttpRoutes = (
   >,
   inputs?: HostInputContext["Service"],
   agentSettings?: AgentSettingsDoor["Service"],
-  engine?: SessionEngine,
+  engine?: SessionEnginePort,
 ) =>
   Effect.gen(function* () {
     for (const route of Object.values(peRoutes)) {

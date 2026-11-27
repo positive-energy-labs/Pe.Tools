@@ -24,17 +24,17 @@ effectTest("run changes are synchronous, isolate subscribers, and close with the
     runs.subscribe(() => {
       notified++;
     });
-    runs.open(ref);
+    runs.register(ref);
     expect(notified).toBe(1);
     expect(() => runs.assertOpen(origin)).not.toThrow();
     runs.close(ref, "completed");
     expect(() => runs.assertOpen(origin)).toThrow("run.closed");
     expect(() => runs.checkpoint(origin)).not.toThrow();
-    runs.revoke(ref.thread);
+    runs.stop(ref);
     expect(() => runs.checkpoint(origin)).toThrow("run.stopped");
-    expect(() => runs.open(ref)).toThrow("cannot be reopened");
+    expect(runs.register(ref)).toBe(false);
     const next = { thread: ref.thread, turn: "next" };
-    runs.open(next);
+    runs.register(next);
     yield* Scope.close(scope, Exit.void);
     expect(() => runs.checkpoint({ ...origin, run: next, root: next })).toThrow("run.stopped");
     expect(notified).toBe(5);

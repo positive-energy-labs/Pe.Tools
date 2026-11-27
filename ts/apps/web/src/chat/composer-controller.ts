@@ -51,6 +51,7 @@ export function createComposer(deps: {
   assets: PromisePort<AssetPort, "stage">;
   storage?: Pick<Storage, "getItem" | "setItem">;
   onCreated(key: DraftKey, session: SessionRef): void;
+  onSent?(run: SessionView["runs"][number]["ref"] | undefined): void;
 }) {
   type Slot = {
     draft: Draft;
@@ -252,7 +253,7 @@ export function createComposer(deps: {
             requireAccepted(
               await deps.agent.cancel({
                 session: session.ref,
-                ...(delivery.steerBlocked ? {} : { run: delivery.run }),
+                run: delivery.run,
               }),
             );
           });
@@ -281,6 +282,7 @@ export function createComposer(deps: {
             }),
           );
           if (stillCurrent(key, slot, current)) write(key, slot, { normal: editor() });
+          deps.onSent?.(outcome.run);
           if ("local" in key) {
             const destinationKey = { session: outcome.session };
             const nextSlot = slotOf(destinationKey);

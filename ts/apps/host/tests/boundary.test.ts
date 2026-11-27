@@ -8,7 +8,6 @@ import { linkedCatalog, peRoutes } from "@pe/mcps/product-catalog";
 import { pagesRoute } from "../src/pages-route.ts";
 import { httpRoutes } from "@pe/agent-contracts/pe-api";
 import { createPeRoutes, peCoreRoutes } from "../src/pe-routes.ts";
-import { hostState } from "../src/host-ownership.ts";
 import { effectTest, testInputContext } from "./effect-test.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import { readFileSync } from "node:fs";
@@ -196,9 +195,12 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
     expect(spa.status).toBe(200);
     expect(await spa.text()).toContain("pe-spa");
 
-    // (4) the host-owned harness surface answers at its absolute path.
-    const access = await fetch(`${base}/pe/providers`);
-    expect(access.status).toBe(200);
+    // (4) the settings door has an HTTP response even during engine startup.
+    const access = await fetch(`${base}/pe/agent-settings`, {
+      headers: { "x-pe-context": terminal },
+    });
+    expect([200, 503]).toContain(access.status);
+    expect(access.headers.get("content-type")).toContain("application/json");
 
     // (5) the release readout is lane-truthful: a source-lane host reports no installed release.
     const installStatus = await fetch(`${base}/host/install`);
@@ -219,17 +221,6 @@ test("host boundary: service file, status, static SPA, /pe routes, graceful shut
       body: JSON.stringify({}),
     });
     expect(shutdown.status).toBe(200);
-
-    // Host bootstrap config belongs to the agent's machine state, outside content homes.
-    expect(
-      await waitFor(async () => {
-        try {
-          return readFileSync(join(hostState().agent, ".codex", "config.toml"), "utf8");
-        } catch {
-          return null;
-        }
-      }),
-    ).toContain("Written by Pea");
 
     await done; // scope teardown: graceful server close + service-file delete.
 

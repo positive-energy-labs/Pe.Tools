@@ -11,6 +11,19 @@ import { noticeRegister } from "./notice-register.test-support";
 
 const { send, cancel } = vi.hoisted(() => ({ send: vi.fn(), cancel: vi.fn() }));
 vi.mock("#/chat/session-ports", () => ({ sessionPorts: { agent: { send, cancel } } }));
+vi.mock("#/workbench/session-reading", async () => {
+  const { make } = await import("effect/reactivity/Atom");
+  const observation = {
+    ref: "t1",
+    lineage: { root: "t1" },
+    runs: [],
+    items: [],
+    queue: [],
+    delivery: { busy: false },
+  };
+  const reading = make({ state: "ready", observation });
+  return { sessionAtom: () => reading };
+});
 
 let register: ReturnType<typeof noticeRegister>;
 vi.mock("#/host/resource-stream", () => ({
@@ -67,6 +80,7 @@ const show = (...rows: RegisterRow[]) =>
   });
 const card = () => screen.queryByRole("status", { name: "notice" });
 beforeEach(() => {
+  sessionStorage.clear();
   register = noticeRegister();
   vi.stubGlobal(
     "ResizeObserver",
@@ -142,4 +156,21 @@ test("the card sends and stops a reply through its typed thread action", async (
   fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
   await waitFor(() => expect(cancel).toHaveBeenCalledExactlyOnceWith({ session: "t1", run }));
   expect(await screen.findByRole("button", { name: "Send" })).toBeTruthy();
+});
+
+test("the card retries a lost send response with the same draft revision", async () => {
+  send.mockRejectedValueOnce(Error("Response lost")).mockResolvedValue({
+    ok: true,
+    value: { session: "t1" },
+  });
+  render(<NoticeCard reading={MACHINE_SEEDS["no-revit"]} fixture={false} />);
+  await show(finished);
+  fireEvent.change(await screen.findByRole("textbox", { name: "reply to Pea" }), {
+    target: { value: "Please keep this reply." },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await screen.findByText("Response lost", { exact: false });
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(send.mock.calls[1]?.[0].draftRevision).toBe(send.mock.calls[0]?.[0].draftRevision);
 });

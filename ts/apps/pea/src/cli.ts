@@ -15,7 +15,7 @@ export async function runPeaMain(args = process.argv.slice(2)): Promise<void> {
     return;
   }
   // `pea mcp` serves an MCP client, never the owner: it keeps only a context it was spawned with.
-  if (args[0] !== "mcp") adoptTerminalContext();
+  if (args[0] !== "mcp") await adoptTerminalContext();
 
   await cli(args, createPeaCliCommand(), {
     name: "pea",

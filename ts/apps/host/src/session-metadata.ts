@@ -31,7 +31,7 @@ import {
 } from "@pe/host-contracts/kinds";
 import { documentAcquisition, emitRevoke } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
-import type { SessionEngine } from "./engine/engine.ts";
+import type { SessionEnginePort } from "./engine/background.ts";
 import { readTurnElementNames, type TurnElementNamesNativeRead } from "./turn-element-names.ts";
 import {
   readWorkContext,
@@ -265,7 +265,7 @@ export function sessionMetadataOwner(
       [...rows]
         .sort((a, b) => DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt))
         .map(({ ref }) => ({ threadId: ref, context: get(ref).work })),
-    send: (engine: SessionEngine, input: typeof SendInput.Type) =>
+    send: (engine: SessionEnginePort, input: typeof SendInput.Type) =>
       Effect.gen(function* () {
         const contextTargets = (input.context.targets ?? []).flatMap(({ request, label }) => {
           const key = documentKeySchema.safeParse(request.key);

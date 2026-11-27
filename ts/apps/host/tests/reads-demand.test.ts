@@ -22,7 +22,6 @@ import {
   effectTest,
   liftLegs,
   machineOwner,
-  registryService,
   type PromiseMachineSources,
 } from "./effect-test.ts";
 
@@ -121,7 +120,6 @@ effectTest(
             const { register, machineSpec, shell } = yield* makeHostPeRoutes(
               "http://127.0.0.1:0",
               bridge,
-              registryService(),
               undefined,
               undefined,
               undefined,

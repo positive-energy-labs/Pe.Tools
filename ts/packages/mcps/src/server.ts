@@ -10,14 +10,19 @@ import { capResultText } from "./shared/spill.ts";
 import type { McpTool } from "./shared/tool.ts";
 
 const id = Schema.NonEmptyString;
+const toolName = Schema.optionalKey(id.check(Schema.isMaxLength(100)));
 export const T3ContextRequest = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("claude-startup"), thread: id }),
-  Schema.Struct({ kind: Schema.Literal("claude"), thread: id, toolUse: id }),
-  Schema.Struct({ kind: Schema.Literal("codex"), thread: id, turn: id }),
+  Schema.Struct({ kind: Schema.Literal("claude"), thread: id, toolUse: id, toolName }),
+  Schema.Struct({ kind: Schema.Literal("codex"), thread: id, turn: id, toolName }),
+  Schema.Struct({ kind: Schema.Literal("shell"), thread: id }),
 ]);
 export type T3ContextRequest = typeof T3ContextRequest.Type;
 
-type CallBinding = (meta: unknown) => Effect.Effect<Record<string, string>, Error>;
+type CallBinding = (
+  meta: unknown,
+  toolName: string,
+) => Effect.Effect<Record<string, string>, Error>;
 
 /** A tool result as MCP content: model output parts when the tool shapes them, else JSON text. */
 export function toContent(tool: McpTool, result: unknown): CallToolResult {
@@ -69,7 +74,7 @@ export async function createPeaMcpServer(
           // The SDK owns the request and cancellation outside Effect.
           const binding = bindCall
             ? // effect-edge: als-crossing
-              await Effect.runPromise(bindCall(_meta), { signal })
+              await Effect.runPromise(bindCall(_meta, tool.id), { signal })
             : undefined;
           const headers = { ...bound.headers, ...binding };
           return await withInvocationContext({ ...bound, headers, signal }, async () => {

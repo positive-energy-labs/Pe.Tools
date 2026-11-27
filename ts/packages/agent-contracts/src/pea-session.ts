@@ -117,8 +117,7 @@ export const MessageDraft = Schema.Struct({
 export type MessageDraft = typeof MessageDraft.Type;
 export const Delivery = Schema.Union([
   Schema.Struct({ busy: Schema.Literal(false) }),
-  Schema.Struct({ busy: Schema.Literal(true), steerBlocked: Schema.Literal(true) }),
-  Schema.Struct({ busy: Schema.Literal(true), steerBlocked: Schema.Literal(false), run: RunRef }),
+  Schema.Struct({ busy: Schema.Literal(true), steerBlocked: Schema.Boolean, run: RunRef }),
 ]);
 export type Delivery = typeof Delivery.Type;
 export const QueueEntry = Schema.Struct({ id: QueuedRef, ...MessageDraft.fields });

@@ -74,6 +74,13 @@ function fixture(session: Partial<SessionView> = {}, overrides: Partial<Deps["ag
 }
 
 describe("composer controller", () => {
+  it("names the busy run when steering is blocked", async () => {
+    const delivery = { busy: true, steerBlocked: true, run } as const;
+    const { agent, dispatch } = fixture({ delivery });
+    await dispatch({ kind: "submit", alternate: false });
+    expect(agent.cancel).toHaveBeenCalledWith({ session: ref, run });
+  });
+
   it("queues a send while Stop settles", async () => {
     const stop = Promise.withResolvers<Awaited<ReturnType<Deps["agent"]["cancel"]>>>();
     const { agent, dispatch, patch, view } = fixture({}, { cancel: () => stop.promise });

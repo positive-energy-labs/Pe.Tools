@@ -55,7 +55,7 @@ Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" 
 
 - `send` with no `session` creates the thread and sends its first message as one act.
 - `mode: "auto"` follows T3's own rule: steer the active run unless steering is blocked, else queue. `PeContext` carries the Pe targets, mentions and Work links of the existing composer, unchanged.
-- `cancel` must close Pe write authority for the run before it interrupts T3 (F5), and compares the run by identity after every wait so a late Stop never lands on the next run.
+- `cancel` requires the observed run while delivery is busy. A request without a run can stop background or child work while delivery is idle. The host checks the observed state before closing Pe write authority and interrupting T3 (F5).
 - There is no `answer`. The question tool is deleted on every harness (shell ledger, 2026-11-22). A T3 runtime request that asks the person something is refused by the adapter, with a reply telling the model to stop and say what blocks it.
 - `ItemRef`, `MessageRef`, `CallRef`, `QueuedRef` and `AssetRef` are opaque branded strings.
 
@@ -65,7 +65,7 @@ Added 2026-11-26 from the composer design (`.artifacts/runs/t3-engine-20261126/D
 
 ```ts
 MessageDraft = { text: string; attachments: ReadonlyArray<AssetRef>; context: PeContext }
-Delivery     = { busy: false } | { busy: true; steerBlocked: true } | { busy: true; steerBlocked: false; run: RunRef }
+Delivery     = { busy: false } | { busy: true; steerBlocked: boolean; run: RunRef }
 
 SessionView += {
   delivery: Delivery                                   // replaces any browser-side "is it running" derivation
@@ -85,7 +85,7 @@ AssetPort {   // Pe-owned, separate from agent acts
 
 - `ok` means accepted. The session feed, not the act's reply, is the authority for the transcript and the queue.
 - A send that arrives while a Stop is settling is queued by the host, never refused.
-- Cancel stops by T3's subtree stop. F5 needs a race test where new delegated work starts between Pe's fence and T3's deferred child stop. If T3's stop catches later work, the host stops children by identity instead.
+- Pe fences the named run and any descendant whose ancestry includes it. T3 v0.1.13 defers the child interrupt. The pinned-sidecar test starts a child after Pe's fence and observes both the refused context and T3's later interrupt.
 
 ### Composer
 

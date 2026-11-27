@@ -15,7 +15,7 @@ import { HostDocumentMarks } from "../src/document-marks.ts";
 import { ActionJournalService } from "../src/receipt-services.ts";
 import type { ReceiptStamp } from "@pe/agent-contracts";
 import { makeCallRoute } from "../src/call-route.ts";
-import { NodeCrypto, NodeServices } from "@effect/platform-node";
+import { NodeServices } from "@effect/platform-node";
 import { FetchHttpClient } from "effect/http";
 import { Cause, Context, Effect, Exit, Layer, Logger, References, Scope } from "effect";
 import { TestClock } from "effect/testing";
@@ -104,17 +104,6 @@ const testScoped = <S, E>(layer: Layer.Layer<S, E>) => {
   return Effect.runSync(Layer.buildWithScope(layer, scope));
 };
 
-/**
- * {@link RunRegistry} for Promise tests: the live layer, built in a scope the running test closes
- * (a module-level fixture's scope lives with its worker). Closing it closes every registered run.
- */
-export const registryService = (): RunRegistry["Service"] => {
-  return Context.get(
-    testScoped(RunRegistry.layer.pipe(Layer.provide(NodeCrypto.layer))),
-    RunRegistry,
-  );
-};
-
 /** {@link RevitBridgeDetached} as a value, built in a scope the running test closes. */
 type BridgeFixture = RevitBridge["Service"];
 type InvokeFixture = BridgeFixture["invoke"];
@@ -200,7 +189,8 @@ export const sessionView = ({
 });
 
 /** A fresh synchronous run registry. */
-export const testRegistry = (): RunRegistry["Service"] => registryService();
+export const testRegistry = (): RunRegistry["Service"] =>
+  Context.get(testScoped(RunRegistry.layer), RunRegistry);
 
 /** {@link FamiliesReader} for Promise tests, built over the node services in a scope the test closes. */
 /** Pass `owned` to close the reader yourself; otherwise the running test closes it. */

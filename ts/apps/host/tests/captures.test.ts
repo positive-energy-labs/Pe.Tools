@@ -145,7 +145,7 @@ test.each([
   });
   const runs = testRegistry();
   const run = { thread: "start-thread", turn: "start-turn" };
-  runs.open(run);
+  runs.register(run);
   bindControl({ runs, acquired: () => null });
   const caller: Caller = {
     kind: "pea",

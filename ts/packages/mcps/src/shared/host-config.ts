@@ -14,6 +14,8 @@ import {
   runtimeOwnerRejection,
 } from "@pe/host-contracts/service-identity";
 import { firstNonBlank } from "./cli-values.ts";
+import { T3_CONTEXT_SECRET_VARIABLE, T3_PROVIDER_VARIABLE } from "@pe/runtime/context";
+import { exchangeT3Context, T3_THREAD_VARIABLE, t3ExchangeCredential } from "../t3-context.ts";
 
 export { resolveLaneAndRoot } from "@pe/runtime/runtime-owner";
 import { resolveLaneAndRoot, runtimeRoot } from "@pe/runtime/runtime-owner";
@@ -128,11 +130,28 @@ export function resolveWorkspaceKey(value?: string): string {
 }
 
 /**
- * BUILD-RULES ruling 1: the owner's own terminal crosses as a human. A process that already
- * carries a context (a harness child and its shell) keeps it; otherwise the `pea` CLI adopts the
- * token its host wrote at start. No host running means no token, and the CLI stays anonymous.
+ * T3 shells need their own run context. An operator terminal can adopt its host's human token.
  */
-export function adoptTerminalContext() {
+export async function adoptTerminalContext() {
+  if (
+    process.env[T3_THREAD_VARIABLE] !== undefined ||
+    process.env[T3_CONTEXT_SECRET_VARIABLE] !== undefined ||
+    process.env[T3_PROVIDER_VARIABLE] !== undefined
+  ) {
+    delete process.env[HOST_CONTEXT_VARIABLE];
+    const thread = process.env[T3_THREAD_VARIABLE]?.trim();
+    const credential = t3ExchangeCredential();
+    if (!thread || !credential)
+      throw Error("This T3 shell has no run binding credential. Use Pea's MCP tools.");
+    const base = resolveHostBaseUrl();
+    process.env[HOST_CONTEXT_VARIABLE] = await exchangeT3Context(
+      base,
+      { kind: "shell", thread },
+      credential,
+      AbortSignal.timeout(5_000),
+    );
+    return;
+  }
   if (process.env[HOST_CONTEXT_VARIABLE]) return;
   try {
     const token = readFileSync(

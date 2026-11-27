@@ -645,7 +645,7 @@ test("Pea discovers the sheet plan, decodes any route's handle, and previews a c
   );
   // Pea acts inside its turn's open run (ADR 0038): every Pea command needs one.
   const peaRun = { thread: "t1", turn: "discover" };
-  f.runs.open(peaRun);
+  f.runs.register(peaRun);
   try {
     const staged = await f.saved.apply(
       { ...f.key, route: "fans" },

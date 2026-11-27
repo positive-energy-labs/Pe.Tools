@@ -787,12 +787,35 @@ export class ActionJournal implements ReceiptReader {
       return id;
     });
   }
-  private rootJoin(id: string): ReceiptJoin {
-    return { actionId: this.mapped("action", id), requestId: this.mapped("action-request", id) };
+  private callerJoin(caller?: Caller): Partial<ReceiptJoin> {
+    return caller?.kind === "pea"
+      ? {
+          threadId: this.mapped("thread", caller.run?.thread ?? caller.thread),
+          ...(caller.run && {
+            turnId: this.mapped("turn", `${caller.run.thread}:${caller.run.turn}`),
+          }),
+        }
+      : {};
+  }
+  async callerReceiptJoin(caller?: Caller): Promise<Partial<ReceiptJoin>> {
+    if (caller?.kind !== "pea") return {};
+    return this.serial(async () => {
+      const join = this.callerJoin(caller);
+      await this.commit();
+      this.notify();
+      return join;
+    });
+  }
+  private rootJoin(id: string, caller?: Caller): ReceiptJoin {
+    return {
+      actionId: this.mapped("action", id),
+      requestId: this.mapped("action-request", id),
+      ...this.callerJoin(caller),
+    };
   }
   async actionJoin(id: string): Promise<ReceiptJoin> {
     return this.serial(async () => {
-      const join = this.rootJoin(id);
+      const join = this.rootJoin(id, this.rows.get(id)?.caller);
       await this.commit();
       this.notify();
       return join;
@@ -800,10 +823,17 @@ export class ActionJournal implements ReceiptReader {
   }
   private joinForRequest(id: string): ReceiptJoin {
     const action = this.stepAction.get(id);
-    const root = action ? this.rootJoin(action) : null;
+    const root = action ? this.rootJoin(action, this.rows.get(action)?.caller) : null;
     return {
       requestId: z.uuid().safeParse(id).success ? id : this.mapped("request", id),
-      ...(root ? { actionId: root.actionId, parentRequestId: root.requestId } : {}),
+      ...(root
+        ? {
+            actionId: root.actionId,
+            parentRequestId: root.requestId,
+            threadId: root.threadId,
+            turnId: root.turnId,
+          }
+        : {}),
     };
   }
   async requestJoin(id: string): Promise<ReceiptJoin> {
@@ -832,6 +862,23 @@ export class ActionJournal implements ReceiptReader {
       ? { id: z.uuid().parse(source.id), at: z.iso.datetime().parse(source.at) }
       : undefined;
     return this.serial(() => this.appendFact(admitted, identity));
+  }
+  async recordRunFact(
+    body: Extract<ReceiptFact, { kind: "turn" }>,
+    join: ReceiptJoin,
+    stamp: ReceiptStamp | null,
+    source: Pick<Receipt, "id" | "at">,
+  ): Promise<Receipt> {
+    return this.serial(() => {
+      const previous = this.receipts.get(source.id);
+      // A replay is observed by a different host process and may see a different transcript window.
+      const fact =
+        previous?.body.kind === "turn" ? { ...body, toolCount: previous.body.toolCount } : body;
+      return this.appendFact(
+        { body: fact, join, stamp: previous ? previous.stamp : stamp },
+        source,
+      );
+    });
   }
   private async appendFact(
     fact: Pick<Receipt, "body" | "join" | "stamp">,
@@ -2523,7 +2570,10 @@ export class ActionJournal implements ReceiptReader {
     for (const r of this.receipts.values())
       if (
         r.body.kind === "action" &&
-        canonicalRouteInput(r.join) !== canonicalRouteInput(this.rootJoin(r.body.value.id))
+        canonicalRouteInput(r.join) !==
+          canonicalRouteInput(
+            this.rootJoin(r.body.value.id, r.join.threadId ? r.body.value.caller : undefined),
+          )
       )
         throw Error("Action receipt join does not match its persisted mapping");
     if (new Set(current.map((r) => r.id)).size !== current.length)
@@ -2613,7 +2663,7 @@ export class ActionJournal implements ReceiptReader {
           revision: (old?.revision ?? 0) + 1,
           at,
           stamp: old ? old.stamp : this.stamp(),
-          join: old?.join ?? this.rootJoin(row.id),
+          join: old?.join ?? this.rootJoin(row.id, row.caller),
           body: { kind: "action", value: row },
         }),
       ];
