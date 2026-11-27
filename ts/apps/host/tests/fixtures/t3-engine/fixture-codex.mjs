@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const send = (message) => console.log(JSON.stringify(message));
@@ -45,6 +47,66 @@ const finish = (threadId, turnId, status) => {
   activeTurns.delete(threadId);
   notify(threadId, "turn/completed", { turn });
 };
+
+// Substitute inference only. The command uses the live run exchange and the actual browser lease.
+async function openRoute(thread, turn) {
+  const services = join(process.env.PE_TEST_CODEX_ROOT, ".local-state", "state", "service");
+  const names = (await readdir(services)).filter((name) => name.endsWith("-no-revit.json"));
+  if (names.length !== 1) throw Error("Expected one isolated no-Revit host");
+  const { port } = JSON.parse(await readFile(join(services, names[0]), "utf8"));
+  const base = `http://127.0.0.1:${port}`;
+  const request = async (path, body, auth) => {
+    const response = await fetch(new URL(path, base), {
+      method: body ? "POST" : "GET",
+      headers: { "content-type": "application/json", ...auth },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(15_000),
+    });
+    return { status: response.status, value: await response.json() };
+  };
+  const binding = await request(
+    "/t3/context",
+    { kind: "codex", thread, turn },
+    {
+      "x-pe-t3-secret": process.env.PE_T3_SIDECAR_SECRET,
+    },
+  );
+  if (binding.status !== 200) throw Error(`Run exchange returned ${binding.status}`);
+  const auth = { "x-pe-context": binding.value.context };
+  const scope = await request("/pe/scope/self", undefined, auth);
+  if (scope.status !== 200 || !scope.value.thread) throw Error("Missing own conversation");
+  const route = "/pe/route-view/pods";
+  const opened = await request(`${route}/open`, { thread: scope.value.thread }, auth);
+  if (opened.status !== 200) throw Error(`Open returned ${opened.status}`);
+  const end = Date.now() + 12_000;
+  while (Date.now() < end) {
+    const read = await request(
+      `${route}?thread=${encodeURIComponent(scope.value.thread)}`,
+      undefined,
+      auth,
+    );
+    if (read.status === 200 && read.value.openCommandId === opened.value.commandId) {
+      const { instance, mountEpoch, revision } = read.value;
+      const applied = await request(
+        `${route}/set`,
+        {
+          thread: scope.value.thread,
+          instance,
+          mountEpoch,
+          revision,
+          patch: { runs: JSON.stringify("pod") },
+        },
+        auth,
+      );
+      if (applied.status !== 200 || applied.value.outcome !== "rendered")
+        throw Error(`Render acknowledgement returned ${applied.status}`);
+      return `route-cutover-rendered ${opened.value.commandId}`;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw Error("Open did not acquire its own rendered lease");
+}
+
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) continue;
@@ -87,19 +149,24 @@ for await (const line of createInterface({ input: process.stdin })) {
       reply({ turn });
       notify(threadId, "turn/started", { turn });
       if (!params.input?.some(({ text }) => text?.includes("Keep running")))
-        setTimeout(() => {
+        setTimeout(async () => {
           if (activeTurns.get(threadId)?.id !== turn.id) return;
           const text = params.input?.some(
             ({ type, url }) => type === "image" && url === fixtureImage,
           )
             ? "PEA_FIXTURE_IMAGE"
-            : params.input?.some(({ text }) => text === "Inspect the retained elements")
-              ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
-              : params.input?.some(({ text }) => text === "pid")
-                ? `PID=${process.pid}`
-                : params.input?.some(({ text }) => text === "route-cutover-pages")
-                  ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
-                  : "PEA_FIXTURE";
+            : params.input?.some(({ text }) => text === "route-cutover-open")
+              ? await openRoute(threadId, turn.id).catch(
+                  (error) => `Fixture route command failed: ${error.message}`,
+                )
+              : params.input?.some(({ text }) => text === "Inspect the retained elements")
+                ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
+                : params.input?.some(({ text }) => text === "pid")
+                  ? `PID=${process.pid}`
+                  : params.input?.some(({ text }) => text === "route-cutover-pages")
+                    ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
+                    : "PEA_FIXTURE";
+          if (activeTurns.get(threadId)?.id !== turn.id) return;
           const itemId = randomUUID();
           const item = { id: itemId, type: "agentMessage", text: "", phase: null };
           notify(threadId, "item/started", { turnId: turn.id, item });

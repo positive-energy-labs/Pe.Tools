@@ -257,7 +257,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
         const root = document.querySelector('section[data-slot="pane"][data-pane-id="end"]');
         return Boolean(root && [...root.querySelectorAll('[data-route-tab]')].every(e => !e.getClientRects().length));
       })()`));
-    const find = 'input[aria-label="Find across the app"]';
+    const find = '[role="dialog"][aria-label="Find across the app"] input';
     const findFor = async (query: string, chord: "k" | "l" = "k") => {
       await p.press(chord, CTRL);
       await p.until(async () => (await p.count(find)) === 1, "Find across the app");
@@ -307,8 +307,15 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           ].find(
             (element) =>
               element.getClientRects().length > 0 &&
-              getComputedStyle(element).visibility !== "hidden",
+              getComputedStyle(element).visibility !== "hidden" &&
+              !element.closest("[inert]"),
           )?.value ?? "",
+      );
+    const storedDrafts = () =>
+      p.evaluate(() =>
+        Object.fromEntries(
+          Object.entries(sessionStorage).filter(([key]) => key.startsWith("pe.composer:")),
+        ),
       );
     const currentPlaceId = () =>
       p.until(
@@ -494,6 +501,11 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       await p.clickAt('textarea[aria-label="Message"],input[aria-label="Message"]');
       await p.type(message);
       expect(await draft(), "trusted typing authored the draft before opening Work").toBe(message);
+      const draftKey = `pe.composer:session:${CONVERSATION_THREADS.office}`;
+      await p.until(async () => {
+        const drafts = await storedDrafts();
+        return JSON.parse(drafts[draftKey] ?? "null")?.normal.text === message;
+      }, "the office draft is committed to tab storage");
       officeComposer = await composerIdentity();
       receipt.coverage.draftBeforeWork = {
         url: await p.url(),
@@ -530,7 +542,11 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       await headTargets();
       // Opening Work can fit Threads by folding the chat to its rail; reveal it before reading it.
       await revealComposer();
-      expect(await draft()).toBe(message);
+      receipt.coverage.draftAfterWork = {
+        stored: await storedDrafts(),
+        visible: await draft(),
+      };
+      await p.until(async () => (await draft()) === message, "Work keeps the office draft visible");
       expect(await composerIdentity()).toBe(officeComposer);
       await choosePlace("View adoption");
       await p.until(
@@ -1055,7 +1071,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       const commandAt = Date.now();
       await p.click(/^send$/i);
       await p.until(
-        async () => new URL(await p.url()).pathname === "/",
+        async () => new URL(await p.url()).pathname === "/pods",
         "explicit Pea context opens its tool",
       );
       expect(new URL(await p.url()).searchParams.get("thread")).toBe(thread);
@@ -1071,19 +1087,19 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
           );
         throw cause;
       }
-      expect(new URL(await p.url()).searchParams.get("query")).toBe(JSON.stringify("sample query"));
+      expect(new URL(await p.url()).searchParams.get("runs")).toBe(JSON.stringify("pod"));
       await headTargets(thread);
       expect(await workEvidence(seed.productHome)).toEqual(initial);
       receipt.coverage.explicitPeaOpen = {
         thread,
-        route: "home",
+        route: "pods",
         acquisition: "command-id-fenced lease and rendered ack",
         inference: "substituted-t3-provider",
         nativeTargets: [],
       };
       const beforeHide = Date.now();
       const leased = network
-        .filter((event) => event.method === "PUT" && event.url?.endsWith("/pe/route-view/home"))
+        .filter((event) => event.method === "PUT" && event.url?.endsWith("/pe/route-view/pods"))
         .at(-1);
       const instance = (JSON.parse(leased?.data ?? "null") as { instance: string }).instance;
       const window = await p.send("Browser.getWindowForTarget", {
@@ -1105,7 +1121,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
                 event.at >= beforeHide &&
                 event.method === "DELETE" &&
                 event.url &&
-                new URL(event.url).pathname === `/pe/route-view/home/${instance}`,
+                new URL(event.url).pathname === `/pe/route-view/pods/${instance}`,
             ),
           "a hidden window revokes its exact lease",
         );
@@ -1123,7 +1139,7 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
             (event) =>
               event.at >= shownAt &&
               event.method === "POST" &&
-              event.url?.endsWith("/pe/route-view/home") &&
+              event.url?.endsWith("/pe/route-view/pods") &&
               JSON.parse(event.data ?? "null")?.instance === instance,
           ),
         "showing the retained view opens a new mount for the same instance",

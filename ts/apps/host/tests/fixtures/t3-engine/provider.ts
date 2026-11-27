@@ -39,6 +39,7 @@ export async function fixtureProvider(root: string) {
     env: {
       PE_TEST_CODEX_NODE: process.execPath,
       PE_TEST_CODEX_SCRIPT: fileURLToPath(new URL("./fixture-codex.mjs", import.meta.url)),
+      PE_TEST_CODEX_ROOT: root,
     },
     model: fixtureModel,
   };
