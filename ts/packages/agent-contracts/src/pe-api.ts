@@ -385,14 +385,6 @@ function hostRouteAxes(
     ),
     "agent-session.cancel": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "agent-session.fork": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
-    "agent-session.set-default-model": axes(
-      "None",
-      "One",
-      ["Metadata"],
-      "SessionWrite",
-      "Bounded",
-      [],
-    ),
     "agent-session.set-model": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "agent-session.edit-queued": axes(
       "Session",

@@ -378,7 +378,7 @@ effectTest(
             });
             const decodeOutcome = Schema.decodeUnknownSync(SetModelOutcome);
             expect(
-              decodeOutcome(yield* act(engine, "agent-session.set-default-model", fixtureModel)),
+              decodeOutcome(yield* act(engine, "agent-session.set-model", fixtureModel)),
             ).toEqual({ ok: true, value: fixtureModel });
             expect(
               (yield* Deferred.await(saved).pipe(Effect.timeout("10 seconds"))).defaultModel,

@@ -16,13 +16,7 @@ const Draft = Schema.Struct({ normal: Editor, edit: Schema.optionalKey(Edit) });
 type Draft = typeof Draft.Type;
 type Editor = typeof Editor.Type;
 export type DraftKey = { session: SessionRef } | { local: string };
-type AgentActs =
-  | "send"
-  | "cancel"
-  | "editQueued"
-  | "promoteQueued"
-  | "setDefaultModel"
-  | "setSessionModel";
+type AgentActs = "send" | "cancel" | "editQueued" | "promoteQueued" | "setModel";
 type PromisePort<T, K extends keyof T> = {
   [P in K]: T[P] extends (input: infer I) => Effect.Effect<infer O>
     ? (input: I) => Promise<O>
@@ -222,9 +216,10 @@ export function createComposer(deps: {
         if (view(key, false).canChooseModel)
           return run(slot, "pending", async () => {
             requireAccepted(
-              "session" in key
-                ? await deps.agent.setSessionModel({ session: key.session, ...intent.choice })
-                : await deps.agent.setDefaultModel(intent.choice),
+              await deps.agent.setModel({
+                ...intent.choice,
+                ...("session" in key ? { session: key.session } : {}),
+              }),
             );
           });
         return;

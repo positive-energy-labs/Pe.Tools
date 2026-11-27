@@ -144,7 +144,6 @@ export type PeApiSchemas = Record<
   | "sessionSendInput"
   | "sessionCancelInput"
   | "sessionForkInput"
-  | "sessionSetDefaultModelInput"
   | "sessionSetModelInput"
   | "sessionSetModelOutcome"
   | "sessionSendOutcome"
@@ -454,15 +453,6 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "/pe/agent-sessions/fork",
       schemas.sessionForkInput,
       schemas.sessionForkOutcome,
-      "human",
-      "pe",
-      "human",
-    ),
-    "agent-session.set-default-model": route(
-      "POST",
-      "/pe/agent-sessions/set-default-model",
-      schemas.sessionSetDefaultModelInput,
-      schemas.sessionSetModelOutcome,
       "human",
       "pe",
       "human",
