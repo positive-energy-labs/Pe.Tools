@@ -53,7 +53,7 @@
       ]
     },
     "packages/agent-contracts": {
-      "entry": ["src/*.typecheck.ts"]
+      "entry": ["src/*.typecheck.ts", "src/tests/*.typecheck.ts"]
     },
     "packages/host-contracts": {
       "entry": ["scripts/*.ts", "src/generated/native-effect-direction.typecheck.ts"]
@@ -65,6 +65,9 @@
       "entry": ["src/route/tests/*.typecheck.ts"]
     },
     "products/*/contract": {
+      "entry": ["src/tests/*.typecheck.ts"]
+    },
+    "products/ducts/domain": {
       "entry": ["src/tests/*.typecheck.ts"]
     },
     "packages/kit": {
@@ -80,7 +83,12 @@
       "entry": ["*.ts"]
     },
     "products/fans/web": {
-      "entry": ["journeys/*.ts", "journeys/*.journey.test.tsx", "vite.test.config.ts"]
+      "entry": [
+        "journeys/*.ts",
+        "journeys/*.journey.test.tsx",
+        "src/tests/*.typecheck.ts",
+        "vite.test.config.ts"
+      ]
     },
     "products/rooms/web": {
       "entry": [
