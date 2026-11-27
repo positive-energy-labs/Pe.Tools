@@ -28,7 +28,7 @@ import { OutcomeDetails } from "./outcome";
 import { tv, type VariantProps } from "../../lib/tv";
 
 import { Rail } from "./rail";
-import { NO_CORNERS, PaneCorners, type Ground } from "./pane-resize";
+import { type Ground } from "./pane-resize";
 import { Scroll } from "./scroll";
 import { cn } from "../../lib/utils";
 import { PaneCrumb } from "./pane-crumb";
@@ -300,15 +300,10 @@ export function Pane({
       )}
     </>
   );
-  const corners = useContext(PaneCorners);
-  const cornered = corners.start.length + corners.end.length > 0;
-  // The body's panes owe no corner: this head holds them.
   const guarded = (
-    <PaneCorners value={NO_CORNERS}>
-      <PaneErrorBoundary key={boundaryKey} what={title} onRetry={onRetry}>
-        <Suspense fallback={<PaneLoading what={title} />}>{children}</Suspense>
-      </PaneErrorBoundary>
-    </PaneCorners>
+    <PaneErrorBoundary key={boundaryKey} what={title} onRetry={onRetry}>
+      <Suspense fallback={<PaneLoading what={title} />}>{children}</Suspense>
+    </PaneErrorBoundary>
   );
   const paneBody =
     (scroll ?? "auto") === "auto" ? (
@@ -347,39 +342,31 @@ export function Pane({
                   }}
                   className={root()}
                 >
-                  {(cornered ||
-                    (head &&
-                      [title, meta, actions, leadingActions, tabs, strip].some(hasContent))) && (
+                  {head && [title, meta, actions, leadingActions, tabs, strip].some(hasContent) && (
                     <div
                       data-slot="pane-header"
                       data-title-align={titleAlign}
                       data-fit={fit}
                       className="shrink-0"
                     >
-                      {corners.start.length > 0 && (
-                        <div data-pane-corners="start">{corners.start}</div>
-                      )}
-                      {head && (
-                        <Rail
-                          fit={fit}
-                          lead={
-                            <>
-                              {leadingActions}
-                              {titleAlign === "start" ? heading : null}
-                            </>
-                          }
-                          center={titleAlign === "center" ? heading : undefined}
-                          trail={
-                            hasContent(actions) || strip != null ? (
-                              <div data-slot="pane-actions" className="flex min-w-0 items-center">
-                                {hasContent(actions) && <ButtonGroup>{actions}</ButtonGroup>}
-                                {strip}
-                              </div>
-                            ) : undefined
-                          }
-                        />
-                      )}
-                      {corners.end.length > 0 && <div data-pane-corners="end">{corners.end}</div>}
+                      <Rail
+                        fit={fit}
+                        lead={
+                          <>
+                            {leadingActions}
+                            {titleAlign === "start" ? heading : null}
+                          </>
+                        }
+                        center={titleAlign === "center" ? heading : undefined}
+                        trail={
+                          hasContent(actions) || strip != null ? (
+                            <div data-slot="pane-actions" className="flex min-w-0 items-center">
+                              {hasContent(actions) && <ButtonGroup>{actions}</ButtonGroup>}
+                              {strip}
+                            </div>
+                          ) : undefined
+                        }
+                      />
                     </div>
                   )}
                   <PaneOverlayContext value={field}>

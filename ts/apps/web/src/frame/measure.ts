@@ -83,7 +83,7 @@ export function useMeasured(host: RefObject<HTMLElement | null>) {
   const [measured, setMeasured] = useState<Omit<Measured, "caption">>({
     viewport: UNLAID,
     minimums: {},
-    rail: 32,
+    rail: 24,
     gutter: 8,
   });
   useLayoutEffect(() => {
@@ -95,7 +95,8 @@ export function useMeasured(host: RefObject<HTMLElement | null>) {
       const style = getComputedStyle(node);
       const gutter = px(style, "--gutter", 8);
       const viewport = { width: Math.round(rect.width), height: Math.round(rect.height) };
-      const rail = gutter + px(style, "--control-h", 24);
+      // A folded child is its lip; the solve counts the seam beside it as a gutter.
+      const rail = px(style, "--control-h", 24);
       setMeasured((prior) =>
         prior.viewport.width === viewport.width &&
         prior.viewport.height === viewport.height &&

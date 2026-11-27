@@ -32,8 +32,6 @@ export interface GraphLayoutViewProps {
     leaf?: (leaf: string, body: ReactNode) => ReactNode;
     /** The ground the frame's splits draw on; given, no frame side recedes to support. */
     ground?: Ground;
-    /** An outer sheet can keep its ear tucked away until the sheet folds. */
-    openEars?: boolean;
     /** Keep split marks tucked away until hover, keyboard focus or drag. */
     resizeReveal?: "interaction";
   };
@@ -292,7 +290,6 @@ export function GraphLayoutView({
             sizes,
             solved,
             ground: frame?.ground,
-            openEars: frame?.openEars,
             resizeReveal: frame?.resizeReveal,
           }}
         />

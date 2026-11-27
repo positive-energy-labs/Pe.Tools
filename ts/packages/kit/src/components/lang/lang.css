@@ -1359,11 +1359,8 @@ tr.dl-row[data-active] {
   text-decoration: underline 2px;
   text-underline-offset: 3px;
 }
-.dl-button:hover:not(:disabled, [aria-disabled="true"], [data-ear], [data-kind="nav"]) {
+.dl-button:hover:not(:disabled, [aria-disabled="true"], [data-kind="nav"]) {
   background-image: var(--fill-veil);
-}
-[data-ear]:hover:not([aria-disabled="true"]) [data-ear-mark] {
-  box-shadow: var(--elevation-1);
 }
 .dl-cell:hover > .dl-acts,
 .dl-cell:focus-within > .dl-acts,
@@ -1439,7 +1436,7 @@ tr.dl-row[data-active] {
 [data-reach][aria-label="What is this?"]:is(:hover, [data-reach="hover"]) {
   color: var(--pe-ink);
 }
-[data-reach]:active:not(:disabled, [aria-disabled="true"], [data-ear], .subject-ref),
+[data-reach]:active:not(:disabled, [aria-disabled="true"], .subject-ref),
 [data-pe] .veil:active {
   background-image: var(--fill-press);
 }
