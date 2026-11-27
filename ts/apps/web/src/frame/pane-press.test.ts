@@ -209,7 +209,8 @@ test("a keyboard reaches the seam's glyph, Enter folds to the lip it focuses, En
         ...(type === "keyDown" && key === "Enter" ? { text: "\r" } : {}),
       });
   };
-  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+  const focused = () =>
+    page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
   for (let i = 0; i < 40 && (await focused()) !== "Fold Right"; i++) await key("Tab", "Tab", 9);
   expect(await focused()).toBe("Fold Right");
   await key("Enter", "Enter", 13);
