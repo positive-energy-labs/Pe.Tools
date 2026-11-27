@@ -69,10 +69,13 @@ export const STORE_EXCEPTION = "STORE-EXCEPTION: ADR 0039";
 export const EXCEPTIONS: Record<string, string> = {};
 
 /** Problems with the written exceptions, given each in-scope production file's text. */
-export function exceptionProblems(sources: Record<string, string>): string[] {
+export function exceptionProblems(
+  sources: Record<string, string>,
+  exceptions: Record<string, string> = EXCEPTIONS,
+): string[] {
   const problems: string[] = [];
   for (const [file, text] of Object.entries(sources)) {
-    const end = EXCEPTIONS[file];
+    const end = exceptions[file];
     const lines = text.split("\n");
     // A marker reads with the comment lines that continue it, so a wrapped end condition counts.
     const block = (i: number) => {
@@ -98,7 +101,7 @@ export function exceptionProblems(sources: Record<string, string>): string[] {
       if (!new RegExp(`\\b${end}\\b`).test(text))
         problems.push(`${file}:${line}: ${STORE_EXCEPTION} names no end condition (${end})`);
   }
-  for (const file of Object.keys(EXCEPTIONS))
+  for (const file of Object.keys(exceptions))
     if (!(file in sources)) problems.push(`${file}: listed as a store exception but not found`);
   return problems;
 }

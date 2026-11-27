@@ -352,17 +352,6 @@ const CONTEXTUAL_OVERRIDES: Record<string, string> = {
   "workbench/lens.css:dl-message-body": "An in-run message aligns with the run lane.",
   "workbench/lens.css:dl-message-bubble": "Chat bubbles use the transcript plane.",
   "workbench/lens.css:dl-tool-status": "Tool status fits the timeline marker.",
-  "components/lang/navigation.css:dl-row": "Navigation supplies its pane inset and active state.",
-  "components/lang/navigation.css:dl-row-label":
-    "Title and unread weight use the navigation text edge.",
-  "components/lang/navigation.css:dl-row-sub": "Secondary text carries words and tabular ages.",
-  "components/lang/navigation.css:dl-row-eyebrow": "Eyebrow text carries words and tabular ages.",
-  "components/lang/navigation.css:dl-row-meta": "Metadata carries words and tabular ages.",
-  "components/lang/navigation.css:dl-row-lead":
-    "Title/target rows align their lead to the first line.",
-  "chat/thread-navigation.css:dl-row": "Thread sidebar supplies its pane inset.",
-  "chat/thread-navigation.css:dl-row-sub": "Thread secondary text uses body face and tabular ages.",
-  "chat/thread-navigation.css:dl-row-meta": "Thread metadata uses body face and tabular ages.",
 };
 
 describe("CSS ownership across the compiled entry graph", () => {

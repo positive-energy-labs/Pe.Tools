@@ -10,7 +10,7 @@ import { useMemo, type Dispatch, type SetStateAction } from "react";
 import { previousOf } from "#/host/resource-state";
 import { MENTION_KINDS } from "#/workbench/mention-kind";
 import type { ChatDraft } from "#/workbench/prompt";
-import { chatReading, type ChatHandle } from "./owner-ports";
+import { chatReading, type ChatReadingHandle } from "./owner-ports";
 import { liveCatalog, MENTION_GROUP_CAP, mentionFace, useMentions } from "./use-mentions";
 
 // N6: every visited thread mounts a composer and the machine Reading moves often; the catalog is
@@ -24,7 +24,7 @@ function parseCatalog(raw: unknown): CapabilityCatalog | undefined {
 }
 
 export function useComposerMentions(
-  handle: ChatHandle,
+  handle: ChatReadingHandle,
   draft: ChatDraft,
   setDraft: Dispatch<SetStateAction<ChatDraft>>,
   area: HTMLTextAreaElement | null,

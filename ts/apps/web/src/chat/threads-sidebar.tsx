@@ -14,6 +14,7 @@ import { useSessionAddress } from "./session-address";
 import { useSessionRoster } from "#/workbench/session-reading";
 import { useShellNavigation } from "#/shell/kernel-root";
 import {
+  documentsLabel,
   leadWork,
   partialWork,
   resumeWork,
@@ -36,7 +37,11 @@ const working = (phase: SessionRow["phase"]) =>
 const needsAttention = (row: SessionRow) =>
   working(row.phase) || row.phase === "waiting" || row.phase === "failed";
 
-export function ThreadsDrawing({ ctx }: { ctx: ChatHandle }) {
+type ThreadPage = Pick<ChatHandle["page"], "query"> & {
+  read(): Pick<ReturnType<ChatHandle["page"]["read"]>, "threadSearch" | "threadSort">;
+};
+
+export function ThreadsDrawing({ ctx }: { ctx: { page: ThreadPage } }) {
   const { rows, reading, remote } = useSessionRoster();
   const works = useThreadWorks();
   const partial = partialWork(works.snapshot);
@@ -72,7 +77,8 @@ export function ThreadsDrawing({ ctx }: { ctx: ChatHandle }) {
       );
     };
     return {
-      title: [workHint(work, row.title), refusals.get(row.ref)].filter(Boolean).join(" ? "),
+      label: documentsLabel(work) ?? row.title,
+      title: [workHint(work, row.title), refusals.get(row.ref)].filter(Boolean).join(" · "),
       lines: lead ? 2 : 1,
       sub:
         lead && navigation ? (
@@ -85,7 +91,7 @@ export function ThreadsDrawing({ ctx }: { ctx: ChatHandle }) {
             }}
           >
             {lead.intent}
-            {lead.unfinished ? ` ? ${lead.unfinished} unfinished` : ""}
+            {lead.unfinished ? ` · ${lead.unfinished} unfinished` : ""}
           </Button>
         ) : undefined,
     };

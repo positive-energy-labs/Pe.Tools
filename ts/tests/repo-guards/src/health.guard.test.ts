@@ -3,7 +3,6 @@ import baseline from "./health.baseline.json" with { type: "json" };
 import {
   census,
   escapeCounts,
-  EXCEPTIONS,
   exceptionProblems,
   fsWriteCount,
   isProduction,
@@ -54,32 +53,36 @@ describe("production health counts", () => {
   });
 
   it("an exception whose marker is removed, or a marker nobody listed, is red", () => {
-    const [listed, end] = Object.entries(EXCEPTIONS)[0]!;
-    const sources = Object.fromEntries(
-      Object.entries(EXCEPTIONS).map(([file, e]) => [
-        file,
-        `// ${STORE_EXCEPTION}; ends when ${e} replaces this.`,
-      ]),
-    );
-    expect(exceptionProblems(sources)).toEqual([]);
-    expect(exceptionProblems({ ...sources, [listed]: "// a plain comment" })).toEqual([
+    const listed = "ts/apps/host/src/example.ts";
+    const end = "T3";
+    const exceptions = { [listed]: end };
+    const sources = { [listed]: `// ${STORE_EXCEPTION}; ends when ${end} replaces this.` };
+    expect(exceptionProblems(sources, exceptions)).toEqual([]);
+    expect(exceptionProblems({ [listed]: "// a plain comment" }, exceptions)).toEqual([
       `${listed}: the written exception is gone; the site needs "${STORE_EXCEPTION}" and its end condition (${end})`,
     ]);
     // A wrapped comment carries its end condition; code after the comment does not.
     expect(
-      exceptionProblems({
-        ...sources,
-        [listed]: `// ${STORE_EXCEPTION}; kept\n// until ${end} replaces it.\nx;`,
-      }),
+      exceptionProblems(
+        {
+          [listed]: `// ${STORE_EXCEPTION}; kept\n// until ${end} replaces it.\nx;`,
+        },
+        exceptions,
+      ),
     ).toEqual([]);
     expect(
-      exceptionProblems({
-        ...sources,
-        [listed]: `x;\n// ${STORE_EXCEPTION}; kept for now.\nconst ${end} = 1;`,
-      }),
+      exceptionProblems(
+        {
+          [listed]: `x;\n// ${STORE_EXCEPTION}; kept for now.\nconst ${end} = 1;`,
+        },
+        exceptions,
+      ),
     ).toEqual([`${listed}:2: ${STORE_EXCEPTION} names no end condition (${end})`]);
     expect(
-      exceptionProblems({ ...sources, "ts/apps/host/src/x.ts": `// ${STORE_EXCEPTION}` }),
+      exceptionProblems(
+        { ...sources, "ts/apps/host/src/x.ts": `// ${STORE_EXCEPTION}` },
+        exceptions,
+      ),
     ).toEqual([
       `ts/apps/host/src/x.ts: carries ${STORE_EXCEPTION} but is not in EXCEPTIONS (health-census.ts)`,
     ]);

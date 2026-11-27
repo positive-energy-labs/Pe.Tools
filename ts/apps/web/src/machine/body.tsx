@@ -121,7 +121,7 @@ export function SettingsBody({
           key: "pea",
           label: "Pea providers",
           state: "",
-          body: <MachineAgentSettings fixture={fixture} stale={gap} />,
+          body: <MachineAgentSettings remote={!fixture} stale={gap} />,
         },
         {
           key: "host",

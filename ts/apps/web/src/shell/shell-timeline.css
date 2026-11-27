@@ -57,8 +57,7 @@
   border-radius: var(--radius-control);
 }
 
-[data-slot="shell-timeline-mark"] > :is(a, span):hover,
-[data-slot="shell-timeline-mark"] > :is(a, span):focus-visible {
+[data-slot="shell-timeline-mark"] > :is(a, span):hover {
   outline: 2px solid currentColor;
   outline-offset: -2px;
 }

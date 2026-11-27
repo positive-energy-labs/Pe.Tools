@@ -35,7 +35,7 @@ import { SetSendTargets } from "./engine/engine.ts";
 import { SendScopeWriter } from "./request-identity.ts";
 import { readTurnElementNames, type TurnElementNamesNativeRead } from "./turn-element-names.ts";
 import {
-  readWorkContext,
+  emptyWorkContext,
   rememberPlace,
   rememberTarget,
   threadWorkContextSchema,
@@ -68,7 +68,7 @@ const metadataKind = keptStateKind({
 const emptyMetadata = (): z.infer<typeof sessionMetadata> => ({
   head: emptyThreadHead,
   pointers: [],
-  work: readWorkContext(undefined)!,
+  work: emptyWorkContext(),
   runs: [],
 });
 const sessionRef = Schema.decodeUnknownSync(SessionRef);
@@ -305,8 +305,9 @@ export function sessionMetadataOwner(
               if (
                 head.targets.length === contextTargets.length &&
                 contextTargets.every(({ request, label }, index) => {
-                  const held = head.targets[index]!;
+                  const held = head.targets[index];
                   return (
+                    held !== undefined &&
                     targetKey(held.request) === targetKey(request) &&
                     (!label || held.label === label)
                   );
@@ -333,7 +334,7 @@ export function sessionMetadataOwner(
             ? yield* engine.readSession(session).pipe(
                 Effect.map((view) => {
                   const startedAt = view.runs.find(({ ref }) => ref.turn === run.turn)?.startedAt;
-                  // A replay of an older submission cannot acquire today's document lifetimes.
+                  // Replaying a submission must preserve the document lifetimes captured at send.
                   if (startedAt && DateTime.toEpochMillis(startedAt) < capturedAt) return;
                   const targets = observed.flatMap(({ document, request }) =>
                     document ? [{ ...document.ref, key: request.key }] : [],

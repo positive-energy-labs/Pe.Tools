@@ -50,7 +50,7 @@ test("session shelves and search use host row state, and picking addresses the s
     expect.stringContaining("Old office"),
   ]);
   const search = screen.getByRole("combobox", { name: /search threads/i });
-  fireEvent.change(search, { target: { value: "ducts" } });
+  fireEvent.change(search, { target: { value: "office" } });
   expect(screen.queryByRole("option", { name: /Review notes/ })).toBeNull();
   fireEvent.click(screen.getByRole("option", { name: /Office ducts/ }));
   expect(onPick).toHaveBeenCalledWith(active.ref);

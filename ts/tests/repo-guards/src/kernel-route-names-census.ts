@@ -31,6 +31,10 @@ const readFileOwnership = {
     reason: "Read lifetime: owners, flights and leases over NativeReads; names no route",
   },
   "routes.ts": { owner: "kernel", reason: "Read registry and generic HTTP dispatcher" },
+  "shell-timeline.ts": {
+    owner: "kernel",
+    reason: "Shell-wide timeline over agent sessions, native activity and command receipts",
+  },
   "work-timeline.ts": {
     owner: "kernel",
     reason: "The host Timeline: one read, one step door, and its source registration (ADR 0042)",

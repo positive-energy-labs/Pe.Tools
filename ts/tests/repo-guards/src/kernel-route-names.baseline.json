@@ -12,6 +12,7 @@
     "ts/apps/host/src/reads/publications.ts",
     "ts/apps/host/src/reads/read-ownership.ts",
     "ts/apps/host/src/reads/routes.ts",
+    "ts/apps/host/src/reads/shell-timeline.ts",
     "ts/apps/host/src/reads/work-timeline.ts",
     "ts/apps/host/src/work-inputs.ts",
     "ts/apps/host/src/work-receipt-feed.ts",

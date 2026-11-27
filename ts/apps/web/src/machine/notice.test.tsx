@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import type { RegisterRow } from "@pe/agent-contracts";
+import type { Reading, RegisterRow } from "@pe/agent-contracts";
+import type { SessionView } from "@pe/agent-contracts/pea-session";
 import type { NativeMessageEvent } from "@pe/host-contracts/native-adapter";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
@@ -10,19 +11,26 @@ import { NoticeCard } from "./notice";
 import { noticeRegister } from "./notice-register.test-support";
 
 const { send, cancel } = vi.hoisted(() => ({ send: vi.fn(), cancel: vi.fn() }));
-vi.mock("#/chat/session-ports", () => ({ sessionPorts: { agent: { send, cancel } } }));
-vi.mock("#/workbench/session-reading", async () => {
+vi.mock("#/workbench/session-ports", () => ({ sessionPorts: { agent: { send, cancel } } }));
+vi.mock(import("#/workbench/session-reading"), async (original) => {
   const { make } = await import("effect/reactivity/Atom");
-  const observation = {
-    ref: "t1",
-    lineage: { root: "t1" },
+  const { SessionRef } = await import("@pe/agent-contracts/pea-session");
+  const ref = SessionRef.make("t1");
+  const observation: SessionView = {
+    ref,
+    title: "Fixture session",
+    lineage: { root: ref },
+    model: { provider: "fixture", model: "fixture" },
     runs: [],
     items: [],
     queue: [],
+    queueHeld: false,
+    children: [],
+    background: [],
     delivery: { busy: false },
   };
-  const reading = make({ state: "ready", observation });
-  return { sessionAtom: () => reading };
+  const reading = make<Reading<SessionView>>({ state: "ready", observation });
+  return { ...(await original()), sessionAtom: () => reading };
 });
 
 let register: ReturnType<typeof noticeRegister>;

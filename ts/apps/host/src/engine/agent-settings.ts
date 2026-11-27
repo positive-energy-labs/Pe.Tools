@@ -162,9 +162,12 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     }
     const { instanceId } = act;
     const { providerInstances } = yield* settings;
-    if (instanceId === undefined || !Object.hasOwn(providerInstances, instanceId))
+    const current =
+      instanceId !== undefined && Object.hasOwn(providerInstances, instanceId)
+        ? providerInstances[instanceId]
+        : undefined;
+    if (instanceId === undefined || current === undefined)
       return yield* new AgentSettingsRefusal({ problem: "missing-instance" });
-    const current = providerInstances[instanceId]!;
     const driver = spec.drivers.find((driver) => driver.driver === current.driver);
     const field = yield* checkedField(driver?.fields ?? [], act);
     const [key] = field.path;

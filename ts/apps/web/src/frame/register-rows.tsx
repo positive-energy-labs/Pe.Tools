@@ -6,7 +6,7 @@ import { EmptyState } from "@pe/kit/lang/empty";
 import { Scroll } from "@pe/kit/lang/scroll";
 import { useCopy } from "@pe/kit/lib/use-copy";
 import { SessionRef } from "@pe/agent-contracts/pea-session";
-import { sessionPorts } from "#/chat/session-ports";
+import { sessionPorts } from "#/workbench/session-ports";
 import { useSession } from "#/workbench/session-reading";
 import { currentRegister, isUnseen, markSeen, useShellCut } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";

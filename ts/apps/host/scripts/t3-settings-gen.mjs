@@ -1,7 +1,7 @@
 // Run with: node ts/apps/host/scripts/t3-settings-gen.mjs <installed T3 checkout>
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -34,11 +34,24 @@ if (mode !== "--project") {
 } else {
   const at = (path) => pathToFileURL(resolve(checkout, path)).href;
   const require = createRequire(at("packages/contracts/package.json"));
-  const Schema = await import(pathToFileURL(require.resolve("effect/Schema")).href);
-  const AST = await import(pathToFileURL(require.resolve("effect/SchemaAST")).href);
+  // These four modules belong to the selected T3 checkout, including its own Effect pin.
+  const sources = new Map([
+    ["#t3-effect-schema", pathToFileURL(require.resolve("effect/Schema")).href],
+    ["#t3-effect-ast", pathToFileURL(require.resolve("effect/SchemaAST")).href],
+    ["#t3-server-settings", at("packages/contracts/src/settings.ts")],
+    ["#t3-provider-clients", at("packages/client-runtime/src/providerClients.ts")],
+  ]);
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const source = context.parentURL === import.meta.url ? sources.get(specifier) : undefined;
+      return source ? nextResolve(source, context) : nextResolve(specifier, context);
+    },
+  });
+  const Schema = await import("#t3-effect-schema");
+  const AST = await import("#t3-effect-ast");
   const { ServerSettings, ClientServerSettingsPatch, DEFAULT_SERVER_SETTINGS, isSecretSetting } =
-    await import(at("packages/contracts/src/settings.ts"));
-  const { providerClients } = await import(at("packages/client-runtime/src/providerClients.ts"));
+    await import("#t3-server-settings");
+  const { providerClients } = await import("#t3-provider-clients");
   const allowlist = JSON.parse(
     readFileSync(new URL("./t3-settings-allowlist.json", import.meta.url), "utf8"),
   );
