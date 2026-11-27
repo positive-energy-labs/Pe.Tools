@@ -156,7 +156,10 @@ test("a piece with a home reveals out of its home's box", async () => {
   const sheet = await S((s) => s.rect("sheet"));
   // Read the flight's first frame itself, not wherever a loaded machine has carried it since.
   const clip = await page.evaluate(() => {
-    for (const flight of document.getAnimations()) (flight.pause(), (flight.currentTime = 0));
+    for (const flight of document.getAnimations()) {
+      flight.pause();
+      flight.currentTime = 0;
+    }
     return getComputedStyle(document.querySelector('[data-piece="sheet"]')!).clipPath;
   });
   const [t = 0, r = 0, b = 0, l = 0] = /inset\(([^)]*)\)/
