@@ -622,80 +622,78 @@ test("real conversation Work cutover retains authored cells, draft, Places and o
       expect(await draft()).toBe(message);
       expect(await composerIdentity()).toBe(officeComposer);
     });
-    await step(
-      "the tool directory changes the tool without selecting another conversation",
-      async () => {
-        const before = await p.url();
-        const beforePlace = await currentPlaceId();
-        const beforeHistory = await p.send("Page.getNavigationHistory");
-        const retainedEntry = beforeHistory.entries[beforeHistory.currentIndex];
-        const requests = network.length;
-        await findFor("Fans");
-        await p.until(
-          () =>
-            p.read<boolean>(`(() => {
+    await step("Find changes the tool without selecting another conversation", async () => {
+      const before = await p.url();
+      const beforePlace = await currentPlaceId();
+      const beforeHistory = await p.send("Page.getNavigationHistory");
+      const retainedEntry = beforeHistory.entries[beforeHistory.currentIndex];
+      const requests = network.length;
+      await findFor("View adoption");
+      await p.until(
+        () =>
+          p.read<boolean>(`(() => {
             const tools = [...document.querySelectorAll('[role="option"][data-key^="tool:"]')].filter(${visible});
-            return tools.length === 1 && tools[0].getAttribute('data-key') === 'tool:fans';
+            return tools.length === 1 && tools[0].getAttribute('data-key') === 'tool:takeoffs';
           })()`),
-          "Find shows Fans as the matching tool",
-        );
-        await p.clickAt('[role="option"][data-key="tool:fans"]');
-        await p.until(
-          async () => new URL(await p.url()).pathname === "/fans",
-          "directory opens Fans",
-        );
-        expect(new URL(await p.url()).searchParams.get("thread")).toBe(CONVERSATION_THREADS.office);
-        expect(
-          new URL(await p.url()).searchParams.get("target"),
-          "the directory never inherits another tool's subject",
-        ).toBeNull();
-        await revealComposer();
-        expect(await draft()).toBe(message);
-        expect(await composerIdentity()).toBe(officeComposer);
-        expect(
-          network
-            .slice(requests)
-            .filter(
-              (event) =>
-                event.method === "POST" &&
-                event.url &&
-                /\/pe\/agent-sessions\/send$|\/scope\/|\/place$/.test(new URL(event.url).pathname),
-            ),
-          "ordinary tool navigation creates no chat, document admission or Work association",
-        ).toEqual([]);
-        const history = await p.send("Page.getNavigationHistory");
-        const savedIndex = history.entries.findIndex(
-          (entry: { id: number }) => entry.id === retainedEntry.id,
-        );
-        expect(savedIndex).toBeGreaterThanOrEqual(0);
-        expect(history.currentIndex).toBeGreaterThan(savedIndex);
-        for (let index = history.currentIndex - 1; index >= savedIndex; index--) {
-          const back = history.entries[index];
-          if (!back || new URL(back.url).origin !== base.origin)
-            throw Error("PRECONDITION: missing directory history entry");
-          await p.send("Page.navigateToHistoryEntry", { entryId: back.id });
-          await p.until(async () => {
-            const reached = await p.send("Page.getNavigationHistory");
-            return (
-              reached.entries[reached.currentIndex]?.id === back.id && (await p.url()) === back.url
-            );
-          }, "one directory history move settled");
-        }
-        await p.until(
-          async () => (await p.url()) === before,
-          "Back restores the exact prior tool Place",
-        );
-        expect(await currentPlaceId()).toBe(beforePlace);
-        expect(await draft()).toBe(message);
-        expect(await composerIdentity()).toBe(officeComposer);
-        expect(await workEvidence(seed.productHome)).toEqual(initial);
-        receipt.coverage.directory = {
-          thread: CONVERSATION_THREADS.office,
-          nativeTargets: [],
-          hostWrites: [],
-        };
-      },
-    );
+        "Find shows View adoption as the matching tool",
+      );
+      await p.clickAt('[role="option"][data-key="tool:takeoffs"]');
+      await p.until(
+        async () => new URL(await p.url()).pathname === "/takeoffs",
+        "Find opens View adoption",
+      );
+      expect(new URL(await p.url()).searchParams.get("thread")).toBe(CONVERSATION_THREADS.office);
+      expect(
+        new URL(await p.url()).searchParams.get("contextRadiusFt"),
+        "Find does not carry Fans' page fields into a different tool",
+      ).toBeNull();
+      await headTargets(CONVERSATION_THREADS.office);
+      await revealComposer();
+      expect(await draft()).toBe(message);
+      expect(await composerIdentity()).toBe(officeComposer);
+      expect(
+        network
+          .slice(requests)
+          .filter(
+            (event) =>
+              event.method === "POST" &&
+              event.url &&
+              /\/pe\/agent-sessions\/send$|\/scope\/|\/place$/.test(new URL(event.url).pathname),
+          ),
+        "ordinary tool navigation creates no chat, document admission or Work association",
+      ).toEqual([]);
+      const history = await p.send("Page.getNavigationHistory");
+      const savedIndex = history.entries.findIndex(
+        (entry: { id: number }) => entry.id === retainedEntry.id,
+      );
+      expect(savedIndex).toBeGreaterThanOrEqual(0);
+      expect(history.currentIndex).toBeGreaterThan(savedIndex);
+      for (let index = history.currentIndex - 1; index >= savedIndex; index--) {
+        const back = history.entries[index];
+        if (!back || new URL(back.url).origin !== base.origin)
+          throw Error("PRECONDITION: missing directory history entry");
+        await p.send("Page.navigateToHistoryEntry", { entryId: back.id });
+        await p.until(async () => {
+          const reached = await p.send("Page.getNavigationHistory");
+          return (
+            reached.entries[reached.currentIndex]?.id === back.id && (await p.url()) === back.url
+          );
+        }, "one directory history move settled");
+      }
+      await p.until(
+        async () => (await p.url()) === before,
+        "Back restores the exact prior tool Place",
+      );
+      expect(await currentPlaceId()).toBe(beforePlace);
+      expect(await draft()).toBe(message);
+      expect(await composerIdentity()).toBe(officeComposer);
+      expect(await workEvidence(seed.productHome)).toEqual(initial);
+      receipt.coverage.directory = {
+        thread: CONVERSATION_THREADS.office,
+        nativeTargets: [],
+        hostWrites: [],
+      };
+    });
     await step(
       "another conversation preserves the current tool and its selected Place",
       async () => {
