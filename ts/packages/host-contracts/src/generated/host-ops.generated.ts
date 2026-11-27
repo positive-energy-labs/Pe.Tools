@@ -10972,6 +10972,7 @@ export namespace RevitResolveReferences {
     export type RevitDataIssueSeverity = "Info" | "Warning" | "Error";
 
     export interface Response {
+      documentKey: string;
       referenceText: string;
       candidateCount: number;
       candidates: RevitAgentContextCandidate[];
