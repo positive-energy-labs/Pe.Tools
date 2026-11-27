@@ -103,6 +103,7 @@
   z-index: calc(var(--z-raised) + 1);
   translate: -50% 0;
   height: auto;
+  max-width: none;
   aspect-ratio: auto;
   border-width: 0;
   border-radius: 0;

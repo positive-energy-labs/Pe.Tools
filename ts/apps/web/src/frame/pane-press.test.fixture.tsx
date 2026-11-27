@@ -79,9 +79,17 @@ const chat = split(
   pane("threads"),
   pane("chat"),
 );
+// The owner's two-neighbours case: a tool whose end pane is folded, beside Pea's folded Threads.
+const tool = split(
+  "tool",
+  { axis: "h", sized: "end", size: 240, minSize: 160, minOtherSize: 160 },
+  pane("work"),
+  pane("rulings"),
+);
 const labelled = (label: string) => ({ label, purpose: label, draws: [], verbs: [] });
 
-function DockFixture({ toolsFolded }: { toolsFolded: boolean }) {
+function DockFixture({ mode }: { mode: string }) {
+  const toolsFolded = mode === "folded";
   const solution = solveFrame({
     tree: routeDock,
     measured: {
@@ -107,7 +115,19 @@ function DockFixture({ toolsFolded }: { toolsFolded: boolean }) {
           resizeReveal: "interaction",
         }}
         bodies={{
-          tools: (render) => render(<span>Sheet contents</span>, { ground: "sheet" }),
+          tools: (render) =>
+            mode === "neighbours"
+              ? render(
+                  <GraphLayoutView
+                    layout={tool}
+                    panes={{ work: labelled("Work"), rulings: labelled("Rulings") }}
+                    active={() => true}
+                    bodies={{ work: body, rulings: body }}
+                    state={{ panes: { rulings: { folded: true } }, onChange: noop }}
+                  />,
+                  { head: false, ground: "sheet", flush: true },
+                )
+              : render(<span>Sheet contents</span>, { ground: "sheet" }),
           pea: (render) =>
             render(
               <PaneFloorBoundary>
@@ -130,7 +150,7 @@ function DockFixture({ toolsFolded }: { toolsFolded: boolean }) {
 const dockMode = new URLSearchParams(location.search).get("dock");
 createRoot(document.getElementById("root")!).render(
   dockMode ? (
-    <DockFixture toolsFolded={dockMode === "folded"} />
+    <DockFixture mode={dockMode} />
   ) : (
     <main className="flex flex-col gap-4 p-4">
       <div>

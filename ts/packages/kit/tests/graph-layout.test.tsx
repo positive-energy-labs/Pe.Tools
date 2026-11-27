@@ -465,7 +465,7 @@ test("a lip press inside an open pane reaches no pane", () => {
     },
     dispatch,
   } as const;
-  const view = render(
+  render(
     <GraphLayoutView
       layout={layout}
       panes={panes}

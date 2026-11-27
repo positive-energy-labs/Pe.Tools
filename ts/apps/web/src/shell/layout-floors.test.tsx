@@ -218,6 +218,12 @@ for (const width of [900, 1280]) {
     expect(outer.style.getPropertyValue("--pane-size")).toBe(width < 916 ? "392px" : "628px");
     expect(outer.dataset.paneStacked).toBeUndefined();
     expect(changed).not.toHaveBeenCalled();
+    // A side with no rail cannot fold, so no seam offers it: only Rulings' glyph is drawn.
+    expect(
+      [...container.querySelectorAll('[data-slot="pane-aside"]')].map((b) =>
+        b.getAttribute("aria-label"),
+      ),
+    ).toEqual(["Fold Rulings"]);
   });
 }
 

@@ -711,7 +711,15 @@ export function PaneSplit({
                     aria-expanded
                     data-slot="pane-aside"
                     data-side={side}
-                    onClick={() => void move("unfold", () => state.fold(side))}
+                    onClick={(event) => {
+                      // A keyboard fold hands focus to the lip it made, not to the page.
+                      const focused = event.currentTarget === document.activeElement;
+                      void move("unfold", () => state.fold(side));
+                      if (focused)
+                        rootRef.current
+                          ?.querySelector<HTMLElement>(':scope > [data-slot="pane-lip"] button')
+                          ?.focus();
+                    }}
                     {...(id && piece(`aside:${id}-${side}`))}
                   />
                 )

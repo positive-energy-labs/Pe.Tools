@@ -198,11 +198,35 @@ test.each([
   },
 );
 
+test("a keyboard reaches the seam's glyph, Enter folds to the lip it focuses, Enter opens", async () => {
+  const key = async (key: string, code: string, windowsVirtualKeyCode: number) => {
+    for (const type of ["keyDown", "keyUp"] as const)
+      await page.send("Input.dispatchKeyEvent", {
+        type,
+        key,
+        code,
+        windowsVirtualKeyCode,
+        ...(type === "keyDown" && key === "Enter" ? { text: "\r" } : {}),
+      });
+  };
+  const focused = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label"));
+  for (let i = 0; i < 40 && (await focused()) !== "Fold Right"; i++) await key("Tab", "Tab", 9);
+  expect(await focused()).toBe("Fold Right");
+  await key("Enter", "Enter", 13);
+  await vi.waitFor(async () => expect(await focused()).toBe("Expand Right"));
+  await key("Enter", "Enter", 13);
+  await vi.waitFor(async () =>
+    expect(await page.evaluate(() => !!document.querySelector('[aria-label="Fold Right"]'))).toBe(
+      true,
+    ),
+  );
+});
+
 const dockCases = [526, 900, 1440].flatMap((width) =>
   (["open", "folded"] as const).map((mode) => ({ width, mode })),
 );
 
-async function openDock(width: number, mode: "open" | "folded") {
+async function openDock(width: number, mode: "open" | "folded" | "neighbours") {
   await page.send("Emulation.setDeviceMetricsOverride", {
     width,
     height: 640,
@@ -281,6 +305,55 @@ test.each(dockCases)(
       bottom: tool!.bottom,
     });
     expect(pea!.left - tool!.right).toBe(dock!.gutter);
+  },
+  15_000,
+);
+
+test.each([1440, 900, 526])(
+  "two lips side by side at %i px keep their edges, axes and titles clear of the seam between",
+  async (width) => {
+    await openDock(width, "neighbours");
+    const read = await page.evaluate(() => {
+      const box = (el: Element) => el.getBoundingClientRect();
+      const lips = ["Rulings", "Threads"].map((name) => {
+        const lip = document.querySelector(`[aria-label="Expand ${name}"]`)!;
+        return {
+          lip: box(lip),
+          glyph: box(lip.querySelector("svg")!),
+          title: box(lip.querySelector('[data-slot="pane-rail-title"]')!),
+        };
+      });
+      const asides = [...document.querySelectorAll('[data-slot="pane-aside"]')].map(box);
+      // The dock's own seam, not the tool's nested one.
+      const dock = document.querySelector(`[data-layout-split*='"route-dock"']`)!;
+      const seam = box(
+        [...dock.querySelectorAll('[role="separator"]')].find(
+          (el) => el.closest('[data-slot="pane-split"]') === dock,
+        )!,
+      );
+      const overlaps = (a: DOMRect, b: DOMRect) =>
+        a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      const centre = (r: DOMRect) => r.left + r.width / 2;
+      return {
+        // Rulings ends before the dock seam (its sheet keeps its body inset) and Threads starts
+        // where the seam ends: neither lip lies on the seam.
+        apart: [seam.left - lips[0]!.lip.right >= 0, lips[1]!.lip.left - seam.right],
+        widths: lips.map(({ lip }) => lip.width),
+        off: lips.flatMap(({ lip, glyph, title }) => [
+          Math.abs(centre(glyph) - centre(lip)),
+          Math.abs(centre(title) - centre(lip)),
+        ]),
+        covered: lips.some(({ title, glyph }) =>
+          [glyph, ...asides].some((mark) => overlaps(mark, title)),
+        ),
+        asidesOnSeam: asides.map((a) => Math.abs(centre(a) - centre(seam))),
+      };
+    });
+    expect(read.apart).toEqual([true, 0]);
+    expect(read.widths).toEqual([24, 24]);
+    for (const off of read.off) expect(off).toBeLessThanOrEqual(0.5);
+    expect(read.covered).toBe(false);
+    expect(read.asidesOnSeam).toEqual([0, 0]);
   },
   15_000,
 );
