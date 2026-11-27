@@ -29,11 +29,12 @@ type Fixture = {
   ghost(): { copies: number; visibility: string; drawn: boolean };
   sample(png: string, x: number, y: number): Promise<number[]>;
 };
-const S = <T>(read: (fixture: Fixture) => T | Promise<T>) =>
+const S = <T>(read: (fixture: Fixture, input: string) => T | Promise<T>, input = "") =>
   page.evaluate(
-    async (source) =>
-      (await (0, eval)(`(${source})`)((window as unknown as { S: Fixture }).S)) ?? null,
+    async (source, input) =>
+      (await (0, eval)(`(${source})`)((window as unknown as { S: Fixture }).S, input)) ?? null,
     read.toString(),
+    input,
   ) as Promise<T>;
 const press = async (x: number, y: number) => {
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"] as const)
@@ -123,9 +124,7 @@ test("a piece that leaves stays drawn for its move, with its canvas, and is neve
   const held = await S((s) => s.ghost());
   expect(held).toEqual({ copies: 2, visibility: "visible", drawn: true });
   const { data } = await page.send("Page.captureScreenshot", { format: "png" });
-  const [r, g, b] = await S<number[]>(
-    new Function("s", `return s.sample(${JSON.stringify(data)}, 750, 550)`) as never,
-  );
+  const [r, g, b] = await S((s, png) => s.sample(png, 750, 550), data);
   // The canvas's green, faded part way toward the white page: drawn by the compositor.
   expect(g!).toBeGreaterThan(r! + 40);
   expect(g!).toBeGreaterThan(b! + 40);
