@@ -1,3 +1,4 @@
+using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.Space;
 
 internal sealed record TessellatedElement(string DocumentKey, long Epoch, long ElementId);
@@ -35,7 +36,7 @@ internal static class GeometryLedger {
         }
     }
     internal static void Touch(Element element) {
-        var key = element.Document.GetDocumentKey();
+        var key = PeDocumentIdentity.KeyOf(element.Document).Value;
         var entry = new TessellatedElement(key, SpaceWorld.Epoch(element.Document), element.Id.Value());
         lock (Sync) {
             if (!Retained.TryGetValue(key, out var ids)) Retained[key] = ids = [];

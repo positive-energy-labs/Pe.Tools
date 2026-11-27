@@ -16,9 +16,9 @@ public sealed class ElementVersionDigestTests {
 
     [Test]
     public void Diff_sorts_elements_into_created_deleted_changed_and_unchanged_after_a_file_round_trip() {
-        var before = Digest("project:path:old.rvt",
+        var before = Digest("project:file:c:/old.rvt",
             Row(1, V1, 0), Row(2, V1, 0), Row(3, V1, 0), Row(4, V1, 0), Row(5, V1, null), Row(6, V1, null));
-        var after = Digest("project:path:new.rvt",
+        var after = Digest("project:file:c:/new.rvt",
             Row(1, V1, 0), // unchanged
             Row(3, V2, 5), // changed, box moved
             Row(4, V2, 0.005), // changed, box inside the tolerance

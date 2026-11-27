@@ -40,7 +40,7 @@ public sealed class SpaceGeometryLedgerLinksProofTests {
             source = null;
             host = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
             var link = Link(host);
-            var linkKey = link.GetLinkDocument()!.GetDocumentKey();
+            var linkKey = PeDocumentIdentity.KeyOf(link.GetLinkDocument()!).Value;
             var first = Read(host);
             Assert.That(first.NewlyTessellatedCount, Is.GreaterThan(0));
             var retained = GeometryLedger.Snapshot([linkKey]);
@@ -50,13 +50,14 @@ public sealed class SpaceGeometryLedgerLinksProofTests {
             host.SaveAs(hostPath);
             if (shared) {
                 other = RevitFamilyFixtureHarness.CreateProjectDocument(uiApplication.Application);
-                Assert.That(Link(other).GetLinkDocument()!.GetDocumentKey(), Is.EqualTo(linkKey));
+                Assert.That(PeDocumentIdentity.KeyOf(Link(other).GetLinkDocument()!).Value, Is.EqualTo(linkKey));
                 // No Space read: this host still keeps the shared native source loaded.
             }
             closed.Clear();
             Assert.That(host.Close(false), Is.True);
             host = null;
-            Assert.That(closed, Does.Not.Contain(linkKey), "The production tracker excludes linked documents.");
+            // beta.227 admits a loaded link; it closes with its last host and not before.
+            Assert.That(closed.Contains(linkKey), Is.EqualTo(!shared), "A link closes with its last host only.");
             if (shared) {
                 Assert.That(GeometryLedger.Snapshot([linkKey]), Is.EquivalentTo(retained),
                     "Closing one host must preserve the source held by another open host.");

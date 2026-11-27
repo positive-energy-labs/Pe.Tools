@@ -5,6 +5,7 @@ using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Schedules;
 using Serilog;
 using System.Diagnostics;
+using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.DocumentData.ProjectIndex;
 
@@ -300,7 +301,7 @@ public static class ProjectIndexCollector {
         ProjectBrowserCollectedIndex browserIndex,
         ProjectIndexPlacementIndex placementIndex
     ) => new(
-        new RevitAgentContextHandle(RevitAgentContextHandleKind.Schedule, document.GetDocumentKey(), schedule.ScheduleId, schedule.ScheduleUniqueId, schedule.Name, schedule.CategoryName),
+        new RevitAgentContextHandle(RevitAgentContextHandleKind.Schedule, PeDocumentIdentity.KeyOf(document).Value, schedule.ScheduleId, schedule.ScheduleUniqueId, schedule.Name, schedule.CategoryName),
         schedule.Name,
         schedule.CategoryName,
         schedule.IsTemplate,
@@ -331,12 +332,12 @@ public static class ProjectIndexCollector {
             schedulesByCategory.TryGetValue(categoryName, out var schedules);
             instancesByCategory.TryGetValue(categoryName, out var instanceCount);
             return new ProjectIndexCategoryEntry(
-                new RevitAgentContextHandle(RevitAgentContextHandleKind.Category, document.GetDocumentKey(), null, null, categoryName, categoryName),
+                new RevitAgentContextHandle(RevitAgentContextHandleKind.Category, PeDocumentIdentity.KeyOf(document).Value, null, null, categoryName, categoryName),
                 categoryName,
                 families?.Count ?? 0,
                 instanceCount,
                 schedules?.Count ?? 0,
-                includeHandles ? (schedules ?? []).Select(schedule => new RevitAgentContextHandle(RevitAgentContextHandleKind.Schedule, document.GetDocumentKey(), schedule.ScheduleId, schedule.ScheduleUniqueId, schedule.Name, schedule.CategoryName)).Take(maxSamples).ToList() : [],
+                includeHandles ? (schedules ?? []).Select(schedule => new RevitAgentContextHandle(RevitAgentContextHandleKind.Schedule, PeDocumentIdentity.KeyOf(document).Value, schedule.ScheduleId, schedule.ScheduleUniqueId, schedule.Name, schedule.CategoryName)).Take(maxSamples).ToList() : [],
                 [new RevitAgentContextProvenance(RevitAgentContextProvenanceKind.BrowserIndex, "Category indexed from placed families, schedules, and model instances.")]
             );
         })
@@ -355,13 +356,13 @@ public static class ProjectIndexCollector {
             .OrderBy(schedule => schedule.Name, IgnoreCase)
             .ToList();
         return new ProjectIndexFamilyEntry(
-            new RevitAgentContextHandle(RevitAgentContextHandleKind.Family, document.GetDocumentKey(), family.FamilyId, family.FamilyUniqueId, family.FamilyName, family.CategoryName),
+            new RevitAgentContextHandle(RevitAgentContextHandleKind.Family, PeDocumentIdentity.KeyOf(document).Value, family.FamilyId, family.FamilyUniqueId, family.FamilyName, family.CategoryName),
             family.FamilyName,
             family.CategoryName,
             family.TypeCount,
             family.PlacedInstanceCount,
             schedules.Count,
-            includeHandles ? schedules.Select(schedule => new RevitAgentContextHandle(RevitAgentContextHandleKind.Schedule, document.GetDocumentKey(), schedule.ScheduleId, schedule.ScheduleUniqueId, schedule.Name, schedule.CategoryName)).Take(maxSamples).ToList() : [],
+            includeHandles ? schedules.Select(schedule => new RevitAgentContextHandle(RevitAgentContextHandleKind.Schedule, PeDocumentIdentity.KeyOf(document).Value, schedule.ScheduleId, schedule.ScheduleUniqueId, schedule.Name, schedule.CategoryName)).Take(maxSamples).ToList() : [],
             [new RevitAgentContextProvenance(RevitAgentContextProvenanceKind.BrowserIndex, "Family indexed from loaded-family catalog and linked to schedules by visible family/category facts.")]
         );
     }
@@ -472,7 +473,7 @@ public static class ProjectIndexCollector {
 
     private static RevitAgentContextHandle CreateHandle(Document document, Element element, RevitAgentContextHandleKind kind, string label) => new(
         kind,
-        document.GetDocumentKey(),
+        PeDocumentIdentity.KeyOf(document).Value,
         element.Id.Value(),
         element.UniqueId,
         label,

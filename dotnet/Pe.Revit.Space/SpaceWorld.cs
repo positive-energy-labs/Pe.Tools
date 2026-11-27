@@ -23,7 +23,7 @@ public static class SpaceWorld {
                 var host = tracked.Resolve();
                 using var links = new FilteredElementCollector(host).OfClass(typeof(RevitLinkInstance));
                 GeometryLedger.Sources(tracked.Key.Value, links.Cast<RevitLinkInstance>()
-                    .Select(link => link.GetLinkDocument()).OfType<Document>().Select(doc => doc.GetDocumentKey()));
+                    .Select(link => link.GetLinkDocument()).OfType<Document>().Select(doc => PeDocumentIdentity.KeyOf(doc).Value));
             }
             GeometryLedger.Closed(key.Value);
         };
@@ -37,20 +37,13 @@ public static class SpaceWorld {
     }
 
     /// <summary>The one key for in-memory state of an open document: the key the tracker's Closed and KeyChanged
-    /// events carry. State stored under GetDocumentKey was never removed and a reopen reused it
-    /// (DocumentCacheKeyProofTests).</summary>
-    // FOOTGUN: the SDK refuses linked documents, and names none without its authority. Those fall back to
-    // GetDocumentKey; a link's state then lives for the process, as GeometryLedger's link sources are released
-    // by their last host and not by a close event. World.HostDocumentKey and evidence keys stay GetDocumentKey.
-    internal static string OpenKey(Document document) =>
-        PeDocumentIdentity.TryGetOpenId(document, out var openId) && PeDocumentIdentity.TryGetKey(openId, out var key)
-            ? key
-            : document.GetDocumentKey();
+    /// events carry (DocumentCacheKeyProofTests). A loaded link has one too, so its state leaves with its last host.</summary>
+    internal static string OpenKey(Document document) => PeDocumentIdentity.KeyOf(document).Value;
 
     /// <summary>Explicit whole-model geometry door for scripts and Pods. Cold Chadds costs 220 s and +9.4 GiB;
     /// native geometry remains until document close. Prefer scoped reads for smaller questions.</summary>
     public static World Prepare(Document document) {
-        var world = new World(document.GetDocumentKey(), Epoch(document));
+        var world = new World(PeDocumentIdentity.KeyOf(document).Value, Epoch(document));
         world.BuildAll(document);
         LinkedGeometryStore.Prune();
         return world;
@@ -66,14 +59,14 @@ public static class SpaceWorld {
     ///     2.75 M triangles, and no default question asks for Curve2D.
     /// </summary>
     public static World Prepare(Document document, Aabb scope, IReadOnlyList<XYZ[]>? reach = null, bool curves = false) {
-        var world = new World(document.GetDocumentKey(), Epoch(document), scope, curves);
+        var world = new World(PeDocumentIdentity.KeyOf(document).Value, Epoch(document), scope, curves);
         world.BuildWithin(document, reach ?? [scope.Corners()]);
         LinkedGeometryStore.Prune();
         return world;
     }
 
     internal static World SceneSources(Document document) {
-        var world = new World(document.GetDocumentKey(), Epoch(document));
+        var world = new World(PeDocumentIdentity.KeyOf(document).Value, Epoch(document));
         world.InitializeSources(document);
         return world;
     }
@@ -106,7 +99,7 @@ public static class SpaceWorld {
             var worksets = doc is null ? "unloaded" : string.Join(",", new FilteredWorksetCollector(doc)
                 .OfKind(WorksetKind.UserWorkset).ToWorksets().OrderBy(w => w.Id.IntegerValue)
                 .Select(w => $"{w.Id.IntegerValue}:{w.IsOpen}"));
-            return $"{link.UniqueId}:{link.GetTypeId()}:{doc?.GetDocumentKey()}:{worksets}";
+            return $"{link.UniqueId}:{link.GetTypeId()}:{(doc is null ? null : PeDocumentIdentity.KeyOf(doc).Value)}:{worksets}";
         }));
         lock (Sync) {
             var state = State(OpenKey(host));
@@ -169,7 +162,7 @@ public sealed class World {
             new SourceRevision(RevisionKind.Observed, SpaceWorld.Epoch(p.Doc), Version(p.Doc), null), Matrix(p.Transform), SceneSourceState.Loaded))
             .Concat(this._unread.Select(p => new SourceObservation(new Placement(this.HostDocumentKey, p.UniqueId), null,
                 new SourceRevision(RevisionKind.Unavailable, null, null, RevisionUnavailableReason.SourceUnread), Matrix(p.Transform), p.State))).ToArray();
-        // Host rows are keyed as the tracker closes them; the sources under each stay GetDocumentKey, as Retained is.
+        // Host rows and the sources under each speak the key the tracker closes them by.
         GeometryLedger.Sources(SpaceWorld.OpenKey(host), this._partitions.Select(p => p.DocumentKey));
         this.BuiltUtc = DateTime.UtcNow;
     }

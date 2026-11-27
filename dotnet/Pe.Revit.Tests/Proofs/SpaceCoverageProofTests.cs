@@ -1,4 +1,5 @@
 using Pe.Revit.Space;
+using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Tests;
 
@@ -55,7 +56,7 @@ public sealed class SpaceCoverageProofTests {
                 ElementTransformUtils.MoveElement(document, second.Id, new XYZ(4, 0, 0));
                 transaction.Commit();
             }
-            var filter = new Filter(Exclusions: [new(document.GetDocumentKey(), new(document.GetDocumentKey(), null), host.UniqueId)]);
+            var filter = new Filter(Exclusions: [new(PeDocumentIdentity.KeyOf(document).Value, new(PeDocumentIdentity.KeyOf(document).Value, null), host.UniqueId)]);
             var census = Verbs.Census(document, new Aabb(-1, -1, -1, 8, 4, 4), filter);
             Assert.That(census.Top.Select(t => t.Handle.LinkInstanceUniqueId), Is.EquivalentTo(new[] { first.UniqueId, second.UniqueId }));
             Assert.That(census.Evidence.Sources.Count, Is.EqualTo(3));

@@ -1,3 +1,4 @@
+using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.Space;
 
 /// <summary>One operation's source triangles, tags, and query tree.</summary>
@@ -14,7 +15,7 @@ internal sealed class Partition {
         this.LinkInstanceId = linkInstanceId;
         this.LinkInstanceUniqueId = linkInstanceUniqueId;
         this.Transform = transform;
-        this.DocumentKey = doc.GetDocumentKey();
+        this.DocumentKey = PeDocumentIdentity.KeyOf(doc).Value;
         this.Placement = new Placement(this.DocumentKey, linkInstanceUniqueId);
         this.Bvh = Bvh.Build([]);
         this._store = generation is null ? null : LinkedGeometryStore.For(doc, linkInstanceId, transform, generation);

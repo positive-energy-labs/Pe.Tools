@@ -11,6 +11,7 @@ using System.Text;
 using Pe.Shared.RevitData.Ducts;
 using Pe.Shared.RevitData.Serialization;
 using Pe.Shared.RevitData.Takeoffs;
+using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Tests;
 
@@ -209,7 +210,7 @@ public sealed class OwnerBlobRoundTripTests {
             var notices = Path.Combine(isolated.Root, ProductPathNames.StoredNoticesFileName);
             var notice = JObject.Parse(File.ReadLines(notices).Single());
             Assert.That(notice.Value<string>("sha256"), Is.EqualTo(evidence.RawUtf8Sha256));
-            Assert.That(notice.Value<string>("documentKey"), Is.EqualTo(document.GetDocumentKey()));
+            Assert.That(notice.Value<string>("documentKey"), Is.EqualTo(PeDocumentIdentity.KeyOf(document).Value));
         } finally {
             RevitFamilyFixtureHarness.CloseDocument(document);
         }
@@ -477,7 +478,7 @@ public sealed class OwnerBlobRoundTripTests {
                 Assert.That(applied.Writes.Single(w => w.Kind == "store").Outcome, Is.EqualTo("written"));
                 Assert.That(NoticeCount(), Is.EqualTo(2));
                 var places = File.ReadLines(notices).Select(line => (string?)JObject.Parse(line)["place"]).ToList();
-                Assert.That(places, Is.EquivalentTo(new[] { $"{document.GetDocumentKey()} / {owner.Owner}", $"{other.GetDocumentKey()} / {owner.Owner}" }));
+                Assert.That(places, Is.EquivalentTo(new[] { $"{PeDocumentIdentity.KeyOf(document).Value} / {owner.Owner}", $"{PeDocumentIdentity.KeyOf(other).Value} / {owner.Owner}" }));
                 Assert.That(Directory.GetFiles(recovery), Is.EqualTo(new[] { backup }));
             } finally {
                 RevitFamilyFixtureHarness.CloseDocument(other);

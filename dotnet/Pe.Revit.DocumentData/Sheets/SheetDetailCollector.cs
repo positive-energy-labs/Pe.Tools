@@ -1,5 +1,6 @@
 using Pe.Revit.DocumentData.ProjectBrowser;
 using Pe.Shared.RevitData;
+using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.DocumentData.Sheets;
 
@@ -259,7 +260,7 @@ public static class SheetDetailCollector {
 
     private static RevitAgentContextHandle CreateHandle(Document document, Element element, RevitAgentContextHandleKind kind, string label, string? categoryName) => new(
         kind,
-        document.GetDocumentKey(),
+        PeDocumentIdentity.KeyOf(document).Value,
         element.Id.Value(),
         element.UniqueId,
         label,

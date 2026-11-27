@@ -3,6 +3,7 @@ using Newtonsoft.Json.Linq;
 using Pe.Shared.Product;
 using Pe.Shared.RevitData.Serialization;
 using Pe.Shared.StorageRuntime;
+using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Parameters;
 
@@ -86,7 +87,7 @@ public static class OwnerBlobStore {
             if (parameter.IsReadOnly)
                 throw new InvalidOperationException($"'{owner.Name}' is read-only.");
             StoredFile.KeepModelRecord(RecoveryStateOverride.Value ?? ProductRuntimeLayout.Current.State.RootPath,
-                replacement.Owner, document.GetDocumentKey(), replacedRaw, replacement.Reason);
+                replacement.Owner, PeDocumentIdentity.KeyOf(document).Value, replacedRaw, replacement.Reason);
         }, replacing) is not { } text) return false;
         if (parameter.IsReadOnly)
             throw new InvalidOperationException($"'{owner.Name}' is read-only.");
