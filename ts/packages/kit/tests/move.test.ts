@@ -3,13 +3,12 @@ import {
   boxTransform,
   flightPose,
   moved,
-  parseInset,
-  revealInset,
+  revealFrames,
   type Drawing,
 } from "../src/components/lang/move-pose";
 
 const last = { x: 100, y: 50, w: 400, h: 300 };
-const still: Drawing = { matrix: { a: 1, d: 1, e: 0, f: 0 }, clip: null, base: 0 };
+const still: Drawing = { matrix: { a: 1, d: 1, e: 0, f: 0 }, base: 0 };
 
 test("a box flight is drawn at its landing box translated and scaled by its transform", () => {
   const drawing = { ...still, matrix: { a: 0.5, d: 0.25, e: -40, f: 20 } };
@@ -22,10 +21,9 @@ test("a slide flight counts only the translation on top of the piece's own trans
   expect(flightPose("slide", last, drawing)).toEqual({ ...last, x: 220 });
 });
 
-test("a reveal flight is drawn at the part of its box its clip leaves", () => {
-  const drawing = { ...still, clip: [10, 20, 30, 40] as const };
-  expect(flightPose("reveal", last, drawing)).toEqual({ x: 140, y: 60, w: 340, h: 260 });
-  expect(flightPose("reveal", last, still)).toEqual(last);
+test("a reveal flight is drawn as its box moved by its transform; a fade at its box", () => {
+  const drawing = { ...still, matrix: { a: 0.5, d: 0.25, e: -40, f: 20 } };
+  expect(flightPose("reveal", last, drawing)).toEqual({ x: 60, y: 70, w: 200, h: 75 });
   expect(flightPose("fade", last, { ...still, matrix: { a: 2, d: 2, e: 9, f: 9 } })).toEqual(last);
 });
 
@@ -40,22 +38,41 @@ test("a box transform drawn on the landing box puts it back where it flew from",
   );
 });
 
-test("a reveal starts clipped to its home and never clips outside its own box", () => {
-  // The home is the strip along the top of the box: the sheet unrolls down out of it.
-  expect(revealInset({ x: 0, y: 40, w: 900, h: 30 }, last)).toBe("0px 0px 280px 0px");
-  expect(revealInset({ x: 120, y: 60, w: 50, h: 40 }, last)).toBe("10px 330px 250px 20px");
-  // The inset drawn back through the flight's pose is the home's part of the box.
-  const clip = parseInset(`inset(${revealInset({ x: 120, y: 60, w: 50, h: 40 }, last)})`);
-  expect(flightPose("reveal", last, { ...still, clip })).toEqual({ x: 120, y: 60, w: 50, h: 40 });
+/** One keyframe's `translate(x, y) scale(sx, sy)` or `scale(sx, sy) translate(x, y)` as numbers. */
+const numbers = (transform: string) => transform.match(/-?[\d.e+-]+(?=px|,|\))/g)!.map(Number);
+
+test("a reveal is first drawn as its home and lands as its own box", () => {
+  const home = { x: 120, y: 60, w: 50, h: 40 };
+  const { box } = revealFrames(home, last);
+  const [x, y, sx, sy] = numbers(box[0]!);
+  expect(
+    flightPose("reveal", last, { ...still, matrix: { a: sx!, d: sy!, e: x!, f: y! } }),
+  ).toEqual(home);
+  expect(numbers(box.at(-1)!)).toEqual([0, 0, 1, 1]);
 });
 
-test("a computed clip reads as four insets in CSS shorthand order", () => {
-  expect(parseInset("inset(5px)")).toEqual([5, 5, 5, 5]);
-  expect(parseInset("inset(5px 6px)")).toEqual([5, 6, 5, 6]);
-  expect(parseInset("inset(1px 2px 3px)")).toEqual([1, 2, 3, 2]);
-  expect(parseInset("inset(1.5px 2px 3px 4px)")).toEqual([1.5, 2, 3, 4]);
-  expect(parseInset("none")).toBeNull();
-  expect(parseInset("circle(10px)")).toBeNull();
+test("at every keyframe a reveal's content is drawn exactly where it is laid out", () => {
+  const { box, content } = revealFrames({ x: 0, y: 40, w: 900, h: 30 }, last);
+  expect(box).toHaveLength(content.length);
+  box.forEach((frame, index) => {
+    const [x, y, sx, sy] = numbers(frame);
+    const [ix, iy, tx, ty] = numbers(content[index]!);
+    // A content point p (from the box's corner) is drawn at T(x,y) S(sx,sy) S(ix,iy) T(tx,ty) p.
+    for (const [px, py] of [
+      [0, 0],
+      [37, 210],
+      [400, 300],
+    ] as const) {
+      expect(x! + sx! * ix! * (px + tx!), `x at ${index}`).toBeCloseTo(px, 6);
+      expect(y! + sy! * iy! * (py + ty!), `y at ${index}`).toBeCloseTo(py, 6);
+    }
+  });
+});
+
+test("a home with no size still yields finite keyframes", () => {
+  const { content } = revealFrames({ x: 100, y: 50, w: 0, h: 0 }, last);
+  for (const frame of content)
+    for (const value of numbers(frame)) expect(Number.isFinite(value)).toBe(true);
 });
 
 test("a piece moved by less than half a pixel holds still", () => {

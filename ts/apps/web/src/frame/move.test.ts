@@ -25,6 +25,7 @@ type Fixture = {
   move(next: object): void;
   later(next: object, kind?: "landed" | "stayed"): Promise<{ x: number; animations: number }>;
   rect(id: string): Rect;
+  drawn(id: string): Rect;
   flights(): Flight[];
   ghost(): { copies: number; visibility: string; drawn: boolean };
   sample(png: string, x: number, y: number): Promise<number[]>;
@@ -152,23 +153,34 @@ test("every flight animates transform, opacity and clip-path only", async () => 
 test("a piece with a home reveals out of its home's box", async () => {
   await S((s) => s.pace(100_000));
   await S((s) => s.move({ open: true }));
-  const sheet = await S((s) => s.rect("sheet"));
   // Read the flight's first frame itself, not wherever a loaded machine has carried it since.
-  const clip = await page.evaluate(() => {
+  await page.evaluate(() => {
     for (const flight of document.getAnimations()) {
       flight.pause();
       flight.currentTime = 0;
     }
-    return getComputedStyle(document.querySelector('[data-piece="sheet"]')!).clipPath;
+    return null;
   });
-  const [t = 0, r = 0, b = 0, l = 0] = /inset\(([^)]*)\)/
-    .exec(clip)![1]!
-    .split(/\s+/)
-    .map(parseFloat);
+  const drawn = await S((s) => s.drawn("sheet"));
   // The sheet (300,150 400x300) is first drawn as exactly the card it rises out of (320,200 120x40).
-  const drawn = { x: sheet.x + l, y: sheet.y + t, w: sheet.w - l - r, h: sheet.h - t - b };
   for (const [key, value] of Object.entries({ x: 320, y: 200, w: 120, h: 40 }))
     expect(drawn[key as keyof Rect], key).toBeCloseTo(value, 0);
+});
+
+test("a press inside a revealing piece lands on what is drawn there, and never past it", async () => {
+  await S((s) => (s.pace(10_000), s.move({ open: true })));
+  await sleep(2500);
+  const drawn = await S((s) => s.drawn("sheet"));
+  // Partway out of the card (120 wide) toward the sheet (400 wide).
+  expect(drawn.w).toBeGreaterThan(190);
+  expect(drawn.w).toBeLessThan(380);
+  // "Near" (440..520, 250..290) is drawn now; "Far" (670..690, 420..440) is not yet.
+  expect(drawn.x + drawn.w).toBeGreaterThan(520);
+  expect(drawn.y + drawn.h).toBeGreaterThan(290);
+  expect(drawn.x + drawn.w).toBeLessThan(670);
+  await press(480, 270);
+  await press(680, 430);
+  expect(await S((s) => s.presses)).toEqual(["sheet"]);
 });
 
 test("a change that commits later starts its flight from the pose seen at the press", async () => {

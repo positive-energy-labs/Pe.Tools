@@ -1,13 +1,5 @@
 import { flushSync } from "react-dom";
-import {
-  boxTransform,
-  flightPose,
-  moved,
-  parseInset,
-  revealInset,
-  type Rect,
-  type Travel,
-} from "./move-pose";
+import { boxTransform, flightPose, moved, revealFrames, type Rect, type Travel } from "./move-pose";
 
 import "./motion.css";
 
@@ -101,7 +93,8 @@ function play(name: Move, way: MoveWay | undefined, first: Map<string, Seen>) {
   // Every commit plays: a newer move takes every piece over from where it is drawn.
   playing?.("retargeted");
   for (const flight of flights.values())
-    for (const animation of flight.el.getAnimations()) if (animation.id === TAG) animation.cancel();
+    for (const animation of flight.el.getAnimations({ subtree: true }))
+      if (animation.id === TAG) animation.cancel();
   flights.clear();
   const root = document.documentElement;
   root.dataset.move = name;
@@ -170,9 +163,21 @@ function fly(name: Move, now: Map<string, HTMLElement>, first: Map<string, Seen>
     if (travel === "fade" ? was !== undefined : !moved(from, last)) continue;
     let base = 0;
     if (travel === "fade") run(el, { opacity: [0, 1] });
-    else if (travel === "reveal")
-      run(el, { clipPath: [`inset(${revealInset(from, last)})`, "inset(0px 0px 0px 0px)"] });
-    else if (travel === "slide") {
+    else if (travel === "reveal") {
+      // Not a growing clip-path: Chrome hit-tests a running composited clip-path flight at its
+      // first keyframe, not where it is drawn, so its content could not be pressed until it
+      // landed. The box grows out of its home under a held clip, and every child is drawn still
+      // by the inverse: the same picture, on transforms the hit test follows.
+      const corners = [...el.children].map((child) => {
+        const at = rectOf(child);
+        return `${last.x - at.x}px ${last.y - at.y}px`;
+      });
+      const { box, content } = revealFrames(from, last);
+      run(el, { transformOrigin: ["0 0", "0 0"], transform: box, clipPath: [INSET, INSET] });
+      [...el.children].forEach((child, index) =>
+        run(child, { transformOrigin: [corners[index]!, corners[index]!], transform: content }),
+      );
+    } else if (travel === "slide") {
       // The slide composes onto the piece's own transform, which the commit may have changed.
       const own = getComputedStyle(el).transform;
       const rest = own === "none" ? "" : own;
@@ -228,6 +233,7 @@ const durationOf = (name: Move) => {
 };
 
 const TAG = "pe-move";
+const INSET = "inset(0px)";
 const pieces = () => [...document.querySelectorAll<HTMLElement>("[data-piece]")];
 const drawn = (el: HTMLElement) => el.checkVisibility({ visibilityProperty: true });
 const travelOf = (el: HTMLElement) => (el.dataset.pieceTravel ?? "box") as Travel;
@@ -253,14 +259,12 @@ function flying(id: string, el: HTMLElement) {
 }
 
 /** Where a piece is drawn now. A piece in flight is drawn at its landing box moved by the flight's
- *  current transform or clip, which stays true after a commit moved its box. */
+ *  current transform, which stays true after a commit moved its box. */
 function poseOf(id: string, el: HTMLElement): Rect {
   const flight = flying(id, el);
   if (!flight) return rectOf(el);
-  const style = getComputedStyle(el);
   return flightPose(flight.travel, flight.last, {
-    matrix: matrixOf(style.transform),
-    clip: parseInset(style.clipPath),
+    matrix: matrixOf(getComputedStyle(el).transform),
     base: flight.base,
   });
 }

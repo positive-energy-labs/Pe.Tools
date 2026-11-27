@@ -47,7 +47,15 @@ function Page() {
         <div
           {...piece("sheet", { travel: "reveal", home: "card" })}
           style={{ ...at(300, 150, 400, 300), background: "blue" }}
-        />
+        >
+          {/* Near the card it rises from, and in the far corner it reaches last. */}
+          <button style={at(140, 100, 80, 40)} onClick={() => presses.push("sheet")}>
+            Near
+          </button>
+          <button style={at(370, 270, 20, 20)} onClick={() => presses.push("sheet-far")}>
+            Far
+          </button>
+        </div>
       )}
       <div
         {...piece("ghost", { travel: "fade", hidden: !state.ghost })}
@@ -99,6 +107,15 @@ const S = {
       }).then((end) => ended.push(end));
     }),
   rect,
+  /** Where a piece is drawn: its box as transformed now, less its clip. */
+  drawn: (id: string) => {
+    const el = document.querySelector<HTMLElement>(`[data-piece="${id}"]`)!;
+    const { x, y, w, h } = rect(id);
+    const scale = w / el.offsetWidth;
+    const inset = /inset\(([^)]*)\)/.exec(getComputedStyle(el).clipPath)?.[1]?.split(/\s+/) ?? [];
+    const [t = 0, r = t, b = t, l = r] = inset.map((part) => parseFloat(part) * scale);
+    return { x: x + l, y: y + t, w: w - l - r, h: h - t - b };
+  },
   /** The running flights: each piece's animated properties. */
   flights: () => moving().map((animation) => properties(animation)),
   ghost: () => {
