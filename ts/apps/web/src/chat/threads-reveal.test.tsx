@@ -23,9 +23,21 @@ vi.mock("../routes/__root", async () => {
   return { Route: createRootRoute() };
 });
 vi.mock("#/navigation/surface-host", () => ({ useSurfaceHost: () => ({ surface: "web" }) }));
-vi.mock("#/workbench/thread-work", () => ({
-  useThreadWorks: () => ({ snapshot: null, of: new Map() }),
-  partialWork: () => null,
+vi.mock("#/workbench/thread-work", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("#/workbench/thread-work")>()),
+  useThreadWorks: () => ({
+    snapshot: null,
+    of: new Map([
+      [
+        "office",
+        {
+          threadId: "office",
+          documents: [{ id: "doc-a", name: "A.rvt", availability: "open" }],
+          works: [],
+        },
+      ],
+    ]),
+  }),
 }));
 vi.mock("#/workbench/session-reading", async () => {
   const { DateTime } = await import("effect");
@@ -112,4 +124,11 @@ test("picking a thread while the chat pane is folded reveals the chat pane", asy
   fireEvent.click(screen.getByRole("option", { name: /Office model/ }));
   await waitFor(() => expect(router.state.location.search.thread).toBe("office"));
   expect(draft.closest(".hidden"), "the picked thread's chat pane is shown").toBeNull();
+});
+
+test("a document-backed roster row displays its session title", async () => {
+  await mount();
+  fireEvent.click(screen.getByRole("button", { name: "Expand threads" }));
+  const row = screen.getByRole("option", { name: /Office model/ });
+  expect(row.textContent).toContain("Office model");
 });

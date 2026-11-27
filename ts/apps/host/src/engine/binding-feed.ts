@@ -26,7 +26,9 @@ export function makeBindingFeed() {
           ])
         : event.kind === "claude-tool"
           ? JSON.stringify([event.kind, event.processThread, event.toolUse])
-          : JSON.stringify([event.kind, event.thread]);
+          : event.kind === "codex-native-child"
+            ? JSON.stringify([event.kind, event.codex.thread, event.codex.turn])
+            : JSON.stringify([event.kind, event.thread]);
     replay.delete(key);
     replay.set(key, event);
     if (replay.size > 8192) replay.delete(replay.keys().next().value!);
@@ -116,8 +118,34 @@ export class BindingProjection {
       kind: "run",
       ref: { thread: this.session, turn: run.id },
       phase: phase(run.status),
-      ...(codexThread && codexTurn ? { codex: { thread: codexThread, turn: codexTurn } } : {}),
+      ...(codexThread && codexTurn && turn
+        ? { codex: { thread: codexThread, turn: codexTurn }, providerTurnId: turn.id }
+        : {}),
     });
+  }
+
+  private nativeChildTurn(turn: ProviderTurn) {
+    // T3 links the initial native subagent turn to the spawning provider turn. A later
+    // child turn can run under a different parent, so it cannot reuse the spawn link.
+    if (turn.runAttemptId !== null || turn.ordinal !== 1) return;
+    const thread = this.nativeThreads.get(turn.providerThreadId);
+    const parentTurn = thread?.forkedFrom?.providerTurnId;
+    const nativeThread = thread?.nativeThreadRef;
+    const nativeTurn = turn.nativeTurnRef;
+    if (
+      thread?.appThreadId === this.session &&
+      parentTurn &&
+      nativeThread?.driver === "codex" &&
+      nativeThread.nativeId &&
+      nativeTurn?.driver === "codex" &&
+      nativeTurn.nativeId
+    )
+      this.publish({
+        kind: "codex-native-child",
+        thread: this.session,
+        parentTurn,
+        codex: { thread: nativeThread.nativeId, turn: nativeTurn.nativeId },
+      });
   }
 
   load(projection: Projection) {
@@ -130,7 +158,10 @@ export class BindingProjection {
     for (const record of projection.subagents) this.subagent(record);
     for (const record of projection.attempts) this.attempts.set(record.id, record);
     for (const record of projection.providerThreads) this.nativeThreads.set(record.id, record);
-    for (const record of projection.providerTurns) this.nativeTurns.set(record.id, record);
+    for (const record of projection.providerTurns) {
+      this.nativeTurns.set(record.id, record);
+      this.nativeChildTurn(record);
+    }
     for (const run of projection.runs) {
       this.runs.set(run.id, run);
       this.run(run);
@@ -173,11 +204,15 @@ export class BindingProjection {
       case "provider-thread.updated": {
         const thread = yield* Schema.decodeUnknownEffect(Wire.ProviderThread)(payload);
         this.nativeThreads.set(thread.id, thread);
+        if (thread.forkedFrom?.providerTurnId)
+          for (const turn of this.nativeTurns.values())
+            if (turn.providerThreadId === thread.id) this.nativeChildTurn(turn);
         break;
       }
       case "provider-turn.updated": {
         const turn = yield* Schema.decodeUnknownEffect(Wire.ProviderTurn)(payload);
         this.nativeTurns.set(turn.id, turn);
+        this.nativeChildTurn(turn);
         const attempt = turn.runAttemptId ? this.attempts.get(turn.runAttemptId) : undefined;
         const run = attempt ? this.runs.get(attempt.runId) : undefined;
         if (run) this.run(run, turn);

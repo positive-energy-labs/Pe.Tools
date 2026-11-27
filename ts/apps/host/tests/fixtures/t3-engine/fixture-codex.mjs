@@ -53,7 +53,7 @@ async function connectPea() {
   return client;
 }
 
-async function writeWork(thread, turn, input) {
+async function writeWork(thread, { id: turn }, input) {
   const client = await (peaClient ??= connectPea());
   const _meta = { "x-codex-turn-metadata": { thread_id: thread, turn_id: turn } };
   const read = await client.callTool({ name: "pe_find", arguments: {}, _meta });
@@ -64,6 +64,30 @@ async function writeWork(thread, turn, input) {
     _meta,
   });
   return result.content.find(({ type }) => type === "text")?.text ?? JSON.stringify(result);
+}
+
+async function nativeWrite(threadId, turn, input) {
+  const agentThreadId = randomUUID();
+  const item = {
+    id: randomUUID(),
+    type: "subAgentActivity",
+    kind: "started",
+    agentThreadId,
+    agentPath: "/root/fixture",
+  };
+  notify(threadId, "item/started", { turnId: turn.id, item, startedAtMs: Date.now() });
+  const childTurn = { ...turn, id: randomUUID() };
+  notify(agentThreadId, "turn/started", { turn: childTurn });
+  try {
+    return await writeWork(agentThreadId, childTurn, input);
+  } finally {
+    notify(agentThreadId, "turn/completed", { turn: { ...childTurn, status: "completed" } });
+    notify(threadId, "item/completed", {
+      turnId: turn.id,
+      item: { ...item, kind: "completed" },
+      completedAtMs: Date.now(),
+    });
+  }
 }
 const fixtureImage =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
@@ -224,15 +248,17 @@ for await (const line of createInterface({ input: process.stdin })) {
       activeTurns.set(threadId, turn);
       reply({ turn });
       notify(threadId, "turn/started", { turn });
-      const write = params.input?.find(({ text }) => text?.startsWith("fixture-write "))?.text;
+      const write = params.input?.find(({ text }) =>
+        /^fixture-(native-)?write /.test(text ?? ""),
+      )?.text;
       if (!params.input?.some(({ text }) => text?.includes("Keep running")))
         setTimeout(async () => {
           if (activeTurns.get(threadId)?.id !== turn.id) return;
           const text = write
-            ? await writeWork(
+            ? await (write.startsWith("fixture-native-write ") ? nativeWrite : writeWork)(
                 threadId,
-                turn.id,
-                JSON.parse(write.slice("fixture-write ".length)),
+                turn,
+                JSON.parse(write.slice(write.indexOf(" ") + 1)),
               ).catch((error) => `Fixture MCP failed: ${error.message}`)
             : params.input?.some(({ type, url }) => type === "image" && url === fixtureImage)
               ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
