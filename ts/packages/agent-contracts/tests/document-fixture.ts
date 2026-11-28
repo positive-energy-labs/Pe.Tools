@@ -1,15 +1,18 @@
 import { documentKeyCodec, type DocumentKey, type OpenFence } from "../src/document-key.ts";
 
-type FixtureRef = { readonly session?: string; readonly openId: string };
+/**
+ * Synthetic SDK identity for a test document. The label is the whole key: it never encodes a
+ * session or an openId, so one fixture document keeps its key across a simulated reopen.
+ */
+export const fixtureDocumentKey = (label: string): DocumentKey => documentKeyCodec.decode(label);
 
-/** Synthetic SDK identity for test documents. */
-export const fixtureDocumentKey = (fixture: string | FixtureRef): DocumentKey =>
-  documentKeyCodec.decode(
-    typeof fixture === "string" ? fixture : `fixture:${fixture.session ?? ""}/${fixture.openId}`,
-  );
-
-export const fixtureFence = ({ session, openId }: FixtureRef): OpenFence => ({
-  incarnationId: session ?? "test-revit",
+/** One open lifetime. A simulated reopen passes a new openId (and incarnation after a restart). */
+export const fixtureFence = ({
+  incarnationId = "test-revit",
   openId,
-  keyEpoch: 0,
-});
+  keyEpoch = 0,
+}: {
+  readonly incarnationId?: string;
+  readonly openId: string;
+  readonly keyEpoch?: number;
+}): OpenFence => ({ incarnationId, openId, keyEpoch });

@@ -1,4 +1,4 @@
-import { documentKeySchema } from "./document-key.ts";
+import { documentKeySchema, type DocumentKey } from "./document-key.ts";
 import { holdingsReadingSchema } from "./holdings-reading.ts";
 import { workAdmissionSchema, workFeedFailureSchema } from "./work-journal-door.ts";
 import type { HeldElement, ProcessIdentity } from "@pe/host-contracts/pe-revit-contract";
@@ -17,7 +17,7 @@ export { shellActSchema, shellActResultSchema } from "./shell-state.ts";
 import { appliedScopeSchema } from "./families.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
 import { workKey, workKeySchema } from "./route-state.ts";
-import { addressSchema, documentRefSchema, executionTargetSchema, sameAddress } from "./target.ts";
+import { addressSchema, executionTargetSchema, sameAddress } from "./target.ts";
 
 export const NATIVE_BODY_VERSION_HEADER = "x-pe-native-body-version";
 
@@ -92,7 +92,7 @@ export type HoldingsReadingResult =
       state: "ok";
       process: ProcessIdentity;
       session: SdkSessionSelection;
-      openId: string;
+      key: DocumentKey;
       title: string;
       observedAtUtc: string;
       leg: MachineLeg;
@@ -166,7 +166,7 @@ const legacyReadingRequest = z.discriminatedUnion("kind", [
    */
   z.strictObject({
     kind: z.literal("families-matrix"),
-    target: documentRefSchema,
+    target: documentKeySchema,
     filter: appliedScopeSchema,
   }),
   z.strictObject({
@@ -178,7 +178,7 @@ const legacyReadingRequest = z.discriminatedUnion("kind", [
     scope: z
       .strictObject({ key: workKeySchema, target: executionTargetSchema.nullable() })
       .optional(),
-    target: documentRefSchema.optional(),
+    target: documentKeySchema.optional(),
     id: z.string().min(1).max(200).optional(),
     /** Full receipts for one Work, including results. Unscoped lists carry ActionStatus only. */
     work: workKeySchema.optional(),
@@ -208,7 +208,7 @@ const legacyReadingRequest = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("ops-catalog"), session: z.string().min(1).optional() }),
   z.strictObject({
     kind: z.literal("schedule-reading"),
-    target: documentRefSchema.optional(),
+    target: documentKeySchema.optional(),
     subject: z.enum(["catalog", "work", "history", "saved"]),
     /** The workspace id for `work` and `history`, the basis id for `saved`. */
     id: z.string().min(1).optional(),
@@ -219,7 +219,7 @@ export const retainedReadingEnvelopeSchema = z.strictObject({
   revision: z.string(),
   state: z.enum(["idle", "loading", "ready", "stale", "failed", "closed"]),
   version: z.string().nullable(),
-  target: documentRefSchema.nullable(),
+  target: documentKeySchema.nullable(),
   session: z.string(),
   error: z.string().optional(),
 });

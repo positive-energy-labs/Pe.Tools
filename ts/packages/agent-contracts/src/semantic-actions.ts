@@ -5,7 +5,7 @@ import { instancesActions, instancesReading, instancesSessionSelection } from ".
 import { scheduleReads } from "./schedule-actions.ts";
 import { familyActions, familyReads } from "./family-actions.ts";
 import { z } from "zod";
-import { executionTargetSchema } from "./target.ts";
+import { executionTargetSchema, type DocumentExecutionTarget } from "./target.ts";
 import { workKeySchema } from "./route-state.ts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import {
@@ -116,7 +116,8 @@ export function targetForCommand(
   actions: Readonly<Record<string, Command>>,
   key: string,
   input: Record<string, unknown>,
-  document?: import("./target.ts").DocumentRef,
+  /** The document the caller holds and the session of its one roster row. */
+  document?: { readonly session: string; readonly target: DocumentExecutionTarget },
 ): import("./target.ts").ExecutionTarget {
   const command = Object.hasOwn(actions, key) ? actions[key] : undefined;
   if (command?.target) return command.target(input);
@@ -124,7 +125,7 @@ export function targetForCommand(
   if (document)
     return command?.needs === "session"
       ? { kind: "session", session: document.session }
-      : { kind: "document", ref: document };
+      : document.target;
   throw Error(`Command '${key}' requires an exact target`);
 }
 

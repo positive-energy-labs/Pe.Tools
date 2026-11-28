@@ -1,4 +1,5 @@
 import { sameReceiptWork } from "./receipt-work.ts";
+import { documentKeySchema } from "./document-key.ts";
 import type { retainedConsumedSchema, retainedRefusalSchema } from "./receipt-evidence.ts";
 import { blobRefSchema } from "./blob-ref.ts";
 import { z } from "zod";
@@ -10,7 +11,7 @@ import {
   type WorkKey,
 } from "./route-state.ts";
 import type { ActionReadingKey } from "./reading.ts";
-import { documentRefSchema, executionTargetSchema, type ExecutionTarget } from "./target.ts";
+import { executionTargetSchema, type ExecutionTarget } from "./target.ts";
 import { nativeProcessSchema } from "./native-process.ts";
 import { packageDiagnosticSchema } from "./contribution.ts";
 import { heldSchema } from "./guards.ts";
@@ -73,9 +74,9 @@ export const consumedSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("document-mark"),
     probe: z.union([
-      z.strictObject({ ref: documentRefSchema, takenAt: z.string() }),
+      z.strictObject({ key: documentKeySchema, takenAt: z.string() }),
       z.strictObject({
-        ref: documentRefSchema,
+        key: documentKeySchema,
         sealed: z.strictObject({
           observedSince: z.number().nullable(),
           changedAt: z.number().nullable(),

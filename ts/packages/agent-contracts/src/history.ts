@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { documentKeySchema } from "./document-key.ts";
-import { documentRefSchema } from "./target.ts";
 import { workHandleSchema } from "./command.ts";
 
 export const historyPoseSchema = z.object({
@@ -26,7 +25,6 @@ export const historyBindingSchema = z.object({
 });
 export const historyStateSchema = z.object({
   address: documentKeySchema,
-  target: documentRefSchema,
   poses: z.array(historyPoseSchema),
   publications: z.array(historyBindingSchema).max(128),
 });

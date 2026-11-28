@@ -11,7 +11,7 @@ import type { HostOperationKey } from "@pe/host-contracts/operation-types";
 import type { Command, Tool, WorkHandle } from "./command.ts";
 import type { CallPolicy } from "./call-policy.ts";
 import type { CellKey, Home, OwnedHome } from "./product-homes.ts";
-import type { DocumentRef } from "./target.ts";
+import type { DocumentKey } from "./document-key.ts";
 import { draftCellSchema } from "./draft.ts";
 import type { ReadHandle } from "./handle.ts";
 import { hostRead, read, type HostRead, type ScopedPageField } from "./route.ts";
@@ -260,7 +260,7 @@ function resourceInputs(readings: Readings) {
 
 /** A retained reading declares its scope, and its input carries what that scope names. */
 type Retained<R> = R extends { load: { scope: "document" } }
-  ? { readonly handle: { readonly input: z.ZodType<{ kind: string; target: DocumentRef }> } }
+  ? { readonly handle: { readonly input: z.ZodType<{ kind: string; target: DocumentKey }> } }
   : R extends { load: { scope: "session" } }
     ? { readonly handle: { readonly input: z.ZodType<{ kind: string; session: string }> } }
     : { readonly load: { readonly scope: "document" | "session" } };

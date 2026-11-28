@@ -3,6 +3,7 @@
  * captures are the one picture currency). The blob is stored once per sha; every taking appends
  * one receipt. Host, web and the `capture_view` tool read this file, so they cannot disagree.
  */
+import { documentKeySchema } from "./document-key.ts";
 import { z } from "zod";
 import type { OpResponseOf } from "@pe/host-contracts/operation-types";
 import { nativeResponseDefinitionSchema } from "@pe/host-contracts/native-schemas";
@@ -24,7 +25,7 @@ export const captureReceiptSchema = z.object({
   at: z.iso.datetime(),
   /** Who took it: `web:<path>`, `agent`, `human`, or (phase 2) `page:<slug>`. Attribution only. */
   origin: z.string().regex(/^(?:agent|human|(?:web|page):.+)$/),
-  document: z.object({ openId: z.string().optional(), title: z.string().optional() }),
+  document: z.object({ key: documentKeySchema.optional(), title: z.string().optional() }),
   view: z.object({ id: z.number().optional(), name: z.string().optional() }),
   /** The request's focus, verbatim; null when the whole view was taken. */
   focus: z

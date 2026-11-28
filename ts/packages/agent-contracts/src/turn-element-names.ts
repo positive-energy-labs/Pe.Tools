@@ -1,15 +1,11 @@
 import { z } from "zod";
-import { documentRefSchema } from "./target.ts";
-import { documentKeySchema } from "./document-key.ts";
+import { documentActTargetSchema } from "./document-key.ts";
 
 export const TURN_ELEMENT_NAMES_LIMIT = 256;
 export const TURN_ELEMENT_NAME_MAX_LENGTH = 512;
 export const TURN_ELEMENT_UNIQUE_ID_MAX_LENGTH = 256;
-const pinnedDocumentRefSchema = documentRefSchema.extend({
-  session: z.string().min(1).max(256),
-  openId: z.string().min(1).max(256),
-  key: documentKeySchema.optional(),
-});
+// A turn pins one exact open lifetime: a name read after a reopen must not answer for the turn.
+const pinnedDocumentSchema = documentActTargetSchema;
 const elementIdSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 
 /** The caller supplies ids, never a replacement document or session. */
@@ -26,7 +22,7 @@ export const turnElementNamesSnapshotSchema = z
   .strictObject({
     thread: z.string().min(1).max(200),
     turnId: z.string().min(1).max(200),
-    targets: z.array(pinnedDocumentRefSchema.readonly()).max(32).readonly(),
+    targets: z.array(pinnedDocumentSchema).max(32).readonly(),
     /** False if even one prompt target could not be pinned to an exact document lifetime. */
     complete: z.boolean(),
   })
@@ -37,7 +33,7 @@ export const turnElementNameSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("resolved"),
     elementId: elementIdSchema,
-    target: pinnedDocumentRefSchema.readonly(),
+    target: pinnedDocumentSchema,
     uniqueId: z.string().min(1).max(TURN_ELEMENT_UNIQUE_ID_MAX_LENGTH),
     name: z.string().trim().min(1).max(TURN_ELEMENT_NAME_MAX_LENGTH),
   }),

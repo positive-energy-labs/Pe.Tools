@@ -1,11 +1,15 @@
 import { z } from "zod";
 import { sdkSchema } from "@pe/host-contracts/decoders";
+import { documentKeySchema } from "./document-key.ts";
 import { holdingsReadingSchema } from "./holdings-reading.ts";
 import { machineSchema, machineSessionSchema, type Machine } from "./machine.ts";
 
 export const discoveryHoldingsSchema = z.lazy(() =>
   sdkSchema("DocumentHoldings")
+    // The SDK lists holdings by openId. Discovery joins each row to the roster and names its key.
+    .omit({ openId: true })
     .extend({
+      key: documentKeySchema.nullable(),
       detail: z.discriminatedUnion("state", [
         z
           .object({
@@ -77,10 +81,15 @@ function boundedSession(
           if ("detail" in document) return document;
           const holdings = document.holdings;
           const { elements, worksets, ...facts } = holdings;
+          const key =
+            documentKeySchema.safeParse(
+              session.documents?.find((row) => row.openId === document.openId)?.key,
+            ).data ?? null;
           return {
-            openId: document.openId,
+            key,
             title: document.title,
             detail:
+              key &&
               "process" in session.row &&
               session.row.process &&
               session.row.execution?.allowed === true &&
@@ -93,7 +102,7 @@ function boundedSession(
                       section: "elements",
                       session: { pid: session.row.process.pid },
                       processStartUtc: session.row.process.processStartUtc,
-                      openId: document.openId,
+                      key,
                       limit: 50,
                     },
                   }

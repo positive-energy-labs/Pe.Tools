@@ -3,10 +3,13 @@ import { address, here, superseded } from "../src/reading.ts";
 import {
   callTargetSchema,
   executionTargetSchema,
+  locateInventoryDocument,
   resolveCallTarget,
+  resolveDocumentAct,
   targetInventorySchema,
   type DocumentRequest,
 } from "../src/target.ts";
+import { documentActTargetSchema } from "../src/document-key.ts";
 import { fixtureDocumentKey, fixtureFence } from "./document-fixture.ts";
 
 const project = {
@@ -62,9 +65,9 @@ it("a saved key remains readable across restart and refuses duplicate live insta
     openId: "reopened",
     fence: fixtureFence({ openId: "reopened" }),
   });
-  expect(resolveCallTarget(read, [project], fleet)).toMatchObject({
+  expect(resolveCallTarget(read, [project], fleet)).toEqual({
     kind: "resolved",
-    target: { key: project.key, ref: { session: "first", openId: "project-1" } },
+    target: { kind: "document", key: project.key, fence: projectRow.fence },
   });
   expect(resolveCallTarget(read, [project], { kind: "ready", sessions: {} })).toEqual({
     kind: "choose",
@@ -79,9 +82,9 @@ it("a saved key remains readable across restart and refuses duplicate live insta
         sessions: { restarted: reopened },
       }),
     ),
-  ).toMatchObject({
+  ).toEqual({
     kind: "resolved",
-    target: { key: project.key, ref: { session: "restarted", openId: "reopened" } },
+    target: { kind: "document", key: project.key, fence: fixtureFence({ openId: "reopened" }) },
   });
   expect(
     resolveCallTarget(
@@ -119,7 +122,7 @@ it("an override picks one key and preserves the thread default", () => {
     resolveCallTarget({ needs: "family-document", target: family }, [project], fleet),
   ).toMatchObject({
     kind: "resolved",
-    target: { key: family.key, ref: { openId: "family-1" } },
+    target: { key: family.key, fence: familyRow.fence },
   });
   expect(resolveCallTarget({ needs: "family-document" }, [project], fleet)).toEqual({
     kind: "choose",
@@ -149,27 +152,95 @@ it("host work needs no Revit and bootstrap needs a session without a document", 
   expect(
     callTargetSchema.safeParse({
       needs: "document",
-      target: {
-        kind: "open",
-        ref: {
-          session: "first",
-          openId: "project-1",
-        },
-      },
+      target: { kind: "open", key: project.key },
     }).success,
   ).toBe(false);
 });
 
-it("a document execution target carries a complete act or only an open reference", () => {
+it("a document execution target is a key, or a key with its fence, and never names a session", () => {
+  const address = { kind: "document", key: project.key };
+  expect(executionTargetSchema.parse(address)).toEqual(address);
+  expect(executionTargetSchema.parse({ ...address, fence: projectRow.fence })).toEqual({
+    ...address,
+    fence: projectRow.fence,
+  });
+  // ADR 0060: `ref {session, openId}` is gone, alone or beside the key.
   const ref = { session: "first", openId: "project-1" };
-  const target = { kind: "document", ref };
-  expect(executionTargetSchema.safeParse(target).success).toBe(true);
-  expect(executionTargetSchema.safeParse({ ...target, key: project.key }).success).toBe(false);
-  expect(executionTargetSchema.safeParse({ ...target, fence: projectRow.fence }).success).toBe(
-    false,
-  );
+  expect(executionTargetSchema.safeParse({ kind: "document", ref }).success).toBe(false);
+  expect(executionTargetSchema.safeParse({ ...address, ref }).success).toBe(false);
   expect(
-    executionTargetSchema.safeParse({ ...target, key: project.key, fence: projectRow.fence })
-      .success,
-  ).toBe(true);
+    executionTargetSchema.safeParse({ ...address, fence: projectRow.fence, ref }).success,
+  ).toBe(false);
+  expect(
+    executionTargetSchema.safeParse({ kind: "document", fence: projectRow.fence }).success,
+  ).toBe(false);
+});
+
+it("a record keyed before a reopen still resolves after it, and its old fence is refused", () => {
+  const before = resolveCallTarget(read, [project], fleet);
+  if (
+    before.kind !== "resolved" ||
+    before.target.kind !== "document" ||
+    !("fence" in before.target)
+  )
+    throw Error("expected an act target");
+  // What a stored record keeps: the key as its address, the fence as exact-lifetime evidence.
+  const record = {
+    address: before.target.key,
+    act: { key: before.target.key, fence: before.target.fence },
+  };
+  const reopenedRow = {
+    ...projectRow,
+    openId: "reopened",
+    fence: fixtureFence({ openId: "reopened" }),
+  };
+  const after = targetInventorySchema.parse({
+    kind: "ready",
+    sessions: { restarted: ready(reopenedRow) },
+  });
+  expect(locateInventoryDocument(record.address, after)).toEqual({
+    session: "restarted",
+    doc: reopenedRow,
+  });
+  expect(resolveDocumentAct(record.act, [reopenedRow])).toEqual({ kind: "stale-fence" });
+  expect(resolveDocumentAct(record.act, [projectRow])).toMatchObject({ kind: "resolved" });
+});
+
+it("an act with a key but no fence refuses", () => {
+  expect(documentActTargetSchema.safeParse({ key: project.key }).success).toBe(false);
+  const unfenced = { ...projectRow, fence: null };
+  // A row that has not published its fence resolves no act, and is never read as closed.
+  expect(
+    resolveCallTarget(
+      read,
+      [project],
+      targetInventorySchema.parse({
+        kind: "ready",
+        sessions: { first: { kind: "ready", values: [unfenced] } },
+      }),
+    ),
+  ).toEqual({ kind: "checking" });
+  expect(resolveDocumentAct({ key: project.key, fence: projectRow.fence }, [unfenced])).toEqual({
+    kind: "stale-fence",
+  });
+});
+
+it("a duplicate key refuses and never settles on the first match", () => {
+  const twice = targetInventorySchema.parse({
+    kind: "ready",
+    sessions: {
+      first: ready(projectRow),
+      second: ready({ ...projectRow, openId: "other", fence: fixtureFence({ openId: "other" }) }),
+    },
+  });
+  expect(locateInventoryDocument(project.key, twice)).toBeNull();
+  expect(resolveCallTarget(read, [project], twice)).toEqual({
+    kind: "choose",
+    reason: "ambiguous",
+  });
+  expect(
+    resolveDocumentAct({ key: project.key, fence: projectRow.fence }, [projectRow, projectRow]),
+  ).toEqual({
+    kind: "ambiguous",
+  });
 });

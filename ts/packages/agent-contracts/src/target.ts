@@ -61,17 +61,6 @@ export const address = (value: string): Address => addressSchema.parse(value);
 export const sameAddress = (a: Address, b: Address): boolean =>
   a.replaceAll("/", "\\").toLowerCase() === b.replaceAll("/", "\\").toLowerCase();
 
-// The bridge identity already includes process incarnation. SDK labels are recovery choices,
-// never execution identities. openId must be minted for each Document lifetime by Revit.
-// Exception (bridgeSessionFor): results and the machine map print the SDK id (`pe.app-25`), and a
-// caller copies it into `session`. The caller's label is mapped to the one connected bridge id at the
-// tool boundary, so execution, admission and receipts still carry only the bridge id.
-export const documentRefSchema = z.strictObject({
-  session: z.string().min(1),
-  openId: z.string().min(1),
-});
-export type DocumentRef = z.infer<typeof documentRefSchema>;
-
 /**
  * The bridge session id a caller's `session` names: a bridge id as it is, else the one connected
  * attachment whose SDK id it is. An unknown or shared label is returned unchanged for the resolver to refuse.
@@ -120,12 +109,11 @@ const inventoryDocument = z.strictObject({
   fence: openFenceSchema.nullable(),
 });
 
-// An open reference on its own can request a read but carries no document act.
-const absentIdentity = z.never().optional();
-const documentExecution = { kind: z.literal("document"), ref: documentRefSchema };
+// ADR 0060: an address is the key alone; an act carries the key and its exact open lifetime.
+// The Revit session is never named here: it is the one roster row whose key matches.
 const documentExecutionTarget = z.union([
-  z.strictObject({ ...documentExecution, ...exactIdentity }),
-  z.strictObject({ ...documentExecution, key: absentIdentity, fence: absentIdentity }),
+  z.strictObject({ kind: z.literal("document"), ...exactIdentity }),
+  documentRequestSchema,
 ]);
 
 export const targetInventorySchema = z.discriminatedUnion("kind", [
@@ -158,11 +146,12 @@ export const executionTargetSchema = z.union([
   documentExecutionTarget,
 ]);
 export type ExecutionTarget = z.infer<typeof executionTargetSchema>;
+export type DocumentExecutionTarget = Extract<ExecutionTarget, { kind: "document" }>;
 
-/** Document reads accept either wire address and execute against one canonical DocumentRef. */
+/** Document reads accept a bare key or a document target and read by the key alone. */
 export const documentReadTargetSchema = z.union([
-  documentRefSchema,
-  executionTargetSchema.options[3].transform((target) => target.ref),
+  documentKeySchema,
+  documentExecutionTarget.transform((target) => target.key),
 ]);
 
 export type TargetResolution =
@@ -200,8 +189,7 @@ export function resolveCallTarget(
   if (!request) return { kind: "choose", reason: "missing" };
   const result = resolveInventoryDocument(request.key, inventory);
   if (result.kind !== "resolved" || result.target.kind !== "document") return result;
-  const row = inventory.kind === "ready" ? inventory.sessions[result.target.ref.session] : null;
-  const document = row?.kind === "ready" ? row.values.find((doc) => doc.key === request.key) : null;
+  const document = locateInventoryDocument(request.key, inventory)?.doc;
   if (
     (call.needs === "family-document" && document?.kind !== "family") ||
     (call.needs === "project-document" && document?.kind !== "project")
@@ -210,33 +198,42 @@ export function resolveCallTarget(
   return result;
 }
 
-/** Resolve a URL key across the full roster. The reference only selects the exact native open. */
+/** Every roster row that holds this key, with the session that reported it. */
+const inventoryMatches = (key: DocumentKey, inventory: TargetInventory) =>
+  inventory.kind !== "ready"
+    ? []
+    : Object.entries(inventory.sessions).flatMap(([session, observation]) =>
+        observation.kind === "ready"
+          ? observation.values.filter((doc) => doc.key === key).map((doc) => ({ session, doc }))
+          : [],
+      );
+
+/**
+ * The one roster row a key names, with its session. Null when no row or more than one holds the
+ * key: a duplicate is never settled by first match (ADR 0060).
+ */
+export function locateInventoryDocument(key: DocumentKey, inventory: TargetInventory) {
+  const matches = inventoryMatches(key, inventory);
+  return matches.length === 1 ? matches[0]! : null;
+}
+
+/** Resolve a key across the full roster to an act on its one open lifetime. */
 export function resolveInventoryDocument(
   key: DocumentKey,
   inventory: TargetInventory,
 ): TargetResolution {
   if (inventory.kind !== "ready") return inventory;
-  const sessions = Object.entries(inventory.sessions);
-  const matches = sessions.flatMap(([session, observation]) =>
-    observation.kind === "ready"
-      ? observation.values.filter((doc) => doc.key === key).map((doc) => ({ session, doc }))
-      : [],
-  );
+  const matches = inventoryMatches(key, inventory);
   if (matches.length > 1) return { kind: "choose", reason: "ambiguous" };
-  const unread = sessions.find(([, observation]) => observation.kind !== "ready")?.[1];
-  if (unread && unread.kind !== "ready") return unread;
+  const unread = Object.values(inventory.sessions).find(
+    (observation): observation is Exclude<typeof observation, { kind: "ready" }> =>
+      observation.kind !== "ready",
+  );
+  if (unread) return unread;
   const match = matches[0];
   if (match && !match.doc.fence) return { kind: "checking" };
   return match?.doc.fence
-    ? {
-        kind: "resolved",
-        target: {
-          kind: "document",
-          key,
-          ref: { session: match.session, openId: match.doc.openId },
-          fence: match.doc.fence,
-        },
-      }
+    ? { kind: "resolved", target: { kind: "document", key, fence: match.doc.fence } }
     : { kind: "choose", reason: "document-closed" };
 }
 
@@ -251,7 +248,7 @@ export const targetKey = (target: DocumentRequest | null): string => target?.key
  * document's authority ends when its lifetime closes or a human removes it from the targets.
  */
 export const headAdmissionSchema = z.strictObject({
-  lifetime: documentRefSchema,
+  lifetime: documentActTargetSchema,
   /** The head revision that added it; a re-add after removal is a new admission (fencing). */
   revision: z.number().int().nonnegative(),
   /** Host clock at the human PUT that added it. */

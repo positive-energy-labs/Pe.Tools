@@ -28,7 +28,10 @@ describe("portable tool consumers", () => {
 
   it("preserves per-family refusal, readback failure and native evidence in a batch result", () => {
     const outcome = {
-      executionContext: { session: "s", openId: "d" },
+      executionContext: {
+        key: "project:file:c:/fixtures/f.rvt",
+        fence: { incarnationId: "i", openId: "d", keyEpoch: 0 },
+      },
       native: {
         receipts: [
           {
