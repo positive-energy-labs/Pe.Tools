@@ -177,13 +177,14 @@ public static class SyncDigestStore {
         for (var index = 0; index < deltas.Length; index++)
             if (Path.GetFileName(deltas[index]) != $"{index + 1:D6}.json.gz")
                 throw new InvalidDataException($"Delta sequence broken at {deltas[index]}.");
-        if (deltas.Length > 0 && ReadFile(deltas[^1], ElementVersionDigests.ReadDelta) is { } last && last.To != latestHash && last.From == latestHash) {
-            File.Delete(deltas[^1]);
-            deltas = deltas[..^1];
+        var count = deltas.Length;
+        if (count > 0 && ReadFile(deltas[count - 1], ElementVersionDigests.ReadDelta) is { } last && last.To != latestHash && last.From == latestHash) {
+            File.Delete(deltas[count - 1]);
+            count--;
         }
-        var tip = deltas.Length == 0
+        var tip = count == 0
             ? Sha(ReadShared(Path.Combine(directory, "base.json.gz")))
-            : ReadFile(deltas[^1], ElementVersionDigests.ReadDelta).To;
+            : ReadFile(deltas[count - 1], ElementVersionDigests.ReadDelta).To;
         if (tip != latestHash) throw new InvalidDataException("The stored chain does not end at latest.");
     }
 
@@ -244,10 +245,10 @@ public static class SyncDigestStore {
         File.Delete(Path.Combine(directory, "latest.json.gz"));
     }
 
-    internal static string DirectoryOf(string source) {
+    internal static string DirectoryOf(string source, string? root = null) {
         using var sha = SHA256.Create();
         var hash = Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(source))).Replace('/', '-').Replace('+', '_').TrimEnd('=');
-        return Path.Combine(Root, hash);
+        return Path.Combine(root ?? Root, hash);
     }
 
     private static SyncDigestPolicy ReadPolicy() =>
@@ -271,6 +272,39 @@ public static class SyncDigestStore {
     private static FileStream Acquire(string path, DateTime deadline) {
         while (true) {
             try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) when (DateTime.UtcNow < deadline) { Thread.Sleep(100); }
+        }
+    }
+
+    /// <summary>Read store checkpoints under the writers' directory locks, including paths naming base and latest directly.</summary>
+    internal static (T Before, T After) ReadPair<T>(string before, string after, string storeRoot, Func<string, T> read) {
+        var prefix = DigestPaths.DirectoryPrefix(Path.GetFullPath(storeRoot));
+        var inputs = new[] { before, after }
+            .Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .Select(path => Path.GetDirectoryName(path)!)
+            .ToArray();
+        if (inputs.Length == 0) return (read(before), read(after));
+
+        var root = DigestPaths.FinalDirectory(storeRoot);
+        var finalPrefix = DigestPaths.DirectoryPrefix(root);
+        var directories = inputs.Select(DigestPaths.FinalDirectory)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(path => path, StringComparer.Ordinal)
+            .ToArray();
+        if (directories.Any(path => path != root && !path.StartsWith(finalPrefix, StringComparison.Ordinal)))
+            throw new ArgumentException("A checkpoint directory resolves outside the sync digest store.");
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        using var first = AcquireReader(directories[0], deadline);
+        using var second = directories.Length > 1 ? AcquireReader(directories[1], deadline) : null;
+        return (read(before), read(after));
+    }
+
+    private static FileStream? AcquireReader(string directory, DateTime deadline) {
+        var path = Path.Combine(directory, ".lock");
+        while (true) {
+            try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None); }
+            catch (FileNotFoundException) { return null; } // Only the store writer creates a checkpoint lock.
+            catch (DirectoryNotFoundException) { return null; }
             catch (IOException) when (DateTime.UtcNow < deadline) { Thread.Sleep(100); }
         }
     }

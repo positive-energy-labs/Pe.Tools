@@ -31,6 +31,7 @@ import { markLayer } from "./marks.ts";
 import type { PictureOverlayProps, PictureParts } from "@pe/web-kernel/route/slots/picture/overlay";
 import { shellSlot } from "#/shell/kernel";
 import { PlanPane } from "./plan-pane.tsx";
+import { DigestChanges, digestOutlines } from "./digest-changes.tsx";
 
 /*
  * The kernel's picture pane (ADR 0035 rules 1, 2 and 9; owner ruling 2026-11-11). A route that
@@ -44,6 +45,7 @@ export interface PicturePaneContext {
   readonly slot: PictureSlot<any> & { overlay?(props: PictureOverlayProps<any>): unknown };
   /** The route's name: what a retained read is labelled with. */
   readonly name: string;
+  readonly compareDigests?: boolean;
   /** The Page field holding the route subject, for `scope: "subject"`. */
   readonly subjectField?: string;
   /** The document's findings Work, as the mount read it. */
@@ -130,6 +132,13 @@ function KernelPicture({
   parts: PictureParts;
 }) {
   const { draw, findings } = ctx;
+  const doc = draw.target?.kind === "document" ? (draw.target.key ?? null) : null;
+  const [comparison, setComparison] = useState<{
+    doc: typeof doc;
+    changes: Parameters<typeof digestOutlines>[0];
+  } | null>(null);
+  const changes = comparison?.doc === doc ? comparison.changes : null;
+  const outlines = useMemo(() => changes && digestOutlines(changes), [changes]);
   const elements = useElementIndex();
   // The pose is the kernel's Page fields (`picturePose`); the selection holds SubjectKeys, and an issue is the place `issue:<key>`.
   const authored = draw.page.read();
@@ -201,8 +210,8 @@ function KernelPicture({
     [JSON.stringify(declared), JSON.stringify(findings), lines], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const layers = useMemo(
-    () => [...(parts.layers ?? []), ...kernelLayers],
-    [parts.layers, kernelLayers],
+    () => [...(parts.layers ?? []), ...kernelLayers, ...(outlines ? [outlines] : [])],
+    [parts.layers, kernelLayers, outlines],
   );
   const options = parts.layerOptions ?? KERNEL_LAYERS;
   const layerOptions = useMemo(
@@ -239,7 +248,6 @@ function KernelPicture({
   );
 
   // The capture follows the pane's own read unless the overlay names another (a geometry read that outlives a re-price).
-  const doc = draw.target?.kind === "document" ? (draw.target.key ?? null) : null;
   const follows = parts.source ?? {
     version: draw.value.state === "ready" ? (draw.value.publication?.evaluation ?? "") : "",
     current: draw.value.state === "ready",
@@ -259,7 +267,29 @@ function KernelPicture({
       setPage={setPage}
       renderPane={renderPane}
       jump={jump}
-      content={{ ...content, focus, layers, layerOptions, overlay }}
+      content={{
+        ...content,
+        focus,
+        layers,
+        layerOptions,
+        overlay,
+        furniture: {
+          ...content.furniture,
+          actions: (
+            <>
+              {content.furniture?.actions}
+              {ctx.compareDigests && doc && (
+                <DigestChanges
+                  key={doc}
+                  documentKey={doc}
+                  changes={changes}
+                  onChanges={(next) => setComparison(next ? { doc, changes: next } : null)}
+                />
+              )}
+            </>
+          ),
+        },
+      }}
     />
   );
 }

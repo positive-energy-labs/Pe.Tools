@@ -83,9 +83,12 @@ internal sealed class Partition {
     }
 
     /// <summary>A link's tripwire spot-checks the whole pack for the records this link could be served, whatever this read touches.</summary>
-    private LinkedGeometryStore? OpenStore() => this._store is not { } store ? null
+    private LinkedGeometryStore? OpenStore(SceneBudget? budget = null) => this._store is not { } store ? null
         : this.Kind == SourceKind.Host ? store.Open()
-        : store.Open(this.Witness, text => this.Live(text) is not null);
+        : store.Open(key => this.Witness(key, budget), key => {
+            budget?.Check();
+            return this.Live(key) is not null;
+        });
 
     private int ReadElement(Element element, List<Tri> sink, List<PrimRow> rows, bool includeCurves, Aabb? region) {
         // A host boundary element needs native per-solid rejection before the element's row bounds and
@@ -121,18 +124,31 @@ internal sealed class Partition {
         this.Categories = this.Categories.Concat(geometry.Rows.Select(row => row.Category)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private LinkedGeometryStore.Geometry Capture(Element element, bool includeCurves) {
+    /// <summary>Release this scene's lease on the shared pack.</summary>
+    internal void CloseScene() => this._store?.Dispose();
+
+    /// <summary>One scene mesh read of a link element through the pack the Space reader shares: the same address and the same
+    ///     link-frame capture, so either reader serves the other's records. Uncropped; the scene clips on write. Null for the host.</summary>
+    internal LinkedGeometryStore.Geometry? ReadScene(Element element, SceneBudget budget) {
+        if (this.Kind == SourceKind.Host || this._store is not { } store) return null;
+        // Each link witnesses its own records on one process-wide pack handle.
+        if (!store.IsOpen) _ = this.OpenStore(budget);
+        var captured = store.Read(element, false, () => this.Capture(element, false, budget));
+        return captured with { Acquisition = captured.Acquisition with { Placement = this.Placement } };
+    }
+
+    private LinkedGeometryStore.Geometry Capture(Element element, bool includeCurves, SceneBudget? budget = null) {
         var triangles = new List<Tri>();
         var prims = new List<PrimRow>();
         var read = new GeometryRead();
         // Link frame: the store places every record on read (LinkedGeometryStore.Place), so one record serves every placement.
         // So the Medium or Fine choice is made on link-frame boxes, and a rotated instance may get a choice a host-frame read would
         // not have made: accepted (main-agent ruling, 2026-11-28), because a content-addressed record must not depend on placement.
-        Ingest.Element(element, 0, 0, triangles, Transform.Identity, prims, read, includeCurves);
+        // No region or symbol cache: the tripwire must reproduce these bytes exactly. A budget only throws.
+        Ingest.Element(element, 0, 0, triangles, Transform.Identity, prims, read, includeCurves, budget: budget);
         return new LinkedGeometryStore.Geometry(prims.ToArray(), triangles.ToArray(), read.Finish(this.Placement, element.UniqueId, prims.Count));
     }
 
-    /// <summary>The tripwire's fresh read of a stored link record (`UniqueId|VersionGuid|kind`); null when the record is dead.</summary>
     /// <summary>The tripwire off the request path: Revit idle after a link loads runs the same spot check the first box would,
     ///     so the first box finds the pack witnessed. A pack with none of this link's records is left unwitnessed, and the first
     ///     box runs the tripwire inline as before.</summary>
@@ -149,7 +165,9 @@ internal sealed class Partition {
         foreach (var link in links) new Partition(1, link, SourceKind.RevitLink, null, Transform.Identity).Prewitness();
     });
 
-    private LinkedGeometryStore.Geometry? Witness(string key) => this.Live(key) is { } live ? this.Capture(live.Element, live.Curves) : null;
+    /// <summary>Recaptures a live link record in its own frame for the tripwire.</summary>
+    private LinkedGeometryStore.Geometry? Witness(string key, SceneBudget? budget) =>
+        this.Live(key) is { } live ? this.Capture(live.Element, live.Curves, budget) : null;
 
     /// <summary>The element a stored record addresses, when this link holds it at exactly that address; null for a dead record.</summary>
     private (Element Element, bool Curves)? Live(string key) {

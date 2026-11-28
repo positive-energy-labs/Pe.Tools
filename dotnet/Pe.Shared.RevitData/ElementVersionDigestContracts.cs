@@ -33,7 +33,8 @@ public sealed record ElementVersionDigest(
     int NumberOfSaves,
     bool HasUnsavedChanges,
     IReadOnlyList<ElementVersionRow> Rows,
-    int SchemaVersion = ElementVersionDigests.SchemaVersion
+    int SchemaVersion = ElementVersionDigests.SchemaVersion,
+    string? Source = null
 );
 
 /// <summary>An element present in both digests whose version guid differs.</summary>
@@ -134,6 +135,51 @@ public static class ElementVersionDigests {
         ReadStored<ElementVersionDigest>(stream) is { SchemaVersion: SchemaVersion, Rows: not null } digest
             ? digest
             : throw new InvalidDataException($"Not an element version digest of schema {SchemaVersion}.");
+
+    public static ElementVersionDigest ReadBounded(Stream stream, long maximumCharacters, int maximumRows) {
+        using var gzip = new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true);
+        using var text = new StreamReader(gzip, Encoding.UTF8);
+        using var reader = new JsonTextReader(new DigestTextReader(text, maximumCharacters));
+        var serializer = RevitDataJson.CreateStoredSerializer();
+        serializer.Converters.Add(new BoundedRows(maximumRows));
+        if (serializer.Deserialize<ElementVersionDigest>(reader)
+            is not { SchemaVersion: SchemaVersion, Rows: not null } digest)
+            throw new InvalidDataException($"Not an element version digest of schema {SchemaVersion}.");
+        return digest;
+    }
+
+    private sealed class BoundedRows(int maximumRows) : JsonConverter<IReadOnlyList<ElementVersionRow>> {
+        private int _count;
+        public override bool CanWrite => false;
+
+        public override IReadOnlyList<ElementVersionRow>? ReadJson(JsonReader reader, Type objectType,
+            IReadOnlyList<ElementVersionRow>? existingValue, bool hasExistingValue, JsonSerializer serializer) {
+            if (reader.TokenType != JsonToken.StartArray)
+                throw new InvalidDataException("Digest rows must be an array.");
+            var rows = new List<ElementVersionRow>();
+            while (reader.Read()) {
+                if (reader.TokenType == JsonToken.Comment) continue;
+                if (reader.TokenType == JsonToken.EndArray) return rows;
+                if (this._count >= maximumRows)
+                    throw new InvalidDataException($"The digest exceeds the {maximumRows} row limit.");
+                this._count++;
+                rows.Add(serializer.Deserialize<ElementVersionRow>(reader) ?? throw new InvalidDataException("Missing digest row."));
+            }
+            throw new InvalidDataException("Unterminated digest rows.");
+        }
+
+        public override void WriteJson(JsonWriter writer, IReadOnlyList<ElementVersionRow>? value, JsonSerializer serializer) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class DigestTextReader(TextReader inner, long remaining) : TextReader {
+        public override int Read(char[] buffer, int index, int count) {
+            var read = inner.Read(buffer, index, (int)Math.Min(count, remaining + 1));
+            remaining -= read;
+            if (remaining < 0) throw new InvalidDataException("The expanded digest exceeds the text size limit.");
+            return read;
+        }
+    }
 
     public static void WriteDelta(Stream stream, ElementVersionDelta delta) => WriteStored(stream, delta);
 

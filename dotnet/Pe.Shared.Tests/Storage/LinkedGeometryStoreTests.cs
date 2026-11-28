@@ -117,6 +117,33 @@ public sealed class LinkedGeometryStoreTests {
     }
 
     [Test]
+    public void Interleaved_scene_links_reuse_their_geometry_in_their_own_frames_after_reopen() {
+        double[] Frame(double x) => [x, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+        LinkedGeometryStore Link(string lifetime, double x) =>
+            new(this._folder) { Lifetime = lifetime, Frame = Frame(x) };
+
+        (LinkedGeometryStore.Geometry Arch, LinkedGeometryStore.Geometry Structure) Capture(string open, bool warm) {
+            using var arch = Link($"arch-{open}", 10).Open(Fresh, Only("arch"));
+            using var structure = Link($"structure-{open}", 30).Open(Fresh, Only("structure"));
+            LinkedGeometryStore.Geometry Read(LinkedGeometryStore link, string key) =>
+                link.Read(key, () => warm ? throw new AssertionException($"Unexpected recapture of {key}") : Sample(key));
+            var a = Read(arch, "arch");
+            var b = Read(structure, "structure");
+            Assert.That((arch.Stats.Held, structure.Stats.Held), Is.EqualTo((false, false)));
+            Assert.That((arch.Stats.Hits, structure.Stats.Hits), Is.EqualTo(warm ? (1, 1) : (0, 0)));
+            return (a, b);
+        }
+
+        var cold = Capture("first", false);
+        var warm = Capture("restart", true);
+        Assert.That(warm.Arch.Triangles, Is.EqualTo(cold.Arch.Triangles));
+        Assert.That(warm.Structure.Triangles, Is.EqualTo(cold.Structure.Triangles));
+        Assert.That(warm.Arch.Rows, Is.EqualTo(cold.Arch.Rows));
+        Assert.That(warm.Structure.Rows, Is.EqualTo(cold.Structure.Rows));
+        Assert.That((warm.Arch.Triangles[0].A.X, warm.Structure.Triangles[0].A.X), Is.EqualTo((10f, 30f)));
+    }
+
+    [Test]
     public void A_discard_by_one_sharer_leaves_the_other_serving_nothing_it_witnessed_before() {
         Fill("a", "b", "c", "d");
         using var a = new LinkedGeometryStore(this._folder) { Lifetime = "A" }.Open(Fresh, Only("a", "b", "c", "d"));
@@ -456,6 +483,44 @@ public sealed class LinkedGeometryStoreTests {
         }
         using var unwitnessed = new LinkedGeometryStore(this._folder) { Lifetime = Guid.NewGuid().ToString("N") }.Open(Fresh, Only("r9"));
         Assert.That(unwitnessed.Stats.Sampled, Is.EqualTo(1), "With no idle pass the request runs the tripwire inline first.");
+    }
+
+    [Test]
+    public void An_oversized_witness_leaves_room_for_the_requested_fresh_capture() {
+        Fill("requested");
+        const string lifetime = "budget-proof";
+        using (var witnessed = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(Fresh))
+            Assert.That(witnessed.Stats.Sampled, Is.EqualTo(1));
+        using (var writer = new LinkedGeometryStore(this._folder).Open())
+            writer.Read("outside-crop", () => Sample("outside-crop"));
+
+        var budget = new SceneBudget(4);
+        using (var limited = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(name => {
+            budget.Mesh(5, 0);
+            return Fresh(name);
+        })) {
+            var read = limited.Read("requested", () => {
+                budget.Mesh(1, 0);
+                return Sample("requested", 17);
+            });
+            Assert.That(read.Rows.Single().ElementId, Is.EqualTo(17), "The requested element gets its own fresh capture.");
+            Assert.That((budget.NativeTriangles, limited.Stats.Sampled, limited.Stats.Hits, limited.Stats.Discarded),
+                Is.EqualTo((6, 1, 0, false)));
+        }
+        using var recovered = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(Fresh);
+        Assert.That(recovered.Stats.Sampled, Is.EqualTo(1), "The inconclusive sample did not advance the witness.");
+        Assert.That(recovered.Read("requested", () => throw new AssertionException("Expected a hit")).Rows.Single().ElementId, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void A_prefix_with_an_overflowing_fifth_length_byte_discards_the_pack() {
+        Fill("record");
+        var bytes = File.ReadAllBytes(this.Pack);
+        byte[] overflow = [0x81, 0x80, 0x80, 0x80, 0x10];
+        Array.Copy(overflow, 0, bytes, Records(bytes).Single() + 68 + sizeof(int), overflow.Length);
+        File.WriteAllBytes(this.Pack, bytes);
+        using var opened = new LinkedGeometryStore(this._folder).Open(_ => throw new AssertionException("The witness must never see this prefix"));
+        Assert.That((opened.Stats.Sampled, opened.Stats.Discarded), Is.EqualTo((0, true)));
     }
 
     private void Fill(params string[] names) {

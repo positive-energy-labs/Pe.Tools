@@ -155,6 +155,9 @@ export function decodeScene(buffer: ArrayBuffer): { metadata: Psc1Metadata; mesh
   )
     throw Error("Invalid scene frame or vertex budget");
   let nextVertex = 0;
+  const byPlacement = new Map(
+    (metadata.sources ?? []).map((source) => [source.linkInstanceId ?? null, source]),
+  );
   const instances = metadata.elements.map((e): SceneInstance => {
     if (!validBounds(e.bounds)) throw Error("Invalid element bounds");
     const primitive = primitiveOf(e);
@@ -177,6 +180,7 @@ export function decodeScene(buffer: ArrayBuffer): { metadata: Psc1Metadata; mesh
     // stays on the instance as observation basis (the element menu's document scope), not identity.
     if (link !== null && !h.linkInstanceUniqueId)
       throw Error("Linked scene element has no link UniqueId");
+    const source = byPlacement.get(link);
     return {
       key: spaceElementKey({
         uniqueId: h.uniqueId,
@@ -185,6 +189,10 @@ export function decodeScene(buffer: ArrayBuffer): { metadata: Psc1Metadata; mesh
       }),
       // A linked element's id means nothing to the host document's selection.
       revitId: link === null ? h.elementId : null,
+      sourceElementId: h.elementId,
+      ...(source?.sdkSource && source.documentKey === h.documentKey
+        ? { sdkSource: source.sdkSource }
+        : {}),
       documentKey: h.documentKey,
       linkInstanceId: link,
       uniqueId: h.uniqueId,

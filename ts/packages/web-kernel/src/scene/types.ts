@@ -27,6 +27,9 @@ export type SceneInstance = {
   key: string;
   /** The host-document element id the element menu can act on; null for a linked element. */
   revitId: number | null;
+  /** The ID in the owning document, including for linked elements. Use revitId for native host actions. */
+  sourceElementId?: number;
+  sdkSource?: string;
   documentKey: string;
   /** The link instance's ElementId: payload for a Revit call, never identity. */
   linkInstanceId: number | null;

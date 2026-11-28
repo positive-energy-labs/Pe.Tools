@@ -31,7 +31,8 @@ public static class ElementVersionDigestCollector {
             version.VersionGUID,
             version.NumberOfSaves,
             document.IsModified,
-            rows
+            rows,
+            Source: PeDocumentIdentity.SourceOf(document).Value
         );
     }
 }

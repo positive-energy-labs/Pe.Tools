@@ -75,6 +75,43 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         fixture.AssertFresh(first);
     }
 
+    /// <summary>The /fans and /ducts picture's detailed context (`revit.detail.space-scene`, meshes) reads link meshes through the
+    ///     pack the Space reader keeps: a second process serves them, the artifact bytes do not move, and either reader serves the other.</summary>
+    [Test]
+    public void SceneContextMeshesShareTheLinkPackAcrossProcessesAndWithTheSpaceReader(UIApplication uiApplication) {
+        using var fixture = new Fixture(uiApplication.Application, cubesOnly: true);
+        var request = new SceneRequest(Bounds: new Aabb(-1, -1, -1, 25, 2, 2), ContextRepresentation: SceneContextRepresentation.Meshes);
+        (GeometryReuse Reuse, byte[] Bytes, string Elements) Capture() {
+            using var bytes = new MemoryStream();
+            var metadata = Scene.Write(fixture.Host, request, bytes);
+            var reuse = metadata.Evidence.GeometryCost!.PerSource.Single(s => s.LinkInstanceId == fixture.Link.Id.Value()).Reuse!;
+            return (reuse, bytes.ToArray(), JsonConvert.SerializeObject(metadata.Elements));
+        }
+        var cold = Capture();
+        Assert.That((cold.Reuse.Hits, cold.Reuse.Appended), Is.EqualTo((0, 3)), "The three cubes inside the bounds are stored on the first scene.");
+        LinkedGeometryStore.Witnessed.Clear(); // as a new process
+        using var limitedBytes = new MemoryStream();
+        var limited = Assert.Throws<InvalidOperationException>(() => Scene.Write(fixture.Host, request with { MaxTriangles = 1 }, limitedBytes));
+        Assert.That(limited!.Message, Does.Contain("acquisition-budget").Or.Contain("element-acquisition-limit"),
+            "An inline witness spends the scene's native triangle budget.");
+        Assert.That(limitedBytes.Length, Is.Zero);
+        var warm = Capture();
+        Assert.That((warm.Reuse.Hits, warm.Reuse.Misses, warm.Reuse.Sampled, warm.Reuse.Mismatched, warm.Reuse.Discarded), Is.EqualTo((3, 0, 3, 0, false)),
+            "The budget stop neither authorized a hit nor discarded the pack, so a later request samples and serves every cube.");
+        Assert.That(warm.Bytes, Is.EqualTo(cold.Bytes), "The served scene's vertices equal the captured scene's.");
+        Assert.That(warm.Elements, Is.EqualTo(cold.Elements));
+        using var sliceBytes = new MemoryStream();
+        var slice = Scene.Write(fixture.Host, request with { Bounds = new Aabb(0.5, -1, -1, 1.5, 2, 2) }, sliceBytes);
+        var slicedLink = slice.Evidence.GeometryCost!.PerSource.Single(s => s.LinkInstanceId == fixture.Link.Id.Value());
+        Assert.That(slice.Elements.Any(element => element.Handle.LinkInstanceId == fixture.Link.Id.Value()), Is.True);
+        Assert.That((slicedLink.Reuse!.Hits, slicedLink.Reuse.Appended), Is.EqualTo((0, 0)),
+            "A cube crossing the crop uses native bounded capture even when the pack holds its whole record.");
+        var verb = fixture.Read();
+        Assert.That((verb.Reuse!.Hits, verb.Reuse.Misses, verb.Reuse.Volatile), Is.EqualTo((3, 0, 1)),
+            "The Space reader serves the scene's records; the far cube from the last save session is never stored.");
+        fixture.AssertFresh(verb);
+    }
+
     [Test]
     public void ALinkPackRefusesAnUnwitnessedRead(UIApplication uiApplication) {
         using var fixture = new Fixture(uiApplication.Application, cubesOnly: true);

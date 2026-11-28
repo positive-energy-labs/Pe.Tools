@@ -1,5 +1,8 @@
+using Microsoft.Win32.SafeHandles;
+using System.ComponentModel;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
@@ -143,6 +146,8 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         return Path.Combine(Root, kind, Key(hash.ComputeHash(Encoding.UTF8.GetBytes(identity))));
     }
 
+    internal bool IsOpen => this._operation;
+
     /// <param name="witness">A link pack's tripwire: given a stored record's key text, a fresh capture of that element, or null when
     ///     the element is gone or its version moved on (a dead record). Runs before any hit, once per <see cref="Witnessed" /> pair.</param>
     /// <param name="live">Whether a record's key text addresses an element this reader holds at that version, so the sample draws
@@ -166,7 +171,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
             // ponytail: one owning process per pack. Two Revits reading the same link at the same moment means the second gets no
             // reuse; per-reader copies or a lock service would lift that, if it is ever measured to matter.
             this._pack = Open_[this.PackPath] = new Pack(this.PackPath, new FileStream(this.PackPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096));
-        } catch (Exception ex) {
+        } catch (Exception ex) when (ex is not (SceneLimitException or OperationCanceledException)) {
             // Another process holding the pack is not an anomaly: this operation reads fresh and writes nothing.
             this._unavailable = true;
             this.Stats.Held = ex is IOException && (ex.HResult & 0xFFFF) is 32 or 33; // sharing or lock violation
@@ -232,7 +237,10 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
                 // nothing, so the records it did not check are captured fresh, never served.
                 if (passed && this._stream is not null) this.Seen().End = this._stream.Length;
             }
-        } catch (Exception ex) {
+        } catch (SceneLimitException ex) when (ex.Reason == "element-acquisition-limit") {
+            // A witness may be outside the crop. Leave this open uncached and let the requested element spend its own budget.
+            this._unavailable = true;
+        } catch (Exception ex) when (ex is not (SceneLimitException or OperationCanceledException)) {
             this.Discard(ex);
         }
         return this;
@@ -386,7 +394,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
                 this.Stats.Full = true;
                 return;
             }
-            this._stream.Position = append;
+            if (this._stream.Position != append) this._stream.Position = append;
             try {
                 using (var writer = new BinaryWriter(this._stream, Encoding.UTF8, true)) {
                     writer.Write(key); writer.Write(bytes.Length); writer.Write(this.Digest(key, bytes)); writer.Write(bytes);
@@ -444,13 +452,25 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         if (record.Length < 4 || reader.ReadInt32() != Schema) throw new InvalidDataException("Geometry record schema mismatch");
         return (Field(), Field());
         string Field() {
-            var length = reader.Read7BitEncodedInt();
+            var length = ReadLength(reader);
             if (length < 0 || length > MaxAddressBytes || stream.Position + length > record.Offset + record.Length)
                 throw new InvalidDataException("Impossible geometry record address length");
             var bytes = reader.ReadBytes(length);
             if (bytes.Length != length) throw new InvalidDataException("Truncated geometry record address");
             return Encoding.UTF8.GetString(bytes);
         }
+    }
+
+    // String lengths are non-negative Int32s. .NET Framework's decoder wraps an overflowing fifth byte.
+    private static int ReadLength(BinaryReader reader) {
+        var length = 0;
+        for (var shift = 0; shift <= 28; shift += 7) {
+            var next = reader.ReadByte();
+            if (shift == 28 && next > 0x07) break;
+            length |= (next & 0x7f) << shift;
+            if (next < 0x80) return length;
+        }
+        throw new InvalidDataException("Invalid geometry record address length encoding");
     }
 
     /// <summary>An anomaly: the rejection is made durable first (the header magic is zeroed and flushed, so every later open
@@ -491,7 +511,9 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         hash.TransformBlock(key, 0, key.Length, null, 0);
         var length = BitConverter.GetBytes(payload.Length);
         hash.TransformBlock(length, 0, length.Length, null, 0);
-        hash.TransformFinalBlock(payload, 0, payload.Length);
+        // TransformFinalBlock returns a copy of its input, which the record checksum does not use.
+        hash.TransformBlock(payload, 0, payload.Length, null, 0);
+        hash.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
         return hash.Hash!;
     }
 
@@ -545,12 +567,20 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         if (pack.Stream is not { } stream) return;
         // The last close touches the pack through the held handle, before releasing it, so a hit-only or full pack is recent
         // when Prune can first open it.
-        try { File.SetLastWriteTimeUtc(stream.SafeFileHandle, DateTime.UtcNow); }
+        try {
+            var writeTime = DateTime.UtcNow.ToFileTimeUtc();
+            if (!SetFileTime(stream.SafeFileHandle, IntPtr.Zero, IntPtr.Zero, ref writeTime))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
         catch (Exception ex) { Log.Debug(ex, "Linked geometry pack touch ignored"); }
         try { stream.Dispose(); }
         catch (Exception ex) { Log.Debug(ex, "Linked geometry pack close ignored"); }
         Released?.Invoke(pack.Path);
     }
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileTime(SafeFileHandle file, IntPtr creationTime, IntPtr accessTime, ref long writeTime);
 
     internal static void Prune() => Prune(Root);
 
