@@ -21,7 +21,7 @@ test("roster composition retains UniqueId for two equipment instances with the s
     { ...fan, family: "Fan Coil", uniqueId: "fixture-fan-alpha" },
     { ...fan, id: 101, family: "Fan Coil", uniqueId: "fixture-fan-beta" },
   ];
-  const target = { session: "fixture", openId: "doc" };
+  const target = fixtureDocumentKey("fixture/doc");
   const workspace = new RouteWorkspace({
     registrations: [],
     store: {
@@ -39,7 +39,7 @@ test("roster composition retains UniqueId for two equipment instances with the s
         {
           firm: (owner) => settle(testDuctFiles().firm(owner)),
           catalogs: () => settle(testDuctFiles().home("home-file:Catalogs", undefined)),
-          workKey: async () => bindWork("duct-systems", fixtureDocumentKey(target)),
+          workKey: async () => bindWork("duct-systems", target),
           call: async () => Response.json({ ...snapshot, nodes }),
         },
         workspace,
@@ -64,7 +64,7 @@ test("roster composition retains UniqueId for two equipment instances with the s
 
 test("a numeric UniqueId row is refused without hiding the other fan rows", async () => {
   const fan = snapshot.nodes.find((node) => node.id === 100)!;
-  const target = { session: "fixture", openId: "doc" };
+  const target = fixtureDocumentKey("fixture/doc");
   const nodes = [
     { ...fan, family: "Fan Coil", uniqueId: "fixture-fan-good" },
     { ...fan, id: 101, family: "Fan Coil", uniqueId: "101" },
@@ -86,7 +86,7 @@ test("a numeric UniqueId row is refused without hiding the other fan rows", asyn
         {
           firm: (owner) => settle(testDuctFiles().firm(owner)),
           catalogs: () => settle(testDuctFiles().home("home-file:Catalogs", undefined)),
-          workKey: async () => bindWork("duct-systems", fixtureDocumentKey(target)),
+          workKey: async () => bindWork("duct-systems", target),
           call: async () => Response.json({ ...snapshot, nodes }),
         },
         workspace,
@@ -112,8 +112,8 @@ test("a lookup by mark returns only the rows carrying that mark, and no mark ret
       facts: fan.facts.map((fact) => ({ ...fact, text: "MA-1" })),
     },
   ];
-  const target = { session: "fixture", openId: "doc" };
-  const read = async (args: z.input<typeof ductsRosterRequestSchema>) => {
+  const target = fixtureDocumentKey("fixture/doc");
+  const read = async (args: { target: typeof target; mark?: string }) => {
     const workspace = new RouteWorkspace({
       registrations: [],
       store: {
@@ -131,7 +131,7 @@ test("a lookup by mark returns only the rows carrying that mark, and no mark ret
           {
             firm: (owner) => settle(testDuctFiles().firm(owner)),
             catalogs: () => settle(testDuctFiles().home("home-file:Catalogs", undefined)),
-            workKey: async () => bindWork("duct-systems", fixtureDocumentKey(target)),
+            workKey: async () => bindWork("duct-systems", target),
             call: async () => Response.json({ ...snapshot, nodes }),
           },
           workspace,

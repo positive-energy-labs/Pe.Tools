@@ -18,7 +18,7 @@ import { Publications } from "../../../host/src/reads/publications.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { SdkSession } from "../../../host/src/sdk-session.ts";
 import { bootHost } from "../../../host/tests/real-server.ts";
-import { connectTestBridge } from "../../../host/tests/bridge-fixture.ts";
+import { connectTestBridge, type selectedAct } from "../../../host/tests/bridge-fixture.ts";
 import { hostInputs } from "../../../host/src/host-program.ts";
 import { admittedReceiptStamps } from "../../../host/src/receipt-export.ts";
 import { watch } from "node:fs";
@@ -39,7 +39,7 @@ async function liveHost(
   duringNative?: (root: string) => Promise<void>,
   isolated?: HostInputContext["Service"],
 ) {
-  let target!: { session: string; openId: string };
+  let target!: (typeof selectedAct)["key"];
   let disconnectBridge: () => Promise<void> = async () => {
     throw Error("Test bridge has not connected");
   };
@@ -72,11 +72,12 @@ async function liveHost(
           HostNativeRead,
           Effect.gen(function* () {
             const connected = yield* connectTestBridge(process.pid);
-            target = connected.target;
+            target = connected.target.key;
+            const { fence } = connected.target;
             disconnectBridge = () => settle(Fiber.interrupt(connected.connection));
             const actualTarget = {
               processIncarnation: { pid: process.pid, startedAt: 1000 },
-              openDocumentLifetime: { openId: target.openId },
+              openDocumentLifetime: { key: target, fence },
             };
             return {
               resolve: (input) =>

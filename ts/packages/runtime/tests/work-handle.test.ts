@@ -43,8 +43,8 @@ test("a Page-less catalog owner returns its one canonical handle after the store
       },
     });
   const module = makeWorkspace();
-  const open = { session: "s", openId: "o" };
-  const unsaved = bindWork("parameter-links", fixtureDocumentKey(open));
+  const open = fixtureDocumentKey("s/o");
+  const unsaved = bindWork("parameter-links", open);
   const staged = await module.apply(
     unsaved,
     "parameter-links",
@@ -60,7 +60,7 @@ test("a Page-less catalog owner returns its one canonical handle after the store
     [
       {
         id: "save-as#1",
-        from: fixtureDocumentKey(open),
+        from: open,
         to: fixtureDocumentKey(address("C:/Jobs/A.rvt")),
       },
     ],

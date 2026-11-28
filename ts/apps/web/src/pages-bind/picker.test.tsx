@@ -25,16 +25,14 @@ test.each(["Chadds_detached.rvt", null])(
   "a detached inventory row (%s) can be picked by its key",
   (address) => {
     const onBind = vi.fn();
-    const ref = { session: "S", openId: "detached" };
+    const ref = fixtureDocumentKey("S/detached");
     const screen = render(
       <BindPicker
         slug="pdrop--tour"
         back="/bind"
         reading={null}
         threads={[]}
-        documents={[
-          { title: "Chadds detached", address, key: fixtureDocumentKey(ref), revit: "Revit 2025" },
-        ]}
+        documents={[{ title: "Chadds detached", address, key: ref, revit: "Revit 2025" }]}
         outcome={null}
         onBind={onBind}
       />,
@@ -43,7 +41,7 @@ test.each(["Chadds_detached.rvt", null])(
     expect(onBind).toHaveBeenCalledOnce();
     expect(pageChoiceSchema.parse(onBind.mock.calls[0]![0])).toEqual({
       kind: "pinned",
-      key: fixtureDocumentKey(ref),
+      key: ref,
     });
   },
 );
@@ -102,13 +100,13 @@ test("the picker shows what the host resolved and binds a thread, a pin, or noth
           title: "Project A MEP",
           address: MODEL,
           revit: "Revit 2025 · pid 10",
-          key: fixtureDocumentKey({ session: "S", openId: "A" }),
+          key: fixtureDocumentKey("S/A"),
         },
         {
           title: "Project1",
           address: null,
           revit: "Revit 2025 · pid 10",
-          key: fixtureDocumentKey({ session: "S", openId: "B" }),
+          key: fixtureDocumentKey("S/B"),
         },
       ]}
       outcome={null}
@@ -124,12 +122,12 @@ test("the picker shows what the host resolved and binds a thread, a pin, or noth
   fireEvent.click(screen.getAllByText("Project A MEP").at(-1)!);
   expect(onBind).toHaveBeenLastCalledWith({
     kind: "pinned",
-    key: fixtureDocumentKey({ session: "S", openId: "A" }),
+    key: fixtureDocumentKey("S/A"),
   });
   // An unsaved document still has an exact lifetime to pin.
   fireEvent.click(screen.getByText("Project1"));
   expect(onBind).toHaveBeenLastCalledWith({
     kind: "pinned",
-    key: fixtureDocumentKey({ session: "S", openId: "B" }),
+    key: fixtureDocumentKey("S/B"),
   });
 });

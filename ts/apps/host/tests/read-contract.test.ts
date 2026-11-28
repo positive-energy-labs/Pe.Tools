@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, expectTypeOf, test } from "vite-plus/test";
 import { z } from "zod";
 import { ductLossData } from "@pe/ducts-contract/duct-loss-read";
@@ -72,16 +73,16 @@ const port = (take: InputPort["take"]): InputPort => ({
 });
 
 test("the browser door binds the target in the host contract's shape", () => {
-  // Mutant: always forward ExecutionTarget, including to a contract that takes DocumentRef.
-  const ref = { session: "s", openId: "d" };
+  // Mutant: always forward ExecutionTarget, including to a contract that takes a DocumentKey.
+  const ref = fixtureDocumentKey("s/d");
   const fans = hostRead(fanContracts.calc);
   expect(fans.input.parse({ fan: [], calcPath: "" })).not.toHaveProperty("target");
-  expect(fans.request?.({ fan: [], calcPath: "" }, { kind: "document", ref })).toMatchObject({
+  expect(fans.request?.({ fan: [], calcPath: "" }, { kind: "document", key: ref })).toMatchObject({
     args: { target: ref },
   });
   const bind = hostRead(picker);
-  expect(bind.request?.(bind.input.parse({}), { kind: "document", ref })).toMatchObject({
-    args: { target: { kind: "document", ref } },
+  expect(bind.request?.(bind.input.parse({}), { kind: "document", key: ref })).toMatchObject({
+    args: { target: { kind: "document", key: ref } },
   });
 });
 

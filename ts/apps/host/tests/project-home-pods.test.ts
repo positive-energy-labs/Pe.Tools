@@ -111,7 +111,7 @@ test("a call that targets a document lists and writes its project home's Pods; a
 
 // Mutant, run red once (2026-11-11): `targetHomes` returns no pointer for every scope.
 test("the pointer a call reads is its target document's, from the bridge's open-document snapshot", async () => {
-  const document = (openId: string, projectHome: string | null) => ({ openId, projectHome });
+  const document = (key: string, projectHome: string | null) => ({ openId: key, key, projectHome });
   const bridge = {
     list: Effect.succeed([
       {
@@ -128,12 +128,12 @@ test("the pointer a call reads is its target document's, from the bridge's open-
       { state: null },
     ]),
   } as never;
-  const of = (openDocumentId?: string) => settle(targetHomes(bridge, { openDocumentId }));
+  const of = (documentKey?: string) => settle(targetHomes(bridge, { documentKey }));
   expect(await of("one")).toEqual({ pointer });
   expect(await of("two")).toEqual({ pointer: null });
   expect(await of("shared")).toEqual({});
   expect(
-    await settle(targetHomes(bridge, { bridgeSessionId: "second", openDocumentId: "shared" })),
+    await settle(targetHomes(bridge, { bridgeSessionId: "second", documentKey: "shared" })),
   ).toEqual({ pointer: null });
   expect(await of("offline")).toEqual({});
   const decode = Schema.decodeUnknownSync(bridgeDocumentSnapshotSchema);

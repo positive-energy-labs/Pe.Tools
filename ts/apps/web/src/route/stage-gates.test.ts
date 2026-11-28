@@ -72,7 +72,7 @@ test("closed gates acquire no pane read; closing releases it and shared reads su
       address: withTestHistory(),
       fixture: null,
       target: { kind: "host" },
-      work: { address: null, open: null },
+      work: { address: null },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

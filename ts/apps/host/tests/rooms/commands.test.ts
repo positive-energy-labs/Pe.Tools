@@ -208,7 +208,8 @@ test.each([
     native.reportTrackedRooms(recordedRoomWrites.map(({ uniqueId }) => uniqueId));
     const socket = await native.connect();
     const { calls } = native;
-    const ref = socket.target;
+    const ref = socket.target.key;
+    const act = { key: ref, fence: socket.target.fence };
     const path = address("C:/model.rvt");
     const { bridge, journal } = native;
     const runs = testRegistry();
@@ -295,7 +296,7 @@ test.each([
             ref,
             Effect.succeed({
               capture: {
-                provenance: { kind: "live" as const, target: ref },
+                provenance: { kind: "live" as const, target: act },
                 capturedAt: snapshot.reading.observedAt,
                 snapshot,
               },

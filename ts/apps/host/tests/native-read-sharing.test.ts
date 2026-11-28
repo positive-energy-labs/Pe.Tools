@@ -125,11 +125,10 @@ for (const stale of s3Cases)
             operation,
             {},
             "s3",
-            fence.openId,
+            { kind: "key", key },
             undefined,
             undefined,
             undefined,
-            { kind: "unkeyed" },
           ),
         );
         expect(admission).toMatchObject({
@@ -144,9 +143,8 @@ for (const stale of s3Cases)
           {},
           { key, fence },
           "s3",
-          fence.openId,
+          { kind: "key", key },
           "s3-write",
-          { kind: "unkeyed" },
         ),
       );
       yield* Deferred.await(atWrite);
@@ -310,9 +308,15 @@ for (const supersedes of ["queued", "at-claim"] as const)
       );
       const enqueue = (id: string, generation: number) => {
         const demand = publications.admission("reading", generation);
-        return dispatcher.invokeHandle("rooms.roster", {}, "plans", null, id, demand, undefined, {
-          kind: "unkeyed",
-        });
+        return dispatcher.invokeHandle(
+          "rooms.roster",
+          {},
+          "plans",
+          { kind: "none" },
+          id,
+          demand,
+          undefined,
+        );
       };
       const a = yield* enqueue("A", 1);
       expect((yield* Queue.take(sends)).requestId).toBe("A");
@@ -342,19 +346,16 @@ for (const supersedes of ["queued", "at-claim"] as const)
     }),
   );
 
+const sharedDocumentKey = fixtureDocumentKey("shared-document");
 const descriptor = {
   operationKey: "read",
   operation: { key: "read", intent: "Read" as const },
   processIncarnation: { pid: 42, startedAt: 1000 },
-  openDocumentLifetime: { openId: "open-a" },
+  openDocumentLifetime: { key: sharedDocumentKey, fence: fixtureFence({ openId: "open-a" }) },
   freshnessGeneration: "generation:0",
   representation: "overview" as const,
   responseSchemaVersion: "1",
 };
-const sharedDocumentKey = fixtureDocumentKey({
-  session: "session",
-  ...descriptor.openDocumentLifetime,
-});
 const prepare = (input: Schema.Json = {}, overrides = {}) =>
   prepareRead({ ...descriptor, ...overrides }, input, Schema.Json, Schema.Json);
 const until = (ready: () => boolean): Effect.Effect<void> =>
@@ -379,7 +380,7 @@ const makeHarness = (holdCancel = false) =>
         _key: string,
         _input: unknown,
         _session?: string,
-        _open?: string | null,
+        _document?: unknown,
         id?: string,
       ) =>
         Effect.gen(function* () {
@@ -607,7 +608,12 @@ effectTest(
         yield* prepare({ ...input, ids: [2, 1] }),
         yield* prepare(input, { freshnessGeneration: "generation:1" }),
         yield* prepare(input, { processIncarnation: { pid: 42, startedAt: 2000 } }),
-        yield* prepare(input, { openDocumentLifetime: { openId: "open-b" } }),
+        yield* prepare(input, {
+          openDocumentLifetime: {
+            key: sharedDocumentKey,
+            fence: fixtureFence({ openId: "open-b" }),
+          },
+        }),
       ])
         yield* reads.join(read, "session", sharedDocumentKey).pipe(Effect.forkScoped);
       yield* until(() => jobs.length === 5);
@@ -735,11 +741,12 @@ effectTest(
         terminal: Deferred.Deferred<NativeOutcome>;
       }[] = [];
       const bridge = detachedBridge({
-        invokeHandle: (_key, _input, _session, openId, id) =>
+        invokeHandle: (_key, _input, _session, _document, id) =>
           Effect.gen(function* () {
             const job = {
               id: id!,
-              openId: openId!,
+              // The open lifetime the roster showed when this job was dispatched.
+              openId: activeOpen,
               start: processStart,
               answer: yield* Deferred.make<
                 NativeAnswer<unknown, "unavailable"> & { ranOn: null },
@@ -901,7 +908,10 @@ effectTest(
           nativeRequestId: job.id,
           actualTarget: {
             processIncarnation: { pid: process.pid, startedAt: job.start },
-            openDocumentLifetime: { openId: job.openId },
+            openDocumentLifetime: {
+              key: fixtureDocumentKey("C:/model.rvt"),
+              fence: fixtureFence({ openId: job.openId }),
+            },
           },
           freshness: { freshnessGeneration: null, freshnessEvidence: "unavailable" },
           cost: {},
@@ -960,7 +970,7 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
   const { ActionJournal } = await import("../src/action-journal.ts");
   const { NATIVE_BODY_VERSION_HEADER } = await import("@pe/agent-contracts");
   const { DUCTS_REFRESH_HEADER } = await import("@pe/ducts-contract/reading");
-  const { HOST_RPC_BRIDGE_SESSION_HEADER, HOST_RPC_DOCUMENT_HEADER } =
+  const { HOST_RPC_BRIDGE_SESSION_HEADER, HOST_RPC_DOCUMENT_KEY_HEADER } =
     await import("@pe/host-contracts/operation-types");
   const { human, pea } = await import("./callers.ts");
   const { sdkSessions } = await import("./native-receipt-fixture.ts");
@@ -968,10 +978,9 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
   const { snapshot } = await import("@pe/ducts-domain/test-fixture");
 
   const dir = await mkdtemp(join(tmpdir(), "pe-ducts-reading-"));
-  const target = { session: "bridge-a", openId: "open-a" };
   const confirmedAct = {
     key: fixtureDocumentKey("C:/HVAC.rvt"),
-    fence: fixtureFence(target),
+    fence: fixtureFence({ openId: "open-a" }),
   };
   const reader = pea("recorder-witness");
   const listeners = new Set<(event: HostBridgeEvent) => void>();
@@ -984,7 +993,7 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
     list: Effect.sync(() => [
       sessionView({
         connected: true,
-        sessionId: target.session,
+        sessionId: "bridge-a",
         sdkSessionId: "dev",
         ...hostOwnership,
         processId: 42,
@@ -992,7 +1001,7 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
         state: {
           openDocuments: [
             {
-              openId: target.openId,
+              openId: "open-a",
               address: "C:/HVAC.rvt",
               ...confirmedAct,
               title: "HVAC",
@@ -1009,8 +1018,9 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
         listeners.delete(listener);
       };
     },
-    invokeHandle: (key, _input, _session, openId, id) =>
+    invokeHandle: (key, _input, _session, document, id) =>
       Effect.gen(function* () {
+        const keyed = document.kind === "key";
         expect(yield* NativeReadRecorder).toBeNull();
         nativeIds.push(id!);
         const pending = wait;
@@ -1026,12 +1036,12 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
               nativeRequestId: id!,
               actualTarget: {
                 processIncarnation: { pid: 42, startedAt: start },
-                openDocumentLifetime: openId ? { openId } : { kind: "session-only" as const },
+                openDocumentLifetime: keyed ? confirmedAct : { kind: "session-only" as const },
               },
               freshness: { freshnessGeneration: null, freshnessEvidence: "unavailable" as const },
               cost: {},
               outcome: "native-acknowledged" as const,
-              ranOn: openId ? confirmedAct : null,
+              ranOn: keyed ? confirmedAct : null,
             };
           }),
         );
@@ -1052,13 +1062,15 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
     key: string,
     caller: Caller = human,
     extra: Record<string, string> = {},
-    session = target.session,
+    session = "bridge-a",
     input?: unknown,
   ) => {
     const headers = {
       "content-type": "application/json",
       [HOST_RPC_BRIDGE_SESSION_HEADER]: session,
-      ...(key !== "ducts.tables" ? { [HOST_RPC_DOCUMENT_HEADER]: target.openId } : {}),
+      ...(key !== "ducts.tables"
+        ? { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(confirmedAct.key) }
+        : {}),
       ...extra,
     };
     const identity = admittedRequestIdentity(caller, readSessionScope(headers));
@@ -1100,7 +1112,7 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
       wait = Promise.resolve();
       expect(first.status, await first.clone().text()).toBe(200);
       if (key === "ducts.snapshot.walk") {
-        expect(writeAct(reader, { kind: "document", ref: target, ...confirmedAct }, false)).toEqual(
+        expect(writeAct(reader, { kind: "document", ...confirmedAct }, false)).toEqual(
           confirmedAct,
         );
       }
@@ -1110,7 +1122,7 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
       const next = await post(key, human, { [NATIVE_BODY_VERSION_HEADER]: version }, "dev");
       expect(next.status, await next.clone().text()).toBe(200);
       expect(next.headers.get("x-pe-native-request-id")).toBe(nativeIds[before]);
-      expect(next.headers.get("x-pe-resolved-session")).toBe(target.session);
+      expect(next.headers.get("x-pe-resolved-session")).toBe("bridge-a");
       expect(next.headers.get("x-pe-reading-reused")).toBe("true");
       expect(await next.json()).toEqual(await first.json());
       expect(nativeIds).toHaveLength(before + 1);
@@ -1122,10 +1134,10 @@ test("retained /fans acquisition admits every caller and keeps miss, refresh and
         409,
       );
       expect((await post(key, human, {}, "foreign-session")).status).toBe(409);
-      expect((await post(key, human, {}, target.session, { unexpected: true })).status).toBe(400);
+      expect((await post(key, human, {}, "bridge-a", { unexpected: true })).status).toBe(400);
       if (key !== "ducts.tables")
         expect(
-          (await post(key, human, { [HOST_RPC_DOCUMENT_HEADER]: "foreign-open" })).status,
+          (await post(key, human, { [HOST_RPC_DOCUMENT_KEY_HEADER]: "foreign-open" })).status,
         ).toBe(409);
       observedStart = 2000;
       expect((await post(key, human, { [NATIVE_BODY_VERSION_HEADER]: version })).status).toBe(409);
@@ -1210,7 +1222,10 @@ test.each([false, true])(
                 nativeRequestId: id!,
                 actualTarget: {
                   processIncarnation: { pid: 42, startedAt: 1000 },
-                  openDocumentLifetime: { openId: "open-a" },
+                  openDocumentLifetime: {
+                    key: fixtureDocumentKey("witness-document"),
+                    fence: fixtureFence({ openId: "open-a" }),
+                  },
                 },
                 freshness: { freshnessGeneration: null, freshnessEvidence: "unavailable" as const },
                 cost: {},
@@ -1254,7 +1269,10 @@ test.each([false, true])(
           {
             key: "ducts.snapshot.roster",
             input: { selector: { kind: "roster" } },
-            scope: { bridgeSessionId: "session", openDocumentId: "open-a" },
+            scope: {
+              bridgeSessionId: "session",
+              documentKey: fixtureDocumentKey("witness-document"),
+            },
           },
           {},
           {
@@ -1262,8 +1280,8 @@ test.each([false, true])(
             document: () =>
               Effect.succeed({
                 session: "session",
-                openId: "open-a",
-                key: null,
+                key: fixtureDocumentKey("witness-document"),
+                fence: fixtureFence({ openId: "open-a" }),
                 address: addressSchema.parse("C:/model.rvt"),
               }),
           },
@@ -1329,14 +1347,14 @@ test.each([false, true])(
 
 effectTest("a retained cache hit fences the agent's write unless recording is suppressed", () =>
   Effect.gen(function* () {
-    const ref = { session: "session", openId: "open-a" };
-    const ranOn = { key: fixtureDocumentKey(ref), fence: fixtureFence(ref) };
-    const target = { kind: "document" as const, ref, ...ranOn };
+    const ref = fixtureDocumentKey("retained-hit");
+    const ranOn = { key: ref, fence: fixtureFence({ openId: "open-a" }) };
+    const target = { kind: "document" as const, ...ranOn };
     const descriptor = {
       operationKey: "ducts.snapshot.roster",
       operation: { key: "ducts.snapshot.roster", intent: "Read" as const },
       processIncarnation: { pid: 42, startedAt: 1000 },
-      openDocumentLifetime: { openId: ref.openId },
+      openDocumentLifetime: ranOn,
       freshnessGeneration: "generation:0",
       representation: "overview" as const,
       responseSchemaVersion: "1",
@@ -1352,12 +1370,16 @@ effectTest("a retained cache hit fences the agent's write unless recording is su
       {
         key: "ducts.snapshot.roster",
         input: { selector: { kind: "roster" } },
-        scope: { bridgeSessionId: ref.session, openDocumentId: ref.openId },
+        scope: { bridgeSessionId: "session", documentKey: ref },
       },
       {},
       {
         document: () =>
-          Effect.succeed({ ...ref, key: ranOn.key, address: addressSchema.parse("C:/model.rvt") }),
+          Effect.succeed({
+            ...ranOn,
+            session: "session",
+            address: addressSchema.parse("C:/model.rvt"),
+          }),
         basis: undefined,
       },
     ).pipe(

@@ -710,7 +710,7 @@ test("command Work reads carry context through binding and revalidation", async 
     {
       id,
       key: "sheet.plan",
-      target: { kind: "document", ref: { session: "s", openId: "open" } },
+      target: { kind: "document", key: fixtureDocumentKey("s/open") },
       input: { work: { key: commandWorkKey, revision: 0 } },
     },
     crossingOf(),

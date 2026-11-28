@@ -24,9 +24,8 @@ vi.mock("./thread-view", () => ({
 }));
 
 const target = {
-  session: "s",
-  openId: "o1",
   key: documentKeySchema.parse("project:file:c:/a.rvt"),
+  fence: { incarnationId: "s", openId: "o1", keyEpoch: 0 },
 };
 const observation = (
   entries: TurnElementNamesObservation["entries"],

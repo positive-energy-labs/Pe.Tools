@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { settle, settleExit } from "./effect-test.ts";
 import { Effect, Exit } from "effect";
 import { expect, test } from "vite-plus/test";
@@ -21,7 +22,7 @@ const plan = (target: ActionAdmission["target"]): ActionAdmission => ({
 test("a command read keeps its Pea caller, exact document and command parent in a fresh child request", async () => {
   const context = {
     caller: pea,
-    admission: plan({ kind: "document", ref: { session: "s1", openId: "doc-a" } }),
+    admission: plan({ kind: "document", key: fixtureDocumentKey("s1/doc-a") }),
   };
   const [first, second] = await settle(
     Effect.all([admittedCommandReadIdentity(context), admittedCommandReadIdentity(context)]),
@@ -40,7 +41,7 @@ test.each([
   ["a session-wide target", plan({ kind: "session", session: "s1" }), "read.target"],
   [
     "an admission outside its schema",
-    { ...plan({ kind: "document", ref: { session: "s1", openId: "doc-a" } }), id: "" },
+    { ...plan({ kind: "document", key: fixtureDocumentKey("s1/doc-a") }), id: "" },
     "read.admission",
   ],
 ])("%s is refused before any identity is minted", async (_, admission, problem) => {

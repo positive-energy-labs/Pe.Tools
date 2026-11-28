@@ -19,7 +19,7 @@ function mounted(search = new URLSearchParams()) {
       }),
       target: null,
       fixture: "send",
-      work: { address: null, open: null },
+      work: { address: null },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

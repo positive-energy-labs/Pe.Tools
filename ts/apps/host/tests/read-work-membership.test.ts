@@ -74,11 +74,11 @@ test("document Timeline reaches registered Works at that document without route 
       },
     },
   });
-  const document = bindWork("chat", fixtureDocumentKey({ session: "proof", openId: "a" }));
+  const document = bindWork("chat", fixtureDocumentKey("proof/a"));
   if (document.binding !== "document") throw Error("Expected the unsaved document fixture");
   const fans = { ...document, route: "fans" },
     schedules = { ...document, route: "schedules" };
-  const other = bindWork("fans", fixtureDocumentKey({ session: "proof", openId: "b" }));
+  const other = bindWork("fans", fixtureDocumentKey("proof/b"));
   for (const key of [fans, schedules, other]) {
     await workspace.view(key, key.route);
     expect(

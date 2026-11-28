@@ -77,7 +77,7 @@ const tabOpen = place(
   "aaaaaaaa-0000-4000-8000-00000000000c",
   "SO",
   "303",
-  fixtureDocumentKey({ session: "s1", openId: "o1" }),
+  fixtureDocumentKey("s1/o1"),
 );
 const seeded = [ducts, tabA, tabB, tabOpen];
 const places = () => host.read() as ThreadTab[];
@@ -274,12 +274,11 @@ test("the sentence opens the document list, walks to the tool and back, and reta
   const session = "fixture-session";
   const entries = ["Level One", "Level Two"].map((title, index) => {
     const openId = "model-" + index;
-    const ref = { session, openId };
     return {
       title,
       openId,
-      key: fixtureDocumentKey(ref),
-      fence: fixtureFence(ref),
+      key: fixtureDocumentKey(title),
+      fence: fixtureFence({ openId }),
       isActive: index === 0,
       isFamilyDocument: false,
       address: null,
@@ -959,7 +958,7 @@ test("N-03 typed Fans retains a newly explicit pin when its resolved target is u
   await seedPlaces([]);
   const router = await mount("/fans?fixture=layout");
   await waitFor(() => expect(places().some((tab) => tab.route === "fans")).toBe(true));
-  const pin = fixtureDocumentKey({ session: "same", openId: "same" });
+  const pin = fixtureDocumentKey("same/same");
   await act(async () => {
     const port = admittedRouterAddress(router.history),
       query = port.read();
@@ -986,7 +985,7 @@ test("6.1 a reopened Place keeps an exact ?target, and its URL mark witnesses it
   sessionStorage.clear();
   vi.stubGlobal("localStorage", window.localStorage);
   await seedPlaces([]);
-  const pin = fixtureDocumentKey({ session: "s1", openId: "o1" });
+  const pin = fixtureDocumentKey("s1/o1");
   // The app root's search reader and the app router's codec (router.tsx).
   const router = await mount(
     `/fans?fixture=layout&target=${encodeURIComponent(pin)}`,

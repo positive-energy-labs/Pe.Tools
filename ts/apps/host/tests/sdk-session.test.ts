@@ -4,7 +4,6 @@ import { detachedBridge, sessionView, effectTest } from "./effect-test.ts";
 import { SdkSession, SdkDriver, readSessionScope } from "../src/sdk-session.ts";
 import {
   HOST_RPC_SDK_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
@@ -17,7 +16,7 @@ test("the public session header decodes exact identity without a private broker 
   expect(
     readSessionScope({
       [HOST_RPC_SDK_SESSION_HEADER]: JSON.stringify(exact),
-      [HOST_RPC_DOCUMENT_HEADER]: "open",
+      [HOST_RPC_DOCUMENT_KEY_HEADER]: "open",
     }),
   ).toEqual({ session: exact, openDocumentId: "open" });
   expect(() =>
@@ -31,7 +30,7 @@ test("the document read header carries the opaque key once and excludes a lifeti
   const key = "project:file:c:/models/A %2B+#.rvt";
   const header = { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key) };
   expect(readSessionScope(header)).toEqual({ documentKey: key });
-  expect(() => readSessionScope({ ...header, [HOST_RPC_DOCUMENT_HEADER]: "old" })).toThrow();
+  expect(() => readSessionScope({ ...header, [HOST_RPC_DOCUMENT_KEY_HEADER]: "old" })).toThrow();
 });
 
 effectTest(

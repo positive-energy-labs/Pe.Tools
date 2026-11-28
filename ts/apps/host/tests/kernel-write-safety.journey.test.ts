@@ -87,7 +87,7 @@ async function fixture(withPage = false) {
       {
         id,
         key: command,
-        target: { kind: "document", ref: socket.target, ...selectedAct },
+        target: { kind: "document", ...selectedAct },
         input: {
           work: { key, revision: (await workspace.read(key, "parameter-links"))!.revision },
         },
@@ -115,10 +115,8 @@ async function fixture(withPage = false) {
       return socket.target;
     },
     get otherTarget() {
-      const { openId, key, fence } = socket.openDocuments.find(
-        (doc) => doc.openId === "other-open",
-      )!;
-      return { kind: "document" as const, ref: { ...socket.target, openId }, key, fence };
+      const { key, fence } = socket.openDocuments.find((doc) => doc.openId === "other-open")!;
+      return { kind: "document" as const, key, fence };
     },
     key,
     definition,

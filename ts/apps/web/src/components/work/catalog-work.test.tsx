@@ -8,7 +8,6 @@ afterEach(cleanup);
 
 const key = documentKeySchema.parse("project:file:c:/models/a.rvt");
 const at = { binding: "document" as const, target: key, route: "data-tables" };
-const target = { session: "s", openId: "o" };
 const source = { key, fence: { incarnationId: "s", openId: "o", keyEpoch: 0 } };
 const doc = {
   name: { edit: { value: "T", by: "pea" } },
@@ -31,7 +30,7 @@ const sealed = {
     caller: { kind: "human", via: "local" },
     requestHash: "h",
     work: {},
-    documentMark: { session: "s", openId: "o", observedSince: null, changedAt: null },
+    documentMark: { ...source, observedSince: null, changedAt: null },
     incarnation: {},
     dependencies: "d",
   },
@@ -50,15 +49,7 @@ test("a Page-less owner shows its staged cells with authors and plans then appli
       return { id: admission.id, state: "succeeded", result: sealed } as never;
     }),
   };
-  render(
-    <CatalogWorkReview
-      owner="data-tables"
-      at={at as never}
-      target={target}
-      act={source}
-      client={client}
-    />,
-  );
+  render(<CatalogWorkReview owner="data-tables" at={at as never} act={source} client={client} />);
   await screen.findByText(/r4 · 3 staged/);
   expect(
     document
@@ -88,15 +79,7 @@ test("nothing staged refuses the plan and sends nothing", async () => {
     write: vi.fn(async () => null),
     submit: vi.fn(),
   };
-  render(
-    <CatalogWorkReview
-      owner="data-tables"
-      at={at as never}
-      target={target}
-      act={source}
-      client={client}
-    />,
-  );
+  render(<CatalogWorkReview owner="data-tables" at={at as never} act={source} client={client} />);
   await screen.findByText(/r0 · 0 staged/);
   fireEvent.click(screen.getByRole("button", { name: /plan data-tables/ }));
   expect(client.submit).not.toHaveBeenCalled();
@@ -114,15 +97,7 @@ test("a host Work update disarms the plan without reopening its review", async (
     submit: async (admission) =>
       ({ id: admission.id, state: "succeeded", result: sealed }) as never,
   };
-  render(
-    <CatalogWorkReview
-      owner="data-tables"
-      at={at as never}
-      target={target}
-      act={source}
-      client={client}
-    />,
-  );
+  render(<CatalogWorkReview owner="data-tables" at={at as never} act={source} client={client} />);
   await screen.findByText(/r4 · 3 staged/);
   fireEvent.click(screen.getByRole("button", { name: /plan data-tables/ }));
   await waitFor(() => expect(document.querySelector("[data-write-action=armed]")).not.toBeNull());
@@ -194,13 +169,7 @@ test("parameter links: the held plan shows before and after per touched id with 
     ),
   };
   render(
-    <CatalogWorkReview
-      owner="parameter-links"
-      at={links as never}
-      target={target}
-      act={source}
-      client={client}
-    />,
+    <CatalogWorkReview owner="parameter-links" at={links as never} act={source} client={client} />,
   );
   await screen.findByText(/r2 · 2 staged/);
   fireEvent.click(screen.getByRole("button", { name: /plan parameter-links/ }));

@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { buildRuns } from "../src/runs.ts";
 import { testHostInputs, journalAt, callRouteOver, testOffer } from "./effect-test.ts";
@@ -459,13 +462,16 @@ const into = (id = "dev") => ({ session: { id } });
 const newRevit = (over: Record<string, unknown> = {}) => ({
   start: { year: "2025", owner: "you", addins: "on", ...over },
 });
-const grantedLifetime = { session: "bridge-dev", openId };
+/** The fixture names a census document by its open id; its key is this stable label of it. */
+const keyOf = (id: string) => fixtureDocumentKey(`document-${id}`);
+const actOn = (id: string) => ({ key: keyOf(id), fence: fixtureFence({ openId: id }) });
+const grantedLifetime = actOn(openId);
 /** A head whose one target a human added. */
 function grantHead(): ThreadHead {
   return {
     targets: [
       {
-        request: { kind: "document", key: fixtureDocumentKey(grantedLifetime) },
+        request: { kind: "document", key: grantedLifetime.key },
         admission: {
           lifetime: grantedLifetime,
           revision: 1,
@@ -594,7 +600,7 @@ test.each(["start", "open"])(
     expect(next.state).toBe("succeeded");
     expect(
       next.effects.some(
-        (effect) => effect.kind === "document" && effect.ref.openId === "b".repeat(32),
+        (effect) => effect.kind === "document" && effect.key === keyOf("b".repeat(32)),
       ),
     ).toBe(true);
   },

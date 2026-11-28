@@ -147,20 +147,25 @@ test.each(["http", "stdio"])(
   "F-a %s: an MCP-only client reads documents and refuses every write until pairing",
   async (transport) => {
     vi.stubEnv("PE_CONTEXT", "");
-    const user = { session: "you", openId: "a" };
-    const own = { session: "pea", openId: "copy" };
-    const other = { session: "you", openId: "b" };
+    const user = fixtureDocumentKey("you/a");
+    const own = fixtureDocumentKey("pea/copy");
+    const other = fixtureDocumentKey("you/b");
     const head: ThreadHead = {
       revision: 7,
       targets: [
         {
-          request: { kind: "document", key: fixtureDocumentKey(user) },
-          admission: { lifetime: user, revision: 7, at: new Date().toISOString(), via: "local" },
+          request: { kind: "document", key: user },
+          admission: {
+            lifetime: { key: user, fence: fixtureFence({ incarnationId: "you", openId: "a" }) },
+            revision: 7,
+            at: new Date().toISOString(),
+            via: "local",
+          },
         },
       ],
     };
     bindControl({
-      acquired: (ref) => (ref.session === "pea" ? "acq-copy" : null),
+      acquired: (ref) => (ref.key === own ? "acq-copy" : null),
       acquiredSession: (session) => (session === "pea" ? "acq-pea" : null),
       heads: () => head,
     });
@@ -178,17 +183,17 @@ test.each(["http", "stdio"])(
       },
     ];
     const sessions = [user, own, other].map((ref) => ({
-      sessionId: ref.session,
-      sdkSessionId: `sdk-${ref.session}`,
+      sessionId: "b1",
+      sdkSessionId: `sdk-${"b1"}`,
       custody: "controlled" as const,
       connected: true,
       openDocuments: [
         {
-          openId: ref.openId,
-          key: fixtureDocumentKey(ref),
-          fence: fixtureFence(ref),
-          address: `C:/Models/${ref.openId}.rvt`,
-          title: ref.openId,
+          openId: "project-a",
+          key: ref,
+          fence: fixtureFence({ openId: "project-a" }),
+          address: `C:/Models/${"project-a"}.rvt`,
+          title: "project-a",
           isActive: true,
           isFamilyDocument: false,
         },
@@ -370,11 +375,11 @@ test.each(["http", "stdio"])(
         client.callTool({ name, arguments: args });
       const read = await call("pe_read", {
         key: "op:revit.catalog.loaded-families",
-        target: { kind: "document", key: fixtureDocumentKey(user) },
+        target: { kind: "document", key: user },
       });
       expect(read.isError, JSON.stringify(read)).not.toBe(true);
       const captured = await call("capture_view", {
-        target: { kind: "document", key: fixtureDocumentKey(user) },
+        target: { kind: "document", key: user },
       });
       expect(captured.isError, JSON.stringify(captured)).not.toBe(true);
       expect(captured.content).toEqual(
@@ -388,27 +393,25 @@ test.each(["http", "stdio"])(
       expect(reads).toHaveLength(beforeInvalid);
       const refused = await call("pe_do", {
         key: "op:scripting.execute",
-        target: { kind: "document", key: fixtureDocumentKey(user) },
+        target: { kind: "document", key: user },
         input: { scriptContent: "WriteLine(1);" },
       });
       expect(JSON.stringify(refused)).toContain("grant.context-cannot-hold");
       expect(writes).toEqual([]);
       const moved = await call("target_set", {
-        add: { kind: "document", key: fixtureDocumentKey(user) },
+        add: { kind: "document", key: user },
       });
       expect(moved.isError).toBe(true);
       expect(JSON.stringify(moved)).toContain("grant.required");
       const result = await call("pe_do", {
         key: "op:scripting.execute",
-        target: { kind: "document", key: fixtureDocumentKey(own) },
+        target: { kind: "document", key: own },
         input: { scriptContent: "WriteLine(1);" },
       });
       expect(JSON.stringify(result)).toContain("grant.context-cannot-hold");
       expect(writes).toEqual([]);
       expect(reads).toEqual(
-        expect.arrayContaining([
-          { key: "revit.context.view-image", documentKey: fixtureDocumentKey(user) },
-        ]),
+        expect.arrayContaining([{ key: "revit.context.view-image", documentKey: user }]),
       );
       expect(tokens.size).toBe(1);
       // Chat keeps its one target, writes it and Pea's detours, and refuses another user lifetime under Guarded.
@@ -429,21 +432,21 @@ test.each(["http", "stdio"])(
         (
           await chat.callTool({
             name: "capture_view",
-            arguments: { target: { kind: "document", key: fixtureDocumentKey(own) } },
+            arguments: { target: { kind: "document", key: own } },
           })
         ).isError,
       ).not.toBe(true);
       expect((await chat.callTool({ name: "capture_view", arguments: {} })).isError).not.toBe(true);
       expect(reads.slice(-2)).toEqual([
-        { key: "revit.context.view-image", documentKey: fixtureDocumentKey(own) },
-        { key: "revit.context.view-image", documentKey: fixtureDocumentKey(user) },
+        { key: "revit.context.view-image", documentKey: own },
+        { key: "revit.context.view-image", documentKey: user },
       ]);
       const chatCall = (ref?: typeof user) =>
         chat.callTool({
           name: "pe_do",
           arguments: {
             key: "op:scripting.execute",
-            ...(ref ? { target: { kind: "document", key: fixtureDocumentKey(ref) } } : {}),
+            ...(ref ? { target: { kind: "document", key: ref } } : {}),
           },
         });
       expect(
@@ -457,13 +460,13 @@ test.each(["http", "stdio"])(
       expect(JSON.parse((answer.content as Array<{ text: string }>)[0]!.text)).toMatchObject({
         ok: true,
       });
-      expect(writes.at(-1)).toMatchObject({ target: { kind: "document", ref: own } });
+      expect(writes.at(-1)).toMatchObject({ target: { kind: "document", key: own } });
       expect(head.targets.map((target) => target.request)).toEqual([
-        { kind: "document", key: fixtureDocumentKey(user) },
+        { kind: "document", key: user },
       ]);
       expect(writes[0]).toMatchObject({
         basis: null,
-        target: { kind: "document", ref: other },
+        target: { kind: "document", key: other },
       });
     } finally {
       for (const client of clients) await client.close();
@@ -856,7 +859,7 @@ test("a turn reads and writes route Work under its document key (E2E-J1)", async
 test("W0-1: a Pea undo on /fans steps the Ducts edit the fans read used", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");
   const project = "C:\\Models\\projectA.rvt";
-  const ref = { session: "b1", openId: "project-a" };
+  const ref = fixtureDocumentKey("b1/project-a");
   const fansWork = { binding: "document", route: "fans", target: fixtureDocumentKey(project) };
   const ductSystemsWork = { ...fansWork, route: "duct-systems" };
   const step = { work: ductSystemsWork, revision: 7, label: "Ducts supply velocity 925" };
@@ -1061,9 +1064,7 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
     if (url.pathname === "/pe/capabilities") return Response.json(catalog());
     if (url.pathname === "/ops") return Response.json({ operations: [] });
     if (url.pathname.includes("/route-state/")) {
-      if (
-        url.searchParams.get("target") === fixtureDocumentKey({ session: "b1", openId: "closed" })
-      )
+      if (url.searchParams.get("target") === fixtureDocumentKey("b1/closed"))
         return Response.json({ error: "Work has not been started" }, { status: 404 });
       work.push(url);
       if (typeof init?.body === "string") workWrites.push(JSON.parse(init.body));
@@ -1083,21 +1084,21 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
             openDocuments: [
               {
                 openId: "a",
-                key: fixtureDocumentKey({ session: "b1", openId: "a" }),
+                key: fixtureDocumentKey("b1/a"),
                 fence: fixtureFence({ openId: "a" }),
                 address: "C:\\Models\\A.rvt",
                 isFamilyDocument: false,
               },
               {
                 openId: "b",
-                key: fixtureDocumentKey({ session: "b1", openId: "b" }),
+                key: fixtureDocumentKey("b1/b"),
                 fence: fixtureFence({ openId: "b" }),
                 address: "C:\\Models\\B.rvt",
                 isFamilyDocument: false,
               },
               {
                 openId: "outside",
-                key: fixtureDocumentKey({ session: "b1", openId: "outside" }),
+                key: fixtureDocumentKey("b1/outside"),
                 fence: fixtureFence({ openId: "outside" }),
                 address: "C:\\Models\\Other.rvt",
                 isFamilyDocument: false,
@@ -1113,7 +1114,7 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
     thread: "t1",
     revision: 2,
     targets: ["a", "b"].map((openId) => ({
-      request: { kind: "document" as const, key: fixtureDocumentKey({ session: "b1", openId }) },
+      request: { kind: "document" as const, key: fixtureDocumentKey(`b1/${openId}`) },
       admission: null,
     })),
   };
@@ -1129,18 +1130,18 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
         {
           key,
           timeoutSeconds: 30,
-          target: { kind: "document", key: fixtureDocumentKey({ session: "b1", openId: "b" }) },
+          target: { kind: "document", key: fixtureDocumentKey("b1/b") },
         },
         head,
       ),
     ).toMatchObject({ ok: true, revision: 2 });
-    expect(dispatched).toEqual([fixtureDocumentKey({ session: "b1", openId: "b" })]);
+    expect(dispatched).toEqual([fixtureDocumentKey("b1/b")]);
     const route = { key: "route:families", timeoutSeconds: 30 };
     expect(await run(peRead, route, head)).toMatchObject({
       ok: false,
       content: expect.stringContaining("several-targets"),
     });
-    const target = { kind: "document", key: fixtureDocumentKey({ session: "b1", openId: "b" }) };
+    const target = { kind: "document", key: fixtureDocumentKey("b1/b") };
     expect(await run(peRead, { ...route, target }, head)).toMatchObject({
       ok: true,
       target: { session: "b1", openId: "b" },
@@ -1167,7 +1168,7 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
           expectedRevision: 3,
           target: {
             kind: "document",
-            key: fixtureDocumentKey({ session: "b1", openId: "outside" }),
+            key: fixtureDocumentKey("b1/outside"),
           },
         },
         head,
@@ -1181,7 +1182,7 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
             ...route,
             key: "route:families.edit",
             expectedRevision: 3,
-            target: { kind: "document", key: fixtureDocumentKey({ session: "b1", openId }) },
+            target: { kind: "document", key: fixtureDocumentKey(`b1/${openId}`) },
           },
           head,
         ),
@@ -1193,14 +1194,14 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
     expect(work.map((url) => url.searchParams.get("target"))).toEqual([
       target.key,
       target.key,
-      fixtureDocumentKey({ session: "b1", openId: "outside" }),
+      fixtureDocumentKey("b1/outside"),
     ]);
     expect(work.every((url) => !url.searchParams.has("open"))).toBe(true);
     expect(workWrites).toMatchObject([{ expectedRevision: 3 }, { expectedRevision: 3 }]);
     expect(head.targets.map((entry) => entry.request)).toEqual(
       ["a", "b"].map((openId) => ({
         kind: "document",
-        key: fixtureDocumentKey({ session: "b1", openId }),
+        key: fixtureDocumentKey(`b1/${openId}`),
       })),
     );
     connected = false;
@@ -1367,7 +1368,7 @@ test("the live head follows a reopened key; host and session reads need no docum
 
 test("Pea dispatches roster and sheet through the registered read door without an analysis read", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");
-  const target = { session: "s1", openId: "open-1" };
+  const target = fixtureDocumentKey("s1/open-1");
   let fail = false;
   vi.stubGlobal("fetch", async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(url instanceof Request ? url.url : String(url)).pathname;

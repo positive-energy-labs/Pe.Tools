@@ -23,7 +23,7 @@ import {
 } from "@pe/agent-contracts";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { RouteWorkspace } from "@pe/runtime";
 import type { ResourceObserver } from "@pe/runtime/resource-stream";
@@ -123,12 +123,11 @@ export async function nativeFixture(
         Effect.provideService(Scope.Scope, scope),
       ),
     );
-    const row = connection.openDocuments.find((doc) => doc.openId === connection.target.openId);
-    const docKey = fixtureDocumentKey(address ?? row?.key ?? connection.target);
+    const row = connection.openDocuments.find((doc) => doc.key === connection.target.key);
+    const docKey = address ? fixtureDocumentKey(address) : connection.target.key;
     if (!row?.fence) throw Error("Fans fixture requires an exact open fence");
     const target = {
       kind: "document" as const,
-      ref: connection.target,
       key: docKey,
       fence: row.fence,
     };
@@ -335,7 +334,7 @@ export async function nativeFixture(
                   kind: "Event",
                   event: {
                     eventName: "document-changed",
-                    payloadJson: JSON.stringify({ changedOpenIds: [target.ref.openId] }),
+                    payloadJson: JSON.stringify({ changedOpenIds: [target.fence.openId] }),
                   },
                 }),
               );
@@ -375,15 +374,15 @@ export async function nativeFixture(
         ),
     );
     const readDucts: ReadSources["call"] = (op, input, raw, version) => {
-      const ref = "kind" in raw ? (raw.kind === "document" ? raw.ref : null) : raw;
+      const ref = raw.kind === "document" ? raw.key : null;
       if (!ref) throw Error("Fixture requires a document target");
       return request(
         new Request("http://fixture/call", {
           method: "POST",
           headers: {
             "content-type": "application/json",
-            [HOST_RPC_BRIDGE_SESSION_HEADER]: ref.session,
-            [HOST_RPC_DOCUMENT_HEADER]: ref.openId,
+            [HOST_RPC_BRIDGE_SESSION_HEADER]: connection.target.session,
+            [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(ref),
             ...(version && { [NATIVE_BODY_VERSION_HEADER]: version }),
           },
           body: JSON.stringify({ key: op, request: input }),
@@ -399,7 +398,9 @@ export async function nativeFixture(
       store: fileRouteDocumentStore(stateFixture(join(dir, "work"))),
       heads: { observe: () => () => {} },
       navigation: {
-        documents: async () => [{ ...target.ref, key: docKey, address }],
+        documents: async () => [
+          { key: docKey, session: connection.target.session, fence: target.fence, address },
+        ],
       },
       readGraph: async (raw) => {
         const port = calcPort(
@@ -407,8 +408,7 @@ export async function nativeFixture(
             firm: (owner) => settle(testDuctFiles().firm(owner)),
             catalogs: (ref) => {
               const pointer =
-                ref &&
-                options.state?.openDocuments?.find((doc) => doc.openId === ref.openId)?.projectHome;
+                ref && options.state?.openDocuments?.find((doc) => doc.key === ref)?.projectHome;
               return settle(files.home("home-file:Catalogs", pointer));
             },
             call: readDucts,
@@ -430,6 +430,7 @@ export async function nativeFixture(
       api,
       dir,
       target,
+      session: connection.target.session,
       key,
       saved,
       journal,

@@ -142,7 +142,7 @@ test("JZ H04 typed Fans picture demands exact elements and reach, refuses docume
   }
 });
 
-const pictureDocumentKey = (openId: string) => fixtureDocumentKey({ session: "h04", openId });
+const pictureDocumentKey = (openId: string) => fixtureDocumentKey(`h04/${openId}`);
 
 function pictureJourney() {
   vi.stubGlobal(
@@ -170,12 +170,11 @@ function pictureJourney() {
         admission: testAdmission,
         target: {
           kind: "document",
-          ref: { session: "h04", openId },
           key: pictureDocumentKey(openId),
-          fence: fixtureFence({ session: "h04", openId }),
+          fence: fixtureFence({ openId }),
         },
         fixture: null,
-        work: { address: null, open: null },
+        work: { address: null },
         address: testAddress({
           viewport: JSON.stringify({
             kind: "orbit",
@@ -577,12 +576,11 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
       admission: testAdmission,
       target: {
         kind: "document",
-        ref: trace.target,
         key: selectedDocument.key,
         fence: selectedDocument.fence,
       },
       fixture: null,
-      work: { address: workAddress("C:/model.rvt"), open: trace.target },
+      work: { address: workAddress("C:/model.rvt") },
       address: withTestHistory({
         read: () => new URLSearchParams(search),
         write: (next) => {

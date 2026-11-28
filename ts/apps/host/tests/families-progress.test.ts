@@ -11,7 +11,7 @@ import { address, bindWork } from "@pe/agent-contracts";
 test("progress survives reconstruction, shares family blobs, and never replaces a completed plan baseline", async () => {
   const dir = await mkdtemp(join(tmpdir(), "families-progress-"));
   const captures = captureStore(dir);
-  const document = { session: "s", openId: "o" };
+  const document = fixtureDocumentKey("s/o");
   const filter = {
     categoryNames: ["Air Terminals"],
     familyNames: [],

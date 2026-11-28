@@ -300,7 +300,7 @@ export async function fixtureNative(
               kind: "Event",
               event: {
                 eventName: "document-changed",
-                payloadJson: JSON.stringify({ changedOpenIds: [socket.target.openId] }),
+                payloadJson: JSON.stringify({ changedOpenIds: [socket.target.fence.openId] }),
               },
             }),
           ).pipe(Effect.asVoid),

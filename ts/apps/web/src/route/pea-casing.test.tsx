@@ -229,7 +229,7 @@ test.each([
       admission: testAdmission,
       target: null,
       fixture: null,
-      work: { address: null, open: null },
+      work: { address: null },
       custody: { current: () => true },
       address: withTestHistory({
         read: () => search,

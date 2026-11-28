@@ -38,9 +38,9 @@ import {
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 
 test("recorded host-local inputs and immutable capture files replay without a live owner", async () => {
-  const ref = { session: "session", openId: "open" };
-  const key = fixtureDocumentKey(ref);
-  const target = { kind: "document", ref, key, fence: fixtureFence(ref) } as const;
+  const ref = fixtureDocumentKey("session/open");
+  const key = ref;
+  const target = { kind: "document", key, fence: fixtureFence({ openId: "open" }) } as const;
   const dir = await mkdtemp(join(tmpdir(), "pe-owner-inputs-"));
   const identity = { build: "owner-inputs", catalog: nativeCatalogIdentity() },
     bounds = { maxBytes: 8 * 1024 * 1024, maxTakings: 100 };
@@ -115,7 +115,10 @@ test("recorded host-local inputs and immutable capture files replay without a li
                           nativeRequestId: "native-image",
                           actualTarget: {
                             processIncarnation: { pid: 42, startedAt: 1 },
-                            openDocumentLifetime: { openId: ref.openId },
+                            openDocumentLifetime: {
+                              key: ref,
+                              fence: fixtureFence({ openId: "open" }),
+                            },
                           },
                           freshness: { freshnessGeneration: "g1" },
                           cost: {},
@@ -139,8 +142,13 @@ test("recorded host-local inputs and immutable capture files replay without a li
                 inventory: Layer.succeed(HostSessionInventory, {
                   list: () => Effect.die("No inventory"),
                   document: (asked) =>
-                    asked.session === ref.session && asked.openId === ref.openId
-                      ? Effect.succeed({ ...ref, key: target.key, address: null })
+                    asked === target.key
+                      ? Effect.succeed({
+                          key: target.key,
+                          session: "session",
+                          fence: fixtureFence({ openId: "open" }),
+                          address: null,
+                        })
                       : Effect.die("Wrong document"),
                   session: () => Effect.die("No session"),
                   attachment: () => Effect.die("No attachment"),

@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { closedFan } from "../../../../products/fans/host/src/tests/closed-fan.fixture.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
@@ -9,7 +12,7 @@ import { human, pea } from "../callers.ts";
 import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/request-identity";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { sdkSessions } from "../native-receipt-fixture.ts";
 import { writeAct } from "../../src/read-fences.ts";
@@ -121,8 +124,8 @@ test("recorded Fans roster traverses the real public native admission", async ()
       method: "POST",
       headers: {
         "content-type": "application/json",
-        [HOST_RPC_BRIDGE_SESSION_HEADER]: f.target.ref.session,
-        [HOST_RPC_DOCUMENT_HEADER]: f.target.ref.openId,
+        [HOST_RPC_BRIDGE_SESSION_HEADER]: f.session,
+        [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(f.target.key),
       },
       body: JSON.stringify({
         key: "ducts.snapshot.roster",
@@ -153,7 +156,7 @@ test.each(["human", "pea"] as const)(
       expect(f.dispatched.filter((row) => row.key === "ducts.snapshot.walk")).toHaveLength(1),
     );
     const pending = f.dispatched.find((row) => row.key === "ducts.snapshot.walk")!;
-    const scope = { bridgeSessionId: f.target.ref.session, openDocumentId: f.target.ref.openId };
+    const scope = { documentKey: f.target.key };
     const descriptor = await settle(
       f.rootReads
         .native!.resolve({ key: pending.key, input: pending.input, scope })
@@ -163,15 +166,14 @@ test.each(["human", "pea"] as const)(
       operationKey: pending.key,
       normalizedInput: canonicalRouteInput(pending.input),
       processIncarnation: { pid: 42, startedAt: 1000 },
-      openDocumentLifetime: { openId: f.target.ref.openId },
+      openDocumentLifetime: { key: f.target.key, fence: f.target.fence },
     });
     const sibling = f.request(
       new Request("http://fixture/call", {
         method: "POST",
         headers: {
           "content-type": "application/json",
-          [HOST_RPC_BRIDGE_SESSION_HEADER]: scope.bridgeSessionId,
-          [HOST_RPC_DOCUMENT_HEADER]: scope.openDocumentId,
+          [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(scope.documentKey),
         },
         body: JSON.stringify({ key: pending.key, request: pending.input }),
       }),

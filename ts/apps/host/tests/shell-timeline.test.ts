@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { fixture } from "./host-read-graph.test-support.ts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -97,7 +98,6 @@ it("replays the held, resumed, incomplete, and terminal receipt revisions once",
     caller: actor,
     target: {
       kind: "document",
-      ref: { session: "s", openId: "o" },
       key: document,
       fence: { incarnationId: "s", openId: "o", keyEpoch: 0 },
     },
@@ -347,7 +347,6 @@ describe("the Pea lane", () => {
               caller: { kind: "pea", context: "c", thread, run: { thread, turn: "stopped" } },
               target: {
                 kind: "document",
-                ref: { session: "s", openId: "o" },
                 key: other,
                 fence: { incarnationId: "s", openId: "o", keyEpoch: 0 },
               },

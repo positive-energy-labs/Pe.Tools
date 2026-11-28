@@ -44,7 +44,7 @@ test("Systems fixture Picture finishes loading its drawing", async () => {
       address: withTestHistory({ read: () => search, write() {}, subscribe: () => () => {} }),
       fixture: "navigation",
       target: { kind: "host" },
-      work: { address: null, open: null },
+      work: { address: null },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

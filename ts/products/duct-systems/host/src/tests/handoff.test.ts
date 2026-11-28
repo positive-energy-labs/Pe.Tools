@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { ductsNetwork, ductsPricing, ductsRoster } from "../host.ts";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
@@ -36,7 +37,7 @@ test("pricing reads Chadds' saved ignore with empty pending Work", async () => {
     ...acquired,
     systemReads: { completed: snapshot.systems.map(({ id }) => id), missing: [] },
   };
-  const target = { session: "test", openId: "document" };
+  const target = fixtureDocumentKey("test/document");
   const reads = new Map<string, unknown>([
     ["ducts.roster", { ...acquired, rows: [] }],
     ["ducts.network", network],
@@ -87,7 +88,7 @@ test("pricing reads Chadds' saved ignore with empty pending Work", async () => {
 });
 
 test("fan scope walks its port even when no roster system names it as base equipment", async () => {
-  const target = { session: "test", openId: "document" };
+  const target = fixtureDocumentKey("test/document");
   const fan = { uniqueId: "fan-on-this-model", portIndex: 2 };
   const unitId = 17;
   const calls: unknown[] = [];

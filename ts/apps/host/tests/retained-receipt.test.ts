@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { documentKeySchema } from "@pe/agent-contracts";
 import { expect, test } from "vite-plus/test";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -17,9 +21,7 @@ import {
   persistActionReceipt,
   persistReceipt,
   projectActionReceipt,
-  retainedDocumentRefSchema,
   retainedWorkKeySchema,
-  projectRetainedDocument,
   projectRetainedWork,
   sameReceiptWork,
 } from "@pe/agent-contracts";
@@ -83,17 +85,17 @@ for (const touched of [
   );
 }
 const uuid = (n: number) => `10000000-0000-4000-8000-${n.toString().padStart(12, "0")}`;
+// A document target restores as itself: its key is the address it was admitted on (ADR 0060).
 const broker = {
   kind: "document" as const,
-  ref: { session: "session-bfc14fe1f03e7233", openId: "original-open" },
+  key: fixtureDocumentKey("original-document"),
 };
+const lifetime = { key: broker.key, fence: fixtureFence({ openId: "original-open" }) };
+// Only a retained session incarnation is an unavailable original.
 const exact = {
-  kind: "document" as const,
-  ref: {
-    session: "pe.app-25",
-    processIncarnation: { pid: 82836, startedAt: 1000 },
-    openId: "original-open",
-  },
+  kind: "session" as const,
+  session: "pe.app-25",
+  processIncarnation: { pid: 82836, startedAt: 1000 },
 };
 const caller = { kind: "human" as const, via: "local" as const };
 const process = {
@@ -121,7 +123,7 @@ const action = (
         kind: "work",
         probe: {
           handle: {
-            key: { binding: "open", route: "families", target: null, open: broker.ref },
+            key: { binding: "document", route: "families", target: broker.key },
             revision: 7,
           },
           paths: [],
@@ -191,14 +193,14 @@ test("v8 retained target and nested Work evidence roundtrip without an epoch cha
       basis: {
         kind: "acquisition",
         id: "original-acquisition",
-        scope: { kind: "document", lifetime: broker.ref },
+        scope: { kind: "document", lifetime },
       },
-      effects: [{ kind: "document", ref: broker.ref }],
+      effects: [{ kind: "document", key: broker.key }],
       consumes: [
         ...base.consumes,
         {
           kind: "document-mark",
-          probe: { ref: broker.ref, takenAt: "original-mark" },
+          probe: { key: broker.key, takenAt: "original-mark" },
           expected: true,
         },
         { kind: "incarnation", probe: { target: broker, process }, expected: true },
@@ -210,7 +212,6 @@ test("v8 retained target and nested Work evidence roundtrip without an epoch cha
             binding: "address",
             route: "families",
             target: "C:\\Original.rvt",
-            from: broker.ref,
           },
           workRevision: 7,
           readingHashes: {},
@@ -243,8 +244,8 @@ test("v8 retained target and nested Work evidence roundtrip without an epoch cha
 test("malformed complete rows still fail closed instead of becoming unavailable originals", () => {
   const valid = bytes(action());
   for (const target of [
-    { kind: "document", ref: { session: broker.ref.session } },
-    { kind: "document", ref: { ...broker.ref, processIncarnation: { pid: 82836 } } },
+    { kind: "document", key: { session: "pe.app-25" } },
+    { kind: "session", session: "pe.app-25", processIncarnation: { pid: 82836 } },
     { kind: "unavailable-original", original: broker },
   ]) {
     const lines = valid.toString("utf8").trimEnd().split("\n");
@@ -274,29 +275,13 @@ test("unavailable-original is inspectable and never a fresh admission target", (
   expect(view.outcome).toEqual(projectActionReceipt(original).outcome);
 });
 
-test("captures share retained document and Work projection without promoting historical open identity", () => {
-  const old = retainedDocumentRefSchema.parse(broker.ref);
-  const full = retainedDocumentRefSchema.parse(exact.ref);
-  const original = retainedWorkKeySchema.parse({
-    binding: "open",
-    route: "families",
-    target: null,
-    open: old,
-  });
-  const current = retainedWorkKeySchema.parse({ ...original, open: full });
-  const unavailable = executionTargetSchema.safeParse(exact).success ? original : current;
-  const view = projectRetainedWork(unavailable);
-  expect(view).toEqual({ kind: "unavailable-original", original: unavailable });
-  expect(projectRetainedDocument(unavailable.binding === "open" ? unavailable.open : old)).toEqual({
-    kind: "unavailable-original",
-    original: { kind: "document", ref: unavailable.binding === "open" ? unavailable.open : old },
-  });
+test("a retained address Work key is never the document Work of the same model", () => {
   const address = retainedWorkKeySchema.parse({
     binding: "address",
     route: "families",
     target: "C:\\Original.rvt",
-    from: old,
   });
+  expect(projectRetainedWork(address)).toEqual({ kind: "unavailable-original", original: address });
   const key = documentKeySchema.parse("project:file:c:/original.rvt");
   expect(sameReceiptWork(address, { binding: "document", route: "families", target: key })).toBe(
     false,
@@ -314,7 +299,7 @@ test("captures share retained document and Work projection without promoting his
 test("retained original-id observation and retry preserve disk identity and do not resolve a new label", async () => {
   // Before S2's cut the unsupported exact tuple exercises the same unavailable projection.
   // The archive compatibility check runs these tests against S2's actual live schema as well.
-  const original = action(executionTargetSchema.safeParse(exact).success ? broker : exact);
+  const original = action(exact);
   const f = await journal(original);
   try {
     const observed = (await f.owner.readFor(caller, undefined, id))[0]!;
@@ -335,10 +320,7 @@ test("retained original-id observation and retry preserve disk identity and do n
 });
 
 test("historical unknown recovery queries only original native evidence and cannot continue effects", async () => {
-  const original = action(
-    executionTargetSchema.safeParse(exact).success ? broker : exact,
-    "unknown",
-  );
+  const original = action(exact, "unknown");
   const f = await journal(original);
   let observations = 0;
   f.owner.bindCommands({

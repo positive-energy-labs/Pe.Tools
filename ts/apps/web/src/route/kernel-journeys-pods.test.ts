@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { Schema } from "effect";
 import { threadExportSchema } from "@pe/agent-contracts";
 import { memoryLanding } from "@pe/runtime";
@@ -448,6 +449,7 @@ test("JZ machine census reads documents across sampling drift and refuses a cont
       documents: [
         {
           openId: "doc",
+          key: fixtureDocumentKey("doc"),
           title: "Running model",
           address: "C:/Models/Running.rvt",
           isFamilyDocument: false,

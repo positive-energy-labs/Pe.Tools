@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { projectFixture } from "./project-home-fixture.ts";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/contracts";
 import { actAs } from "./callers.ts";
 
@@ -19,17 +19,18 @@ test("family spec HTTP assets read the scoped document's project Pod", async () 
         "http://fixture/pe/family-spec?pod=project-only&path=settings/family/evidence.json",
         {
           headers: {
-            [HOST_RPC_BRIDGE_SESSION_HEADER]: f.target.ref.session,
-            [HOST_RPC_DOCUMENT_HEADER]: f.target.ref.openId,
+            [HOST_RPC_BRIDGE_SESSION_HEADER]: f.session,
+            [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(f.target.key),
           },
         },
       ),
       {
         document: async (ref) => {
-          expect(ref).toEqual(f.target.ref);
+          expect(ref).toEqual(f.target.key);
           return {
-            ...ref,
-            key: fixtureDocumentKey(ref),
+            key: ref,
+            session: f.session,
+            fence: f.target.fence,
             address: null,
             projectHome: "Projects/Example",
           };

@@ -1,5 +1,8 @@
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 /**
  * One mounted route over the real host: the HTTP read graph, the Work store and the typed mount
  * are production. Two parts are recorded: the native boundary (`native`), and the command door,
@@ -15,7 +18,7 @@ import { refusalOf } from "@pe/web-kernel/route/typed-route";
 import type { WorkJournalDoor } from "../../../../packages/agent-contracts/src/work-journal-door";
 import { bindControl } from "../../../host/src/control";
 import { testRegistry } from "../../../host/tests/effect-test";
-import { fixture, path, ref } from "../../../host/tests/host-read-graph.test-support";
+import { fixture, path } from "../../../host/tests/host-read-graph.test-support";
 import type { Readings } from "../host/resource-stream";
 import { routeRegistry } from "../route/registry";
 import { fixtureTimeline } from "./fixture-work-door";
@@ -25,7 +28,8 @@ import { createWorkFeedClient } from "./work-feed-client";
 
 export { path };
 export type Native = (key: string, input: any) => unknown;
-export type JourneyDocument = { ref: typeof ref; path: typeof path; title?: string };
+/** A fixture document: `path` names it (its key), `openId` names one open lifetime of it. */
+export type JourneyDocument = { openId: string; path: typeof path; title?: string };
 
 /** One document's fixture host and the ports a typed mount takes from it. */
 export async function hosted(
@@ -33,8 +37,10 @@ export async function hosted(
   /** The host reads this route's panes open. */
   reads: string[],
   native: Native,
-  { ref, path, title = "Snowdon" }: JourneyDocument,
+  { openId, path, title = "Snowdon" }: JourneyDocument,
 ) {
+  const key = fixtureDocumentKey(path);
+  const fence = fixtureFence({ openId });
   const nativeCalls: { key: string; input: unknown }[] = [];
   const actions: { key: string; input: Record<string, unknown> }[] = [];
   bindControl({ runs: testRegistry(), acquired: () => null });
@@ -43,13 +49,14 @@ export async function hosted(
     inventory: {
       sessions: [
         {
-          sessionId: ref.session,
+          sessionId: "spike",
           connected: true,
           openDocumentCount: 1,
           openDocuments: [
             {
-              ...ref,
-              key: fixtureDocumentKey(path),
+              openId,
+              key,
+              fence,
               title,
               address: path,
               isActive: true,
@@ -80,7 +87,7 @@ export async function hosted(
         const task = host
           .probe({
             read,
-            args: { ...(ctx.args as object), target: ref },
+            args: { ...(ctx.args as object), target: key },
             subscription: `${route}-${stamp}`,
             generation: stamp,
           })
@@ -176,7 +183,7 @@ export async function hosted(
               caller: { kind: "human", via: "local" },
               requestHash: "recorded",
               work: { handle: command.input.work },
-              documentMark: { ...ref, observedSince: 1, changedAt: 10 },
+              documentMark: { key, fence, observedSince: 1, changedAt: 10 },
               incarnation: null,
               dependencies: "recorded",
             },
@@ -240,9 +247,9 @@ export async function mounted(
   module: { spec: { key: string } },
   reads: string[],
   native: Native,
-  { search = new URLSearchParams(), start = true, document = { ref, path } } = {},
+  { search = new URLSearchParams(), start = true, document = { openId: "model", path } } = {},
 ) {
-  const { ref, path } = document;
+  const { path } = document;
   const route = module.spec.key;
   const { host, actions, nativeCalls, reread, ports, close } = await hosted(
     route,
@@ -256,8 +263,8 @@ export async function mounted(
     {
       admission: testAdmission,
       fixture: null,
-      target: { kind: "document", ref, key: fixtureDocumentKey(path) },
-      work: { address: path, open: ref },
+      target: { kind: "document", key: fixtureDocumentKey(path) },
+      work: { address: path },
       custody: { current: () => true },
       address: withTestHistory({
         read: () => new URLSearchParams(search),

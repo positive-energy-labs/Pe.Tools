@@ -50,6 +50,7 @@ test("an incomplete or failed census retains the exact fallback; a confirmed clo
       documents: [
         {
           openId: "doc",
+          key: fixtureDocumentKey("doc"),
           title: "Project",
           address: "C:/Models/A.rvt",
           isActive: true,
@@ -61,7 +62,7 @@ test("an incomplete or failed census retains the exact fallback; a confirmed clo
   const first = readSoleTarget(machine, null);
   expect(first).toMatchObject({
     busy: false,
-    request: { key: fixtureDocumentKey({ session: "one", openId: "doc" }) },
+    request: { key: fixtureDocumentKey("one/doc") },
   });
   const slow = structuredClone(machine);
   Object.assign(slow.legs, { attachments: { ...slow.legs.attachments!, error: "Revit is busy" } });
@@ -82,6 +83,7 @@ test("N4: a fresh page mid-read (machine census busy, nothing kept) binds the li
       documents: [
         {
           openId: "doc",
+          key: fixtureDocumentKey("doc"),
           title: "Project",
           address: "C:/Models/A.rvt",
           isActive: true,
@@ -92,7 +94,7 @@ test("N4: a fresh page mid-read (machine census busy, nothing kept) binds the li
   ]);
   const busy = structuredClone(machine);
   Object.assign(busy.revit.sessions![0]!.attachment!, { documents: null });
-  const key = fixtureDocumentKey({ session: "one", openId: "doc" });
+  const key = fixtureDocumentKey("one/doc");
   const live = {
     kind: "ready" as const,
     sessions: {
@@ -148,6 +150,7 @@ test("a reconnecting attachment does not confirm that the automatic document clo
       documents: [
         {
           openId: "doc",
+          key: fixtureDocumentKey("doc"),
           title: "Project",
           address: "C:/Models/A.rvt",
           isActive: true,
@@ -174,7 +177,7 @@ test("an unavailable open-document list is checking, not a confirmed empty list"
 });
 
 test("target facts survive a refetch and an incomplete session but not a confirmed close", () => {
-  const key = fixtureDocumentKey({ session: "one", openId: "doc" });
+  const key = fixtureDocumentKey("one/doc");
   const ready = {
     kind: "ready" as const,
     sessions: {
@@ -211,6 +214,7 @@ test("an automatic target is tab memory while still open, even if preview opens 
   const docs = [
     {
       openId: "project",
+      key: fixtureDocumentKey("project"),
       title: "Project",
       address: "C:/A.rvt",
       isActive: true,
@@ -221,7 +225,15 @@ test("an automatic target is tab memory while still open, even if preview opens 
   const expanded = machineFixture([
     {
       session: "one",
-      documents: [...docs, { ...docs[0]!, openId: "family", isFamilyDocument: true }],
+      documents: [
+        ...docs,
+        {
+          ...docs[0]!,
+          openId: "family",
+          key: fixtureDocumentKey("family"),
+          isFamilyDocument: true,
+        },
+      ],
     },
   ]);
   expect(readSoleTarget(expanded, first.request)).toMatchObject({ request: first.request });

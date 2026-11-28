@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { randomUUID } from "node:crypto";
@@ -31,7 +34,7 @@ import { effectTest } from "./effect-test.ts";
 
 const identity = { build: "point-body-selection", catalog: "catalog" };
 const bounds = { maxBytes: 32 * 1024 * 1024, maxTakings: 4096 };
-const ref = { session: "point-session", openId: "point-open" };
+const ref = fixtureDocumentKey("point-session/point-open");
 const path = address("C:/Models/point.rvt");
 const doc = fixtureDocumentKey(path),
   foreign = fixtureDocumentKey("C:/Models/foreign.rvt");
@@ -42,7 +45,7 @@ const consumer = (instance: string): RecordingConsumer => ({
 });
 const recipe: ConsumerRecipe = { key: "native.call", input: { selector: "roster" }, scope: "{}" };
 const workRecipe: ConsumerRecipe = { key: "resource.frame", input: { kind: "work" }, scope: "{}" };
-const scope = JSON.stringify({ bridgeSessionId: ref.session, openDocumentId: ref.openId });
+const scope = JSON.stringify({ bridgeSessionId: "point-session", documentKey: ref });
 const nativeInput = { kind: "native", key: "test.native", args: "{}" } as const;
 const temporary = Effect.acquireRelease(
   Effect.promise(() => mkdtemp(join(tmpdir(), "pe-point-bodies-"))),
@@ -62,13 +65,18 @@ const nativeBody = (
 ) =>
   Effect.gen(function* () {
     const root = yield* live.open(bodyRecipe, null);
-    const selector = JSON.stringify(["document", { openId: ref.openId, session: ref.session }]);
+    const selector = JSON.stringify(["document", doc]);
     yield* captureInput(
       writer,
       { kind: "document", scope: selector },
       selector,
       Schema.Unknown,
-      Effect.succeed({ ...ref, key: doc, address: path }),
+      Effect.succeed({
+        key: doc,
+        session: "point-session",
+        fence: fixtureFence({ openId: "point-open" }),
+        address: path,
+      }),
     ).pipe(Effect.provideService(CurrentInputConsumption, root));
     const attempt = root.start(nativeInput, scope);
     if (Result.isFailure(attempt)) return yield* Effect.fail(attempt.failure);
@@ -81,7 +89,7 @@ const nativeBody = (
           nativeRequestId: id,
           actualTarget: {
             processIncarnation: { pid: 42, startedAt: 1 },
-            openDocumentLifetime: { openId: ref.openId },
+            openDocumentLifetime: { key: ref, fence: fixtureFence({ openId: "point-open" }) },
           },
           freshness: { freshnessGeneration: "g1" },
           cost: {},

@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -16,7 +19,7 @@ import { HostNativeRead, canonicalJson } from "@pe/host-internal/native-read";
 import { NATIVE_BODY_VERSION_HEADER, address } from "@pe/agent-contracts";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { readInputRoutes } from "../src/app.ts";
 import { HostInputContext } from "../src/input-context.ts";
@@ -33,11 +36,11 @@ import { HostInputReadSets, defaultReadSetLimits } from "../src/input-occurrence
 import { admitNativeCaller } from "../src/native-read-policy.ts";
 import { settle } from "./effect-test.ts";
 
-const ref = { session: "receipt-session", openId: "receipt-open" };
+const ref = fixtureDocumentKey("receipt-session/receipt-open");
 const addressValue = address("C:/Models/receipt.rvt");
 const actualTarget = {
   processIncarnation: { pid: 42, startedAt: 1000 },
-  openDocumentLifetime: { openId: ref.openId },
+  openDocumentLifetime: { key: ref, fence: fixtureFence({ openId: "receipt-open" }) },
 };
 const identity = { build: "receipt-coupled", catalog: nativeCatalogIdentity() };
 const base = "http://127.0.0.1:51519";
@@ -127,9 +130,14 @@ async function setup(mode = "normal") {
       list: () => Effect.die("no inventory list"),
       subscribe: () => () => {},
       document: () =>
-        Effect.succeed({ ...ref, key: fixtureDocumentKey(ref), address: addressValue }),
-      session: () => Effect.succeed({ sessionId: ref.session }),
-      attachment: () => Effect.succeed({ sessionId: ref.session }),
+        Effect.succeed({
+          key: ref,
+          session: "receipt-session",
+          fence: fixtureFence({ openId: "receipt-open" }),
+          address: addressValue,
+        }),
+      session: () => Effect.succeed({ sessionId: "receipt-session" }),
+      attachment: () => Effect.succeed({ sessionId: "receipt-session" }),
     }),
   };
   const admission = requestIdentityLayer({
@@ -160,8 +168,8 @@ async function setup(mode = "normal") {
           referer: `${base}/fans`,
           cookie,
           ...serviceHeaders(),
-          [HOST_RPC_BRIDGE_SESSION_HEADER]: ref.session,
-          [HOST_RPC_DOCUMENT_HEADER]: ref.openId,
+          [HOST_RPC_BRIDGE_SESSION_HEADER]: "receipt-session",
+          [HOST_RPC_DOCUMENT_KEY_HEADER]: "receipt-open",
           "content-type": "application/json",
           ...extraHeaders,
         },

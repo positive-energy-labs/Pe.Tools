@@ -25,8 +25,8 @@ import {
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 
 const writes = Object.entries(commands).filter(([, definition]) => "writeBoundary" in definition);
-const ref = { session: "A", openId: "open-A" };
-const documentKey = fixtureDocumentKey(ref);
+const ref = fixtureDocumentKey("boundary-document");
+const documentKey = ref;
 test.each(writes)("%s accepts only revisioned Work, never a preview flag", (key, definition) => {
   const command: Command = definition;
   if (!command.work) throw Error(`${key} has no Work route`);
@@ -66,7 +66,11 @@ async function fixture() {
           ...ownedSession,
           processId: 42,
           processStartUtcUnixMs: 1000,
-          state: { openDocuments: [{ ...ref, isFamilyDocument: false, projectHome: null }] },
+          state: {
+            openDocuments: [
+              { openId: "open-A", key: ref, isFamilyDocument: false, projectHome: null },
+            ],
+          },
         }),
       ]),
     } as never);
@@ -88,7 +92,7 @@ async function fixture() {
             sha256: "a".repeat(64),
           });
           return {
-            effects: [{ kind: "document", ref }],
+            effects: [{ kind: "document", key: ref }],
             prepare: async () => ({ request, dependencies: evidence }),
           };
         },
@@ -121,11 +125,11 @@ async function fixture() {
     admission: {
       id: "preview",
       key: "families.apply",
-      target: { kind: "document", ref, key: documentKey, fence: fixtureFence(ref) },
+      target: { kind: "document", key: documentKey, fence: fixtureFence({ openId: "open-A" }) },
       input: { work },
     },
     caller: { kind: "human", via: "local" },
-    act: () => ({ key: documentKey, fence: fixtureFence(ref) }),
+    act: () => ({ key: documentKey, fence: fixtureFence({ openId: "open-A" }) }),
     basis: null,
     consumed: [],
     clock: { now: () => new Date().toISOString() },
@@ -268,7 +272,7 @@ test("journal admission refuses foreign Work before binding a write", async () =
       id: "foreign-write",
       input: {
         work: {
-          key: bindWork("families", fixtureDocumentKey({ session: "A", openId: "foreign" })),
+          key: bindWork("families", fixtureDocumentKey("A/foreign")),
           revision: 1,
         },
       },
@@ -478,13 +482,12 @@ test("a change the host received but has not applied yet still refuses the seale
           ...ownedSession,
           processId: 42,
           processStartUtcUnixMs: 1000,
-          state: { openDocuments: [{ openId: "open-A" }] },
+          state: { openDocuments: [{ openId: "open-A", key: ref }] },
         }),
       ];
     }),
   } as never);
   const marks = testDocumentMarks(bridge);
-  const ref = { session: "A", openId: "open-A" };
   const sealed = { observedSince: marks.observedSince ?? null, changedAt: marks.changedAt(ref) };
   listener({
     kind: "event",

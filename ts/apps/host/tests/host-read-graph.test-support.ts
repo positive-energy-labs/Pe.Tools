@@ -1,6 +1,9 @@
 import { HostLog } from "../src/host-log.ts";
 import { HostLogService } from "../src/receipt-services.ts";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { hostState } from "../src/host-ownership.ts";
 import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
@@ -44,13 +47,13 @@ import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/requ
 import { nativeCatalogIdentity, openRecordingWriter } from "../src/native-recording.ts";
 import { settle } from "./effect-test.ts";
 export { closedFan, recordedTables } from "@pe/fans-host/tests/closed-fan.fixture";
-export const ref = { session: "spike", openId: "model" };
+export const ref = fixtureDocumentKey("spike/model");
 export const target = {
   processIncarnation: { pid: 42, startedAt: 1 },
-  openDocumentLifetime: { openId: ref.openId },
+  openDocumentLifetime: { key: ref, fence: fixtureFence({ openId: "model" }) },
 };
 export const who = { kind: "human" as const, via: "local" as const };
-export const scope = { bridgeSessionId: ref.session, openDocumentId: ref.openId };
+export const scope = { bridgeSessionId: "spike", documentKey: ref };
 export const path = address("C:/Models/Chadds.rvt");
 export const key = (route: string) => bindWork(route, fixtureDocumentKey(path));
 export const gate = () => ({
@@ -95,14 +98,19 @@ export async function fixture(
   const here = opened
     ? {
         session: session!.sessionId,
-        openId: opened.openId,
+        fence: opened.fence ?? fixtureFence({ openId: opened.openId }),
         key: fixtureDocumentKey(opened.key ?? path),
         address: opened.address as typeof path,
       }
-    : { ...ref, key: fixtureDocumentKey(path), address: path };
+    : {
+        session: "spike",
+        fence: fixtureFence({ openId: "model" }),
+        key: fixtureDocumentKey(path),
+        address: path,
+      };
   const target = {
     processIncarnation: { pid: 42, startedAt: 1 },
-    openDocumentLifetime: { openId: here.openId },
+    openDocumentLifetime: { key: here.key, fence: here.fence },
   };
   const dir = await mkdtemp(join(tmpdir(), "host-read-spike-"));
   await mkdir(join(dir, "Catalogs"));
@@ -217,8 +225,8 @@ export async function fixture(
         }),
         inventory: Layer.succeed(HostSessionInventory, {
           document: recorded.document ?? (() => Effect.succeed(here)),
-          session: () => Effect.succeed({ sessionId: ref.session }),
-          attachment: () => Effect.succeed({ sessionId: ref.session }),
+          session: () => Effect.succeed({ sessionId: "spike" }),
+          attachment: () => Effect.succeed({ sessionId: "spike" }),
           list:
             recorded.list ??
             (() =>
@@ -436,12 +444,12 @@ export async function fixture(
         kind: "event",
         sessionId: here.session,
         eventName: "document-changed",
-        payloadJson: JSON.stringify({ changedOpenIds: [here.openId] }),
+        payloadJson: JSON.stringify({ changedOpenIds: [here.fence.openId] }),
       });
       this.changed();
     },
     holdNative() {
-      owner.refresh(ref);
+      owner.refresh({ key: ref });
       nativeHold = gate();
       return nativeHold;
     },

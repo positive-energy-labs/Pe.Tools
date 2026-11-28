@@ -348,13 +348,11 @@ export function witnessFactory(dependencies: FixtureDependencies) {
             };
           },
         });
-        const ref = work?.open ?? { session: "fixture", openId: "fans" };
         input = placeInput(address, {
           target: {
             kind: "document",
-            ref,
-            key: fixtureDocumentKey(work?.address ?? ref),
-            fence: fixtureFence({ openId: ref.openId }),
+            key: fixtureDocumentKey(work?.address ?? "fixture/fans"),
+            fence: fixtureFence({ openId: "fans" }),
           },
           ...(work ? { work } : {}),
         });

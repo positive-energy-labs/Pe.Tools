@@ -94,7 +94,7 @@ it("D38 journals a ReadOnly wrong-model refusal before script dispatch", async (
     {
       id: "wrong-model",
       key: "scripting.execute",
-      target: { kind: "document", ref: { session: "s", openId: "d" }, ...act },
+      target: { kind: "document", ...act },
       input: { scriptContent: "Result(1);", permissionMode: "ReadOnly", sourceBundle },
     },
     { caller: approvedPea("wrong-model"), basis: null },
@@ -125,7 +125,7 @@ it("refuses a script with no exact lifetime before native dispatch", async () =>
   const result = await settleExit(
     runPodScript(
       detachedBridge({ invoke }),
-      { session: "s", act },
+      { act },
       { scriptContent: "Result(doc.Title);" },
       "target-proof",
     ),
@@ -195,7 +195,7 @@ it("C3 refuses a Pod script before execution on any missing or mismatched probe,
       admission: {
         id: "run",
         key: "scripting.execute",
-        target: { kind: "document", ref: { session: "s", openId: "d" }, ...act },
+        target: { kind: "document", ...act },
         input: { sourcePath: "src/Run.cs" },
       },
       basis: null,
@@ -304,7 +304,7 @@ it.each([
       const response = await native.actions()({
         id: "script",
         key: "scripting.execute",
-        target: { kind: "document", ref: socket.target },
+        target: { kind: "document", key: socket.target },
         input: { scriptContent: "WriteLine(1);", permissionMode: "ReadOnly" },
       });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -347,7 +347,7 @@ it.each(["Succeeded", "RuntimeFailed"] as const)(
     });
     const socket = await native.connect();
     const caller = approvedPea(`script-read-${status}`);
-    const target = { kind: "document" as const, ref: socket.target, ...selectedAct };
+    const target = { kind: "document" as const, ...selectedAct };
     native.reportTouched(
       "scripting.execute",
       status === "Succeeded" ? { kind: "none" } : { kind: "rolledBack" },
@@ -356,7 +356,7 @@ it.each(["Succeeded", "RuntimeFailed"] as const)(
       {
         id: "script",
         key: "scripting.execute",
-        target: status === "Succeeded" ? { kind: "document", ref: socket.target } : target,
+        target: status === "Succeeded" ? { kind: "document", key: socket.target } : target,
         input: { scriptContent: "WriteLine(1);", permissionMode: "ReadOnly" },
       },
       caller,
@@ -383,7 +383,7 @@ it("the CLI-shaped WriteTransaction target cannot borrow the open's identity", a
   const response = await native.actions()({
     id: "unfenced-script",
     key: "scripting.execute",
-    target: { kind: "document", ref: socket.target },
+    target: { kind: "document", key: socket.target },
     input: { scriptContent: "WriteLine(1);", permissionMode: "WriteTransaction" },
   });
   expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -460,11 +460,7 @@ it("answers the typed 503 at both script doors when Pod discovery outlasts its w
     return work;
   };
 
-  const exit = await outlast(
-    settleExit(
-      runPodScript(detachedBridge(), { session: "s", openId: "o", act }, input, "pending"),
-    ),
-  );
+  const exit = await outlast(settleExit(runPodScript(detachedBridge(), { act }, input, "pending")));
   expect(exit._tag === "Failure" && Cause.squash(exit.cause)).toMatchObject(pending);
 
   const journal = testJournal();

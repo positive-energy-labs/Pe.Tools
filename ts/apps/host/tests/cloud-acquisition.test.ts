@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { afterEach, expect, test } from "vite-plus/test";
 import { createHash } from "node:crypto";
@@ -256,7 +260,12 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
 });
 test("version acquisition never substitutes a reload, a template, a local source, or unverified links", () => {
   for (const change of [
-    { reload: true },
+    {
+      reload: {
+        key: fixtureDocumentKey("reloaded"),
+        fence: fixtureFence({ openId: "reloaded-open" }),
+      },
+    },
     { template: true },
     { source: "C:/local.rvt" },
     { links: "allow" as const },

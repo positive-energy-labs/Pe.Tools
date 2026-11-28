@@ -15,7 +15,7 @@ export const CONVERSATION_THREADS = {
   unsaved: "cac00000-0000-4000-8000-000000000003",
 };
 export const OFFICE_ADDRESS = "C:/Models/Office.rvt";
-export const UNSAVED_REF = { session: "closed-session", openId: "unsaved-open" };
+export const UNSAVED_REF = fixtureDocumentKey("closed-session/unsaved-open");
 
 export async function workEvidence(home: string) {
   const dir = stateTree(stateRoot("dev", resolve(home), home)).work;
@@ -69,7 +69,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
   }
   await mkdir(artifactDir, { recursive: true });
   const scope = bindWork("fans", fixtureDocumentKey(OFFICE_ADDRESS));
-  const unsavedScope = bindWork("fans", fixtureDocumentKey(UNSAVED_REF));
+  const unsavedScope = bindWork("fans", UNSAVED_REF);
   const workspace = new RouteWorkspace({
     registrations: constructorWorkRegistrations(createRouteRegistrations()),
     store: fileRouteDocumentStore(stateScope(machine, machine.work)),
@@ -137,7 +137,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
   const retainedPage = "15";
   const placeId = "cac00000-0000-4000-8000-000000000011";
   const placeUrl = `${workUrl}&contextRadiusFt=${encodeURIComponent(retainedPage)}`;
-  const unsavedUrl = `/fans?target=${encodeURIComponent(fixtureDocumentKey(UNSAVED_REF))}`;
+  const unsavedUrl = `/fans?target=${encodeURIComponent(UNSAVED_REF)}`;
   const { seedT3Sessions } = await import("./t3-sessions.ts");
   const { views, providerEnv } = await seedT3Sessions(home, [
     {
@@ -178,7 +178,7 @@ export async function seedConversationWork(homeInput: string, artifactInput: str
           id: "unsaved-document",
           name: "Unsaved design",
           address: null,
-          key: fixtureDocumentKey(UNSAVED_REF),
+          key: UNSAVED_REF,
         },
       ],
       works: [],

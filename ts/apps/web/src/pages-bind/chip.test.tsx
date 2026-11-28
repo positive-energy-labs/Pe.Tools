@@ -32,9 +32,9 @@ const writes: PageTargetReading = {
   binding: { kind: "thread", thread: "t" },
   resolution: {
     kind: "resolved",
-    target: { kind: "document", ref: { session: "S", openId: "A" } },
+    target: { kind: "document", key: fixtureDocumentKey("S/A") },
   },
-  document: { session: "S", openId: "A", title: "MEP" },
+  document: { key: fixtureDocumentKey("S/A"), title: "MEP" },
   write: { kind: "thread", thread: "t" },
 };
 async function renderChip(entry = "/") {
@@ -92,7 +92,7 @@ test("D24, ADR 0043: a person's pin that writes names its document, never the ba
   await renderChip();
   const pinned: PageTargetReading = {
     ...writes,
-    binding: { kind: "pinned", key: fixtureDocumentKey({ session: "S", openId: "A" }) },
+    binding: { kind: "pinned", key: fixtureDocumentKey("S/A") },
     write: { kind: "human" },
   };
   act(() => stream.send({ kind: "snapshot", key: "k", value: pinned }));

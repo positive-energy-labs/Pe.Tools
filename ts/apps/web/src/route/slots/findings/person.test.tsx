@@ -40,7 +40,7 @@ afterEach(cleanup);
 test("a person writes a finding from the /fans roster row; the host's findings.say stamps the author person", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-findings-person-"));
   const native = await fixtureNative(join(dir, "state", "native"));
-  const socket = await native.connect();
+  await native.connect();
   let saved: unknown = null;
   const host = new RouteWorkspace({
     registrations: [{ spec: findingsWork }],
@@ -61,7 +61,7 @@ test("a person writes a finding from the /fans roster row; the host's findings.s
       closes,
       new Map(),
       {},
-      { address: address("C:/model.rvt"), open: socket.target },
+      { address: address("C:/model.rvt") },
       undefined,
       async (command) => {
         submitted.push(command as never);
@@ -216,7 +216,7 @@ test("the person undoes their own finding through the host Timeline; Pea's newer
       closes,
       new Map(),
       {},
-      { address: address("C:/model.rvt"), open: socket.target },
+      { address: address("C:/model.rvt") },
       receipts as never,
       async (command) => {
         submitted.push(command as never);
@@ -258,7 +258,7 @@ test("the person undoes their own finding through the host Timeline; Pea's newer
       {
         id: "pea-write",
         key: "findings.say",
-        target: { kind: "document", ref: socket.target },
+        target: { kind: "document", key: socket.target.key, fence: socket.target.fence },
         input: {
           work: workHandle(key, (await host.view(key, "findings"))!.revision),
           subject: (await findings())[0]!.subject,

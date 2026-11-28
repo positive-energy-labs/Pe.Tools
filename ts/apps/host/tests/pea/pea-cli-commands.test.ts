@@ -16,8 +16,8 @@ import {
 } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 
 /** The roster answer a stubbed host gives the CLI's key resolution (`bridge.sessions.list`). */
-const rosterOf = (session: string, openId: string) => ({
-  key: fixtureDocumentKey({ session, openId }),
+const rosterOf = (session: string, openId: string, key = fixtureDocumentKey("cli-document")) => ({
+  key,
   response: () =>
     Response.json({
       sessions: [
@@ -27,8 +27,8 @@ const rosterOf = (session: string, openId: string) => ({
           openDocuments: [
             {
               openId,
-              key: fixtureDocumentKey({ session, openId }),
-              fence: fixtureFence({ session, openId }),
+              key,
+              fence: fixtureFence({ openId }),
               title: "Fixture",
               isActive: true,
               isFamilyDocument: false,
@@ -75,9 +75,8 @@ test("pea script execute resolves its document key to the exact act at the real 
       const admission = await request.clone().json();
       expect(admission.target).toEqual({
         kind: "document",
-        ref: socket.target,
         key: fixtureDocumentKey("C:/model.rvt"),
-        fence: fixtureFence({ openId: socket.target.openId }),
+        fence: fixtureFence({ openId: socket.target.fence.openId }),
       });
     }
     return post.request(request, { kind: "human", via: "cli" });

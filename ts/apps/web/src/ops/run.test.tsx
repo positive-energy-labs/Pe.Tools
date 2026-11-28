@@ -108,10 +108,9 @@ function journey() {
       target: {
         kind: "document",
         key: documentKeySchema.parse("fixture:chadds-r4"),
-        ref: { session: "s", openId: "chadds-r4" },
         fence: { incarnationId: "s", openId: "chadds-r4", keyEpoch: 0 },
       },
-      work: { address: null, open: null },
+      work: { address: null },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

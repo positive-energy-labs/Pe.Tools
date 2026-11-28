@@ -11,7 +11,7 @@ import { address, bindWork } from "@pe/agent-contracts";
 import { CaptureStore, CaptureStoreClosed } from "../src/observation-store.ts";
 import { effectTest } from "./effect-test.ts";
 
-const document = { session: "s", openId: "o" };
+const document = fixtureDocumentKey("s/o");
 const filter = {
   categoryNames: ["Air Terminals"],
   familyNames: [],

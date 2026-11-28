@@ -208,7 +208,7 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
     HostNativeRead,
     Effect.gen(function* () {
       const bridge = yield* connectTestBridge();
-      const document = bridge.openDocuments.find(({ openId }) => openId === bridge.target.openId);
+      const document = bridge.openDocuments.find(({ key }) => key === bridge.target.key);
       if (!document?.key) return yield* Effect.die("The selected fixture document has no key");
       trace.documentKey = document.key;
       yield* Effect.forkScoped(

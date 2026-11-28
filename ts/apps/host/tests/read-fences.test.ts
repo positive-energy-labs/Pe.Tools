@@ -15,7 +15,6 @@ const key = fixtureDocumentKey("C:/a.rvt");
 const open = (openId: string) => ({ key, fence: fixtureFence({ openId }) });
 const target = (openId: string) => ({
   kind: "document" as const,
-  ref: { session: "s", openId },
   ...open(openId),
 });
 const pea = (thread: string): Caller => ({ kind: "pea", context: "c", thread });
@@ -74,38 +73,31 @@ effectTest("a document write with no act fails at dispatch, never borrowing the 
       {},
     ).pipe(Effect.provide(context));
     // PU-7: the live open has a fence; a catalogued write still never borrows it.
-    expect(openDocuments.find((row) => row.openId === target.openId)?.fence).toBeTruthy();
-    const mismatched = yield* Effect.forkScoped(
+    expect(openDocuments.find((row) => row.openId === target.fence.openId)?.fence).toBeTruthy();
+    const exit = yield* Effect.exit(
       bridge.invoke(
-        "revit.detail.elements",
+        "scripting.execute",
         {},
         null,
         target.session,
-        target.openId,
-        "wrong-read",
-        "C:/other.rvt",
+        { kind: "key", key: target.key },
+        "unfenced",
       ),
-    );
-    const observed = yield* Effect.raceFirst(Fiber.await(mismatched), Queue.take(outgoing));
-    if ("kind" in observed) {
-      yield* Queue.offer(incoming, reply("wrong-read", target.openId));
-      yield* Fiber.await(mismatched);
-    }
-    expect(JSON.stringify(observed)).toContain("The selected open no longer matches the read key");
-    const exit = yield* Effect.exit(
-      bridge.invoke("scripting.execute", {}, null, target.session, target.openId, "unfenced", {
-        kind: "unkeyed",
-      }),
     );
     expect(exit._tag === "Failure" && JSON.stringify(exit.cause)).toContain("names no exact act");
     const pending = yield* Effect.forkScoped(
-      bridge.invoke("test.undeclared", {}, null, target.session, target.openId, "uncatalogued", {
-        kind: "unkeyed",
-      }),
+      bridge.invoke(
+        "test.undeclared",
+        {},
+        null,
+        target.session,
+        { kind: "key", key: target.key },
+        "uncatalogued",
+      ),
     );
     const unknown = yield* Effect.raceFirst(Fiber.await(pending), Queue.take(outgoing));
     if ("kind" in unknown) {
-      yield* Queue.offer(incoming, reply("uncatalogued", target.openId));
+      yield* Queue.offer(incoming, reply("uncatalogued", target.fence.openId));
       yield* Fiber.await(pending);
     }
     expect(JSON.stringify(unknown)).toContain("has no catalog declaration for document dispatch");
@@ -115,9 +107,8 @@ effectTest("a document write with no act fails at dispatch, never borrowing the 
         {},
         open("closed"),
         target.session,
-        "closed",
+        { kind: "key", key: fixtureDocumentKey("closed") },
         "unresolved",
-        { kind: "unkeyed" },
       ),
     );
     expect(closed._tag === "Failure" && JSON.stringify(closed.cause)).toContain("no resolved open");
@@ -144,13 +135,12 @@ effectTest("script dispatch reports ranOn, but a write cannot record it as a rea
         { permissionMode: "WriteTransaction" },
         selectedAct,
         target.session,
-        target.openId,
+        { kind: "key", key: target.key },
         "write-script",
-        { kind: "unkeyed" },
       )
       .pipe(Effect.provideService(NativeReadRecorder, record), Effect.forkScoped);
     expect((yield* Queue.take(outgoing)).request?.targetDocumentFence).toEqual(selectedAct.fence);
-    yield* Queue.offer(incoming, reply("write-script", target.openId));
+    yield* Queue.offer(incoming, reply("write-script", target.fence.openId));
     expect(yield* Fiber.join(running)).toMatchObject({ target: { ranOn: selectedAct } });
   }),
 );
@@ -165,21 +155,28 @@ effectTest("catalogued reads record only the confirmed open for their own fiber"
     );
     const first: unknown[] = [];
     const second: unknown[] = [];
-    const read = (id: string, openId: string, seen: unknown[]) =>
+    const read = (id: string, document: typeof target.key, seen: unknown[]) =>
       bridge
-        .invoke("revit.detail.elements", {}, null, target.session, openId, id, { kind: "unkeyed" })
+        .invoke(
+          "revit.detail.elements",
+          {},
+          null,
+          target.session,
+          { kind: "key", key: document },
+          id,
+        )
         .pipe(
           Effect.provideService(NativeReadRecorder, (act) => {
             seen.push(act);
           }),
           Effect.forkScoped,
         );
-    const a = yield* read("reader-a", target.openId, first);
+    const a = yield* read("reader-a", target.key, first);
     expect((yield* Queue.take(outgoing)).request?.requestId).toBe("reader-a");
-    const b = yield* read("reader-b", "other-open", second);
+    const b = yield* read("reader-b", fixtureDocumentKey("C:/other.rvt"), second);
     expect(first).toEqual([]);
     expect(second).toEqual([]);
-    yield* Queue.offer(incoming, reply("reader-a", target.openId));
+    yield* Queue.offer(incoming, reply("reader-a", target.fence.openId));
     yield* Fiber.join(a);
     expect(first).toEqual([selectedAct]);
     expect(second).toEqual([]);

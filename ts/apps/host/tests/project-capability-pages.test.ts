@@ -33,7 +33,7 @@ test.each([false, true])(
       "<title>Project page</title>",
     );
     vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
-    const key = fixtureDocumentKey({ session: "fixture", openId: "project" });
+    const key = fixtureDocumentKey("fixture/project");
     const sessions = [
       sessionView({
         sessionId: "fixture",

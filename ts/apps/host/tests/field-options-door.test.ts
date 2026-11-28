@@ -1,14 +1,14 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { hostResourceObserver } from "../src/resource-adapters.ts";
 import { peRouteUrl } from "@pe/agent-contracts/pe-api";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/contracts";
 import { documentKeySchema, type ReadingFrame } from "@pe/agent-contracts";
 
-const target = { session: "explicit-session", openId: "explicit-document" };
+const target = fixtureDocumentKey("explicit-session/explicit-document");
 const key = documentKeySchema.parse("project:file:c:/two floors/model+a.rvt");
 const request = { kind: "field-options" as const, target: key, key: "parameters", context: {} };
 
@@ -21,15 +21,15 @@ test("field options uses the recorded operation door with its own target, withou
     const headers = new Headers(init?.headers);
     expect(headers.get(HOST_RPC_DOCUMENT_KEY_HEADER)).toBe(encodeURIComponent(key));
     expect(headers.has(HOST_RPC_BRIDGE_SESSION_HEADER)).toBe(false);
-    expect(headers.has(HOST_RPC_DOCUMENT_HEADER)).toBe(false);
+    expect(headers.has(HOST_RPC_DOCUMENT_KEY_HEADER)).toBe(false);
     expect(JSON.parse(init?.body as string)).toEqual({
       key: "revit.catalog.field-options",
       request: { key: request.key, context: {} },
     });
     return Response.json(value, {
       headers: {
-        "x-pe-resolved-session": target.session,
-        "x-pe-resolved-open-id": encodeURIComponent(target.openId),
+        "x-pe-resolved-session": "explicit-session",
+        "x-pe-resolved-open-id": encodeURIComponent("explicit-document"),
       },
     });
   });

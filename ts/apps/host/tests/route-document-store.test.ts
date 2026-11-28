@@ -65,12 +65,12 @@ vi.mock("node:fs", async (load) => {
 
 async function saveAsFixture(dir: string) {
   const route = "save-as-witness";
-  const open = { session: "revit", openId: "before-save" };
-  const source = bindWork(route, fixtureDocumentKey(open));
+  const open = fixtureDocumentKey("revit/before-save");
+  const source = bindWork(route, open);
   const destination = bindWork(route, fixtureDocumentKey(address("C:\\Models\\Saved.rvt")));
   const move = {
     id: "save-as#1",
-    from: fixtureDocumentKey(open),
+    from: open,
     to: fixtureDocumentKey(address("C:\\Models\\Saved.rvt")),
   };
   const from = { targetKey: workKey(source), route };

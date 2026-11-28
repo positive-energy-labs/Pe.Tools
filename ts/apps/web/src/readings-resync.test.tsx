@@ -416,10 +416,10 @@ test.each(["before Back", "after Back"])(
     const value = {
       page: "page:@pdrop/pages/tour",
       slot: "default",
-      binding: { kind: "pinned", key: fixtureDocumentKey({ session: "S", openId: "A" }) },
+      binding: { kind: "pinned", key: fixtureDocumentKey("S/A") },
       resolution: {
         kind: "resolved",
-        target: { kind: "document", ref: { session: "S", openId: "A" } },
+        target: { kind: "document", key: fixtureDocumentKey("S/A") },
       },
       document: { session: "S", openId: "A", title: "Chadds_detached" },
       write: { kind: "human" },

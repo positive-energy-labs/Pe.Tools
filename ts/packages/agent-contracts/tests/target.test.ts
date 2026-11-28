@@ -165,7 +165,7 @@ it("a document execution target is a key, or a key with its fence, and never nam
     fence: projectRow.fence,
   });
   // ADR 0060: `ref {session, openId}` is gone, alone or beside the key.
-  const ref = { session: "first", openId: "project-1" };
+  const ref = fixtureDocumentKey("first/project-1");
   expect(executionTargetSchema.safeParse({ kind: "document", ref }).success).toBe(false);
   expect(executionTargetSchema.safeParse({ ...address, ref }).success).toBe(false);
   expect(

@@ -17,7 +17,7 @@ test("real Families admission retains its recorded observation across store reco
     const response = await f.post({
       id: "foreign",
       key: "families.read",
-      target: { kind: "document", ref: { ...f.socket.target, openId: "other-open" } },
+      target: { kind: "document", key: { ...f.socket.target, openId: "other-open" } },
       input: {
         work: { key: f.key, revision: 2 },
         readId: crypto.randomUUID(),

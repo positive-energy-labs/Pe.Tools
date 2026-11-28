@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { readFile, writeFile } from "node:fs/promises";
@@ -13,17 +14,10 @@ import { fixtureNative } from "./fixture-native.ts";
 
 test("INT-RECEIPT original-ID controls retain evidence: read answers and Stop refuses a settled action", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pe-receipt-controls-"));
-  const exact = {
-    kind: "document" as const,
-    ref: {
-      session: "sdk-original",
-      processIncarnation: { pid: 42, startedAt: 1000 },
-      openId: "original-open",
-    },
+  const historical: RetainedOriginalTarget = {
+    kind: "document",
+    key: fixtureDocumentKey("original-document"),
   };
-  const historical: RetainedOriginalTarget = executionTargetSchema.safeParse(exact).success
-    ? { kind: "document", ref: { session: "private-original", openId: "original-open" } }
-    : exact;
   const uuid = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const lines = [JSON.stringify({ version: 8 })];
   for (const [index, target] of [historical, { kind: "host" as const }].entries()) {

@@ -144,7 +144,7 @@ test("D9: from a real /bind?view=true Place, one chip click draws the picker wit
       },
       fixture: null,
       target: { kind: "host" },
-      work: { address: null, open: null },
+      work: { address: null },
       custody: { current: () => true },
     } as never,
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
@@ -201,13 +201,13 @@ test("D40: a pin pressed while the binding Reading is pending is sent once, says
       },
       fixture: null,
       target: { kind: "host" },
-      work: { address: null, open: null },
+      work: { address: null },
       custody: { current: () => true },
     } as never,
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
     { sources: {} },
   );
-  const ref = { session: "S", openId: "brodie" };
+  const ref = fixtureDocumentKey("S/brodie");
   let answer!: () => void;
   const run = vi.fn(
     () =>
@@ -228,7 +228,7 @@ test("D40: a pin pressed while the binding Reading is pending is sent once, says
             {
               title: "Brodie",
               openId: "brodie",
-              key: fixtureDocumentKey({ session: "S", openId: "brodie" }),
+              key: fixtureDocumentKey("S/brodie"),
               address: null,
             },
           ],
@@ -248,7 +248,7 @@ test("D40: a pin pressed while the binding Reading is pending is sent once, says
     fireEvent.click(option());
     expect(run, "the press is sent, not dropped").toHaveBeenCalledExactlyOnceWith({
       kind: "pinned",
-      key: fixtureDocumentKey(ref),
+      key: ref,
     });
     expect(form.getByTestId("pages-bind").getAttribute("aria-busy")).toBe("true");
     expect(form.getByRole("status").textContent).toContain("Binding…");

@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,7 +17,7 @@ import { settle } from "./effect-test.ts";
 
 // K1a: only a running action blocks an overlapping write or holds a claim. Rows are synthetic,
 // shaped like the field records 0cde3cc0 (incomplete write script) and c86a4225 (unknown open).
-const document = { kind: "document" as const, ref: { session: "S", openId: "D" } };
+const document = { kind: "document" as const, key: fixtureDocumentKey("S/D") };
 const slot: Claim = { kind: "session-slot", selector: { year: "2025" } };
 const human = { kind: "human" as const, via: "cli" as const };
 const uuid = (n: number) => `20000000-0000-4000-8000-${String(n).padStart(12, "0")}`;

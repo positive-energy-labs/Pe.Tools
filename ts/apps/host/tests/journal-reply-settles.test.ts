@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { selectedAct } from "./bridge-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { readFile, rm, writeFile } from "node:fs/promises";
@@ -257,7 +258,6 @@ test("C: an SDK answer without a recorded retirement decision preserves staged W
 test("P0-15: a restored fenced human write never re-enters, so it is never refused missing", async () => {
   const document = {
     kind: "document",
-    ref: { session: "S", openId: "selected-open" },
     ...selectedAct,
   };
   const acts: unknown[] = [];
@@ -439,7 +439,7 @@ test("H: a lost-reply script answered at boot settles incomplete once; a connect
   const response = await before.actions()({
     id: "script",
     key: "scripting.execute",
-    target: { kind: "document", ref: socket.target, ...selectedAct },
+    target: { kind: "document", ...selectedAct },
     input: { scriptContent: "WriteLine(1);" },
   });
   expect(response.status, await response.clone().text()).toBeLessThan(400);

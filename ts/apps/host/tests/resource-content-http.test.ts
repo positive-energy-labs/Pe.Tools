@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -445,7 +446,7 @@ test("SDK HTTP versions ignore session/document/holdings sampling and request id
               section: "worksets" as const,
               session: { id: "sdk-0" },
               processStartUtc: firstSession.process.processStartUtc,
-              openId: "doc",
+              key: fixtureDocumentKey("model"),
               limit: 50,
             }
           : {
@@ -501,7 +502,7 @@ test("inventory HTTP version ignores a new equal bridge observation, but fences 
       state: {
         activeDocumentTitle: change === "document" && n % 2 === 0 ? "Other" : "Model",
         activeDocumentObservedAtUnixMs: n * 1000,
-        openDocuments: [{ openId: "doc", title: "Model" }],
+        openDocuments: [{ openId: "doc", key: fixtureDocumentKey("model"), title: "Model" }],
       },
     });
     return Effect.map(listBridgeSessions(Effect.succeed([view])), (value) => {

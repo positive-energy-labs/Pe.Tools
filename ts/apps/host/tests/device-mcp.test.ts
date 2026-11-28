@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { createDevices } from "../src/remote-device.ts";
 import { admitCrossing, bindControl, live } from "../src/control.ts";
@@ -11,12 +14,13 @@ import { deviceListingSchema } from "@pe/host-contracts/pe-api";
 test("access-086: paired MCP writes only its bound thread's human-added targets; revocation fences queued steps", async () => {
   const devices = createDevices();
   const device = devices.claim(devices.pair("mcp").code, "External app", "lan").session;
-  const lifetime = { session: "S", openId: "D" };
+  const document = fixtureDocumentKey("granted-document");
+  const lifetime = { key: document, fence: fixtureFence({ openId: "D" }) };
   const head: ThreadHead = {
     targets: [
       {
-        request: { kind: "document", key: fixtureDocumentKey(lifetime) },
-        admission: { lifetime: lifetime, revision: 4, at: new Date().toISOString(), via: "local" },
+        request: { kind: "document", key: document },
+        admission: { lifetime, revision: 4, at: new Date().toISOString(), via: "local" },
       },
     ],
     revision: 4,
@@ -40,7 +44,7 @@ test("access-086: paired MCP writes only its bound thread's human-added targets;
       label: "External app",
       device: device.id,
     } as Caller;
-    const destination = { kind: "document" as const, ref: lifetime };
+    const destination = { kind: "document" as const, ...lifetime };
     expect(() => admitCrossing(caller, destination, "test")).toThrow();
     devices.bind(device.id, "human-thread");
     const basis = admitCrossing(caller, destination, "test");
@@ -48,7 +52,11 @@ test("access-086: paired MCP writes only its bound thread's human-added targets;
     expect(await live(basis)).toBeNull();
     expect(await listedRw()).toBe(true);
     expect(() =>
-      admitCrossing(caller, { kind: "document", ref: { ...lifetime, openId: "other" } }, "test"),
+      admitCrossing(
+        caller,
+        { kind: "document", key: fixtureDocumentKey("other"), fence: lifetime.fence },
+        "test",
+      ),
     ).toThrow("grant.required");
     devices.revoke(device.id);
     expect(() => admitCrossing(caller, destination, "test")).toThrow("device.revoked");

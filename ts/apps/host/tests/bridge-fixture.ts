@@ -65,7 +65,7 @@ export const connectTestBridge = (
         },
       ]
     ).map((document) => ({
-      key: fixtureDocumentKey(document.address ?? document.openId),
+      key: fixtureDocumentKey(document.address ?? document.title),
       fence: fixtureFence(document),
       ...document,
     }));
@@ -98,6 +98,7 @@ export const connectTestBridge = (
       }),
     );
     const ack = yield* Queue.take(outgoing);
-    const target = { session: ack.registrationAck!.sessionId!, openId: "selected-open" };
+    // The selected fixture document: its session, and the exact act (key and fence) on it.
+    const target = { session: ack.registrationAck!.sessionId!, ...selectedAct };
     return { bridge, incoming, outgoing, connection, target, ack, openDocuments };
   });

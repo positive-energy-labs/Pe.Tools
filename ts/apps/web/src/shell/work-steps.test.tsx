@@ -94,7 +94,7 @@ async function chrome(refreshing = false, roundTrip = false) {
       address: withTestHistory(),
       fixture: null,
       target: { kind: "host" },
-      work: { address: null, open: null },
+      work: { address: null },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

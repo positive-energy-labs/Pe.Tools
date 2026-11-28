@@ -22,7 +22,7 @@ import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
 import { assertFresh, HostDocumentMarks, STALE_READ } from "../src/document-marks.ts";
 import { hostResourceObserver, markReadings } from "../src/resource-adapters.ts";
 
-const A = { session: "S1", openId: "open-A" };
+const A = fixtureDocumentKey("S1/open-A");
 
 test("mark frames await capture, retain comparison time through queued changes and suppress late completion", async () => {
   const frames: ReadingFrame[] = [];

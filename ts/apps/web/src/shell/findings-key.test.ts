@@ -57,7 +57,7 @@ function mountPods(readings: NonNullable<Ports["readings"]>) {
       }),
       fixture: null,
       target: { kind: "host" },
-      work: { address, open: null },
+      work: { address },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

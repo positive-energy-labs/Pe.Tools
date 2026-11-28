@@ -154,7 +154,6 @@ test("Rooms dispatches by Work route even when the product id differs", async ()
       admission: {
         target: {
           kind: "document",
-          ref: { session: "s", openId: selectedAct.fence.openId },
           ...selectedAct,
         },
         input: { work: { key: { route } }, doc: {} },

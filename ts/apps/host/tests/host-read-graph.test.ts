@@ -59,7 +59,7 @@ const fanCode = (row: { uniqueId: string; portIndex: number }) =>
 test("the HTTP read graph resolves a browser document key and refuses duplicate opens", async () => {
   const key = fixtureDocumentKey(path);
   const row = {
-    openId: ref.openId,
+    openId: "model",
     key,
     address: path,
     title: "Chadds",
@@ -73,7 +73,7 @@ test("the HTTP read graph resolves a browser document key and refuses duplicate 
       Effect.succeed({
         sessions: [
           {
-            sessionId: ref.session,
+            sessionId: "spike",
             connected: true,
             openDocumentCount: documents.length,
             openDocuments: documents,
@@ -137,7 +137,7 @@ test("S6 a completed read reuses only the same definition, arguments and marked 
     await ctx.read(native, {
       key: operation,
       request: {},
-      target: { kind: "document", ref: args.target },
+      target: { kind: "document", key: args.target },
     });
     return mark.generation + (args.extra ? await ctx.read(extra, null) : args.option);
   });
@@ -180,7 +180,7 @@ test("S6 a completed read reuses only the same definition, arguments and marked 
   revision++;
   expect((await run()).value?.data).toBe(3);
   await run(3);
-  await run(2, { ...ref, openId: "reopened" });
+  await run(2, fixtureDocumentKey("spike/another"));
   open = false;
   await run();
   open = true;
@@ -363,7 +363,7 @@ test("HTTP document targets normalize once before generated native handles and p
     run: (ctx, args) =>
       ctx.read(tables, {
         role: "acquire",
-        target: { kind: "document" as const, ref: args.target },
+        target: { kind: "document" as const, key: args.target },
         request: { ids: [] },
       }),
   });
@@ -403,8 +403,8 @@ test("HTTP document targets normalize once before generated native handles and p
     expect(denied.status).not.toBe(200);
     expect(f.nativeCalls).toBe(calls);
     for (const target of [
-      { kind: "session", session: ref.session },
-      { kind: "document", ref: { session: ref.session } },
+      { kind: "session", session: "spike" },
+      { kind: "document", key: { session: "spike" } },
     ]) {
       const refused = await f.probe({
         read: definition.name,
@@ -843,12 +843,12 @@ test("HTTP retaining one capture twice with an open reader never rewrites it and
     inventory: {
       sessions: [
         {
-          sessionId: ref.session,
+          sessionId: "spike",
           connected: true,
           openDocumentCount: 1,
           openDocuments: [
             {
-              openId: ref.openId,
+              openId: "model",
               title: "Chadds",
               address: path,
               isFamilyDocument: false,

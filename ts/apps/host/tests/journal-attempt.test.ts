@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { journalFixture } from "./storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
@@ -25,12 +28,13 @@ import {
 import { bindControl, callerOf, mintPageDoor } from "../src/control.ts";
 
 test("unpinning mid-action refuses the next journal step", async () => {
-  const lifetime = { session: "S", openId: "D" };
+  const document = fixtureDocumentKey("pinned-document");
+  const lifetime = { key: document, fence: fixtureFence({ openId: "D" }) };
   let pin: typeof lifetime | null = lifetime;
   bindControl({ pagePin: async () => pin });
   const minted = mintPageDoor(
     "page:@pages/pin",
-    { kind: "pinned", key: fixtureDocumentKey(lifetime) },
+    { kind: "pinned", key: document },
     "/pages/pin/act",
     true,
     lifetime,
@@ -72,7 +76,7 @@ test("unpinning mid-action refuses the next journal step", async () => {
     const identity = callerOf({ kind: "local" }, { "x-pe-context": minted.token });
     if (!("caller" in identity)) throw Error("Page context not minted");
     const admitted = await f.journal.invoke(
-      { id: "pin-steps", key: "two", target: { kind: "document", ref: lifetime }, input: {} },
+      { id: "pin-steps", key: "two", target: { kind: "document", ...lifetime }, input: {} },
       {
         caller: identity.caller,
         basis: { kind: "person-pin", page: "page:@pages/pin", boundBy: "human", lifetime },
@@ -536,7 +540,7 @@ test("closing the host scope joins the attempt; it never interrupts it", async (
 });
 
 // The document key must match at admission, before a Work command binds any effects.
-const here = { session: "s", openId: "here" };
+const here = fixtureDocumentKey("s/here");
 const savedKey = fixtureDocumentKey("C:/model.rvt");
 const draftKey = fixtureDocumentKey("project:unsaved:here");
 const workFor = (target: typeof savedKey) => ({
@@ -579,7 +583,7 @@ test.each([
           {
             id: "fence",
             key: "test.fence",
-            target: { kind: "document", ref: here },
+            target: { kind: "document", key: here },
             input: { work: { key, revision: 0 } },
           },
           { caller: human, basis: null, parent: f.submitter.requestId },

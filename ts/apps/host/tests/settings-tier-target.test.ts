@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { memoryLanding } from "@pe/runtime";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { randomUUID } from "node:crypto";
@@ -277,7 +278,11 @@ test("/actions refuses a tier write when the fixture document pointer changes af
   });
   vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", join(root, "user"));
-  const document = { openId: "doc", projectHome: "Projects/before" };
+  const document = {
+    openId: "doc",
+    key: fixtureDocumentKey("tiered"),
+    projectHome: "Projects/before",
+  };
   const bridge = detachedBridge({
     list: Effect.sync(() => [
       sessionView({
@@ -312,7 +317,7 @@ test("/actions refuses a tier write when the fixture document pointer changes af
       body: JSON.stringify({
         id,
         key: "settings.tiers.write",
-        target: { kind: "document", ref: { session: "fixture", openId: "doc" } },
+        target: { kind: "document", key: fixtureDocumentKey("fixture/doc") },
         input: {
           owner: "ducts",
           tier: "project",

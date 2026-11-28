@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -171,7 +175,10 @@ async function harness() {
       Effect.gen(function* () {
         const attached = {
           processIncarnation: { pid: 42, startedAt: 1000 },
-          openDocumentLifetime: { openId: "open-a" },
+          openDocumentLifetime: {
+            key: fixtureDocumentKey("witness-document"),
+            fence: fixtureFence({ openId: "open-a" }),
+          },
         };
         yield* Deferred.succeed(job.answer, {
           value: job.key === "takeoffs.snapshot" ? snapshotValue : indexValue,
