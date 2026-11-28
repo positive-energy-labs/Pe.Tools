@@ -816,6 +816,8 @@ describe("pages", () => {
         document: { key: docA, title: "Project A MEP" },
         write: { kind: "thread", thread: "t1" },
       });
+      // ADR 0060: the page's document (`pe.doc`) is its key and title, never a session or openId.
+      expect(reading.document).toEqual({ key: docA, title: "Project A MEP" });
     });
 
     it("the page-target Reading serves the target now, and again when the binding or a head moves", async () => {
