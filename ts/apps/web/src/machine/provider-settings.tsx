@@ -184,6 +184,37 @@ export function ProviderSettings({
                     </Button>
                   ) : null}
                 </div>
+                {provider.inference ? (
+                  <p>
+                    {provider.mark === "claude" &&
+                    provider.inference.gateway &&
+                    provider.inference.credential === "firm-key" ? (
+                      "Sign in or add a key to use the gateway"
+                    ) : (
+                      <>
+                        {
+                          {
+                            subscription:
+                              provider.mark === "codex"
+                                ? "Your ChatGPT subscription"
+                                : "Your Claude subscription",
+                            "personal-key": "Your API key",
+                            "firm-key": "Firm key",
+                            none: "No credential configured",
+                          }[provider.inference.credential]
+                        }
+                        {provider.inference.gateway
+                          ? `, via ${URL.parse(provider.inference.gateway)?.hostname ?? provider.inference.gateway}`
+                          : ", direct"}
+                      </>
+                    )}
+                    {provider.inference.pending
+                      ? ". Credential changes apply when runs finish."
+                      : ""}
+                  </p>
+                ) : (
+                  <p>This instance uses its own environment variables.</p>
+                )}
                 {provider.enabled && provider.detail ? (
                   <p className="break-words">{provider.detail}</p>
                 ) : null}
@@ -228,7 +259,11 @@ export function ProviderSettings({
                 />
               </Section>
               <Section title="Environment variables">
-                <p>API keys, base URLs, and other settings for this instance.</p>
+                <p>
+                  {provider.inference
+                    ? `Use ${provider.mark === "codex" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"} for your personal key. Set the gateway in Agent defaults.`
+                    : "API keys, base URLs, and other settings for this instance."}
+                </p>
                 {provider.environment.map((variable) => (
                   <EnvironmentEditor
                     key={`${variable.name}:${variable.secret}:${variable.value ?? ""}`}

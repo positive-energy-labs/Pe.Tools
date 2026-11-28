@@ -1075,6 +1075,26 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
   return {
     handle,
+    canRecycle: () =>
+      Effect.all([rpc["orchestration.subscribeShell"]({}).pipe(Stream.runHead), readArchive()], {
+        concurrency: 2,
+      }).pipe(
+        Effect.timeout("10 seconds"),
+        Effect.map(
+          ([shell, archive]) =>
+            shell._tag === "Some" &&
+            shell.value.kind === "snapshot" &&
+            shell.value.resolvedRepositoryIdentityRoots === undefined &&
+            [...shell.value.snapshot.threads, ...archive.threads].every(
+              (thread) =>
+                thread.activeRunId === null &&
+                !thread.pendingBackgroundTasks?.length &&
+                !thread.pendingRuntimeRequest &&
+                !["preparing", "queued", "starting", "running", "waiting"].includes(thread.status),
+            ),
+        ),
+        Effect.orElseSucceed(() => false),
+      ),
     assets,
     observeSession,
     observeModels,

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { stripVTControlCharacters } from "node:util";
 import {
   providerInstallation,
@@ -6,9 +7,11 @@ import {
   type ProviderInstallation,
   type ProviderSignIn,
 } from "@pe/agent-contracts/agent-settings";
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Fiber, Schema, Stream } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Rpc } from "effect/rpc";
 import type { connectT3 } from "./rpc.ts";
+import type { InferenceRoute } from "../t3-provider-homes.ts";
 
 const optional = Schema.optionalKey;
 const wireError = Schema.Struct({ message: Schema.optionalKey(Schema.String) });
@@ -112,12 +115,121 @@ export type SetupAct = Exclude<
 >;
 export interface ProviderRuntime {
   readonly nativeClaude?: string;
+  readonly nativeCodex?: string;
   readonly codexHome?: string;
+  readonly inference?: {
+    readonly gateway: () => Effect.Effect<{ override: string; firm: string }, unknown>;
+    readonly setGateway: (value: string) => Effect.Effect<void, unknown>;
+    readonly applied: (id: string) => InferenceRoute | undefined;
+    readonly pending: () => boolean;
+  };
   list(): Effect.Effect<readonly RuntimeProvider[], unknown>;
   installation(id: string): Effect.Effect<ProviderInstallation | undefined, unknown>;
   signIn(id: string): Effect.Effect<ProviderSignIn | undefined, unknown>;
   act(act: SetupAct, driver: string): Effect.Effect<unknown, unknown>;
 }
+
+class NativeCodexAuthFailed extends Schema.TaggedError<NativeCodexAuthFailed>()(
+  "NativeCodexAuthFailed",
+  {},
+) {}
+
+export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAuth")(function* (
+  runtime: ProviderRuntime,
+  home: string,
+  binary: string,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const scope = yield* Effect.scope;
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !/^(OPENAI_|CODEX_|ANTHROPIC_|CLAUDE_)/i.test(key),
+    ),
+  );
+  env.CODEX_HOME = home;
+  let state: ProviderSignIn | undefined;
+  let login: Fiber.Fiber<void> | undefined;
+  const command = (args: readonly string[]) =>
+    ChildProcess.make(binary, args, { env, stdin: "ignore" });
+  return {
+    ...runtime,
+    nativeCodex: "codex",
+    signIn: (id) => (id === "codex" ? Effect.sync(() => state) : runtime.signIn(id)),
+    act: Effect.fn("NativeCodexAuth.act")(function* (act, driver) {
+      if (act.instanceId !== "codex") return yield* runtime.act(act, driver);
+      if (act.kind === "sign-in") {
+        if (login) return yield* new NativeCodexAuthFailed();
+        const flowId = randomUUID();
+        state = { phase: "starting", flowId, message: "Starting ChatGPT sign-in." };
+        let tail = "";
+        login = yield* Effect.gen(function* () {
+          const child = yield* spawner.spawn(command(["login", "--device-auth"]));
+          yield* Effect.all(
+            [
+              child.all.pipe(
+                Stream.decodeText(),
+                Stream.runForEach((chunk) =>
+                  Effect.sync(() => {
+                    tail = (tail + stripVTControlCharacters(chunk)).slice(-8192);
+                    const url = tail.match(/https:\/\/auth\.openai\.com\/codex\/device\b/)?.[0];
+                    const userCode = tail.match(/\b[A-Z0-9]{4,6}-[A-Z0-9]{4,6}\b/)?.[0];
+                    if (url && userCode)
+                      state = {
+                        phase: "waiting",
+                        flowId,
+                        message: "Enter the device code to finish signing in with ChatGPT.",
+                        interaction: { id: flowId, type: "deviceCode", url, userCode },
+                      };
+                  }),
+                ),
+              ),
+              child.exitCode.pipe(
+                Effect.flatMap((code) => (code === 0 ? Effect.void : new NativeCodexAuthFailed())),
+              ),
+            ],
+            { concurrency: 2 },
+          );
+        }).pipe(
+          Effect.scoped,
+          Effect.timeout("10 minutes"),
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              login = undefined;
+              state =
+                exit._tag === "Success"
+                  ? { phase: "succeeded", flowId, message: "Signed in with ChatGPT." }
+                  : {
+                      phase: "failed",
+                      flowId,
+                      message:
+                        "ChatGPT sign-in did not finish. Enable device code authorization in your ChatGPT security settings and try again.",
+                    };
+            }),
+          ),
+          Effect.ignore,
+          Effect.forkIn(scope),
+        );
+        return;
+      }
+      if (act.kind === "cancel-sign-in") {
+        if (!login || act.flowId !== state?.flowId) return yield* new NativeCodexAuthFailed();
+        yield* Fiber.interrupt(login);
+        state = { phase: "cancelled", flowId: act.flowId, message: "Sign-in cancelled." };
+        return;
+      }
+      if (act.kind === "sign-out") {
+        if (
+          login ||
+          (yield* spawner.exitCode(command(["logout"])).pipe(Effect.timeout("15 seconds"))) !== 0
+        )
+          return yield* new NativeCodexAuthFailed();
+        state = undefined;
+        return;
+      }
+      return yield* runtime.act(act, driver);
+    }),
+  } satisfies ProviderRuntime;
+});
 
 const first = <A, E>(stream: Stream.Stream<A, E>) =>
   stream.pipe(

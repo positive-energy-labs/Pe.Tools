@@ -203,7 +203,12 @@ export const startSidecar = Effect.fn("T3Sidecar.start")(function* (
           "--scope",
           "providers:manage",
         ],
-        { env: process.env, signal, timeout: 12_000, windowsHide: true },
+        {
+          env: { ...process.env, OPENAI_API_KEY: undefined, ANTHROPIC_API_KEY: undefined },
+          signal,
+          timeout: 12_000,
+          windowsHide: true,
+        },
       );
       return stdout.trim();
     },

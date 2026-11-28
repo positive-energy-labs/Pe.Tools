@@ -122,6 +122,13 @@ export const providerReading = Schema.Struct({
   detail: optional(Schema.String),
   account: optional(Schema.String),
   signedIn: optional(Schema.Boolean),
+  inference: optional(
+    Schema.Struct({
+      credential: Schema.Literals(["subscription", "personal-key", "firm-key", "none"]),
+      gateway: Schema.String,
+      pending: Schema.Boolean,
+    }),
+  ),
   home: optional(Schema.String),
   canSignIn: Schema.Boolean,
   canSignOut: Schema.Boolean,
