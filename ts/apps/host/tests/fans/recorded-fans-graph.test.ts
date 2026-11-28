@@ -629,7 +629,7 @@ test
             sessionId: "captured-chadds",
             kind: "event",
             eventName: "document-changed",
-            payloadJson: JSON.stringify({ changedDocuments: [ref] }),
+            payloadJson: JSON.stringify({ changedDocumentKeys: [ref] }),
           });
         await next("stale");
         const beforeReacquire = nativeCalls;
@@ -1382,7 +1382,7 @@ test
           sessionId: "captured-chadds",
           kind: "event",
           eventName: "document-changed",
-          payloadJson: JSON.stringify({ changedDocuments: [ref] }),
+          payloadJson: JSON.stringify({ changedDocumentKeys: [ref] }),
         });
       await reread();
       const refresh = ductsExecutors(liveFactories.service!, testOffer()).executors[

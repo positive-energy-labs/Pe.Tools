@@ -49,6 +49,8 @@ test("the final family-load census removes the family from every inventory reade
             JSON.stringify({
               kind: "Response",
               response: {
+                resolvedDocumentKey: null,
+                resolvedFence: null,
                 requestId: request.requestId,
                 ok: true,
                 statusCode: 200,

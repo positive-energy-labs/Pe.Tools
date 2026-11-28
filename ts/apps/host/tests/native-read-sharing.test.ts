@@ -203,7 +203,8 @@ for (const stale of s3Cases)
             payloadJson: "{}",
             errorMessage: null,
             evidenceJson: null,
-            openDocumentId: null,
+            resolvedDocumentKey: null,
+            resolvedFence: null,
             metrics: {
               requestBytes: 0,
               responseBytes: 0,
@@ -290,7 +291,8 @@ for (const supersedes of ["queued", "at-claim"] as const)
             payloadJson: "{}",
             errorMessage: null,
             evidenceJson: null,
-            openDocumentId: null,
+            resolvedDocumentKey: null,
+            resolvedFence: null,
             metrics: {
               requestBytes: 0,
               responseBytes: 0,

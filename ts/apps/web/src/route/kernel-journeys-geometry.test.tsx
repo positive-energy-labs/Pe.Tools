@@ -349,7 +349,7 @@ import { ReadOwner } from "../../../host/src/builtin-inputs";
 import { makeCallRoute } from "../../../host/src/call-route";
 import { sdkSessions } from "../../../host/tests/native-receipt-fixture";
 import { bootHost } from "../../../host/tests/real-server";
-import { connectTestBridge } from "../../../host/tests/bridge-fixture";
+import { connectTestBridge, resolvedFixtureDocument } from "../../../host/tests/bridge-fixture";
 import { admittedReceiptStamps } from "../../../host/src/receipt-export";
 import "@pe/fans-web/mount";
 import { routeRegistry } from "../route/registry";
@@ -470,7 +470,7 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
                   kind: "Response",
                   response: {
                     requestId: request.requestId,
-                    openDocumentId: request.openDocumentId,
+                    ...resolvedFixtureDocument(bridge.openDocuments, request),
                     ok: true,
                     statusCode: 200,
                     payloadJson: JSON.stringify(value),

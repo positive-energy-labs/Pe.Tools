@@ -18,12 +18,13 @@ const target = (openId: string) => ({
   ...open(openId),
 });
 const pea = (thread: string): Caller => ({ kind: "pea", context: "c", thread });
-const reply = (requestId: string, openDocumentId: string) =>
+const reply = (requestId: string, openId: string, resolvedDocumentKey = selectedAct.key) =>
   JSON.stringify({
     kind: "Response",
     response: {
       requestId,
-      openDocumentId,
+      resolvedDocumentKey,
+      resolvedFence: fixtureFence({ openId }),
       ok: true,
       statusCode: 200,
       payloadJson: JSON.stringify({ status: "Succeeded" }),
@@ -139,9 +140,15 @@ effectTest("script dispatch reports ranOn, but a write cannot record it as a rea
         "write-script",
       )
       .pipe(Effect.provideService(NativeReadRecorder, record), Effect.forkScoped);
-    expect((yield* Queue.take(outgoing)).request?.targetDocumentFence).toEqual(selectedAct.fence);
+    const request = (yield* Queue.take(outgoing)).request;
     yield* Queue.offer(incoming, reply("write-script", target.fence.openId));
-    expect(yield* Fiber.join(running)).toMatchObject({ target: { ranOn: selectedAct } });
+    const answer = yield* Fiber.join(running);
+    expect(request).not.toHaveProperty("openDocumentId");
+    expect(request).toMatchObject({
+      targetDocumentKey: selectedAct.key,
+      targetDocumentFence: selectedAct.fence,
+    });
+    expect(answer).toMatchObject({ target: { ranOn: selectedAct } });
   }),
 );
 
@@ -172,18 +179,25 @@ effectTest("catalogued reads record only the confirmed open for their own fiber"
           Effect.forkScoped,
         );
     const a = yield* read("reader-a", target.key, first);
-    expect((yield* Queue.take(outgoing)).request?.requestId).toBe("reader-a");
+    const request = (yield* Queue.take(outgoing)).request;
     const b = yield* read("reader-b", fixtureDocumentKey("C:/other.rvt"), second);
     expect(first).toEqual([]);
     expect(second).toEqual([]);
-    yield* Queue.offer(incoming, reply("reader-a", target.fence.openId));
+    yield* Queue.offer(incoming, reply("reader-a", "reopened-during-read"));
     yield* Fiber.join(a);
-    expect(first).toEqual([selectedAct]);
-    expect(second).toEqual([]);
-    expect((yield* Queue.take(outgoing)).request?.requestId).toBe("reader-b");
-    yield* Queue.offer(incoming, reply("reader-b", "other-open"));
+    const next = (yield* Queue.take(outgoing)).request;
+    yield* Queue.offer(
+      incoming,
+      reply("reader-b", "other-open", fixtureDocumentKey("C:/other.rvt")),
+    );
     yield* Fiber.join(b);
-    expect(first).toEqual([selectedAct]);
+    expect(request).not.toHaveProperty("openDocumentId");
+    expect(request).not.toHaveProperty("targetDocumentFence");
+    expect(request).toMatchObject({ requestId: "reader-a", targetDocumentKey: target.key });
+    expect(next?.requestId).toBe("reader-b");
+    expect(first).toEqual([
+      { key: target.key, fence: fixtureFence({ openId: "reopened-during-read" }) },
+    ]);
     expect(second).toEqual([
       {
         key: fixtureDocumentKey("C:/other.rvt"),

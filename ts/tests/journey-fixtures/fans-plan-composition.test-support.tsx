@@ -34,7 +34,10 @@ import { ReadOwner } from "../../apps/host/src/builtin-inputs.ts";
 import { makeCallRoute } from "../../apps/host/src/call-route.ts";
 import { sdkSessions } from "../../apps/host/tests/native-receipt-fixture.ts";
 import { bootHost } from "../../apps/host/tests/real-server.ts";
-import { connectTestBridge } from "../../apps/host/tests/bridge-fixture.ts";
+import {
+  connectTestBridge,
+  resolvedFixtureDocument,
+} from "../../apps/host/tests/bridge-fixture.ts";
 import { admittedReceiptStamps } from "../../apps/host/src/receipt-export.ts";
 import { canonicalRouteInput, actionStatusSchema, shellWorkSchema } from "@pe/agent-contracts";
 import "@pe/fans-web/mount";
@@ -271,7 +274,7 @@ export async function fansPlanJourney(journey: "watched publications" | "externa
                   kind: "Response",
                   response: {
                     requestId: request.requestId,
-                    openDocumentId: request.openDocumentId,
+                    ...resolvedFixtureDocument(bridge.openDocuments, request),
                     ok: true,
                     statusCode: 200,
                     payloadJson: JSON.stringify(value),
