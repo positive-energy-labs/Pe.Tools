@@ -38,10 +38,14 @@ const reply = (requestId: string, openId: string, resolvedDocumentKey = selected
     },
   });
 
-test("Pea's write carries the fence of its last read, never the fence its client sent", () => {
+test("Pea refuses a queued write when a later read moved its fence", () => {
   recordRead(pea("t1"), open("open-1"));
-  // Doc A closed and reopened; the MCP resolved the live open-2 and sent its fence.
-  expect(writeAct(pea("t1"), target("open-2"), false)).toEqual(open("open-1"));
+  const submitted = target("open-1");
+  recordRead(pea("t1"), open("open-2"));
+  expect(() => writeAct(pea("t1"), submitted, false)).toThrow(
+    expect.objectContaining({ refusal: expect.objectContaining({ code: "stale-fence" }) }),
+  );
+  expect(writeAct(pea("t1"), target("open-2"), false)).toEqual(open("open-2"));
 });
 
 test("a write with no read by that caller is refused read-set; a human acts on its own cut", () => {

@@ -6,9 +6,8 @@ import { usesOf } from "@pe/agent-contracts/handle";
 import { bodyOf } from "@pe/host-internal/reads/evaluator";
 import { hostOffer } from "./host-ownership.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
-import { openAct, recordRead } from "./read-fences.ts";
+import { recordRead } from "./read-fences.ts";
 import { readsOnly } from "./control.ts";
-import { sameOpenFence } from "@pe/agent-contracts/target";
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
 import type { ActionJournal } from "./action-journal.ts";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
@@ -25,7 +24,7 @@ import { CatalogCommand, catalogCommandContext } from "@pe/host-internal/catalog
 import type { CommandExecutor, CommandRegistry } from "@pe/host-internal/command-executor";
 import { refused } from "@pe/host-internal/command-executor";
 import type { GatewayLocal } from "./gateway-actions.ts";
-import { rosterRow, type RevitBridge } from "@pe/host-internal/bridge";
+import type { RevitBridge } from "@pe/host-internal/bridge";
 import { familyExecutors, runPods, type FamilyActionDependencies } from "./family-actions.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
 import { lifetime } from "./document-lifetime.ts";
@@ -334,31 +333,15 @@ export function commandRegistry(
         const { target, input } = context.admission;
         const run =
           key && readsOnly(key, input) && target.kind === "document"
-            ? Effect.gen(function* () {
-                // The one roster row that holds the key gives the read its current lifetime.
-                const row = rosterRow(yield* bridge.list, target.key);
-                const act = openAct(row ? [row.document] : undefined, target.key);
-                if (!act)
-                  return yield* Effect.fail(
-                    refused("The document target lacks an exact key and fence", "missing"),
-                  );
-                if ("fence" in target && !sameOpenFence(target.fence, act.fence))
-                  return yield* Effect.fail(
-                    refused("The document execution fence is stale", "stale-fence"),
-                  );
-                // The receipt retains the submitted intent for resend. Only the native step takes this resolved act.
-                const admitted = new Proxy(context, {
-                  get: (owned, property, receiver) =>
-                    property === "act" ? () => act : Reflect.get(owned, property, receiver),
-                });
-                return yield* entry
-                  .run(admitted, execution)
+            ? "fence" in target
+              ? entry
+                  .run(context, execution)
                   .pipe(
                     Effect.provideService(NativeReadRecorder, (confirmed) =>
                       recordRead(context.caller, confirmed),
                     ),
-                  );
-              })
+                  )
+              : Effect.fail(refused("The document target lacks an exact key and fence", "missing"))
             : entry.run(context, execution);
         return key ? run.pipe(Effect.provideService(CatalogCommand, key)) : run;
       },

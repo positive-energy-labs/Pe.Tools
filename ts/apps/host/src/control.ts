@@ -1,4 +1,4 @@
-import { writeAct } from "./read-fences.ts";
+import { lastReadAct } from "./read-fences.ts";
 import { Refused } from "@pe/host-internal/refused";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -597,7 +597,7 @@ export function admitCrossing(
         door,
         "This MCP device needs a host-approved thread that targets this exact document.",
       );
-    const lifetime = "fence" in destination ? destination : writeAct(caller, destination, false);
+    const lifetime = "fence" in destination ? destination : lastReadAct(caller, destination.key);
     return {
       ...admitTarget(thread, { kind: "document", ...lifetime }, door),
       device: caller.device,
