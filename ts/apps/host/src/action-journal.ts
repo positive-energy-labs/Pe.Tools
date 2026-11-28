@@ -1235,11 +1235,23 @@ export class ActionJournal implements ReceiptReader {
       act: () => {
         if (admission.target.kind !== "document")
           throw refused("A native document step needs an exact document target", "missing");
-        return (act ??= writeAct(
+        if (act) return act;
+        const candidate = writeAct(
           crossing.caller,
           admission.target,
           readsOnly(admission.key, admission.input),
-        ));
+        );
+        const basis = crossing.basis;
+        if (
+          basis?.kind === "grant" &&
+          (candidate.key !== basis.lifetime.key ||
+            !sameOpenFence(candidate.fence, basis.lifetime.fence))
+        )
+          throw refused(
+            "The document read does not match the granted open lifetime",
+            "stale-fence",
+          );
+        return (act = candidate);
       },
       get work() {
         if (!workspace || !owner) throw refused("Work is unavailable", "work.unavailable");

@@ -1,3 +1,4 @@
+import { writeAct } from "./read-fences.ts";
 import { Refused } from "@pe/host-internal/refused";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -479,13 +480,8 @@ export const subscribeHeads = (notify: () => void) =>
 type Named = { readonly key: DocumentKey; readonly fence?: OpenFence };
 const exact = (named: Named): DocumentActTarget | null =>
   named.fence ? { key: named.key, fence: named.fence } : null;
-/**
- * A held lifetime answers a named document when the keys match and any named fence is that exact
- * lifetime. A bare key matches by address only: the basis it earns still carries the held lifetime,
- * and the native step refuses an act without a fence (read-fences.ts `writeAct`).
- */
 const sameRef = (held: DocumentActTarget, named: Named) =>
-  held.key === named.key && (!named.fence || sameOpenFence(held.fence, named.fence));
+  held.key === named.key && !!named.fence && sameOpenFence(held.fence, named.fence);
 const refText = (ref: Named) => ref.key;
 
 /** The admission a human gave this exact lifetime among a thread's targets; null when none holds. */
@@ -601,7 +597,11 @@ export function admitCrossing(
         door,
         "This MCP device needs a host-approved thread that targets this exact document.",
       );
-    return { ...admitTarget(thread, destination, door), device: caller.device };
+    const lifetime = "fence" in destination ? destination : writeAct(caller, destination, false);
+    return {
+      ...admitTarget(thread, { kind: "document", ...lifetime }, door),
+      device: caller.device,
+    };
   }
   if (caller.kind === "service" || caller.kind === "external-mcp")
     throw refuse(

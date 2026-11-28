@@ -3,6 +3,7 @@ import {
   fixtureFence,
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
+import { recordRead } from "../src/read-fences.ts";
 import { createDevices } from "../src/remote-device.ts";
 import { admitCrossing, bindControl, live } from "../src/control.ts";
 import type { Caller, ThreadHead } from "@pe/agent-contracts";
@@ -51,6 +52,11 @@ test("access-086: paired MCP writes only its bound thread's human-added targets;
     expect(basis).toMatchObject({ kind: "grant", thread: "human-thread", device: device.id });
     expect(await live(basis)).toBeNull();
     expect(await listedRw()).toBe(true);
+    recordRead(caller, lifetime);
+    const address = { kind: "document" as const, key: document };
+    expect(admitCrossing(caller, address, "test")).toMatchObject({ lifetime });
+    recordRead(caller, { ...lifetime, fence: fixtureFence({ openId: "reopened" }) });
+    expect(() => admitCrossing(caller, address, "test")).toThrow("grant.required");
     expect(() =>
       admitCrossing(
         caller,
