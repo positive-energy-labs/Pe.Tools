@@ -217,7 +217,6 @@ internal sealed class BridgeDocumentNotifier : IDisposable {
     private Task PublishCurrentAsync(DocumentInvalidationReason reason) {
         var snapshot = this._snapshot();
         List<string> changed;
-        // The wire still carries open ids (DocumentInvalidationEvent.ChangedOpenIds); this is the only place a key becomes one.
         lock (this._sync) changed = this._changed.Drain(snapshot.OpenDocuments);
 
         var payload = new DocumentInvalidationEvent(
@@ -263,7 +262,7 @@ internal sealed class ChangedDocumentKeys {
 
     public void Rekeyed(DocumentKey from, DocumentKey to) => this._rekeys.Add((from.Value, to.Value));
 
-    /// <summary>The open ids of the changed documents that <paramref name="roster" /> names. Empties the set.</summary>
+    /// <summary>The changed keys that <paramref name="roster" /> names. Empties the set.</summary>
     public List<string> Drain(IReadOnlyList<BridgeDocumentSnapshot> roster) {
         bool Names(string key) => roster.Any(row => row.Key == key);
         foreach (var (from, to) in this._rekeys) {
@@ -272,7 +271,7 @@ internal sealed class ChangedDocumentKeys {
             if (this._keys.Remove(stale)) this._keys.Add(current);
         }
         this._rekeys.RemoveAll(rekey => Names(rekey.To) || !Names(rekey.From));
-        var changed = roster.Where(row => row.Key is not null && this._keys.Contains(row.Key)).Select(row => row.OpenId).ToList();
+        var changed = this._keys.Where(Names).ToList();
         this._keys.Clear();
         return changed;
     }

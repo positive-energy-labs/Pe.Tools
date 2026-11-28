@@ -256,23 +256,14 @@ internal sealed class BridgeAgent : IDisposable {
             request.OperationKey, request.RequestId);
         var startedAt = Stopwatch.GetTimestamp();
         var requestBytes = Encoding.UTF8.GetByteCount(request.PayloadJson);
-        // Only Revit knows whether an edit landed, so native owns a mutation's attempt identity: one durable
-        // admission per requestId before any effect. A repeat is answered from the record, never run again.
-        // Begin before dispatch and before any response frame: the receipt is what makes this
-        // product op recoverable with `pe-revit op result <requestId>` when the caller dies mid-flight
-        // (a bridge frame reaches exactly one live socket and is gone).
         var mutation = IsMutation(request);
-        var receipt = mutation
-            ? await this.BeginAttemptAsync(request, cancellationToken).ConfigureAwait(false)
-            : BeginOpReceipt(request);
-        if (mutation && receipt is null)
-            return; // Answered from the attempt record, or refused closed; it never runs.
-        RequestEvidence.Begin(request.RequestId);
-        var late = new TaskCompletionSource<RevitTaskResult<Task<OpRun>>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var receipt = mutation ? null : BeginOpReceipt(request);
+        var late = new TaskCompletionSource<RevitTaskResult<Task<OpRun?>>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var deferred = false;
+        var evidenceStarted = false;
         // Stays `none` only when the handler never started; once it ran, the runner's statement replaces it.
         Touched touched = new Touched.None();
-        string? resolvedOpenId = null;
+        (string Key, DocumentOpenFence Fence)? resolved = null;
 
         try {
             Log.Information(
@@ -283,10 +274,26 @@ internal sealed class BridgeAgent : IDisposable {
             if (!OpRegistry.TryGet(request.OperationKey, out var op))
                 throw new InvalidOperationException($"Unsupported bridge operation '{request.OperationKey}'.");
 
-            OpCallGate.Require(op.Definition, request.DerivedCommand, request.PayloadJson);
-            OpRun ran;
+            async Task<OpRun?> RunAsync(bool onRevitThread, CancellationToken beforeDispatch) {
+                beforeDispatch.ThrowIfCancellationRequested();
+                if (mutation) {
+                    // Only an already pending or answered attempt can await here. A newly admitted
+                    // attempt continues on the Revit thread to validate the fence and run the op.
+                    receipt = await this.BeginAttemptAsync(request, cancellationToken).ConfigureAwait(false);
+                    if (receipt is null)
+                        return null;
+                }
+                RequestEvidence.Begin(request.RequestId);
+                evidenceStarted = true;
+                OpCallGate.Require(op.Definition, request.DerivedCommand, request.PayloadJson);
+                var document = onRevitThread ? ResolveDocument(op, request, mutation, beforeDispatch, out resolved) : null;
+                return await OpRunner.RunAsync(op, request.PayloadJson, document, cancellationToken, request.DerivedCommand)
+                    .ConfigureAwait(false);
+            }
+
+            OpRun? ran;
             try {
-                Task<OpRun> responseTask;
+                Task<OpRun?> responseTask;
                 if (op.Thread == OpThread.Revit) {
                     // The op gets the request's own token, never context.Cancellation: the queue disposes
                     // that per-run link when the delegate returns, and an async op (scripting.execute)
@@ -294,11 +301,7 @@ internal sealed class BridgeAgent : IDisposable {
                     var run = await this._revitTaskQueue.RunForResult(
                         context => {
                             using var revitThreadRequest = RevitReceiptTransport.EnterRequest(request.RequestId);
-                            return OpRunner.RunAsync(
-                                op,
-                                request.PayloadJson,
-                                ResolveDocument(op, request, mutation, context.Cancellation, out resolvedOpenId),
-                                cancellationToken, request.DerivedCommand);
+                            return RunAsync(true, context.Cancellation);
                         },
                         new RevitRunOptions { Label = op.Key },
                         settlementToken,
@@ -308,7 +311,7 @@ internal sealed class BridgeAgent : IDisposable {
                         responseTask = run.GetValueOrThrow();
                     else if (!run.Ok) {
                         deferred = run.Outcome is RevitTaskOutcome.AbandonedStillRunning or RevitTaskOutcome.TimedOut;
-                        if (deferred) RequestEvidence.Uncertain(request.RequestId, run.Outcome.ToString());
+                        if (deferred && evidenceStarted) RequestEvidence.Uncertain(request.RequestId, run.Outcome.ToString());
                         if (run.Outcome == RevitTaskOutcome.TimedOut) late.TrySetResult(run);
                         await this.WriteRevitTaskOutcomeAsync(
                             request,
@@ -323,7 +326,7 @@ internal sealed class BridgeAgent : IDisposable {
                     } else
                         responseTask = run.Value!;
                 } else {
-                    responseTask = OpRunner.RunAsync(op, request.PayloadJson, null, cancellationToken, request.DerivedCommand);
+                    responseTask = RunAsync(false, cancellationToken);
                 }
                 ran = await responseTask.ConfigureAwait(false);
             } finally {
@@ -331,6 +334,8 @@ internal sealed class BridgeAgent : IDisposable {
                 if (request.OperationKey == "scripting.execute")
                     await this._documentNotifier.RefreshAfterRunAsync(cancellationToken).ConfigureAwait(false);
             }
+            if (ran is null)
+                return; // The attempt door already answered.
             touched = ran.Touched;
             if (ran.Error is not null)
                 System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ran.Error).Throw();
@@ -364,7 +369,8 @@ internal sealed class BridgeAgent : IDisposable {
                         requestBytes,
                         responseBytes
                     ),
-                    resolvedOpenId,
+                    resolved?.Key,
+                    resolved?.Fence,
                     ran.EvidenceJson,
                     touched
                 )
@@ -403,10 +409,12 @@ internal sealed class BridgeAgent : IDisposable {
                 request.RequestId
             );
             // The pump writes this frame; the attempt records the same one so a resend replays it.
-            this.Settle(request, receipt, BridgeWire.Verdicts.Cancelled, OpReceiptResponse.Failed(
-                message, BridgeOperationExceptions.CancelledStatusCode, touched),
-                Refusal(request, BridgeOperationExceptions.CancelledStatusCode, "Cancelled", message, touched).Response!);
-            throw new OpCancelledException(touched, cancelled, message);
+            if (!mutation || receipt is not null)
+                this.Settle(request, receipt, BridgeWire.Verdicts.Cancelled, OpReceiptResponse.Failed(
+                    message, BridgeOperationExceptions.CancelledStatusCode, touched),
+                    Refusal(request, BridgeOperationExceptions.CancelledStatusCode, "Cancelled", message, touched,
+                        resolved: resolved).Response!);
+            throw new OpCancelledException(touched, cancelled, message, resolved?.Key, resolved?.Fence);
         } catch (BridgeOperationException ex) {
             var totalMs = GetElapsedMilliseconds(startedAt);
             var errorFrame = new BridgeFrame(
@@ -425,7 +433,7 @@ internal sealed class BridgeAgent : IDisposable {
                         requestBytes,
                         0
                     ),
-                    Touched: touched
+                    ResolvedDocumentKey: resolved?.Key, ResolvedFence: resolved?.Fence, Touched: touched
                 )
             );
             Log.Warning(
@@ -437,7 +445,9 @@ internal sealed class BridgeAgent : IDisposable {
             // 423 is Revit already executing something else — the op never ran, so it is `refused`,
             // not `failed`. `op result` reads the verdict; conflating them would tell an agent its
             // op broke when it was simply refused.
-            var verdict = ex.StatusCode == 423 ? BridgeWire.Verdicts.Refused : BridgeWire.Verdicts.Failed;
+            var verdict = ex.StatusCode == 423 || ex.Issues.Any(issue =>
+                issue.Code is "stale-fence" or "document-closed" or "ambiguous" or "linked-read-only")
+                ? BridgeWire.Verdicts.Refused : BridgeWire.Verdicts.Failed;
             await this.RespondAsync(request, receipt, verdict, OpReceiptResponse.Failed(ex.Message, ex.StatusCode, touched),
                 errorFrame, settlementToken).ConfigureAwait(false);
         } catch (Exception ex) {
@@ -458,7 +468,7 @@ internal sealed class BridgeAgent : IDisposable {
                         requestBytes,
                         0
                     ),
-                    Touched: touched
+                    ResolvedDocumentKey: resolved?.Key, ResolvedFence: resolved?.Fence, Touched: touched
                 )
             );
             Log.Error(
@@ -470,24 +480,28 @@ internal sealed class BridgeAgent : IDisposable {
             await this.RespondAsync(request, receipt, BridgeWire.Verdicts.Failed, OpReceiptResponse.Failed(
                 ex.Message, BridgeOperationExceptions.UnexpectedStatusCode, touched), errorFrame, settlementToken).ConfigureAwait(false);
         } finally {
-            if (deferred)
-                _ = RequestEvidence.CompleteWhenFinishedAsync(request.RequestId, AwaitDeferredAsync(late.Task),
-                    receipt is null ? null : request.RequestId);
-            else
-                RequestEvidence.Forget(request.RequestId);
+            if (evidenceStarted) {
+                if (deferred)
+                    _ = RequestEvidence.CompleteWhenFinishedAsync(request.RequestId, AwaitDeferredAsync(late.Task),
+                        receipt is null ? null : request.RequestId);
+                else
+                    RequestEvidence.Forget(request.RequestId);
+            }
         }
     }
 
     private Task SendTerminalAsync(BridgeFrame frame) => this.WriteFrameAsync(frame, CancellationToken.None);
 
     /// <summary>The recovered terminal: how a call that outlived its response ended, and what the runner saw it touch.</summary>
-    private static async Task<(string Outcome, Touched Touched)> AwaitDeferredAsync(Task<RevitTaskResult<Task<OpRun>>> completion) {
+    private static async Task<(string Outcome, Touched Touched)> AwaitDeferredAsync(Task<RevitTaskResult<Task<OpRun?>>> completion) {
         var result = await completion.ConfigureAwait(false);
         // The delegate yielded without a value, so nothing read the scope: what it committed first is not known.
         if (result.Outcome is RevitTaskOutcome.CancelledCooperatively or RevitTaskOutcome.CancelledBeforeDispatch or RevitTaskOutcome.TimedOut)
             return ("Cancelled", result.Outcome == RevitTaskOutcome.CancelledBeforeDispatch
                 ? new Touched.None() : new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect));
         var ran = await result.GetValueOrThrow().ConfigureAwait(false);
+        if (ran is null)
+            return ("Refused", new Touched.None());
         return (ran.Error is null ? "Succeeded" : ran.Error is OperationCanceledException ? "Cancelled" : "Failed", ran.Touched);
     }
 
@@ -564,7 +578,7 @@ internal sealed class BridgeAgent : IDisposable {
         OpAttempt.Result attempt;
         try {
             using var process = Process.GetCurrentProcess();
-            attempt = OpAttempt.Begin(request.RequestId, AttemptDoor, request.OperationKey, request.OpenDocumentId,
+            attempt = OpAttempt.Begin(request.RequestId, AttemptDoor, request.OperationKey, request.TargetDocumentFence?.OpenId,
                 request.TargetDocumentKey, request.PayloadJson, process.Id,
                 new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero));
             if (attempt.Disposition == OpAttempt.Disposition.Pending)
@@ -608,7 +622,8 @@ internal sealed class BridgeAgent : IDisposable {
     /// <summary>Records the terminal, then answers.</summary>
     private Task RespondAsync(BridgeRequest request, object? receipt, string verdict, OpReceiptResponse receiptResponse,
         BridgeFrame frame, CancellationToken cancellationToken) {
-        this.Settle(request, receipt, verdict, receiptResponse, frame.Response!);
+        if (!IsMutation(request) || receipt is not null)
+            this.Settle(request, receipt, verdict, receiptResponse, frame.Response!);
         return this.WriteFrameAsync(frame, cancellationToken);
     }
 
@@ -632,44 +647,47 @@ internal sealed class BridgeAgent : IDisposable {
     }
 
     private static BridgeFrame Refusal(BridgeRequest request, int statusCode, string code, string message, Touched touched,
-        string? payloadJson = null) =>
+        string? payloadJson = null, (string Key, DocumentOpenFence Fence)? resolved = null) =>
         new(BridgeFrameKind.Response, Response: new BridgeResponse(request.RequestId, false, payloadJson, message, statusCode,
-            [BridgeOperationExceptions.Issue("$", code, message, null)], new PerformanceMetrics(0, 0, 0, 0, 0), Touched: touched));
+            [BridgeOperationExceptions.Issue("$", code, message, null)], new PerformanceMetrics(0, 0, 0, 0, 0),
+            ResolvedDocumentKey: resolved?.Key, ResolvedFence: resolved?.Fence, Touched: touched));
 
-    private static object? ResolveDocument(Op op, BridgeRequest request, bool mutation, CancellationToken cancellationToken,
-        out string? resolvedOpenId) {
+    internal static object? ResolveDocument(Op op, BridgeRequest request, bool mutation, CancellationToken cancellationToken,
+        out (string Key, DocumentOpenFence Fence)? resolved) {
         cancellationToken.ThrowIfCancellationRequested();
-        resolvedOpenId = null;
+        resolved = null;
         if (op.Definition.Needs == OpNeeds.Nothing)
             return null;
 
         if (mutation) {
-            if (request.TargetDocumentKey is not { } key || request.TargetDocumentFence is not { } fence ||
-                fence.OpenId != request.OpenDocumentId)
+            if (string.IsNullOrWhiteSpace(request.TargetDocumentKey) || request.TargetDocumentFence is not { } fence)
                 throw DocumentActRefused("stale-fence");
-            var (resolved, refusal) = PeDocumentIdentity.ResolveActTarget(RevitUiSession.CurrentUIApplication,
+            var key = request.TargetDocumentKey!;
+            var (target, refusal) = PeDocumentIdentity.ResolveActTarget(RevitUiSession.CurrentUIApplication,
                 new DocumentActTarget(new DocumentKey(key), new OpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch)));
-            if (resolved is null)
+            if (target is null)
                 throw DocumentActRefused(refusal ?? "document-closed");
-            resolvedOpenId = fence.OpenId;
-            return SdkOperations.Wrap(op.Definition.Needs, resolved);
+            resolved = (key, fence);
+            return SdkOperations.Wrap(op.Definition.Needs, target);
         }
 
-        if (request.TargetDocumentKey is not { } readKey)
-            throw DocumentActRefused("document-closed");
-        var matches = PeDocumentIdentity.ReadSnapshot().Documents
-            .Where(row => string.Equals(row.Key.Value, readKey, StringComparison.Ordinal)).Take(2).ToArray();
-        if (matches.Length != 1)
-            throw DocumentActRefused(matches.Length == 0 ? "document-closed" : "ambiguous");
+        var row = ResolveReadTarget(request.TargetDocumentKey, PeDocumentIdentity.ReadSnapshot().Documents);
         var (document, readRefusal) = PeDocumentIdentity.ResolveActTarget(RevitUiSession.CurrentUIApplication,
-            new DocumentActTarget(matches[0].Key, matches[0].Fence));
+            new DocumentActTarget(row.Key, row.Fence));
         if (document is null)
-            throw DocumentActRefused(readRefusal == "ambiguous" ? readRefusal : "document-closed");
-        resolvedOpenId = matches[0].Fence.OpenId;
+            throw DocumentActRefused(readRefusal ?? "document-closed");
+        resolved = (row.Key.Value, ProjectFence(row.Fence)!);
         return SdkOperations.Wrap(op.Definition.Needs, document);
     }
 
-    private static BridgeOperationException DocumentActRefused(string code) {
+    internal static LiveDocument ResolveReadTarget(string? key, IReadOnlyList<LiveDocument> roster) {
+        var matches = roster.Where(row => row.Key.Value == key).Take(2).ToArray();
+        if (matches.Length != 1)
+            throw DocumentActRefused(matches.Length == 0 ? "document-closed" : "ambiguous");
+        return matches[0];
+    }
+
+    internal static BridgeOperationException DocumentActRefused(string code) {
         var message = code switch {
             "document-closed" => "The selected document key is closed.",
             "ambiguous" => "The selected document key names multiple open documents.",
@@ -881,8 +899,8 @@ internal sealed class BridgeAgent : IDisposable {
         new(openId, document.Title, document.GetCloudModelGuid() ?? document.GetDocumentPath(), document.IsFamilyDocument, isActive,
             document.IsFamilyDocument ? null : ProjectHomePointer.Read(OwnerBlobStore.Read(document, ProjectHomePointer.Owner)).Value?.Path);
 
-    private static BridgeOpenFence? ProjectFence(OpenFence? fence) =>
-        fence is null ? null : new BridgeOpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch);
+    internal static DocumentOpenFence? ProjectFence(OpenFence? fence) =>
+        fence is null ? null : new DocumentOpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch);
 
     private static List<HostRuntimeAssemblyData> CaptureRuntimeAssemblies() =>
         AppDomain.CurrentDomain.GetAssemblies()

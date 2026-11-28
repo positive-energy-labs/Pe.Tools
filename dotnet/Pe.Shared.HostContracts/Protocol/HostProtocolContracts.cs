@@ -31,15 +31,15 @@ public static class HostProtocol {
     // 49: RevitViewImageRegistrationRefusal gains CropOutsideImage
     // 50: HostOpsCatalogEntry gains Actor ("human" | "any")
     // 51: family draft sources may omit pod context; run receipts may have no pod; Family Foundry changes carry before/after
-    // 52: DocumentInvalidationEvent gains ChangedOpenIds (the documents that changed since the
-    //     last publish, by open id) — the per-document change mark
+    // 52: DocumentInvalidationEvent names the documents that changed since the last publish.
     // 53: ScheduleCellBinding gains DisplayUnit (MeasuredDisplayUnit: spec, unit typeId, label, symbol);
     //     new read-only op revit.resolve.unit-value parses typed text against a document's units
     // 54: FamilyParameterSnapshot gains DisplayUnit (the project's unit for the parameter's spec) and
     //     FamilyCaptureData gains ParameterUnits (the open family document's own units, by parameter)
     // 55: revit.context.view-image imageUrl names /captures/<imageSha256>.png; /view-image is gone
     // 56: seeing answers disclose lens and counted hidden categories; show-elements target ids are hiddenElementIds.
-    public const int ContractVersion = 56;
+    // 57: invalidation names document keys and temporary document operations use exact fences.
+    public const int ContractVersion = 57;
 }
 
 [JsonConverter(typeof(StringEnumConverter))]
@@ -86,6 +86,6 @@ public record DocumentInvalidationEvent(
     ///     <c>BridgeDocumentSnapshot.OpenId</c> carries). Empty for Opened/Closed and for a
     ///     republish that no edit caused.
     /// </summary>
-    IReadOnlyList<string> ChangedOpenIds,
+    IReadOnlyList<string> ChangedDocumentKeys,
     string? RevitVersion = null
 );

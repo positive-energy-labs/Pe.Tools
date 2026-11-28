@@ -45,6 +45,8 @@ const response = (requestId: string) =>
   JSON.stringify({
     kind: "Response",
     response: {
+      resolvedDocumentKey: null,
+      resolvedFence: null,
       requestId,
       ok: true,
       statusCode: 200,
@@ -416,6 +418,8 @@ const unsettled = (requestId: string, code = "AbandonedStillRunning") =>
   JSON.stringify({
     kind: "Response",
     response: {
+      resolvedDocumentKey: null,
+      resolvedFence: null,
       requestId,
       ok: false,
       statusCode: 423,

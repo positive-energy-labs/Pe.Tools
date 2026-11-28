@@ -99,20 +99,16 @@ function removedLifetimes(from: BridgeStateSnapshot, to: BridgeStateSnapshot) {
 }
 
 /**
- * wave C: wire still carries openId. The invalidation event names changed opens by id; they are
- * joined to this session's roster here, and every reader past this frame sees keys only. An
- * unreadable list means any document of the session may have changed.
+ * An unreadable list means any document of the session may have changed.
  */
-function changedDocuments(payloadJson: string | null | undefined, state: BridgeStateSnapshot) {
+function changedDocuments(payloadJson: string | null | undefined) {
   try {
-    const ids = (JSON.parse(payloadJson ?? "{}") as { changedOpenIds?: unknown }).changedOpenIds;
-    return Array.isArray(ids)
-      ? {
-          changedDocuments: rosterKeys({
-            openDocuments: state.openDocuments.filter((row) => ids.includes(row.openId)),
-          }),
-        }
-      : {};
+    return (
+      documentKeySchema
+        .array()
+        .transform((keys) => ({ changedDocuments: keys }))
+        .safeParse(JSON.parse(payloadJson ?? "{}")?.changedDocumentKeys).data ?? {}
+    );
   } catch {
     return {};
   }
@@ -568,7 +564,7 @@ export const RevitBridgeLive = Layer.effect(
                 payloadJson: frame.event.payloadJson,
                 documents: rosterKeys(yield* Ref.get(session.state)),
                 ...(frame.event.eventName === "document-changed"
-                  ? changedDocuments(frame.event.payloadJson, yield* Ref.get(session.state))
+                  ? changedDocuments(frame.event.payloadJson)
                   : {}),
               });
             return;

@@ -2,13 +2,15 @@
 using Newtonsoft.Json.Converters;
 using Pe.Shared.HostContracts.Protocol;
 using Pe.Shared.HostContracts.SettingsStorage;
+using Pe.Shared.RevitData;
 
 namespace Pe.Shared.HostContracts.Bridge;
 
 public static class BridgeProtocol {
     // 25: open ids come from the SDK bridge's sole document identity authority (SDK beta.202)
     // and the snapshot attests it with DocumentIdentity; a beta.200 payload's own mint is refused.
-    public const int ContractVersion = 26;
+    // 27: requests address documents by SDK key, and replies attest the resolved key and fence.
+    public const int ContractVersion = 27;
 
     /// <summary>Snapshot marker: every listed open id is the SDK bridge's id for that lifetime.</summary>
     public const string DocumentIdentity = "sdk-open-v1";
@@ -26,12 +28,10 @@ public enum BridgeFrameKind {
     Terminal
 }
 
-public sealed record BridgeOpenFence(string IncarnationId, string OpenId, int KeyEpoch);
-
 public sealed record BridgeDocumentLineageEvent(
     string LineageId, long Seq, string IncarnationId, string Kind, string FromKey, string ToKey,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] BridgeOpenFence? FromFence,
-    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] BridgeOpenFence? ToFence
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] DocumentOpenFence? FromFence,
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] DocumentOpenFence? ToFence
 );
 
 /// <summary>The SDK's live row, enriched with product home and native address metadata.</summary>
@@ -43,7 +43,7 @@ public sealed record BridgeDocumentSnapshot(
     bool IsActive,
     [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] string? ProjectHome,
     string? Key = null,
-    BridgeOpenFence? Fence = null,
+    DocumentOpenFence? Fence = null,
     string? Kind = null,
     string? Persistence = null,
     string? Path = null,
@@ -113,10 +113,9 @@ public sealed record BridgeRequest(
     string RequestId,
     string OperationKey,
     string PayloadJson,
-    string? OpenDocumentId = null,
     string? DerivedCommand = null,
     string? TargetDocumentKey = null,
-    BridgeOpenFence? TargetDocumentFence = null
+    DocumentOpenFence? TargetDocumentFence = null
 );
 
 public sealed record BridgeResponse(
@@ -127,7 +126,8 @@ public sealed record BridgeResponse(
     int? StatusCode,
     List<ValidationIssue>? Issues,
     PerformanceMetrics Metrics,
-    string? OpenDocumentId = null,
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] string? ResolvedDocumentKey = null,
+    [property: JsonProperty(NullValueHandling = NullValueHandling.Include)] DocumentOpenFence? ResolvedFence = null,
     // The response's IEvidenced<T>.Evidence, apart from PayloadJson; null when the response type declares none.
     string? EvidenceJson = null,
     // Null only from a bridge that predates the scopes; the host reads that as unknown, never as none.

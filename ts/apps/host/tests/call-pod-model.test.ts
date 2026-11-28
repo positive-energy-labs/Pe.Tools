@@ -141,7 +141,7 @@ effectTest("dispatcher records only the open confirmed by the script reply", () 
           .pipe(Effect.provideService(NativeReadRecorder, recorded)),
       );
       const { request } = yield* Queue.take(outgoing);
-      expect(request?.openDocumentId).toBe(target.fence.openId);
+      expect(request?.targetDocumentKey).toBe(target.key);
       yield* Queue.offer(
         incoming,
         JSON.stringify({
@@ -158,7 +158,8 @@ effectTest("dispatcher records only the open confirmed by the script reply", () 
               roundTripMs: 0,
               serializationMs: 0,
             },
-            ...(confirmed ? { openDocumentId: target.fence.openId } : {}),
+            resolvedDocumentKey: confirmed ? target.key : null,
+            resolvedFence: confirmed ? target.fence : null,
           },
         }),
       );

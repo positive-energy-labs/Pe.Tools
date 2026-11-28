@@ -8,9 +8,17 @@ import { type HttpServerRequest } from "effect/http";
 import {
   BRIDGE_CONTRACT_VERSION,
   type BridgeFrame,
+  type BridgeRequest,
   type BridgeStateSnapshot,
 } from "@pe/host-contracts/contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
+export function resolvedFixtureDocument(
+  rows: BridgeStateSnapshot["openDocuments"],
+  request: BridgeRequest,
+) {
+  const row = rows.find(({ key }) => key === request.targetDocumentKey);
+  return { resolvedDocumentKey: row?.key ?? null, resolvedFence: row?.fence ?? null };
+}
 /** The selected fixture open's exact act: a write on it names this key and fence. */
 export const selectedAct = {
   key: fixtureDocumentKey("C:/model.rvt"),

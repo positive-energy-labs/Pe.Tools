@@ -4,7 +4,7 @@ using Pe.Shared.HostContracts.Bridge;
 
 namespace Pe.Shared.Tests.Bridge;
 
-/// <summary>The invalidation buffer holds SDK keys (ADR 0060) and names open ids only for the wire, across a re-key.</summary>
+/// <summary>The invalidation buffer publishes SDK keys (ADR 0060), including across a re-key.</summary>
 [TestFixture]
 public sealed class ChangedDocumentKeysTests {
     private static readonly DocumentKey Draft = new("project:unsaved:draft-1");
@@ -19,7 +19,7 @@ public sealed class ChangedDocumentKeysTests {
         changed.Changed(Saved);
         changed.Changed(new DocumentKey("project:file:c:/closed.rvt"));
         var roster = new[] { Row(Saved, "open-1"), Row(Draft, "open-2") };
-        Assert.That(changed.Drain(roster), Is.EqualTo(new[] { "open-1" }));
+        Assert.That(changed.Drain(roster), Is.EqualTo(new[] { Saved.Value }));
         Assert.That(changed.Drain(roster), Is.Empty);
     }
 
@@ -28,7 +28,7 @@ public sealed class ChangedDocumentKeysTests {
         var changed = new ChangedDocumentKeys();
         changed.Changed(Draft);
         changed.Rekeyed(Draft, Saved);
-        Assert.That(changed.Drain([Row(Saved, "open-1")]), Is.EqualTo(new[] { "open-1" }));
+        Assert.That(changed.Drain([Row(Saved, "open-1")]), Is.EqualTo(new[] { Saved.Value }));
     }
 
     [Test]
@@ -36,8 +36,8 @@ public sealed class ChangedDocumentKeysTests {
         var changed = new ChangedDocumentKeys();
         changed.Rekeyed(Draft, Saved);
         changed.Changed(Saved);
-        Assert.That(changed.Drain([Row(Draft, "open-1")]), Is.EqualTo(new[] { "open-1" }), "the SDK cut has not settled the save yet");
+        Assert.That(changed.Drain([Row(Draft, "open-1")]), Is.EqualTo(new[] { Draft.Value }), "the SDK cut has not settled the save yet");
         changed.Changed(Draft);
-        Assert.That(changed.Drain([Row(Saved, "open-1")]), Is.EqualTo(new[] { "open-1" }), "the queued re-key is applied before the cut that publishes the new key");
+        Assert.That(changed.Drain([Row(Saved, "open-1")]), Is.EqualTo(new[] { Saved.Value }), "the queued re-key is applied before the cut that publishes the new key");
     }
 }

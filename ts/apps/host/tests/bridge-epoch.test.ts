@@ -14,6 +14,8 @@ const response = (requestId: string) =>
   JSON.stringify({
     kind: "Response",
     response: {
+      resolvedDocumentKey: null,
+      resolvedFence: null,
       requestId,
       ok: true,
       statusCode: 200,

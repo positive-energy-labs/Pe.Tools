@@ -29,7 +29,7 @@ import { RouteWorkspace } from "@pe/runtime";
 import type { ResourceObserver } from "@pe/runtime/resource-stream";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { settle } from "../effect-test.ts";
-import { connectTestBridge } from "../bridge-fixture.ts";
+import { connectTestBridge, resolvedFixtureDocument } from "../bridge-fixture.ts";
 import { ActionJournalService } from "../../src/receipt-services.ts";
 import { sdkSessions } from "../native-receipt-fixture.ts";
 import { RevitBridge, BridgeError } from "@pe/host-internal/bridge";
@@ -313,7 +313,7 @@ export async function nativeFixture(
                 kind: "Response",
                 response: {
                   requestId: req.requestId,
-                  openDocumentId: req.openDocumentId,
+                  ...resolvedFixtureDocument(connection.openDocuments, req),
                   ok: true,
                   statusCode: 200,
                   payloadJson: JSON.stringify(value),
@@ -334,7 +334,7 @@ export async function nativeFixture(
                   kind: "Event",
                   event: {
                     eventName: "document-changed",
-                    payloadJson: JSON.stringify({ changedOpenIds: [target.fence.openId] }),
+                    payloadJson: JSON.stringify({ changedDocumentKeys: [target.key] }),
                   },
                 }),
               );
