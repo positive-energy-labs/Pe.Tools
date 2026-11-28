@@ -228,6 +228,7 @@ import {
   readsOnly,
 } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
+import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
 
 /** Who crossed and why it was admitted: host-minted, stamped on the receipt beside the admission. */
 export type Crossing = {
@@ -257,15 +258,21 @@ const undispatched = (steps: readonly ActionStep[]) =>
  */
 const unanswered = (step: ActionStep) =>
   step.state === "unknown" || (step.transport === "bridge" && step.bridgeReply !== "touched");
-/** Whether a row acts in one attached session: it names the session, or a document that session holds. */
-const targetsSession = (
-  target: ActionReceipt["target"],
-  session: string,
-  documents: readonly DocumentKey[],
-) =>
-  target.kind === "document"
-    ? documents.includes(target.key)
-    : target.kind === "session" && target.session === session;
+/** A connect may recover a receipt even when its document has closed or changed keys. */
+async function targetsSession(row: ActionReceipt, session: string) {
+  if (row.target.kind === "session" && row.target.session === session) return true;
+  for (const { process } of row.steps) {
+    if (
+      process &&
+      (await computeBridgeSessionId({
+        processId: process.pid,
+        processStartUtcUnixMs: Date.parse(process.processStartUtc),
+      })) === session
+    )
+      return true;
+  }
+  return false;
+}
 /** Only native terminal evidence can clear a possible document write. */
 const effected = (step: ActionStep) =>
   step.kind !== "publication" &&
@@ -2441,8 +2448,7 @@ export class ActionJournal implements ReceiptReader {
       !retirementRecorded(row)
     );
   }
-  /** `documents` are the keys the connecting session's roster holds; its document rows are found by them. */
-  async reconcile(session?: string, documents: readonly DocumentKey[] = []): Promise<void> {
+  async reconcile(session?: string): Promise<void> {
     // This boot's interrupted rows first, so old rows the SDK cannot settle never queue ahead.
     const rows = (await this.list()).sort(
       (a, b) => +this.interrupted.has(b.id) - +this.interrupted.has(a.id),
@@ -2451,10 +2457,10 @@ export class ActionJournal implements ReceiptReader {
       if (
         session === undefined
           ? row.state === "unknown" || this.interrupted.has(row.id) || this.owesRetirement(row)
-          : targetsSession(row.target, session, documents) &&
-            (this.interrupted.has(row.id) ||
+          : (this.interrupted.has(row.id) ||
               this.owesRetirement(row) ||
-              (row.state === "unknown" && row.steps.some(unanswered)))
+              (row.state === "unknown" && row.steps.some(unanswered))) &&
+            (await targetsSession(row, session))
       )
         await this.recover(row.id).catch((error) =>
           console.error(`action-journal: reconcile ${row.id} failed`, error),

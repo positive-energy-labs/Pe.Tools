@@ -1,4 +1,5 @@
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
 import { selectedAct } from "./bridge-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { readFile, rm, writeFile } from "node:fs/promises";
@@ -425,6 +426,32 @@ test("G: the recovery adapter applies the live script check: an ok op whose scri
     await f.journal.reconcile("S");
     expect(reads).toHaveLength(1);
     expect(await f.bytes()).toBe(settledBytes);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("reconnect recovers a lost receipt after its document leaves the roster", async () => {
+  const process = {
+    pid: 42,
+    processStartUtc: "2026-11-17T20:00:00.000Z",
+    executable: "C:/Revit.exe",
+  };
+  const f = await journalWith(
+    { ...lost({ process }), target: { kind: "document", ...selectedAct } },
+    (asked) => ({ ...asked, state: "failed", status: 409, error: "Document closed" }),
+  );
+  try {
+    const session = async (processId: number) =>
+      (await computeBridgeSessionId({
+        processId,
+        processStartUtcUnixMs: Date.parse(process.processStartUtc),
+      }))!;
+    await f.journal.reconcile(await session(43));
+    expect(f.recover).not.toHaveBeenCalled();
+    await f.journal.reconcile(await session(process.pid));
+    expect(f.recover).toHaveBeenCalledTimes(1);
+    expect((await f.journal.list(undefined, "a1"))[0]?.steps[0]).toMatchObject({ state: "failed" });
   } finally {
     await f.dispose();
   }
