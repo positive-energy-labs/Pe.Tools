@@ -36,13 +36,13 @@ public sealed class LinkedGeometryStoreTests {
     }
 
     [Test]
-    public void A_witness_from_one_open_id_does_not_cover_a_new_open_id() {
+    public void A_witness_from_one_fence_does_not_cover_a_new_fence() {
         Fill("a", "b", "c");
         using (var first = new LinkedGeometryStore(this._folder) { Lifetime = Life("open-1") }.Open(Fresh)) Assert.That(first.Stats.Sampled, Is.EqualTo(3));
         using (var reloaded = new LinkedGeometryStore(this._folder) { Lifetime = Life("open-2") }.Open(Fresh))
             Assert.That(reloaded.Stats.Sampled, Is.EqualTo(3), "A link reload is a new lifetime: the tripwire runs again.");
         using (var anonymous = new LinkedGeometryStore(this._folder).Open(Fresh))
-            Assert.That(anonymous.Stats.Sampled, Is.EqualTo(3), "With no open id the tripwire runs on every open.");
+            Assert.That(anonymous.Stats.Sampled, Is.EqualTo(3), "With no lifetime the tripwire runs on every open.");
         using var again = new LinkedGeometryStore(this._folder).Open(Fresh);
         Assert.That(again.Stats.Sampled, Is.EqualTo(3));
     }

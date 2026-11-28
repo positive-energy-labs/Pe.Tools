@@ -18,6 +18,7 @@ public static class SpaceWorld {
         documents.Closed += key => {
             lock (Sync) States.Remove(key.Value);
             GeometryLedger.Closed(key.Value);
+            LinkedGeometryStore.Evict(key);
         };
         documents.KeyChanged += (tracked, oldKey) => {
             // First save or SaveAs: the open document is the same, so its change state follows the new key.
@@ -25,6 +26,8 @@ public static class SpaceWorld {
                 if (States.TryGetValue(oldKey.Value, out var state) && States.Remove(oldKey.Value))
                     States[tracked.Key.Value] = state;
             GeometryLedger.Renamed(oldKey.Value, tracked.Key.Value);
+            // The re-key moved the fence's key epoch, so nothing cached under the old key can be read again.
+            LinkedGeometryStore.Evict(oldKey);
         };
     }
 

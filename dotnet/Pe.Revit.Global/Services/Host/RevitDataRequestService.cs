@@ -1033,7 +1033,8 @@ internal sealed class RevitDataRequestService {
         var diagnostics = new List<(bool IsError, string Message)>();
         var receipt = document.HandleFamilyCopyFailures(family,
             () => OwnedTemporaryDocuments.Acquire(RevitUiSession.CurrentUIApplication, tracker, request.AcquisitionId,
-                $"{trackedSource.OpenId}:{request.FamilyId}", () => document.EditFamily(family)), diagnostics);
+                // Source intent is the SDK key (ADR 0060), so a retry after the source reopens is still the same source.
+                $"{trackedSource.Key.Value}:{request.FamilyId}", () => document.EditFamily(family)), diagnostics);
         return TemporaryResult(session, receipt);
     }
 

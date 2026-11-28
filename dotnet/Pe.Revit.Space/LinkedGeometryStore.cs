@@ -148,6 +148,14 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     /// <summary>A document closed or was re-keyed: nothing of that open is served again, so its witnesses leave this process
     ///     and its host packs leave the disk. A loaded link's final close arrives here under the link's own key.</summary>
     internal static void Evict(DocumentKey key) {
+        foreach (var pair in Witnessed.Keys.Where(pair => pair.Lifetime.Key == key).ToList()) Witnessed.Remove(pair);
+        if (!HostPacks.TryGetValue(key, out var packs)) return;
+        HostPacks.Remove(key);
+        foreach (var pack in packs) {
+            // A pack an operation still holds refuses the delete and is left to Prune's age budget.
+            try { if (System.IO.Directory.Exists(pack)) System.IO.Directory.Delete(pack, true); }
+            catch (Exception ex) { Log.Debug(ex, "Closed host geometry pack kept at {Path}", pack); }
+        }
     }
 
     /// <summary>The link's open user worksets. A closed neighbour can change the join geometry of an element whose VersionGuid
