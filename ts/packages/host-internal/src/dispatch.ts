@@ -15,7 +15,7 @@ import type {
   ShellDispatchFence,
 } from "@pe/agent-contracts";
 import { documentActTargetSchema, documentKeySchema } from "@pe/agent-contracts";
-import { resolveDocumentAct } from "@pe/agent-contracts/target";
+import { resolveDocumentAct, resolveDocumentKey } from "@pe/agent-contracts/target";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import type { nativeDispatchDeclaration } from "./native-declaration.ts";
 import type { BridgeDocument } from "./bridge.ts";
@@ -133,7 +133,7 @@ type Job = {
   readonly operationKey: string;
   readonly payloadJson: string;
   readonly bytes: number;
-  readonly targetDocumentKey: string | undefined;
+  readonly targetDocumentKey: DocumentKey | undefined;
   readonly act: DocumentActTarget | null;
   readonly shellFence: { owner: ShellDispatchPort; fence: ShellDispatchFence } | undefined;
   readonly requestId: string;
@@ -745,13 +745,25 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             (refusedAtSend = new BridgeError(message, 409, { notDispatched: true }));
           if (Ref.getUnsafe(session.connection) !== dispatchedOn)
             return refuse("The Revit connection moved before dispatch");
-          if (job?.act) {
-            const resolved = resolveDocumentAct(
-              job.act,
-              Ref.getUnsafe(session.state).openDocuments,
-            );
-            if (resolved.kind !== "resolved")
+          if (job?.targetDocumentKey) {
+            // The current connection and roster cuts are read together at the wire send gate.
+            const roster = [...Ref.getUnsafe(sessions).values()]
+              .filter((candidate) => Ref.getUnsafe(candidate.connection))
+              .flatMap((candidate) =>
+                Ref.getUnsafe(candidate.state).openDocuments.map((row) => ({ ...row, candidate })),
+              );
+            const resolved = job.act
+              ? resolveDocumentAct(job.act, roster)
+              : resolveDocumentKey(job.targetDocumentKey, roster);
+            if (resolved.kind === "ambiguous")
+              return refuse("ambiguous: more than one open document holds this key");
+            if (
+              job.act &&
+              (resolved.kind !== "resolved" || resolved.document.candidate !== session)
+            )
               return refuse("stale-fence: the document key or open fence moved before dispatch");
+            if (resolved.kind !== "resolved" || resolved.document.candidate !== session)
+              return refuse("document-closed: the document is no longer open in the named session");
           }
           if (job?.shellFence) {
             const { owner, fence } = job.shellFence;
@@ -1112,7 +1124,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         (selection.kind === "active"
           ? state.openDocuments.find((document) => document.isActive)
           : undefined);
-      const targetDocumentKey = documentAct?.key ?? document?.key ?? undefined;
+      const targetDocumentKey = key ?? documentKeySchema.safeParse(document?.key).data;
       const definition = ports.nativeDispatchDeclaration(operationKey);
       const writes = !definition || !isReadEffect(definition.effect);
       if (!definition && targetDocumentKey !== undefined)

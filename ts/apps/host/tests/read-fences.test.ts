@@ -152,6 +152,44 @@ effectTest("script dispatch reports ranOn, but a write cannot record it as a rea
   }),
 );
 
+for (const operation of ["revit.detail.elements", "scripting.execute"] as const)
+  effectTest(`queued ${operation} refuses a duplicate key that arrives before send`, () =>
+    Effect.gen(function* () {
+      const context = yield* Layer.build(RevitBridgeLive).pipe(
+        Effect.provideService(RevitProcessAlive, () => true),
+      );
+      const { bridge, incoming, outgoing, target, openDocuments } = yield* connectTestBridge().pipe(
+        Effect.provide(context),
+      );
+      const selection = { kind: "key" as const, key: target.key };
+      const first = yield* Effect.forkScoped(
+        bridge.invoke("revit.detail.elements", {}, null, target.session, selection, "blocker"),
+      );
+      yield* Queue.take(outgoing);
+      const next = yield* Effect.forkScoped(
+        bridge.invoke(
+          operation,
+          {},
+          operation === "scripting.execute" ? selectedAct : null,
+          target.session,
+          selection,
+          "duplicate",
+        ),
+      );
+      yield* Effect.yieldNow;
+      yield* connectTestBridge(43, {}, { openDocuments }).pipe(Effect.provide(context));
+      yield* Queue.offer(incoming, reply("blocker", target.fence.openId));
+      yield* Fiber.join(first);
+      const answer = yield* Effect.raceFirst(Fiber.await(next), Queue.take(outgoing));
+      if ("kind" in answer) {
+        yield* Queue.offer(incoming, reply("duplicate", target.fence.openId));
+        yield* Fiber.await(next);
+      }
+      expect(answer).not.toHaveProperty("request");
+      expect(JSON.stringify(answer)).toContain("ambiguous");
+    }),
+  );
+
 effectTest("catalogued reads record only the confirmed open for their own fiber", () =>
   Effect.gen(function* () {
     const context = yield* Layer.build(RevitBridgeLive).pipe(
