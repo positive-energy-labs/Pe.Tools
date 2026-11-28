@@ -481,11 +481,14 @@ export const peRoutesLayer = (
         ? mount.pipe(
             Effect.provideService(
               AgentSettingsDoor,
-              yield* makeAgentSettingsDoor({
-                getSettings: () => starting.settings()?.getSettings() ?? new EngineUnavailable(),
-                updateSettings: (input) =>
-                  starting.settings()?.updateSettings(input) ?? new EngineUnavailable(),
-              }),
+              yield* makeAgentSettingsDoor(
+                {
+                  getSettings: () => starting.settings()?.getSettings() ?? new EngineUnavailable(),
+                  updateSettings: (input) =>
+                    starting.settings()?.updateSettings(input) ?? new EngineUnavailable(),
+                },
+                starting.providers,
+              ),
             ),
           )
         : mount;

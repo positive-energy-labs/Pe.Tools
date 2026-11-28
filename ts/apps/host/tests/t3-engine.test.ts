@@ -153,6 +153,9 @@ effectTest("only a matching Stop fences active or children-only work", () =>
     const dispatch = vi.fn(() => Effect.succeed({ sequence: 1 }));
     const fence = vi.fn(() => Effect.void);
     const unused = () => Effect.die("Unexpected T3 RPC");
+    const unusedStream = () => {
+      throw new Error("Unexpected T3 stream");
+    };
     const fake: Effect.Success<ReturnType<typeof connectT3>> = {
       "orchestration.subscribeShell": () =>
         Stream.make({
@@ -172,6 +175,19 @@ effectTest("only a matching Stop fences active or children-only work", () =>
       "server.refreshProviders": unused,
       subscribeServerConfig: () => Stream.never,
       "server.updateSettings": unused,
+      "server.getConfig": unused,
+      "server.refreshProviders": unused,
+      "server.updateProvider": unused,
+      "provider.install.subscribe": unusedStream,
+      "provider.install.start": unused,
+      "provider.install.remove": unused,
+      "provider.install.cancel": unused,
+      "provider.auth.subscribe": unusedStream,
+      "provider.auth.start": unused,
+      "provider.auth.cancel": unused,
+      "provider.auth.logout": unused,
+      "provider.auth.complete": unused,
+      "provider.auth.respond": unused,
       settings: { getSettings: unused, updateSettings: unused },
     };
     const stub = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(Effect.succeed(fake));
@@ -355,6 +371,62 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
     ),
   );
 });
+
+effectTest(
+  "the pinned sidecar projects managed Codex and preserves untouched environment secrets",
+  () =>
+    isolatedEngine((engine) =>
+      Effect.gen(function* () {
+        const root = yield* Effect.tryPromise(() => mkdtemp(join(tmpdir(), "pe-managed-codex-")));
+        yield* engine.settings.updateSettings({
+          patch: {},
+          providerInstanceMutation: {
+            operation: "upsert",
+            instanceId: "codex",
+            instance: { driver: "codex", config: { setupMode: "managed", homePath: root } },
+          },
+        });
+        const door = yield* makeAgentSettingsDoor(engine.settings, () => engine.providers);
+        const codex = yield* door.read().pipe(
+          Effect.map((snapshot) => snapshot.providers?.find(({ id }) => id === "codex")),
+          Effect.repeat({
+            until: (row) => row?.home === root,
+            schedule: Schedule.spaced("250 millis"),
+          }),
+          Effect.timeout("20 seconds"),
+        );
+        expect(codex).toMatchObject({ home: root, canInstall: true, canSignIn: true });
+        expect(codex?.installation?.phase).toBeDefined();
+        expect(codex?.signIn?.phase).toBeDefined();
+        const token = "isolated-fixture-secret-value";
+        const write = yield* door.act({
+          kind: "set-environment",
+          instanceId: "codex",
+          name: "PE_TEST_TOKEN",
+          value: token,
+          secret: true,
+        });
+        expect(JSON.stringify(write)).not.toContain(token);
+        yield* door.act({ kind: "name-provider", instanceId: "codex", name: "Isolated Codex" });
+        const after = yield* door.read();
+        expect(after.providers?.find(({ id }) => id === "codex")).toMatchObject({
+          displayName: "Isolated Codex",
+          environment: [{ name: "PE_TEST_TOKEN", secret: true }],
+        });
+        expect(JSON.stringify(after)).not.toContain(token);
+        expect(after.providers?.map(({ driver }) => driver)).toEqual(
+          expect.arrayContaining(after.spec.drivers.map(({ driver }) => driver)),
+        );
+        const registry = (yield* door.act({
+          kind: "name-provider",
+          instanceId: "acpRegistry",
+          name: "Test registry",
+        })).providers?.find(({ id }) => id === "acpRegistry");
+        expect(registry).toMatchObject({ enabled: false, displayName: "Test registry" });
+      }),
+    ),
+  120_000,
+);
 
 const waitView = (
   engine: SessionEngine,

@@ -30,6 +30,7 @@ import {
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
 import { connectT3 } from "./rpc.ts";
+import { providerRuntime } from "./provider-wire.ts";
 import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
 import type { RunBindingFeed } from "./run-binding.ts";
 import { startSidecar } from "./sidecar.ts";
@@ -1079,6 +1080,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     observeModels,
     observeCommands,
     settings: rpc.settings,
+    providers: providerRuntime(rpc),
     pid: sidecar.pid,
     origin: sidecar.origin,
     observeRoster: (emit: Observed<readonly SessionRow[]>) => {

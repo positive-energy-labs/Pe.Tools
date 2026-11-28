@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import type { T3SettingsClient } from "./agent-settings.ts";
+import { providerRpcs } from "./provider-wire.ts";
 import {
   Attachment,
   ConfigFrame,
@@ -30,6 +31,7 @@ class T3SettingsFailure extends Schema.TaggedError<T3SettingsFailure>()("T3Setti
   operation: Schema.Literals(["get", "update"]),
 }) {}
 const rpcs = RpcGroup.make(
+  ...providerRpcs,
   Rpc.make("orchestration.subscribeShell", {
     payload: { afterSequence: sequence },
     success: ShellFrame,
