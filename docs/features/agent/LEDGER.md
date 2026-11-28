@@ -237,7 +237,7 @@ restated here.
 - 2026-11-27, `tools/acceptance.py setup` exits 0 when a model fails to open (`--model PATH=A` without `.rvt` gave `op.failed` twice, run t3f3).
 - 2026-11-27, `pnpm verify` on 7dcaa888 is red only on reds that main 6275f6f6 shares (knip's four `*.typecheck.ts`, eight product-name findings in `tutorial-homes` and `places-stale-basis`, `route-panes` N-03 Fans pin) and on suite-load timeouts that pass alone (`subject-limit`, `kernel-journeys-reads`, `kernel-journeys-geometry` at 34 s, `live-read-composition`). Host T3 suites ran 2.5 times slower under load (461 s against 180 s).
 - 2026-11-26, manual reorder is outside the roster action slice. If adopted, it must write ordering through T3 and read it back through the roster feed. [Roster contract](T3-ENGINE.md#the-contract)
-- 2026-11-26, the packaged host refuses to start the T3 sidecar (`ts/apps/host/src/engine/sidecar.ts:146`, "requires a source host"). T3 runs on source hosts only until its runtime payload and launcher ship in the installer; this gates release, not the branch.
+- First-install proof for the pinned T3 payload. Open Pea and the provider status in Settings from a clean Windows Sandbox after MSI installation. [Installer proof lane](../../BUILD.md#packaging-and-release-decisions)
 - 2026-11-26, Claude Code has `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` (string in the installed CLI and in T3's bundled SDK, static read). Setting it in the Claude provider env may keep the firm key out of the agent's shell; untried, and it also engages a subprocess sandbox whose effect on `pea` is unknown.
 - 2026-11-26, `pea --prompt` is deleted with the ACP engine (W3a). Headless Pea parity (J1 with zero presses) needs a rewrite against the session doors.
 

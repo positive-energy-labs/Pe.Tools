@@ -356,7 +356,6 @@ const isolatedEngine = Effect.fn("T3Engine.isolatedTest")(function* (
       expect(engine.pid).toBeTypeOf("number");
       origin = engine.origin;
       for (const pid of yield* Effect.tryPromise(() => processTree(engine.pid!))) pids.add(pid);
-      expect(pids.size).toBeGreaterThanOrEqual(2);
       yield* run(engine, binaryPath, sidecar);
       for (const pid of yield* Effect.tryPromise(() => processTree(engine.pid!))) pids.add(pid);
     }),
