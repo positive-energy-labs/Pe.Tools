@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { Effect, Schema } from "effect";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
 import { note, sha256Hex } from "@pe/host-contracts/kinds";
@@ -9,6 +9,7 @@ import { RunRegistry } from "../run-registry.ts";
 import { registerT3ProviderHomes } from "../t3-provider-homes.ts";
 import { openEngine } from "./engine.ts";
 import { attachRunBinding } from "./run-binding.ts";
+import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
 
 const managedClaude = "pea-claude";
 const providerSettings = Schema.Struct({
@@ -37,6 +38,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (hostBase
     env: {
       CODEX_HOME: codexHome,
       CLAUDE_CONFIG_DIR: claudeHome,
+      PATH: [process.env.PATH, nativeClaudeBin()].filter(Boolean).join(delimiter),
       [T3_CONTEXT_SECRET_VARIABLE]: exchangeSecret,
       ...("value" in openai ? { OPENAI_API_KEY: openai.value } : {}),
       ...("value" in anthropic ? { ANTHROPIC_API_KEY: anthropic.value } : {}),
@@ -63,6 +65,24 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (hostBase
   const { providerInstances } = yield* engine.settings
     .getSettings()
     .pipe(Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)));
+  const codex = providerInstances.codex;
+  const codexConfig = Schema.decodeUnknownOption(Schema.JsonObject)(codex?.config);
+  const existingConfig = codexConfig._tag === "Some" ? codexConfig.value : {};
+  // Managed Codex resolves its home from the instance config, bypassing ambient CODEX_HOME.
+  if (existingConfig.setupMode !== "managed" || existingConfig.homePath !== codexHome) {
+    yield* engine.settings.updateSettings({
+      patch: {},
+      providerInstanceMutation: {
+        operation: "upsert",
+        instanceId: "codex",
+        instance: {
+          ...codex,
+          driver: "codex",
+          config: { ...existingConfig, setupMode: "managed", homePath: codexHome },
+        },
+      },
+    });
+  }
   if (!Object.hasOwn(providerInstances, managedClaude)) {
     // The native MCP configuration is Pe-owned. Keep it on a dedicated provider instance.
     yield* engine.settings.updateSettings({
@@ -78,5 +98,6 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (hostBase
       },
     });
   }
-  return engine;
+  const providers = yield* withClaudeSetup(engine.providers, managedClaude, claudeHome);
+  return { ...engine, providers: { ...providers, codexHome } };
 });

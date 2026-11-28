@@ -90,5 +90,5 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
           ready ? ready.readSession(ref) : new EngineUnavailable(),
       ),
   };
-  return { engine, settings: () => ready?.settings };
+  return { engine, settings: () => ready?.settings, providers: () => ready?.providers };
 });

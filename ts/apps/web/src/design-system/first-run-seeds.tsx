@@ -3,7 +3,7 @@ import { Switcher } from "@pe/kit/lang/switcher";
 import { SettingsBody } from "#/machine/body";
 import { UpdateGroup } from "#/machine/update";
 import { MACHINE_SEEDS } from "../machine/open-examples";
-import { AgentSettingsForm } from "#/machine/agent-settings";
+import { ProviderSettings } from "#/machine/provider-settings";
 import type { AgentSettingsField, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
 import { Demo } from "./exhibit";
 
@@ -44,18 +44,37 @@ const example: AgentSettingsSnapshot = {
     ],
   },
   values: {},
-  instances: [{ id: "codex", driver: "codex", label: "codex", values: {} }],
+  instances: [],
+  providers: [
+    {
+      id: "codex",
+      driver: "codex",
+      label: "Codex",
+      displayName: "Codex",
+      mark: "codex",
+      enabled: true,
+      installed: true,
+      version: "0.159.0",
+      status: "Sign-in required",
+      canInstall: true,
+      canUpdate: false,
+      canSignIn: true,
+      canSignOut: false,
+      values: {},
+      environment: [],
+    },
+  ],
 };
 
 export function FirstRunSeedsDemo() {
   return (
     <Demo
       label="Agent settings"
-      consumers="machine/agent-settings.tsx"
-      spec="The Settings group renders agent defaults and provider instances from one host-supplied field projection."
+      consumers="machine/provider-settings.tsx"
+      spec="The provider list opens a detail pane with runtime setup, account and environment controls. Agent defaults use the host field projection."
     >
-      <div data-surface="page" className="w-[520px]">
-        <AgentSettingsForm snapshot={example} disabled apply={async () => {}} />
+      <div data-surface="page" className="w-[680px] max-w-full">
+        <ProviderSettings snapshot={example} disabled apply={async () => {}} />
       </div>
     </Demo>
   );
