@@ -90,14 +90,18 @@ public static class SyncDigestStore {
         lock (WriterGate) _writer = _writer.ContinueWith(_ => Guarded(directory, write, restore), TaskScheduler.Default);
     }
 
+    // ponytail: a not-newer save count is refused only while latest is this young; the race it guards is two locals
+    // collecting at once (at most about 22 s measured). Older than this, a lower count is a new lineage at the same
+    // path (a central recreated or restored), so the folder rebases. Widen it if a real race is measured past it.
+    internal static readonly TimeSpan LineageWindow = TimeSpan.FromMinutes(10);
+
     /// <summary>
-    ///     Writes one checkpoint. The folder is checked first, at a cost that does not grow with the chain: the deltas
-    ///     are numbered without a gap, and the last delta's <c>To</c> is the SHA-256 of the latest file (with no deltas,
-    ///     the base file and the latest file hash alike). A failed check, or no latest, clears the folder (deltas
-    ///     first) and writes a fresh base; a failed check is never repaired by a replay, because it means the chain
-    ///     does not end at latest. When the deltas would outgrow the base, the folder compacts: deltas cleared, then
-    ///     latest becomes the base. A digest whose save count is not above latest's is refused: a synchronize raises
-    ///     NumberOfSaves (both beds' checkpoints, 2026-11-27), so the count orders the locals sharing this folder.
+    ///     Writes one checkpoint. The folder is checked first, at a cost that does not grow with the chain: base and
+    ///     latest exist, the deltas are numbered without a gap, and the last delta's <c>To</c> is the SHA-256 of the
+    ///     latest file (with no deltas, the base file and the latest file hash alike). A last delta whose <c>From</c>
+    ///     is latest's hash landed before a latest write that failed, so it is deleted and the check goes on. Only a
+    ///     proven break (a missing file, a decode failure, a hash mismatch) clears the folder, deltas first, and writes
+    ///     a fresh base; any other IO failure is rethrown, so the counts restore and the next synchronize retries.
     /// </summary>
     internal static void Store(string directory, ElementVersionDigest digest, JournalEntry entry) {
         var clock = Stopwatch.StartNew();
@@ -108,12 +112,12 @@ public static class SyncDigestStore {
         var previousHash = "";
         if (File.Exists(latest) || File.Exists(@base) || DeltaFiles(directory).Length > 0) {
             try {
-                var stored = File.ReadAllBytes(latest);
+                var stored = ReadShared(latest);
                 previousHash = Sha(stored);
                 CheckTip(directory, previousHash);
                 using var read = new MemoryStream(stored);
                 previous = ElementVersionDigests.Read(read);
-            } catch (Exception error) {
+            } catch (Exception error) when (IsBreak(error)) {
                 // A break loses the history behind it; the journal stays as the record of what happened.
                 StoredFile.Note(latest, StoredPolicy.Discard, Place, error);
                 Clear(directory);
@@ -121,51 +125,75 @@ public static class SyncDigestStore {
             }
         }
 
+        // A synchronize raises NumberOfSaves and a workshared local's own save does not (SDK laws FALSIFIED
+        // ASSUME_LocalSaveRaisesSaveCount), so the count orders the locals of one central that share this folder.
         if (previous is not null && digest.NumberOfSaves <= previous.NumberOfSaves) {
-            Append(directory, entry with {
-                Written = false, StoreMs = clock.ElapsedMilliseconds,
-                Refused = $"not newer than latest ({digest.NumberOfSaves} <= {previous.NumberOfSaves} saves)"
-            });
-            return;
+            if (DateTime.UtcNow - File.GetLastWriteTimeUtc(latest) < LineageWindow) {
+                Append(directory, entry with {
+                    Written = false, StoreMs = clock.ElapsedMilliseconds,
+                    Refused = $"not newer than latest ({digest.NumberOfSaves} <= {previous.NumberOfSaves} saves)"
+                });
+                return;
+            }
+            Clear(directory);
+            previous = null;
         }
 
         int changedRows = digest.Rows.Count, deletedRows = 0;
         var compacted = false;
-        if (previous is null) StoredFile.WriteAtomic(@base, bytes, overwrite: true);
-        else {
+        if (previous is not null) {
             var delta = ElementVersionDigests.DeltaOf(previous, digest) with { From = previousHash, To = hash };
             (changedRows, deletedRows) = (delta.Changed.Rows.Count, delta.DeletedUniqueIds.Count);
             var deltaBytes = Bytes(stream => ElementVersionDigests.WriteDelta(stream, delta));
+            // A delta is written only if replaying it yields latest's exact bytes (a -0.0 box is record-equal to 0.0,
+            // so the delta leaves it out and the replay would serialize differently); otherwise the folder rebases.
+            var replays = Sha(Bytes(stream => ElementVersionDigests.Write(stream, ElementVersionDigests.Apply(previous, delta)))) == hash;
             // ponytail: compact when the deltas would outweigh the base, so a replay never reads more than twice a base.
-            compacted = DeltaFiles(directory).Sum(path => new FileInfo(path).Length) + deltaBytes.Length > new FileInfo(@base).Length;
+            compacted = replays && DeltaFiles(directory).Sum(path => new FileInfo(path).Length) + deltaBytes.Length > new FileInfo(@base).Length;
             if (compacted) {
-                if (Directory.Exists(Path.Combine(directory, "deltas"))) Directory.Delete(Path.Combine(directory, "deltas"), recursive: true);
-                StoredFile.WriteAtomic(@base, bytes, overwrite: true);
-            } else StoredFile.WriteAtomic(Path.Combine(directory, "deltas", $"{DeltaFiles(directory).Length + 1:D6}.json.gz"), deltaBytes, overwrite: true);
+                // The routine check reads only the last link, so a mid-chain break from outside damage can be extended
+                // until here (accepted, review ruling 2026-11-27); compaction replays the whole chain first.
+                try { _ = Replay(directory); }
+                catch (Exception error) when (IsBreak(error)) { StoredFile.Note(latest, StoredPolicy.Discard, Place, error); }
+            }
+            if (!replays || compacted) Clear(directory);
+            else StoredFile.WriteAtomic(Path.Combine(directory, "deltas", $"{DeltaFiles(directory).Length + 1:D6}.json.gz"), deltaBytes, overwrite: true);
         }
+        if (!File.Exists(@base)) StoredFile.WriteAtomic(@base, bytes, overwrite: true);
         StoredFile.WriteAtomic(latest, bytes, overwrite: true);
         Append(directory, entry with { StoreMs = clock.ElapsedMilliseconds, DeltaRows = changedRows, DeletedRows = deletedRows, Compacted = compacted });
     }
 
-    // The routine check: contiguous numbering, and the chain's last hash is latest's. Reads one small delta at most.
+    // A proven break: a stored file is missing or does not decode, or a hash does not match. Anything else (a reader
+    // or a scanner holding a file) is not evidence against the history and is rethrown.
+    private static bool IsBreak(Exception error) =>
+        error is InvalidDataException or JsonException or FileNotFoundException or DirectoryNotFoundException;
+
+    // The routine check: base and latest exist, contiguous numbering, and the chain's last hash is latest's. Reads one
+    // small delta at most; an orphan last delta (it starts at latest) is deleted first.
     private static void CheckTip(string directory, string latestHash) {
+        if (!File.Exists(Path.Combine(directory, "base.json.gz"))) throw new InvalidDataException("The stored chain has no base.");
         var deltas = DeltaFiles(directory);
         for (var index = 0; index < deltas.Length; index++)
             if (Path.GetFileName(deltas[index]) != $"{index + 1:D6}.json.gz")
                 throw new InvalidDataException($"Delta sequence broken at {deltas[index]}.");
+        if (deltas.Length > 0 && ReadFile(deltas[^1], ElementVersionDigests.ReadDelta) is { } last && last.To != latestHash && last.From == latestHash) {
+            File.Delete(deltas[^1]);
+            deltas = deltas[..^1];
+        }
         var tip = deltas.Length == 0
-            ? Sha(File.ReadAllBytes(Path.Combine(directory, "base.json.gz")))
+            ? Sha(ReadShared(Path.Combine(directory, "base.json.gz")))
             : ReadFile(deltas[^1], ElementVersionDigests.ReadDelta).To;
         if (tip != latestHash) throw new InvalidDataException("The stored chain does not end at latest.");
     }
 
     /// <summary>
     ///     The latest digest as the full chain rebuilds it: the base, then each delta in sequence, each starting at the
-    ///     hash the one before it ended at, and the last ending at the latest file's hash. For readers and proofs; the
-    ///     writer only runs <see cref="CheckTip" />.
+    ///     hash the one before it ended at, and the last ending at the latest file's hash. For readers, proofs and
+    ///     compaction; a routine write only runs <see cref="CheckTip" />.
     /// </summary>
     internal static ElementVersionDigest Replay(string directory) {
-        var baseBytes = File.ReadAllBytes(Path.Combine(directory, "base.json.gz"));
+        var baseBytes = ReadShared(Path.Combine(directory, "base.json.gz"));
         ElementVersionDigest digest;
         using (var read = new MemoryStream(baseBytes)) digest = ElementVersionDigests.Read(read);
         var tip = Sha(baseBytes);
@@ -177,9 +205,17 @@ public static class SyncDigestStore {
             if (delta.From != tip) throw new InvalidDataException($"Delta {deltas[index]} does not start where the chain ends.");
             (digest, tip) = (ElementVersionDigests.Apply(digest, delta), delta.To);
         }
-        return tip == Sha(File.ReadAllBytes(Path.Combine(directory, "latest.json.gz")))
+        return tip == Sha(ReadShared(Path.Combine(directory, "latest.json.gz")))
             ? digest
             : throw new InvalidDataException("The replayed chain does not end at latest.");
+    }
+
+    // Every read here shares write and delete, so a reader never blocks the writer's atomic replace.
+    private static byte[] ReadShared(string path) {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
     }
 
     private static byte[] Bytes(Action<Stream> write) {
@@ -240,12 +276,15 @@ public static class SyncDigestStore {
     }
 
     private static T ReadFile<T>(string path, Func<Stream, T> read) {
-        using var stream = File.OpenRead(path);
+        using var stream = new MemoryStream(ReadShared(path));
         return read(stream);
     }
 
-    private static void Append(string directory, JournalEntry entry) =>
-        File.AppendAllText(Path.Combine(directory, "journal.jsonl"), JsonConvert.SerializeObject(entry) + "\n");
+    // The journal never fails a write: once latest is written, a lost journal line must not restore the counts.
+    private static void Append(string directory, JournalEntry entry) {
+        try { File.AppendAllText(Path.Combine(directory, "journal.jsonl"), JsonConvert.SerializeObject(entry) + "\n"); }
+        catch (Exception error) { Log.Warning(error, "Sync digest journal line lost at {Directory}", directory); }
+    }
 
     /// <summary>One synchronize. <c>IdsSample</c> is the first 200 counted ids, for proving what DocumentChanged reported.</summary>
     internal sealed record JournalEntry(

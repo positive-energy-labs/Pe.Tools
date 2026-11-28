@@ -40,16 +40,17 @@ public sealed class SyncDigestTests {
 
         foreach (var digest in new[] { v1, v2, v3 }) {
             SyncDigestStore.Store(this._folder, digest, Entry());
-            Thread.Sleep(2); // delta files are named by UTC ticks
         }
 
         var deltas = Directory.GetFiles(Path.Combine(this._folder, "deltas"));
         var journal = File.ReadAllLines(Path.Combine(this._folder, "journal.jsonl")).Select(JObject.Parse).ToList();
         var replayed = SyncDigestStore.Replay(this._folder);
+        var latestBytes = File.ReadAllBytes(Path.Combine(this._folder, "latest.json.gz"));
         var expected = v3.Rows.OrderBy(row => row.ElementId).ToList();
         Assert.Multiple(() => {
             Assert.That(deltas, Has.Length.EqualTo(2), "one base, then one delta per later checkpoint");
             Assert.That(replayed.Rows, Is.EqualTo(expected), "the chain rebuilds every row of the latest");
+            Assert.That(Serialized(replayed), Is.EqualTo(latestBytes), "byte for byte");
             Assert.That((replayed.DocumentKey, replayed.DocumentVersionGuid, replayed.NumberOfSaves, replayed.Path),
                 Is.EqualTo((v3.DocumentKey, v3.DocumentVersionGuid, v3.NumberOfSaves, v3.Path)), "and its document header");
             Assert.That(journal.Select(line => ((int?)line["DeltaRows"], (int?)line["DeletedRows"])),
@@ -68,7 +69,7 @@ public sealed class SyncDigestTests {
 
         Assert.Multiple(() => {
             Assert.That(Directory.Exists(Path.Combine(this._folder, "deltas")), Is.False, "the old deltas are gone");
-            Assert.That(SyncDigestStore.Replay(this._folder), Is.EqualTo(v3).Using<ElementVersionDigest>(SameRows));
+            Assert.That(Serialized(SyncDigestStore.Replay(this._folder)), Is.EqualTo(Serialized(v3)));
         });
     }
 
@@ -90,7 +91,7 @@ public sealed class SyncDigestTests {
 
             Assert.Multiple(() => {
                 Assert.That(Directory.Exists(Path.Combine(folder, "deltas")), Is.False, "the broken chain is cleared");
-                Assert.That(SyncDigestStore.Replay(folder).Rows, Is.EqualTo(v4.Rows), "and a fresh base is latest");
+                Assert.That(Serialized(SyncDigestStore.Replay(folder)), Is.EqualTo(Serialized(v4)), "and a fresh base is latest");
             });
         }
     }
@@ -120,7 +121,7 @@ public sealed class SyncDigestTests {
 
         Assert.Multiple(() => {
             Assert.That(compacted, Has.Some.True, "the bound was reached");
-            Assert.That(SyncDigestStore.Replay(this._folder).Rows, Is.EqualTo(Small(6).Rows), "the compacted chain rebuilds latest");
+            Assert.That(Serialized(SyncDigestStore.Replay(this._folder)), Is.EqualTo(Serialized(Small(6))), "the compacted chain rebuilds latest");
             var deltaBytes = Directory.Exists(Path.Combine(this._folder, "deltas"))
                 ? Directory.GetFiles(Path.Combine(this._folder, "deltas")).Sum(path => new FileInfo(path).Length) : 0;
             Assert.That(deltaBytes, Is.LessThanOrEqualTo(new FileInfo(Path.Combine(this._folder, "base.json.gz")).Length));
@@ -144,6 +145,14 @@ public sealed class SyncDigestTests {
         }
         TestContext.Progress.WriteLine($"[PE_SYNC_DIGEST] rows={real.Rows.Count} base write ms={times[0]} routine ms={string.Join(",", times.Skip(1))}");
         Assert.That(SyncDigestStore.Replay(this._folder).Rows, Has.Count.EqualTo(real.Rows.Count));
+    }
+
+    [Test]
+    public void A_lost_journal_line_does_not_fail_a_write_that_landed() {
+        _ = Directory.CreateDirectory(Path.Combine(this._folder, "journal.jsonl")); // the journal cannot be appended
+        var v1 = Digest(1, Row(1, 'a', 0));
+        Assert.DoesNotThrow(() => SyncDigestStore.Store(this._folder, v1, Entry()), "so Guarded restores no counts");
+        Assert.That(Serialized(SyncDigestStore.Replay(this._folder)), Is.EqualTo(Serialized(v1)));
     }
 
     [Test]
@@ -173,7 +182,11 @@ public sealed class SyncDigestTests {
         });
     }
 
-    private static bool SameRows(ElementVersionDigest a, ElementVersionDigest b) => a.Rows.SequenceEqual(b.Rows);
+    private static byte[] Serialized(ElementVersionDigest digest) {
+        using var buffer = new MemoryStream();
+        ElementVersionDigests.Write(buffer, digest);
+        return buffer.ToArray();
+    }
 
     private static SyncDigestStore.JournalEntry Entry() =>
         new(DateTimeOffset.UtcNow, "project:file:c:/local.rvt", "project:file:c:/central.rvt", new SyncDigestPolicy(), 1, [1], null, true);
