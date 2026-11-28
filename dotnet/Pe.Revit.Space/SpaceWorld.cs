@@ -67,11 +67,10 @@ public static class SpaceWorld {
         lock (Sync) return State(OpenKey(document)).Epoch;
     }
 
-    internal static string? HostGeneration(Document document) {
-        // Descriptive document keys survive reopening; only the SDK authority identifies this native open lifetime.
-        if (!PeDocumentIdentity.TryGetOpenId(document, out var openId)) return null;
-        return $"{openId}:{Epoch(document)}";
-    }
+    /// <summary>The host pack generation of this exact open now: SDK key, full fence and change epoch (ADR 0060). A key
+    ///     survives a reopen and its fence does not, so a reopen never reads the old open's packs.</summary>
+    internal static LinkedGeometryStore.HostPackGeneration? HostGeneration(Document document) =>
+        LinkedGeometryStore.OpenLifetime.Of(document) is { } lifetime ? new(lifetime, Epoch(document)) : null;
     private sealed class ChangeState {
         public long Epoch;
     }

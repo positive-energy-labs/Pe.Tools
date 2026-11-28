@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Loader.Documents;
 using Pe.Shared.Product;
 using Serilog;
@@ -39,11 +40,14 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     // ponytail: an address (a DWG's carries its Source and a levels digest) or a worksets list longer than 64 KiB is never stored,
     // and one read back longer is a corrupt pack. Raise it if a real link ever needs more.
     internal const int MaxAddressBytes = 64 * 1024;
-    /// <summary>Pack generation (the random header nonce) and link lifetime (the SDK open id) pairs whose tripwire passed in
-    ///     this process, each with the pack end offset its pass covered. It runs before the first hit of each pair, and again
-    ///     over the records past that offset that this pair did not append itself: a pack discarded or pruned and refilled at the same path is
-    ///     a new generation, and a link reload mints a new open id. A store with no <see cref="Lifetime" /> runs it every open.</summary>
-    internal static readonly Dictionary<string, Witness> Witnessed = new(StringComparer.Ordinal);
+    /// <summary>Link lifetime (SDK document key plus full fence, ADR 0060) and pack generation (the random header nonce) pairs
+    ///     whose tripwire passed in this process, each with the pack end offset its pass covered. It runs before the first hit of
+    ///     each pair, and again over the records past that offset that this pair did not append itself: a pack discarded or pruned
+    ///     and refilled at the same path is a new generation, and a link reload mints a new fence. <see cref="Evict" /> removes a
+    ///     document's pairs when it closes. A store with no <see cref="Lifetime" /> runs it every open.</summary>
+    internal static readonly Dictionary<(OpenLifetime Lifetime, string Generation), Witness> Witnessed = new();
+    /// <summary>The host pack directories each open document wrote, by SDK key: deleted by <see cref="Evict" /> when it closes.</summary>
+    private static readonly Dictionary<DocumentKey, HashSet<string>> HostPacks = new();
     /// <summary>One pack generation and link lifetime in this process: the end offset a passed sample covered, and the payload
     ///     offsets this lifetime appended (its own fresh captures, servable without a sample). Clearing it is a new process.</summary>
     internal sealed class Witness {
@@ -80,8 +84,8 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     /// <summary>A link pack's document version GUID this session: an element carrying it was touched in this open.</summary>
     private Guid? _session;
     internal sealed record Geometry(PrimRow[] Rows, Tri[] Triangles, Acquisition Acquisition);
-    /// <summary>The loaded link's SDK open id; null when the SDK gives none.</summary>
-    internal string? Lifetime { get; init; }
+    /// <summary>The loaded link's exact open; null when the SDK cannot name it.</summary>
+    internal OpenLifetime? Lifetime { get; init; }
     /// <summary>The link's open user worksets: a record captured under other worksets is not served (a filter, not an address).</summary>
     internal string Worksets { get; init; } = "";
     /// <summary>Link-to-host placement as origin, basis X, Y, Z (12 doubles), applied to every served record; null serves records as stored.</summary>
@@ -108,7 +112,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
             // element takes the per-session version and is never stored, and a workset change refuses a record.
             var identity = $"{Schema}|{Representation}|{doc.Application.VersionNumber}|{doc.Application.VersionBuild}|link";
             return new LinkedGeometryStore(Directory("link", identity), identity) {
-                _session = loaded.VersionGUID, Lifetime = PeDocumentIdentity.TryGetOpenId(doc, out var openId) ? openId.ToString() : null,
+                _session = loaded.VersionGUID, Lifetime = OpenLifetime.Of(doc),
                 Worksets = OpenWorksets(doc), Frame = transform.IsIdentity ? null : new[] { transform.Origin, transform.BasisX, transform.BasisY, transform.BasisZ }
                     .SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray()
             };
@@ -118,18 +122,32 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         }
     }
 
-    /// <summary>A clean saved host's pack for one SDK open lifetime and epoch (<paramref name="generation" />). Never reused across opens.</summary>
-    internal static LinkedGeometryStore? ForHost(Document doc, string generation) {
+    /// <summary>A clean saved host's pack for one exact open and epoch (<paramref name="generation" />). Never reused across
+    ///     opens, and deleted when that open closes.</summary>
+    internal static LinkedGeometryStore? ForHost(Document doc, HostPackGeneration generation) {
         try {
             if (doc.IsModified || doc.IsModifiable) return null;
             using var loaded = Document.GetDocumentVersion(doc);
             if (loaded.VersionGUID == Guid.Empty || loaded.NumberOfSaves < 1) return null;
-            var identity = $"{Schema}|{Representation}|{doc.Application.VersionNumber}|{doc.Application.VersionBuild}|{generation}||{PeDocumentIdentity.SourceOf(doc).Value}|{loaded.VersionGUID:D}|{loaded.NumberOfSaves}|{Placement(Transform.Identity)}";
-            return new LinkedGeometryStore(Directory("host", identity), identity);
+            return Host(generation, $"{doc.Application.VersionNumber}|{doc.Application.VersionBuild}||{PeDocumentIdentity.SourceOf(doc).Value}|{loaded.VersionGUID:D}|{loaded.NumberOfSaves}|{Placement(Transform.Identity)}");
         } catch (Exception ex) {
             Log.Debug(ex, "Host geometry cache identity unavailable; extracting current geometry");
             return null;
         }
+    }
+
+    /// <summary>The host pack of one generation and saved version, recorded under its document so its close deletes it.</summary>
+    internal static LinkedGeometryStore Host(HostPackGeneration generation, string version) {
+        var identity = $"{Schema}|{Representation}|{generation.Text}|{version}";
+        var directory = Directory("host", identity);
+        if (!HostPacks.TryGetValue(generation.Lifetime.Key, out var packs)) HostPacks[generation.Lifetime.Key] = packs = new(StringComparer.OrdinalIgnoreCase);
+        packs.Add(directory);
+        return new LinkedGeometryStore(directory, identity);
+    }
+
+    /// <summary>A document closed or was re-keyed: nothing of that open is served again, so its witnesses leave this process
+    ///     and its host packs leave the disk. A loaded link's final close arrives here under the link's own key.</summary>
+    internal static void Evict(DocumentKey key) {
     }
 
     /// <summary>The link's open user worksets. A closed neighbour can change the join geometry of an element whose VersionGuid
@@ -253,7 +271,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         if (this._seenGeneration == generation) return this._seen;
         this._seenGeneration = generation;
         if (this.Lifetime is null) return this._seen = new Witness();
-        var key = $"{generation}|{this.Lifetime}";
+        var key = (this.Lifetime, generation);
         if (!Witnessed.TryGetValue(key, out var seen)) Witnessed[key] = seen = new Witness();
         return this._seen = seen;
     }
@@ -616,6 +634,17 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     }
 
     private static string Key(byte[] bytes) => BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+
+    /// <summary>One exact open of a document (ADR 0060): the SDK key plus its full fence. Scopes a cache; never an address.</summary>
+    internal sealed record OpenLifetime(DocumentKey Key, OpenFence Fence) {
+        /// <summary>API thread only. Null when no SDK authority can name this open.</summary>
+        internal static OpenLifetime? Of(Document document) => document.TryGetOpenLifetime(out var key, out var fence) ? new(key, fence) : null;
+    }
+
+    /// <summary>A host pack's generation: one exact open at one change epoch.</summary>
+    internal sealed record HostPackGeneration(OpenLifetime Lifetime, long Epoch) {
+        internal string Text => $"{this.Lifetime.Key.Value}|{this.Lifetime.Fence.IncarnationId}|{this.Lifetime.Fence.OpenId}|{this.Lifetime.Fence.KeyEpoch}|{this.Epoch}";
+    }
 
     /// <summary>One operation's reuse, reported per source in <see cref="GeometrySourceCost.Reuse" />.</summary>
     internal sealed class Counters {

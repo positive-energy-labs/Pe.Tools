@@ -8,8 +8,8 @@ internal sealed class Partition {
     private int[] _start = [0];
     private readonly LinkedGeometryStore? _store;
 
-    /// <param name="hostGeneration">The host's SDK open identity and epoch; a host without one reads no pack. Links key their pack per element version.</param>
-    public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, string? hostGeneration = null, string? linkInstanceUniqueId = null) {
+    /// <param name="hostGeneration">The host's exact open and epoch; a host without one reads no pack. Links key their pack per element version.</param>
+    public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, LinkedGeometryStore.HostPackGeneration? hostGeneration = null, string? linkInstanceUniqueId = null) {
         this.Source = source;
         this.Doc = doc;
         this.Kind = kind;

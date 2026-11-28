@@ -97,6 +97,38 @@ public sealed class PodRunInputTests {
         } finally { RevitFamilyFixtureHarness.CloseDocument(document); DeletePod(pod); DeletePod(blockedPod); File.Delete(blockedRuns); }
     }
 
+    // ADR 0060: a run input is a stored record, so it names its document by the SDK key and carries the exact open
+    // as the full fence beside it. Process evidence stays its own field.
+    [Test]
+    public void A_native_run_input_names_its_document_by_key_with_the_fence_beside_it(UIApplication ui) {
+        var (pod, source, applySpec) = NewPod(ApplySpec);
+        var runs = Path.Combine(ProductRuntimeLayout.Current.State.RunsPath, source.Root.Id!);
+        Document? document = null;
+        try {
+            document = NewTwoTypeFamily(ui.Application, "Run target proof");
+            var plan = FamilyFoundryBridgeOps.PlanFamilies(applySpec, document).Families.Single();
+            var result = FamilyFoundryBridgeOps.ApplyWithReceipt("family.apply", applySpec, source,
+                new Dictionary<long, string> { [document.OwnerFamily.Id.Value()] = plan.PlanHash }, document, null, pods: this._pods);
+            var input = JObject.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(result.ReceiptPath!)!, "input.json")));
+            var target = (JObject)input.GetValue("target", StringComparison.OrdinalIgnoreCase)!;
+            Assert.That(document.TryGetOpenLifetime(out var key, out var fence), Is.True);
+            Assert.Multiple(() => {
+                Assert.That(target.GetValue("key", StringComparison.OrdinalIgnoreCase)?.Value<string>(), Is.EqualTo(key.Value));
+                Assert.That(target.GetValue("openId", StringComparison.OrdinalIgnoreCase), Is.Null, "an open id is never the document's name");
+                var stored = target.GetValue("fence", StringComparison.OrdinalIgnoreCase) as JObject;
+                Assert.That((stored?.GetValue("incarnationId", StringComparison.OrdinalIgnoreCase)?.Value<string>(),
+                    stored?.GetValue("openId", StringComparison.OrdinalIgnoreCase)?.Value<string>(),
+                    stored?.GetValue("keyEpoch", StringComparison.OrdinalIgnoreCase)?.Value<int>()),
+                    Is.EqualTo((fence.IncarnationId, fence.OpenId, (int?)fence.KeyEpoch)));
+                Assert.That(target.GetValue("process", StringComparison.OrdinalIgnoreCase), Is.Not.Null, "process evidence stays separate");
+            });
+        } finally {
+            RevitFamilyFixtureHarness.CloseDocument(document);
+            DeletePod(pod);
+            if (Directory.Exists(runs)) Directory.Delete(runs, true);
+        }
+    }
+
     // ADR 0037 rule 6, on the real run writer: a native apply through the engine edge writes its input, its
     // outputs and its receipt under <state root>\state\Runs\<pod-id>\<run-id>, and no byte into the pod, which
     // may sit in a home other people share. Written by the homes crusade and owed one Revit run.

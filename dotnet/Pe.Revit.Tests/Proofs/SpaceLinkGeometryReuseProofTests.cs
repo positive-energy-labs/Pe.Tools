@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using Newtonsoft.Json;
+using Pe.Revit.Loader.Documents;
 using Pe.Revit.Space;
 
 namespace Pe.Revit.Tests;
@@ -110,6 +111,23 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         Assert.That((verb.Reuse!.Hits, verb.Reuse.Misses, verb.Reuse.Volatile), Is.EqualTo((3, 0, 1)),
             "The Space reader serves the scene's records; the far cube from the last save session is never stored.");
         fixture.AssertFresh(verb);
+    }
+
+    [Test]
+    public void TheLoadedLinksFinalCloseEvictsItsWitness(UIApplication uiApplication) {
+        using var tracker = new DocumentTracker(uiApplication);
+        SpaceWorld.Wire(tracker);
+        var fixture = new Fixture(uiApplication.Application, cubesOnly: true);
+        LinkedGeometryStore.OpenLifetime link;
+        try {
+            _ = fixture.Read();
+            link = LinkedGeometryStore.OpenLifetime.Of(fixture.Link.GetLinkDocument()!)!;
+            Assert.That(link, Is.Not.Null, "The SDK names the loaded link's key and fence.");
+            Assert.That(LinkedGeometryStore.Witnessed.Keys.Select(pair => pair.Lifetime), Has.Some.EqualTo(link),
+                "The read's witness is held under the link's key and fence.");
+        } finally { fixture.Dispose(); } // closes the host, which is the link's final close
+        Assert.That(LinkedGeometryStore.Witnessed.Keys.Select(pair => pair.Lifetime.Key), Has.None.EqualTo(link.Key),
+            "The loaded link's final close evicts its witnesses.");
     }
 
     [Test]
