@@ -8,7 +8,8 @@ import {
 } from "@pe/agent-contracts";
 import { bodyText } from "./body-text.ts";
 
-const target = { session: "S", openId: "open-1" };
+const documentKey = fixtureDocumentKey("retained-document");
+const target = { kind: "document", key: documentKey } as const;
 const receipt = (
   admission: Pick<ActionReceipt, "id" | "key" | "target" | "input">,
   state: "running" | "succeeded" | "cancelled" = "succeeded",
@@ -246,9 +247,7 @@ test("a schema-valid ACK for another target is rejected and preserves pre-ACK in
     target: { kind: "host" },
     input: { pod: "a", archivePath: "a.zip" },
   };
-  vi.stubGlobal("fetch", async () =>
-    Response.json(receipt({ ...admission, target: { kind: "document", ref: target } })),
-  );
+  vi.stubGlobal("fetch", async () => Response.json(receipt({ ...admission, target })));
   await expect(api.submitAction(admission, endpoint, 100)).rejects.toThrow(
     "different intent or target",
   );
@@ -330,7 +329,7 @@ test("a fresh receipt observer cannot substitute another admitted target", async
     input: { pod: "a", archivePath: "a.zip" },
   };
   const unbind = api.bindActionObserver((_id, _base, accept) => {
-    accept(receipt({ ...admission, target: { kind: "document", ref: target } }));
+    accept(receipt({ ...admission, target }));
     return release;
   });
   try {
@@ -359,7 +358,7 @@ test.each(["same", "target", "input"] as const)(
         kind: "unavailable-original",
         original: {
           kind: "document",
-          ref: { session: "private-original", openId: "original-open" },
+          key: fixtureDocumentKey("private-original/original-open"),
         },
       },
     });
@@ -373,7 +372,7 @@ test.each(["same", "target", "input"] as const)(
               kind: "unavailable-original",
               original: {
                 kind: "document",
-                ref: { session: "other-original", openId: "original-open" },
+                key: fixtureDocumentKey("other-original/original-open"),
               },
             },
           }
@@ -453,15 +452,15 @@ test("a later root cannot rebuild a lost pre-ACK id or borrow authority; the ori
   const { withInvocationContext, readOutbox } = await import("@pe/runtime/context");
   const { runCapability } = await import("../src/shared/admission.ts");
   const work = {
-    key: { binding: "document" as const, route: "families", target: fixtureDocumentKey(target) },
+    key: { binding: "document" as const, route: "families", target: documentKey },
     revision: 13,
   };
   const input = { work };
   const contextA = { hostBaseUrl: endpoint, headers: { "x-pe-context": "root-A" } };
   const contextB = { hostBaseUrl: endpoint, headers: { "x-pe-context": "root-B" } };
   const select = vi.fn(async () => ({
-    bridgeSessionId: target.session,
-    openDocumentId: target.openId,
+    documentKey,
+    documentFence: { incarnationId: "test-revit", openId: "open-1", keyEpoch: 0 },
   }));
   const firstPosts: ActionAdmission[] = [];
   vi.stubGlobal("fetch", async (_input: unknown, init?: RequestInit) => {
@@ -582,7 +581,7 @@ test.each(["succeeded", "running"] as const)(
         id: crypto.randomUUID(),
         key: "families.apply",
         input: { originalWorkKey: "families/open:private-original/original-open" },
-        target: { kind: "unavailable-original", original: { kind: "document", ref: target } },
+        target: { kind: "unavailable-original", original: target },
       },
       state,
     );
@@ -617,7 +616,7 @@ test.each(["id", "key", "input", "target"] as const)(
       id: crypto.randomUUID(),
       key: "families.apply",
       input: { originalWorkKey: "families/open:private-original/original-open" },
-      target: { kind: "unavailable-original", original: { kind: "document", ref: target } },
+      target: { kind: "unavailable-original", original: target },
     });
     const requests = vi.fn(async (_input: unknown, init?: RequestInit) => {
       expect(init?.method).not.toBe("POST");
@@ -629,7 +628,7 @@ test.each(["id", "key", "input", "target"] as const)(
         change === "id" ? "another-id" : original.id,
         change === "key" ? "families.plan" : original.key,
         change === "input" ? { ...original.input, changed: true } : original.input,
-        change === "target" ? { kind: "document", ref: target } : undefined,
+        change === "target" ? target : undefined,
         endpoint,
         100,
       ),
@@ -647,7 +646,7 @@ test("fresh admission still rejects historical command input before any POST", a
       {
         id: crypto.randomUUID(),
         key: "families.apply",
-        target: { kind: "document", ref: target },
+        target,
         input: { originalWorkKey: "families/open:private-original/original-open" },
       },
       base(),

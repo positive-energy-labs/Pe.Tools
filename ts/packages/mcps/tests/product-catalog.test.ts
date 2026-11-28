@@ -20,7 +20,7 @@ test("product reading requests enter through the assembled stream schema", () =>
   });
   const reading = {
     kind: "ducts-snapshot",
-    target: { session: "test", openId: "doc" },
+    target: "doc",
     selector: { kind: "roster" },
   };
   const request = JSON.stringify({ add: [reading], remove: [] });

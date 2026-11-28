@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { readFileSync } from "node:fs";
 import { generateCommandTable, commandTableSource } from "./command-axes.ts";
@@ -101,12 +102,14 @@ test("Takeoffs native model writes have a generated plan and the existing write 
 test("direct handles select targets and bind Work from the same command declaration", () => {
   for (const key of ["page.bind", "ops.read", "action.cancel"])
     expect(commandTarget(key, {})).toEqual({ kind: "host" });
-  const ref = { session: "s", openId: "o" };
+  const ref = fixtureDocumentKey("s/o");
   const work = {
     key: { binding: "host", route: "parameter-links", target: null },
     revision: 9,
   } as const;
   const bound = hostActions["parameter-links.read"].work.bind({ evaluate: false }, work);
   expect(hostActions["parameter-links.read"].input.parse(bound)).toEqual(bound);
-  expect(commandTarget("parameter-links.read", bound, ref)).toEqual({ kind: "document", ref });
+  expect(
+    commandTarget("parameter-links.read", bound, { target: { kind: "document", key: ref } }),
+  ).toEqual({ kind: "document", key: ref });
 });

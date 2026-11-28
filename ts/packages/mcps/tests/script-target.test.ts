@@ -22,12 +22,11 @@ test.each(["read", "do"])(
     fakeRuntimeHost("http://127.0.0.1:9");
     vi.stubEnv("PE_CONTEXT", "test-context");
     const key = "script:@demo/src/Run.cs";
-    const ref = { session: "s", openId: "brodie-lifetime" };
+    const ref = fixtureDocumentKey("brodie");
     const destination = {
       kind: "document",
-      ref,
-      key: fixtureDocumentKey(ref),
-      fence: fixtureFence(ref),
+      key: ref,
+      fence: fixtureFence({ openId: "brodie-lifetime" }),
     };
     const operations = hostOpCatalog.filter((op) => op.key === "scripting.execute");
     let helperVersion = 1;
@@ -89,10 +88,13 @@ test.each(["read", "do"])(
             {
               request: {
                 kind: "document",
-                key: fixtureDocumentKey({ session: "s", openId: "chadds-lifetime" }),
+                key: fixtureDocumentKey("chadds"),
               },
               admission: {
-                lifetime: { session: "s", openId: "chadds-lifetime" },
+                lifetime: {
+                  key: fixtureDocumentKey("chadds"),
+                  fence: fixtureFence({ openId: "chadds-lifetime" }),
+                },
                 revision: 1,
                 at: new Date().toISOString(),
                 via: "local",
@@ -130,15 +132,15 @@ test.each(["read", "do"])(
               openDocuments: [
                 {
                   openId: "chadds-lifetime",
-                  key: fixtureDocumentKey({ session: "s", openId: "chadds-lifetime" }),
-                  fence: fixtureFence({ session: "s", openId: "chadds-lifetime" }),
+                  key: fixtureDocumentKey("chadds"),
+                  fence: fixtureFence({ openId: "chadds-lifetime" }),
                   title: "Chadds",
                   isActive: true,
                   isFamilyDocument: false,
                 },
                 {
-                  key: fixtureDocumentKey(ref),
-                  openId: ref.openId,
+                  key: ref,
+                  openId: destination.fence.openId,
                   fence: destination.fence,
                   title: "Brodie",
                   isActive: false,
@@ -152,11 +154,11 @@ test.each(["read", "do"])(
         return Response.json({
           page: "page:@demo/pages/compare",
           slot: "default",
-          binding: { kind: "pinned", key: fixtureDocumentKey(ref) },
+          binding: { kind: "pinned", key: ref },
           resolution: pageResolved
             ? { kind: "resolved", target: destination }
             : { kind: "choose", reason: "document-closed" },
-          document: { ...ref, title: "Brodie" },
+          document: { key: ref, title: "Brodie" },
           write: { kind: "pea" },
         });
       if (url.pathname === "/pages/demo--compare/events") return Response.json({ seq: 1 });
@@ -186,8 +188,8 @@ test.each(["read", "do"])(
       content: expect.stringMatching(/Open documents: Chadds .*Brodie /),
     });
     expect(admitted).toHaveLength(0);
-    const exact = await run({ target: { kind: "document", key: fixtureDocumentKey(ref) } });
-    expect(exact).toMatchObject({ ok: true, target: { session: "s", openId: ref.openId } });
+    const exact = await run({ target: { kind: "document", key: ref } });
+    expect(exact).toMatchObject({ ok: true, target: { documentKey: ref } });
     expect(admitted.at(-1)).toMatchObject({
       target: destination,
     });
@@ -201,17 +203,17 @@ test.each(["read", "do"])(
           },
           undefined,
         ),
-      ).toMatchObject({ ok: true, target: { session: "s", openId: ref.openId } });
+      ).toMatchObject({ ok: true, target: { documentKey: ref } });
     const bound = await run({ page: "page:@demo/pages/compare" });
     expect(bound, JSON.stringify(bound)).toMatchObject({
       ok: true,
-      target: { session: "s", openId: ref.openId },
+      target: { documentKey: ref },
     });
     expect(admitted.at(-1)).toMatchObject({
       target: destination,
     });
     helperVersion = 2;
-    const fresh = await run({ target: { kind: "document", key: fixtureDocumentKey(ref) } });
+    const fresh = await run({ target: { kind: "document", key: ref } });
     expect(fresh).toMatchObject({
       ok: true,
       package: { sha256: scriptSourceRevision(members(bundle(2))) },
@@ -219,12 +221,10 @@ test.each(["read", "do"])(
     expect(admitted.at(-1)).toMatchObject({ input: { sourceBundle: bundle(2) } });
     corruptRevision = true;
     const beforeCorrupt = admitted.length;
-    expect(await run({ target: { kind: "document", key: fixtureDocumentKey(ref) } })).toMatchObject(
-      {
-        ok: false,
-        content: expect.stringContaining("revision unavailable"),
-      },
-    );
+    expect(await run({ target: { kind: "document", key: ref } })).toMatchObject({
+      ok: false,
+      content: expect.stringContaining("revision unavailable"),
+    });
     expect(admitted).toHaveLength(beforeCorrupt);
     corruptRevision = false;
     pageResolved = false;

@@ -60,10 +60,10 @@ const operations: HostOperationDefinition[] = [
     needs: "document",
   },
 ];
-const ref = { session: "A", openId: "open-A" };
-const target = { kind: "document", key: fixtureDocumentKey(ref) } as const;
-const fence = fixtureFence(ref);
-const destination = { ...target, ref, fence };
+const ref = fixtureDocumentKey("admitted-document");
+const target = { kind: "document", key: ref } as const;
+const fence = fixtureFence({ openId: "open-A" });
+const destination = { ...target, fence };
 const receipt = (admission: Record<string, unknown>) => {
   return {
     ...admission,
@@ -124,7 +124,7 @@ function host(
               connected: true,
               openDocuments: [
                 {
-                  openId: ref.openId,
+                  openId: fence.openId,
                   key: target.key,
                   fence,
                   address: "C:/A.rvt",
@@ -299,7 +299,7 @@ test("pe_read refuses mutations; pe_do refuses unknown and missing or closed tar
     { key: "op:scripting.execute" },
     {
       key: "op:scripting.execute",
-      target: { kind: "document", key: fixtureDocumentKey({ session: "A", openId: "closed" }) },
+      target: { kind: "document", key: fixtureDocumentKey("A/closed") },
     },
   ])
     expect(await call(peDo, input)).toMatchObject({ isError: true });
@@ -334,7 +334,7 @@ test("pe_do replays the original receipt without catalog or target discovery and
     await call(peDo, {
       key: "op:scripting.execute",
       input: { scriptContent: "x" },
-      target: { kind: "document", key: fixtureDocumentKey({ session: "B", openId: "open-B" }) },
+      target: { kind: "document", key: fixtureDocumentKey("B/open-B") },
     }),
   ).toMatchObject({ isError: true, content: expect.stringContaining("target") });
   expect(posts).toHaveLength(0);
@@ -431,7 +431,7 @@ test("semantic recovery normalizes declared defaults before reading a later thre
     );
   expect(await recover(selected)).toMatchObject({
     ok: true,
-    target: { session: "A" },
+    target: { documentKey: ref },
     result: { id: "old-sync" },
   });
   expect(await recover({ ...selected, work: { ...selected.work, revision: 14 } })).toMatchObject({
@@ -441,7 +441,7 @@ test("semantic recovery normalizes declared defaults before reading a later thre
   expect(
     await recover(selected, {
       kind: "document",
-      key: fixtureDocumentKey({ session: "B", openId: "open-B" }),
+      key: fixtureDocumentKey("B/open-B"),
     }),
   ).toMatchObject({ isError: true, content: expect.stringContaining("target") });
   expect(posts).toEqual([]);
@@ -572,7 +572,8 @@ test.each(["draft", "saved", "workspace", "host"] as const)(
             hostBaseUrl: "http://preflight.test",
             receipt: true,
             bridgeSessionId: "A",
-            openDocumentId: "open-A",
+            documentKey: ref,
+            documentFence: fence,
           },
           { door: "command", mutates: false, needs: "project-document" },
         );
@@ -619,7 +620,8 @@ test("an unregistered sheet route submits through the generic path without produ
         hostBaseUrl: "http://preflight.test",
         receipt: true,
         bridgeSessionId: "A",
-        openDocumentId: "open-A",
+        documentKey: ref,
+        documentFence: fence,
       },
       { door: "command", mutates: false, needs: "project-document" },
     ),

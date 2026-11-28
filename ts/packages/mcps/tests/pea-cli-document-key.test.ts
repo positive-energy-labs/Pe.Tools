@@ -10,15 +10,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const ref = { session: "s", openId: "brodie-lifetime" };
-const key = fixtureDocumentKey(ref);
-const fence = fixtureFence(ref);
+const ref = fixtureDocumentKey("s/brodie-lifetime");
+const key = ref;
+const fence = fixtureFence({ openId: "brodie-lifetime" });
 const row = (session: string, fenced = true) => ({
   sessionId: session,
   connected: true,
   openDocuments: [
     {
-      openId: ref.openId,
+      openId: fence.openId,
       key,
       fence: fenced ? fence : null,
       title: "Brodie",
@@ -96,7 +96,7 @@ test("pea script execute and host call submit the key's exact act: key and fence
   await host.call("--document-key", key, "--request", '{"scriptContent":"WriteLine(1);"}');
   expect(host.admitted).toHaveLength(2);
   for (const admission of host.admitted)
-    expect(admission.target).toEqual({ kind: "document", ref, key, fence });
+    expect(admission.target).toEqual({ kind: "document", key, fence });
   // The address on the wire is the key alone, never a session or open id.
   for (const headers of host.opsHeaders) {
     expect(headers.get("x-pe-document-key")).toBe(encodeURIComponent(key));
