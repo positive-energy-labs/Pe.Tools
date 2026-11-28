@@ -26,6 +26,7 @@
       "app/bin/host/pods/snowdon-ducts.zip",
       "app/bin/host/src/Pe.Tools.slnx",
       "app/bin/host/src-manifest.json",
+      "app/bin/t3/t3.exe",
       "app/bin/pea/pea.exe",
       "app/bin/pea/liteparse.win32-x64-msvc.node",
       "app/bin/pea/pdfium.dll"
@@ -113,6 +114,13 @@
         "tier": "managed",
         "autostart": true
       }
+    },
+    {
+      "type": "VersionedApp",
+      "name": "t3",
+      "source": ".artifacts/tools/t3/0.1.13",
+      "entry": "t3.exe",
+      "build": "node ts/apps/host/scripts/stage-t3.mjs"
     },
     {
       "type": "Cli",

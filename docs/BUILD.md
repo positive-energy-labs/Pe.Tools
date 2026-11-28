@@ -278,6 +278,19 @@ dotnet run --project .\build\Build.csproj -c Release -- pack all
 
 `pack` with no explicit target is equivalent to `pack all`. `pack pea` builds only the installed Pea payload package so it can be proved without compiling Revit add-ins or creating an MSI. `pack installer` also creates the Pea payload because the MSI embeds it.
 
+`pack installer` stages the pinned stable T3 Windows x64 release as the `t3` payload in
+[`product.payloads.json`](../product.payloads.json). The stage script checks the ZIP against
+both the published `SHA256SUMS` and Pe's pinned SHA-256, checks the executable version, and
+keeps the runtime files beside `t3.exe`. The workspace install runs the same staging command
+for source hosts. To stage an existing checkout after a pin changes, run
+`node ts/apps/host/scripts/stage-t3.mjs` from the repo root.
+
+The installed host starts `bin/t3/t3.exe` directly. The source host starts the verified
+executable from the manifest's staging directory. T3 startup has no launcher download or
+external Node dependency. The host uses T3's service IPC stop on Windows and reserves the
+fallback process-tree kill for a timeout. Pe's T3 bearer omits the update scope, and the host
+rejects service update handoffs so the installer controls the executable version.
+
 Package outputs:
 
 - Desktop bundle: `.artifacts/packages/bundles/Pe.App.bundle.zip`
