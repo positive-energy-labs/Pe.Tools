@@ -29,6 +29,8 @@ using System.Runtime.InteropServices;
 namespace Pe.Revit.Global.Services.Host;
 
 internal sealed class BridgeAgent : IDisposable {
+    internal sealed record ResolvedDocumentAct(string Key, DocumentOpenFence Fence);
+
     // Process lifetime is deliberate: replacing a socket must not discard native execution evidence.
     // TODO: Prove abandoned completion and reconnect replay in a controlled dev session; deterministic proof cannot certify native delivery.
     private static readonly BridgeRequestEvidence RequestEvidence = new();
@@ -258,13 +260,13 @@ internal sealed class BridgeAgent : IDisposable {
         var startedAt = Stopwatch.GetTimestamp();
         var requestBytes = Encoding.UTF8.GetByteCount(request.PayloadJson);
         var mutation = IsMutation(request);
-        var receipt = mutation ? null : BeginOpReceipt(request);
+        object? receipt = null;
         var late = new TaskCompletionSource<RevitTaskResult<Task<OpRun?>>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var deferred = false;
         var evidenceStarted = false;
         // Stays `none` only when the handler never started; once it ran, the runner's statement replaces it.
         Touched touched = new Touched.None();
-        (string Key, DocumentOpenFence Fence)? resolved = null;
+        ResolvedDocumentAct? resolved = null;
 
         try {
             Log.Information(
@@ -277,17 +279,18 @@ internal sealed class BridgeAgent : IDisposable {
 
             async Task<OpRun?> RunAsync(bool onRevitThread, CancellationToken beforeDispatch) {
                 beforeDispatch.ThrowIfCancellationRequested();
-                if (mutation) {
-                    // Only an already pending or answered attempt can await here. A newly admitted
-                    // attempt continues on the Revit thread to validate the fence and run the op.
-                    receipt = await this.BeginAttemptAsync(request, cancellationToken).ConfigureAwait(false);
-                    if (receipt is null)
-                        return null;
-                }
-                RequestEvidence.Begin(request.RequestId);
-                evidenceStarted = true;
                 OpCallGate.Require(op.Definition, request.DerivedCommand, request.PayloadJson);
                 var document = onRevitThread ? ResolveDocument(op, request, mutation, beforeDispatch, out resolved) : null;
+                if (mutation) {
+                    // Only an already pending or answered attempt can await here. A newly admitted
+                    // attempt continues on the same Revit turn with the validated document.
+                    receipt = await this.BeginAttemptAsync(request, resolved, cancellationToken).ConfigureAwait(false);
+                    if (receipt is null)
+                        return null;
+                } else
+                    receipt = BeginOpReceipt(request);
+                RequestEvidence.Begin(request.RequestId);
+                evidenceStarted = true;
                 return await OpRunner.RunAsync(op, request.PayloadJson, document, cancellationToken, request.DerivedCommand)
                     .ConfigureAwait(false);
             }
@@ -321,6 +324,7 @@ internal sealed class BridgeAgent : IDisposable {
                             run.Detail,
                             startedAt,
                             requestBytes,
+                            Volatile.Read(ref resolved),
                             settlementToken
                         ).ConfigureAwait(false);
                         return;
@@ -513,6 +517,7 @@ internal sealed class BridgeAgent : IDisposable {
         string? detail,
         long startedAt,
         int requestBytes,
+        ResolvedDocumentAct? resolved,
         CancellationToken cancellationToken
     ) {
         var (verdict, statusCode) = RevitTaskOutcomeResponse(outcome);
@@ -535,22 +540,19 @@ internal sealed class BridgeAgent : IDisposable {
             receipt,
             verdict,
             OpReceiptResponse.Failed(message, statusCode, touched, outcome.ToString()),
-            new BridgeFrame(
-                BridgeFrameKind.Response,
-                Response: new BridgeResponse(
-                    request.RequestId,
-                    false,
-                    null,
-                    message,
-                    statusCode,
-                    [BridgeOperationExceptions.Issue("$", outcome.ToString(), message, null)],
-                    new PerformanceMetrics(totalMs, totalMs, 0, requestBytes, 0),
-                    Touched: touched
-                )
-            ),
+            new BridgeFrame(BridgeFrameKind.Response, Response: QueueOutcomeResponse(
+                request.RequestId, statusCode, outcome, message, totalMs, requestBytes, touched, resolved)),
             cancellationToken
         ).ConfigureAwait(false);
     }
+
+    internal static BridgeResponse QueueOutcomeResponse(string requestId, int statusCode, RevitTaskOutcome outcome,
+        string message, long totalMs, int requestBytes, Touched touched,
+        ResolvedDocumentAct? resolved) =>
+        new(requestId, false, null, message, statusCode,
+            [BridgeOperationExceptions.Issue("$", outcome.ToString(), message, null)],
+            new PerformanceMetrics(totalMs, totalMs, 0, requestBytes, 0),
+            ResolvedDocumentKey: resolved?.Key, ResolvedFence: resolved?.Fence, Touched: touched);
 
     private static (string Verdict, int StatusCode) RevitTaskOutcomeResponse(RevitTaskOutcome outcome) => outcome switch {
         RevitTaskOutcome.CancelledBeforeDispatch or RevitTaskOutcome.CancelledCooperatively
@@ -575,12 +577,13 @@ internal sealed class BridgeAgent : IDisposable {
     /// dispositions onto its own wire.
     /// </summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private async Task<object?> BeginAttemptAsync(BridgeRequest request, CancellationToken cancellationToken) {
+    private async Task<object?> BeginAttemptAsync(BridgeRequest request,
+        ResolvedDocumentAct? resolved, CancellationToken cancellationToken) {
         OpAttempt.Result attempt;
         try {
             using var process = Process.GetCurrentProcess();
-            attempt = OpAttempt.Begin(request.RequestId, AttemptDoor, request.OperationKey, request.TargetDocumentFence?.OpenId,
-                request.TargetDocumentKey, request.PayloadJson, process.Id,
+            attempt = OpAttempt.Begin(request.RequestId, AttemptDoor, request.OperationKey, resolved?.Fence.OpenId,
+                resolved?.Key, request.PayloadJson, process.Id,
                 new DateTimeOffset(process.StartTime.ToUniversalTime(), TimeSpan.Zero));
             if (attempt.Disposition == OpAttempt.Disposition.Pending)
                 attempt = await OpAttempt.JoinAsync(request.RequestId, AttemptDoor, cancellationToken).ConfigureAwait(false);
@@ -648,13 +651,13 @@ internal sealed class BridgeAgent : IDisposable {
     }
 
     private static BridgeFrame Refusal(BridgeRequest request, int statusCode, string code, string message, Touched touched,
-        string? payloadJson = null, (string Key, DocumentOpenFence Fence)? resolved = null) =>
+        string? payloadJson = null, ResolvedDocumentAct? resolved = null) =>
         new(BridgeFrameKind.Response, Response: new BridgeResponse(request.RequestId, false, payloadJson, message, statusCode,
             [BridgeOperationExceptions.Issue("$", code, message, null)], new PerformanceMetrics(0, 0, 0, 0, 0),
             ResolvedDocumentKey: resolved?.Key, ResolvedFence: resolved?.Fence, Touched: touched));
 
     internal static object? ResolveDocument(Op op, BridgeRequest request, bool mutation, CancellationToken cancellationToken,
-        out (string Key, DocumentOpenFence Fence)? resolved) {
+        out ResolvedDocumentAct? resolved) {
         cancellationToken.ThrowIfCancellationRequested();
         resolved = null;
         if (request.OperationKey == "document.temporary.release") {
@@ -664,7 +667,7 @@ internal sealed class BridgeAgent : IDisposable {
                 request.TargetDocumentKey != expected.Key || request.TargetDocumentFence != expected.Fence)
                 throw DocumentActRefused("stale-fence");
             var act = RevitDataRequestService.ResolveTemporaryRelease(release);
-            resolved = (act.Key, act.Fence);
+            Volatile.Write(ref resolved, new(act.Key, act.Fence));
             return null;
         }
         if (op.Definition.Needs == OpNeeds.Nothing)
@@ -678,7 +681,7 @@ internal sealed class BridgeAgent : IDisposable {
                 new DocumentActTarget(new DocumentKey(key), new OpenFence(fence.IncarnationId, fence.OpenId, fence.KeyEpoch)));
             if (target is null)
                 throw DocumentActRefused(refusal ?? "document-closed");
-            resolved = (key, fence);
+            Volatile.Write(ref resolved, new(key, fence));
             return SdkOperations.Wrap(op.Definition.Needs, target);
         }
 
@@ -687,7 +690,7 @@ internal sealed class BridgeAgent : IDisposable {
             new DocumentActTarget(row.Key, row.Fence));
         if (document is null)
             throw DocumentActRefused(readRefusal ?? "document-closed");
-        resolved = (row.Key.Value, ProjectFence(row.Fence)!);
+        Volatile.Write(ref resolved, new(row.Key.Value, ProjectFence(row.Fence)!));
         return SdkOperations.Wrap(op.Definition.Needs, document);
     }
 

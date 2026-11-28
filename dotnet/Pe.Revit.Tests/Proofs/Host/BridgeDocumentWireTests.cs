@@ -7,6 +7,8 @@ using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
 using System.Reflection;
+using Newtonsoft.Json;
+using Pe.Revit.Tasks;
 
 namespace Pe.Revit.Tests.Proofs;
 
@@ -22,6 +24,17 @@ public sealed class BridgeDocumentWireTests {
     public void An_act_without_a_fence_is_refused_on_the_Revit_thread() {
         var request = new BridgeRequest("missing-fence", "family.temporary.acquire", "{}", TargetDocumentKey: "project:unsaved:draft");
         AssertRefusal(() => Resolve(request, mutation: true), "stale-fence");
+    }
+
+    [Test]
+    public void A_queue_outcome_replays_the_resolved_lifetime() {
+        var fence = new DocumentOpenFence("process", "open", 2);
+        var resolved = new BridgeAgent.ResolvedDocumentAct("project:file:c:/test.rvt", fence);
+        var response = BridgeAgent.QueueOutcomeResponse("abandoned", 423, RevitTaskOutcome.AbandonedStillRunning,
+            "Abandoned", 0, 0, new Touched.Unknown(TouchedUnknownReason.CancelledMidEffect), resolved);
+        var bytes = JsonConvert.SerializeObject(response, SdkOperations.Json);
+        var replay = JsonConvert.DeserializeObject<BridgeResponse>(bytes, SdkOperations.Json);
+        Assert.That((replay!.ResolvedDocumentKey, replay.ResolvedFence), Is.EqualTo((resolved.Key, resolved.Fence)));
     }
 
     [Test]
@@ -140,7 +153,8 @@ public sealed class BridgeDocumentWireTests {
 
     private static (object? Wrapper, (string Key, DocumentOpenFence Fence)? Lifetime) Resolve(BridgeRequest request, bool mutation) {
         Assert.That(OpRegistry.TryGet(request.OperationKey, out var op), Is.True);
-        return (BridgeAgent.ResolveDocument(op, request, mutation, CancellationToken.None, out var lifetime), lifetime);
+        var wrapper = BridgeAgent.ResolveDocument(op, request, mutation, CancellationToken.None, out var lifetime);
+        return (wrapper, lifetime is null ? null : (lifetime.Key, lifetime.Fence));
     }
 
     private static void AssertRefusal(TestDelegate run, string code) {
