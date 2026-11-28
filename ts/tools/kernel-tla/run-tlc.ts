@@ -50,11 +50,12 @@ function resolveSdkModelsDir(): string | undefined {
 interface Check {
   model: string;
   cfg: string;
+  dir: string;
   target: string | null;
   soleTemporalProperty: boolean;
 }
 
-interface Run extends Omit<Check, "target" | "soleTemporalProperty"> {
+interface Run extends Omit<Check, "dir" | "target" | "soleTemporalProperty"> {
   sha: string;
   distinctStates: number | null;
   depth: number | null;
@@ -73,40 +74,49 @@ interface Run extends Omit<Check, "target" | "soleTemporalProperty"> {
   killer: string | null;
 }
 
-function selectChecks(names: string[], withMutants: boolean): Check[] {
-  const configs = readdirSync(modelsDir)
-    .filter((file) => file.endsWith(".cfg"))
-    .sort();
-  const defaults = configs.filter((cfg) => !cfg.includes("__"));
+const isMutantCfg = (cfg: string) => cfg.includes("__Mutant_") || cfg.includes("-mut-");
+const isDefaultCfg = (cfg: string) => !cfg.includes("__") && !cfg.includes("-mut-");
+const modelOf = (cfg: string) => cfg.replace(/(?:__|-mut-).*/s, "").replace(/\.cfg$/, "");
+
+function selectChecks(names: string[], withMutants: boolean, sdkModelsDir?: string): Check[] {
+  const configDirs = new Map<string, string>();
+  const dirs = sdkModelsDir && existsSync(sdkModelsDir) ? [modelsDir, sdkModelsDir] : [modelsDir];
+  for (const dir of new Set(dirs)) {
+    for (const cfg of readdirSync(dir).filter((file) => file.endsWith(".cfg"))) {
+      const previousDir = configDirs.get(cfg);
+      if (previousDir) throw new Error(`Duplicate config ${cfg} in ${previousDir} and ${dir}`);
+      configDirs.set(cfg, dir);
+    }
+  }
+  const configs = [...configDirs.keys()].sort();
+  const defaults = configs.filter(isDefaultCfg);
   const selected = names.length ? [...new Set(names)].map((name) => `${name}.cfg`) : defaults;
   for (const cfg of selected) {
-    if (!configs.includes(cfg) || cfg.includes("__Mutant_")) {
+    if (!configDirs.has(cfg) || isMutantCfg(cfg)) {
       throw new Error(
         `Unknown model or scope ${cfg.slice(0, -4)}. Models: ${defaults.map((name) => name.slice(0, -4)).join(", ")}`,
       );
     }
   }
 
-  const modelOf = (cfg: string) => cfg.replace(/__.*/s, "").replace(/\.cfg$/, "");
   const models = new Set(selected.map(modelOf));
   const mutants =
     names.length && !withMutants
       ? []
-      : configs.filter(
-          (cfg) => cfg.includes("__Mutant_") && (!names.length || models.has(modelOf(cfg))),
-        );
+      : configs.filter((cfg) => isMutantCfg(cfg) && (!names.length || models.has(modelOf(cfg))));
 
   const baselines = mutants.map((cfg) => `${modelOf(cfg)}.cfg`);
   return [...new Set([...selected, ...baselines]), ...mutants].map((cfg) => {
     const model = modelOf(cfg);
-    if (!configs.includes(cfg))
-      throw new Error(`Missing default config ${cfg} for ${model} mutants`);
-    if (!existsSync(join(modelsDir, `${model}.tla`)))
-      throw new Error(`Missing ${model}.tla for ${cfg}`);
-    if (!cfg.includes("__Mutant_"))
-      return { model, cfg, target: null, soleTemporalProperty: false };
+    const dir = configDirs.get(cfg);
+    if (!dir) throw new Error(`Missing default config ${cfg} for ${model} mutants`);
+    if (!existsSync(join(dir, `${model}.tla`))) throw new Error(`Missing ${model}.tla for ${cfg}`);
+    if (!isMutantCfg(cfg)) return { model, cfg, dir, target: null, soleTemporalProperty: false };
+    if (configDirs.get(`${model}.cfg`) !== dir) {
+      throw new Error(`Missing default config ${model}.cfg in ${dir} for ${cfg}`);
+    }
 
-    const spec = readFileSync(join(modelsDir, cfg), "utf8");
+    const spec = readFileSync(join(dir, cfg), "utf8");
     const declarations = [...spec.matchAll(/^[ \t]*\\\*[ \t]*target:[ \t]*(\w+)[ \t]*$/gm)];
     const target = declarations[0]?.[1];
     if (declarations.length !== 1 || target === undefined) {
@@ -123,7 +133,7 @@ function selectChecks(names: string[], withMutants: boolean): Check[] {
       property !== undefined &&
       extraProperty === undefined &&
       /^PROPERTY[ \t]+(\w+)\s*$/.exec(uncommented.slice(property.index).trim())?.[1] === target;
-    return { model, cfg, target, soleTemporalProperty };
+    return { model, cfg, dir, target, soleTemporalProperty };
   });
 }
 
@@ -134,22 +144,20 @@ function lintMutants(
   scratch: string,
   libraryFlag: string,
 ): Map<string, string[]> {
-  const args = checks.flatMap(({ cfg, target }) => (target ? [cfg, target] : []));
   const findings = new Map<string, string[]>();
-  if (!args.length) return findings;
-  const lines = execFileSync(
-    javaBin,
-    [`-Djava.io.tmpdir=${scratch}`, libraryFlag, "-cp", classPath, "MutantLint", ...args],
-    {
-      cwd: modelsDir,
-      encoding: "utf8",
-      windowsHide: true,
-    },
-  );
-  for (const line of lines.trim().split(/\r?\n/).filter(Boolean)) {
-    const [cfg, reason] = line.split("\t", 2);
-    if (!cfg || !reason) throw new Error(`Unexpected mutant lint output: ${line}`);
-    findings.set(cfg, [...(findings.get(cfg) ?? []), reason]);
+  for (const [dir, group] of Map.groupBy(checks, (check) => check.dir)) {
+    const args = group.flatMap(({ cfg, target }) => (target ? [cfg, target] : []));
+    if (!args.length) continue;
+    const lines = execFileSync(
+      javaBin,
+      [`-Djava.io.tmpdir=${scratch}`, libraryFlag, "-cp", classPath, "MutantLint", ...args],
+      { cwd: dir, encoding: "utf8", windowsHide: true },
+    );
+    for (const line of lines.trim().split(/\r?\n/).filter(Boolean)) {
+      const [cfg, reason] = line.split("\t", 2);
+      if (!cfg || !reason) throw new Error(`Unexpected mutant lint output: ${line}`);
+      findings.set(cfg, [...(findings.get(cfg) ?? []), reason]);
+    }
   }
   return findings;
 }
@@ -215,7 +223,7 @@ function invokeTlc(
   let result;
   try {
     result = spawnSync(javaBin, args, {
-      cwd: modelsDir,
+      cwd: check.dir,
       encoding: "utf8",
       maxBuffer: 32 * 1024 * 1024,
       windowsHide: true,
@@ -277,10 +285,10 @@ async function main() {
   const [command = "check", ...names] = positionals;
   if (command !== "check") throw new Error("Usage: pnpm tla check [Model...] [--mutants] [--json]");
 
-  const checks = selectChecks(names, values.mutants ?? false);
+  const sdkModelsDir = resolveSdkModelsDir();
+  const checks = selectChecks(names, values.mutants ?? false, sdkModelsDir);
   if (!checks.length) throw new Error("No TLC configs found");
   const hostWorldModelsDir = resolve(suiteDir, "../host-world/models");
-  const sdkModelsDir = resolveSdkModelsDir();
   const libDirs = [modelsDir, hostWorldModelsDir, sdkModelsDir].filter(
     (dir) => dir !== undefined && existsSync(dir),
   );
