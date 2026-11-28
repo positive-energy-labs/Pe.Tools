@@ -2,7 +2,7 @@ import {
   type AgentHandle,
   type AssetPort,
   MessageDraft,
-  type ModelChoice,
+  ModelChoice,
   QueuedRef,
   type QueueDestination,
   type SessionRef,
@@ -12,7 +12,11 @@ import { Schema, type Effect } from "effect";
 
 const Editor = Schema.Struct({ ...MessageDraft.fields, revision: Schema.String });
 const Edit = Schema.Struct({ ...Editor.fields, id: QueuedRef });
-const Draft = Schema.Struct({ normal: Editor, edit: Schema.optionalKey(Edit) });
+const Draft = Schema.Struct({
+  normal: Editor,
+  edit: Schema.optionalKey(Edit),
+  model: Schema.optionalKey(ModelChoice),
+});
 type Draft = typeof Draft.Type;
 type Editor = typeof Editor.Type;
 export type DraftKey = { session: SessionRef } | { local: string };
@@ -41,7 +45,9 @@ const hasContent = (draft: Editor) =>
   Boolean(
     draft.text.trim() ||
     draft.attachments.length ||
-    Object.values(draft.context).some((items) => items.length > 0),
+    draft.context.targets?.length ||
+    draft.context.mentions?.length ||
+    draft.context.workLinks?.length,
   );
 const decodeDraft = Schema.decodeUnknownOption(Schema.fromJsonString(Draft));
 const keyOf = (key: DraftKey) =>
@@ -143,6 +149,7 @@ export function createComposer(deps: {
                   : undefined;
     return {
       editor: current,
+      model: slot.draft.model,
       editing: edit?.id,
       primary,
       canStop,
@@ -180,9 +187,13 @@ export function createComposer(deps: {
     return outcome.value;
   };
   const patch = (key: DraftKey, slot: Slot, value: Partial<MessageDraft>) => {
-    const { edit, normal } = slot.draft;
+    const { edit } = slot.draft;
     const next = editor({ ...currentEditor(slot.draft), ...value });
-    write(key, slot, edit ? { normal, edit: { ...next, id: edit.id } } : { normal: next });
+    write(
+      key,
+      slot,
+      edit ? { ...slot.draft, edit: { ...next, id: edit.id } } : { ...slot.draft, normal: next },
+    );
   };
   // A retired controller can still receive an acknowledgement after the pane has remounted.
   const stillCurrent = (key: DraftKey, slot: Slot, captured: Editor) => {
@@ -213,16 +224,15 @@ export function createComposer(deps: {
     const row = "id" in intent ? session?.queue.find(({ id }) => id === intent.id) : undefined;
     switch (intent.kind) {
       case "chooseModel":
-        if (view(key, false).canChooseModel)
-          return run(slot, "pending", async () => {
-            requireAccepted(
-              await deps.agent.setModel({
-                ...intent.choice,
-                ...("session" in key ? { session: key.session } : {}),
-              }),
-            );
-          });
-        return;
+        if (!view(key, false).canChooseModel) return;
+        if ("local" in key) {
+          slot.error = undefined;
+          write(key, slot, { normal: editor(normal), model: intent.choice });
+          return;
+        }
+        return run(slot, "pending", async () => {
+          requireAccepted(await deps.agent.setModel({ ...intent.choice, session: key.session }));
+        });
       case "patch":
         if (current.revision === intent.revision) patch(key, slot, intent.value);
         return;
@@ -292,6 +302,7 @@ export function createComposer(deps: {
             await deps.agent.send({
               ...input,
               ...(session ? { session: session.ref } : {}),
+              ...(!session && slot.draft.model ? { model: slot.draft.model } : {}),
               mode: face.primary === "queue" ? "queue" : "auto",
             }),
           );

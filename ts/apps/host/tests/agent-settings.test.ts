@@ -2,11 +2,58 @@ import { Deferred, Effect, Fiber, Layer } from "effect";
 import { HttpRouter } from "effect/http";
 import { expect, test, vi } from "vite-plus/test";
 import { makeAgentSettingsDoor, type T3SettingsClient } from "../src/engine/agent-settings.ts";
+import type { ProviderRuntime } from "../src/engine/provider-wire.ts";
+import type { ProviderInstallation } from "@pe/agent-contracts/agent-settings";
 import { addPeHttpRoutes, peApiErrorsLayer } from "../src/pe-routes.ts";
 import { httpProblems } from "../src/http-problems.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
 import { contextHeaders } from "./callers.ts";
 import { effectTest, settle } from "./effect-test.ts";
+
+effectTest(
+  "projects Pe Codex setup through install, retry, and update",
+  Effect.fnUntraced(function* () {
+    let source: "pe" | "path" | undefined;
+    let installation: ProviderInstallation | undefined;
+    const port = {
+      list: () => Effect.succeed([]),
+      act: () => Effect.void,
+      installation: () => Effect.die("Pe owns the install state in existing mode"),
+      signIn: () => Effect.succeed(undefined),
+      codexSetup: () => ({ source, installation }),
+    } satisfies ProviderRuntime;
+    const wire = { providerInstances: { codex: { driver: "codex", enabled: true } } };
+    const door = yield* makeAgentSettingsDoor(
+      { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
+      () => port,
+    );
+    const codex = door
+      .read()
+      .pipe(Effect.map((snapshot) => snapshot.providers?.find(({ id }) => id === "codex")));
+
+    expect(yield* codex).toMatchObject({ canInstall: true, canUpdate: false });
+    installation = {
+      phase: "downloading",
+      operationId: "install-attempt",
+      downloadedBytes: 0,
+      totalBytes: null,
+      version: null,
+      installedVersion: null,
+      canRemove: false,
+      message: "Downloading Codex.",
+    };
+    expect(yield* codex).toMatchObject({ installation });
+    installation = { ...installation, phase: "failed", message: "The checksum did not match." };
+    expect(yield* codex).toMatchObject({ canInstall: true, installation });
+    source = "pe";
+    installation = { ...installation, phase: "succeeded", message: "Codex installed." };
+    expect(yield* codex).toMatchObject({ canInstall: false, canUpdate: true, installation });
+    installation = undefined;
+    expect(yield* codex).toMatchObject({ canInstall: false, canUpdate: true });
+    source = "path";
+    expect(yield* codex).toMatchObject({ canInstall: false, canUpdate: false });
+  }),
+);
 
 effectTest(
   "projects only agent settings and round-trips a field update",
@@ -44,6 +91,85 @@ effectTest(
       yield* Effect.flip(door.act({ kind: "field", path: ["defaultTheme"], value: "other" })),
     ).toMatchObject({ _tag: "AgentSettingsRefusal", problem: "invalid-field" });
     expect(client.updateSettings).toHaveBeenCalledTimes(1);
+  }),
+);
+
+effectTest(
+  "stores the gateway through Pe policy and redacts a personal provider key",
+  Effect.fnUntraced(function* () {
+    let override = "";
+    const codex = { driver: "codex", enabled: true };
+    const wire = { providerInstances: { codex } };
+    const updateSettings = vi.fn<T3SettingsClient["updateSettings"]>(
+      ({ providerInstanceMutation }) =>
+        Effect.sync(() => {
+          expect(providerInstanceMutation).toMatchObject({
+            operation: "upsert",
+            instanceId: "codex",
+            instance: { environment: [{ name: "OPENAI_API_KEY", sensitive: true }] },
+          });
+          return {
+            providerInstances: {
+              codex: {
+                ...codex,
+                environment: [{ name: "OPENAI_API_KEY", value: "", valueRedacted: true }],
+              },
+            },
+          };
+        }),
+    );
+    const port = {
+      list: () => Effect.succeed([]),
+      act: () => Effect.void,
+      installation: () => Effect.succeed(undefined),
+      signIn: () => Effect.succeed(undefined),
+      inference: {
+        gateway: () => Effect.sync(() => ({ override, firm: "https://firm.test" })),
+        setGateway: (value) =>
+          Effect.sync(() => {
+            override = value;
+          }),
+        applied: (id) =>
+          id === "codex" ? { gateway: "https://firm.test", credential: "firm-key" } : undefined,
+        pending: () => override !== "",
+      },
+    } satisfies ProviderRuntime;
+    const door = yield* makeAgentSettingsDoor(
+      { getSettings: () => Effect.succeed(wire), updateSettings },
+      () => port,
+    );
+    const changed = yield* door.act({
+      kind: "field",
+      path: ["inferenceGateway"],
+      value: "https://machine.test",
+    });
+    expect(changed.values.inferenceGateway).toBe("https://machine.test");
+    expect(changed.providers?.find(({ id }) => id === "codex")?.inference).toEqual({
+      credential: "firm-key",
+      gateway: "https://firm.test",
+      pending: true,
+    });
+    expect(updateSettings).not.toHaveBeenCalled();
+    expect(
+      yield* Effect.flip(
+        door.act({
+          kind: "set-environment",
+          instanceId: "codex",
+          name: "OPENAI_BASE_URL",
+          value: "https://bypass.test",
+          secret: false,
+        }),
+      ),
+    ).toMatchObject({ problem: "invalid-field" });
+    const result = yield* door.act({
+      kind: "set-environment",
+      instanceId: "codex",
+      name: "openai_api_key",
+      value: "personal-fixture",
+      secret: false,
+    });
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(result)).not.toContain("personal-fixture");
   }),
 );
 

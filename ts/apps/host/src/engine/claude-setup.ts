@@ -1,0 +1,227 @@
+import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { Effect, Fiber, FileSystem, Schema, Stream } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import type { ProviderInstallation, ProviderSignIn } from "@pe/agent-contracts/agent-settings";
+import type { ProviderRuntime } from "./provider-wire.ts";
+
+export const nativeClaudeBin = () => join(homedir(), ".local", "bin");
+
+const installScript = String.raw`
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$installer = Join-Path $env:TEMP ('pea-claude-' + [guid]::NewGuid() + '.ps1')
+try {
+  Invoke-WebRequest -UseBasicParsing -Uri 'https://claude.ai/install.ps1' -OutFile $installer -TimeoutSec 60
+  $LASTEXITCODE = 0
+  & $installer
+  if ($LASTEXITCODE -ne 0) { throw 'Claude Code installer failed.' }
+} finally { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue }
+`;
+
+class ClaudeSetupRefused extends Schema.TaggedError<ClaudeSetupRefused>()(
+  "ClaudeSetupRefused",
+  {},
+) {}
+
+function browserLink(text: string) {
+  for (const match of text.matchAll(/https:\/\/[^\s<>"\u001b]+/g)) {
+    const url = URL.parse(match[0]);
+    if (
+      url &&
+      /(^|\.)(claude\.ai|claude\.com|anthropic\.com)$/.test(url.hostname) &&
+      (url.searchParams.has("state") || url.searchParams.has("code_challenge"))
+    )
+      return url.href;
+  }
+  return undefined;
+}
+
+export const withClaudeSetup = Effect.fn("ProviderRuntime.withClaudeSetup")(function* (
+  runtime: ProviderRuntime,
+  instanceId: string,
+  home: string,
+) {
+  const scope = yield* Effect.scope;
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !/^(ANTHROPIC_|CLAUDE_|CODEX_|OPENAI_)/i.test(key),
+    ),
+  );
+  env.CLAUDE_CONFIG_DIR = home;
+  let installation: ProviderInstallation | undefined;
+  let signIn: ProviderSignIn | undefined;
+  let installFiber: Fiber.Fiber<void> | undefined;
+  let signInFiber: Fiber.Fiber<void> | undefined;
+  const refresh = () =>
+    runtime.act({ kind: "refresh-provider", instanceId }, "claudeAgent").pipe(Effect.ignore);
+  const claude = Effect.gen(function* () {
+    const path = join(nativeClaudeBin(), process.platform === "win32" ? "claude.exe" : "claude");
+    return (yield* fs.exists(path)) ? path : "claude";
+  });
+
+  return {
+    ...runtime,
+    ...(process.platform === "win32" ? { nativeClaude: instanceId } : {}),
+    installation: (id) =>
+      id === instanceId ? Effect.sync(() => installation) : runtime.installation(id),
+    signIn: (id) => (id === instanceId ? Effect.sync(() => signIn) : runtime.signIn(id)),
+    act: Effect.fn("ClaudeSetup.act")(function* (act, driver) {
+      if (act.instanceId !== instanceId) return yield* runtime.act(act, driver);
+      switch (act.kind) {
+        case "install": {
+          if (installFiber || process.platform !== "win32") return yield* new ClaudeSetupRefused();
+          const state: ProviderInstallation = {
+            operationId: randomUUID(),
+            phase: "downloading",
+            downloadedBytes: 0,
+            totalBytes: null,
+            version: null,
+            installedVersion: null,
+            canRemove: false,
+            message: "Running the Claude Code installer.",
+          };
+          installation = state;
+          const command = ChildProcess.make(
+            join(
+              process.env.SystemRoot ?? "C:\\Windows",
+              "System32",
+              "WindowsPowerShell",
+              "v1.0",
+              "powershell.exe",
+            ),
+            [
+              "-NoLogo",
+              "-NoProfile",
+              "-NonInteractive",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-EncodedCommand",
+              Buffer.from(installScript, "utf16le").toString("base64"),
+            ],
+            { env, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+          );
+          installFiber = yield* Effect.gen(function* () {
+            const status = yield* spawner.exitCode(command);
+            if (status !== 0 || !(yield* fs.exists(join(nativeClaudeBin(), "claude.exe"))))
+              return yield* new ClaudeSetupRefused();
+          }).pipe(
+            Effect.timeout("8 minutes"),
+            Effect.onExit((exit) =>
+              Effect.sync(() => {
+                installFiber = undefined;
+                installation =
+                  exit._tag === "Success"
+                    ? { ...state, phase: "succeeded", message: "Claude Code installed." }
+                    : {
+                        ...state,
+                        phase: "failed",
+                        message: "Claude Code installation did not finish.",
+                      };
+              }),
+            ),
+            Effect.ignore,
+            Effect.tap(refresh),
+            Effect.forkIn(scope),
+          );
+          return;
+        }
+        case "cancel-install": {
+          if (!installFiber || installation?.operationId !== act.operationId)
+            return yield* new ClaudeSetupRefused();
+          yield* Fiber.interrupt(installFiber);
+          installation = {
+            ...installation,
+            phase: "cancelled",
+            message: "Installation cancelled.",
+          };
+          return;
+        }
+        case "sign-in": {
+          if (signInFiber) return yield* new ClaudeSetupRefused();
+          const flowId = randomUUID();
+          const state: ProviderSignIn = {
+            flowId,
+            phase: "starting",
+            message: "Opening Claude sign-in.",
+          };
+          signIn = state;
+          signInFiber = yield* Effect.gen(function* () {
+            const handle = yield* spawner.spawn(
+              ChildProcess.make(yield* claude, ["auth", "login"], { env, stdin: "ignore" }),
+            );
+            let tail = "";
+            yield* Effect.all(
+              [
+                handle.all.pipe(
+                  Stream.decodeText(),
+                  Stream.runForEach((chunk) =>
+                    Effect.sync(() => {
+                      if (signIn?.interaction) return;
+                      tail = (tail + chunk).slice(-16384);
+                      const url = browserLink(tail);
+                      if (url)
+                        signIn = {
+                          ...state,
+                          phase: "waiting",
+                          message: "Finish signing in with Claude in your browser.",
+                          interaction: { type: "browser", id: flowId, url, requiresConsent: false },
+                        };
+                    }),
+                  ),
+                ),
+                handle.exitCode.pipe(
+                  Effect.flatMap((code) => (code === 0 ? Effect.void : new ClaudeSetupRefused())),
+                ),
+              ],
+              { concurrency: 2 },
+            );
+          }).pipe(
+            Effect.scoped,
+            Effect.timeout("10 minutes"),
+            Effect.onExit((exit) =>
+              Effect.sync(() => {
+                signInFiber = undefined;
+                signIn =
+                  exit._tag === "Success"
+                    ? { ...state, phase: "succeeded", message: "Signed in with Claude." }
+                    : { ...state, phase: "failed", message: "Claude sign-in did not finish." };
+              }),
+            ),
+            Effect.ignore,
+            Effect.tap(refresh),
+            Effect.forkIn(scope),
+          );
+          return;
+        }
+        case "cancel-sign-in": {
+          if (!signInFiber || signIn?.flowId !== act.flowId) return yield* new ClaudeSetupRefused();
+          yield* Fiber.interrupt(signInFiber);
+          signIn = { flowId: act.flowId, phase: "cancelled", message: "Sign-in cancelled." };
+          return;
+        }
+        case "sign-out": {
+          if (signInFiber) return yield* new ClaudeSetupRefused();
+          const status = yield* spawner
+            .exitCode(
+              ChildProcess.make(yield* claude, ["auth", "logout"], {
+                env,
+                stdin: "ignore",
+                stdout: "ignore",
+                stderr: "ignore",
+              }),
+            )
+            .pipe(Effect.timeout("20 seconds"));
+          if (status !== 0) return yield* new ClaudeSetupRefused();
+          signIn = undefined;
+          return yield* refresh();
+        }
+        default:
+          return yield* runtime.act(act, driver);
+      }
+    }),
+  } satisfies ProviderRuntime;
+});

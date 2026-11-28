@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect";
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import type { T3SettingsClient } from "./agent-settings.ts";
+import { providerRpcs } from "./provider-wire.ts";
 import {
   Attachment,
   ConfigFrame,
@@ -12,6 +13,7 @@ import {
   ShellFrame,
   ShellThread,
   ThreadFrame,
+  WorkspaceProviderCatalog,
 } from "./wire.ts";
 
 const sequence = Schema.optionalKey(Schema.Int);
@@ -29,6 +31,7 @@ class T3SettingsFailure extends Schema.TaggedError<T3SettingsFailure>()("T3Setti
   operation: Schema.Literals(["get", "update"]),
 }) {}
 const rpcs = RpcGroup.make(
+  ...providerRpcs,
   Rpc.make("orchestration.subscribeShell", {
     payload: { afterSequence: sequence },
     success: ShellFrame,
@@ -100,6 +103,17 @@ const rpcs = RpcGroup.make(
     success: ConfigFrame,
     error: wireError,
     stream: true,
+  }),
+  Rpc.make("server.refreshProviders", {
+    // One declaration serves the composer's command catalog (cwd) and the Providers page (fresh).
+    payload: {
+      instanceId: Schema.NonEmptyString,
+      cwd: Schema.optionalKey(Schema.NonEmptyString),
+      fresh: Schema.optionalKey(Schema.Boolean),
+      workspaceSnapshotsOnDemand: Schema.Boolean,
+    },
+    success: WorkspaceProviderCatalog,
+    error: wireError,
   }),
   Rpc.make("server.updateSettings", {
     payload: SettingsUpdate,

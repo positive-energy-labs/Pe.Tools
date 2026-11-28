@@ -31,7 +31,7 @@ SessionView {  // one open conversation
   ref: SessionRef; title: string
   lineage: { root: SessionRef; parent?: SessionRef; parentTitle?: string
     kind?: SessionRow["kind"]; forkedFrom?: { session: SessionRef; message: MessageRef } }
-  model: { provider: string; model: string; instanceId?: string }
+  model: { provider: string; model: string; instanceId?: string; options?: ModelChoice["options"] }
   runs: ReadonlyArray<{ ref: RunRef; phase: RunPhase; startedAt?: DateTime; endedAt?: DateTime; reason?: string }>
   queue: ReadonlyArray<{ id: QueuedRef; text: string }>        // messages waiting behind the active run
   items: ReadonlyArray<Item>                                   // ordered; keyed by ItemRef, stable across updates
@@ -49,7 +49,7 @@ Item =
   | { kind: "notice";    ref: ItemRef; run?: RunRef; text: string }
 
 AgentHandle {  // host acts; each returns one typed outcome, never throws across the wire
-  send(input: { session?: SessionRef; draftRevision: string; text: string; attachments: ReadonlyArray<AssetRef>;
+  send(input: { session?: SessionRef; model?: ModelChoice; draftRevision: string; text: string; attachments: ReadonlyArray<AssetRef>;
                 context: PeContext; mode: "auto" | "queue" | "steer" }): Outcome<{ session: SessionRef; run?: RunRef; queued?: QueuedRef }>
   cancel(input: { session: SessionRef; run?: RunRef }): Outcome<{ stopped: ReadonlyArray<RunRef> }>  // stops the run and its subtree
   fork(input: { session: SessionRef; at?: MessageRef }): Outcome<{ session: SessionRef }>
@@ -63,20 +63,20 @@ RosterAct =
   | { kind: "rename"; title: string } | { kind: "regenerateTitle" }
   | { kind: "autoSettle"; enabled: boolean }
   | { kind: "archive" } | { kind: "restore" }
-ModelChoice = { instanceId: string; model: string }
-AgentModels = { defaultModel?: ModelChoice; models: ReadonlyArray<ModelChoice & { provider: string; label: string; enabled: boolean }> }
+ModelChoice = { instanceId: string; model: string; options?: ReadonlyArray<{ id: string; value: string | boolean }> }
+AgentModels = { defaultModel?: ModelChoice; models: ReadonlyArray<{ instanceId: string; model: string;
+  provider: string; label: string; enabled: boolean; traits?: ReadonlyArray<ModelTrait> }> }
 Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" | "closed" | "unavailable" | "refused"; detail: string }
 ```
 
 - `send` with no `session` creates the thread and sends its first message as one act.
 - The host supplies the parent title from its thread shell feed when available. Delegated and subagent sessions with a parent open from Lineage by the composer and link back to the parent. The sidebar and its search list forks as threads.
-- The `agent-models` reading projects T3's provider catalog and the workspace's saved default. Disabled instances are omitted. The composer groups choices by instance and reads an existing thread's selection from `SessionView.model`.
-- `setModel` writes the T3 project's default when the input omits `session`. With `session`, it writes that T3 thread's selection. A first send without a model points back to the composer picker.
+- The `agent-models` reading projects T3's provider catalog, per-model traits, and the workspace's saved default. Disabled instances are omitted. The composer groups choices by instance and reads an existing thread's selection from `SessionView.model`.
+- `setModel` writes the T3 project's default when the input omits `session`. With `session`, it writes that T3 thread's selection. The composer keeps a new thread's model and traits in its local draft and sends them with the first message. Without a draft choice or a saved default, the first send points back to the picker.
 - `organize` uses `POST /pe/agent-sessions/organize`. Its empty success is encoded as `{ ok: true, value: null }`. The roster feed owns the resulting row, including title changes that arrive after acceptance. The host projects effective snooze and settlement from T3 and republishes when a snooze expires.
 - `autoSettle` on a row says whether the session follows T3's settings. T3's server runs auto-settlement even with Pea as the only client. The settings form exposes the age threshold and merge toggle. A blank age threshold turns off age-based auto-settlement.
 - Export uses `GET /pe/threads/:id/export` to download the session and its Pe receipts as JSON.
-- Owed: model options such as reasoning effort.
-- `mode: "auto"` follows T3's own rule: steer the active run unless steering is blocked, else queue. `PeContext` carries the Pe targets, mentions and Work links of the existing composer, unchanged.
+- `mode: "auto"` follows T3's own rule: steer the active run unless steering is blocked, else queue. `PeContext` carries Pe targets, mentions, Work links, and the selected skill.
 - `cancel` requires the observed run while delivery is busy. A request without a run can stop background or child work while delivery is idle. The host checks the observed state before closing Pe write authority and interrupting T3 (F5).
 - There is no `answer`. The question tool is deleted on every harness (shell ledger, 2026-11-22). A T3 runtime request that asks the person something is refused by the adapter, with a reply telling the model to stop and say what blocks it.
 - `ItemRef`, `MessageRef`, `CallRef`, `QueuedRef` and `AssetRef` are opaque branded strings.
@@ -111,7 +111,9 @@ AssetPort {   // Pe-owned, separate from agent acts
 
 ### Composer
 
-One headless controller in `ts/apps/web/src/chat/composer-controller.ts` with a thin React binding (`use-composer.ts`). The UI sees only `view(key, alternate)` and `dispatch(intent)`. The controller owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, the primary action (send, steer, queue, stop, save), queued edits and promotion. It reads `SessionView` and calls `AgentHandle`. It never mirrors the feed. Chosen over a pure reducer plus binding (design candidate A) because the reducer's binding has to carry act settlement and the save-then-promote sequence, which is policy leaking out of the module. Reopenable.
+One headless controller in `ts/apps/web/src/workbench/composer-controller.ts` with a thin React binding (`use-composer.ts`). The UI sees only `view(key, alternate)` and `dispatch(intent)`. The controller owns per-session drafts with revisions in `sessionStorage`, compare-and-clear on the acknowledged revision, the primary action (send, steer, queue, stop, save), queued edits and promotion. It reads `SessionView` and calls `AgentHandle`. It never mirrors the feed. Chosen over a pure reducer plus binding (design candidate A) because the reducer's binding has to carry act settlement and the save-then-promote sequence, which is policy leaking out of the module. Reopenable.
+
+The `agent-composer-commands` reading scopes slash commands and user-invocable skills to the selected provider instance and Pea workspace. The slash picker inserts `/name ` into the draft. The engine translates a selected skill to the provider's skill token and adds a reference to the Pe context record when a message includes @ mentions. T3 expands that reference into provider input. The Pe session view restores the original draft wording for the transcript and queue.
 
 ## Settings
 

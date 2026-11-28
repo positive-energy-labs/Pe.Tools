@@ -3,15 +3,40 @@ import { join, matchesGlob } from "node:path";
 import { NodeFileSystem } from "@effect/platform-node";
 import { Effect, FileSystem } from "effect";
 import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
+import { peaAgentInstructions } from "@pe/mcps";
 import {
   PE_AGENT_SHELL_VARIABLE,
   T3_CONTEXT_SECRET_VARIABLE,
   T3_PROVIDER_VARIABLE,
 } from "@pe/runtime/context";
-import { expect, vi } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { effectTest } from "./effect-test.ts";
-import { claudeProviderPolicy, registerT3ProviderHomes } from "../src/t3-provider-homes.ts";
+import {
+  claudeProviderPolicy,
+  inferenceCredential,
+  registerT3ProviderHomes,
+} from "../src/t3-provider-homes.ts";
+
+test("credential precedence is independent of gateway routing", () => {
+  for (const gateway of ["", "https://aperture.example.test"]) {
+    for (const subscription of [false, true]) {
+      for (const personalKey of [false, true]) {
+        for (const firmKey of [false, true]) {
+          expect(inferenceCredential({ gateway, subscription, personalKey, firmKey })).toBe(
+            subscription
+              ? "subscription"
+              : personalKey
+                ? "personal-key"
+                : firmKey || gateway
+                  ? "firm-key"
+                  : "none",
+          );
+        }
+      }
+    }
+  }
+});
 
 effectTest(
   "T3-owned provider homes register Pea and project the strict Claude manifest without credentials",
@@ -24,7 +49,8 @@ effectTest(
       const options = {
         codexHome,
         claudeHome,
-        codexAuth: "firm-key",
+        codex: { gateway: "", credential: "firm-key" },
+        claude: { gateway: "", credential: "firm-key" },
         hostBaseUrl: "http://127.0.0.1:4123",
         sourceRoot: dir,
       } as const;
@@ -37,8 +63,19 @@ effectTest(
           fs.readFileString(join(codexHome, "config.toml")),
           fs.readFileString(join(claudeHome, "pea-mcp.json")),
           fs.readFileString(join(claudeHome, "pea-settings.json")),
+          fs.readFileString(join(claudeHome, "pea-posture.txt")),
         ]);
-        const [codex, mcp, settings] = files;
+        const [codex, mcp, settings, claudePosture] = files;
+        expect(codex!.split("\n\n")[0]).toContain(
+          `\ndeveloper_instructions = ${JSON.stringify(peaAgentInstructions)}`,
+        );
+        expect(claudePosture).toBe(peaAgentInstructions);
+        expect(claude.claudeLaunchArgs.match(/--append-system-prompt\S*/g)).toEqual([
+          "--append-system-prompt-file",
+        ]);
+        expect(claude.claudeLaunchArgs).toContain(
+          `--append-system-prompt-file ${JSON.stringify(join(claudeHome, "pea-posture.txt"))}`,
+        );
         expect(codex).toContain("[mcp_servers.pea]");
         const shellPolicy = codex!.split("[shell_environment_policy]")[1]!.split("\n[")[0]!;
         const excluded: string[] = JSON.parse(shellPolicy.match(/^exclude = (.+)$/m)![1]!);
@@ -67,6 +104,28 @@ effectTest(
         expect(files.join("\n")).not.toContain(HOST_CONTEXT_VARIABLE);
         yield* registerT3ProviderHomes(options);
         expect(yield* fs.readFileString(join(codexHome, "config.toml"))).toBe(codex);
+        const gateway = "https://aperture.example.test";
+        for (const [credential, path, key, auth] of [
+          ["firm-key", "/v1", false, false],
+          ["personal-key", "/v1", true, false],
+          ["subscription", "/codex", false, true],
+        ] as const) {
+          yield* registerT3ProviderHomes({
+            ...options,
+            codex: { gateway, credential },
+            claude: { gateway, credential },
+          });
+          const config = yield* fs.readFileString(join(codexHome, "config.toml"));
+          expect(config).toContain(`base_url = "${gateway}${path}"`);
+          expect(config.includes('env_key = "OPENAI_API_KEY"')).toBe(key);
+          expect(config).toContain(`requires_openai_auth = ${auth}`);
+          const claudeSettings = yield* fs.readFileString(join(claudeHome, "pea-settings.json"));
+          expect(JSON.parse(claudeSettings).env).toEqual({
+            ...claudeProviderPolicy.env,
+            ANTHROPIC_BASE_URL: gateway,
+            ...(auth ? { ANTHROPIC_API_KEY: "" } : {}),
+          });
+        }
         yield* fs.writeFileString(join(codexHome, "config.toml"), "# personal config\n");
         expect(yield* Effect.result(registerT3ProviderHomes(options))).toMatchObject({
           _tag: "Failure",

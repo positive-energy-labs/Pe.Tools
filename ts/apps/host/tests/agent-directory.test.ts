@@ -1,6 +1,4 @@
 import { hostState } from "../src/host-ownership.ts";
-import { stateMachine } from "../../../tests/isolated-home/storage.ts";
-import { dirname as storedParent } from "node:path";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { expect, test, vi } from "vite-plus/test";
 import {
@@ -25,7 +23,6 @@ import { bootHost } from "./real-server.ts";
 import { Deferred } from "effect";
 import type { ServiceHostHandle } from "@pe/host-contracts/pe-service-host";
 import { peaAgentInstructions } from "@pe/mcps";
-import * as store from "@pe/host-contracts/kinds";
 
 import { prepareAgentDirectory } from "../src/agent-directory.ts";
 
@@ -43,29 +40,6 @@ const composeHost = () =>
       handle: Deferred.makeUnsafe<ServiceHostHandle>(),
     },
   });
-
-test("host preparation continues after an instructions write failure and posts one notice", () => {
-  mkdirSync(hostState().agent, { recursive: true });
-  writeFileSync(instructions(), "outdated instructions");
-  const writeState = store.writeState;
-  const write = vi.spyOn(store, "writeState").mockImplementation((path, bytes) => {
-    if (path.path === instructions()) throw Error("locked file");
-    return writeState(path, bytes);
-  });
-  const log = vi.spyOn(console, "error").mockImplementation(() => {});
-  try {
-    expect(composeHost).not.toThrow();
-    const notices = store
-      .notices(stateMachine(storedParent(hostState().notices)))
-      .filter((n) => n.path === instructions());
-    expect(notices).toHaveLength(1);
-    expect(notices[0]!.reason).toContain("locked file");
-    expect(log).toHaveBeenCalledOnce();
-  } finally {
-    write.mockRestore();
-    log.mockRestore();
-  }
-});
 
 test.each(["directory", "file"])("host start refuses a .git %s above the override home", (kind) => {
   const home = process.env.PE_TOOLS_PRODUCT_HOME!;
@@ -100,26 +74,7 @@ test("dev override refuses a junction into a checkout", () => {
   }
 });
 
-test("instructions replacement uses the atomic write door", () => {
-  mkdirSync(hostState().agent, { recursive: true });
-  writeFileSync(instructions(), "old bytes");
-  const write = vi.spyOn(store, "writeState");
-  try {
-    prepareAgentDirectory();
-    expect(write).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({
-        path: instructions(),
-        kind: expect.objectContaining({ at: "state" }),
-      }),
-      peaAgentInstructions,
-    );
-    expect(readFileSync(instructions(), "utf8")).toBe(peaAgentInstructions);
-  } finally {
-    write.mockRestore();
-  }
-});
-
-test("host starts under a plain temporary override home and writes instructions without bootstrap", async () => {
+test("host starts under a plain temporary override home and prepares the agent folder without bootstrap", async () => {
   rmSync(dirname(hostState().agent), { recursive: true, force: true });
   expect(existsSync(instructions())).toBe(false);
   const host = await bootHost();
@@ -128,31 +83,32 @@ test("host starts under a plain temporary override home and writes instructions 
     expect(response.status).toBe(200);
     await response.arrayBuffer();
     expect(existsSync(hostState().agent)).toBe(true);
-    expect(readFileSync(instructions(), "utf8")).toBe(peaAgentInstructions);
+    expect(existsSync(instructions())).toBe(false);
   } finally {
     await host.close();
   }
 }, 30_000);
 
-test("host start replaces stale instructions through the atomic state store", () => {
+test("host start removes the kernel copy an earlier host wrote", () => {
   mkdirSync(hostState().agent, { recursive: true });
-  writeFileSync(instructions(), "outdated instructions");
+  writeFileSync(instructions(), peaAgentInstructions);
   composeHost();
-  expect(readFileSync(instructions(), "utf8")).toBe(peaAgentInstructions);
+  expect(existsSync(instructions())).toBe(false);
 });
 
-test("host start leaves matching instructions untouched", () => {
-  writeFileSync(instructions(), peaAgentInstructions);
+test("host start keeps the person's own AGENTS.md", () => {
+  mkdirSync(hostState().agent, { recursive: true });
+  writeFileSync(instructions(), "# My agent notes");
   const past = new Date("2000-01-01T00:00:00Z");
   utimesSync(instructions(), past, past);
   const before = statSync(instructions());
   composeHost();
   expect(statSync(instructions()).mtimeMs).toBe(before.mtimeMs);
-  expect(readFileSync(instructions(), "utf8")).toBe(peaAgentInstructions);
+  expect(readFileSync(instructions(), "utf8")).toBe("# My agent notes");
 });
 
 test.each([undefined, "", "   "])(
-  "dev host start with override %s accepts its checkout-owned default and writes instructions",
+  "dev host start with override %s accepts its checkout-owned default",
   (override) => {
     const checkout = mkdtempSync(join(process.env.PE_TEST_HOME_ROOT!, "dev-checkout-"));
     mkdirSync(join(checkout, ".git"));
@@ -168,7 +124,7 @@ test.each([undefined, "", "   "])(
       expect(hostOwnership.lane).toBe("dev");
       expect(agent).toBe(join(checkout, ".artifacts", "pe-tools", "state", "Agent"));
       composeHost();
-      expect(readFileSync(join(agent, "AGENTS.md"), "utf8")).toBe(peaAgentInstructions);
+      expect(existsSync(agent)).toBe(true);
     } finally {
       Object.defineProperty(hostOwnership, "rootPath", { value: priorRoot, configurable: true });
       content.mockRestore();

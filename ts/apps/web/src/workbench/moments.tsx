@@ -41,7 +41,7 @@ import { ActionLine, ProposedLine } from "./record-lines";
 import { Button } from "@pe/kit/lang/button";
 import { annotation } from "#/components/anatomy";
 import { PressContent } from "@pe/kit/anatomy/press-content";
-import { FileChip, MentionChip } from "@pe/kit/lang/chip";
+import { FactChip, FileChip, MentionChip } from "@pe/kit/lang/chip";
 import { mentionWord } from "#/workbench/mention-kind";
 import { isPdf, openPdf } from "./open-pdf";
 import { Thumbnail } from "./thumbnail";
@@ -270,6 +270,7 @@ function UserMoment({ message, head }: { message: ChatMessage; head: ReactNode }
   const attachments = message.parts.flatMap((part) =>
     part.type === "image" || part.type === "file" ? [part] : [],
   );
+  const command = /^(\/[\w:.-]+)(?:\s+([\s\S]*))?$/.exec(text);
   return (
     <ConversationBody role="user">
       {head}
@@ -299,7 +300,18 @@ function UserMoment({ message, head }: { message: ChatMessage; head: ReactNode }
           </div>
         ) : null}
 
-        {text ? <MessageBubble>{text}</MessageBubble> : null}
+        {text ? (
+          <MessageBubble>
+            {command ? (
+              <span className="inline-flex flex-wrap items-baseline gap-1.5">
+                <FactChip title={`Command ${command[1]}`}>{command[1]}</FactChip>
+                {command[2] ? <span>{command[2]}</span> : null}
+              </span>
+            ) : (
+              text
+            )}
+          </MessageBubble>
+        ) : null}
       </div>
     </ConversationBody>
   );

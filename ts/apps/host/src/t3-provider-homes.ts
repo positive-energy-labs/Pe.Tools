@@ -8,6 +8,7 @@ import {
 import { checkoutLayout, sourceRootVariable } from "@pe/host-contracts/service-identity";
 import { firmHome } from "@pe/host-contracts/product-paths";
 import { generatedKind, writeGenerated } from "@pe/host-contracts/kinds";
+import { peaAgentInstructions } from "@pe/mcps";
 import { hostOwnership } from "./host-ownership.ts";
 import {
   PE_AGENT_SHELL_VARIABLE,
@@ -102,6 +103,44 @@ const header = "# Pea-managed T3 provider home";
 const codexConfigKind = generatedKind(["config.toml"]);
 const claudeConfigKind = generatedKind(["pea-mcp.json"]);
 const claudeSettingsKind = generatedKind(["pea-settings.json"]);
+const claudePostureKind = generatedKind(["pea-posture.txt"]);
+export type InferenceCredential = "subscription" | "personal-key" | "firm-key" | "none";
+export type InferenceRoute = {
+  gateway: string;
+  credential: InferenceCredential;
+};
+
+export function inferenceCredential(input: {
+  subscription: boolean;
+  personalKey: boolean;
+  firmKey: boolean;
+  gateway: string;
+}): InferenceCredential {
+  if (input.subscription) return "subscription";
+  if (input.personalKey) return "personal-key";
+  if (input.gateway || input.firmKey) return "firm-key";
+  return "none";
+}
+
+function codexProvider({ gateway, credential }: InferenceRoute) {
+  if (!gateway && (credential === "none" || credential === "subscription")) return [];
+  const subscription = credential === "subscription";
+  const key = credential === "personal-key" || (!gateway && credential === "firm-key");
+  const id = subscription ? "aperture-chatgpt" : gateway ? "aperture" : "openai-key";
+  const base = gateway
+    ? `${gateway}/${subscription ? "codex" : "v1"}`
+    : "https://api.openai.com/v1";
+  return [
+    `model_provider = "${id}"`,
+    "",
+    `[model_providers.${id}]`,
+    `name = "${gateway ? "Aperture" : "OpenAI"}"`,
+    `base_url = ${JSON.stringify(base)}`,
+    ...(key ? ['env_key = "OPENAI_API_KEY"'] : []),
+    `requires_openai_auth = ${subscription}`,
+    'wire_api = "responses"',
+  ];
+}
 class ProviderHomeOccupied extends Schema.TaggedError<ProviderHomeOccupied>()(
   "ProviderHomeOccupied",
   {
@@ -116,7 +155,8 @@ class ProviderHomeWriteFailed extends Schema.TaggedError<ProviderHomeWriteFailed
 export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(function* (input: {
   codexHome: string;
   claudeHome: string;
-  codexAuth: "firm-key" | "personal";
+  codex: InferenceRoute;
+  claude: InferenceRoute;
   sourceRoot: string | null;
   hostBaseUrl: string;
 }) {
@@ -126,6 +166,7 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
   const codexConfig = codexConfigKind.in(input.codexHome);
   const claudeConfig = claudeConfigKind.in(input.claudeHome);
   const claudeSettings = claudeSettingsKind.in(input.claudeHome);
+  const claudePosture = claudePostureKind.in(input.claudeHome);
   const existing = yield* fs
     .readFileString(codexConfig.path)
     .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
@@ -136,17 +177,9 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
 
   const toml = [
     header,
-    ...(input.codexAuth === "firm-key"
-      ? [
-          'model_provider = "openai-key"',
-          "",
-          "[model_providers.openai-key]",
-          'name = "OpenAI"',
-          'base_url = "https://api.openai.com/v1"',
-          'env_key = "OPENAI_API_KEY"',
-          'wire_api = "responses"',
-        ]
-      : []),
+    `developer_instructions = ${JSON.stringify(peaAgentInstructions)}`,
+    'cli_auth_credentials_store = "file"',
+    ...codexProvider(input.codex),
     "",
     "[shell_environment_policy]",
     'exclude = ["PE_T3_*", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]',
@@ -176,13 +209,20 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
   };
   const claudePolicy = {
     ...claudeProviderPolicy.settings,
-    env: claudeProviderPolicy.env,
+    env: {
+      ...claudeProviderPolicy.env,
+      ...(input.claude.gateway ? { ANTHROPIC_BASE_URL: input.claude.gateway } : {}),
+      // Claude's explicit settings override its inherited API key, preserving the saved
+      // instance secret for the next time the user signs out.
+      ...(input.claude.credential === "subscription" ? { ANTHROPIC_API_KEY: "" } : {}),
+    },
   };
   yield* Effect.try({
     try: () => {
       writeGenerated(codexConfig, toml);
       writeGenerated(claudeConfig, JSON.stringify(claudeMcp, null, 2));
       writeGenerated(claudeSettings, JSON.stringify(claudePolicy, null, 2));
+      writeGenerated(claudePosture, peaAgentInstructions);
     },
     catch: (cause) =>
       new ProviderHomeWriteFailed({
@@ -202,6 +242,9 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
       JSON.stringify(claudeSettings.path),
       "--setting-sources",
       "project,local",
+      // T3 folds the file into the SDK's system prompt append. Only the path goes in launch args.
+      "--append-system-prompt-file",
+      JSON.stringify(claudePosture.path),
       "--tools",
       claudeProviderPolicy.tools.join(","),
     ].join(" "),

@@ -1,5 +1,11 @@
 import { Schema } from "effect";
-import { AssetRef, PeContext, RunPhase, SessionRef } from "@pe/agent-contracts/pea-session";
+import {
+  AssetRef,
+  ModelOption,
+  PeContext,
+  RunPhase,
+  SessionRef,
+} from "@pe/agent-contracts/pea-session";
 
 const id = Schema.NonEmptyString;
 const nullableId = Schema.NullOr(id);
@@ -37,17 +43,73 @@ export const ContextRecord = Schema.Struct({
 });
 const context = Schema.Struct({ records: Schema.Array(Schema.Unknown) });
 
-export const ModelSelection = Schema.Struct({ instanceId: id, model: id });
+// The pinned sidecar expands an unknown context record only when its text contains this reference.
+export const contextReference = (contextId: string) =>
+  `[Pea context](t3-context://v1/pea-context/${contextId})`;
+
+export const ModelSelection = Schema.Struct({
+  instanceId: id,
+  model: id,
+  options: optional(Schema.Array(ModelOption)),
+});
+const optionBase = { id, label: Schema.String };
+const OptionDescriptor = Schema.Union([
+  Schema.Struct({
+    ...optionBase,
+    type: Schema.Literal("select"),
+    currentValue: optional(id),
+    options: Schema.Array(
+      Schema.Struct({ id, label: Schema.String, isDefault: optional(Schema.Boolean) }),
+    ),
+  }),
+  Schema.Struct({
+    ...optionBase,
+    type: Schema.Literal("boolean"),
+    currentValue: optional(Schema.Boolean),
+  }),
+]);
+export const ProviderModel = Schema.Struct({
+  slug: id,
+  name: id,
+  capabilities: optional(
+    Schema.NullOr(Schema.Struct({ optionDescriptors: optional(Schema.Array(OptionDescriptor)) })),
+  ),
+});
+const SlashCommand = Schema.Struct({ name: id, description: optional(Schema.String) });
+const Skill = Schema.Struct({
+  ...SlashCommand.fields,
+  shortDescription: optional(Schema.String),
+  enabled: Schema.Boolean,
+  userInvocable: optional(Schema.Boolean),
+  userInvocationOnly: optional(Schema.Boolean),
+});
 const Providers = Schema.Array(
   Schema.Struct({
     instanceId: id,
     displayName: optional(id),
     enabled: Schema.Boolean,
     availability: optional(Schema.Literals(["available", "unavailable"])),
-    models: Schema.Array(Schema.Struct({ slug: id, name: id })),
+    models: Schema.Array(ProviderModel),
   }),
 );
 const ProviderCatalog = Schema.Struct({ providers: Providers });
+export const WorkspaceProviderCatalog = Schema.Struct({
+  providers: Schema.Array(
+    Schema.Struct({
+      instanceId: id,
+      workspaceSnapshots: optional(
+        Schema.Array(
+          Schema.Struct({
+            cwd: id,
+            slashCommands: Schema.Array(SlashCommand),
+            slashCommandsPending: optional(Schema.Boolean),
+            skills: Schema.Array(Skill),
+          }),
+        ),
+      ),
+    }),
+  ),
+});
 export const ConfigFrame = Schema.Union([
   Schema.Struct({ type: Schema.Literal("snapshot"), config: ProviderCatalog }),
   Schema.Struct({ type: Schema.Literal("providerStatuses"), payload: ProviderCatalog }),

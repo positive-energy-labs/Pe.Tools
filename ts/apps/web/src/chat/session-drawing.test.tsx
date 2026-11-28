@@ -53,7 +53,34 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
   const alternate = { instanceId: "instance-two", model: "other-model" };
   const models: AgentModels["models"] = [
     { ...original, provider: "First instance", label: "First model", enabled: true },
-    { ...alternate, provider: "Other instance", label: "Other model", enabled: true },
+    {
+      ...alternate,
+      provider: "Other instance",
+      label: "Other model",
+      enabled: true,
+      traits: [
+        {
+          kind: "select",
+          id: "effort",
+          label: "Effort",
+          defaultValue: "low",
+          choices: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" },
+          ],
+        },
+        {
+          kind: "select",
+          id: "tier",
+          label: "Service Tier",
+          defaultValue: "default",
+          choices: [
+            { id: "default", label: "Standard" },
+            { id: "fast", label: "Fast" },
+          ],
+        },
+      ],
+    },
     {
       instanceId: "instance-three",
       model: "disabled-model",
@@ -62,7 +89,7 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
       enabled: false,
     },
   ];
-  let defaultModel = original;
+  const defaultModel = original;
   const children = [
     { ref: child, title: "Duct study", phase: "running", kind: "subagent" },
     { ref: SessionRef.make("sizing"), title: "Sizing", phase: "completed", kind: "delegated" },
@@ -132,6 +159,18 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
       accept({ key, kind: "snapshot", value: encode(sessions.get(request.session)!) });
     if (request.kind === "agent-models")
       accept({ key, kind: "snapshot", value: { defaultModel, models } });
+    if (request.kind === "agent-composer-commands")
+      accept({
+        key,
+        kind: "snapshot",
+        value:
+          request.instanceId === alternate.instanceId
+            ? [
+                { kind: "skill", name: "fixture-review", description: "Review the fixture" },
+                { kind: "command", name: "compact" },
+              ]
+            : [],
+      });
     return () => {
       listeners.delete(accept);
     };
@@ -147,15 +186,10 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
   };
   door.mockImplementation(async (id: string, { body }) => {
     if (id === "agent-session.set-model" && body.session) {
-      publish({ model: { provider: "fixture", ...alternate } });
-      return { ok: true, value: alternate };
-    }
-    if (id === "agent-session.set-model") {
-      defaultModel = body;
-      const key = readingKey({ kind: "agent-models" });
-      for (const accept of subscribers.get(key) ?? [])
-        accept({ key, kind: "snapshot", value: { defaultModel, models } });
-      return { ok: true, value: defaultModel };
+      const { session, ...choice } = body;
+      expect(session).toBe(parent);
+      publish({ model: { provider: "fixture", ...choice } });
+      return { ok: true, value: choice };
     }
     if (id === "agent-session.send" && body.mode === "auto") {
       publish({
@@ -317,14 +351,39 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     await waitFor(() => expect(picker().textContent).toContain("First model"));
     fireEvent.click(picker());
     fireEvent.click(await screen.findByRole("option", { name: /Other model/ }));
-    expect(door).toHaveBeenCalledWith("agent-session.set-model", { body: alternate });
     await waitFor(() => expect(picker().textContent).toContain("Other model"));
+    fireEvent.click(screen.getByRole("button", { name: /Choose effort, current Low/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "High" }));
+    fireEvent.click(screen.getByRole("button", { name: /current not fast/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "fast" }));
+    const newMessage = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    fireEvent.change(newMessage, { target: { value: "/review" } });
+    await screen.findByRole("option", { name: "/fixture-review" });
+    expect(screen.queryByRole("option", { name: "/compact" })).toBeNull();
+    fireEvent.keyDown(newMessage, { key: "Tab" });
+    expect(newMessage.value).toBe("/fixture-review ");
+    fireEvent.keyDown(newMessage, { key: "Enter" });
+    await waitFor(() =>
+      expect(door).toHaveBeenLastCalledWith("agent-session.send", {
+        body: expect.objectContaining({
+          text: "/fixture-review",
+          context: expect.objectContaining({ skill: "fixture-review" }),
+          model: {
+            ...alternate,
+            options: [
+              { id: "effort", value: "high" },
+              { id: "tier", value: "fast" },
+            ],
+          },
+        }),
+      }),
+    );
     expect(door.mock.calls.map(([id]) => id)).toEqual([
       "agent-session.set-model",
       "agent-session.send",
       "agent-session.send",
       "agent-session.edit-queued",
-      "agent-session.set-model",
+      "agent-session.send",
     ]);
   } finally {
     act(cleanup);

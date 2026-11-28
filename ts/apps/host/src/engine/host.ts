@@ -11,6 +11,7 @@ import {
   AgentModels,
   CancelInput,
   CancelOutcome,
+  ComposerCommands,
   EditQueuedInput,
   ForkInput,
   ForkOutcome,
@@ -33,6 +34,7 @@ const encodeRoster = Schema.encodeSync(Schema.Array(SessionRow));
 const encodeView = Schema.encodeSync(SessionView);
 const encodeItem = Schema.encodeSync(SessionItemUpdate);
 const encodeModels = Schema.encodeSync(AgentModels);
+const encodeCommands = Schema.encodeSync(ComposerCommands);
 
 export function observeEngine(
   engine: SessionEnginePort | undefined,
@@ -42,7 +44,8 @@ export function observeEngine(
   if (
     request.kind !== "agent-sessions" &&
     request.kind !== "agent-session" &&
-    request.kind !== "agent-models"
+    request.kind !== "agent-models" &&
+    request.kind !== "agent-composer-commands"
   )
     return;
   const key = readingKey(request);
@@ -64,6 +67,14 @@ export function observeEngine(
         "error" in result
           ? { key, kind: "failure", error: result.error }
           : { key, kind: "snapshot", value: encodeModels(result) },
+      ),
+    );
+  if (request.kind === "agent-composer-commands")
+    return engine.observeCommands(request.instanceId, (result) =>
+      publish(
+        "error" in result
+          ? { key, kind: "failure", error: result.error }
+          : { key, kind: "snapshot", value: encodeCommands(result) },
       ),
     );
   return engine.observeSession(request.session, (result) => {

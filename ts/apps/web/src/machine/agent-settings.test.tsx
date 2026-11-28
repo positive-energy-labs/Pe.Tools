@@ -4,7 +4,8 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { agentSettingsSpecSchema } from "@pe/agent-contracts/agent-settings";
 import { Schema } from "effect";
 import generated from "../../../host/src/engine/agent-settings.generated.json";
-import { AgentSettingsForm } from "./agent-settings";
+import { AgentSettingsForm } from "./settings-fields";
+import { ProviderSettings } from "./provider-settings";
 
 afterEach(cleanup);
 
@@ -51,15 +52,24 @@ test("renders the checked-in settings projection and submits a checkbox edit fro
 test("shows annotated choices and a write-only password for a provider instance", async () => {
   const spec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
   const view = render(
-    <AgentSettingsForm
+    <ProviderSettings
       snapshot={{
         spec,
         values: {},
-        instances: [
+        instances: [],
+        providers: [
           {
             id: "office",
             driver: "antigravity",
-            label: "Office",
+            label: "Antigravity",
+            displayName: "Office",
+            status: "Sign-in required",
+            enabled: true,
+            canInstall: true,
+            canUpdate: false,
+            canSignIn: true,
+            canSignOut: false,
+            environment: [{ name: "API_TOKEN", secret: true }],
             values: {
               authMethod: "gemini-api-key",
               apiKey: true,
@@ -68,10 +78,10 @@ test("shows annotated choices and a write-only password for a provider instance"
         ],
       }}
       apply={async () => {}}
+      disabled={false}
     />,
   );
-  fireEvent.click(view.getByRole("button", { name: "Agent settings section" }));
-  fireEvent.click(await view.findByText("Antigravity · Office"));
+  expect(view.getByRole("button", { name: "Office" }).getAttribute("aria-pressed")).toBe("true");
   expect(view.getByRole("button", { name: "Sign-in method" }).textContent).toContain(
     "Gemini API key",
   );
@@ -80,6 +90,7 @@ test("shows annotated choices and a write-only password for a provider instance"
   expect(secret.type).toBe("password");
   expect(secret.value).toBe("");
   expect(secret.placeholder).toBe("Configured");
+  expect(view.getByLabelText("Value for API_TOKEN")).toHaveProperty("value", "");
   expect(view.queryByText("GCP project")).toBeNull();
   expect(view.queryByText("Custom Models")).toBeNull();
 });
