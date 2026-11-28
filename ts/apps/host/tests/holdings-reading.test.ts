@@ -75,6 +75,15 @@ function fixture(count = 7) {
   });
   return { machine, session, request };
 }
+test("holdings refuses a duplicate key in a different process", () => {
+  const { machine, session, request } = fixture();
+  const other = machineFixture([{ session: "s2", documents: null }]).revit.sessions![0]!;
+  Object.assign(other, { documents: session.documents, documentsLeg: session.documentsLeg });
+  Object.assign(other.row, { process: { pid: 2, processStartUtc: request.processStartUtc } });
+  Object.assign(machine.revit, { sessions: [session, other] });
+  expect(readHoldings(machine, request)).toMatchObject({ state: "refused", code: "ambiguous" });
+});
+
 test("exact holdings pages cover every element once, survive observation ticks and reject changed content or targets", () => {
   const f = fixture();
   const ids: number[] = [];

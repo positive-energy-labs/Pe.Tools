@@ -6,7 +6,16 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
   const refuse = (code: string, detail: string) => ({ state: "refused" as const, code, detail });
   if (machine.legs.sessions?.error || !machine.legs.sessions?.observedAtUtc)
     return refuse("holdings.sessions-unavailable", "Session census is unread or failed.");
-  const matches = (machine.revit.sessions ?? []).filter(({ row }) =>
+  const sessions = machine.revit.sessions ?? [];
+  const open = sessions.flatMap((session) =>
+    session.documentsLeg.observedAtUtc && !session.documentsLeg.error
+      ? (session.documents ?? [])
+          .filter((doc) => doc.key === request.key)
+          .map((document) => ({ session, document }))
+      : [],
+  );
+  if (open.length > 1) return refuse("ambiguous", "Several open documents hold this key.");
+  const matches = sessions.filter(({ row }) =>
     "id" in request.session
       ? "id" in row && row.id === request.session.id
       : "process" in row && row.process?.pid === request.session.pid,
@@ -35,15 +44,10 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
       "holdings.documents-unavailable",
       "Open-document observation is unread or failed.",
     );
-  // The request names the document by key. The SDK's holdings rows carry only its open id, so the
-  // roster row joins them; a key held by no row or several is not one exact document.
-  const open = session.documents.filter((doc) => doc.key === request.key);
-  if (open.length !== 1)
-    return refuse(
-      "holdings.document-missing",
-      open.length ? "Several open documents hold this key." : "This document is not open.",
-    );
-  const openId = open[0]!.openId;
+  const held = open[0];
+  if (!held || held.session !== session)
+    return refuse("holdings.document-missing", "This document is not open in the named session.");
+  const openId = held.document.openId;
   if (!session.holdingsLeg.observedAtUtc || session.holdingsLeg.error || session.holdings === null)
     return refuse(
       "holdings.unavailable",
