@@ -73,14 +73,16 @@ export type Value = typeof decoder.Type;
 export namespace Op1request {
 namespace Decoded {
 
-
-const codec = Schema.Struct({ "acquisitionId": Schema.String, "releaseId": Schema.String, "expectedOpenId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "discard": Schema.optionalKey(Schema.Boolean) }).annotate({ "title": "TemporaryDocumentReleaseRequest", "description": "Unchanged is the automatic cleanup policy. Discard requires an explicit decision." });
+const DocumentOpenFence = Schema.Struct({ "incarnationId": Schema.String, "openId": Schema.String, "keyEpoch": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "identifier": "DocumentOpenFence" });
+const TemporaryDocumentRef = Schema.Struct({ "key": Schema.String, "fence": DocumentOpenFence }).annotate({ "identifier": "TemporaryDocumentRef" });
+const codec = Schema.Struct({ "acquisitionId": Schema.String, "releaseId": Schema.String, "expectedFence": TemporaryDocumentRef, "discard": Schema.optionalKey(Schema.Boolean) }).annotate({ "title": "TemporaryDocumentReleaseRequest", "description": "Unchanged is the automatic cleanup policy. Discard requires an explicit decision." });
 export const decoder = strictDecoder(codec);
 }
 export const decoder = Decoded.decoder;
 namespace WireTypes {
-
-export type Root = { readonly "acquisitionId": string, readonly "releaseId": string, readonly "expectedOpenId"?: null | string, readonly "discard"?: boolean };
+type DocumentOpenFence = { readonly "incarnationId": string, readonly "openId": string, readonly "keyEpoch": number };
+type TemporaryDocumentRef = { readonly "key": string, readonly "fence": DocumentOpenFence };
+export type Root = { readonly "acquisitionId": string, readonly "releaseId": string, readonly "expectedFence": TemporaryDocumentRef, readonly "discard"?: boolean };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
@@ -89,18 +91,21 @@ export type Value = typeof decoder.Type;
 export namespace Op1response {
 namespace Decoded {
 
-const TemporaryDocumentRef = Schema.Struct({ "session": Schema.String, "openId": Schema.String }).annotate({ "identifier": "TemporaryDocumentRef" });
-const codec = Schema.Struct({ "acquisitionId": Schema.String, "status": Schema.String, "document": Schema.optionalKey(Schema.Union([Schema.Null, TemporaryDocumentRef], { mode: "oneOf" })), "recoveryId": Schema.String, "detail": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "recordedOpenId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "recordedStatus": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "TemporaryDocumentData" });
+const DocumentOpenFence = Schema.Struct({ "incarnationId": Schema.String, "openId": Schema.String, "keyEpoch": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "identifier": "DocumentOpenFence" });
+const TemporaryDocumentRef = Schema.Struct({ "key": Schema.String, "fence": DocumentOpenFence }).annotate({ "identifier": "TemporaryDocumentRef" });
+const codec = Schema.Struct({ "acquisitionId": Schema.String, "status": Schema.String, "document": Schema.optionalKey(Schema.Union([Schema.Null, TemporaryDocumentRef], { mode: "oneOf" })), "recoveryId": Schema.String, "detail": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "recordedStatus": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "TemporaryDocumentData" });
 export const decoder = strictDecoder(codec);
 export const definitions = {
+  ["DocumentOpenFence"]: strictDecoder(DocumentOpenFence),
   ["TemporaryDocumentRef"]: strictDecoder(TemporaryDocumentRef),
 } as const;
 }
 export const decoder = Decoded.decoder;
 export const definitions = Decoded.definitions;
 namespace WireTypes {
-type TemporaryDocumentRef = { readonly "session": string, readonly "openId": string };
-export type Root = { readonly "acquisitionId": string, readonly "status": string, readonly "document"?: null | TemporaryDocumentRef, readonly "recoveryId": string, readonly "detail"?: null | string, readonly "recordedOpenId"?: null | string, readonly "recordedStatus"?: null | string };
+type DocumentOpenFence = { readonly "incarnationId": string, readonly "openId": string, readonly "keyEpoch": number };
+type TemporaryDocumentRef = { readonly "key": string, readonly "fence": DocumentOpenFence };
+export type Root = { readonly "acquisitionId": string, readonly "status": string, readonly "document"?: null | TemporaryDocumentRef, readonly "recoveryId": string, readonly "detail"?: null | string, readonly "recordedStatus"?: null | string };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
@@ -125,18 +130,21 @@ export type Value = typeof decoder.Type;
 export namespace Op2response {
 namespace Decoded {
 
-const TemporaryDocumentRef = Schema.Struct({ "session": Schema.String, "openId": Schema.String }).annotate({ "identifier": "TemporaryDocumentRef" });
-const codec = Schema.Struct({ "acquisitionId": Schema.String, "status": Schema.String, "document": Schema.optionalKey(Schema.Union([Schema.Null, TemporaryDocumentRef], { mode: "oneOf" })), "recoveryId": Schema.String, "detail": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "recordedOpenId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "recordedStatus": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "TemporaryDocumentData" });
+const DocumentOpenFence = Schema.Struct({ "incarnationId": Schema.String, "openId": Schema.String, "keyEpoch": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "identifier": "DocumentOpenFence" });
+const TemporaryDocumentRef = Schema.Struct({ "key": Schema.String, "fence": DocumentOpenFence }).annotate({ "identifier": "TemporaryDocumentRef" });
+const codec = Schema.Struct({ "acquisitionId": Schema.String, "status": Schema.String, "document": Schema.optionalKey(Schema.Union([Schema.Null, TemporaryDocumentRef], { mode: "oneOf" })), "recoveryId": Schema.String, "detail": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "recordedStatus": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "TemporaryDocumentData" });
 export const decoder = strictDecoder(codec);
 export const definitions = {
+  ["DocumentOpenFence"]: strictDecoder(DocumentOpenFence),
   ["TemporaryDocumentRef"]: strictDecoder(TemporaryDocumentRef),
 } as const;
 }
 export const decoder = Decoded.decoder;
 export const definitions = Decoded.definitions;
 namespace WireTypes {
-type TemporaryDocumentRef = { readonly "session": string, readonly "openId": string };
-export type Root = { readonly "acquisitionId": string, readonly "status": string, readonly "document"?: null | TemporaryDocumentRef, readonly "recoveryId": string, readonly "detail"?: null | string, readonly "recordedOpenId"?: null | string, readonly "recordedStatus"?: null | string };
+type DocumentOpenFence = { readonly "incarnationId": string, readonly "openId": string, readonly "keyEpoch": number };
+type TemporaryDocumentRef = { readonly "key": string, readonly "fence": DocumentOpenFence };
+export type Root = { readonly "acquisitionId": string, readonly "status": string, readonly "document"?: null | TemporaryDocumentRef, readonly "recoveryId": string, readonly "detail"?: null | string, readonly "recordedStatus"?: null | string };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;
@@ -1541,18 +1549,21 @@ export type Value = typeof decoder.Type;
 export namespace Op24response {
 namespace Decoded {
 
-const TemporaryDocumentRef = Schema.Struct({ "session": Schema.String, "openId": Schema.String }).annotate({ "identifier": "TemporaryDocumentRef" });
-const codec = Schema.Struct({ "acquisitionId": Schema.String, "status": Schema.String, "document": Schema.optionalKey(Schema.Union([Schema.Null, TemporaryDocumentRef], { mode: "oneOf" })), "recoveryId": Schema.String, "detail": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "recordedOpenId": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "recordedStatus": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "TemporaryDocumentData" });
+const DocumentOpenFence = Schema.Struct({ "incarnationId": Schema.String, "openId": Schema.String, "keyEpoch": Schema.Number.annotate({ "format": "int32" }).check(Schema.isInt().annotate({ "expected": "an integer" })).check(Schema.isGreaterThanOrEqualTo(-2147483648).annotate({ "expected": "a value greater than or equal to -2147483648" })).check(Schema.isLessThanOrEqualTo(2147483647).annotate({ "expected": "a value less than or equal to 2147483647" })) }).annotate({ "identifier": "DocumentOpenFence" });
+const TemporaryDocumentRef = Schema.Struct({ "key": Schema.String, "fence": DocumentOpenFence }).annotate({ "identifier": "TemporaryDocumentRef" });
+const codec = Schema.Struct({ "acquisitionId": Schema.String, "status": Schema.String, "document": Schema.optionalKey(Schema.Union([Schema.Null, TemporaryDocumentRef], { mode: "oneOf" })), "recoveryId": Schema.String, "detail": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])), "recordedStatus": Schema.optionalKey(Schema.Union([Schema.Null, Schema.String])) }).annotate({ "title": "TemporaryDocumentData" });
 export const decoder = strictDecoder(codec);
 export const definitions = {
+  ["DocumentOpenFence"]: strictDecoder(DocumentOpenFence),
   ["TemporaryDocumentRef"]: strictDecoder(TemporaryDocumentRef),
 } as const;
 }
 export const decoder = Decoded.decoder;
 export const definitions = Decoded.definitions;
 namespace WireTypes {
-type TemporaryDocumentRef = { readonly "session": string, readonly "openId": string };
-export type Root = { readonly "acquisitionId": string, readonly "status": string, readonly "document"?: null | TemporaryDocumentRef, readonly "recoveryId": string, readonly "detail"?: null | string, readonly "recordedOpenId"?: null | string, readonly "recordedStatus"?: null | string };
+type DocumentOpenFence = { readonly "incarnationId": string, readonly "openId": string, readonly "keyEpoch": number };
+type TemporaryDocumentRef = { readonly "key": string, readonly "fence": DocumentOpenFence };
+export type Root = { readonly "acquisitionId": string, readonly "status": string, readonly "document"?: null | TemporaryDocumentRef, readonly "recoveryId": string, readonly "detail"?: null | string, readonly "recordedStatus"?: null | string };
 }
 export type Wire = WireTypes.Root;
 export type Value = typeof decoder.Type;

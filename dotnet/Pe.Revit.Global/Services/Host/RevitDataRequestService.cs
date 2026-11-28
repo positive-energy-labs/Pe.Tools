@@ -1024,7 +1024,6 @@ internal sealed class RevitDataRequestService {
 
     [Op("family.temporary.acquire", OpSubject.Elements, OpTouches.Metadata, Does = "Acquire an independent inactive copy of a loaded family for multiple calls. Retain acquisitionId before calling; retry only with that ID. Use the returned exact document ref for each query/action. Release at turn end; unchanged cleanup never saves or loads back.", Title = "Acquire Temporary Family", Finds = ["family", "temporary", "acquire", "edit-family"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private static TemporaryDocumentData AcquireTemporaryFamily(TemporaryFamilyAcquireRequest request, ProjectDocument source, SessionWrite scope) {
-        var session = HostRuntime.SessionId ?? throw new InvalidOperationException("Bridge session identity is unavailable.");
         var tracker = DocumentTrackerAccessor.Current ?? throw new InvalidOperationException("Document tracker is unavailable.");
         var document = source.Value;
         var trackedSource = tracker.Track(document);
@@ -1035,25 +1034,36 @@ internal sealed class RevitDataRequestService {
             () => OwnedTemporaryDocuments.Acquire(RevitUiSession.CurrentUIApplication, tracker, request.AcquisitionId,
                 // Source intent is the SDK key (ADR 0060), so a retry after the source reopens is still the same source.
                 $"{trackedSource.Key.Value}:{request.FamilyId}", () => document.EditFamily(family)), diagnostics);
-        return TemporaryResult(session, receipt);
+        return TemporaryResult(receipt);
     }
 
     [Op("document.temporary.release", OpSubject.None, OpTouches.Metadata, Does = "Release only the native lifetime owned by acquisitionId. Default refuses changes since acquisition; discard is an explicit decision. Borrowed documents never close. A recovery-required result needs a user decision. Does not load a family back.", Title = "Release Temporary Document", Finds = ["family", "temporary", "release", "cleanup"], Actor = OpActor.Any, Cost = OpCost.Mutation, Thread = OpThread.Revit)]
-    private static TemporaryDocumentData ReleaseTemporaryDocument(TemporaryDocumentReleaseRequest request, SessionWrite scope) {
-        var session = HostRuntime.SessionId ?? throw new InvalidOperationException("Bridge session identity is unavailable.");
+    internal static TemporaryDocumentData ReleaseTemporaryDocument(TemporaryDocumentReleaseRequest request, SessionWrite scope) {
+        var openId = ResolveTemporaryRelease(request.ExpectedFence);
         var tracker = DocumentTrackerAccessor.Current ?? throw new InvalidOperationException("Document tracker is unavailable.");
-        return TemporaryResult(session, OwnedTemporaryDocuments.Release(RevitUiSession.CurrentUIApplication, tracker,
-            request.AcquisitionId, request.ReleaseId, request.ExpectedOpenId, request.Discard));
+        return TemporaryResult(OwnedTemporaryDocuments.Release(RevitUiSession.CurrentUIApplication, tracker,
+            request.AcquisitionId, request.ReleaseId, openId, request.Discard));
     }
 
     [Op("document.temporary.status", OpSubject.None, OpTouches.Metadata, Does = "Recover a temporary document by its original acquisitionId without opening it again. SDK op result uses the returned recoveryId.", Title = "Recover Temporary Document", Finds = ["family", "temporary", "recovery", "status"], Thread = OpThread.Revit)]
     private static TemporaryDocumentData TemporaryDocumentStatus(TemporaryDocumentStatusRequest request) =>
-        TemporaryResult(HostRuntime.SessionId ?? throw new InvalidOperationException("Bridge session identity is unavailable."),
-            OwnedTemporaryDocuments.Status(request.AcquisitionId));
+        TemporaryResult(OwnedTemporaryDocuments.Status(request.AcquisitionId));
 
-    private static TemporaryDocumentData TemporaryResult(string session, TemporaryDocumentReceipt receipt) =>
-        new(receipt.AcquisitionId, receipt.Status, receipt.OpenId is { } openId ? new(session, openId) : null,
-            receipt.RecoveryId, receipt.Detail, receipt.RecordedOpenId, receipt.RecordedStatus);
+    private static string ResolveTemporaryRelease(TemporaryDocumentRef? expected) {
+        if (expected?.Fence is not { } fence || !PeDocumentIdentity.ReadSnapshot().Documents.Any(row =>
+                row.Key.Value == expected.Key && BridgeAgent.ProjectFence(row.Fence) == fence))
+            throw BridgeAgent.DocumentActRefused("stale-fence");
+        return fence.OpenId;
+    }
+
+    private static TemporaryDocumentData TemporaryResult(TemporaryDocumentReceipt receipt) {
+        var row = receipt.OpenId is { } openId
+            ? PeDocumentIdentity.ReadSnapshot().Documents.SingleOrDefault(row => row.Fence.OpenId == openId)
+            : null;
+        return new(receipt.AcquisitionId, receipt.Status,
+            row is null ? null : new(row.Key.Value, BridgeAgent.ProjectFence(row.Fence)!),
+            receipt.RecoveryId, receipt.Detail, receipt.RecordedStatus);
+    }
 
     [Op("family.open", OpSubject.Elements, OpTouches.Metadata, Does = "Open a loaded family from the active project in the Revit family editor and activate it (saves to a scratch .rfa to make activation possible).", Title = "Open Family In Editor", Finds = ["family-editor", "family", "open", "edit-family", "activate"], Actor = OpActor.Any, Cost = OpCost.Mutation)]
     private FamilyOpenData OpenFamilyCore(FamilyOpenRequest request, ProjectDocument activeDocument, SessionWrite scope) {

@@ -1,4 +1,5 @@
 using Pe.Shared.HostContracts.Operations;
+using Pe.Shared.RevitData;
 using System.Collections.Concurrent;
 
 namespace Pe.Shared.HostContracts.Bridge;
@@ -9,10 +10,13 @@ public record OpCancelRequest(string RequestId);
 public record OpCancelData(bool Cancelled, string RequestId, string Message);
 
 /// <summary>A cancelled op whose runner already knows what it touched; the pump puts that on the cancelled frame.</summary>
-public sealed class OpCancelledException(Touched touched, OperationCanceledException inner, string? receiptMessage = null)
+public sealed class OpCancelledException(Touched touched, OperationCanceledException inner, string? receiptMessage = null,
+    string? resolvedDocumentKey = null, DocumentOpenFence? resolvedFence = null)
     : OperationCanceledException(inner.Message, inner, inner.CancellationToken) {
     public Touched Touched { get; } = touched;
     public string? ReceiptMessage { get; } = receiptMessage;
+    public string? ResolvedDocumentKey { get; } = resolvedDocumentKey;
+    public DocumentOpenFence? ResolvedFence { get; } = resolvedFence;
 }
 
 /// <summary>
@@ -105,6 +109,8 @@ public sealed class BridgeRequestPump(
                         BridgeOperationExceptions.CancelledStatusCode,
                         [BridgeOperationExceptions.Issue("$", "Cancelled", message, null)],
                         new PerformanceMetrics(0, 0, 0, 0, 0),
+                        ResolvedDocumentKey: cancelled?.ResolvedDocumentKey,
+                        ResolvedFence: cancelled?.ResolvedFence,
                         Touched: cancelled?.Touched
                     )
                 ),
