@@ -7096,7 +7096,7 @@ export namespace RevitDetailElectricalPanelSchedules {
   }
 }
 
-/** Compare two saved element version digests from the same model lineage by UniqueId and VersionGuid. Returns added and changed ids from the after digest and removed ids from the before digest. Give each side either a local absolute .json.gz path or an SDK Source (latest by default, base if requested). Read-only; opens no model. */
+/** Compare two saved element version digests by UniqueId and VersionGuid. Requires at least half the UniqueIds on each side to be shared. Give either an SDK Source (latest by default, base if requested) or an absolute .json.gz path under the sync store or this project's Derived directory. Returns both Sources, their match to the open host or loaded links, full change counts and up to 2000 ids with changed ids first. Read-only. */
 export namespace RevitDetailElementDigestDiff {
   export namespace Req {
     export interface Request {
@@ -7111,6 +7111,13 @@ export namespace RevitDetailElementDigestDiff {
   }
   export namespace Res {
     export interface Response {
+      beforeSource: string;
+      afterSource: string;
+      matchesView: boolean;
+      addedCount: number;
+      removedCount: number;
+      changedCount: number;
+      truncated: boolean;
       added: ElementDigestId[];
       removed: ElementDigestId[];
       changed: ElementDigestId[];
@@ -9098,6 +9105,7 @@ export namespace RevitDetailSpaceScene {
        * What the context read did in this source; null when context was not read or the source is not loaded.
        */
       read?: null | SceneSourceRead;
+      sdkSource?: null | string;
     }
     export interface SceneSourceRead {
       /**
@@ -12831,7 +12839,7 @@ export const hostOpSafety = {
   "revit.detail.data-tables": {"costTier":"Bounded","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.detail.electrical-circuits.walk": {"costTier":"Bounded","subject":"Elements","touches":"Geometry","effect":"Read","cardinality":"One","internal":false},
   "revit.detail.electrical-panel-schedules": {"costTier":"Bounded","subject":"View","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
-  "revit.detail.element-digest-diff": {"costTier":"Bounded","subject":"None","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
+  "revit.detail.element-digest-diff": {"costTier":"Bounded","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.detail.elements": {"costTier":"Bounded","subject":"Elements","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.detail.parameter-links": {"costTier":"Bounded","subject":"Document","touches":"Topology","effect":"Read","cardinality":"One","internal":false},
   "revit.detail.parameter-values": {"costTier":"Bounded","subject":"Elements","touches":"Metadata","effect":"Read","cardinality":"One","internal":true},

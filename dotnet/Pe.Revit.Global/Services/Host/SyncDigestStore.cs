@@ -244,10 +244,10 @@ public static class SyncDigestStore {
         File.Delete(Path.Combine(directory, "latest.json.gz"));
     }
 
-    internal static string DirectoryOf(string source) {
+    internal static string DirectoryOf(string source, string? root = null) {
         using var sha = SHA256.Create();
         var hash = Convert.ToBase64String(sha.ComputeHash(Encoding.UTF8.GetBytes(source))).Replace('/', '-').Replace('+', '_').TrimEnd('=');
-        return Path.Combine(Root, hash);
+        return Path.Combine(root ?? Root, hash);
     }
 
     private static SyncDigestPolicy ReadPolicy() =>
@@ -273,6 +273,21 @@ public static class SyncDigestStore {
             try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
             catch (IOException) when (DateTime.UtcNow < deadline) { Thread.Sleep(100); }
         }
+    }
+
+    /// <summary>Read store checkpoints under the writers' directory locks, including paths naming base and latest directly.</summary>
+    internal static (T Before, T After) ReadPair<T>(string before, string after, string storeRoot, Func<string, T> read) {
+        var prefix = Path.GetFullPath(storeRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var directories = new[] { before, after }
+            .Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .Select(path => Path.GetDirectoryName(path)!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var deadline = DateTime.UtcNow.AddSeconds(2);
+        using var first = directories.Length > 0 ? Acquire(Path.Combine(directories[0], ".lock"), deadline) : null;
+        using var second = directories.Length > 1 ? Acquire(Path.Combine(directories[1], ".lock"), deadline) : null;
+        return (read(before), read(after));
     }
 
     private static T ReadFile<T>(string path, Func<Stream, T> read) {

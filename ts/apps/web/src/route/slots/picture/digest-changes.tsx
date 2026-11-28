@@ -18,9 +18,11 @@ export function digestOutlines(changes: Changes): PictureLayer {
   return {
     key: "digest-changes",
     draw: ({ meshes }) => {
-      if (!meshes) return [];
+      if (!meshes || !changes.matchesView) return [];
       const matches = (instance: (typeof meshes.instances)[number]) =>
-        instance.revitId !== null && ids.get(instance.uniqueId) === instance.revitId;
+        instance.sdkSource === changes.afterSource &&
+        instance.sourceElementId !== undefined &&
+        ids.get(instance.uniqueId) === instance.sourceElementId;
       return [...instanceBounds(meshes, matches)].flatMap(([instance, bounds]) =>
         matches(instance)
           ? (markLayer(
@@ -31,7 +33,7 @@ export function digestOutlines(changes: Changes): PictureLayer {
                   to: [bounds.maxX, bounds.maxY, bounds.maxZ],
                 },
               },
-              `digest-change:${instance.uniqueId}`,
+              `digest-change:${instance.key}`,
             ) ?? [])
           : [],
       );
@@ -50,6 +52,7 @@ export function DigestChanges({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [inputs, setInputs] = useState<{ before: string; after: string } | null>(null);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   async function compare(event: FormEvent<HTMLFormElement>) {
@@ -58,32 +61,47 @@ export function DigestChanges({
     const attempt = new AbortController();
     pending.current = attempt;
     const fields = new FormData(event.currentTarget);
+    const paths = {
+      before: String(fields.get("before")).trim(),
+      after: String(fields.get("after")).trim(),
+    };
     setBusy(true);
     setError("");
     try {
       const result = await callHostRpc(
         OP,
         {
-          before: { path: String(fields.get("before")).trim() },
-          after: { path: String(fields.get("after")).trim() },
+          before: { path: paths.before },
+          after: { path: paths.after },
         },
         { documentKey, signal: attempt.signal },
       );
-      if (!attempt.signal.aborted) onChanges(result);
+      if (!attempt.signal.aborted) {
+        setInputs(paths);
+        onChanges(result);
+      }
     } catch (cause) {
-      if (!attempt.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause));
+      if (!attempt.signal.aborted) {
+        onChanges(null);
+        setError(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
       pending.current = null;
       if (!attempt.signal.aborted) setBusy(false);
     }
   }
 
+  const name = (path: string) => path.split(/[\\/]/).at(-1);
   return (
     <Popover>
       <PopoverTrigger
         render={
           <Button label="Digest changes" pressed={changes !== null}>
-            Digest changes
+            {changes && inputs
+              ? changes.matchesView
+                ? `${name(inputs.before)} → ${name(inputs.after)}`
+                : "Digest Source mismatch"
+              : "Digest changes"}
           </Button>
         }
       />
@@ -113,8 +131,23 @@ export function DigestChanges({
           </div>
           <div role="status">
             {error ||
-              (changes &&
-                `${changes.added.length} added · ${changes.removed.length} removed · ${changes.changed.length} changed`)}
+              (changes && inputs && (
+                <>
+                  <div>
+                    Before {name(inputs.before)} · {changes.beforeSource}
+                  </div>
+                  <div>
+                    After {name(inputs.after)} · {changes.afterSource}
+                  </div>
+                  {!changes.matchesView && (
+                    <div>After Source does not match this document or a loaded link.</div>
+                  )}
+                  <div>
+                    {`${changes.addedCount} added · ${changes.removedCount} removed · ${changes.changedCount} changed`}
+                    {changes.truncated && " · ID list limited"}
+                  </div>
+                </>
+              ))}
           </div>
         </form>
       </SubjectPopoverContent>

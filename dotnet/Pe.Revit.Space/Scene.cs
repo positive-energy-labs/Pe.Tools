@@ -1,4 +1,5 @@
 using Pe.Shared.RevitData;
+using Pe.Revit.Loader.Documents;
 using System.IO;
 using System.Numerics;
 using System.Runtime.Serialization;
@@ -70,7 +71,7 @@ public enum SceneSourceState {
 /// <param name="DocumentKey">Empty when the link is not loaded; Name then names its link type.</param>
 /// <param name="Read">What the context read did in this source; null when context was not read or the source is not loaded.</param>
 public sealed record SceneSource(Placement Placement, string DocumentKey, long? LinkInstanceId, IReadOnlyList<double> SourceToHost,
-    SceneSourceState State, string Name, SceneSourceRead? Read);
+    SceneSourceState State, string Name, SceneSourceRead? Read, string? SdkSource = null);
 /// <param name="Counted">Ids within reach, counted without loading.</param>
 /// <param name="Kept">Elements handed to representation.</param>
 /// <param name="Excluded">Ids within reach per exclusion class; classes may overlap. Quick-filter classes are removed before iteration; run-insulation is classified after reading its host. <c>no-geometry</c> (native geometry has nothing to draw: curtain hosts, reveals, openings) and <c>outside-crop</c> (geometry wholly outside the picture's crop) are classified after the geometry read and stay counted in Kept.</param>
@@ -490,7 +491,8 @@ public static class Scene {
                         p is not null && reads.TryGetValue(p, out var r)
                             ? new SceneSourceRead(r.Reach.Counted, r.Kept, Merge(r.Reach.Excluded, classified.GetValueOrDefault(p)),
                                 r.Reach.RejectedAfterLoad, r.Cut, r.Reach.Milliseconds, r.Reach.QueryMilliseconds,
-                                r.Reach.ExcludeMilliseconds, r.Reach.IterateMilliseconds) : null);
+                                r.Reach.ExcludeMilliseconds, r.Reach.IterateMilliseconds) : null,
+                        p is null ? null : PeDocumentIdentity.SourceOf(p.Doc).Value);
                 }).ToList(), context == SceneContextRepresentation.None ? "focus" : "context", unavailable,
                 new SceneWork(broad, extracted, extractedTriangles, clock.Elapsed.TotalMilliseconds,
                     budget.PeakRetainedTriangles, budget.NativeCalls, budget.Diagnostics(), budget.NativeTriangles,

@@ -55,7 +55,7 @@ export const commandTable = {
   "revit.detail.data-tables": {"axes":{"subject":"Document","touches":["Metadata"],"effect":"Read","cost":"Bounded","cardinality":"One"},"effect":"Read","via":"command"},
   "revit.detail.electrical-circuits.walk": {"axes":{"subject":"Elements","touches":["Geometry"],"effect":"Read","cost":"Bounded","cardinality":"One"},"effect":"Read","via":"command"},
   "revit.detail.electrical-panel-schedules": {"axes":{"subject":"View","touches":["Metadata"],"effect":"Read","cost":"Bounded","cardinality":"One"},"effect":"Read","via":"command"},
-  "revit.detail.element-digest-diff": {"axes":{"subject":"None","touches":["Metadata"],"effect":"Read","cost":"Bounded","cardinality":"One"},"effect":"Read","via":"command"},
+  "revit.detail.element-digest-diff": {"axes":{"subject":"Document","touches":["Metadata"],"effect":"Read","cost":"Bounded","cardinality":"One"},"effect":"Read","via":"command"},
   "revit.detail.elements": {"axes":{"subject":"Elements","touches":["Metadata"],"effect":"Read","cost":"Bounded","cardinality":"One"},"effect":"Read","via":"command"},
   "revit.detail.parameter-links": {"axes":{"subject":"Document","touches":["Topology"],"effect":"Read","cost":"Bounded","cardinality":"One"},"effect":"Read","via":"command"},
   "revit.detail.parameter-values": {"axes":{"subject":"Elements","touches":["Metadata"],"effect":"Read","cost":"Bounded","cardinality":"One"},"effect":"Read","via":"command"},

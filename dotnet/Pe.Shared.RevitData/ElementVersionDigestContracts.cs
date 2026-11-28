@@ -33,7 +33,8 @@ public sealed record ElementVersionDigest(
     int NumberOfSaves,
     bool HasUnsavedChanges,
     IReadOnlyList<ElementVersionRow> Rows,
-    int SchemaVersion = ElementVersionDigests.SchemaVersion
+    int SchemaVersion = ElementVersionDigests.SchemaVersion,
+    string? Source = null
 );
 
 /// <summary>An element present in both digests whose version guid differs.</summary>
@@ -134,6 +135,27 @@ public static class ElementVersionDigests {
         ReadStored<ElementVersionDigest>(stream) is { SchemaVersion: SchemaVersion, Rows: not null } digest
             ? digest
             : throw new InvalidDataException($"Not an element version digest of schema {SchemaVersion}.");
+
+    public static ElementVersionDigest ReadBounded(Stream stream, long maximumCharacters, int maximumRows) {
+        using var gzip = new GZipStream(stream, CompressionMode.Decompress, leaveOpen: true);
+        using var text = new StreamReader(gzip, Encoding.UTF8);
+        using var reader = new JsonTextReader(new DigestTextReader(text, maximumCharacters));
+        if (RevitDataJson.CreateStoredSerializer().Deserialize<ElementVersionDigest>(reader)
+            is not { SchemaVersion: SchemaVersion, Rows: not null } digest)
+            throw new InvalidDataException($"Not an element version digest of schema {SchemaVersion}.");
+        if (digest.Rows.Count > maximumRows)
+            throw new InvalidDataException($"The digest exceeds the {maximumRows} row limit.");
+        return digest;
+    }
+
+    private sealed class DigestTextReader(TextReader inner, long remaining) : TextReader {
+        public override int Read(char[] buffer, int index, int count) {
+            var read = inner.Read(buffer, index, (int)Math.Min(count, remaining + 1));
+            remaining -= read;
+            if (remaining < 0) throw new InvalidDataException("The expanded digest exceeds the text size limit.");
+            return read;
+        }
+    }
 
     public static void WriteDelta(Stream stream, ElementVersionDelta delta) => WriteStored(stream, delta);
 
