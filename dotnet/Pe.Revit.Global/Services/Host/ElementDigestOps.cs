@@ -1,9 +1,13 @@
+using Microsoft.Win32.SafeHandles;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Parameters;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.Product;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Serialization;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using ProjectDocument = Pe.Revit.Operations.ProjectDocument;
 
@@ -30,12 +34,13 @@ internal static class ElementDigestOps {
     internal const int MaxCompressedBytes = 32 * 1024 * 1024;
     private const int MaxExpandedCharacters = 256 * 1024 * 1024;
     private const int MaxRows = 1_000_000;
+    private const uint BackupSemantics = 0x02000000; // CreateFile opens directories with this flag.
     // ponytail: require at least half the IDs on each side; sufficient to refuse unrelated project digests.
     private const double MinimumSharedFraction = 0.5;
 
     [Op("revit.detail.element-digest-diff", OpSubject.Document, OpTouches.Metadata,
         Title = "Compare Element Version Digests",
-        Does = "Compare two saved element version digests by UniqueId and VersionGuid. Requires at least half the UniqueIds on each side to be shared. Give either an SDK Source (latest by default, base if requested) or an absolute .json.gz path under the sync store or this project's Derived directory. Returns both Sources, their match to the open host or loaded links, full change counts and up to 2000 ids with changed ids first. Read-only.",
+        Does = "Compare two saved element version digests by UniqueId and VersionGuid. Refuses digests with unsaved changes and requires at least half the UniqueIds on each side to be shared. Give either an SDK Source (latest by default, base if requested) or an absolute .json.gz path under the sync store or this project's Derived directory. Returns both Sources, their match to the open host or loaded links, full change counts and up to 2000 ids with changed ids first. Read-only.",
         Finds = ["element-digest", "version-guid", "model-changes", "compare", "sync-history"],
         Cost = OpCost.Bounded,
         Example = "{ \"before\": { \"source\": \"example-source\", \"base\": true }, \"after\": { \"source\": \"example-source\" } }")]
@@ -56,9 +61,10 @@ internal static class ElementDigestOps {
         var home = ProductPathing.Homes(pointer).Project;
         var root = SyncDigestStore.Root;
         var derived = home is null ? null : Path.Combine(home, "Derived");
-        var beforePath = Resolve(request.Before, root, derived);
-        var afterPath = Resolve(request.After, root, derived);
-        var (before, after) = SyncDigestStore.ReadPair(beforePath, afterPath, root, Read);
+        var (beforePath, beforeRoot) = Resolve(request.Before, root, derived);
+        var (afterPath, afterRoot) = Resolve(request.After, root, derived);
+        var (before, after) = SyncDigestStore.ReadPair(beforePath, afterPath, root,
+            path => Read(path, path == beforePath ? beforeRoot : afterRoot));
         before = WithSource(before, request.Before);
         after = WithSource(after, request.After);
         cancellationToken.ThrowIfCancellationRequested();
@@ -66,6 +72,10 @@ internal static class ElementDigestOps {
     }
 
     internal static ElementDigestDiffResult CompareSnapshots(ElementVersionDigest before, ElementVersionDigest after, bool matchesView) {
+        if (before.HasUnsavedChanges || after.HasUnsavedChanges) {
+            var side = before.HasUnsavedChanges ? "Before" : "After";
+            throw new InvalidDataException($"{side} digest records unsaved changes. Collect the digest after saving the model.");
+        }
         var diff = ElementVersionDigests.Diff(before, after);
         var shared = diff.Changed.Count + diff.UnchangedCount;
         if (shared == 0 || shared < Math.Max(before.Rows.Count, after.Rows.Count) * MinimumSharedFraction)
@@ -93,7 +103,7 @@ internal static class ElementDigestOps {
         return digest with { Source = source };
     }
 
-    internal static string Resolve(ElementDigestReference reference, string storeRoot, string? derivedRoot) {
+    internal static (string Path, string Root) Resolve(ElementDigestReference reference, string storeRoot, string? derivedRoot) {
         var hasPath = !string.IsNullOrWhiteSpace(reference.Path);
         var hasSource = !string.IsNullOrWhiteSpace(reference.Source);
         if (hasPath == hasSource || (hasPath && reference.Base))
@@ -105,28 +115,45 @@ internal static class ElementDigestOps {
             throw new ArgumentException("A digest must have a local absolute .json.gz path.");
         var path = Path.GetFullPath(input);
         var root = new[] { storeRoot, derivedRoot }.OfType<string>()
-            .Select(value => Path.GetFullPath(value).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar)
-            .FirstOrDefault(prefix => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+            .Select(Path.GetFullPath)
+            .FirstOrDefault(value => path.StartsWith(DirectoryPrefix(value), StringComparison.OrdinalIgnoreCase));
         if (root is null)
             throw new ArgumentException("A digest path must be inside the sync digest store or the open project's Derived directory.");
-        // Refuse aliases within the trusted root. A link could otherwise turn an admitted path into an unrelated file.
-        var at = root.TrimEnd(Path.DirectorySeparatorChar);
-        if ((File.GetAttributes(at) & FileAttributes.ReparsePoint) != 0)
-            throw new ArgumentException("A digest root cannot be a symbolic link or junction.");
-        foreach (var segment in path.Substring(root.Length).Split(Path.DirectorySeparatorChar).SkipLast(1)) {
-            at = Path.Combine(at, segment);
-            if ((File.GetAttributes(at) & FileAttributes.ReparsePoint) != 0)
-                throw new ArgumentException("A digest path cannot traverse a symbolic link or junction.");
-        }
-        return path;
+        return (path, root);
     }
 
-    internal static ElementVersionDigest Read(string path) {
-        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-            throw new ArgumentException("A digest path cannot name a symbolic link.");
+    internal static ElementVersionDigest Read(string path, string root) {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        // Validate and read the same handle. Resolve the root itself so drive aliases and junctions above it work.
+        using var directory = OpenDirectory(root, 0, FileShare.ReadWrite, IntPtr.Zero, FileMode.Open, BackupSemantics, IntPtr.Zero);
+        if (directory.IsInvalid)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not open the approved digest directory.");
+        if (!FinalPath(stream.SafeFileHandle).StartsWith(DirectoryPrefix(FinalPath(directory)), StringComparison.Ordinal))
+            throw new ArgumentException("The opened digest is outside the approved directory.");
         if (stream.Length > MaxCompressedBytes)
             throw new InvalidDataException("The compressed digest exceeds the 32 MiB size limit.");
         return ElementVersionDigests.ReadBounded(stream, MaxExpandedCharacters, MaxRows);
     }
+
+    private static string DirectoryPrefix(string path) => path.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+    private static string FinalPath(SafeFileHandle handle) {
+        var path = new StringBuilder(512);
+        var length = GetFinalPathNameByHandle(handle, path, (uint)path.Capacity, 0);
+        if (length >= path.Capacity && length <= 32768) {
+            path.EnsureCapacity((int)length + 1);
+            length = GetFinalPathNameByHandle(handle, path, (uint)path.Capacity, 0);
+        }
+        if (length == 0)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not verify the final digest path.");
+        if (length >= path.Capacity)
+            throw new IOException("The final digest path is too long.");
+        return path.ToString();
+    }
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle OpenDirectory(string path, uint access, FileShare share, IntPtr security, FileMode disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint capacity, uint flags);
 }

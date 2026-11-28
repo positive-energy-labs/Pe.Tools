@@ -90,6 +90,15 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         var cold = Capture();
         Assert.That((cold.Reuse.Hits, cold.Reuse.Appended), Is.EqualTo((0, 3)), "The three cubes inside the bounds are stored on the first scene.");
         LinkedGeometryStore.Witnessed.Clear(); // as a new process
+        using var limitedBytes = new MemoryStream();
+        var limited = Scene.Write(fixture.Host, request with { MaxTriangles = 1 }, limitedBytes);
+        var limitedReuse = limited.Evidence.GeometryCost!.PerSource.Single(s => s.LinkInstanceId == fixture.Link.Id.Value()).Reuse!;
+        Assert.Multiple(() => {
+            Assert.That(limited.Work.AcquiredTriangles, Is.GreaterThan(0), "An inline witness spends the scene's native triangle budget.");
+            Assert.That(limited.Completeness.LimitReason, Is.EqualTo("element-acquisition-limit").Or.EqualTo("acquisition-budget"));
+            Assert.That((limitedReuse.Hits, limitedReuse.Discarded), Is.EqualTo((0, false)),
+                "A budget stop cannot authorize a hit or discard a sound pack.");
+        });
         var warm = Capture();
         Assert.That((warm.Reuse.Hits, warm.Reuse.Misses, warm.Reuse.Sampled, warm.Reuse.Mismatched, warm.Reuse.Discarded), Is.EqualTo((3, 0, 3, 0, false)),
             "The second process serves every cube after the tripwire re-read them.");

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { Activity, useState } from "react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { SceneMeshes, type SceneInstance } from "@pe/web-kernel/scene/types";
 import { DigestChanges, digestOutlines } from "./digest-changes.tsx";
@@ -113,4 +113,39 @@ test("the pane names both inputs and reports a Source mismatch", async () => {
   expect(view.getByText("Before before.json.gz · earlier model")).toBeDefined();
   expect(view.getByText("After after.json.gz · the matching link")).toBeDefined();
   expect(view.getByText(/2001 added.*ID list limited/)).toBeDefined();
+});
+
+test("hiding and revealing the picture aborts the comparison and releases its controls", async () => {
+  let signal: AbortSignal | undefined;
+  call.mockImplementationOnce(
+    (_op, _request, options: { signal: AbortSignal }) =>
+      new Promise<never>((_resolve, reject) => {
+        signal = options.signal;
+        signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      }),
+  );
+  const picture = (mode: "visible" | "hidden") => (
+    <Activity mode={mode}>
+      <DigestChanges documentKey="test" changes={null} onChanges={vi.fn()} />
+    </Activity>
+  );
+  const view = render(picture("visible"));
+  fireEvent.click(view.getByRole("button", { name: "Digest changes" }));
+  const before = await view.findByLabelText("Before digest path");
+  fireEvent.change(before, { target: { value: "before.json.gz" } });
+  fireEvent.change(view.getByLabelText("After digest path"), {
+    target: { value: "after.json.gz" },
+  });
+  fireEvent.submit(before.closest("form")!);
+  expect(view.getByRole("button", { name: /^Compare digests/ }).getAttribute("aria-busy")).toBe(
+    "true",
+  );
+  view.rerender(picture("hidden"));
+  await waitFor(() => expect(signal?.aborted).toBe(true));
+  view.rerender(picture("visible"));
+  if (!view.queryByRole("button", { name: /^Compare digests/ })) {
+    fireEvent.click(view.getByRole("button", { name: "Digest changes" }));
+  }
+  const compare = await view.findByRole("button", { name: /^Compare digests/ });
+  await waitFor(() => expect(compare.getAttribute("aria-busy")).not.toBe("true"));
 });

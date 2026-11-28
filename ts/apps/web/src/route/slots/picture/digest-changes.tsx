@@ -54,7 +54,16 @@ export function DigestChanges({
   const [error, setError] = useState("");
   const [inputs, setInputs] = useState<{ before: string; after: string } | null>(null);
   const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
+  useEffect(
+    () => () => {
+      const attempt = pending.current;
+      if (!attempt) return;
+      pending.current = null;
+      attempt.abort();
+      setBusy(false);
+    },
+    [],
+  );
   async function compare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending.current) return;
@@ -86,8 +95,10 @@ export function DigestChanges({
         setError(cause instanceof Error ? cause.message : String(cause));
       }
     } finally {
-      pending.current = null;
-      if (!attempt.signal.aborted) setBusy(false);
+      if (pending.current === attempt) {
+        pending.current = null;
+        setBusy(false);
+      }
     }
   }
 

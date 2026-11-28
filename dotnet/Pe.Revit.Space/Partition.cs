@@ -83,9 +83,12 @@ internal sealed class Partition {
     }
 
     /// <summary>A link's tripwire spot-checks the whole pack for the records this link could be served, whatever this read touches.</summary>
-    private LinkedGeometryStore? OpenStore() => this._store is not { } store ? null
+    private LinkedGeometryStore? OpenStore(SceneBudget? budget = null) => this._store is not { } store ? null
         : this.Kind == SourceKind.Host ? store.Open()
-        : store.Open(this.Witness, text => this.Live(text) is not null);
+        : store.Open(key => this.Witness(key, budget), key => {
+            budget?.Check();
+            return this.Live(key) is not null;
+        });
 
     private int ReadElement(Element element, List<Tri> sink, List<PrimRow> rows, bool includeCurves, Aabb? region) {
         // A host boundary element needs native per-solid rejection before the element's row bounds and
@@ -129,7 +132,7 @@ internal sealed class Partition {
     internal LinkedGeometryStore.Geometry? ReadScene(Element element, SceneBudget budget) {
         if (this.Kind == SourceKind.Host || this._store is not { } store) return null;
         // Each link witnesses its own records on one process-wide pack handle.
-        if (!store.IsOpen) _ = this.OpenStore();
+        if (!store.IsOpen) _ = this.OpenStore(budget);
         var captured = store.Read(element, false, () => this.Capture(element, false, budget));
         return captured with { Acquisition = captured.Acquisition with { Placement = this.Placement } };
     }
@@ -163,7 +166,8 @@ internal sealed class Partition {
     });
 
     /// <summary>Recaptures a live link record in its own frame for the tripwire.</summary>
-    private LinkedGeometryStore.Geometry? Witness(string key) => this.Live(key) is { } live ? this.Capture(live.Element, live.Curves) : null;
+    private LinkedGeometryStore.Geometry? Witness(string key, SceneBudget? budget) =>
+        this.Live(key) is { } live ? this.Capture(live.Element, live.Curves, budget) : null;
 
     /// <summary>The element a stored record addresses, when this link holds it at exactly that address; null for a dead record.</summary>
     private (Element Element, bool Curves)? Live(string key) {

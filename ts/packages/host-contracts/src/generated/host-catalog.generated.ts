@@ -1977,7 +1977,7 @@ export const hostOpCatalog: readonly CatalogEntry[] = [
     "costTier": "Bounded",
     "visibility": "EscalationVisible",
     "needs": "project-document",
-    "description": "Compare two saved element version digests by UniqueId and VersionGuid. Requires at least half the UniqueIds on each side to be shared. Give either an SDK Source (latest by default, base if requested) or an absolute .json.gz path under the sync store or this project's Derived directory. Returns both Sources, their match to the open host or loaded links, full change counts and up to 2000 ids with changed ids first. Read-only.",
+    "description": "Compare two saved element version digests by UniqueId and VersionGuid. Refuses digests with unsaved changes and requires at least half the UniqueIds on each side to be shared. Give either an SDK Source (latest by default, base if requested) or an absolute .json.gz path under the sync store or this project's Derived directory. Returns both Sources, their match to the open host or loaded links, full change counts and up to 2000 ids with changed ids first. Read-only.",
     "searchTerms": [
       "element-digest",
       "version-guid",

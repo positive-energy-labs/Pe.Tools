@@ -44,16 +44,61 @@ public sealed class ElementDigestComparisonTests {
         var derived = Directory.CreateDirectory(Path.Combine(this._root, "Derived")).FullName;
         var sibling = Directory.CreateDirectory(Path.Combine(this._root, "Derived-elsewhere")).FullName;
         Assert.That(ElementDigestOps.Resolve(new(Path: Path.Combine(derived, "a", "..", "digest.json.gz")), store, derived),
-            Is.EqualTo(Path.Combine(derived, "digest.json.gz")));
+            Is.EqualTo((Path.Combine(derived, "digest.json.gz"), derived)));
         Assert.Throws<ArgumentException>(() => ElementDigestOps.Resolve(new(Path: Path.Combine(derived, "..", "elsewhere.json.gz")), store, derived));
         Assert.Throws<ArgumentException>(() => ElementDigestOps.Resolve(new(Path: Path.Combine(sibling, "digest.json.gz")), store, derived));
+    }
+
+    [Test]
+    public void Either_unsaved_digest_is_refused() {
+        var saved = Snapshot("source", Guid.Empty, 1);
+        var unsaved = saved with { HasUnsavedChanges = true };
+        Assert.That(Assert.Throws<InvalidDataException>(() => ElementDigestOps.CompareSnapshots(unsaved, saved, true))!.Message,
+            Does.Contain("Before").And.Contain("unsaved"));
+        Assert.That(Assert.Throws<InvalidDataException>(() => ElementDigestOps.CompareSnapshots(saved, unsaved, true))!.Message,
+            Does.Contain("After").And.Contain("unsaved"));
+    }
+
+    [Test]
+    public void Digest_open_refuses_a_parent_redirected_after_path_resolution() {
+        if (!OperatingSystem.IsWindows()) Assert.Ignore("Windows junctions");
+        var store = Directory.CreateDirectory(Path.Combine(this._root, "store")).FullName;
+        var outside = Directory.CreateDirectory(Path.Combine(this._root, "outside")).FullName;
+        var inside = Directory.CreateDirectory(Path.Combine(store, "source")).FullName;
+        using (var file = File.Create(Path.Combine(outside, "digest.json.gz")))
+            ElementVersionDigests.Write(file, Snapshot("source", Guid.Empty, 1));
+        var (admitted, root) = ElementDigestOps.Resolve(new(Path: Path.Combine(inside, "digest.json.gz")), store, null);
+        Directory.Delete(inside);
+        using var junction = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
+            FileName = "cmd.exe", Arguments = $"/d /c mklink /J \"{inside}\" \"{outside}\"",
+            UseShellExecute = false, CreateNoWindow = true
+        })!;
+        junction.WaitForExit();
+        Assert.That(junction.ExitCode, Is.Zero);
+        try {
+            Assert.That(Assert.Throws<ArgumentException>(() => ElementDigestOps.Read(admitted, root))!.Message,
+                Does.Contain("outside the approved"));
+            Assert.That(ElementDigestOps.Read(admitted, inside).Rows, Has.Count.EqualTo(1),
+                "An explicitly approved root may resolve through a junction.");
+        } finally { Directory.Delete(inside); }
+    }
+
+    [Test]
+    public void Row_cap_stops_before_deserializing_the_next_row() {
+        using var bytes = new MemoryStream();
+        using (var gzip = new System.IO.Compression.GZipStream(bytes, System.IO.Compression.CompressionMode.Compress, leaveOpen: true))
+        using (var text = new StreamWriter(gzip))
+            text.Write("""{"schemaVersion":1,"rows":[{"elementId":1,"uniqueId":"first"},{"elementId":"invalid-number"}]}""");
+        bytes.Position = 0;
+        Assert.That(Assert.Throws<InvalidDataException>(() => ElementVersionDigests.ReadBounded(bytes, 1000, 1))!.Message,
+            Does.Contain("row limit"), "The invalid second row must never reach the deserializer.");
     }
 
     [Test]
     public void Digest_reads_refuse_excess_compressed_bytes_expanded_text_and_rows() {
         var path = Path.Combine(this._root, "large.json.gz");
         using (var file = File.Create(path)) file.SetLength(ElementDigestOps.MaxCompressedBytes + 1);
-        Assert.That(Assert.Throws<InvalidDataException>(() => ElementDigestOps.Read(path))!.Message, Does.Contain("compressed"));
+        Assert.That(Assert.Throws<InvalidDataException>(() => ElementDigestOps.Read(path, this._root))!.Message, Does.Contain("compressed"));
         using var bytes = new MemoryStream();
         ElementVersionDigests.Write(bytes, Snapshot("source", Guid.Empty, 1, 2));
         bytes.Position = 0;

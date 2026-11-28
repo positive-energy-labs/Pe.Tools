@@ -177,13 +177,14 @@ public static class SyncDigestStore {
         for (var index = 0; index < deltas.Length; index++)
             if (Path.GetFileName(deltas[index]) != $"{index + 1:D6}.json.gz")
                 throw new InvalidDataException($"Delta sequence broken at {deltas[index]}.");
-        if (deltas.Length > 0 && ReadFile(deltas[^1], ElementVersionDigests.ReadDelta) is { } last && last.To != latestHash && last.From == latestHash) {
-            File.Delete(deltas[^1]);
-            deltas = deltas[..^1];
+        var count = deltas.Length;
+        if (count > 0 && ReadFile(deltas[count - 1], ElementVersionDigests.ReadDelta) is { } last && last.To != latestHash && last.From == latestHash) {
+            File.Delete(deltas[count - 1]);
+            count--;
         }
-        var tip = deltas.Length == 0
+        var tip = count == 0
             ? Sha(ReadShared(Path.Combine(directory, "base.json.gz")))
-            : ReadFile(deltas[^1], ElementVersionDigests.ReadDelta).To;
+            : ReadFile(deltas[count - 1], ElementVersionDigests.ReadDelta).To;
         if (tip != latestHash) throw new InvalidDataException("The stored chain does not end at latest.");
     }
 
@@ -285,9 +286,19 @@ public static class SyncDigestStore {
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         var deadline = DateTime.UtcNow.AddSeconds(2);
-        using var first = directories.Length > 0 ? Acquire(Path.Combine(directories[0], ".lock"), deadline) : null;
-        using var second = directories.Length > 1 ? Acquire(Path.Combine(directories[1], ".lock"), deadline) : null;
+        using var first = directories.Length > 0 ? AcquireReader(directories[0], deadline) : null;
+        using var second = directories.Length > 1 ? AcquireReader(directories[1], deadline) : null;
         return (read(before), read(after));
+    }
+
+    private static FileStream? AcquireReader(string directory, DateTime deadline) {
+        var path = Path.Combine(directory, ".lock");
+        while (true) {
+            try { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None); }
+            catch (FileNotFoundException) { return null; } // Only the store writer creates a checkpoint lock.
+            catch (DirectoryNotFoundException) { return null; }
+            catch (IOException) when (DateTime.UtcNow < deadline) { Thread.Sleep(100); }
+        }
     }
 
     private static T ReadFile<T>(string path, Func<Stream, T> read) {
