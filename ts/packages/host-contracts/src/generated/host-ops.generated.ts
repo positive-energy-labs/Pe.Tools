@@ -7096,6 +7096,32 @@ export namespace RevitDetailElectricalPanelSchedules {
   }
 }
 
+/** Compare two saved element version digests from the same model lineage by UniqueId and VersionGuid. Returns added and changed ids from the after digest and removed ids from the before digest. Give each side either a local absolute .json.gz path or an SDK Source (latest by default, base if requested). Read-only; opens no model. */
+export namespace RevitDetailElementDigestDiff {
+  export namespace Req {
+    export interface Request {
+      before: ElementDigestReference;
+      after: ElementDigestReference;
+    }
+    export interface ElementDigestReference {
+      path?: null | string;
+      source?: null | string;
+      base?: boolean;
+    }
+  }
+  export namespace Res {
+    export interface Response {
+      added: ElementDigestId[];
+      removed: ElementDigestId[];
+      changed: ElementDigestId[];
+    }
+    export interface ElementDigestId {
+      elementId: number;
+      uniqueId: string;
+    }
+  }
+}
+
 /** Read exact element context, selected/visible equipment facts, requested parameters, electrical systems, circuits, panels, connectors, panel schedules, load classifications, and nearby document facts from connected Revit. */
 export namespace RevitDetailElements {
   export namespace Req {
@@ -12591,6 +12617,7 @@ export interface HostOps {
   "revit.detail.data-tables": { request: RevitDetailDataTables.Req.Request; response: RevitDetailDataTables.Res.Response };
   "revit.detail.electrical-circuits.walk": { request: RevitDetailElectricalCircuitsWalk.Req.Request; response: RevitDetailElectricalCircuitsWalk.Res.Response };
   "revit.detail.electrical-panel-schedules": { request: RevitDetailElectricalPanelSchedules.Req.Request; response: RevitDetailElectricalPanelSchedules.Res.Response };
+  "revit.detail.element-digest-diff": { request: RevitDetailElementDigestDiff.Req.Request; response: RevitDetailElementDigestDiff.Res.Response };
   "revit.detail.elements": { request: RevitDetailElements.Req.Request; response: RevitDetailElements.Res.Response };
   "revit.detail.parameter-links": { request: RevitDetailParameterLinks.Req.Request; response: RevitDetailParameterLinks.Res.Response };
   "revit.detail.parameter-values": { request: RevitDetailParameterValues.Req.Request; response: RevitDetailParameterValues.Res.Response };
@@ -12697,6 +12724,7 @@ export const hostOpKeys = [
   "revit.detail.data-tables",
   "revit.detail.electrical-circuits.walk",
   "revit.detail.electrical-panel-schedules",
+  "revit.detail.element-digest-diff",
   "revit.detail.elements",
   "revit.detail.parameter-links",
   "revit.detail.parameter-values",
@@ -12803,6 +12831,7 @@ export const hostOpSafety = {
   "revit.detail.data-tables": {"costTier":"Bounded","subject":"Document","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.detail.electrical-circuits.walk": {"costTier":"Bounded","subject":"Elements","touches":"Geometry","effect":"Read","cardinality":"One","internal":false},
   "revit.detail.electrical-panel-schedules": {"costTier":"Bounded","subject":"View","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
+  "revit.detail.element-digest-diff": {"costTier":"Bounded","subject":"None","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.detail.elements": {"costTier":"Bounded","subject":"Elements","touches":"Metadata","effect":"Read","cardinality":"One","internal":false},
   "revit.detail.parameter-links": {"costTier":"Bounded","subject":"Document","touches":"Topology","effect":"Read","cardinality":"One","internal":false},
   "revit.detail.parameter-values": {"costTier":"Bounded","subject":"Elements","touches":"Metadata","effect":"Read","cardinality":"One","internal":true},
