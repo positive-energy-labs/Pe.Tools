@@ -382,8 +382,12 @@ async function observeLifecycle(
         "lifecycle.ungranted-documents",
       );
     const attached = census.attachment;
-    const affected = census.documents.filter((doc) => !document || actsOn(document)(doc));
-    if (document && !affected.length)
+    // The SDK's census names an open by the id the fence carries; the attached roster row, where
+    // there is one, must hold the act's key at that same fence.
+    const affected = census.documents.filter(
+      (doc) => !document || doc.openId === document.fence.openId,
+    );
+    if (document && (!affected.length || (attached && !attached.documents?.some(actsOn(document)))))
       throw refused("The document was closed or reopened since this act was issued", "stale-fence");
     if (
       attached &&

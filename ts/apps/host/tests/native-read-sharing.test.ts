@@ -844,7 +844,7 @@ effectTest(
         });
       const first = yield* resolve({ elementIds: [3, 2], contextRepresentation: "overview" });
       expect(first.status, JSON.stringify(first.body)).toBe(200);
-      expect(first.body.openDocumentLifetime).toEqual({ openId: "open-a" });
+      expect(first.body.openDocumentLifetime).toMatchObject({ fence: { openId: "open-a" } });
       expect(first.body.processIncarnation).toEqual({ pid: process.pid, startedAt: 1000 });
       expect(first.body.normalizedInput).toBe(
         '{"contextRepresentation":"overview","elementIds":[3,2]}',
@@ -1223,7 +1223,7 @@ test.each([false, true])(
                 actualTarget: {
                   processIncarnation: { pid: 42, startedAt: 1000 },
                   openDocumentLifetime: {
-                    key: fixtureDocumentKey("witness-document"),
+                    key: fixtureDocumentKey("C:/model.rvt"),
                     fence: fixtureFence({ openId: "open-a" }),
                   },
                 },
@@ -1271,7 +1271,7 @@ test.each([false, true])(
             input: { selector: { kind: "roster" } },
             scope: {
               bridgeSessionId: "session",
-              documentKey: fixtureDocumentKey("witness-document"),
+              documentKey: fixtureDocumentKey("C:/model.rvt"),
             },
           },
           {},
@@ -1280,7 +1280,7 @@ test.each([false, true])(
             document: () =>
               Effect.succeed({
                 session: "session",
-                key: fixtureDocumentKey("witness-document"),
+                key: fixtureDocumentKey("C:/model.rvt"),
                 fence: fixtureFence({ openId: "open-a" }),
                 address: addressSchema.parse("C:/model.rvt"),
               }),

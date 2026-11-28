@@ -19,7 +19,7 @@ import { detachedBridge, effectTest } from "./effect-test.ts";
 // PU-11: a shared NativeReads flight records, per joined caller, the open its reply ran on.
 const ref = fixtureDocumentKey("session/open-a");
 const ranOn: DocumentActTarget = { key: ref, fence: fixtureFence({ openId: "open-a" }) };
-const target = { kind: "document" as const, ref, ...ranOn };
+const target = { kind: "document" as const, ...ranOn };
 const descriptor = {
   operationKey: "read",
   operation: { key: "read", intent: "Read" as const },

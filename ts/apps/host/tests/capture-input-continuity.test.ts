@@ -36,7 +36,7 @@ import { HostInputReadSets, defaultReadSetLimits } from "../src/input-occurrence
 import { admitNativeCaller } from "../src/native-read-policy.ts";
 import { settle } from "./effect-test.ts";
 
-const ref = fixtureDocumentKey("receipt-session/receipt-open");
+const ref = fixtureDocumentKey("C:/Models/receipt.rvt");
 const addressValue = address("C:/Models/receipt.rvt");
 const actualTarget = {
   processIncarnation: { pid: 42, startedAt: 1000 },
@@ -169,7 +169,7 @@ async function setup(mode = "normal") {
           cookie,
           ...serviceHeaders(),
           [HOST_RPC_BRIDGE_SESSION_HEADER]: "receipt-session",
-          [HOST_RPC_DOCUMENT_KEY_HEADER]: "receipt-open",
+          [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(ref),
           "content-type": "application/json",
           ...extraHeaders,
         },

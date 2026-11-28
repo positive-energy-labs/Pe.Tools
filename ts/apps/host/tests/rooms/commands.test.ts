@@ -124,7 +124,7 @@ test("JZ recorded bridge rejects obsolete native DTOs behind actual Adopt admiss
       const response = await post({
         id,
         key: command,
-        target: { kind: "document", ref: socket.target, ...selectedAct },
+        target: { kind: "document", ...selectedAct },
         input,
       });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -263,7 +263,7 @@ test.each([
       const response = await post({
         id,
         key,
-        target: { kind: "document", ref, ...selectedAct },
+        target: { kind: "document", ...selectedAct },
         input,
       });
       expect([200, 202], await response.clone().text()).toContain(response.status);

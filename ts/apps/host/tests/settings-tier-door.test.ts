@@ -107,8 +107,7 @@ test.each(["firm", "project"] as const)(
         );
         const registered = await ack;
         expect(registered.registrationAck?.accepted).toBe(true);
-        const ref = { session: registered.registrationAck!.sessionId!, openId };
-        target = { kind: "document", ref, key: documentKey, fence };
+        target = { kind: "document", key: documentKey, fence };
       }
       const headers = { "content-type": "application/json", "x-pe-context": host.terminal };
       const id = randomUUID();

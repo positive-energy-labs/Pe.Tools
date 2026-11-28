@@ -395,9 +395,10 @@ async function setup(
         documents: census.documents.map((openId) => ({
           session: "bridge-dev",
           openId,
+          key: keyOf(openId),
           address: openId,
           title: openId,
-          fence: null,
+          fence: fixtureFence({ openId }),
           isFamilyDocument: false,
           isActive: false,
         })),
@@ -632,7 +633,7 @@ test("an agent opens a new copy into the Revit an acquisition started; a reload 
     (
       await f.admit(
         "instances.open",
-        { source: openId, reload: true, into: into() },
+        { source: keyOf(openId), reload: actOn(openId), into: into() },
         undefined,
         "agent",
       )
@@ -733,9 +734,7 @@ test.each(["open", "stop", "restart", "close"])(
         : {
             session: observed,
             ...(verb === "stop" || verb === "close" ? { unsaved: "keep" } : {}),
-            ...(verb === "close"
-              ? { document: { source: "sdk", session: { pid: 4242 }, openId } }
-              : {}),
+            ...(verb === "close" ? { document: actOn(openId) } : {}),
           };
     const receipt = await f.admit(`instances.${verb}`, input);
     expect(receipt.state, JSON.stringify(receipt)).toBe("succeeded");
@@ -1276,7 +1275,7 @@ test("restart, stop and close run for a human; stop and close require an unsaved
       ? { result: { id: "dev", state: "ok", phase: args[1] === "stop" ? "stopped" : "ready" } }
       : { result: { state: "ok", document: { openId } } },
   );
-  const document = { source: "sdk", session: { id: "dev" }, openId };
+  const document = actOn(openId);
   for (const key of ["instances.stop", "instances.close"])
     await expect(f.admit(key, { session, document })).rejects.toThrow();
   expect(f.calls).toEqual([]);
@@ -1349,7 +1348,7 @@ test("a user document opened in Pea's Revit after admission refuses Pea's stop a
   });
   expect(f.calls.slice(beforeStop).every((args) => args[1] === "list")).toBe(true);
 });
-const sdkDocument = { source: "sdk", session: session.selection, openId } as const;
+const sdkDocument = actOn(openId);
 test("an agent save is one document crossing: the granted lifetime admits, another refuses", async () => {
   const f = await setup(() => ({ result: { state: "ok", document: { openId } } }));
   bindControl({ heads: grantHead });
@@ -1370,7 +1369,7 @@ test("an agent save is one document crossing: the granted lifetime admits, anoth
         "instances.save",
         {
           ...input,
-          document: { ...sdkDocument, openId: "b".repeat(32) },
+          document: actOn("b".repeat(32)),
           to: { kind: "save-as", out: join(f.dir, "copy-b.rvt") },
         },
         undefined,
@@ -1533,7 +1532,7 @@ test.each([
 // Mutant that turns every held expectation below red: `guards` in src/guards.ts returning `false`
 // (the caller check replaced by false). `guards` returning `true` turns the person's rows red, and
 // `isProject` returning `true` turns the family rows red.
-const guardedDocument = { source: "sdk", session: { id: "dev" }, openId };
+const guardedDocument = actOn(openId);
 const discardDoors: Record<string, Record<string, unknown>> = {
   "instances.stop": { session, unsaved: "discard" },
   "instances.reset": { session, unsaved: "discard" },

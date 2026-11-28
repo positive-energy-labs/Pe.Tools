@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
@@ -370,7 +373,7 @@ test("HTTP document targets normalize once before generated native handles and p
   const unregister = registeredReads.register({ document: definition });
   const f = await fixture();
   try {
-    for (const target of [ref, { kind: "document", ref }]) {
+    for (const target of [ref]) {
       const response = await f.probe({
         read: definition.name,
         subscription: "document-handle",
@@ -387,7 +390,7 @@ test("HTTP document targets normalize once before generated native handles and p
         expect.arrayContaining([
           expect.objectContaining({
             name: "native",
-            args: expect.objectContaining({ target: { kind: "document", ref } }),
+            args: expect.objectContaining({ target: { kind: "document", key: ref } }),
           }),
           expect.objectContaining({ name: "document-mark", args: ref }),
         ]),
@@ -849,6 +852,8 @@ test("HTTP retaining one capture twice with an open reader never rewrites it and
           openDocuments: [
             {
               openId: "model",
+              key: ref,
+              fence: fixtureFence({ openId: "model" }),
               title: "Chadds",
               address: path,
               isFamilyDocument: false,

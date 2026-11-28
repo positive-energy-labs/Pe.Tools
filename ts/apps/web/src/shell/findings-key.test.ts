@@ -114,7 +114,7 @@ test("a findings.say through the host as Pea appears in a mounted route's findin
       {
         id: "pea-says",
         key: "findings.say",
-        target: { kind: "document", ref: socket.target },
+        target: { kind: "document", key: socket.target.key, fence: socket.target.fence },
         input: { subject: port, kind: "claim", text: "port 1 static reads low" },
       },
       approvedPea("findings-reading"),

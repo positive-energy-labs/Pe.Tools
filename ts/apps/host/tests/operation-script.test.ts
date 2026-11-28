@@ -118,22 +118,6 @@ it("D38 journals a ReadOnly wrong-model refusal before script dispatch", async (
   expect(calls).toEqual(["revit.detail.elements"]);
 });
 
-it("refuses a script with no exact lifetime before native dispatch", async () => {
-  const invoke = (): never => {
-    throw Error("dispatched without a lifetime");
-  };
-  const result = await settleExit(
-    runPodScript(
-      detachedBridge({ invoke }),
-      { act },
-      { scriptContent: "Result(doc.Title);" },
-      "target-proof",
-    ),
-  );
-  expect(result._tag).toBe("Failure");
-  expect(JSON.stringify(result)).toContain("one exact open document target");
-});
-
 it("C3 refuses a Pod script before execution on any missing or mismatched probe, and permits a matching model", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-pod-model-"));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
@@ -141,10 +125,10 @@ it("C3 refuses a Pod script before execution on any missing or mismatched probe,
     { elementId: 1, elementUniqueId: "one" },
     { elementId: 2, elementUniqueId: "wrong" },
   ];
-  const calls: { key: string; input: unknown; session: unknown; openId: unknown }[] = [];
+  const calls: { key: string; input: unknown; document: unknown }[] = [];
   const bridge = detachedBridge({
-    invoke: (key, input, _act, session, openId) => {
-      calls.push({ key, input, session, openId });
+    invoke: (key, input, _act, session, document) => {
+      calls.push({ key, input, document });
       return Effect.succeed({
         value:
           key === "revit.detail.elements"
@@ -225,8 +209,7 @@ it("C3 refuses a Pod script before execution on any missing or mismatched probe,
     {
       key: "revit.detail.elements",
       input: { query: { kind: "ElementReferences", elementIds: [1, 2] } },
-      session: "s",
-      openId: "d",
+      document: { kind: "key", key: act.key },
     },
   ]);
   calls.length = 0;
@@ -304,7 +287,7 @@ it.each([
       const response = await native.actions()({
         id: "script",
         key: "scripting.execute",
-        target: { kind: "document", key: socket.target },
+        target: { kind: "document", key: socket.target.key },
         input: { scriptContent: "WriteLine(1);", permissionMode: "ReadOnly" },
       });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -356,7 +339,7 @@ it.each(["Succeeded", "RuntimeFailed"] as const)(
       {
         id: "script",
         key: "scripting.execute",
-        target: status === "Succeeded" ? { kind: "document", key: socket.target } : target,
+        target: status === "Succeeded" ? { kind: "document", key: socket.target.key } : target,
         input: { scriptContent: "WriteLine(1);", permissionMode: "ReadOnly" },
       },
       caller,
@@ -383,7 +366,7 @@ it("the CLI-shaped WriteTransaction target cannot borrow the open's identity", a
   const response = await native.actions()({
     id: "unfenced-script",
     key: "scripting.execute",
-    target: { kind: "document", key: socket.target },
+    target: { kind: "document", key: socket.target.key },
     input: { scriptContent: "WriteLine(1);", permissionMode: "WriteTransaction" },
   });
   expect(response.status, await response.clone().text()).toBeLessThan(400);

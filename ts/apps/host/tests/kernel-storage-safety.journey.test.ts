@@ -26,7 +26,7 @@ test("E8 cold HTTP reentry converts a real running native write to unknown witho
   const admission = {
     id: "interrupted-script",
     key: "scripting.execute",
-    target: { kind: "document" as const, ref: target, ...selectedAct },
+    target: { kind: "document" as const, ...selectedAct },
     input: { scriptContent: "WriteLine(1);" },
   };
   let release = () => {};

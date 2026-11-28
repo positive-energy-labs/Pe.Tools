@@ -156,7 +156,7 @@ async function fixture() {
           kind: "event",
           sessionId: "A",
           eventName: "document-changed",
-          payloadJson: JSON.stringify({ changedOpenIds: ["open-A"] }),
+          changedDocuments: [ref],
         } as never);
       await vi.waitFor(() => expect(marks.changedAt(ref)).not.toBe(before));
     },
@@ -433,7 +433,7 @@ test("a host restart between plan and apply changes the sealed mark; apply refus
   const apply = await f.executor.bind(f.ctx);
   const refusal = settle(bindingStep(() => apply.prepare?.()));
   await expect(refusal).rejects.toThrow("(documentMark)");
-  expect(plan.seal.documentMark).toMatchObject({ session: "A", openId: "open-A", changedAt: null });
+  expect(plan.seal.documentMark).toMatchObject({ key: ref, changedAt: null });
   expect(f.run).not.toHaveBeenCalled();
 });
 
@@ -493,7 +493,7 @@ test("a change the host received but has not applied yet still refuses the seale
     kind: "event",
     sessionId: "A",
     eventName: "document-changed",
-    payloadJson: JSON.stringify({ changedOpenIds: ["open-A"] }),
+    changedDocuments: [ref],
   } as never);
   expect(marks.changedAt(ref), "the cache has not caught up").toBeNull();
   await expect(assertSealed(marks, ref, sealed)).rejects.toThrow("Plan changed (documentMark)");

@@ -399,7 +399,13 @@ export async function nativeFixture(
       heads: { observe: () => () => {} },
       navigation: {
         documents: async () => [
-          { key: docKey, session: connection.target.session, fence: target.fence, address },
+          {
+            key: docKey,
+            session: connection.target.session,
+            fence: target.fence,
+            address,
+            projectHome: row.projectHome,
+          },
         ],
       },
       readGraph: async (raw) => {

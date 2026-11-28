@@ -123,7 +123,7 @@ test.skipIf(process.env.PE_DEMO_JET !== "1")(
       );
       if (!staged.ok) throw Error(JSON.stringify(staged));
       const work = { key, revision: staged.revision };
-      const target = { kind: "document", ref };
+      const target = { kind: "document", key: ref };
       const post = native.actions(
         { workspace, sdk: sdkSessions, marks: testDocumentMarks(bridge) },
         captures,

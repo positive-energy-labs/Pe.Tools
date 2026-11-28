@@ -280,7 +280,7 @@ test("/actions refuses a tier write when the fixture document pointer changes af
   vi.stubEnv("PE_TOOLS_PRODUCT_HOME", join(root, "user"));
   const document = {
     openId: "doc",
-    key: fixtureDocumentKey("tiered"),
+    key: fixtureDocumentKey("fixture/doc"),
     projectHome: "Projects/before",
   };
   const bridge = detachedBridge({

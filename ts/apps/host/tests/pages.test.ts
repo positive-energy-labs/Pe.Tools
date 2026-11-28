@@ -813,7 +813,7 @@ describe("pages", () => {
       expect(reading).toMatchObject({
         page: "page:@pages/todo",
         binding: { kind: "thread", thread: "t1" },
-        document: { session: "S1", openId: "A", title: "Project A MEP" },
+        document: { key: docA, title: "Project A MEP" },
         write: { kind: "thread", thread: "t1" },
       });
     });
@@ -1047,7 +1047,7 @@ describe("pages", () => {
       sessions.splice(0, sessions.length, session("S1", MODEL, "reopened"));
       expect((await read()).resolution).toMatchObject({
         kind: "resolved",
-        target: { key, ref: { openId: "reopened" } },
+        target: { key, fence: { openId: "reopened" } },
       });
       expect((await f.page.post("/pages/todo/act", { key: "k" })).status).toBe(403);
     });
@@ -1066,10 +1066,14 @@ describe("pages", () => {
       const peas = await host([session("S2")]);
       await peas.as(human).put("/pe/pages/todo/binding", {
         kind: "pinned",
-        key: fixtureDocumentKey("S2/B"),
+        key: docB,
       });
       expect(await (await peas.page.post("/pages/todo/act", { key: "k" })).json()).toMatchObject({
-        basis: { kind: "person-pin", boundBy: "human", lifetime: { session: "S2", openId: "B" } },
+        basis: {
+          kind: "person-pin",
+          boundBy: "human",
+          lifetime: { key: docB, fence: { openId: "B" } },
+        },
       });
     });
 
@@ -1215,13 +1219,13 @@ describe("pages", () => {
         (
           await put(pea("t9"), {
             kind: "pinned",
-            key: fixtureDocumentKey("S2/B"),
+            key: docB,
           })
         ).status,
       ).toBe(200);
       expect(JSON.parse(await readFile(join(state, "todo", "binding.json"), "utf8"))).toEqual({
         slots: {
-          default: { kind: "pinned", key: fixtureDocumentKey("S2/B") },
+          default: { kind: "pinned", key: docB },
         },
         // Pea set it, so it is no person's consent to the Page's ReadOnly scripts.
         boundBy: { default: "agent" },
@@ -1258,7 +1262,7 @@ describe("pages", () => {
         kind: "resolved",
         target: { kind: "document", key: fixtureDocumentKey("s1/d1") },
       },
-      document: { session: "s1", openId: "d1", title: "Project A MEP" },
+      document: { key: fixtureDocumentKey("s1/d1"), title: "Project A MEP" },
       write: { kind: "thread", thread: "t1-abcdef-123" },
     };
     type Answer = (url: URL, init: RequestInit) => Response | Promise<Response> | undefined;
@@ -1784,7 +1788,7 @@ describe("pages", () => {
       expect(paths).toEqual(
         expect.arrayContaining([
           "/pages/todo/target",
-          "/pe/capabilities?query=x&session=s1",
+          `/pe/capabilities?query=x&target=${encodeURIComponent(fixtureDocumentKey("s1/d1"))}`,
           "/pages/todo/call",
           "/pages/todo/state?after=0",
         ]),
@@ -1818,9 +1822,9 @@ describe("pages", () => {
     });
 
     it("pe.target is the host's resolution; a binding that names nothing refuses on the page, never a pick", async () => {
+      // ADR 0060: a page reads its document's key and title; no session and no openId.
       expect(await (await page()).pe.target!()).toEqual({
-        session: "s1",
-        openId: "d1",
+        key: fixtureDocumentKey("s1/d1"),
         title: "Project A MEP",
       });
       // The old selector form names nothing now, so it refuses instead of being ignored.

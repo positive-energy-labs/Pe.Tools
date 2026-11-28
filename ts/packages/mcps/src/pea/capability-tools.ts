@@ -1280,6 +1280,8 @@ async function routeWrite(
 }
 
 function parseTarget(value: unknown): ResolvedTarget | null {
+  // A read's own `target` is the bare document key it read (ADR 0060).
+  if (typeof value === "string") return { session: null, documentKey: value };
   if (!value || typeof value !== "object") return null;
   const record = value as { session?: unknown; key?: unknown; documentKey?: unknown };
   const documentKey = record.documentKey ?? record.key;

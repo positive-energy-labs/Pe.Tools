@@ -197,7 +197,12 @@ effectTest(
         value,
         nativeRequestId: "joined-native",
         nativeTakingId: id,
-        target: { session: "bridge-a", document: row.address, documentKey: ref, ranOn: null },
+        target: {
+          session: "bridge-a",
+          document: row.address,
+          documentKey: ref,
+          ranOn: { key: ref, fence },
+        },
       });
       const consumed: string[] = [];
       const second = yield* owner
@@ -273,7 +278,7 @@ effectTest(
                   },
                   cost: {},
                   outcome: "native-acknowledged" as const,
-                  ranOn: null,
+                  ranOn: { key: ref, fence },
                 }),
               ),
               terminal: Deferred.await(nativeReady).pipe(Effect.as("native-acknowledged" as const)),
@@ -445,7 +450,7 @@ test("same retained handler captures miss/hit and replays original version, nati
     version,
     nativeRequestId: "native-1",
     nativeTakingId: firstSet.find((taking) => taking.input.kind === "native")!.id,
-    target: { documentRef: ref },
+    target: { documentKey: ref },
   });
   await c.web.close();
   const reader = await run(openRecordingReader(c.dir, identity, bounds));
@@ -618,7 +623,7 @@ test("foreign native binding, corrupt basis target/version and missing basis ref
         v.nativeTakingId = basisTaking.id;
       },
       (v: any) => {
-        v.target.documentRef.openId = "foreign";
+        v.target.ranOn.fence.openId = "foreign";
       },
       (v: any) => {
         v.version = "";
@@ -766,7 +771,12 @@ test("a retained roster can reacquire after the earlier native read retires", as
         Effect.succeed({
           value,
           nativeRequestId: "after-terminal",
-          target: { session: "bridge-a", document: row.address, documentKey: ref, ranOn: null },
+          target: {
+            session: "bridge-a",
+            document: row.address,
+            documentKey: ref,
+            ranOn: { key: ref, fence },
+          },
         }),
       ),
     ),
@@ -799,7 +809,7 @@ test("a fresh roster reader can reacquire after the Revit queue recovers and Sav
     docTitle: "C",
     docChanged: true,
     documents: [ref],
-    closedDocuments: [ref],
+    closedDocuments: [],
   });
   const frames: string[] = [];
   const stop = owner.observe(subject, (frame) => frames.push(frame.state));
@@ -815,7 +825,7 @@ test("a fresh roster reader can reacquire after the Revit queue recovers and Sav
               session: "bridge-a",
               document: addressSchema.parse("C:/C.rvt"),
               documentKey: ref,
-              ranOn: null,
+              ranOn: { key: ref, fence },
             },
           }),
         ),
@@ -843,7 +853,7 @@ test("invalidation during deferred basis capture fences ready publication", asyn
           session: "bridge-a",
           document: row.address,
           documentKey: ref,
-          ranOn: null,
+          ranOn: { key: ref, fence },
         },
       }),
       { source: { beforeReady: () => Effect.promise(() => gate.promise) } },

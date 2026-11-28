@@ -47,14 +47,15 @@ import { RequestIdentity, admittedRequestIdentity } from "@pe/host-internal/requ
 import { nativeCatalogIdentity, openRecordingWriter } from "../src/native-recording.ts";
 import { settle } from "./effect-test.ts";
 export { closedFan, recordedTables } from "@pe/fans-host/tests/closed-fan.fixture";
-export const ref = fixtureDocumentKey("spike/model");
+export const path = address("C:/Models/Chadds.rvt");
+/** The fixture document: one stable key, whatever session or open holds it. */
+export const ref = fixtureDocumentKey(path);
 export const target = {
   processIncarnation: { pid: 42, startedAt: 1 },
   openDocumentLifetime: { key: ref, fence: fixtureFence({ openId: "model" }) },
 };
 export const who = { kind: "human" as const, via: "local" as const };
 export const scope = { bridgeSessionId: "spike", documentKey: ref };
-export const path = address("C:/Models/Chadds.rvt");
 export const key = (route: string) => bindWork(route, fixtureDocumentKey(path));
 export const gate = () => ({
   entered: Promise.withResolvers<void>(),
@@ -444,7 +445,7 @@ export async function fixture(
         kind: "event",
         sessionId: here.session,
         eventName: "document-changed",
-        payloadJson: JSON.stringify({ changedOpenIds: [here.fence.openId] }),
+        changedDocuments: [here.key],
       });
       this.changed();
     },

@@ -1,3 +1,4 @@
+import { selectedAct } from "../bridge-fixture.ts";
 import { hostState } from "../../src/host-ownership.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -116,6 +117,7 @@ test("a losses plan on an incomplete fan calc is refused with the claim's reason
       openDocuments: [
         {
           openId: "selected-open",
+          key: selectedAct.key,
           title: "Catalog fixture",
           isActive: true,
           isFamilyDocument: false,

@@ -182,18 +182,23 @@ test.each(["http", "stdio"])(
         needs: "document" as const,
       },
     ];
-    const sessions = [user, own, other].map((ref) => ({
-      sessionId: "b1",
-      sdkSessionId: `sdk-${"b1"}`,
+    const opens = [
+      { key: user, session: "you", openId: "a" },
+      { key: own, session: "pea", openId: "copy" },
+      { key: other, session: "you", openId: "b" },
+    ];
+    const sessions = opens.map((ref) => ({
+      sessionId: ref.session,
+      sdkSessionId: `sdk-${ref.session}`,
       custody: "controlled" as const,
       connected: true,
       openDocuments: [
         {
-          openId: "project-a",
-          key: ref,
-          fence: fixtureFence({ openId: "project-a" }),
-          address: `C:/Models/${"project-a"}.rvt`,
-          title: "project-a",
+          openId: ref.openId,
+          key: ref.key,
+          fence: fixtureFence({ incarnationId: ref.session, openId: ref.openId }),
+          address: `C:/Models/${ref.openId}.rvt`,
+          title: ref.openId,
           isActive: true,
           isFamilyDocument: false,
         },
@@ -808,7 +813,6 @@ test("a turn reads and writes route Work under its document key (E2E-J1)", async
     expect(read).toMatchObject({ ok: true, result: { revision: 2 } });
     expect(read.target).toEqual({
       session: "b1",
-      openId: "project-a",
       documentKey: familiesWork.target,
     });
     const proposed = (await run(
@@ -859,7 +863,7 @@ test("a turn reads and writes route Work under its document key (E2E-J1)", async
 test("W0-1: a Pea undo on /fans steps the Ducts edit the fans read used", async () => {
   fakeRuntimeHost("http://127.0.0.1:9");
   const project = "C:\\Models\\projectA.rvt";
-  const ref = fixtureDocumentKey("b1/project-a");
+  const ref = fixtureDocumentKey(project);
   const fansWork = { binding: "document", route: "fans", target: fixtureDocumentKey(project) };
   const ductSystemsWork = { ...fansWork, route: "duct-systems" };
   const step = { work: ductSystemsWork, revision: 7, label: "Ducts supply velocity 925" };
@@ -1144,7 +1148,7 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
     const target = { kind: "document", key: fixtureDocumentKey("b1/b") };
     expect(await run(peRead, { ...route, target }, head)).toMatchObject({
       ok: true,
-      target: { session: "b1", openId: "b" },
+      target: { session: "b1", documentKey: fixtureDocumentKey("b1/b") },
     });
     expect(
       await run(
@@ -1408,7 +1412,7 @@ test("Pea dispatches roster and sheet through the registered read door without a
     }),
   ).toMatchObject({
     ok: true,
-    target: { session: "s1", openId: "open-1" },
+    target: { documentKey: target },
     result: { rows: [] },
   });
   const input = {
