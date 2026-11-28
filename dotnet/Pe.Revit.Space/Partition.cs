@@ -53,7 +53,7 @@ internal sealed class Partition {
     /// <summary>The verb ingest: every given element whole, curves included, then the query tree. Without
     ///     <paramref name="elements" /> it walks the whole document, which only status, rows and tree ask for.</summary>
     public void Build(long epoch, IEnumerable<Element>? elements = null, bool includeCurves = true) {
-        using var cache = this.OpenStore(elements, includeCurves);
+        using var cache = this.OpenStore();
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
@@ -69,7 +69,7 @@ internal sealed class Partition {
 
     internal void BuildElements(IEnumerable<Element> elements, long epoch, Aabb? region = null) {
         var list = elements as IReadOnlyCollection<Element> ?? elements.ToList();
-        using var cache = this.OpenStore(list, false);
+        using var cache = this.OpenStore();
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
@@ -82,10 +82,10 @@ internal sealed class Partition {
         this.Adopt(sink.ToArray(), rows.ToArray(), false);
     }
 
-    /// <summary>A link's tripwire samples only the records this read will touch; a whole-document walk samples the whole pack.</summary>
-    private LinkedGeometryStore? OpenStore(IEnumerable<Element>? elements, bool curves) => this._store is not { } store ? null
+    /// <summary>A link's tripwire spot-checks the whole pack for the records this link could be served, whatever this read touches.</summary>
+    private LinkedGeometryStore? OpenStore() => this._store is not { } store ? null
         : this.Kind == SourceKind.Host ? store.Open()
-        : store.Open(this.Witness, (elements as IReadOnlyCollection<Element>)?.Where(Ingest.Allowed).Select(e => store.Address(e, curves)).OfType<string>().ToList());
+        : store.Open(this.Witness, text => this.Live(text) is not null);
 
     private int ReadElement(Element element, List<Tri> sink, List<PrimRow> rows, bool includeCurves, Aabb? region) {
         // A host boundary element needs native per-solid rejection before the element's row bounds and
@@ -126,18 +126,19 @@ internal sealed class Partition {
         var prims = new List<PrimRow>();
         var read = new GeometryRead();
         // Link frame: the store places every record on read (LinkedGeometryStore.Place), so one record serves every placement.
+        // So the Medium or Fine choice is made on link-frame boxes, and a rotated instance may get a choice a host-frame read would
+        // not have made: accepted (main-agent ruling, 2026-11-28), because a content-addressed record must not depend on placement.
         Ingest.Element(element, 0, 0, triangles, Transform.Identity, prims, read, includeCurves);
         return new LinkedGeometryStore.Geometry(prims.ToArray(), triangles.ToArray(), read.Finish(this.Placement, element.UniqueId, prims.Count));
     }
 
     /// <summary>The tripwire's fresh read of a stored link record (`UniqueId|VersionGuid|kind`); null when the record is dead.</summary>
-    /// <summary>The tripwire off the request path: Revit idle after a link loads runs it over the pack's records whose element is
-    ///     live in this link (its UniqueId resolves at the stored VersionGuid), so the first box finds the pack witnessed. It reads
-    ///     each record's address, so it costs the pack, not the model. A pack with none of this link's records is left unwitnessed,
-    ///     and the first box runs the tripwire inline as before. (Random link elements found none of Walden ARCH's 0.3% on one run.)</summary>
+    /// <summary>The tripwire off the request path: Revit idle after a link loads runs the same spot check the first box would,
+    ///     so the first box finds the pack witnessed. A pack with none of this link's records is left unwitnessed, and the first
+    ///     box runs the tripwire inline as before.</summary>
     internal void Prewitness() {
-        if (this.Kind == SourceKind.Host || this._store is not { } store) return;
-        using (store.Open(this.Witness, store.RecordTexts().Where(text => this.Live(text) is not null))) { }
+        if (this.Kind == SourceKind.Host) return;
+        using (this.OpenStore()) { }
     }
 
     /// <summary>Queues <see cref="Prewitness" /> for a loaded link, or for every loaded link of a host, on <paramref name="idle" />.</summary>
