@@ -3,6 +3,7 @@ import { join, matchesGlob } from "node:path";
 import { NodeFileSystem } from "@effect/platform-node";
 import { Effect, FileSystem } from "effect";
 import { HOST_CONTEXT_VARIABLE } from "@pe/host-contracts/contracts";
+import { peaAgentInstructions } from "@pe/mcps";
 import {
   PE_AGENT_SHELL_VARIABLE,
   T3_CONTEXT_SECRET_VARIABLE,
@@ -37,8 +38,19 @@ effectTest(
           fs.readFileString(join(codexHome, "config.toml")),
           fs.readFileString(join(claudeHome, "pea-mcp.json")),
           fs.readFileString(join(claudeHome, "pea-settings.json")),
+          fs.readFileString(join(claudeHome, "pea-posture.txt")),
         ]);
-        const [codex, mcp, settings] = files;
+        const [codex, mcp, settings, claudePosture] = files;
+        expect(codex!.split("\n\n")[0]).toContain(
+          `\ndeveloper_instructions = ${JSON.stringify(peaAgentInstructions)}`,
+        );
+        expect(claudePosture).toBe(peaAgentInstructions);
+        expect(claude.claudeLaunchArgs.match(/--append-system-prompt\S*/g)).toEqual([
+          "--append-system-prompt-file",
+        ]);
+        expect(claude.claudeLaunchArgs).toContain(
+          `--append-system-prompt-file ${JSON.stringify(join(claudeHome, "pea-posture.txt"))}`,
+        );
         expect(codex).toContain("[mcp_servers.pea]");
         const shellPolicy = codex!.split("[shell_environment_policy]")[1]!.split("\n[")[0]!;
         const excluded: string[] = JSON.parse(shellPolicy.match(/^exclude = (.+)$/m)![1]!);
