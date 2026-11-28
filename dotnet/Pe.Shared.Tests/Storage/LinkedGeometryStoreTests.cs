@@ -126,6 +126,63 @@ public sealed class LinkedGeometryStoreTests {
         Assert.That(a.Read("b", () => Sample("b", 2)).Rows.Single().ElementId, Is.EqualTo(2), "nothing is served from a discarded generation");
     }
 
+    // The Codex review of e62cf27c found these four; each failed before its fix.
+    [Test]
+    public void A_record_whose_address_and_worksets_outgrow_a_small_prefix_is_still_sampled() {
+        // 80 four-digit workset ids and a DWG-sized address: past the 512-byte prefix the old reader skipped.
+        var worksets = string.Join(",", Enumerable.Range(1000, 80));
+        var x = "x-" + new string('d', 300);
+        foreach (var name in new[] { "a", "b", "c", x })
+            using (var fill = new LinkedGeometryStore(this._folder) { Worksets = worksets }.Open()) fill.Read(name, () => Sample(name));
+        // x is stale: the element is now 2. Every record must be eligible for the sample, so a pass never authorizes an unread one.
+        using var reader = new LinkedGeometryStore(this._folder) { Worksets = worksets, Lifetime = "L" }.Open(n => n == x ? Sample(x, 2) : Sample(n));
+        Assert.That(reader.Read(x, () => Sample(x, 2)).Rows.Single().ElementId, Is.EqualTo(2), "the stale long record is never served");
+    }
+
+    [Test]
+    public void A_record_whose_declared_address_length_is_impossible_discards_the_pack() {
+        Fill("a", "b", "c", "d");
+        var bytes = File.ReadAllBytes(this.Pack);
+        var at = Records(bytes)[0] + 32 + 4 + 32 + 4; // past key, length, checksum and the payload's schema: the address length
+        bytes[at] = 0xFF; bytes[at + 1] = 0xFF; bytes[at + 2] = 0xFF; bytes[at + 3] = 0x7F; // 7-bit length far past the cap
+        File.WriteAllBytes(this.Pack, bytes);
+        using var store = new LinkedGeometryStore(this._folder) { Lifetime = "L" }.Open(Fresh);
+        Assert.That(store.Stats.Discarded, Is.True, "an unreadable address is a corrupt pack, not an ineligible record");
+    }
+
+    [Test]
+    public void A_failed_capture_is_never_stored_so_the_next_read_retries_it() {
+        using (var first = new LinkedGeometryStore(this._folder).Open()) first.Read("x", () => FailedSample("x"));
+        using var next = new LinkedGeometryStore(this._folder).Open();
+        Assert.That(next.Read("x", () => Sample("x")).Acquisition.Outcome, Is.EqualTo(AcquisitionOutcome.Acquired), "a transient failure is retried");
+    }
+
+    [Test]
+    public void The_last_close_touches_the_pack_before_a_prune_can_open_it() {
+        var folder = Path.Combine(this._folder, "link", "pack");
+        var pack = Path.Combine(folder, "geometry.pack");
+        using (var fill = new LinkedGeometryStore(folder).Open()) fill.Read("a", () => Sample("a"));
+        File.SetLastWriteTimeUtc(pack, DateTime.UtcNow.AddDays(-40));
+        // A Prune that wins the handle the instant the reader releases it.
+        LinkedGeometryStore.Released = _ => LinkedGeometryStore.Prune(this._folder);
+        try {
+            using var reader = new LinkedGeometryStore(folder).Open();
+            reader.Read("a", () => throw new AssertionException("served"));
+        } finally { LinkedGeometryStore.Released = null; }
+        Assert.That(File.Exists(pack), Is.True, "a pack read just now is not pruned as 30 days unused");
+    }
+
+    [Test]
+    public void A_reader_whose_pack_was_discarded_and_refilled_by_another_link_serves_none_of_the_refill() {
+        Fill("a", "b", "c", "d");
+        using var a = new LinkedGeometryStore(this._folder) { Lifetime = "A" }.Open(Fresh);
+        Assert.That(a.Read("b", () => throw new AssertionException("witnessed")).Rows.Single().ElementId, Is.EqualTo(1));
+        using (var b = new LinkedGeometryStore(this._folder) { Lifetime = "B" }.Open(n => Sample(n, 9))) Assert.That(b.Stats.Discarded, Is.True);
+        // Another link refills the low offsets A's old witness covered; x is stale for A (its element is now 2).
+        using (var c = new LinkedGeometryStore(this._folder) { Lifetime = "C" }.Open()) c.Read("x", () => Sample("x"));
+        Assert.That(a.Read("x", () => Sample("x", 2)).Rows.Single().ElementId, Is.EqualTo(2), "a discarded generation's witness covers nothing");
+    }
+
     // The Codex review of 7216f3e8 found these two (a stale record served as 1 where the element is 2); each failed before its fix.
     [Test]
     public void A_pass_trusts_only_the_pack_its_sample_drew_from_never_a_box_scoped_subset() {
@@ -392,6 +449,8 @@ public sealed class LinkedGeometryStoreTests {
         return offsets;
     }
 
+    private static LinkedGeometryStore.Geometry FailedSample(string name) =>
+        new([], [], new Acquisition(new Placement("test", null), name, AcquisitionOutcome.Failed, AcquisitionReason.GeometryRead));
     private static LinkedGeometryStore.Geometry Sample(string name, long id = 1) => new([
         new PrimRow(0, id, name, "Generic Models", PrimKind.Solid, new Aabb(0, 0, 0, 2, 2, 0), 1)
     ], [new Tri { A = Vector3.Zero, B = new Vector3(2, 0, 0), C = new Vector3(0, 2, 0), Prim = 0 }],

@@ -33,6 +33,9 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     // Walden ARCH has 571,120 elements. ponytail: about 200 B of index per key (1M keys is about 200 MB while a pack is open);
     // byte-array keys would halve it if a pack ever holds that many.
     internal const int MaxIndexEntries = 1 << 20;
+    // ponytail: an address (a DWG's carries its Source and a levels digest) or a worksets list longer than 64 KiB is never stored,
+    // and one read back longer is a corrupt pack. Raise it if a real link ever needs more.
+    internal const int MaxAddressBytes = 64 * 1024;
     /// <summary>Pack generation (the random header nonce) and link lifetime (the SDK open id) pairs whose tripwire passed in
     ///     this process, each with the pack end offset its pass covered. It runs before the first hit of each pair, and again
     ///     over the records past that offset that this pair did not append itself: a pack discarded or pruned and refilled at the same path is
@@ -86,6 +89,8 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     internal static string? RootOverride;
     /// <summary>Set only by proofs: throws after an append's flush, as a failed write would, so the rollback is exercised.</summary>
     internal static Action? AppendFault;
+    /// <summary>Set only by proofs: runs the moment the last close releases a pack's handle, where a Prune can first open it.</summary>
+    internal static Action<string>? Released;
     private static string Root => RootOverride ?? ProductRuntimeLayout.Current.Cache.ResolveModuleCachePath("space-linked-geometry");
 
     /// <summary>A loaded link's pack: one per Revit build and representation, shared by every link. Records are link-frame;
@@ -348,7 +353,9 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
             }
             this.Stats.Misses++;
             var geometry = capture();
-            if (!this._unavailable && this._stream is not null && key is not null) this.Append(key, name, text, geometry);
+            // A failed read may be transient: never stored, so the next read of this address retries it.
+            if (!this._unavailable && this._stream is not null && key is not null && geometry.Acquisition.Outcome != AcquisitionOutcome.Failed)
+                this.Append(key, name, text, geometry);
             return Place(geometry, this.Frame);
         } finally { if (ownsOperation) this.Dispose(); }
     }
@@ -358,6 +365,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
             if (geometry.Triangles.LongLength * 40 + RecordHeaderBytes > MaxEntryBytes) return;
             var bytes = Encode(text, this.Worksets, geometry);
             if (bytes.Length + RecordHeaderBytes > MaxEntryBytes) return;
+            if (Encoding.UTF8.GetByteCount(text) > MaxAddressBytes || Encoding.UTF8.GetByteCount(this.Worksets) > MaxAddressBytes) return;
             var append = this._stream!.Length;
             if (append + RecordHeaderBytes + bytes.Length > MaxStoreBytes || (this._index.Count >= MaxIndexEntries && !this._index.ContainsKey(name))) {
                 // A full pack admits nothing new and keeps serving what it holds. It leaves through an anomaly discard, or
@@ -413,18 +421,23 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         if (Open_.TryGetValue(pack.Path, out var open) && open == pack) Open_.Remove(pack.Path);
     }
 
-    /// <summary>A record's key text and worksets from at most its first 512 bytes (an address and a worksets list), unverified;
-    ///     empty on any oddity.</summary>
+    /// <summary>A record's key text and worksets, each read by its declared length, unverified. A field past
+    ///     <see cref="MaxAddressBytes" /> or past the record, or an unreadable one, throws: a corrupt pack, discarded, so no record
+    ///     is ever ineligible for the sample for its size.</summary>
     private (string Text, string Worksets) Prefix((long Offset, int Length) record) {
         var stream = this._stream!;
         stream.Position = record.Offset;
-        var bytes = new byte[Math.Min(record.Length, 512)];
-        var read = 0;
-        while (read < bytes.Length && stream.Read(bytes, read, bytes.Length - read) is > 0 and var n) read += n;
-        try {
-            using var reader = new BinaryReader(new MemoryStream(bytes, 0, read), Encoding.UTF8);
-            return reader.ReadInt32() == Schema ? (reader.ReadString(), reader.ReadString()) : ("", "");
-        } catch (Exception) { return ("", ""); }
+        using var reader = new BinaryReader(stream, Encoding.UTF8, true);
+        if (record.Length < 4 || reader.ReadInt32() != Schema) throw new InvalidDataException("Geometry record schema mismatch");
+        return (Field(), Field());
+        string Field() {
+            var length = reader.Read7BitEncodedInt();
+            if (length < 0 || length > MaxAddressBytes || stream.Position + length > record.Offset + record.Length)
+                throw new InvalidDataException("Impossible geometry record address length");
+            var bytes = reader.ReadBytes(length);
+            if (bytes.Length != length) throw new InvalidDataException("Truncated geometry record address");
+            return Encoding.UTF8.GetString(bytes);
+        }
     }
 
     /// <summary>An anomaly: the rejection is made durable first (the header magic is zeroed and flushed, so every later open
@@ -517,11 +530,13 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         if (pack is null || --pack.Refs > 0) return;
         if (Open_.TryGetValue(pack.Path, out var open) && open == pack) Open_.Remove(pack.Path);
         if (pack.Stream is not { } stream) return;
+        // The last close touches the pack through the held handle, before releasing it, so a hit-only or full pack is recent
+        // when Prune can first open it.
+        try { File.SetLastWriteTimeUtc(stream.SafeFileHandle, DateTime.UtcNow); }
+        catch (Exception ex) { Log.Debug(ex, "Linked geometry pack touch ignored"); }
         try { stream.Dispose(); }
         catch (Exception ex) { Log.Debug(ex, "Linked geometry pack close ignored"); }
-        // The last close touches the pack, so a hit-only or full pack stays recent for Prune.
-        try { File.SetLastWriteTimeUtc(pack.Path, DateTime.UtcNow); }
-        catch (Exception ex) { Log.Debug(ex, "Linked geometry pack touch ignored"); }
+        Released?.Invoke(pack.Path);
     }
 
     internal static void Prune() => Prune(Root);
