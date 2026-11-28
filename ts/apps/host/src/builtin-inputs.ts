@@ -58,6 +58,7 @@ import { historyPoseSchema, addressSchema } from "@pe/agent-contracts";
 import type { HostLogEntry } from "@pe/agent-contracts";
 import { ActionJournalService, HostLogService } from "./receipt-services.ts";
 import { hostTimeline } from "./reads/work-timeline.ts";
+import { peaSessionPort } from "./reads/shell-timeline.ts";
 import { readInvalidations } from "./reads/invalidations.ts";
 import { settingsFile } from "@pe/host-internal/read-graph";
 import { onSettingWritten, watchSettingTiers } from "./tiered-settings.ts";
@@ -269,6 +270,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
   const shellLog = recorded
     ? undefined
     : Option.getOrUndefined(yield* Effect.serviceOption(HostLogService));
+  const peaSessions = peaSessionPort();
   let settingWatches: ReturnType<typeof watchSettingTiers> | undefined;
   const invalidations = readInvalidations(
     workspace,
@@ -292,6 +294,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     timelineJournal && ((changed) => timelineJournal.subscribe({ kinds: ["action"] }, changed)),
     options.machine ?? hostMachineClock,
     shellLog && ((changed: (entry: HostLogEntry) => void) => shellLog.subscribe(changed)),
+    peaSessions.subscribe,
   );
   yield* Effect.addFinalizer(() => Effect.sync(invalidations.close));
   const json = (value: unknown) =>
@@ -1204,6 +1207,7 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
                   leaves: registeredReads.leaves,
                   timeline,
                   shellLog,
+                  peaSessions,
                   source,
                   workspace,
                   marks,
@@ -1458,7 +1462,13 @@ export const makeReadOwner = Effect.fn("Reads.compose")(function* (
     view: (key, route) =>
       commandRead(admission, "view", key, route, (context) => workspace.view(key, route, context)),
   });
-  const work = { workspace, registrations, pointers: options.pointers, reads: commandReads };
+  const work = {
+    workspace,
+    registrations,
+    pointers: options.pointers,
+    peaSessions,
+    reads: commandReads,
+  };
   const nativeCall = Effect.fn("Reads.nativeBody")(function* (raw: NativeReadInput) {
     const { answer } = yield* nativeBody(raw, Context.get(services, HostNativeRead).read(raw));
     return HttpServerResponse.jsonUnsafe(answer.value, {

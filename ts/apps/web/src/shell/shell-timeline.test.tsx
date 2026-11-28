@@ -23,9 +23,11 @@ afterEach(() => {
 
 const document = fixtureDocumentKey("Timeline");
 const at = 1_790_000_000_000;
-const event = (kind: ShellTimelineEvent["kind"], revision: number): ShellTimelineEvent => ({
+const [pointSchema, peaSchema] = shellTimelineEventSchema.options;
+type Point = Exclude<ShellTimelineEvent, { kind: "pea-run" }>;
+const event = (kind: Point["kind"], revision: number): Point => ({
   kind,
-  lane: kind.startsWith("work-") ? "work" : kind.startsWith("pea-") ? "pea" : "machine",
+  lane: kind.startsWith("work-") ? "work" : "machine",
   scope: { document },
   source: { owner: "work", id: "same-source", revision },
   at,
@@ -105,7 +107,7 @@ test("document history replaces retained host order after invalidation and recon
 });
 
 test("dense simultaneous events retain one nonoverlapping hit target per occurrence", () => {
-  const kinds = shellTimelineEventSchema.shape.kind.options;
+  const kinds = pointSchema.shape.kind.options;
   const events = kinds.map(event);
   const positions = timeline.timelinePositions(events, at);
   for (const lane of ["work", "pea", "machine"]) {
@@ -149,11 +151,23 @@ test("the band renders every host occurrence, with actor details and typed run a
     event("work-edit", 1),
     documentEvent,
     run,
-    ...shellTimelineEventSchema.shape.kind.options.map((kind, index) => event(kind, index + 20)),
+    ...pointSchema.shape.kind.options.map((kind, index) => event(kind, index + 20)),
     {
-      ...event("pea-prompt", 50),
+      ...event("work-edit", 50),
       actor: { kind: "external-mcp", label: "Pea" },
     } satisfies ShellTimelineEvent,
+    ...peaSchema.shape.phase.options.map(
+      (phase, index): ShellTimelineEvent => ({
+        ...event("work-edit", 60 + index),
+        kind: "pea-run",
+        lane: "pea",
+        source: { owner: "thread", id: "thread", revision: index },
+        run: { thread: "thread", turn: `turn-${index}` },
+        phase,
+        endedAt: phase === "running" ? null : at + 65_000,
+        label: `Session ${phase}`,
+      }),
+    ),
   ];
   vi.spyOn(peReadings, "subscribe").mockImplementation((_request, accept) => {
     accept({ kind: "snapshot", key: "pub", value: { generation: 0, state: "absent" } });
@@ -233,8 +247,14 @@ test("the band renders every host occurrence, with actor details and typed run a
   const marks = screen.getByRole("region", { name: "Timeline" }).querySelectorAll("[data-event]");
   expect(marks).toHaveLength(events.length);
   expect(new Set([...marks].map((mark) => mark.getAttribute("data-event"))).size).toBe(
-    shellTimelineEventSchema.shape.kind.options.length,
+    pointSchema.shape.kind.options.length + 1,
   );
+  const pea = within(screen.getByRole("group", { name: "Pea" }));
+  expect(pea.getByLabelText(/Pea cancelled · Session cancelled.*1m 5s/)).toBeTruthy();
+  expect(pea.getByLabelText(/Pea interrupted · Session interrupted/)).toBeTruthy();
+  expect(pea.getByLabelText(/Pea failed · Session failed/)).toBeTruthy();
+  expect(pea.getByLabelText(/Pea finished · Session completed/)).toBeTruthy();
+  expect(pea.getByLabelText(/Pea running · Session running.*still open/)).toBeTruthy();
   act(() => first.focus());
   expect((await screen.findByRole("tooltip")).textContent).toContain("Recorded occurrence");
   act(() => second.focus());

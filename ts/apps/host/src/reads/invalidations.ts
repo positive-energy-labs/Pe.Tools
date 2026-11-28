@@ -28,6 +28,8 @@ export function readInvalidations(
   /** The Machine's InputClock (machine.ts `publish`): typed stamps, never parsed output. */
   subscribeMachine?: (stamped: (clock: ClockStamp) => void) => () => void,
   subscribeShellLog?: (changed: (entry: HostLogEntry) => void) => () => void,
+  /** A Pea run started, ended or moved between documents. */
+  subscribePeaSessions?: (changed: () => void) => () => void,
 ) {
   // Keep at most 4096 recently read inputs. A reintroduced key gets a fresh basis.
   const revisions = new Map<string, number>();
@@ -57,6 +59,9 @@ export function readInvalidations(
         shellTimelineLogFact(entry, shellTimelineArgsSchema.parse(args).document),
     );
   });
+  const stopPeaSessions = subscribePeaSessions?.(() =>
+    changed((name) => name === "shell-timeline"),
+  );
   let stopWork = () => {},
     stopMarks = () => {},
     stopMachine = () => {};
@@ -158,6 +163,7 @@ export function readInvalidations(
       stopFiles?.();
       stopWork();
       stopShellLog?.();
+      stopPeaSessions?.();
       stopMarks();
       stopMachine();
       revisions.clear();

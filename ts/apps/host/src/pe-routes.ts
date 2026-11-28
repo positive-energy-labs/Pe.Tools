@@ -113,6 +113,7 @@ import { type AgentReportContext, type ReceiptExporter } from "./receipt-export.
 import { AgentSettingsRefusal, type AgentSettingsDoor } from "./engine/agent-settings.ts";
 import { readSessionScope } from "./sdk-session.ts";
 import type { DocumentRow } from "./session-inventory.ts";
+import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 export { fileRouteDocumentStore } from "./route-document-store.ts";
 
 export interface HostWork {
@@ -120,6 +121,8 @@ export interface HostWork {
   registrations: readonly RouteWorkspaceRegistration[];
   /** Bound here to the thread service so the call route dispatches pointers into thread meta. */
   pointers?: ReturnType<typeof import("./thread-pointers.ts").threadPointerPort>;
+  /** Bound here to the engine's session views so the Timeline reads Pea runs from them. */
+  peaSessions?: PeaSessionPort;
 }
 
 export interface PeRoutesOptions {

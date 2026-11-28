@@ -11,7 +11,14 @@ import {
   type ShellTimeline,
   type WorkWriteAck,
 } from "@pe/agent-contracts";
-import { projectShellTimeline, shellTimelineLogFact } from "../src/reads/shell-timeline.ts";
+import { SessionView } from "@pe/agent-contracts/pea-session";
+import { Schema } from "effect";
+import { inputPort } from "../src/reads/inputs.ts";
+import {
+  peaSessionPort,
+  projectShellTimeline,
+  shellTimelineLogFact,
+} from "../src/reads/shell-timeline.ts";
 
 const document = documentKeySchema.parse("model-a");
 const other = documentKeySchema.parse("model-b");
@@ -246,4 +253,138 @@ it("refreshes both subscribers through the read door and replays to a new subscr
   } finally {
     await host.close();
   }
+});
+
+describe("the Pea lane", () => {
+  const thread = "thread-a";
+  const run = (turn: string, phase: string, startedAt?: string, endedAt?: string) => ({
+    ref: { thread, turn },
+    phase,
+    ...(startedAt ? { startedAt } : {}),
+    ...(endedAt ? { endedAt } : {}),
+  });
+  const view = Schema.decodeUnknownSync(SessionView)({
+    ref: thread,
+    title: "Balance the ducts",
+    lineage: { root: thread },
+    model: { provider: "codex", model: "fixture" },
+    delivery: { busy: true, steerBlocked: false, run: { thread, turn: "open" } },
+    queueHeld: false,
+    queue: [],
+    items: [],
+    children: [],
+    background: [],
+    runs: [
+      run("done", "completed", "2026-11-28T10:00:00Z", "2026-11-28T10:00:30Z"),
+      run("stopped", "cancelled", "2026-11-28T10:01:00Z", "2026-11-28T10:01:05Z"),
+      run("cut", "interrupted", "2026-11-28T10:02:00Z", "2026-11-28T10:02:05Z"),
+      run("broke", "failed", "2026-11-28T10:03:00Z", "2026-11-28T10:03:05Z"),
+      run("open", "running", "2026-11-28T10:04:00Z"),
+      run("later", "queued"),
+    ],
+  });
+  const pea = (timeline: ShellTimeline) =>
+    timeline.events.flatMap((event) => (event.kind === "pea-run" ? [event] : []));
+
+  it("shows each started run of a session that targets the document as a span with its own ending", () => {
+    const rows = pea(projectShellTimeline(document, [], [], [{ view, targets: [document] }]));
+    expect(rows.map(({ run, phase, endedAt }) => [run.turn, phase, endedAt !== null])).toEqual([
+      ["done", "completed", true],
+      ["stopped", "cancelled", true],
+      ["cut", "interrupted", true],
+      ["broke", "failed", true],
+      ["open", "running", false],
+    ]);
+    expect(rows[1]).toMatchObject({
+      lane: "pea",
+      at: Date.parse("2026-11-28T10:01:00Z"),
+      endedAt: Date.parse("2026-11-28T10:01:05Z"),
+      run: { thread, turn: "stopped" },
+      actor: { kind: "pea", thread, run: { thread, turn: "stopped" } },
+      target: { kind: "thread", thread },
+      label: "Balance the ducts",
+    });
+  });
+
+  it("places a run on another document only when a receipt there names it", () => {
+    const at = "2026-11-28T10:01:02.000Z";
+    const receipt: HostLogEntry = {
+      id: 1,
+      at,
+      event: {
+        kind: "receipt",
+        receipt: {
+          schema: 1,
+          id: "33333333-3333-4333-8333-333333333333",
+          revision: 1,
+          at,
+          stamp: null,
+          join: { requestId: "44444444-4444-4444-8444-444444444444" },
+          body: {
+            kind: "action",
+            value: actionReceiptSchema.parse({
+              id: "pea-action",
+              key: "project.synchronize",
+              caller: { kind: "pea", context: "c", thread, run: { thread, turn: "stopped" } },
+              target: {
+                kind: "document",
+                ref: { session: "s", openId: "o" },
+                key: other,
+                fence: { incarnationId: "s", openId: "o", keyEpoch: 0 },
+              },
+              basis: null,
+              input: {},
+              steps: [],
+              prepared: { state: "unprepared" },
+              recovery: [],
+              startedAt: at,
+              state: "succeeded",
+              result: {},
+            }),
+          },
+        },
+      },
+    };
+    const sessions = [{ view, targets: [document] }];
+    expect(pea(projectShellTimeline(other, [], [], sessions))).toEqual([]);
+    const joined = projectShellTimeline(other, [], [receipt], sessions);
+    expect(pea(joined).map(({ run, phase }) => [run, phase])).toEqual([
+      [{ thread, turn: "stopped" }, "cancelled"],
+    ]);
+    // The receipt's caller and the Pea row carry the same run id.
+    expect(joined.events.find(({ lane }) => lane === "machine")?.actor).toMatchObject({
+      run: pea(joined)[0]!.run,
+    });
+  });
+
+  it("reaches the Timeline read through the bound port and announces a change", async () => {
+    const sessions = peaSessionPort();
+    const port = inputPort({
+      source: {} as never,
+      workspace: { documentWorkHistory: async () => [] } as never,
+      marks: {} as never,
+      run: (async () => undefined) as never,
+      evaluation: "test",
+      origin: () => null,
+      revision: () => 0,
+      shellLog: { read: () => ({ entries: [] }) } as never,
+      peaSessions: sessions,
+    });
+    const read = async () =>
+      pea((await port.take("shell-timeline", { document })) as ShellTimeline);
+    // No engine bound: the lane is empty.
+    expect(await read()).toEqual([]);
+    let announced = 0;
+    sessions.subscribe(() => announced++);
+    sessions.bind(() => [{ view, targets: [document] }]);
+    sessions.changed();
+    expect(announced).toBe(1);
+    expect((await read()).map(({ phase }) => phase)).toEqual([
+      "completed",
+      "cancelled",
+      "interrupted",
+      "failed",
+      "running",
+    ]);
+  });
 });

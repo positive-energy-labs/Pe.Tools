@@ -45,7 +45,7 @@ import { bindPackageScanLogger, packageScanLog } from "./packages.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { stopPackageDiscovery } from "./pod-capture.ts";
-import { recordSessionRuns, type ReceiptExporter } from "./receipt-export.ts";
+import { type ReceiptExporter } from "./receipt-export.ts";
 import { hostResourceObserver, markReadings } from "./resource-adapters.ts";
 import { fileRouteDocumentStore } from "./route-document-store.ts";
 import { UpdateReader } from "./update-reader.ts";
@@ -171,6 +171,14 @@ function* hostPeRoutes(
   const roster = () => rows;
   const sessionViews = new Map<SessionRef, SessionView>();
   const version = new Map<SessionRef, number>();
+  const headDocuments = (ref: SessionRef) =>
+    sessions.heads.read(ref).targets.map(({ request }) => request.key);
+  hostWork?.peaSessions?.bind(() =>
+    [...sessionViews.values()].map((view) => ({
+      view,
+      targets: [...headDocuments(view.ref), ...headDocuments(view.lineage.root)],
+    })),
+  );
   const sessionUnavailable = () =>
     new InvalidRead({
       problem: "session.unavailable",
@@ -383,8 +391,9 @@ function* hostPeRoutes(
                 Effect.tap((view) =>
                   Effect.sync(() => {
                     if (version.get(row.ref) !== updatedAt) return;
+                    const runs = JSON.stringify(sessionViews.get(row.ref)?.runs);
                     sessionViews.set(row.ref, view);
-                    recordSessionRuns(telemetry, view);
+                    if (runs !== JSON.stringify(view.runs)) hostWork?.peaSessions?.changed();
                     changed();
                   }),
                 ),
@@ -396,6 +405,8 @@ function* hostPeRoutes(
         }) ?? (() => {}),
         sessions.subscribe(() => {
           headInput = {};
+          // A changed head moves a session's runs between document Timelines.
+          hostWork?.peaSessions?.changed();
           changed();
         }),
         routes.workspace.subscribeUncaptured(readWorks),

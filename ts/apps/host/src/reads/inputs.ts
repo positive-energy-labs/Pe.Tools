@@ -20,6 +20,7 @@ import {
   projectShellTimeline,
   shellTimelineInput,
   shellTimelineLogFact,
+  type PeaSessionPort,
 } from "./shell-timeline.ts";
 import type { HostLog } from "../host-log.ts";
 import { workTimelineInput } from "./work-timeline.ts";
@@ -61,6 +62,7 @@ export function inputPort(options: {
   leaves?: import("@pe/agent-contracts").HostRouteModule["leaves"];
   /** Absent on a lane with no action journal: the Timeline is then refused, never built without receipts. */
   shellLog?: HostLog;
+  peaSessions?: PeaSessionPort;
   timeline?: ReturnType<typeof import("./work-timeline.ts").hostTimeline>;
 }): InputPort {
   const port: InputPort = {
@@ -116,7 +118,7 @@ export function inputPort(options: {
         const history = await Promise.all(
           [...keys].map((key) => options.workspace.documentWorkHistory(key)),
         );
-        return projectShellTimeline(document, history.flat(), entries);
+        return projectShellTimeline(document, history.flat(), entries, options.peaSessions?.read());
       }
       if (name === "work-timeline") {
         if (!options.timeline) throw Error("The Timeline needs the host's action journal");

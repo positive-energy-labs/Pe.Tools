@@ -13,7 +13,9 @@ import {
   type ShellTimelineEvent,
   type WorkWriteAck,
 } from "@pe/agent-contracts";
+import type { SessionView } from "@pe/agent-contracts/pea-session";
 import { leaf, read } from "@pe/host-internal/read-graph";
+import { DateTime } from "effect";
 import { z } from "zod";
 import { receiptHold } from "../runs.ts";
 
@@ -73,13 +75,42 @@ export function shellTimelineLogFact(
   );
 }
 
+/** One session as the engine holds it now, with the documents its thread and root thread target. */
+export type PeaSession = {
+  view: Pick<SessionView, "ref" | "title" | "runs">;
+  targets: readonly DocumentKey[];
+};
+/**
+ * The engine's sessions, bound after it starts. The engine is the one record of runs: this reads its
+ * views and keeps nothing of its own, so the lane is empty while no engine is bound.
+ */
+export function peaSessionPort() {
+  let bound: (() => readonly PeaSession[]) | undefined;
+  const listeners = new Set<() => void>();
+  return {
+    bind: (sessions: () => readonly PeaSession[]) => void (bound = sessions),
+    read: () => bound?.() ?? [],
+    changed: () => listeners.forEach((notify) => notify()),
+    subscribe(notify: () => void) {
+      listeners.add(notify);
+      return () => void listeners.delete(notify);
+    },
+  };
+}
+export type PeaSessionPort = ReturnType<typeof peaSessionPort>;
+
+const runKey = (run: { thread: string; turn: string }) => JSON.stringify([run.thread, run.turn]);
+
 export function projectShellTimeline(
   document: DocumentKey,
   writes: readonly WorkWriteAck[],
   entries: readonly HostLogEntry[],
+  sessions: readonly PeaSession[] = [],
 ): ShellTimeline {
   const scope = { document };
   const events: ShellTimelineEvent[] = [];
+  /** Runs a receipt on this document names. Joined by id, never by time. */
+  const receiptRuns = new Set<string>();
   for (const ack of writes) {
     if (
       ack.kind === "publish" ||
@@ -114,6 +145,8 @@ export function projectShellTimeline(
       const hold = receiptHold(action);
       if (!receiptMatchesDocument(action, document, hold)) continue;
       const { heldRefusal, resultHeld } = hold;
+      if (action.caller.kind === "pea" && action.caller.run)
+        receiptRuns.add(runKey(action.caller.run));
       const previous = runPhases.get(action.id);
       const kind =
         heldRefusal || resultHeld
@@ -160,6 +193,29 @@ export function projectShellTimeline(
               ? "Document left inventory"
               : "Document moved",
         target: event.next ? { kind: "document", document: event.next } : null,
+      });
+    }
+  }
+  for (const { view, targets } of sessions) {
+    // ponytail: the thread's current targets place all its runs, including runs sent before the
+    // targets changed. Per-run send targets are the upgrade if that misplaces rows.
+    const targeted = targets.includes(document);
+    for (const [index, run] of view.runs.entries()) {
+      // A queued run has no start, so it has no span yet.
+      if (!run.startedAt || !(targeted || receiptRuns.has(runKey(run.ref)))) continue;
+      events.push({
+        kind: "pea-run",
+        lane: "pea",
+        scope,
+        source: { owner: "thread", id: view.ref, revision: index },
+        at: DateTime.toEpochMillis(run.startedAt),
+        endedAt: run.endedAt ? DateTime.toEpochMillis(run.endedAt) : null,
+        run: run.ref,
+        phase: run.phase,
+        actor: { kind: "pea", thread: view.ref, run: run.ref },
+        label: view.title,
+        detail: run.reason ?? null,
+        target: { kind: "thread", thread: view.ref },
       });
     }
   }

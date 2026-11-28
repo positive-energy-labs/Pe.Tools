@@ -12,7 +12,6 @@ import {
   Diamond,
   FilePlus,
   FileX,
-  MessageSquare,
   Minus,
   Pause,
   Pencil,
@@ -47,12 +46,6 @@ import "./shell-timeline.css";
 const glyphs = {
   "work-edit": [Pencil, "Work edited"],
   "work-restore": [RotateCcw, "Work restored"],
-  "pea-prompt": [MessageSquare, "Prompt sent"],
-  "pea-start": [Play, "Pea started"],
-  "pea-wait": [Clock, "Pea waiting"],
-  "pea-end": [Circle, "Pea finished"],
-  "pea-error": [TriangleAlert, "Pea failed"],
-  "pea-cancel": [CircleStop, "Pea cancelled"],
   "run-start": [ArrowUpRight, "Run started"],
   "run-held": [Pause, "Run held"],
   "run-resumed": [ArrowDownLeft, "Run resumed"],
@@ -64,7 +57,24 @@ const glyphs = {
   "document-opened": [FilePlus, "Document opened"],
   "document-closed": [FileX, "Document closed"],
   "document-moved": [ArrowRightLeft, "Document moved"],
-} satisfies Record<ShellTimelineEvent["kind"], readonly [LucideIcon, string]>;
+} satisfies Record<Exclude<ShellTimelineEvent["kind"], "pea-run">, readonly [LucideIcon, string]>;
+type PeaRun = Extract<ShellTimelineEvent, { kind: "pea-run" }>;
+const peaGlyphs = {
+  queued: [Clock, "Pea queued"],
+  starting: [Play, "Pea starting"],
+  running: [Play, "Pea running"],
+  waiting: [Clock, "Pea waiting"],
+  completed: [Circle, "Pea finished"],
+  interrupted: [Pause, "Pea interrupted"],
+  failed: [TriangleAlert, "Pea failed"],
+  cancelled: [CircleStop, "Pea cancelled"],
+} satisfies Record<PeaRun["phase"], readonly [LucideIcon, string]>;
+/** A run's span in words: the mark sits at its start. */
+function runLength({ at, endedAt }: PeaRun) {
+  if (endedAt === null) return "still open";
+  const seconds = Math.max(0, Math.round((endedAt - at) / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
 
 function actorLabel(actor: ShellTimelineEvent["actor"]) {
   switch (actor?.kind) {
@@ -94,7 +104,7 @@ function Mark({
   offset: number;
   crowded: boolean;
 }) {
-  const [Glyph, kind] = glyphs[event.kind];
+  const [Glyph, kind] = event.kind === "pea-run" ? peaGlyphs[event.phase] : glyphs[event.kind];
   const target = event.target;
   const destination = target && timelineDestination(target, event.scope.document);
   const label = [
@@ -103,6 +113,7 @@ function Mark({
     target?.kind === "work" ? `r${target.revision}` : null,
     actorLabel(event.actor),
     activityTime(event.at),
+    event.kind === "pea-run" ? runLength(event) : null,
     event.detail,
     crowded ? "Spaced for access" : null,
   ]
@@ -114,6 +125,7 @@ function Mark({
       data-slot="shell-timeline-mark"
       style={{ right: offset }}
       data-event={event.kind}
+      data-phase={event.kind === "pea-run" ? event.phase : undefined}
       data-crowded={crowded || undefined}
     >
       <TooltipHint content={label} side="bottom">
