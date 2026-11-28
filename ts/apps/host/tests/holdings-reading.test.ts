@@ -84,6 +84,26 @@ test("holdings refuses a duplicate key in a different process", () => {
   expect(readHoldings(machine, request)).toMatchObject({ state: "refused", code: "ambiguous" });
 });
 
+test.each([true, false])(
+  "holdings refuses a partial census (bridge shows duplicate: %s)",
+  (duplicate) => {
+    const { machine, session, request } = fixture();
+    const other = machineFixture([{ session: "s2", documents: null }]).revit.sessions![0]!;
+    Object.assign(other.row, { process: { pid: 2, processStartUtc: request.processStartUtc } });
+    Object.assign(other, {
+      documents: null,
+      documentsLeg: { ...session.documentsLeg, error: "probe failed" },
+    });
+    if (duplicate)
+      Object.assign(other, { attachment: { documents: [{ key: held, openId: "o2" }] } });
+    Object.assign(machine.revit, { sessions: [session, other] });
+    expect(readHoldings(machine, request)).toMatchObject({
+      state: "refused",
+      code: duplicate ? "ambiguous" : "holdings.documents-unavailable",
+    });
+  },
+);
+
 test("exact holdings pages cover every element once, survive observation ticks and reject changed content or targets", () => {
   const f = fixture();
   const ids: number[] = [];

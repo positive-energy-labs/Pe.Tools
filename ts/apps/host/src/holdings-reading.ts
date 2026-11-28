@@ -1,12 +1,27 @@
 import { createHash } from "node:crypto";
 import type { Machine, HoldingsReading, HoldingsReadingResult } from "@pe/agent-contracts";
+import { machineAttachments } from "@pe/agent-contracts";
 
 /** Pages the one SDK-probed Machine observation; no second cache or writable state. */
 export function readHoldings(machine: Machine, request: HoldingsReading): HoldingsReadingResult {
   const refuse = (code: string, detail: string) => ({ state: "refused" as const, code, detail });
-  if (machine.legs.sessions?.error || !machine.legs.sessions?.observedAtUtc)
+  if (
+    machine.legs.sessions?.error ||
+    !machine.legs.sessions?.observedAtUtc ||
+    !machine.revit.sessions
+  )
     return refuse("holdings.sessions-unavailable", "Session census is unread or failed.");
-  const sessions = machine.revit.sessions ?? [];
+  const sessions = machine.revit.sessions;
+  const current = sessions.flatMap((session) => {
+    const { row } = session;
+    const process =
+      row.case === "controlled-active" || row.case === "observed-active"
+        ? row.process
+        : row.case === "controlled-pending" && row.attempt.attempt === "launched"
+          ? row.attempt.process
+          : null;
+    return process ? [{ session, process }] : [];
+  });
   const open = sessions.flatMap((session) =>
     session.documentsLeg.observedAtUtc && !session.documentsLeg.error
       ? (session.documents ?? [])
@@ -14,7 +29,42 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
           .map((document) => ({ session, document }))
       : [],
   );
-  if (open.length > 1) return refuse("ambiguous", "Several open documents hold this key.");
+  const attached = machineAttachments(machine).flatMap((attachment) =>
+    (attachment.documents ?? [])
+      .filter((document) => document.key === request.key)
+      .map((document) => ({ attachment, document })),
+  );
+  // A bridge and an SDK probe can describe the same opening. Join them only with matching
+  // process-incarnation evidence and the roster ID. Multiple rows within either census are ambiguous.
+  if (
+    open.length > 1 ||
+    attached.length > 1 ||
+    (open.length === 1 &&
+      attached.length === 1 &&
+      !current.some(
+        ({ session, process }) =>
+          session === open[0]!.session &&
+          process.pid === attached[0]!.attachment.pid &&
+          Date.parse(process.processStartUtc) === attached[0]!.attachment.processStartUtcUnixMs &&
+          open[0]!.document.openId === attached[0]!.document.openId,
+      ))
+  )
+    return refuse("ambiguous", "Several open documents hold this key.");
+  if (
+    !machine.legs.attachments?.observedAtUtc ||
+    machine.legs.attachments.error ||
+    current.some(
+      ({ session }) =>
+        !session.documentsLeg.observedAtUtc ||
+        session.documentsLeg.error ||
+        session.documents === null,
+    ) ||
+    machine.revit.unclassifiedAttachments.some(({ documents }) => documents === null)
+  )
+    return refuse(
+      "holdings.documents-unavailable",
+      "Open-document observation is unread or failed.",
+    );
   const matches = sessions.filter(({ row }) =>
     "id" in request.session
       ? "id" in row && row.id === request.session.id
