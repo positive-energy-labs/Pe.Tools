@@ -52,7 +52,7 @@ public sealed class SpaceHostContextCacheProofTests {
             Assert.That(scoped.Elements.Single(row => row.Handle.ElementId == compound.Id.Value()).VertexCount, Is.EqualTo(36));
 
             // A separate test generation marks one valid cached row so a native fallback cannot mimic a hit.
-            var interiorGeneration = "interior-context-proof-" + Guid.NewGuid().ToString("N");
+            var interiorGeneration = generation! with { Epoch = -1 };
             using (var cached = LinkedGeometryStore.ForHost(document, interiorGeneration)) {
                 var triangles = new List<Tri>();
                 var rows = new List<PrimRow>();
