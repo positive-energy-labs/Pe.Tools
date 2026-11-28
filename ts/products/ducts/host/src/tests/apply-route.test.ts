@@ -43,7 +43,7 @@ async function apply(executor: CommandExecutor, route: string) {
   const outcomes: RecordedOutcome[] = [];
   const ctx = {
     admission: {
-      target: { kind: "document", ref: { session: "A", openId: "doc" } },
+      target: { kind: "document", key: { session: "A", openId: "doc" } },
       input: { work: { key, revision: 1 } },
     },
   };

@@ -1,6 +1,6 @@
 /** One body per declared reading. Each maps a native read to the shape the declaration gives it. */
 import { z } from "zod";
-import type { DocumentRef } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/agent-contracts";
 import {
   stagedAdoptChoices,
   takeoffCaptureSchema,
@@ -15,7 +15,7 @@ import { leaf, type ReadContext } from "@pe/host-internal/read-graph";
 import { workBinding, workRead } from "@pe/host-internal/reads/work";
 import { product, regionCode, takeoffsWork } from "@pe/rooms-contract/product";
 
-const doc = (ref: DocumentRef) => ({ kind: "document" as const, ref });
+const doc = (key: DocumentKey) => ({ kind: "document" as const, key });
 const planGone = (error: unknown): error is BridgeError =>
   error instanceof BridgeError &&
   (error.evidence.issues?.some((issue) => issue.code === "RoomsViewMissing") ?? false);

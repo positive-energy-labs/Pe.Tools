@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
-import type { RevitBridge } from "./bridge.ts";
+import { documentKeySchema } from "@pe/agent-contracts";
+import { rosterRow, type RevitBridge } from "./bridge.ts";
 
 /**
  * The home list a call reads (ADR 0037): the pointer of the document the call targets, as the
@@ -11,29 +12,9 @@ export const targetHomes = Effect.fnUntraced(function* (
   bridge: Pick<RevitBridge["Service"], "list">,
   scope: HostSessionScope | undefined,
 ) {
-  if (!scope?.documentKey && !scope?.openDocumentId) return {};
-  const sessions = yield* bridge.list;
+  if (!scope?.documentKey) return {};
   // A document key must be unique across connected sessions, even with a session in scope.
-  const sessionFilter = scope.documentKey ? undefined : scope.bridgeSessionId;
-  const [target, duplicate] = sessions
-    .filter(
-      (session) => session.connected && (!sessionFilter || session.sessionId === sessionFilter),
-    )
-    .flatMap((session) =>
-      (session.state?.openDocuments ?? [])
-        .filter((document) =>
-          scope.documentKey
-            ? document.key === scope.documentKey
-            : document.openId === scope.openDocumentId,
-        )
-        .map((document) => ({ document, sessionId: session.sessionId })),
-    );
-  if (
-    !target ||
-    duplicate ||
-    (scope.bridgeSessionId && target.sessionId !== scope.bridgeSessionId) ||
-    (scope.openDocumentId && target.document.openId !== scope.openDocumentId)
-  )
-    return {};
+  const target = rosterRow(yield* bridge.list, documentKeySchema.parse(scope.documentKey));
+  if (!target || (scope.bridgeSessionId && target.sessionId !== scope.bridgeSessionId)) return {};
   return { pointer: target.document.projectHome };
 });

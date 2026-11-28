@@ -1,7 +1,7 @@
 import { result } from "./duct-loss-read.ts";
 import type { SettingTierRead } from "@pe/agent-contracts/tiered-setting";
 import { z } from "zod";
-import { documentRefSchema } from "@pe/agent-contracts/target";
+import { documentKeySchema } from "@pe/agent-contracts/target";
 import { contract } from "@pe/agent-contracts/handle";
 import {
   cell,
@@ -139,7 +139,7 @@ export const product = define({
     },
     catalogs: {
       handle: contract("ducts.catalogs", {
-        input: z.strictObject({ target: documentRefSchema.nullable().default(null) }),
+        input: z.strictObject({ target: documentKeySchema.nullable().default(null) }),
         data: ductCatalogReadingSchema,
         uses: [],
         subject: "None",

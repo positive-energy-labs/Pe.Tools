@@ -25,6 +25,7 @@ import { nativeRequestSchema, nativeResponseSchema } from "@pe/host-contracts/de
 import type { HostOperationKey } from "@pe/host-contracts/operation-types";
 import type { RhvacSyncRequest } from "@pe/rooms-contract/local-operations";
 import type { ActionExecution, Step } from "@pe/host-internal/action-execution";
+import { sameOpenFence } from "@pe/agent-contracts/target";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import {
   command,
@@ -79,7 +80,7 @@ export const replacing = (p: z.infer<typeof preparedReplacementSchema>) =>
   p.replacement?.regions ?? undefined;
 const modelTarget = (ctx: CommandContext) => {
   if (ctx.admission.target.kind !== "document") throw refused("Exact document target required");
-  return ctx.admission.target.ref;
+  return ctx.admission.target.key;
 };
 /** The Work boundary already bound the Work to this document; this binds the project's lifetime. */
 async function bindModel(ctx: CommandContext, deps: Deps) {
@@ -100,7 +101,8 @@ const nativeFor =
       "native",
       key,
       input,
-      (id) => nativeStep<A>(bridge, { ...modelTarget(ctx), act: actFor(ctx, key) }, key, input, id),
+      (id) =>
+        nativeStep<A>(bridge, { key: modelTarget(ctx), act: actFor(ctx, key) }, key, input, id),
       { process },
     );
 type Native = ReturnType<typeof nativeFor>;
@@ -124,7 +126,12 @@ export const replacementEvidence = (bridge: RevitBridge["Service"], deps: Deps) 
     }
     const { regions, registry: systems } = recordReplacements.parse(
       await Effect.runPromise(
-        nativeStep(bridge, { ...modelTarget(ctx), act: null }, "takeoffs.record-replacements", {}),
+        nativeStep(
+          bridge,
+          { key: modelTarget(ctx), act: null },
+          "takeoffs.record-replacements",
+          {},
+        ),
       ),
     );
     return { regions: regions ?? null, registry: registry ? (systems ?? null) : null };
@@ -154,7 +161,7 @@ export const replacementEvidence = (bridge: RevitBridge["Service"], deps: Deps) 
           expected: true as const,
         },
       ],
-      effects: [{ kind: "document" as const, ref: target }],
+      effects: [{ kind: "document" as const, key: target }],
       prepare: async () => ({ process, replacement }),
     };
   };
@@ -165,10 +172,7 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
   const { replacementFor, bind } = replacementEvidence(bridge, deps);
   const input = (ctx: CommandContext) => nativeRequestInput(ctx.admission.input);
   const value = (ctx: CommandContext, native: Native, key: string, input: unknown) =>
-    Effect.map(native(key, input), (value) => ({
-      value,
-      target: { session: modelTarget(ctx).session, document: null },
-    }));
+    Effect.map(native(key, input), (value) => ({ value }));
   return {
     "takeoffs.adopt": command(commands["takeoffs.adopt"], preparedReplacementSchema, {
       seal: sealReplacement,
@@ -245,10 +249,12 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
         const { input } = ctx.admission;
         const captures = takeoffs(deps);
         const capture = await captures.saved(input.captureId);
+        // The capture is evidence for the lifetime it was read on: the admitted act must name it.
+        const act = ctx.act();
         if (
           capture.provenance.kind !== "live" ||
-          capture.provenance.target.session !== target.session ||
-          capture.provenance.target.openId !== target.openId
+          capture.provenance.target.key !== target ||
+          !sameOpenFence(capture.provenance.target.fence, act.fence)
         )
           throw refused("Capture is not evidence for the admitted lifetime");
         const artifact = await captures.savedText(capture.id);
@@ -292,7 +298,7 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
         return {
           consumes,
           effects: [
-            { kind: "document", ref: target },
+            { kind: "document", key: target },
             { kind: "file", path: input.path },
           ],
           prepare: async () => ({
@@ -412,18 +418,23 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
           const syncedAt = new Date().toISOString();
           if (inserts.length) {
             // Jet assigns a signed int and the file identity is the input basename plus a 16-digit hex stamp.
-            yield* nativeStep(bridge, { ...target, act: null }, "takeoffs.rhvac-links.preflight", {
-              writes: inserts.map(({ room }) => ({
-                elementId: room.elementId!,
-                uniqueId: room.guid,
-                link: {
-                  identifier: -2147483648,
-                  fileIdentity: `${win32.basename(input.path)}#${"0".repeat(16)}`,
-                  syncedAt,
-                  lastSyncedSqft: room.sqft,
-                },
-              })),
-            }).pipe(Effect.mapError((error) => refused(error.message)));
+            yield* nativeStep(
+              bridge,
+              { key: target, act: null },
+              "takeoffs.rhvac-links.preflight",
+              {
+                writes: inserts.map(({ room }) => ({
+                  elementId: room.elementId!,
+                  uniqueId: room.guid,
+                  link: {
+                    identifier: -2147483648,
+                    fileIdentity: `${win32.basename(input.path)}#${"0".repeat(16)}`,
+                    syncedAt,
+                    lastSyncedSqft: room.sqft,
+                  },
+                })),
+              },
+            ).pipe(Effect.mapError((error) => refused(error.message)));
           }
           const expectedVersion = input.fileVersion as string;
           // The rooms whose staged edits this file write consumes: the retirement reads them back.

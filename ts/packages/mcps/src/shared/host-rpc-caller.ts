@@ -3,10 +3,10 @@ import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import { contextFetch as fetch } from "@pe/runtime/context";
 import {
+  documentActTargetSchema,
   documentKeySchema,
-  documentRefSchema,
   type ActionReceipt,
-  type DocumentRef,
+  type DocumentActTarget,
   type Touched,
 } from "@pe/agent-contracts";
 import { recoverAction } from "./action-client.ts";
@@ -16,10 +16,9 @@ import { resolveHostBaseUrl } from "./host-config.ts";
 /** What a /call response says it actually ran against; headers absent means no Revit session. */
 export type ResolvedTarget = {
   session: string | null;
-  /** Exact native lifetime reported by the response. */
-  openId?: string;
   documentKey?: string;
-  nativeObservation?: { source: "native"; document: DocumentRef; requestId: string };
+  /** The exact lifetime the native reply confirmed: the key with its full fence. */
+  nativeObservation?: { source: "native"; document: DocumentActTarget; requestId: string };
 };
 import {
   type HostOperationCostTier,
@@ -31,7 +30,6 @@ import {
 import {
   HOST_RPC_SDK_SESSION_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   HostCallError,
   type OpKey,
@@ -228,17 +226,7 @@ export class HostRpcCaller {
           this.options.requestId,
           key,
           (request ?? {}) as Record<string, unknown>,
-          this.options.documentKey
-            ? documentKeySchema.parse(this.options.documentKey)
-            : this.options.bridgeSessionId && this.options.openDocumentId
-              ? {
-                  kind: "document",
-                  ref: {
-                    session: this.options.bridgeSessionId,
-                    openId: this.options.openDocumentId,
-                  },
-                }
-              : undefined,
+          documentKeySchema.safeParse(this.options.documentKey).data,
           this.options.hostBaseUrl,
           this.options.timeoutMs ?? 30_000,
         )
@@ -363,14 +351,17 @@ const callHostRpcEffect = Effect.fnUntraced(function* (
 /** Every /call response names the target it ran against; absent headers mean no Revit session. */
 function readResolvedTarget(response: Response): ResolvedTarget | undefined {
   const session = response.headers.get("x-pe-resolved-session");
-  const openId = response.headers.get("x-pe-resolved-open-id");
+  const fence = response.headers.get("x-pe-resolved-fence");
   const documentKey = response.headers.get("x-pe-resolved-document-key");
   const requestId = response.headers.get("x-pe-native-request-id");
   let nativeObservation: ResolvedTarget["nativeObservation"];
-  if (session && openId && requestId?.trim()) {
+  if (session && documentKey && fence && requestId?.trim()) {
     try {
-      const ref = documentRefSchema.safeParse({ session, openId: decodeURIComponent(openId) });
-      if (ref.success) nativeObservation = { source: "native", document: ref.data, requestId };
+      const act = documentActTargetSchema.safeParse({
+        key: decodeURIComponent(documentKey),
+        fence: JSON.parse(decodeURIComponent(fence)),
+      });
+      if (act.success) nativeObservation = { source: "native", document: act.data, requestId };
     } catch (error) {
       console.warn("ts/packages/mcps/src/shared/host-rpc-caller.ts: fallback after failure", error);
       // Malformed provenance leaves the read visible but unavailable for native actions.
@@ -379,7 +370,6 @@ function readResolvedTarget(response: Response): ResolvedTarget | undefined {
   return session
     ? {
         session,
-        ...(openId ? { openId: decodeURIComponent(openId) } : {}),
         ...(documentKey ? { documentKey: decodeURIComponent(documentKey) } : {}),
         ...(nativeObservation ? { nativeObservation } : {}),
       }
@@ -410,7 +400,6 @@ export const runHostRpcEffect = Effect.fnUntraced(function* (
         if (options.session) headers[HOST_RPC_SDK_SESSION_HEADER] = JSON.stringify(options.session);
         if (options.bridgeSessionId)
           headers[HOST_RPC_BRIDGE_SESSION_HEADER] = options.bridgeSessionId;
-        if (options.openDocumentId) headers[HOST_RPC_DOCUMENT_HEADER] = options.openDocumentId;
       }
       const response = await createPeClient(base, fetch).response(
         "operation.call",
@@ -454,9 +443,9 @@ export const runHostRpcEffect = Effect.fnUntraced(function* (
 
 function parseResolvedTarget(value: unknown): ResolvedTarget | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { session, openId } = value as Record<string, unknown>;
+  const { session, documentKey } = value as Record<string, unknown>;
   return typeof session === "string" || session === null
-    ? { session, ...(typeof openId === "string" ? { openId } : {}) }
+    ? { session, ...(typeof documentKey === "string" ? { documentKey } : {}) }
     : undefined;
 }
 

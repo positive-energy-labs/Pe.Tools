@@ -4,7 +4,7 @@ import { inferenceReadSchema, effectiveDuctsReadSchema } from "./ducts-pricing-r
 import { z } from "zod";
 import { settingTiersSchema } from "@pe/agent-contracts/tiered-setting";
 import { nativeResponseSchema } from "@pe/host-contracts/native-schemas";
-import { documentRefSchema } from "@pe/agent-contracts/target";
+import { documentKeySchema } from "@pe/agent-contracts/target";
 import { ductsDocumentSchema, ductSlotSourcesSchema } from "@pe/ducts-contract/system-work";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
 import { ductsFanCalcSchema } from "@pe/fans-contract/fan-calc-data";
@@ -115,7 +115,7 @@ const systemRow = z.object({
   children: z.array(z.never()),
 });
 export const ductsOverviewData = z.object({ rows: z.array(systemRow), sourceVersion: z.string() });
-export const ductsRosterArgs = z.object({ target: documentRefSchema });
+export const ductsRosterArgs = z.object({ target: documentKeySchema });
 export const DUCTS_SYSTEM_MAX = 512;
 /** Detailed pricing publishes the whole selected network and its fan calculations. */
 export const DUCTS_DETAIL_LIMIT = 16;

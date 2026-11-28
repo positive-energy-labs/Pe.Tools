@@ -220,7 +220,8 @@ export const retainedReadingEnvelopeSchema = z.strictObject({
   state: z.enum(["idle", "loading", "ready", "stale", "failed", "closed"]),
   version: z.string().nullable(),
   target: documentKeySchema.nullable(),
-  session: z.string(),
+  /** Set for a session-scoped reading; a document reading is found by its key, on the roster. */
+  session: z.string().nullable(),
   error: z.string().optional(),
 });
 export type RetainedReadingEnvelope = z.infer<typeof retainedReadingEnvelopeSchema>;

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ductsDocumentSchema } from "@pe/ducts-contract/system-work";
 import { ductsFirmSchema } from "@pe/ducts-contract/duct-inputs";
 import { fansDocumentSchema } from "@pe/fans-contract/fans";
-import { documentRefSchema, settingTiersSchema } from "@pe/agent-contracts";
+import { documentKeySchema, settingTiersSchema } from "@pe/agent-contracts";
 import { read } from "@pe/host-internal/read-graph";
 // The decoded firm layer: the firm file against this product's schema, or the refusal.
 const firmReading = z.union([
@@ -16,7 +16,7 @@ const firmReading = z.union([
   z.strictObject({ refused: z.literal("no-shared-root") }),
 ]);
 export const designLayers = read("ducts.design-layers", {
-  input: documentRefSchema,
+  input: documentKeySchema,
   output: z.object({
     ducts: ductsDocumentSchema,
     fans: fansDocumentSchema,

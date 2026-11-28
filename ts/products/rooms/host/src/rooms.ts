@@ -168,7 +168,7 @@ export const roomsSheet =
             if (target.kind !== "document") throw refused("Exact document target required");
             const roster = yield* nativeStep(
               bridge,
-              { ...target.ref, act: null },
+              { key: target.key, act: null },
               "rooms.roster",
               {},
             );

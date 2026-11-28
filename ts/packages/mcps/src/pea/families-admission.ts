@@ -138,11 +138,11 @@ export function familiesAdmission(loadedFamilies: LoadedFamilies): RouteWriteAdm
   };
 }
 
-/** One host op call, at a document when `at` names one. */
+/** One host op call, at a document when `at` names its key. */
 export type HostCall = <K extends "bridge.sessions.list" | "revit.catalog.loaded-families">(
   key: K,
   request?: OpRequestOf<K>,
-  at?: { bridgeSessionId: string; openDocumentId: string },
+  at?: { documentKey: string },
 ) => Promise<OpResponseOf<K>>;
 
 const hostCall =
@@ -160,14 +160,13 @@ export const hostLoadedFamilies =
     if (!target)
       throw new CatalogError("document-unavailable", "this Families Work names no document");
     const { sessions } = await call("bridge.sessions.list");
+    // The catalog is read by key. The roster is counted first so a closed or duplicated document
+    // is named here, in the words of this door.
     const open = sessions.flatMap((session) =>
       session.connected
-        ? (session.openDocuments ?? []).flatMap((doc) => {
-            const at = doc.key;
-            return at === target
-              ? [{ bridgeSessionId: session.sessionId, openDocumentId: doc.openId }]
-              : [];
-          })
+        ? (session.openDocuments ?? []).flatMap((doc) =>
+            doc.key === target ? [{ documentKey: target }] : [],
+          )
         : [],
     );
     if (open.length !== 1)

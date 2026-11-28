@@ -12,6 +12,9 @@ import {
   type OpenFence,
 } from "./document-key.ts";
 
+// The Pod read door imports this effect-free subpath; the key travels with the target contract.
+export { documentKeySchema, type DocumentKey } from "./document-key.ts";
+
 export const sameOpenFence = (a: OpenFence, b: OpenFence): boolean =>
   a.incarnationId === b.incarnationId && a.openId === b.openId && a.keyEpoch === b.keyEpoch;
 

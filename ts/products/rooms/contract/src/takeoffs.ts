@@ -3,7 +3,8 @@ import type { TakeoffsSnapshot } from "@pe/host-contracts/generated";
 import { z } from "zod";
 
 import { observationSchema } from "@pe/agent-contracts";
-import { addressSchema, documentRefSchema } from "@pe/agent-contracts/target";
+import { addressSchema, documentKeySchema } from "@pe/agent-contracts/target";
+import { documentActTargetSchema } from "@pe/agent-contracts";
 import { nativeOutputSchema } from "@pe/agent-contracts/native-output-read";
 
 const pointSchema = z.tuple([z.number(), z.number()]);
@@ -278,14 +279,14 @@ export type TakeoffSnapshot = z.infer<typeof takeoffSnapshotSchema>;
 /** Immutable host-owned observation. */
 export const takeoffCaptureSchema = z.object({
   id: z.string().regex(/^[a-f0-9]{64}$/),
-  provenance: z.object({ kind: z.literal("live"), target: documentRefSchema }),
+  provenance: z.object({ kind: z.literal("live"), target: documentActTargetSchema }),
   capturedAt: z.iso.datetime(),
   snapshot: takeoffSnapshotSchema,
 });
 export type TakeoffCapture = z.infer<typeof takeoffCaptureSchema>;
 /** What the host retains as one capture: a native snapshot with the display facts of its plans. */
 export const takeoffSnapshotInput = z.object({
-  target: documentRefSchema,
+  target: documentKeySchema,
   snapshot: nativeOutputSchema("takeoffs.snapshot"),
   views: z.array(z.object({ name: z.string(), level: z.string() })),
 });
@@ -293,23 +294,23 @@ export const takeoffCaptureSummarySchema = takeoffCaptureSchema
   .omit({ snapshot: true })
   .extend({ document: addressSchema, title: z.string() });
 const liveCaptureSchema = takeoffCaptureSchema.extend({
-  provenance: z.object({ kind: z.literal("live"), target: documentRefSchema }),
+  provenance: z.object({ kind: z.literal("live"), target: documentActTargetSchema }),
 });
 export const takeoffObservationSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("empty"), target: documentRefSchema }),
+  z.strictObject({ kind: z.literal("empty"), target: documentKeySchema }),
   z.strictObject({
     kind: z.literal("reading"),
-    target: documentRefSchema,
+    target: documentKeySchema,
     previous: liveCaptureSchema.optional(),
   }),
   z.strictObject({
     kind: z.literal("ready"),
-    target: documentRefSchema,
+    target: documentKeySchema,
     capture: liveCaptureSchema,
   }),
   z.strictObject({
     kind: z.literal("failed"),
-    target: documentRefSchema,
+    target: documentKeySchema,
     error: z.string(),
     previous: liveCaptureSchema.optional(),
   }),

@@ -6,7 +6,7 @@
  * here, never the reverse (the one edge back is the `ReadContext` type, erased).
  */
 import { z } from "zod";
-import { documentRefSchema } from "@pe/agent-contracts/target";
+import { documentKeySchema } from "@pe/agent-contracts/target";
 import { settingTiersSchema } from "@pe/agent-contracts/tiered-setting";
 import {
   nativeArgs,
@@ -85,7 +85,7 @@ export const leaf = <I, O>(
 /** Validated last: a document mark fences every other input the read re-checked. */
 export const documentMark = leaf(
   "document-mark",
-  documentRefSchema,
+  documentKeySchema,
   z.object({
     observedSince: z.number(),
     changedAt: z.number().nullable(),
@@ -121,7 +121,7 @@ export function nativeRead<K extends HostOperationKey>(
     output,
     async run(ctx, args) {
       const target = args.target;
-      if (target.kind === "document") await ctx.read(documentMark, target.ref);
+      if (target.kind === "document") await ctx.read(documentMark, target.key);
       const value = output.parse(await ctx.read(nativeLeaf, { ...args, key }));
       for (const sha of nativeOutputAssets(key, value.body)) await ctx.read(assetFile, sha);
       return value;
@@ -162,7 +162,7 @@ export const firm = leaf("file:firm", firmOwner, firmFileSchema);
  */
 export const settingsFile = leaf(
   "file:settings",
-  z.strictObject({ owner: firmOwner, target: documentRefSchema.nullable() }),
+  z.strictObject({ owner: firmOwner, target: documentKeySchema.nullable() }),
   settingTiersSchema,
 );
 /** Each value carries its source: the firm file when it decodes, else the engine default (seed). */

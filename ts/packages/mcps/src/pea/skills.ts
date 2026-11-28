@@ -38,7 +38,7 @@ Use pe_do({kind: "page", slug, title, html}) before the final reply when a visua
 5. Read actual observations before presenting model claims. Label illustrations and stale observations. The publication call already validates and captures the Page; use its returned URL and image instead of rediscovering or reopening it. A capture proves what rendered, not engineering correctness or a Revit action. After a model edit, obtain an independent reading and its receipt.
 6. A scratch Page worth keeping, sharing or giving scripts becomes a Pod: op:pod.promote moves it into a new Pod as pages/<slug>/ (the scratch copy is removed and its event log does not follow), and build-pod takes it from there.
 
-pe.target(): the document this page's binding names: { session, openId, title }. pe.doc: The bound document { session, openId, title }, after pe.target().
+pe.target(): the document this page's binding names: { key, title }. pe.doc: The bound document { key, title }, after pe.target().
 The document this page's binding names, as the host resolves it now; sets pe.doc. A binding that names no one document (no binding, a pinned file open twice or closed, a thread pointed nowhere) is thrown as a PeTargetRefusal with the resolver's word as code (ambiguous, document-closed, session-gone, missing) and shown on the page; nothing is ever picked for it. Bind the page from the chip.
 
 pe.state options: { reduce, base, render = () => {}, describe = () => "", local = [] }. reduce(state, event, { origin, seq, at }); declare agent events in script#pe-agent[type="application/json"]. k.fire(event) waits for a committed row; nav and local event types stay in this tab. The returned k has k.state and k.fire(event).

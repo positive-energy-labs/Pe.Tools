@@ -10,7 +10,7 @@ import { Clock, Context, Deferred, Effect, Exit, Queue, Ref, Schema } from "effe
 import { randomUUID } from "node:crypto";
 import type {
   DocumentActTarget,
-  DocumentRef,
+  DocumentKey,
   ShellActRefusal,
   ShellDispatchFence,
 } from "@pe/agent-contracts";
@@ -18,7 +18,7 @@ import { documentActTargetSchema, documentKeySchema } from "@pe/agent-contracts"
 import { resolveDocumentAct } from "@pe/agent-contracts/target";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import type { nativeDispatchDeclaration } from "./native-declaration.ts";
-import type { BridgeReadSelection } from "./bridge.ts";
+import type { BridgeDocument } from "./bridge.ts";
 import type { ReadingDemand } from "./native-read.ts";
 import { isReadEffect } from "@pe/host-contracts/contracts";
 import type {
@@ -450,11 +450,13 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       notify(session.holder);
       return () => void session.holderListeners.delete(notify);
     };
-    const documentAddress = (ref: DocumentRef) => {
-      const session = Ref.getUnsafe(sessions).get(ref.session);
-      if (session && Ref.getUnsafe(session.connection))
-        return Ref.getUnsafe(session.state).openDocuments.find((row) => row.openId === ref.openId)
-          ?.address;
+    const documentAddress = (key: DocumentKey) => {
+      const rows = [...Ref.getUnsafe(sessions).values()].flatMap((session) =>
+        Ref.getUnsafe(session.connection)
+          ? Ref.getUnsafe(session.state).openDocuments.filter((row) => row.key === key)
+          : [],
+      );
+      return rows.length === 1 ? rows[0]!.address : undefined;
     };
     const setHolder = (session: Session, holder: QueueHolder) => {
       session.holder = holder;
@@ -473,6 +475,39 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const session = bridgeSessionId ? (yield* Ref.get(sessions)).get(bridgeSessionId) : undefined;
       const connection = session ? yield* Ref.get(session.connection) : null;
       return session && connection ? { session, connection } : undefined;
+    });
+
+    /**
+     * The session an op runs in. A key picks the one attached roster row that holds it; a
+     * duplicate is refused, never settled by first match (ADR 0060). Without a key the caller
+     * names the session.
+     */
+    const sessionFor = Effect.fn("Dispatcher.sessionFor")(function* (
+      bridgeSessionId: string | undefined,
+      key: DocumentKey | undefined,
+    ) {
+      if (!key) {
+        const named = (yield* attached(bridgeSessionId))?.session;
+        return named ?? (yield* Effect.fail(new NoRevitSession()));
+      }
+      const live: Session[] = [];
+      for (const session of (yield* Ref.get(sessions)).values())
+        if (yield* Ref.get(session.connection)) live.push(session);
+      if (!live.length) return yield* Effect.fail(new NoRevitSession());
+      const holders = live.flatMap((session) =>
+        Ref.getUnsafe(session.state)
+          .openDocuments.filter((row) => row.key === key)
+          .map(() => session),
+      );
+      const refuse = (message: string) =>
+        Effect.fail(new BridgeError(message, 409, { notDispatched: true }));
+      if (holders.length > 1)
+        return yield* refuse("ambiguous: more than one open document holds this key");
+      const session = holders[0];
+      if (!session) return yield* refuse("document-closed: no open document holds this key");
+      if (bridgeSessionId && bridgeSessionId !== session.sessionId)
+        return yield* refuse("document-closed: the document is not open in the named session");
+      return session;
     });
 
     /** Ends a session: its line fails unsent, and its id leaves the registry (if still its own). */
@@ -989,9 +1024,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       payload: unknown,
       documentAct: DocumentActTarget | null,
       bridgeSessionId: string | undefined,
-      openDocumentId: string | null | undefined,
+      document: BridgeDocument,
       requestId: string | undefined,
-      read: BridgeReadSelection,
     ) {
       // The SDK adapter supplies one exact attachment. Census goes through `list`.
       // `op.cancel` is the exception in two ways: the request it names picks the session (an
@@ -1017,8 +1051,12 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               };
       }
       // New work targets only an attached session; a session in reconciliation takes none.
-      const session = (yield* attached(bridgeSessionId))?.session;
-      if (!session) return yield* Effect.fail(new NoRevitSession());
+      const session = yield* sessionFor(
+        bridgeSessionId,
+        operationKey === CANCEL_OPERATION_KEY
+          ? undefined
+          : (documentAct?.key ?? (document.kind === "key" ? document.key : undefined)),
+      );
 
       // An id this host never queued: let Revit answer for it, but still outside the line.
       if (operationKey === CANCEL_OPERATION_KEY) {
@@ -1037,15 +1075,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
 
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.flatMap(
-          enqueue(
-            session,
-            operationKey,
-            payload,
-            documentAct,
-            typeof read === "string" ? read : null,
-            openDocumentId,
-            requestId,
-          ),
+          enqueue(session, operationKey, payload, documentAct, document, requestId),
           (handle) => restore(handle.answer),
         ),
       );
@@ -1056,24 +1086,31 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       operationKey: string,
       payload: unknown,
       documentAct: DocumentActTarget | null,
-      readKey: string | null,
-      openDocumentId?: string | null,
+      selection: BridgeDocument,
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
     ) {
       const state = yield* Ref.get(session.state);
-      const selectedDocument =
-        openDocumentId === null
-          ? undefined
-          : (openDocumentId ?? state.openDocuments.find((document) => document.isActive)?.openId);
-      const document = state.openDocuments.find((document) => document.openId === selectedDocument);
-      if (readKey && readKey !== document?.key)
+      const key = documentAct?.key ?? (selection.kind === "key" ? selection.key : undefined);
+      const held = key ? state.openDocuments.filter((row) => row.key === key) : [];
+      if (key && held.length !== 1)
         return yield* Effect.fail(
-          new BridgeError("The selected open no longer matches the read key", 409, {
-            notDispatched: true,
-          }),
+          new BridgeError(
+            held.length
+              ? "ambiguous: more than one open document holds this key"
+              : "document-closed: no open document holds this key",
+            409,
+            { notDispatched: true },
+          ),
         );
+      const document =
+        held[0] ??
+        (selection.kind === "active"
+          ? state.openDocuments.find((document) => document.isActive)
+          : undefined);
+      // wave C: wire still carries openId. The key becomes the wire's open id here and only here.
+      const selectedDocument = document?.openId;
       const targetDocumentKey = documentAct?.key ?? document?.key ?? undefined;
       const definition = ports.nativeDispatchDeclaration(operationKey);
       const writes = !definition || !isReadEffect(definition.effect);
@@ -1216,6 +1253,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         terminal: handle.terminal,
         nativeRequestId: handle.nativeRequestId,
         answer: Effect.map(handle.answer, (result) => {
+          // wave C: wire still carries openId. The reply's resolved open id is joined to this
+          // dispatch's own roster cut, and only its key and fence leave the dispatcher.
           const document = state.openDocuments.find((row) => row.openId === result.openDocumentId);
           const act =
             documentActTargetSchema.safeParse({ key: document?.key, fence: document?.fence })
@@ -1234,10 +1273,6 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             value: result.value,
             target: {
               session: session.sessionId,
-              // The native reply confirms the execution lifetime. Never fill it from a selector or census.
-              ...(result.openDocumentId
-                ? { documentRef: { session: session.sessionId, openId: result.openDocumentId } }
-                : {}),
               document: document?.address ?? null,
               documentKey: documentKeySchema.safeParse(document?.key).data ?? null,
               // The open the reply confirmed, as this dispatch's own cut saw it: a reopen mints a new
@@ -1254,26 +1289,26 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       operationKey: string,
       payload: unknown,
       bridgeSessionId: string | undefined,
-      openDocumentId: string | null | undefined,
+      document: BridgeDocument,
       requestId: string | undefined,
       demand: ReadingDemand | undefined,
       label: string | undefined,
-      read: BridgeReadSelection,
     ) {
       if (operationKey === CANCEL_OPERATION_KEY)
         return yield* Effect.fail(
           new BridgeError("Use invoke for out-of-band cancellation", 400, { notDispatched: true }),
         );
-      const session = (yield* attached(bridgeSessionId))?.session;
-      if (!session) return yield* Effect.fail(new NoRevitSession());
+      const session = yield* sessionFor(
+        bridgeSessionId,
+        document.kind === "key" ? document.key : undefined,
+      );
       const handle = yield* enqueue(
         session,
         operationKey,
         payload,
         // A handle is a read's door: it names no act.
         null,
-        typeof read === "string" ? read : null,
-        openDocumentId,
+        document,
         requestId,
         demand,
         label,
@@ -1288,9 +1323,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               pid: session.processId,
               startedAt: session.processStartUtcUnixMs!,
             },
-            openDocumentLifetime: result.target.documentRef
-              ? { openId: result.target.documentRef.openId }
-              : { kind: "session-only" as const },
+            // The native reply confirms the execution lifetime; never a selector or a census.
+            openDocumentLifetime: result.target.ranOn ?? { kind: "session-only" as const },
           },
           freshness: { freshnessGeneration: null, freshnessEvidence: "unavailable" as const },
           cost: {},

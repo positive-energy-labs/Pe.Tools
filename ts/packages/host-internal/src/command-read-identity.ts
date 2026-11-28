@@ -29,8 +29,7 @@ export const admittedCommandReadIdentity = (
         problem: "read.target",
       });
     const identity = admittedRequestIdentity(context.caller, {
-      bridgeSessionId: target.ref.session,
-      openDocumentId: target.ref.openId,
+      documentKey: target.key,
     });
     // The one nominal conversion: only a validated, document-scoped admission id becomes the
     // causal parent its child read settles under. Callers never brand an id themselves.

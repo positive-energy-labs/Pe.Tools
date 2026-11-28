@@ -16,7 +16,6 @@ export const HOST_RPC_SDK_SESSION_HEADER = "x-pe-sdk-session" as const;
 /** Private exact attachment identity; never an SDK name or selector language. */
 export const HOST_RPC_BRIDGE_SESSION_HEADER = "x-pe-bridge-session-id" as const;
 export const HOST_RPC_DOCUMENT_KEY_HEADER = "x-pe-document-key" as const;
-export const HOST_RPC_DOCUMENT_HEADER = "x-pe-open-document-id" as const;
 
 /** Same process incarnation across bridge reconnects and SDK census observations. */
 export async function computeBridgeSessionId(registration: {
@@ -221,6 +220,7 @@ export type BridgeRegistrationRequest = Schema.Schema.Type<typeof bridgeRegistra
 
 export const bridgeRequestSchema = Schema.Struct({
   derivedCommand: nullableString,
+  // wave C: wire still carries openId. Only the dispatcher writes it, from the roster row of a key.
   openDocumentId: nullableString,
   operationKey: Schema.String,
   payloadJson: Schema.String,
@@ -231,6 +231,7 @@ export const bridgeRequestSchema = Schema.Struct({
 export type BridgeRequest = Schema.Schema.Type<typeof bridgeRequestSchema>;
 
 export const bridgeResponseSchema = Schema.Struct({
+  // wave C: wire still carries openId. Only the dispatcher reads it, to join the reply to a roster row.
   openDocumentId: nullableString,
   errorMessage: nullableString,
   issues: Schema.optional(Schema.NullOr(Schema.Array(validationIssueSchema))),

@@ -151,7 +151,7 @@ test("fan scope walks its port even when no roster system names it as base equip
   expect(calls).toEqual([
     {
       role: "acquire",
-      target: { kind: "document", ref: target },
+      target: { kind: "document", key: target },
       request: {
         slots: roster.slots,
         selector: { kind: "from", unitId, portIndex: fan.portIndex },

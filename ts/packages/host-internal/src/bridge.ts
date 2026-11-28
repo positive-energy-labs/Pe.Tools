@@ -2,7 +2,7 @@ import { Context, type Effect, type PubSub } from "effect";
 import type { HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { BridgeStateSnapshot, Lane } from "@pe/host-contracts/contracts";
 import type { DocumentKey } from "@pe/agent-contracts";
-import type { DocumentActTarget, DocumentRef } from "@pe/agent-contracts";
+import type { DocumentActTarget } from "@pe/agent-contracts";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import type {
   BridgeError,
@@ -36,6 +36,21 @@ export type BridgeSessionView = {
 };
 
 /**
+ * The one connected roster row that holds a key, with its session. Undefined when no row or more
+ * than one holds it: a duplicate is never settled by first match (ADR 0060).
+ */
+export function rosterRow(sessions: readonly BridgeSessionView[], key: DocumentKey) {
+  const rows = sessions.flatMap((session) =>
+    session.connected && session.sessionId
+      ? (session.state?.openDocuments ?? [])
+          .filter((document) => document.key === key)
+          .map((document) => ({ sessionId: session.sessionId!, document }))
+      : [],
+  );
+  return rows.length === 1 ? rows[0] : undefined;
+}
+
+/**
  * A bridge frame worth relaying to browsers: Revit events, state syncs, connects/disconnects.
  * A bridge event worth relaying to browsers. `origin` carries the caller's x-pe-origin where one
  * exists. These four frames are Revit-originated, so it is usually absent.
@@ -51,41 +66,45 @@ export type HostBridgeEvent = {
   /** state-sync only: set (with prevDocTitle) when the active document actually changed. */
   readonly docChanged?: boolean;
   readonly prevDocTitle?: string | null;
-  /** State-sync's exact lifetimes, so readers fence document close synchronously. */
-  readonly openDocumentIds?: readonly string[];
+  /** The keys this session's roster holds at the event; its last roster for a disconnect. */
+  readonly documents?: readonly DocumentKey[];
+  /** state-sync only: keys whose open lifetime ended since the previous roster. A reopen counts. */
+  readonly closedDocuments?: readonly DocumentKey[];
+  /** document-changed only: the keys that changed. Absent means any of `documents` may have. */
+  readonly changedDocuments?: readonly DocumentKey[];
 };
 
 /**
- * What one bridge event makes stale, for every store of document-owned state: asked with a session
- * and its open document (none for session-scoped state), it answers why that state is stale now.
+ * What one bridge event makes stale, for every store of document-owned state. A store names its
+ * session (session-scoped state) or its document key, and learns why that state is stale now. A
+ * store never holds an open id: the frame decoder joins the wire's ids to the roster (ADR 0060).
  */
 export function staleBy(event: HostBridgeEvent) {
-  let changed: unknown;
-  if (event.kind === "event" && event.eventName === "document-changed") {
-    try {
-      changed = JSON.parse(event.payloadJson ?? "{}").changedOpenIds;
-    } catch {
-      changed = null;
-    }
-  }
-  return (session: string, openId?: string) => {
-    if (session !== event.sessionId) return undefined;
-    if (event.kind === "disconnected" || event.kind === "connected") return event.kind;
-    if (!openId) return undefined;
+  return (scope: { readonly session: string } | { readonly key: DocumentKey }) => {
+    const lifecycle =
+      event.kind === "disconnected" || event.kind === "connected" ? event.kind : undefined;
+    if ("session" in scope) return scope.session === event.sessionId ? lifecycle : undefined;
+    const held = event.documents?.includes(scope.key) ?? false;
+    if (lifecycle) return held ? lifecycle : undefined;
     if (event.kind === "state-sync")
-      return event.openDocumentIds && !event.openDocumentIds.includes(openId)
-        ? ("closed" as const)
-        : undefined;
+      return event.closedDocuments?.includes(scope.key) ? ("closed" as const) : undefined;
     return event.eventName === "document-changed" &&
-      (!Array.isArray(changed) || changed.includes(openId))
+      (event.changedDocuments?.includes(scope.key) ?? held)
       ? ("changed" as const)
       : undefined;
   };
 }
 
 // Exact attachment registry. Session selection belongs to the SDK.
-/** An asserted key, or a call that selects only an open/session without asserting a key. */
-export type BridgeReadSelection = string | { readonly kind: "unkeyed" };
+/**
+ * Which document an op runs on. A key is found on the one roster row that holds it, across every
+ * attached session (ADR 0060); `active` is the named session's active document; `none` is a
+ * documentless op. The dispatcher alone turns a key into the wire's open id.
+ */
+export type BridgeDocument =
+  | { readonly kind: "key"; readonly key: DocumentKey }
+  | { readonly kind: "active" }
+  | { readonly kind: "none" };
 
 export class RevitBridge extends Context.Service<
   RevitBridge,
@@ -95,10 +114,10 @@ export class RevitBridge extends Context.Service<
       payload: unknown,
       /** The exact act a write on a document carries; null for a read or a documentless op. */
       documentAct: DocumentActTarget | null,
+      /** Required for `active` and `none`; with a key it only asserts where the row must be. */
       bridgeSessionId: string | undefined,
-      openDocumentId: string | null | undefined,
+      document: BridgeDocument,
       requestId: string | undefined,
-      read: BridgeReadSelection,
     ) => Effect.Effect<
       {
         value: unknown;
@@ -106,7 +125,8 @@ export class RevitBridge extends Context.Service<
           session: string;
           document: string | null;
           documentKey: DocumentKey | null;
-          documentRef?: DocumentRef;
+          /** The exact lifetime the reply confirmed; null for a documentless op. */
+          ranOn: DocumentActTarget | null;
         };
       },
       BridgeError | NoRevitSession
@@ -116,15 +136,14 @@ export class RevitBridge extends Context.Service<
       operationKey: string,
       payload: unknown,
       bridgeSessionId: string | undefined,
-      openDocumentId: string | null | undefined,
+      document: BridgeDocument,
       requestId: string | undefined,
       demand: ReadingDemand | undefined,
       label: string | undefined,
-      read: BridgeReadSelection,
     ) => Effect.Effect<NativeDispatchHandle, DoorFailure>;
     readonly observeHolder: (session: string, notify: (holder: QueueHolder) => void) => () => void;
     readonly bindShellDispatch?: (owner: ShellDispatchPort) => () => void;
-    readonly documentAddress: (ref: DocumentRef) => string | null | undefined;
+    readonly documentAddress: (key: DocumentKey) => string | null | undefined;
     /** Retire only a host-queued request; never send op.cancel to Revit. */
     readonly cancelQueued: (
       requestIds: Effect.Effect<readonly string[], BridgeError>,

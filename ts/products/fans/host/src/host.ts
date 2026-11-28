@@ -158,7 +158,7 @@ export const fansCalc = body(contracts.calc, async function (ctx, args) {
             labelParameter: staged.labelParameter ?? undefined,
             selector: { kind: "ids", ids: ids.slice(offset, offset + DUCTS_IDS_PER_READ) },
           },
-          target: { kind: "document", ref: args.target },
+          target: { kind: "document", key: args.target },
         }),
       );
     }

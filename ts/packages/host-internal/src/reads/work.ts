@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { documentRefSchema, executionTargetSchema, workKeySchema } from "@pe/agent-contracts";
+import { documentKeySchema, executionTargetSchema, workKeySchema } from "@pe/agent-contracts";
 import { leaf, read } from "./door.ts";
 
-const targetSchema = z.union([documentRefSchema, executionTargetSchema]);
+const targetSchema = z.union([documentKeySchema, executionTargetSchema]);
 export const workBinding = leaf(
   "work-scope",
   z.object({

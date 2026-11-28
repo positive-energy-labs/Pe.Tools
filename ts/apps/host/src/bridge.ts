@@ -14,7 +14,12 @@ import {
 } from "@pe/host-internal/bridge";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 
-import { admittedRouteEntries, addressSchema } from "@pe/agent-contracts";
+import {
+  admittedRouteEntries,
+  addressSchema,
+  documentKeySchema,
+  type DocumentKey,
+} from "@pe/agent-contracts";
 import { linkedCatalog } from "@pe/mcps/product-catalog";
 import { catalogCommandContext } from "@pe/host-internal/catalog-command-context";
 import { StepFailure } from "@pe/host-internal/command-executor";
@@ -74,16 +79,45 @@ export function commandLeafRefusal(
     : `Command '${command ?? "(none)"}' does not declare Internal leaf '${operationKey}'`;
 }
 
+const rosterKeys = (state: Pick<BridgeStateSnapshot, "openDocuments">) =>
+  state.openDocuments.flatMap((row) => documentKeySchema.safeParse(row.key).data ?? []);
+/**
+ * wave C: wire still carries openId. The invalidation event names changed opens by id; they are
+ * joined to this session's roster here, and every reader past this frame sees keys only. An
+ * unreadable list means any document of the session may have changed.
+ */
+function changedDocuments(payloadJson: string | null | undefined, state: BridgeStateSnapshot) {
+  try {
+    const ids = (JSON.parse(payloadJson ?? "{}") as { changedOpenIds?: unknown }).changedOpenIds;
+    return Array.isArray(ids)
+      ? {
+          changedDocuments: rosterKeys({
+            openDocuments: state.openDocuments.filter((row) => ids.includes(row.openId)),
+          }),
+        }
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 /** Read door: native dispatch refuses document writes without an act. */
 export function readBridge<A = unknown>(
   bridge: RevitBridge["Service"],
-  target: { session: string; openId?: string | null },
+  target: { session?: string; key: DocumentKey | null },
   key: string,
   input: unknown,
   requestId?: string,
 ) {
   return bridge
-    .invoke(key, input, null, target.session, target.openId ?? null, requestId, { kind: "unkeyed" })
+    .invoke(
+      key,
+      input,
+      null,
+      target.session,
+      target.key ? { kind: "key", key: target.key } : { kind: "none" },
+      requestId,
+    )
     .pipe(
       Effect.map(({ value }) => value as A),
       Effect.mapError((error) => {
@@ -262,6 +296,7 @@ export const RevitBridgeLive = Layer.effect(
         sessionId: session.sessionId,
         kind: "disconnected",
         docTitle: (yield* Ref.get(session.state)).activeDocumentTitle ?? null,
+        documents: rosterKeys(yield* Ref.get(session.state)),
       });
       yield* settleLoss(session);
     });
@@ -386,6 +421,7 @@ export const RevitBridgeLive = Layer.effect(
               sessionId,
               kind: "connected",
               docTitle: registration.state.activeDocumentTitle ?? null,
+              documents: rosterKeys(yield* Ref.get(session.state)),
             });
             // Re-adoption: a request inFlight lists is still held, because the carried-over session
             // keeps it dispatched and its worker reconciling. Only replayed terminals act here.
@@ -430,7 +466,14 @@ export const RevitBridgeLive = Layer.effect(
               yield* emit({
                 sessionId: session.sessionId,
                 kind: "state-sync",
-                openDocumentIds: nextState.openDocuments.map((document) => document.openId),
+                documents: rosterKeys(nextState),
+                // A lifetime that left the roster closed its key, even when a reopen holds it now.
+                closedDocuments: rosterKeys({
+                  openDocuments: prevState.openDocuments.filter(
+                    (before) =>
+                      !nextState.openDocuments.some((after) => after.openId === before.openId),
+                  ),
+                }),
                 docTitle: nextState.activeDocumentTitle ?? null,
                 ...(prevState.activeDocumentKey !== nextState.activeDocumentKey
                   ? { docChanged: true, prevDocTitle: prevState.activeDocumentTitle ?? null }
@@ -511,6 +554,10 @@ export const RevitBridgeLive = Layer.effect(
                 kind: "event",
                 eventName: frame.event.eventName,
                 payloadJson: frame.event.payloadJson,
+                documents: rosterKeys(yield* Ref.get(session.state)),
+                ...(frame.event.eventName === "document-changed"
+                  ? changedDocuments(frame.event.payloadJson, yield* Ref.get(session.state))
+                  : {}),
               });
             return;
           }

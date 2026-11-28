@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Cause, Effect, Exit } from "effect";
 import type { z } from "zod";
-import type { DocumentRef } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/agent-contracts";
 import { read as readStoredFile, stateKind, type StateDirectory } from "@pe/host-contracts/kinds";
 import { staleBy, type RevitBridge } from "./bridge.ts";
 import { writeArtifact } from "./write-artifact.ts";
@@ -11,10 +11,10 @@ import { writeArtifact } from "./write-artifact.ts";
 type Kept = { readonly id: string };
 /** What one document's capture of a kind is doing now. A failure names the capture it replaced. */
 export type CaptureStatus =
-  | { kind: "empty"; target: DocumentRef }
-  | { kind: "reading"; target: DocumentRef; previousId?: string }
-  | { kind: "ready"; target: DocumentRef; captureId: string }
-  | { kind: "failed"; target: DocumentRef; error: string; previousId?: string };
+  | { kind: "empty"; target: DocumentKey }
+  | { kind: "reading"; target: DocumentKey; previousId?: string }
+  | { kind: "ready"; target: DocumentKey; captureId: string }
+  | { kind: "failed"; target: DocumentKey; error: string; previousId?: string };
 const previousOf = (state: CaptureStatus) =>
   state.kind === "ready"
     ? { previousId: state.captureId }
@@ -33,7 +33,7 @@ class Live {
     this.refreshing.clear();
   }
   /** A refresh in flight for this document is fenced; what it had kept is named as replaced. */
-  invalidate(target: DocumentRef) {
+  invalidate(target: DocumentKey) {
     const key = keyOf(target);
     const state = this.states.get(key) ?? { kind: "empty", target };
     this.generations.set(key, (this.generations.get(key) ?? 0) + 1);
@@ -45,7 +45,8 @@ class Live {
     });
   }
 }
-const keyOf = (target: DocumentRef) => JSON.stringify([target.session, target.openId]);
+// A capture is addressed by its document key, so it is still found after a reopen.
+const keyOf = (target: DocumentKey) => target;
 
 /**
  * One declared capture kind: immutable files named by their content, and each document's live
@@ -70,14 +71,14 @@ export class KeptCaptures<T extends Kept> {
     if (!/^[a-f0-9]{64}$/.test(id)) throw Error("A capture id is 64 hex characters");
     return join(this.storage.path, this.kind, `${id}.json`);
   }
-  status(target: DocumentRef): CaptureStatus {
+  status(target: DocumentKey): CaptureStatus {
     return this.live.states.get(keyOf(target)) ?? { kind: "empty", target };
   }
 
   /** NativeReads joins peers (ADR 0029). Only the store's own invalidation fences an in-flight refresh. */
   readonly refresh = Effect.fn("KeptCaptures.refresh")(function* <A, E, R, E2, R2>(
     this: KeptCaptures<T>,
-    target: DocumentRef,
+    target: DocumentKey,
     collect: Effect.Effect<A & { readonly capture: Omit<T, "id"> }, E, R>,
     current: Effect.Effect<boolean, E2, R2>,
   ) {
@@ -190,7 +191,7 @@ export class CaptureKinds {
       const stale = staleBy(event);
       for (const live of this.kinds.values())
         for (const { target } of [...live.states.values()])
-          if (stale(target.session, target.openId)) live.invalidate(target);
+          if (stale({ key: target })) live.invalidate(target);
     });
   }
 }
