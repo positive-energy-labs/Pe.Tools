@@ -131,23 +131,16 @@ internal sealed class Partition {
     }
 
     /// <summary>The tripwire's fresh read of a stored link record (`UniqueId|VersionGuid|kind`); null when the record is dead.</summary>
-    /// <summary>The tripwire off the request path: Revit idle after a link loads runs it over random elements of this link that the
-    ///     pack holds, so the first box finds the pack witnessed. Probes stop at 5,000 or 100 ms; a pack holding none of them is
-    ///     left unwitnessed, and the first box runs the tripwire inline as before.</summary>
+    /// <summary>The tripwire off the request path: Revit idle after a link loads runs it over the pack's records whose element is
+    ///     live in this link (its UniqueId resolves at the stored VersionGuid), so the first box finds the pack witnessed. It reads
+    ///     each record's address, so it costs the pack, not the model. A pack with none of this link's records is left unwitnessed,
+    ///     and the first box runs the tripwire inline as before. (Random link elements found none of Walden ARCH's 0.3% on one run.)</summary>
     internal void Prewitness() {
         if (this.Kind == SourceKind.Host || this._store is not { } store) return;
-        using var collector = new FilteredElementCollector(this.Doc).WhereElementIsNotElementType();
-        var ids = collector.ToElementIds().ToArray();
-        using (store.Open(this.Witness, Probes())) { }
-
-        IEnumerable<string> Probes() {
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            var random = new Random();
-            for (var i = 0; i < 5000 && ids.Length > 0 && clock.ElapsedMilliseconds < 100; i++)
-                if (this.Doc.GetElement(ids[random.Next(ids.Length)]) is { } element && Ingest.Allowed(element))
-                    foreach (var curves in new[] { false, true })
-                        if (store.Address(element, curves) is { } text) yield return text;
-        }
+        using (store.Open(this.Witness, store.RecordTexts().Where(text => {
+            var parts = text.Split('|');
+            return parts.Length == 3 && this.Doc.GetElement(parts[0])?.VersionGuid.ToString("D") == parts[1];
+        }))) { }
     }
 
     /// <summary>Queues <see cref="Prewitness" /> for a loaded link, or for every loaded link of a host, on <paramref name="idle" />.</summary>

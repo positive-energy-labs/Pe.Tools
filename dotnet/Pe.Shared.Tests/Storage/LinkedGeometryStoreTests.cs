@@ -239,10 +239,12 @@ public sealed class LinkedGeometryStoreTests {
     public void An_idle_pass_witnesses_the_pack_so_the_first_request_pays_no_tripwire() {
         Fill(Enumerable.Range(0, 30).Select(i => $"r{i}").ToArray());
         var lifetime = Guid.NewGuid().ToString("N");
-        var probed = 0;
-        IEnumerable<string> Probes() { foreach (var name in new[] { "r1", "r2", "r3", "r4", "r5", "other-link" }) { probed++; yield return name; } }
-        using (var idle = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(Fresh, Probes())) Assert.That(idle.Stats.Sampled, Is.EqualTo(4));
-        Assert.That(probed, Is.EqualTo(6), "The idle pass probes once.");
+        var idle = new LinkedGeometryStore(this._folder) { Lifetime = lifetime };
+        var seen = new List<string>();
+        // Partition.Prewitness: the pack's own record texts, kept only where this link holds the element (here r1..r5).
+        using (idle.Open(Fresh, idle.RecordTexts().Where(text => { seen.Add(text); return text is "r1" or "r2" or "r3" or "r4" or "r5"; })))
+            Assert.That(idle.Stats.Sampled, Is.EqualTo(4));
+        Assert.That(seen, Is.EquivalentTo(Enumerable.Range(0, 30).Select(i => $"r{i}")), "Every record's text is read once.");
         using (var request = new LinkedGeometryStore(this._folder) { Lifetime = lifetime }.Open(_ => throw new AssertionException("No inline tripwire after an idle pass"), ["r9"])) {
             Assert.That((request.Stats.Sampled, request.Stats.TripwireMilliseconds), Is.EqualTo((0, 0.0)));
             Assert.That(request.Read("r9", () => throw new AssertionException("Served")).Rows.Single().ElementId, Is.EqualTo(1));

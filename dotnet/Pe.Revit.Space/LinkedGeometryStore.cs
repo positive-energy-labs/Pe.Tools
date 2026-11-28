@@ -335,6 +335,19 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         this._stream = null;
     }
 
+    /// <summary>Every record's key text, read from its payload prefix without a checksum or decode; only while this store is open.
+    ///     A selector for the tripwire's sample, never a served value: every sampled record is verified by <see cref="Load" />.</summary>
+    internal IEnumerable<string> RecordTexts() {
+        foreach (var (offset, _) in this._index.Values.ToList()) {
+            if (this._stream is not { } stream) yield break;
+            stream.Position = offset;
+            using var reader = new BinaryReader(stream, Encoding.UTF8, true);
+            string text;
+            try { text = reader.ReadInt32() == Schema ? reader.ReadString() : ""; } catch (Exception) { text = ""; }
+            if (text.Length > 0) yield return text;
+        }
+    }
+
     /// <summary>An anomaly: the rejection is made durable first (the header magic is zeroed and flushed, so every later open
     ///     refuses the header), then one notice is posted for the rejected bytes, then the held pack is emptied in place and
     ///     refills under a new generation. Nothing is renamed or deleted, so no other process's file is touched. Never throws.</summary>
