@@ -204,16 +204,18 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           const enabled = saved?.enabled ?? actual?.enabled ?? false;
           const nativeClaude = port.nativeClaude === id;
           const nativeCodex = port.nativeCodex === id;
+          const codexSetup = id === "codex" ? port.codexSetup?.() : undefined;
           const route = port.inference?.applied(id);
-          const canInstall =
-            (nativeClaude && !actual?.installed) || actual?.setup?.canInstall === true;
+          const canInstall = codexSetup
+            ? codexSetup.source === undefined
+            : (nativeClaude && !actual?.installed) || actual?.setup?.canInstall === true;
           const canSignIn =
             nativeClaude || nativeCodex
               ? actual?.installed === true
               : actual?.setup?.canAuthenticate === true;
-          const [installation, signIn] = yield* Effect.all(
+          const [runtimeInstallation, signIn] = yield* Effect.all(
             [
-              nativeClaude || canInstall
+              !codexSetup && (nativeClaude || canInstall)
                 ? port.installation(id).pipe(Effect.orElseSucceed(() => undefined))
                 : Effect.succeed(undefined),
               nativeClaude || canSignIn
@@ -222,6 +224,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             ],
             { concurrency: 2 },
           );
+          const installation = codexSetup ? codexSetup.installation : runtimeInstallation;
           const signedIn = actual?.auth.status === "authenticated";
           const accountSignedIn = route
             ? route.credential === "subscription"
@@ -271,9 +274,13 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             canSignOut:
               accountSignedIn &&
               (nativeClaude || nativeCodex || (actual?.auth.canLogout ?? canSignIn)),
-            canUpdate: advisory?.canUpdate === true,
-            ...(advisory ? { latestVersion: advisory.latestVersion } : {}),
-            ...(update ? { updateStatus: update.status, updateDetail: update.message } : {}),
+            canUpdate: codexSetup?.source === "pe" || advisory?.canUpdate === true,
+            ...(advisory && codexSetup?.source !== "pe"
+              ? { latestVersion: advisory.latestVersion }
+              : {}),
+            ...(update && codexSetup?.source !== "pe"
+              ? { updateStatus: update.status, updateDetail: update.message }
+              : {}),
             ...(installation ? { installation } : {}),
             ...(signIn ? { signIn } : {}),
             environment: (saved?.environment ?? []).map(
@@ -453,7 +460,8 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
         const response = yield* update({ patch });
         return runtime?.() ? yield* read() : response;
       }
-      const result = yield* providerWrites.withPermitsIfAvailable(1)(mutate(act));
+      const writes = runtime?.()?.providerWrites ?? providerWrites;
+      const result = yield* writes.withPermitsIfAvailable(1)(mutate(act));
       if (Option.isNone(result)) return yield* new AgentSettingsRefusal({ problem: "busy" });
       return runtime?.() ? yield* read() : result.value;
     }),

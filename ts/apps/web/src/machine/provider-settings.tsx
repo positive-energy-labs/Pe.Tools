@@ -328,11 +328,11 @@ function Setup({
               ? (version ?? "Installed")
               : "Runtime unavailable")}
       </div>
-      {active && installation.totalBytes ? (
+      {active && installation.phase === "downloading" ? (
         <progress
           aria-label="Download progress"
-          max={installation.totalBytes}
-          value={installation.downloadedBytes}
+          max={installation.totalBytes ?? undefined}
+          value={installation.totalBytes ? installation.downloadedBytes : undefined}
         />
       ) : null}
       {provider.updateDetail ? <span>{provider.updateDetail}</span> : null}

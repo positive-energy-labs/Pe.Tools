@@ -7,7 +7,7 @@ import {
   type ProviderInstallation,
   type ProviderSignIn,
 } from "@pe/agent-contracts/agent-settings";
-import { Effect, Fiber, Schema, Stream } from "effect";
+import { Effect, Fiber, Schema, Stream, type Semaphore } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { Rpc } from "effect/rpc";
 import type { connectT3 } from "./rpc.ts";
@@ -114,8 +114,13 @@ export type SetupAct = Exclude<
   { kind: "enable-provider" | "name-provider" | "set-environment" | "remove-environment" }
 >;
 export interface ProviderRuntime {
+  readonly providerWrites?: Semaphore.Semaphore;
   readonly nativeClaude?: string;
   readonly nativeCodex?: string;
+  readonly codexSetup?: () => {
+    source: "t3" | "path" | "pe" | undefined;
+    installation: ProviderInstallation | undefined;
+  };
   readonly codexHome?: string;
   readonly inference?: {
     readonly gateway: () => Effect.Effect<{ override: string; firm: string }, unknown>;
@@ -137,7 +142,7 @@ class NativeCodexAuthFailed extends Schema.TaggedError<NativeCodexAuthFailed>()(
 export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAuth")(function* (
   runtime: ProviderRuntime,
   home: string,
-  binary: string,
+  binary: () => string,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const scope = yield* Effect.scope;
@@ -150,7 +155,7 @@ export const withNativeCodexAuth = Effect.fn("ProviderRuntime.withNativeCodexAut
   let state: ProviderSignIn | undefined;
   let login: Fiber.Fiber<void> | undefined;
   const command = (args: readonly string[]) =>
-    ChildProcess.make(binary, args, { env, stdin: "ignore" });
+    ChildProcess.make(binary(), args, { env, stdin: "ignore" });
   return {
     ...runtime,
     nativeCodex: "codex",
