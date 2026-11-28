@@ -259,12 +259,16 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         Assert.That(read.Reuse!.Hits, Is.Zero, "No record is served from a pack the tripwire refused.");
         Assert.That((read.Reuse.Discarded, read.Reuse.Mismatched), Is.EqualTo((true, mismatched)));
         fixture.AssertFresh(read);
-        // The pack was emptied in place and refilled with fresh captures under a new generation, whose tripwire now runs
-        // over the record that was corrupted and finds it fresh.
+        // The pack was emptied in place and refilled with this lifetime's fresh captures under a new generation, served unsampled.
         var again = fixture.Read();
-        Assert.That((again.Reuse!.Hits, again.Reuse.Mismatched, again.Reuse.Discarded), Is.EqualTo((read.Reuse.Appended, 0, false)));
-        Assert.That(again.Reuse.Sampled, Is.EqualTo(read.Reuse.Appended), "Every record of the refilled pack was re-read.");
+        Assert.That((again.Reuse!.Hits, again.Reuse.Sampled, again.Reuse.Discarded), Is.EqualTo((read.Reuse.Appended, 0, false)));
         fixture.AssertFresh(again);
+        // A new process's tripwire runs over every refilled record, the corrupted one included, and finds them fresh.
+        LinkedGeometryStore.Witnessed.Clear();
+        var later = fixture.Read();
+        Assert.That((later.Reuse!.Hits, later.Reuse.Mismatched, later.Reuse.Discarded), Is.EqualTo((read.Reuse.Appended, 0, false)));
+        Assert.That(later.Reuse.Sampled, Is.EqualTo(read.Reuse.Appended), "Every record of the refilled pack was re-read.");
+        fixture.AssertFresh(later);
     }
 
     private sealed class Fixture : IDisposable {
