@@ -391,7 +391,6 @@ function* hostPeRoutes(
               pendingViews.get(row.ref)?.updatedAt === updatedAt
             )
               continue;
-            if (row.archived) continue;
             const pending = { updatedAt };
             pendingViews.set(row.ref, pending);
             const current = () => pendingViews.get(row.ref) === pending;
