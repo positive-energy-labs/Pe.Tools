@@ -108,12 +108,21 @@ public sealed class SpaceLinkGeometryReuseProofTests {
     }
 
     [Test]
+    public void ALinkPackRefusesAnUnwitnessedRead(UIApplication uiApplication) {
+        using var fixture = new Fixture(uiApplication.Application, cubesOnly: true);
+        var store = LinkedGeometryStore.ForLink(fixture.Link.GetLinkDocument()!, fixture.Link.GetTotalTransform())!;
+        Assert.Throws<InvalidOperationException>(() => store.Read("any", () => throw new AssertionException("never captured")),
+            "A standalone read would open the shared pack without a tripwire and serve it unchecked.");
+        Assert.Throws<InvalidOperationException>(() => store.Open());
+    }
+
+    [Test]
     public void ASecondLinkReadWhileAnotherHoldsThePackInOneProcessStillReusesIt(UIApplication uiApplication) {
         using var fixture = new Fixture(uiApplication.Application);
         var n = fixture.Read().Reuse!.Appended;
         var first = fixture.Read();
         // As Scene does: one partition keeps its pack open across captures while another link's partition builds.
-        using (first.Store!.Open()) {
+        using (first.Store!.Open(_ => null, _ => false)) { // a holder: a link pack opens only witnessed; this one samples nothing
             var second = fixture.Read();
             Assert.That((second.Reuse!.Held, second.Reuse.Hits, second.Reuse.Appended), Is.EqualTo((false, n, 0)), "Held means another process, never another link of this one.");
             fixture.AssertFresh(second);

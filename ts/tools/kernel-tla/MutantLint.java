@@ -28,7 +28,7 @@ final class MutantLint {
         for (int i = 0; i < args.length; i += 2) {
             String cfg = args[i];
             String target = args[i + 1];
-            String model = cfg.split("__", 2)[0];
+            String model = cfg.split("(__|-mut-)", 2)[0];
             var baseline = baselines.get(model);
             if (baseline == null) {
                 var spec = new SpecObj(model + ".tla", resolver);

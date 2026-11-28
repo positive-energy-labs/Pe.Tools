@@ -75,7 +75,9 @@ const PART_REFINEMENTS = new Map<string, Refinement>([
     {
       contract: "DocFenceContract",
       group: "sdk",
-      status: "pending-r1",
+      status: "proven",
+      hostProof: "HostWorldRefinesFence",
+      sliceProof: "DocumentIdentityRefinesFence",
       slice: identity,
     },
   ],

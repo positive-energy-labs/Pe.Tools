@@ -228,7 +228,7 @@ public static class Scene {
                 // The pack accepts only whole, uncropped link-frame records.
                 var whole = region is null || elementBounds is { } box && region.Value.Contains(box);
                 if (whole && partition.Kind != SourceKind.Host && partition.Store is not null) {
-                    captured = partition.ReadScene(element, budget, reads.TryGetValue(partition, out var r) ? r.Reach.Kept : [element])!;
+                    captured = partition.ReadScene(element, budget)!;
                 } else {
                     var rows = new List<PrimRow>();
                     var mesh = new List<Tri>();
