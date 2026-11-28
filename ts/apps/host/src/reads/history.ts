@@ -10,7 +10,6 @@ import {
   type HistoryPoint,
   type HistoryPose,
   type DocumentKey,
-  type DocumentRef,
   type RecordingPoint,
   type RecordingPointReason,
   type Caller,
@@ -41,7 +40,6 @@ type Published = {
   binding: HistoryBinding;
   pose: HistoryPose;
   address: DocumentKey;
-  target: DocumentRef;
 };
 
 /** The durable versions are kept BEFORE the synchronous publication commit, never acknowledged by a browser. */
@@ -96,7 +94,6 @@ export class History {
     read: string,
     pose: HistoryPose,
     address: DocumentKey,
-    target: DocumentRef,
     publication: Publication<unknown>,
   ): Promise<() => void> {
     if (!this.writer || this.writer.capture.truncated()) return () => {};
@@ -116,7 +113,6 @@ export class History {
     const kept: Published = immutable({
       generation: publication.generation,
       address,
-      target: { session: target.session, openId: target.openId },
       pose,
       binding: {
         subscription,
@@ -195,7 +191,6 @@ export class History {
       bindings: [],
       history: json({
         address,
-        target: slots.at(-1)!.target,
         poses: [...new Set(slots.map((p) => p.pose.instance))].map(
           (instance) => this.poses.get(canonicalJson([address, instance]))!,
         ),
@@ -232,10 +227,10 @@ export class History {
       this.problem = String(error);
     }
   }
-  afterWrite(target: DocumentRef, receipt: string) {
+  afterWrite(target: DocumentKey, receipt: string) {
     for (const address of new Set(
       this.openPublications()
-        .filter((p) => canonicalJson(p.target) === canonicalJson(target))
+        .filter((p) => p.address === target)
         .map((p) => p.address),
     ))
       this.enqueue(address, { kind: "afterWrite", receipt });

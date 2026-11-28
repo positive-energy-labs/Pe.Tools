@@ -1,6 +1,6 @@
 import type { DoorFailure, ResolvedSdkSession } from "@pe/host-internal/request-contracts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
-import { sdkSessionTargetSchema } from "@pe/agent-contracts";
+import { documentActTargetSchema, sdkSessionTargetSchema } from "@pe/agent-contracts";
 import { Context, Effect, Layer } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import {
@@ -11,7 +11,6 @@ import {
 import {
   HOST_RPC_SDK_SESSION_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   type HostSessionScope,
 } from "@pe/host-contracts/operation-types";
@@ -44,8 +43,7 @@ export const SdkDriver = Context.Service<SdkDriver>("SdkDriver");
 export function readSessionScope(headers: Record<string, string | undefined>): HostSessionScope {
   const raw = headers[HOST_RPC_SDK_SESSION_HEADER];
   const key = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
-  if (key !== undefined && (!key || headers[HOST_RPC_DOCUMENT_HEADER]))
-    throw Error("Pass one document key");
+  if (key !== undefined && !key) throw Error("Pass one document key");
   // Absent selectors stay absent: this same scope is the native capture/replay JSON fence.
   return {
     ...(key === undefined ? {} : { documentKey: decodeURIComponent(key) }),
@@ -53,9 +51,6 @@ export function readSessionScope(headers: Record<string, string | undefined>): H
     ...(headers[HOST_RPC_BRIDGE_SESSION_HEADER] === undefined
       ? {}
       : { bridgeSessionId: headers[HOST_RPC_BRIDGE_SESSION_HEADER] }),
-    ...(headers[HOST_RPC_DOCUMENT_HEADER] === undefined
-      ? {}
-      : { openDocumentId: headers[HOST_RPC_DOCUMENT_HEADER] }),
   };
 }
 
@@ -75,7 +70,7 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
           socket.connected && socket.sessionId && !runtimeOwnerRejection(hostOwnership, socket)
             ? (socket.state?.openDocuments ?? [])
                 .filter((doc) => doc.key === documentKey)
-                .map((doc) => ({ sessionId: socket.sessionId, openId: doc.openId }))
+                .map((doc) => ({ sessionId: socket.sessionId, doc }))
             : [],
         );
   const [match] = keyed;
@@ -83,10 +78,8 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
   if (documentKey !== undefined && !match) return yield* refuse("document-closed");
   if (match && scope.bridgeSessionId && match.sessionId !== scope.bridgeSessionId)
     return yield* refuse("document-closed");
-  if (match && scope.openDocumentId && match.openId !== scope.openDocumentId)
-    return yield* refuse("document-closed");
+  // The session is the one roster row that holds the key (ADR 0060); no caller names an open.
   const bridgeSessionId = match?.sessionId ?? scope.bridgeSessionId;
-  const openDocumentId = match?.openId ?? scope.openDocumentId;
   const target =
     scope.session === undefined ? undefined : sdkSessionTargetSchema.parse(scope.session);
   const exact = target && "session" in target ? target : undefined;
@@ -96,8 +89,6 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
         Effect.mapError((error) => refusal(error.message)),
       )
     : undefined;
-  if (openDocumentId && !bridgeSessionId && !exact)
-    return yield* refuse("A product document lifetime requires its exact bridge attachment");
   const attachments = bridgeSessionId
     ? socketsAtAdmission.filter((s) => s.sessionId === bridgeSessionId)
     : [];
@@ -219,13 +210,11 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
       socket.processStartUtcUnixMs !== held.processStartUtcUnixMs)
   )
     return yield* refuse("The exact bridge attachment no longer matches the SDK process", envelope);
-  if (
-    openDocumentId &&
-    !socket.state?.openDocuments.some(
-      (doc) =>
-        doc.openId === openDocumentId && (documentKey === undefined || doc.key === documentKey),
-    )
-  )
+  // The lifetime admitted above is still the one the key names in the resolved process.
+  const open = match
+    ? socket.state?.openDocuments.filter((doc) => doc.key === documentKey)
+    : undefined;
+  if (match && (open?.length !== 1 || open[0]!.openId !== match.doc.openId))
     return yield* refuse("The exact product document lifetime is no longer open", envelope);
   cache.set(key, { resolved, sessionId: socket.sessionId! });
   return {
@@ -234,7 +223,10 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
     processId: resolved.pid!,
     processStartUtcUnixMs: start,
     resolved,
-    openDocumentId,
+    /** The keyed document's exact lifetime; absent for a session-scoped resolution. */
+    document: documentActTargetSchema.safeParse({ key: documentKey, fence: open?.[0]?.fence }).data,
+    /** True when the scope named a document, whether or not its roster row has a fence yet. */
+    keyed: match !== undefined,
   };
 });
 
@@ -264,7 +256,12 @@ export type SdkSession = Effect.Success<ReturnType<typeof resolveSdkCore>>;
 export const sdkSession = resolveSdk;
 
 /** Which attachment a caller means: its bridge id, its SDK session id, or either. */
-type AttachmentTarget = { session: string } | { sdkSession: string } | { id: string };
+/** `documentKey` names the one connected attachment whose roster holds that key (ADR 0060). */
+type AttachmentTarget =
+  | { session: string }
+  | { sdkSession: string }
+  | { id: string }
+  | { documentKey: string };
 
 /**
  * The one lookup of an attached Revit. A bridge id names its attachment as it is; an SDK session
@@ -278,10 +275,12 @@ const resolveAttachment = Effect.fn("SdkSession.resolve")(function* (
   const matches = sessions.filter((s) =>
     "session" in target
       ? s.sessionId === target.session
-      : s.connected &&
-        ("sdkSession" in target
-          ? s.sdkSessionId === target.sdkSession
-          : s.sessionId === target.id || s.sdkSessionId === target.id),
+      : "documentKey" in target
+        ? s.connected && s.state?.openDocuments.some((doc) => doc.key === target.documentKey)
+        : s.connected &&
+          ("sdkSession" in target
+            ? s.sdkSessionId === target.sdkSession
+            : s.sessionId === target.id || s.sdkSessionId === target.id),
   );
   const match = matches[0];
   if (matches.length !== 1 || !match?.sessionId)
@@ -291,7 +290,9 @@ const resolveAttachment = Effect.fn("SdkSession.resolve")(function* (
           ? `bridge session ${target.session}`
           : "sdkSession" in target
             ? `SDK session ${target.sdkSession}`
-            : `session ${target.id}${matches.length > 1 ? " (ambiguous)" : ""}`,
+            : "documentKey" in target
+              ? `document ${target.documentKey}${matches.length > 1 ? " (ambiguous)" : ""}`
+              : `session ${target.id}${matches.length > 1 ? " (ambiguous)" : ""}`,
       attached: sessions.flatMap((s) => (s.sessionId ? [s.sessionId] : [])),
     });
   return { ...match, sessionId: match.sessionId };
@@ -363,15 +364,15 @@ const SdkSessionLayer = Layer.effect(
           Buffer.byteLength(JSON.stringify([...cache])) > limits.bytes)
       )
         cache.delete(cache.keys().next().value!);
+      if (resolved.keyed && !resolved.document)
+        return yield* refuse("The document's roster row has no fence yet; retry admission");
       return {
         ...resolved,
         processIncarnation: {
           pid: resolved.processId,
           startedAt: resolved.processStartUtcUnixMs,
         },
-        openDocumentLifetime: resolved.openDocumentId
-          ? { openId: resolved.openDocumentId }
-          : { kind: "session-only" as const },
+        openDocumentLifetime: resolved.document ?? { kind: "session-only" as const },
       };
     });
     return {

@@ -1,10 +1,4 @@
-import type {
-  Caller,
-  DocumentActTarget,
-  DocumentKey,
-  ExecutionTarget,
-  OpenFence,
-} from "@pe/agent-contracts";
+import type { Caller, DocumentActTarget, ExecutionTarget, OpenFence } from "@pe/agent-contracts";
 import { documentActTargetSchema } from "@pe/agent-contracts";
 import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import { refused } from "@pe/host-internal/command-executor";
@@ -32,12 +26,15 @@ export function recordRead(caller: Caller, read: DocumentActTarget): void {
   if (agent) lastRead.set(slot(agent, read), read.fence);
 }
 
+/** The current act on a key: its one roster row's fence. Undefined when no row or several hold it. */
 export function openAct(
   documents: BridgeStateSnapshot["openDocuments"] | undefined,
-  openId: string | null | undefined,
+  key: string | null | undefined,
 ) {
-  const document = openId ? documents?.find((doc) => doc.openId === openId) : undefined;
-  return documentActTargetSchema.safeParse({ key: document?.key, fence: document?.fence }).data;
+  const held = key ? (documents?.filter((doc) => doc.key === key) ?? []) : [];
+  return held.length === 1
+    ? documentActTargetSchema.safeParse({ key, fence: held[0]!.fence }).data
+    : undefined;
 }
 
 /**
@@ -50,15 +47,13 @@ export function writeAct(
   caller: Caller,
   target: Extract<ExecutionTarget, { kind: "document" }>,
   readOnly: boolean,
-  /** The key the host itself located for this target's open; an agent's client may send none. */
-  located: DocumentKey | null = null,
 ): DocumentActTarget {
-  const missing = () => refused("The document target lacks an exact key and fence", "missing");
   const agent = agentOf(caller);
-  const key = target.key ?? (agent ? located : undefined);
-  if (!key) throw missing();
+  const { key } = target;
   if (!agent || readOnly) {
-    if (!target.fence) throw missing();
+    // ADR 0060: an act names its exact open lifetime. A key alone is an address and refuses.
+    if (!("fence" in target))
+      throw refused("The document target lacks an exact key and fence", "missing");
     return { key, fence: target.fence };
   }
   const fence = lastRead.get(slot(agent, { key }));

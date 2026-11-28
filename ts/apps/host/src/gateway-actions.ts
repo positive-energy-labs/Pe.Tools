@@ -140,12 +140,9 @@ export function gatewayExecutor(
         : await runSdkBoundary(
             sdkSession(
               bridge,
-              {
-                bridgeSessionId:
-                  admission.target.kind === "document"
-                    ? admission.target.ref.session
-                    : admission.target.session,
-              },
+              admission.target.kind === "document"
+                ? { documentKey: admission.target.key }
+                : { bridgeSessionId: admission.target.session },
               sdk,
             ),
           );
@@ -186,7 +183,7 @@ export function gatewayExecutor(
     prepared: preparedGatewaySchema,
     bind: async (ctx) => {
       const { admission, caller } = ctx;
-      const target = admission.target.kind === "document" ? admission.target.ref : undefined;
+      const target = admission.target.kind === "document" ? admission.target : undefined;
       const readTarget = consentedRead(caller, key, admission.input, target) ? target : undefined;
       const { session, metadata } = await observe(ctx);
       const consumes: Consumed[] = [];
@@ -202,12 +199,11 @@ export function gatewayExecutor(
         throw refused("Only catalogued commands enter action admission");
       const expected =
         key === "settings.tiers.write" && target
-          ? { kind: "document" as const, ref: target }
-          : gatewayTarget(key, metadata.needs, session, target?.openId);
+          ? { kind: "document" as const, key: target.key }
+          : gatewayTarget(key, metadata.needs, session, target?.key);
       const actual = admission.target;
       if (expected.kind === "document" && actual.kind === "document") {
-        if (canonicalRouteInput(expected.ref) !== canonicalRouteInput(actual.ref))
-          throw refused("Target does not match operation needs");
+        if (expected.key !== actual.key) throw refused("Target does not match operation needs");
       } else if (canonicalRouteInput(expected) !== canonicalRouteInput(actual)) {
         throw refused("Target does not match operation needs");
       }
@@ -245,7 +241,7 @@ export function gatewayExecutor(
         } else
           effects.push(
             target
-              ? { kind: "document", ref: target }
+              ? { kind: "document", key: target.key }
               : { kind: "session", session: session.sessionId },
           );
       } else {
@@ -254,7 +250,7 @@ export function gatewayExecutor(
           case "settings.tiers.write": {
             // Host-owned settings use the document pointer, without dispatching a native operation.
             const { pointer } = await runSdkBoundary(
-              targetHomes(bridge, { openDocumentId: target?.openId }),
+              targetHomes(bridge, { documentKey: target?.key }),
             );
             const tier = readSettingTiers(String(authored.owner), pointer).find(
               (tier) => tier.tier === authored.tier,
@@ -466,22 +462,19 @@ export function gatewayExecutor(
                   key,
                   input,
                   admission.target.kind === "document"
-                    ? {
-                        bridgeSessionId: admission.target.ref.session,
-                        openDocumentId: admission.target.ref.openId,
-                      }
+                    ? { documentKey: admission.target.key }
                     : undefined,
                   { receiptId: admission.id, settingPath: prepared.settingPath, caller },
                 );
               }
               const target = admission.target;
-              const document = target.kind === "document" ? target.ref : undefined;
+              const document = target.kind === "document" ? target.key : undefined;
               const step = document
                 ? key === "scripting.execute"
-                  ? runPodScript(bridge, { ...document, act: ctx.act() }, input, requestId)
+                  ? runPodScript(bridge, { act: ctx.act() }, input, requestId)
                   : nativeStep(
                       bridge,
-                      { ...document, act: actFor(ctx, key) },
+                      { key: document, act: actFor(ctx, key) },
                       key,
                       input,
                       requestId,
@@ -507,7 +500,7 @@ export function gatewayExecutor(
                         key,
                         value,
                         input,
-                        { openDocumentId: target.kind === "document" ? target.ref.openId : null },
+                        { documentKey: target.kind === "document" ? target.key : null },
                         caller,
                       ),
                     ),

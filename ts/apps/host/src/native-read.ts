@@ -13,7 +13,6 @@ import { admitNativeCaller, admitted, readRefusal as refusal } from "./native-re
 import { NativeReads } from "./native-reads.ts";
 import { ReadFreshness, readSchemas } from "./request-services.ts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
-import { documentKeySchema } from "@pe/agent-contracts";
 import { SdkSession } from "./sdk-session.ts";
 
 export const HostNativeReadLive = Layer.effect(
@@ -28,26 +27,24 @@ export const HostNativeReadLive = Layer.effect(
       const session = yield* sessions.resolve(request.scope);
       // The explicit document, else the session's one active document; gatewayTarget refuses the rest.
       const active = session.state?.openDocuments.filter((document) => document.isActive) ?? [];
-      const openId =
-        session.openDocumentId ?? (active.length === 1 ? active[0]?.openId : undefined);
+      const key =
+        session.document?.key ?? (active.length === 1 ? (active[0]?.key ?? undefined) : undefined);
       const target = yield* admitted(() =>
-        gatewayTarget(request.key, definition.needs, session, openId),
+        gatewayTarget(request.key, definition.needs, session, key),
       );
-      const document =
-        target.kind === "document"
-          ? session.state?.openDocuments.find((doc) => doc.openId === target.ref.openId)
+      // gatewayTarget answers a document only as the key with its full fence.
+      const lifetime =
+        target.kind === "document" && "fence" in target
+          ? { key: target.key, fence: target.fence }
           : undefined;
-      const documentKey = documentKeySchema.safeParse(document?.key).data ?? null;
-      if (target.kind === "document" && !documentKey)
-        return yield* refusal("The selected open has no exact document key", "read.target");
+      const documentKey = lifetime?.key ?? null;
       const schemas = yield* readSchemas(request.key);
       const prepared = yield* prepareRead(
         {
           operationKey: request.key,
           operation: { key: request.key, intent: "Read" },
           processIncarnation: { pid: session.processId, startedAt: session.processStartUtcUnixMs },
-          openDocumentLifetime:
-            target.kind === "document" ? { openId: target.ref.openId } : { kind: "session-only" },
+          openDocumentLifetime: lifetime ?? { kind: "session-only" },
           freshnessGeneration: freshness.current(),
           representation:
             typeof request.input === "object" &&

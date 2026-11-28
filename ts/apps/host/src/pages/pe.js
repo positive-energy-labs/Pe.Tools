@@ -1,7 +1,7 @@
 /* pe.js — a page's doors into Revit. One script tag, one global:
  *
  *   <script src="/pages/pe.js"></script>
- *   await pe.target();                                   // the document this page's binding names: { session, openId, title }
+ *   await pe.target();                                   // the document this page's binding names: { key, title }
  *   await pe.find("show elements");                      // the host's catalog ranked by words → [{ key, kind, title, description }]
  *   await pe.read("revit.context.summary");              // run a read on the bound document; the answer is the op's response
  *   await pe.do("revit.context.show-elements", { elementIds: [1234] });   // run a mutation as this page; waits until it settles
@@ -132,7 +132,7 @@
       (typeof document !== "undefined" &&
         document.querySelector?.('meta[name="pe-page"]')?.getAttribute("content")) ||
       null,
-    /** The bound document `{ session, openId, title }`, after `pe.target()`. */
+    /** The bound document `{ key, title }`, after `pe.target()`. The key is stable across a close and a reopen. */
     doc: null,
     /** The whole record of the last script run: `{ status, diagnostics, output, artifacts, data, … }`. */
     lastRun: null,
@@ -324,7 +324,7 @@
   pe.find = async (words = "", { kind } = {}) => {
     const q = new URLSearchParams({ query: words });
     if (kind) q.set("kind", kind);
-    if (pe.doc) q.set("session", pe.doc.session);
+    if (pe.doc) q.set("target", pe.doc.key);
     const { capabilities } = await json(
       await whenDiscovered(() =>
         client.response("capabilities.find", { query: Object.fromEntries(q) }),

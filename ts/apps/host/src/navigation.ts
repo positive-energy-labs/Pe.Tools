@@ -5,7 +5,6 @@ import {
   addressSchema,
   documentKeySchema,
   encodeDocumentKeyForUrl,
-  documentRefSchema,
   routeAt,
   workKey,
   READING_MAX_FRAME_BYTES,
@@ -16,7 +15,7 @@ import {
 import type { RouteWorkspace } from "@pe/runtime";
 import type { ThreadWorkContext } from "./thread-work-context.ts";
 
-const documentSchema = documentRefSchema.extend({
+const documentSchema = z.object({
   key: documentKeySchema.nullable(),
   address: addressSchema.nullable(),
 });

@@ -25,7 +25,7 @@ import { CatalogCommand, catalogCommandContext } from "@pe/host-internal/catalog
 import type { CommandExecutor, CommandRegistry } from "@pe/host-internal/command-executor";
 import { refused } from "@pe/host-internal/command-executor";
 import type { GatewayLocal } from "./gateway-actions.ts";
-import type { RevitBridge } from "@pe/host-internal/bridge";
+import { rosterRow, type RevitBridge } from "@pe/host-internal/bridge";
 import { familyExecutors, runPods, type FamilyActionDependencies } from "./family-actions.ts";
 import { instancesExecutors, type InstancesActionDependencies } from "./instances-actions.ts";
 import { lifetime } from "./document-lifetime.ts";
@@ -310,9 +310,14 @@ export function commandRegistry(
   // sent); the saved Stop still fences the next step, so it is an answer, not a failure.
   const cancel = (requestId: string) =>
     Effect.map(
-      bridge.invoke(CANCEL_OPERATION_KEY, { requestId }, null, undefined, undefined, undefined, {
-        kind: "unkeyed",
-      }),
+      bridge.invoke(
+        CANCEL_OPERATION_KEY,
+        { requestId },
+        null,
+        undefined,
+        { kind: "none" },
+        undefined,
+      ),
       ({ value }) => value,
     );
   const complete = (entry: CommandExecutor, key?: string): CommandExecutor => {
@@ -330,16 +335,14 @@ export function commandRegistry(
         const run =
           key && readsOnly(key, input) && target.kind === "document"
             ? Effect.gen(function* () {
-                const session = yield* bridge.snapshot(target.ref.session);
-                const act = openAct(session.state?.openDocuments, target.ref.openId);
-                if (!session.connected || !act)
+                // The one roster row that holds the key gives the read its current lifetime.
+                const row = rosterRow(yield* bridge.list, target.key);
+                const act = openAct(row ? [row.document] : undefined, target.key);
+                if (!act)
                   return yield* Effect.fail(
                     refused("The document target lacks an exact key and fence", "missing"),
                   );
-                if (
-                  (target.key && target.key !== act.key) ||
-                  (target.fence && !sameOpenFence(target.fence, act.fence))
-                )
+                if ("fence" in target && !sameOpenFence(target.fence, act.fence))
                   return yield* Effect.fail(
                     refused("The document execution fence is stale", "stale-fence"),
                   );
@@ -449,6 +452,6 @@ export function bindCommandRuntime(
   // K1b: recover has no door, so the journal calls it itself: once at boot, then on each connect.
   void owner.reconcile();
   bridge.subscribe((event) => {
-    if (event.kind === "connected") void owner.reconcile(event.sessionId);
+    if (event.kind === "connected") void owner.reconcile(event.sessionId, event.documents);
   });
 }

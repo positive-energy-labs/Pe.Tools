@@ -1,14 +1,15 @@
 /**
  * The per-document change mark, held by the host. Revit's `document-changed` event names the
- * documents that changed (`changedOpenIds`); this holds, per exact open document, when the last
+ * documents that changed; this holds, per document key, when the last
  * one arrived on the host's own clock. Freshness is that mark against when the host served a
  * Reading — never a timer, never an age.
  *
- * A detached bridge marks the whole session at the moment we went blind: nothing can be known
- * about a model we are not attached to, so every Reading taken before that moment is changed until
- * it is read again.
+ * A detached bridge marks every document its session held at the moment we went blind, and a close
+ * marks the closed document: nothing can be known about a model we are not attached to, so every
+ * Reading taken before that moment is changed until it is read again.
  */
 import { Clock, Context, Effect, Layer, Schema } from "effect";
+import type { DocumentKey } from "@pe/agent-contracts";
 import type { DoorFailure } from "@pe/host-internal/request-contracts";
 import { BridgeError, RevitBridge } from "@pe/host-internal/bridge";
 import { canonicalJson } from "@pe/host-internal/native-read";
@@ -21,18 +22,13 @@ import {
 
 import { captureSelector, replaySelector, type SelectRecorded } from "./session-inventory.ts";
 
-export interface DocumentRef {
-  readonly session: string;
-  readonly openId: string;
-}
-
 export interface DocumentMarks {
   /** Earliest read this host can judge against its own observed change events. */
   readonly observedSince?: number;
   /** When this exact open document last changed in Revit, or null while it never has. */
-  readonly changedAt: (ref: DocumentRef) => number | null;
+  readonly changedAt: (ref: DocumentKey) => number | null;
   /** Host-observed event generation; two changes in one clock millisecond remain distinct. */
-  readonly generation?: (ref: DocumentRef) => number;
+  readonly generation?: (ref: DocumentKey) => number;
   /** Fires whenever any mark moves. */
   readonly subscribe: (listener: () => void) => () => void;
   /** Resolves once every event the host has received so far is reflected in the marks; a fake has none pending. */
@@ -55,14 +51,14 @@ const markFrame = Schema.Struct({ marks: markSnapshot, servedAt: Schema.Number }
 /** The host's marks: the synchronous holder plus the one explicit boundary a recording can keep. */
 export interface HostMarks extends DocumentMarks {
   /** The holder's current marks for `ref`; the capture and replay boundary for a reading's freshness. */
-  readonly snapshot: (ref: DocumentRef) => Effect.Effect<MarkSnapshot, DoorFailure>;
+  readonly snapshot: (ref: DocumentKey) => Effect.Effect<MarkSnapshot, DoorFailure>;
   /**
    * The marks one served frame is compared against, with that frame's comparison time captured
    * once: the source's own `servedAt` when the frame has one, else the Clock when it is consumed.
    * Later mark updates compare against this time, never a newer one.
    */
   readonly readFrame: (
-    ref: DocumentRef,
+    ref: DocumentKey,
     frameKey: string,
     servedAt?: number,
   ) => Effect.Effect<MarkFrame, DoorFailure>;
@@ -73,7 +69,7 @@ export interface MarkFrame {
 }
 /** A synchronous holder with its snapshot read straight from it, at the moment of the call. */
 export const hostMarks = (marks: DocumentMarks): HostMarks => {
-  const snapshot = (ref: DocumentRef) =>
+  const snapshot = (ref: DocumentKey) =>
     Effect.sync(
       (): MarkSnapshot => ({
         ...(marks.observedSince === undefined ? {} : { observedSince: marks.observedSince }),
@@ -96,7 +92,7 @@ export const hostMarks = (marks: DocumentMarks): HostMarks => {
 export const STALE_READ = "This read is no longer verified against Revit; read again, then apply.";
 
 /** An apply rests on the read taken at `takenAt`; a later mark on its document refuses it undispatched. */
-export function assertFresh(marks: DocumentMarks, ref: DocumentRef, takenAt: string | null): void {
+export function assertFresh(marks: DocumentMarks, ref: DocumentKey, takenAt: string | null): void {
   const at = takenAt === null ? Number.NaN : Date.parse(takenAt);
   if (!Number.isFinite(at) || (marks.observedSince ?? 0) > at || (marks.changedAt(ref) ?? 0) > at)
     throw new BridgeError(STALE_READ, 409, { notDispatched: true });
@@ -113,7 +109,7 @@ const PLAN_CHANGED =
  */
 export async function assertSealed(
   marks: DocumentMarks,
-  ref: DocumentRef,
+  ref: DocumentKey,
   sealed: { observedSince: number | null; changedAt: number | null },
 ): Promise<void> {
   await marks.settled?.();
@@ -138,68 +134,38 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
     Effect.gen(function* () {
       const bridge = yield* RevitBridge;
       const clock = yield* Clock.Clock;
-      const marks = new Map<string, Map<string, number>>();
-      const generations = new Map<string, number>();
+      // ponytail: one row per key ever seen by this host process; evict on a size bound if it grows.
+      const marks = new Map<DocumentKey, number>();
+      const generations = new Map<DocumentKey, number>();
       let generation = 0;
       const listeners = new Set<() => void>();
       let tail = Promise.resolve();
       const unsubscribe = bridge.subscribe((event) => {
         const atMs = clock.currentTimeMillisUnsafe();
-        tail = tail
-          .then(async () => {
-            // effect-edge: island, phase 5
-            const sessions = await Effect.runPromise(bridge.list);
-            const ids = (session: (typeof sessions)[number]) =>
-              [session.sessionId, session.sdkSessionId].filter((id): id is string => !!id);
-            const alive = new Set(sessions.flatMap(ids));
-            let changed = false;
-            for (const session of marks.keys())
-              if (!alive.has(session)) {
-                changed = marks.delete(session) || changed;
-                for (const key of generations.keys())
-                  if (JSON.parse(key)[0] === session) generations.delete(key);
-              }
-            const current = sessions.find((session) => session.sessionId === event.sessionId);
-            const openIds: unknown =
-              event.kind === "disconnected"
-                ? [""]
-                : event.kind === "event" &&
-                    event.eventName === "document-changed" &&
-                    event.payloadJson
-                  ? (JSON.parse(event.payloadJson) as { changedOpenIds?: unknown }).changedOpenIds
-                  : [];
-            if (current && Array.isArray(openIds) && openIds.length) {
-              const next = ++generation;
-              for (const session of ids(current)) {
-                const documents = marks.get(session) ?? new Map<string, number>();
-                for (const openId of openIds) {
-                  documents.set(String(openId), atMs);
-                  generations.set(JSON.stringify([session, String(openId)]), next);
-                }
-                marks.set(session, documents);
-              }
-              changed = true;
-            }
-            if (changed) for (const listener of listeners) listener();
-          })
-          .catch((error) => {
-            console.error("document-marks: asynchronous operation failed", error);
-            return undefined;
-          });
+        // The frame decoder already joined the wire's ids to the roster: an event names keys.
+        const keys =
+          event.kind === "disconnected"
+            ? (event.documents ?? [])
+            : event.kind === "state-sync"
+              ? (event.closedDocuments ?? [])
+              : event.kind === "event" && event.eventName === "document-changed"
+                ? (event.changedDocuments ?? event.documents ?? [])
+                : [];
+        if (!keys.length) return;
+        tail = tail.then(() => {
+          const next = ++generation;
+          for (const key of keys) {
+            marks.set(key, atMs);
+            generations.set(key, next);
+          }
+          for (const listener of listeners) listener();
+        });
       });
       yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
       return hostMarks({
         observedSince: clock.currentTimeMillisUnsafe(),
-        changedAt: (ref) =>
-          Math.max(
-            marks.get(ref.session)?.get(ref.openId) ?? 0,
-            marks.get(ref.session)?.get("") ?? 0,
-          ) || null,
-        generation: (ref) =>
-          Math.max(
-            generations.get(JSON.stringify([ref.session, ref.openId])) ?? 0,
-            generations.get(JSON.stringify([ref.session, ""])) ?? 0,
-          ),
+        changedAt: (ref) => marks.get(ref) ?? null,
+        generation: (ref) => generations.get(ref) ?? 0,
         subscribe: (listener) => {
           listeners.add(listener);
           return () => {
@@ -272,10 +238,10 @@ export class HostDocumentMarks extends Context.Service<HostDocumentMarks, HostMa
   );
 }
 
-const markSelection = ({ session, openId }: DocumentRef, frame: string | null) => {
-  const ref = { session, openId };
-  return { input: { kind: "marks", ref, frame } as const, scope: canonicalJson(ref) };
-};
+const markSelection = (key: DocumentKey, frame: string | null) => ({
+  input: { kind: "marks", key, frame } as const,
+  scope: canonicalJson(key),
+});
 
 const markSelectors = (
   select: SelectRecorded,

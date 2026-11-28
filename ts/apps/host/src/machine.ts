@@ -20,7 +20,7 @@ import {
 import { inputClock, type ClockStamp } from "@pe/runtime";
 import type {
   ActionReceipt,
-  DocumentRef,
+  DocumentActTarget,
   MachineAccess,
   Machine,
   MachineAttachment,
@@ -32,6 +32,7 @@ import type {
   MachineSession,
   MachineShare,
 } from "@pe/agent-contracts";
+import { sameOpenFence } from "@pe/agent-contracts";
 import {
   docListArgv,
   doctorArgv,
@@ -115,7 +116,7 @@ export const unavailableShare: MachineShareAdapter = {
 export interface HeldTarget {
   readonly thread: string;
   readonly title: string;
-  readonly lifetime: DocumentRef;
+  readonly lifetime: DocumentActTarget;
 }
 
 /** The thread-head store as Machine reads it: every human-added target, and a signal when any head moves. */
@@ -147,7 +148,9 @@ function withAccess(
         if (!joined) return { ...document, access: { kind: "read" } };
         const held = targets.find(
           ({ lifetime }) =>
-            lifetime.session === document.session && lifetime.openId === document.openId,
+            lifetime.key === document.key &&
+            !!document.fence &&
+            sameOpenFence(lifetime.fence, document.fence),
         );
         const acquisition = acquired.get(document.openId);
         const access: MachineAccess = acquisition
@@ -1019,10 +1022,10 @@ export async function readMachineSession(
 }
 
 /** The acquisition that holds one exact product lifetime now; unproven (no census) is none. */
-export function machineAcquisition(lifetime: { session: string; openId: string }): string | null {
+export function machineAcquisition(lifetime: DocumentActTarget): string | null {
   for (const row of hostMachine?.current().revit.sessions ?? [])
     for (const doc of row.attachment?.documents ?? [])
-      if (doc.session === lifetime.session && doc.openId === lifetime.openId)
+      if (doc.key === lifetime.key && doc.fence && sameOpenFence(doc.fence, lifetime.fence))
         return doc.access.kind === "pea" ? doc.access.acquisition : null;
   return null;
 }

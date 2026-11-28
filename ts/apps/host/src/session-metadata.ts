@@ -194,7 +194,7 @@ export function sessionMetadataOwner(
           (target) => targetKey(target.request) === targetKey(request),
         );
         if (held) return { ...held, ...(label ? { label } : {}) };
-        const lifetime = observed?.ref;
+        const lifetime = observed?.lifetime;
         return {
           request,
           ...(label ? { label } : {}),
@@ -339,7 +339,7 @@ export function sessionMetadataOwner(
                   // Replaying a submission must preserve the document lifetimes captured at send.
                   if (startedAt && DateTime.toEpochMillis(startedAt) < capturedAt) return;
                   const targets = observed.flatMap(({ document, request }) =>
-                    document ? [{ ...document.ref, key: request.key }] : [],
+                    document?.lifetime ? [document.lifetime] : [],
                   );
                   return turnElementNamesSnapshotSchema.safeParse({
                     thread: run.thread,

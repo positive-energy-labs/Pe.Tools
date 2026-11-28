@@ -10,13 +10,11 @@ import {
 import type { ShellState } from "./shell-state.ts";
 import type { ShellDomain } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { workKeySchema as mountedWorkKeySchema } from "@pe/agent-contracts";
-import type { DocumentRef } from "@pe/agent-contracts";
-import { sdkSessionSelectionSchema } from "@pe/agent-contracts";
+import { sdkSessionSelectionSchema, type DocumentKey } from "@pe/agent-contracts";
 import {
   addressSchema,
   documentKeySchema,
   bindWork,
-  documentRefSchema,
   documentRows,
   routeViewAckSchema,
   routeViewOpenSchema,
@@ -112,7 +110,7 @@ import { graphRouteIds, peMountKind, requirePeMount } from "./command-registry.t
 import { type AgentReportContext, type ReceiptExporter } from "./receipt-export.ts";
 import { AgentSettingsRefusal, type AgentSettingsDoor } from "./engine/agent-settings.ts";
 import { readSessionScope } from "./sdk-session.ts";
-import type { DocumentRow } from "./session-inventory.ts";
+import { documentRowSchema, type DocumentRow } from "./session-inventory.ts";
 import type { PeaSessionPort } from "./reads/shell-timeline.ts";
 export { fileRouteDocumentStore } from "./route-document-store.ts";
 
@@ -152,7 +150,7 @@ export interface PeRoutesOptions {
 }
 export interface PeRouteInvocation {
   readonly readGraph?: (request: unknown) => Promise<unknown>;
-  readonly document?: (ref: DocumentRef) => Promise<DocumentRow>;
+  readonly document?: (key: DocumentKey) => Promise<DocumentRow>;
   readonly observe?: ResourceObserver;
   readonly closeResources?: () => void;
   readonly resourceOwner?: string | null;
@@ -234,15 +232,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
     if (!thread) return refused("Document-owned Work requires a thread target.");
     const head = threadHead(thread);
     try {
-      const entries = z
-        .array(
-          documentRefSchema.extend({
-            key: documentKeySchema.nullable(),
-            address: addressSchema.nullable(),
-            projectHome: z.string().nullable().optional(),
-          }),
-        )
-        .parse(await options.navigation?.documents());
+      const entries = z.array(documentRowSchema).parse(await options.navigation?.documents());
       const matching = entries.filter((doc) => doc.key === scope.target);
       if (matching.length !== 1) return refused("Route Work target is closed or ambiguous.");
       const [doc] = matching;
@@ -347,15 +337,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       // the step is chosen across `works`, to which the host adds the document's findings Work.
       run: (_scope: WorkKey, _route: string, by: "pea" | "human", body: unknown, caller: Caller) =>
         hostTimeline(work, receiptsNow, async () =>
-          z
-            .array(
-              documentRefSchema.extend({
-                address: addressSchema.nullable(),
-                key: documentKeySchema.nullable(),
-                projectHome: z.string().nullable().optional(),
-              }),
-            )
-            .parse((await options.navigation?.documents()) ?? []),
+          z.array(documentRowSchema).parse((await options.navigation?.documents()) ?? []),
         ).step(body as z.infer<typeof historyBody>, caller, by),
     },
   } as Record<
@@ -464,14 +446,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
         if (matches.length > 1) return json({ error: "ambiguous" }, 409);
         return familySpecAsset(url, undefined, matches[0]?.projectHome);
       }
-      const document =
-        scope.bridgeSessionId && scope.openDocumentId && invocation.document
-          ? await invocation.document({
-              session: scope.bridgeSessionId,
-              openId: scope.openDocumentId,
-            })
-          : null;
-      return familySpecAsset(url, undefined, document?.projectHome);
+      // No key names no document, so no project home: the spec resolves from the member homes alone.
+      return familySpecAsset(url, undefined, undefined);
     }
     const body = () =>
       request.json().catch((error) => {

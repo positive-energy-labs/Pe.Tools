@@ -11,13 +11,14 @@ import {
   workKey,
   workKeySchema,
   type Address,
-  type DocumentRef,
+  type DocumentActTarget,
   type DocumentRequest,
 } from "@pe/agent-contracts";
 
 interface DocumentObservation {
   key: DocumentKey | null;
-  ref: DocumentRef;
+  /** The exact open lifetime observed now; null while the roster row has no fence. */
+  lifetime: DocumentActTarget | null;
   address: Address | null;
   name: string;
 }

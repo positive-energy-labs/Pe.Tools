@@ -4,15 +4,10 @@ import { resources } from "@pe/host-internal/builtin-read-handles";
 
 export const reads = {
   workspace: body(contracts.workspace, async function (ctx, { target, actionId }) {
-    const session =
-      target.kind === "document"
-        ? target.ref.session
-        : target.kind === "session"
-          ? target.session
-          : undefined;
     const catalog = await ctx.read(resources.catalog, {
       kind: "ops-catalog",
-      ...(session ? { session } : {}),
+      ...(target.kind === "session" ? { session: target.session } : {}),
+      ...(target.kind === "document" ? { document: target.key } : {}),
     });
     const receipts = await ctx.read(resources.statuses, { kind: "receipts" });
     const receipt = actionId

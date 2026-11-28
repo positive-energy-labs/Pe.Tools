@@ -11,7 +11,8 @@ import { productScratchPath } from "@pe/host-contracts/service-identity";
 import {
   canonicalRouteInput,
   type AppliedFilter,
-  type DocumentRef,
+  documentKeySchema,
+  type DocumentKey,
   type WorkKey,
   workKey,
 } from "@pe/agent-contracts";
@@ -25,7 +26,7 @@ import {
 } from "@pe/host-contracts/pe-revit-contract";
 import { adaptiveWork, type WorkExecutor } from "./adaptive-work.ts";
 import { CANCEL_OPERATION_KEY } from "./bridge.ts";
-import { type RevitBridge } from "@pe/host-internal/bridge";
+import { rosterRow, type RevitBridge } from "@pe/host-internal/bridge";
 import { assertFresh, HostDocumentMarks, type DocumentMarks } from "./document-marks.ts";
 import { hostOwnership } from "./host-ownership.ts";
 import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
@@ -38,8 +39,10 @@ type Source = NonNullable<Matrix["source"]>;
 type Item = Source["families"][number];
 type Sample = { ms: number; types: number };
 type Costs = { startupMs: number; families: Record<string, Sample> };
+/** Where one native read runs: the session whose roster row holds the key. */
+type Target = { session: string; key: DocumentKey };
 type Run = {
-  document: DocumentRef;
+  document: DocumentKey;
   work: WorkKey;
   cancelled: boolean;
   cancelNative: () => Promise<void>;
@@ -65,9 +68,9 @@ type Reader = {
   sleep: (ms: number) => Promise<void>;
 };
 
-async function cancelFamiliesRead({ runs }: Reader, id: string, document: DocumentRef) {
+async function cancelFamiliesRead({ runs }: Reader, id: string, document: DocumentKey) {
   const run = runs.get(id);
-  if (!run || canonicalRouteInput(run.document) !== canonicalRouteInput(document))
+  if (!run || run.document !== document)
     throw Error("This document has no running Families read with that id.");
   run.cancelled = true;
   await run.cancelNative();
@@ -81,7 +84,7 @@ async function readFamiliesProgressively(
     captures: ObservationFiles;
     readId: string;
     work: WorkKey;
-    document: DocumentRef;
+    document: DocumentKey;
     documentTitle?: string;
     filter: AppliedFilter;
   },
@@ -90,14 +93,10 @@ async function readFamiliesProgressively(
   const { runs, run: runEffect, lifecycle, sdk, now, sleep } = reader;
   if (
     runs.has(readId) ||
-    [...runs.values()].some(
-      (r) =>
-        workKey(r.work) === workKey(work) ||
-        canonicalRouteInput(r.document) === canonicalRouteInput(document),
-    )
+    [...runs.values()].some((r) => workKey(r.work) === workKey(work) || r.document === document)
   )
     throw Error("A Families read is already running for this Work.");
-  const active = new Map<string, DocumentRef>();
+  const active = new Map<string, Target>();
   const run: Run = {
     document,
     work,
@@ -112,9 +111,8 @@ async function readFamiliesProgressively(
               { requestId },
               null,
               target.session,
+              { kind: "none" },
               undefined,
-              undefined,
-              { kind: "unkeyed" },
             ),
           ),
         ),
@@ -122,6 +120,8 @@ async function readFamiliesProgressively(
     },
   };
   runs.set(readId, run);
+  // The session is the one roster row that holds the key (ADR 0060); read once for the whole run.
+  let home!: Target;
   const marks = reader.marks;
   const capturedAt = new Date(now()).toISOString();
   const records = new Map<string, Family>();
@@ -155,7 +155,7 @@ async function readFamiliesProgressively(
     return publication;
   };
   const invoke = async (
-    target: DocumentRef,
+    target: Target,
     input: RevitMatrixLoadedFamilies.Req.Request,
   ): Promise<Matrix> => {
     assertFresh(marks, document, capturedAt);
@@ -164,9 +164,7 @@ async function readFamiliesProgressively(
     active.set(requestId, target);
     try {
       const reply = await runEffect(
-        bridge.invoke(OP, input, null, target.session, target.openId, requestId, {
-          kind: "unkeyed",
-        }),
+        bridge.invoke(OP, input, null, target.session, { kind: "key", key: target.key }, requestId),
       );
       assertFresh(marks, document, capturedAt);
       return reply.value as Matrix;
@@ -204,7 +202,10 @@ async function readFamiliesProgressively(
   };
   try {
     await publish("reading", "Preparing families");
-    const prepared = await invoke(document, { filter, phase: "Prepare" });
+    const row = rosterRow(await runEffect(bridge.list), document);
+    if (!row) throw Error("This document is not open in exactly one Revit session.");
+    home = { session: row.sessionId, key: document };
+    const prepared = await invoke(home, { filter, phase: "Prepare" });
     if (!prepared.source) throw Error("The connected Revit does not supply bounded family reads.");
     const source = prepared.source;
     total = source.families.length;
@@ -221,13 +222,13 @@ async function readFamiliesProgressively(
     const pending = source.families
       .filter((f) => !records.has(f.familyUniqueId))
       .sort((a, b) => b.typeCount - a.typeCount);
-    const executor = (target: DocumentRef): WorkExecutor<Item, Matrix> => ({
+    const executor = (target: Target): WorkExecutor<Item, Matrix> => ({
       run: (item) => invoke(target, { filter, phase: "Extract", familyId: item.familyId }),
       dispose: async () => {},
     });
     await adaptiveWork({
       items: pending,
-      primary: executor(document),
+      primary: executor(home),
       cancelled: () => run.cancelled,
       cost: estimate,
       startupMs: () => costs.startupMs,
@@ -314,7 +315,7 @@ async function readFamiliesProgressively(
             await stop();
             return null;
           }
-          let target: DocumentRef | undefined;
+          let target: Target | undefined;
           const deadline = now() + 15_000;
           do {
             const attached = await runEffect(
@@ -322,8 +323,12 @@ async function readFamiliesProgressively(
                 Effect.orElseSucceed(() => undefined),
               ),
             );
-            if (attached) {
-              target = { session: attached.sessionId, openId };
+            // The SDK names the worker's open by id; its roster row gives the key the read goes by.
+            const key = documentKeySchema.safeParse(
+              attached?.state?.openDocuments.find((doc) => doc.openId === openId)?.key,
+            ).data;
+            if (attached && key) {
+              target = { session: attached.sessionId, key };
               break;
             }
             await sleep(250);
@@ -359,7 +364,7 @@ async function readFamiliesProgressively(
       return latest!;
     }
     await publish("reading", "Collecting project values and schedules");
-    const final = await invoke(document, {
+    const final = await invoke(home, {
       filter,
       budget: { maxEntries: total || 1, maxSamplesPerEntry: 1000 },
       snapshots: [...records.values()],
@@ -455,7 +460,7 @@ const makeFamiliesReader = Effect.gen(function* () {
       );
       return read;
     },
-    cancel: (id: string, document: DocumentRef) => cancelFamiliesRead(reader, id, document),
+    cancel: (id: string, document: DocumentKey) => cancelFamiliesRead(reader, id, document),
     /** Serialized with every SDK start and stop this reader makes; exposed for the one test of that. */
     lifecycle: reader.lifecycle,
   };

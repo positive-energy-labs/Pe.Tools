@@ -119,9 +119,8 @@ async function bound<I extends { work?: z.output<typeof workHandleSchema> }>(
   { target, input }: { target: ActionAdmission["target"]; input: I },
 ) {
   if (target.kind !== "document") throw refused("Findings are written on one open document");
-  const session = await currentDocument(bridge, target.ref, "project");
-  const doc = session.state!.openDocuments.find((d) => d.openId === target.ref.openId)!;
-  const key = bindWork(FINDINGS_OWNER, documentKeySchema.parse(doc.key));
+  await currentDocument(bridge, target.key, "project");
+  const key = bindWork(FINDINGS_OWNER, target.key);
   const revision =
     input.work?.key.route === FINDINGS_OWNER
       ? input.work.revision

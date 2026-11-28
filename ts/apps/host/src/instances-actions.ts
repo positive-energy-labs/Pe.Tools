@@ -9,7 +9,9 @@ import {
   type NativeProcess,
   launchUnsynced,
   type SdkSessionSelection,
-  type SdkDocumentRef,
+  documentActTargetSchema,
+  sameOpenFence,
+  type DocumentActTarget,
   canonicalRouteInput,
   type Basis,
 } from "@pe/agent-contracts";
@@ -342,13 +344,22 @@ function processGone(
   );
 }
 
+/**
+ * The row an act names: its key at that exact open lifetime (ADR 0060). A row that reopened the
+ * same key has another fence and is not it, so a stale close or save finds nothing to act on.
+ */
+const actsOn =
+  (act: DocumentActTarget) =>
+  (doc: { key?: string | null; fence?: DocumentActTarget["fence"] | null }) =>
+    doc.key === act.key && !!doc.fence && sameOpenFence(doc.fence, act.fence);
+
 /** One complete census provides both resource aliases. The engine alone checks caller trust. */
 async function observeLifecycle(
   ctx: CommandContext,
   read: SdkReceiptReader,
   selection?: SdkSessionSelection,
   expected?: Incarnation["process"],
-  document?: SdkDocumentRef,
+  document?: DocumentActTarget,
   signal?: AbortSignal,
 ) {
   const target = selection ? await readTarget(selection, expected, read) : null;
@@ -372,16 +383,16 @@ async function observeLifecycle(
         "lifecycle.ungranted-documents",
       );
     const attached = census.attachment;
-    const affected = census.documents.filter((doc) => !document || doc.openId === document.openId);
+    const affected = census.documents.filter((doc) => !document || actsOn(document)(doc));
+    if (document && !affected.length)
+      throw refused("The document was closed or reopened since this act was issued", "stale-fence");
     if (
-      (document && !affected.length) ||
-      (attached &&
-        (census.documents.length !== attached.documents?.length ||
-          affected.some(
-            (doc) =>
-              attached.documents?.filter((candidate) => candidate.openId === doc.openId).length !==
-              1,
-          )))
+      attached &&
+      (census.documents.length !== attached.documents?.length ||
+        affected.some(
+          (doc) =>
+            attached.documents?.filter((candidate) => candidate.openId === doc.openId).length !== 1,
+        ))
     )
       throw refused(
         "The SDK has no complete lifecycle footprint census",
@@ -395,11 +406,8 @@ async function observeLifecycle(
       effects.push({ kind: "session", session: alias });
     effects.push(
       ...(attached?.documents ?? [])
-        .filter((doc) => !document || doc.openId === document.openId)
-        .map((doc) => ({
-          kind: "document" as const,
-          ref: { session: doc.session, openId: doc.openId },
-        })),
+        .filter((doc) => !document || actsOn(document)(doc))
+        .flatMap((doc) => (doc.key ? [{ kind: "document" as const, key: doc.key }] : [])),
     );
     consumes.push(
       {
@@ -419,11 +427,10 @@ async function observeLifecycle(
       else if (!census.documents.length && (!attached || !attached.documents?.length))
         basis = { kind: "empty-user-session", session };
     }
-    if (document) {
-      if (canonicalRouteInput(document.session) !== canonicalRouteInput(selection))
-        throw refused("SDK document belongs to another session");
-      const listed = await listDocuments(document.session, target.process, read);
-      if (!listed.some((doc) => doc.openId === document.openId))
+    if (document && selection) {
+      // The SDK's own list names an open by the id the fence carries.
+      const listed = await listDocuments(selection, target.process, read);
+      if (!listed.some((doc) => doc.openId === document.fence.openId))
         throw refused("The SDK document lifetime is not open in the original process");
     }
   }
@@ -438,7 +445,7 @@ async function bindControl(
   ctx: CommandContext,
   read: SdkReceiptReader,
   session: Incarnation,
-  document: SdkDocumentRef | undefined,
+  document: DocumentActTarget | undefined,
   guard: (documents: readonly GuardedDocument[]) => void,
   signal?: AbortSignal,
 ): Promise<CommandBinding> {
@@ -457,7 +464,7 @@ async function bindControl(
     guard(
       await listDocuments(session.selection, target.process, read).then(
         (docs): GuardedDocument[] =>
-          docs.filter((doc) => !document || doc.openId === document.openId),
+          docs.filter((doc) => !document || doc.openId === document.fence.openId),
         (): GuardedDocument[] => [{}],
       ),
     );
@@ -852,9 +859,10 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
         controlRun(ctx, execution, read, (session) =>
           docCloseArgv({
             ...session,
-            doc: ctx.admission.input.document.openId,
+            // SDK wire: `--doc` names the open lifetime, taken from the act's fence.
+            doc: ctx.admission.input.document.fence.openId,
             unsaved: ctx.admission.input.unsaved,
-            expectDoc: ctx.admission.input.document.openId,
+            expectDoc: ctx.admission.input.document.fence.openId,
           }),
         ),
     }),
@@ -873,7 +881,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
         const artifactOf = foldAcquisitions(ctx.read.receipts()).find(
           (each) =>
             each.state === "held" &&
-            each.document?.sdkOpenId === ctx.admission.input.document.openId &&
+            each.document?.sdkOpenId === ctx.admission.input.document.fence.openId &&
             each.document.process.pid === ctx.admission.input.session.process.pid &&
             each.document.process.processStartUtc ===
               ctx.admission.input.session.process.processStartUtc,
@@ -892,8 +900,8 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
           const result = yield* controlRun(ctx, execution, read, (session) =>
             docSaveArgv({
               ...session,
-              doc: document.openId,
-              expectDoc: document.openId,
+              doc: document.fence.openId,
+              expectDoc: document.fence.openId,
               release,
               ...(to.kind === "save-as" ? { out: to.out, worksets: to.worksets } : {}),
               ...(to.kind === "central" ? { central: true, comment: to.comment } : {}),
@@ -1005,13 +1013,18 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
             expectSession: selected.expectSession,
             argv: docOpenArgv({
               ...selected,
-              ...(spec.template ? { template: spec.source } : { source: opened }),
+              // A reload acts on one open lifetime: the SDK takes the open id its fence carries.
+              ...(spec.reload
+                ? { source: spec.reload.fence.openId }
+                : spec.template
+                  ? { template: spec.source }
+                  : { source: opened }),
               detach: detached,
               upgrade: spec.upgrade,
               links: origin?.kind === "version-copy" ? "refuse" : spec.links,
-              reload: spec.reload,
+              reload: !!spec.reload,
               unsynced: origin?.kind === "version-copy" ? undefined : launchUnsynced(spec),
-              expectDoc: spec.reload ? spec.source : spec.template ? "new" : "absent",
+              expectDoc: spec.reload ? spec.reload.fence.openId : spec.template ? "new" : "absent",
             }),
           };
           const document = yield* runSdk(execution, "instances.open", input, read, { process });
@@ -1069,17 +1082,20 @@ function handoverCommand(read: SdkReceiptReader) {
           "acquisition.unproven",
         );
       }
+      // The handover acts on the acquired document's exact open lifetime, as the roster holds it now.
+      const lifetime = documentActTargetSchema.safeParse({
+        key: product.key,
+        fence: product.fence,
+      }).data;
+      if (!lifetime)
+        throw refused(
+          `Acquisition '${id}' has no document key and fence on the roster yet.`,
+          "acquisition.unproven",
+        );
       const basis: Basis =
         ctx.caller.kind === "human"
           ? { kind: "human" }
-          : {
-              kind: "acquisition",
-              id,
-              scope: {
-                kind: "document",
-                lifetime: { session: product.session, openId: product.openId },
-              },
-            };
+          : { kind: "acquisition", id, scope: { kind: "document", lifetime } };
       return {
         refinement: { basis },
         effects: [

@@ -35,14 +35,21 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
       "holdings.documents-unavailable",
       "Open-document observation is unread or failed.",
     );
-  if (!session.documents.some((doc) => doc.openId === request.openId))
-    return refuse("holdings.document-missing", "The exact SDK document lifetime is not open.");
+  // The request names the document by key. The SDK's holdings rows carry only its open id, so the
+  // roster row joins them; a key held by no row or several is not one exact document.
+  const open = session.documents.filter((doc) => doc.key === request.key);
+  if (open.length !== 1)
+    return refuse(
+      "holdings.document-missing",
+      open.length ? "Several open documents hold this key." : "This document is not open.",
+    );
+  const openId = open[0]!.openId;
   if (!session.holdingsLeg.observedAtUtc || session.holdingsLeg.error || session.holdings === null)
     return refuse(
       "holdings.unavailable",
       session.holdingsLeg.error ?? "Holdings have not been observed.",
     );
-  const document = session.holdings.find((doc) => doc.openId === request.openId);
+  const document = session.holdings.find((doc) => doc.openId === openId);
   if (!document)
     return refuse(
       "holdings.document-unobserved",
@@ -58,7 +65,7 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
     .update(
       JSON.stringify({
         process: row.process,
-        openId: request.openId,
+        key: request.key,
         facts,
         elements: ordered,
         worksets: sortedWorksets,
@@ -93,7 +100,7 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
     state: "ok" as const,
     process: row.process,
     session: request.session,
-    openId: request.openId,
+    key: request.key,
     title: document.title,
     observedAtUtc: session.holdingsLeg.observedAtUtc,
     leg: session.holdingsLeg,

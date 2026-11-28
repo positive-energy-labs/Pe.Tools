@@ -7,6 +7,7 @@ import {
   type RecordingPointId,
   type RecordingConsumer,
 } from "@pe/agent-contracts";
+import { sameOpenFence } from "@pe/agent-contracts/target";
 import {
   documentKeySchema,
   type DocumentKey,
@@ -41,7 +42,14 @@ export interface RecordingPoints {
 const documentRow = Schema.Struct({
   key: Schema.String,
   session: Schema.String,
-  openId: Schema.String,
+  /** The open lifetime the row was recorded at; a native taking must have run on it. */
+  fence: Schema.NullOr(
+    Schema.Struct({
+      incarnationId: Schema.String,
+      openId: Schema.String,
+      keyEpoch: Schema.Number,
+    }),
+  ),
 });
 
 /** Validate all transitive references through the SAME loader replay uses; prove the document
@@ -92,12 +100,11 @@ export const recordingReadSetReferences = Effect.fn("RecordingPoints.references"
         if (row.key !== document)
           return yield* refuse("scope", "Point consumption belongs to another document");
         if (
-          taking.input.scope !==
-            canonicalJson(["document", { session: row.session, openId: row.openId }]) ||
+          taking.input.scope !== canonicalJson(["document", row.key]) ||
           taking.scope !== taking.input.scope
         )
           return yield* refuse("scope", "Recorded document row does not answer its selector");
-        documents.set(canonicalJson({ session: row.session, openId: row.openId }), row);
+        documents.set(canonicalJson(row.key), row);
       }
     }
   }
@@ -107,8 +114,8 @@ export const recordingReadSetReferences = Effect.fn("RecordingPoints.references"
     const taking = reader.taking(id)!;
     if (
       taking.input.kind === "marks" &&
-      (!documents.has(canonicalJson(taking.input.ref)) ||
-        taking.scope !== canonicalJson(taking.input.ref))
+      (!documents.has(canonicalJson(taking.input.key)) ||
+        taking.scope !== canonicalJson(taking.input.key))
     )
       return yield* refuse("scope", "Recorded marks have no authority for their document lifetime");
     if (taking.input.kind === "native") {
@@ -122,18 +129,21 @@ export const recordingReadSetReferences = Effect.fn("RecordingPoints.references"
         ![...documents.values()].some(
           (row) =>
             (scope.documentKey === undefined || row.key === scope.documentKey) &&
-            (scope.bridgeSessionId === undefined || row.session === scope.bridgeSessionId) &&
-            (scope.openDocumentId === undefined || row.openId === scope.openDocumentId),
+            (scope.bridgeSessionId === undefined || row.session === scope.bridgeSessionId),
         )
       )
         return yield* refuse("scope", "Native taking belongs to another session or document");
     }
     if (
       taking.outcome.kind === "answered" &&
-      "openId" in taking.outcome.actualTarget.openDocumentLifetime
+      "key" in taking.outcome.actualTarget.openDocumentLifetime
     ) {
-      const openId = taking.outcome.actualTarget.openDocumentLifetime.openId;
-      if (![...documents.values()].some((row) => row.openId === openId))
+      const ranOn = taking.outcome.actualTarget.openDocumentLifetime;
+      if (
+        ![...documents.values()].some(
+          (row) => row.key === ranOn.key && (!row.fence || sameOpenFence(row.fence, ranOn.fence)),
+        )
+      )
         return yield* refuse("scope", "Native taking belongs to another document lifetime");
     }
   }

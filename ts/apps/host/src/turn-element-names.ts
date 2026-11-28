@@ -1,7 +1,8 @@
 import type { RevitDetailElements } from "@pe/host-contracts/generated";
 import { z } from "zod";
 import {
-  type DocumentRef,
+  sameOpenFence,
+  type DocumentActTarget,
   TURN_ELEMENT_NAMES_LIMIT,
   TURN_ELEMENT_NAME_MAX_LENGTH,
   TURN_ELEMENT_UNIQUE_ID_MAX_LENGTH,
@@ -16,12 +17,12 @@ import {
 
 const TURN_ELEMENT_NAMES_OPERATION = "revit.detail.elements";
 
-/** Dispatch only this declared read to the exact ref. Fail closed on closure or replacement. */
+/** Dispatch only this declared read to the pinned key. Fail closed on closure or replacement. */
 export type TurnElementNamesNativeRead = (
   operation: typeof TURN_ELEMENT_NAMES_OPERATION,
   request: RevitDetailElements.Req.Request,
-  target: Readonly<DocumentRef>,
-) => Promise<{ value: unknown; target?: { documentRef?: DocumentRef } }>;
+  target: Readonly<DocumentActTarget>,
+) => Promise<{ value: unknown; target?: { ranOn?: DocumentActTarget | null } }>;
 
 const nativeNamesSchema = z.object({
   queryKind: z.literal("ElementReferences"),
@@ -40,15 +41,20 @@ const nativeNamesSchema = z.object({
     .array(z.object({ code: z.string(), severity: z.enum(["Info", "Warning", "Error"]) }))
     .max(TURN_ELEMENT_NAMES_LIMIT),
 });
-const targetKey = (target: DocumentRef) => JSON.stringify([target.session, target.openId]);
+// A pinned target is one exact open lifetime of its key.
+const targetKey = (target: DocumentActTarget) =>
+  JSON.stringify([
+    target.key,
+    target.fence.incarnationId,
+    target.fence.openId,
+    target.fence.keyEpoch,
+  ]);
 const snapshotKey = (snapshot: TurnElementNamesSnapshot) =>
   JSON.stringify([
     snapshot.thread,
     snapshot.turnId,
     snapshot.complete,
-    [
-      ...new Set(snapshot.targets.map((target) => JSON.stringify([targetKey(target), target.key]))),
-    ].sort(),
+    [...new Set(snapshot.targets.map(targetKey))].sort(),
   ]);
 
 /**
@@ -75,10 +81,7 @@ export async function readTurnElementNames(
     if (entries.has(entry.elementId)) throw new Error("Duplicate pinned element name");
     if (
       entry.state === "resolved" &&
-      !snapshot.targets.some(
-        (target) =>
-          targetKey(target) === targetKey(entry.target) && target.key === entry.target.key,
-      )
+      !snapshot.targets.some((target) => targetKey(target) === targetKey(entry.target))
     )
       throw new Error("Pinned element name is outside the turn's targets");
     entries.set(entry.elementId, entry);
@@ -101,12 +104,10 @@ export async function readTurnElementNames(
           const answer = await readNative(
             TURN_ELEMENT_NAMES_OPERATION,
             { query: { kind: "ElementReferences", elementIds: [...ids] } },
-            Object.freeze({ session: target.session, openId: target.openId }),
+            Object.freeze({ key: target.key, fence: target.fence }),
           );
-          if (
-            !answer.target?.documentRef ||
-            targetKey(answer.target.documentRef) !== targetKey(target)
-          )
+          const ranOn = answer.target?.ranOn;
+          if (!ranOn || ranOn.key !== target.key || !sameOpenFence(ranOn.fence, target.fence))
             throw new Error("Native element read did not confirm the exact document lifetime");
           const value = nativeNamesSchema.parse(answer.value);
           if (

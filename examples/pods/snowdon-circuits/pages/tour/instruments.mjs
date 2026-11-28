@@ -38,7 +38,7 @@ function VoltageDrop() {
   const assertTarget = async () => {
     const target = await api.target(); setBound(target);
     const read = api.getState().reading?.document;
-    if (!read || read.session !== target.session || read.openId !== target.openId) throw new Error('The binding changed since this circuit reading. Read circuits again before acting.');
+    if (!read || read.key !== target.key) throw new Error('The binding changed since this circuit reading. Read circuits again before acting.');
     return target;
   };
   const refresh = async () => {
@@ -49,7 +49,7 @@ function VoltageDrop() {
     const values = await api.do('script:@snowdon-circuits/src/Census.cs', { permissionMode: 'ReadOnly', timeoutSeconds: 60 });
     if (!values || values.error) throw new Error(values?.error || 'Circuit census returned no data.');
     const current = await api.target();
-    if (current.session !== target.session || current.openId !== target.openId) throw new Error('The binding changed during the reading. Read circuits again.');
+    if (current.key !== target.key) throw new Error('The binding changed during the reading. Read circuits again.');
     await fire({ type: 'reading', reading: { v: SCHEMA_VERSION, panelNames, source: 'revit.catalog.electrical-circuits.roster + script:@snowdon-circuits/src/Census.cs', at: Date.now(), document: target, copyOnly: values.copyOnly, total: values.total, rows: adaptCircuits(catalog, values), issues: catalog.issues || [] } });
   };
   const assertCopy = async () => {
@@ -103,7 +103,7 @@ function VoltageDrop() {
     const image = { url, sha: (url.match(/([a-f0-9]{64})/i) || [])[1] || null, at: Date.now(), viewId: lens.viewId, viewName: lens.viewName, registration: response.registration || null };
     const current = await api.target();
     const read = api.getState().reading.document;
-    if (current.session !== read.session || current.openId !== read.openId) throw new Error('The binding changed while capturing. Capture the circuit again.');
+    if (current.key !== read.key) throw new Error('The binding changed while capturing. Capture the circuit again.');
     const captured = { ...image, document: read, circuitId: selected.id, panel: selected.panel, number: selected.number };
     setPicture(captured); api.onCapture?.(captured);
   });

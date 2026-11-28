@@ -25,13 +25,13 @@ const familiesView = body(contracts.view, async function (ctx, args) {
   const work = familiesRouteState.schema.parse(view?.doc ?? {});
   const { body: catalog } = await ctx.read(native("revit.catalog.loaded-families"), {
     request: { filter: {}, budget: { maxEntries: 5000 } },
-    target: { kind: "document", ref: args.target },
+    target: { kind: "document", key: args.target },
   });
   const observed = await ctx.read(familyObservation, { kind: "families-reading", work: scope });
   const filter = work.scope.edit?.value;
   const observation =
     observed &&
-    canonicalRouteInput(observed.document) === canonicalRouteInput(args.target) &&
+    observed.document === args.target &&
     canonicalRouteInput(observed.filter) === canonicalRouteInput(filter)
       ? observed
       : null;

@@ -15,7 +15,7 @@ import {
   decodePreparedRead,
 } from "../../../packages/host-internal/src/read-admission.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
-import { RevitBridge } from "@pe/host-internal/bridge";
+import { RevitBridge, type BridgeDocument } from "@pe/host-internal/bridge";
 import { READ_VALUE_BYTES } from "@pe/host-internal/reads/evaluator";
 import type { ReadingDemand } from "@pe/host-internal/native-read";
 import { CANCEL_OPERATION_KEY } from "./bridge.ts";
@@ -106,14 +106,9 @@ export class NativeReads extends Context.Service<
         const recorder = yield* NativeReadRecorder;
         const descriptor = read.descriptor;
         const lifetime = descriptor.openDocumentLifetime;
-        if ("openId" in lifetime && documentKey === null)
-          return yield* new InvalidRead({
-            message: "The selected open has no exact document key",
-            status: 409,
-            problem: "read.target",
-          });
-        const selection =
-          "openId" in lifetime && documentKey !== null ? documentKey : { kind: "unkeyed" as const };
+        // The admitted lifetime names its key; the dispatcher finds the open on the roster.
+        const selection: BridgeDocument =
+          "key" in lifetime ? { kind: "key", key: lifetime.key } : { kind: "none" };
         const identity = canonicalJson(
           Schema.decodeUnknownSync(Schema.Json)([descriptor, documentKey]),
         );
@@ -159,17 +154,13 @@ export class NativeReads extends Context.Service<
               };
               flights.set(identity, created);
               flight = created;
-              const openId =
-                "openId" in descriptor.openDocumentLifetime
-                  ? descriptor.openDocumentLifetime.openId
-                  : null;
               start = Effect.gen(function* () {
                 const acquired = yield* Effect.exit(
                   bridge.invokeHandle(
                     descriptor.operationKey,
                     JSON.parse(descriptor.normalizedInput),
                     session,
-                    openId,
+                    selection,
                     created.requestId,
                     {
                       current() {
@@ -180,7 +171,6 @@ export class NativeReads extends Context.Service<
                       },
                     },
                     label,
-                    selection,
                   ),
                 );
                 if (Exit.isFailure(acquired)) {
@@ -312,9 +302,8 @@ export class NativeReads extends Context.Service<
                               { requestId: joined.requestId },
                               null,
                               session,
+                              { kind: "none" },
                               undefined,
-                              undefined,
-                              { kind: "unkeyed" },
                             )
                             .pipe(
                               Effect.tap(() =>

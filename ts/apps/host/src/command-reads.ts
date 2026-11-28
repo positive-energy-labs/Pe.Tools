@@ -118,45 +118,24 @@ export function commandResources(
         await runPods(deps, SdkSession.resolve(bridge, { session: target.session }));
         return;
       }
-      const documents = target.key
-        ? await runPods(
-            deps,
-            Effect.flatMap(bridge.list, (sockets) =>
-              Effect.succeed(
-                sockets.flatMap((socket) =>
-                  socket.connected
-                    ? (socket.state?.openDocuments ?? [])
-                        .filter((doc) => doc.key === target.key)
-                        .map((doc) => ({ doc, session: socket.sessionId }))
-                    : [],
-                ),
-              ),
-            ),
-          )
-        : [];
-      const [match] = documents;
-      if (target.key && documents.length > 1)
-        throw refused("The document key is ambiguous", "ambiguous");
-      if (target.key && !match) throw refused("The document key is closed", "document-closed");
-      const fence = target.fence;
-      const liveFence = match?.doc.fence;
-      if (
-        target.key &&
-        (!fence ||
-          !liveFence ||
-          match?.session !== target.ref.session ||
-          !sameOpenFence(fence, liveFence) ||
-          fence.openId !== target.ref.openId)
-      )
-        throw refused("The document execution fence is stale", "stale-fence");
-      const selected = await runPods(
+      // ADR 0060: the key is the address. Its one roster row is the document; none is closed,
+      // several are ambiguous, and a named fence must be that row's exact open lifetime.
+      const documents = await runPods(
         deps,
-        SdkSession.resolve(bridge, { session: target.ref.session }),
+        Effect.map(bridge.list, (sockets) =>
+          sockets.flatMap((socket) =>
+            socket.connected
+              ? (socket.state?.openDocuments ?? []).filter((doc) => doc.key === target.key)
+              : [],
+          ),
+        ),
       );
-      const document =
-        match?.doc ?? selected.state?.openDocuments.find((doc) => doc.openId === target.ref.openId);
+      const [document] = documents;
+      if (documents.length > 1) throw refused("The document key is ambiguous", "ambiguous");
+      if (!document) throw refused("The document key is closed", "document-closed");
+      if ("fence" in target && !(document.fence && sameOpenFence(target.fence, document.fence)))
+        throw refused("The document execution fence is stale", "stale-fence");
       if (
-        !document ||
         (needs === "project-document" && document.isFamilyDocument) ||
         (needs === "family-document" && !document.isFamilyDocument)
       )
@@ -216,8 +195,8 @@ export function commandResources(
         }
         case "document-mark":
           if ("sealed" in dependency.probe)
-            await assertSealed(deps.marks!, dependency.probe.ref, dependency.probe.sealed);
-          else assertFresh(deps.marks!, dependency.probe.ref, dependency.probe.takenAt);
+            await assertSealed(deps.marks!, dependency.probe.key, dependency.probe.sealed);
+          else assertFresh(deps.marks!, dependency.probe.key, dependency.probe.takenAt);
           return true;
         case "incarnation": {
           // One gate runs at every async boundary of an action (about nine for a script), and the SDK
@@ -238,13 +217,24 @@ export function commandResources(
                 : readProcess())
             : dependency.probe.process;
           if (target.kind === "document" || target.kind === "session") {
-            const id = target.kind === "document" ? target.ref.session : target.session;
-            const session = await runPods(deps, SdkSession.resolve(bridge, { session: id }));
+            const session = await runPods(
+              deps,
+              SdkSession.resolve(
+                bridge,
+                target.kind === "document"
+                  ? { documentKey: target.key }
+                  : { session: target.session },
+              ),
+            );
             if (
               session.processId !== actual.pid ||
               session.processStartUtcUnixMs !== Date.parse(actual.processStartUtc) ||
               (target.kind === "document" &&
-                !session.state?.openDocuments.some((doc) => doc.openId === target.ref.openId))
+                "fence" in target &&
+                !session.state?.openDocuments.some(
+                  (doc) =>
+                    doc.key === target.key && doc.fence && sameOpenFence(doc.fence, target.fence),
+                ))
             )
               throw Error(
                 "Original process incarnation or document lifetime is no longer available",
