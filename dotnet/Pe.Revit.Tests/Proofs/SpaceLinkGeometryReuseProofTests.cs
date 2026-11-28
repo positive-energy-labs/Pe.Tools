@@ -92,6 +92,12 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             "The second process serves every cube after the tripwire re-read them.");
         Assert.That(warm.Bytes, Is.EqualTo(cold.Bytes), "The served scene's vertices equal the captured scene's.");
         Assert.That(warm.Elements, Is.EqualTo(cold.Elements));
+        using var sliceBytes = new MemoryStream();
+        var slice = Scene.Write(fixture.Host, request with { Bounds = new Aabb(0.5, -1, -1, 1.5, 2, 2) }, sliceBytes);
+        var slicedLink = slice.Evidence.GeometryCost!.PerSource.Single(s => s.LinkInstanceId == fixture.Link.Id.Value());
+        Assert.That(slice.Elements.Any(element => element.Handle.LinkInstanceId == fixture.Link.Id.Value()), Is.True);
+        Assert.That((slicedLink.Reuse!.Hits, slicedLink.Reuse.Appended), Is.EqualTo((0, 0)),
+            "A cube crossing the crop uses native bounded capture even when the pack holds its whole record.");
         var verb = fixture.Read();
         Assert.That((verb.Reuse!.Hits, verb.Reuse.Misses, verb.Reuse.Volatile), Is.EqualTo((3, 0, 1)),
             "The Space reader serves the scene's records; the far cube from the last save session is never stored.");

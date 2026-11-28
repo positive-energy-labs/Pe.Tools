@@ -85,7 +85,7 @@ internal sealed class Partition {
     /// <summary>A link's tripwire samples only the records this read will touch; a whole-document walk samples the whole pack.</summary>
     private LinkedGeometryStore? OpenStore(IEnumerable<Element>? elements, bool curves) => this._store is not { } store ? null
         : this.Kind == SourceKind.Host ? store.Open()
-        : store.Open(this.Witness, (elements as IReadOnlyCollection<Element>)?.Where(Ingest.Allowed).Select(e => store.Address(e, curves)).OfType<string>().ToList());
+        : store.Open(this.Witness, (elements as IReadOnlyCollection<Element>)?.Where(Ingest.Allowed).Select(e => store.Address(e, curves)).OfType<string>());
 
     private int ReadElement(Element element, List<Tri> sink, List<PrimRow> rows, bool includeCurves, Aabb? region) {
         // A host boundary element needs native per-solid rejection before the element's row bounds and

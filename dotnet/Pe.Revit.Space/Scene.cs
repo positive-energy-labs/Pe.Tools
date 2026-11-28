@@ -224,10 +224,13 @@ public static class Scene {
         // A link's context meshes go through the pack the Space reader keeps (opened once per source, tripwire first), so a
         // second open after a restart serves them from disk. Their records are uncropped; Write clips them to the crop.
         var packs = new Dictionary<Partition, IDisposable?>();
-        LinkedGeometryStore.Geometry Capture(Partition partition, Element element, Aabb? region) {
+        LinkedGeometryStore.Geometry Capture(Partition partition, Element element, Aabb? region, Aabb? elementBounds = null) {
             LinkedGeometryStore.Geometry captured;
             try {
-                if (partition.Kind != SourceKind.Host && partition.Store is not null) {
+                // A straddling element takes the native crop so its outside solids spend no scene budget.
+                // The pack accepts only whole, uncropped link-frame records.
+                var whole = region is null || elementBounds is { } box && region.Value.Contains(box);
+                if (whole && partition.Kind != SourceKind.Host && partition.Store is not null) {
                     if (!packs.ContainsKey(partition)) packs[partition] = partition.OpenScene(reads.TryGetValue(partition, out var r) ? r.Reach.Kept : [element]);
                     captured = partition.ReadScene(element, budget)!;
                 } else {
@@ -381,7 +384,7 @@ public static class Scene {
                         }
                         var envelope = !isFocus && context == SceneContextRepresentation.TriangleBoxes && element is DirectShape;
                         // An element's envelope needs its whole geometry, before the scene crop clips any triangles.
-                        var captured = Timed("meshes", () => Capture(partition, element, envelope ? null : crop));
+                        var captured = Timed("meshes", () => Capture(partition, element, envelope ? null : crop, bounds));
                         box = envelope ? Timed("meshes", () => TriangleBox.Fit(captured.Triangles, budget.Check)) : null;
                         if (box is null) {
                             var wrote = Timed("meshes", () => captured.Rows.Aggregate(false, (any, meshRow) => Write(partition, meshRow, captured.Triangles, isFocus) | any));
@@ -454,7 +457,7 @@ public static class Scene {
                     if (element is null) { omitted++; limit ??= "missing-element"; Cut(candidate.Source); continue; }
                     try {
                         budget.Check();
-                        var captured = Capture(candidate.Source, element, crop);
+                        var captured = Capture(candidate.Source, element, crop, candidate.Bounds);
                         foreach (var row in captured.Rows) Write(candidate.Source, row, captured.Triangles, false);
                         if (captured.Acquisition.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed) {
                             omitted++; limit ??= "missing-geometry"; Cut(candidate.Source);

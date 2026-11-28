@@ -78,12 +78,16 @@ internal static class ElementDigestOps {
             added, removed, changed);
     }
 
-    private static ElementDigestId IdOf(ElementVersionRow row) => new(row.ElementId, row.UniqueId);
+    private static ElementDigestId IdOf(ElementVersionRow row) =>
+        row.UniqueId.Length <= 256 ? new(row.ElementId, row.UniqueId)
+            : throw new InvalidDataException("A digest UniqueId exceeds the 256-character limit.");
 
     private static ElementVersionDigest WithSource(ElementVersionDigest digest, ElementDigestReference reference) {
         var source = digest.Source ?? reference.Source;
         if (string.IsNullOrWhiteSpace(source))
             throw new InvalidDataException("This digest has no recorded SDK Source. Use a Source reference for an older sync checkpoint or collect the digest again.");
+        if (source!.Length > 32768)
+            throw new InvalidDataException("The recorded SDK Source exceeds the 32768-character limit.");
         if (reference.Source is { } expected && source != expected)
             throw new InvalidDataException("The digest's recorded Source does not match its sync store Source.");
         return digest with { Source = source };
@@ -107,6 +111,8 @@ internal static class ElementDigestOps {
             throw new ArgumentException("A digest path must be inside the sync digest store or the open project's Derived directory.");
         // Refuse aliases within the trusted root. A link could otherwise turn an admitted path into an unrelated file.
         var at = root.TrimEnd(Path.DirectorySeparatorChar);
+        if ((File.GetAttributes(at) & FileAttributes.ReparsePoint) != 0)
+            throw new ArgumentException("A digest root cannot be a symbolic link or junction.");
         foreach (var segment in path.Substring(root.Length).Split(Path.DirectorySeparatorChar).SkipLast(1)) {
             at = Path.Combine(at, segment);
             if ((File.GetAttributes(at) & FileAttributes.ReparsePoint) != 0)

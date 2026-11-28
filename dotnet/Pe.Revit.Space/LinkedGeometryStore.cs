@@ -295,7 +295,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
                 this.Stats.Full = true;
                 return;
             }
-            this._stream.Position = append;
+            if (this._stream.Position != append) this._stream.Position = append;
             try {
                 using var writer = new BinaryWriter(this._stream, Encoding.UTF8, true);
                 writer.Write(key); writer.Write(bytes.Length); writer.Write(this.Digest(key, bytes)); writer.Write(bytes);
@@ -387,7 +387,9 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         hash.TransformBlock(key, 0, key.Length, null, 0);
         var length = BitConverter.GetBytes(payload.Length);
         hash.TransformBlock(length, 0, length.Length, null, 0);
-        hash.TransformFinalBlock(payload, 0, payload.Length);
+        // TransformFinalBlock returns a copy of its input, which the record checksum does not use.
+        hash.TransformBlock(payload, 0, payload.Length, null, 0);
+        hash.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
         return hash.Hash!;
     }
 
