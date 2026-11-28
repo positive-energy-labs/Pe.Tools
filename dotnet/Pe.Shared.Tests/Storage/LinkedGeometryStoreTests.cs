@@ -126,6 +126,40 @@ public sealed class LinkedGeometryStoreTests {
         Assert.That(a.Read("b", () => Sample("b", 2)).Rows.Single().ElementId, Is.EqualTo(2), "nothing is served from a discarded generation");
     }
 
+    // The Codex review of a53156e5 found these three: a repair kept the generation, so trust in truncated offsets survived their refill.
+    [Test]
+    public void A_torn_tail_cut_from_a_sampled_record_invalidates_trust_in_its_offsets() {
+        Fill("a", "b", "c", "d");
+        using (var l = new LinkedGeometryStore(this._folder) { Lifetime = "L" }.Open(Fresh)) Assert.That(l.Stats.Sampled, Is.EqualTo(4));
+        using (var file = new FileStream(this.Pack, FileMode.Open, FileAccess.Write)) file.SetLength(file.Length - 1); // d cut short
+        RefillAndAssertLSeesNoStaleX();
+    }
+
+    [Test]
+    public void A_torn_tail_cut_from_an_own_append_invalidates_its_ownership() {
+        Fill("a", "b", "c", "d");
+        using (var l = new LinkedGeometryStore(this._folder) { Lifetime = "L" }.Open(Fresh)) l.Read("y", () => Sample("y"));
+        using (var file = new FileStream(this.Pack, FileMode.Open, FileAccess.Write)) file.SetLength(file.Length - 1); // L's own y cut short
+        RefillAndAssertLSeesNoStaleX();
+    }
+
+    [Test]
+    public void A_corrupted_length_read_as_a_torn_tail_invalidates_trust_in_the_records_it_hides() {
+        Fill("a", "b", "c", "d");
+        using (var l = new LinkedGeometryStore(this._folder) { Lifetime = "L" }.Open(Fresh)) Assert.That(l.Stats.Sampled, Is.EqualTo(4));
+        var bytes = File.ReadAllBytes(this.Pack);
+        BitConverter.GetBytes(1_000_000).CopyTo(bytes, Records(bytes)[1] + 32); // b's length: possible, but past the end
+        File.WriteAllBytes(this.Pack, bytes);
+        RefillAndAssertLSeesNoStaleX();
+    }
+
+    /// <summary>Another lifetime opens (repairing the tail) and writes x into the freed offsets; x is stale for L (its element is now 2).</summary>
+    private void RefillAndAssertLSeesNoStaleX() {
+        using (var m = new LinkedGeometryStore(this._folder) { Lifetime = "M" }.Open()) m.Read("x", () => Sample("x"));
+        using var again = new LinkedGeometryStore(this._folder) { Lifetime = "L" }.Open(n => Sample(n, 2));
+        Assert.That(again.Read("x", () => Sample("x", 2)).Rows.Single().ElementId, Is.EqualTo(2), "a refilled offset is never served on old trust");
+    }
+
     // The Codex review of e62cf27c found these four; each failed before its fix.
     [Test]
     public void A_record_whose_address_and_worksets_outgrow_a_small_prefix_is_still_sampled() {

@@ -188,8 +188,9 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
                 this._stream.Position += 32; // Payload checksum is verified only when this entry is read.
                 if (length < 1 || length + (long)RecordHeaderBytes > MaxEntryBytes) throw new InvalidDataException("Impossible geometry record length");
                 // ponytail: only the last record can run past EOF, so that is a torn append. A middle length corrupted into a
-                // possible value that also runs past EOF looks the same; the records it hides are dropped, never served. A
-                // trailing record marker would tell the two apart, if dropped cache data is ever measured to matter.
+                // possible value that also runs past EOF looks the same; the records it hides are dropped, never served, and the
+                // repair below is a new generation, so no trust in the dropped offsets survives their refill. A trailing record
+                // marker would tell the two apart, if dropped cache data is ever measured to matter. An impossible length throws above.
                 if (this._stream.Length - this._stream.Position < length) break;
                 var name = Key(key);
                 if (this._index.Count >= MaxIndexEntries && !this._index.ContainsKey(name)) throw new InvalidDataException("Geometry pack exceeds its index limit");
@@ -197,8 +198,15 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
                 this._stream.Position += length;
                 complete = this._stream.Position;
             }
-            // Only a complete structural prefix is authoritative after an interrupted append. A torn tail is not an anomaly.
-            if (complete != this._stream.Length) this._stream.SetLength(complete);
+            // Only a complete structural prefix is authoritative after an interrupted append. A torn tail is not an anomaly, but
+            // its repair is a new generation exactly as a discard is (main-agent ruling, 2026-11-28): the offsets it frees are
+            // refilled with other records, so every witness and own append over them, in any process, must lapse. The header
+            // keeps its length (same identity), so rewriting it in place leaves every record where it is.
+            if (complete != this._stream.Length) {
+                this._stream.SetLength(complete);
+                this.WriteHeader();
+                this._stream.Flush(true);
+            }
         } catch (Exception ex) {
             this.Discard(ex);
             return this;
