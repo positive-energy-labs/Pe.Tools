@@ -662,7 +662,15 @@ async function bindLaunch(
   launch: z.infer<typeof instancesLaunchSchema> | null,
 ) {
   const selection = launch && "session" in launch.into ? launch.into.session : undefined;
-  const { target, ...facts } = await observeLifecycle(ctx, read, selection);
+  if (launch?.reload && !selection)
+    throw refused("Reload requires an existing Revit session", "stale-fence");
+  const { target, ...facts } = await observeLifecycle(
+    ctx,
+    read,
+    selection,
+    undefined,
+    launch?.reload,
+  );
   if (!target && start) facts.effects.push({ kind: "session", session: `new:${ctx.admission.id}` });
   if (launch && isAbsolute(launch.source))
     facts.consumes.push({
@@ -1061,6 +1069,7 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
           }
           const input = {
             expectSession: selected.expectSession,
+            document: spec.reload,
             argv: docOpenArgv({
               ...selected,
               // A reload acts on one open lifetime: the SDK takes the open id its fence carries.
@@ -1077,7 +1086,15 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
               expectDoc: spec.reload ? spec.reload.fence.openId : spec.template ? "new" : "absent",
             }),
           };
-          const document = yield* runSdk(execution, "instances.open", input, read, { process });
+          const document = yield* runSdk(
+            execution,
+            "instances.open",
+            input,
+            read,
+            { process },
+            false,
+            spec.reload && beforeDocumentSend(process, spec.reload),
+          );
           yield* physicalEffects(execution, document);
           return {
             acquisition: acquisition?.id ?? null,

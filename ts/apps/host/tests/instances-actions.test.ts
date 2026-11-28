@@ -643,6 +643,15 @@ test("an agent opens a new copy into the Revit an acquisition started; a reload 
 });
 test("each Pea acquisition starts its own named Revit, never the person's dev session name", async () => {
   // The person's foreground dev session holds the checkout's default name ("dev" here).
+test("reload refuses an old key after Save As preserves its open id", async () => {
+  const f = await setup(() => ({ result: { state: "ok", document: { openId, path: null } } }));
+  f.census.rekeyed = true;
+  expect(
+    await f.admit("instances.open", { source: keyOf(openId), reload: actOn(openId), into: into() }),
+  ).toMatchObject({ notDispatched: true, refusal: { code: "stale-fence" } });
+  expect(f.calls.some((args) => args[0] === "doc" && args[1] === "open")).toBe(false);
+});
+
 test.each(["save", "close"])(
   "%s refuses a key changed while the action was queued",
   async (verb) => {
