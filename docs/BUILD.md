@@ -280,9 +280,9 @@ dotnet run --project .\build\Build.csproj -c Release -- pack all
 
 `pack installer` stages the pinned stable T3 Windows x64 release as the `t3` payload in
 [`product.payloads.json`](../product.payloads.json). The stage script checks the ZIP against
-both the published `SHA256SUMS` and Pe's pinned SHA-256, checks the executable version, and
-keeps the runtime files beside `t3.exe`. The workspace install runs the same staging command
-for source hosts. To stage an existing checkout after a pin changes, run
+both the published `SHA256SUMS` and Pe's pinned SHA-256, checks the executable version and
+hash, and keeps the runtime files and T3 license beside `t3.exe`. The workspace install
+runs the same staging command for source hosts. To stage an existing checkout after a pin changes, run
 `node ts/apps/host/scripts/stage-t3.mjs` from the repo root.
 
 The installed host starts `bin/t3/t3.exe` directly. The source host starts the verified

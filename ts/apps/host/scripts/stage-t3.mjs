@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
-import { mkdir, mkdtemp, rename, stat, unlink } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rename, stat, unlink } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,7 @@ const executable = join(destination, payload.entry);
 const version = basename(destination);
 const archive = `t3-${version}-win32-x64.zip`;
 const archiveHash = "691457b9fb0fec2de132a0da1e801997a79e9be9c148981d291c37bf6d312a3e";
+const executableHash = "944777a71e85205d79e5c632d6d378d39da8c13118edd255b2dd3e53c4e28a98";
 const release = `https://github.com/pingdotgg/t3code/releases/download/v${version}`;
 const exec = promisify(execFile);
 
@@ -35,6 +36,12 @@ async function download(name) {
   return response;
 }
 
+async function sha256(file) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
 if (!(await hasExecutable())) {
   const sums = await (await download("SHA256SUMS")).text();
   const publishedHash = sums
@@ -50,9 +57,7 @@ if (!(await hasExecutable())) {
   let published = false;
   try {
     await pipeline((await download(archive)).body, createWriteStream(zip, { flags: "wx" }));
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(zip)) hash.update(chunk);
-    if (hash.digest("hex") !== archiveHash) throw Error(`SHA-256 mismatch for ${archive}`);
+    if ((await sha256(zip)) !== archiveHash) throw Error(`SHA-256 mismatch for ${archive}`);
 
     await exec(join(process.env.SystemRoot, "System32", "tar.exe"), [
       "-xf",
@@ -81,4 +86,7 @@ if (!(await hasExecutable())) {
     if (!published) await exec("python", [join(root, "tools/clean.py"), scratch]);
   }
 }
+if ((await sha256(executable)) !== executableHash)
+  throw Error(`SHA-256 mismatch for ${executable}`);
+await copyFile(new URL("./t3-LICENSE.txt", import.meta.url), join(destination, "LICENSE"));
 console.log(`T3 ${version} staged at ${executable}`);
