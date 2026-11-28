@@ -10,8 +10,36 @@ import { fakeRuntimeHost } from "../../../../packages/mcps/tests/runtime-host-fi
 import { admitCrossing, callerOf } from "../../src/control.ts";
 import { Refused } from "@pe/host-internal/refused";
 import { fixtureNative } from "../fixture-native.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 
-test("pea script execute resolves an open-only ReadOnly target at the host", async () => {
+/** The roster answer a stubbed host gives the CLI's key resolution (`bridge.sessions.list`). */
+const rosterOf = (session: string, openId: string) => ({
+  key: fixtureDocumentKey({ session, openId }),
+  response: () =>
+    Response.json({
+      sessions: [
+        {
+          sessionId: session,
+          connected: true,
+          openDocuments: [
+            {
+              openId,
+              key: fixtureDocumentKey({ session, openId }),
+              fence: fixtureFence({ session, openId }),
+              title: "Fixture",
+              isActive: true,
+              isFamilyDocument: false,
+            },
+          ],
+        },
+      ],
+    }),
+});
+
+test("pea script execute resolves its document key to the exact act at the real roster", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-cli-readonly-open-"));
   const native = await fixtureNative(dir, "retained-script-Succeeded", "retained-host-ops-catalog");
   onTestFinished(async () => {
@@ -43,9 +71,14 @@ test("pea script execute resolves an open-only ReadOnly target at the host", asy
           },
         ],
       });
-    if (request.method === "POST") {
+    if (request.method === "POST" && new URL(request.url).pathname === "/actions") {
       const admission = await request.clone().json();
-      expect(admission.target).toEqual({ kind: "document", ref: socket.target });
+      expect(admission.target).toEqual({
+        kind: "document",
+        ref: socket.target,
+        key: fixtureDocumentKey("C:/model.rvt"),
+        fence: fixtureFence({ openId: socket.target.openId }),
+      });
     }
     return post.request(request, { kind: "human", via: "cli" });
   });
@@ -58,8 +91,8 @@ test("pea script execute resolves an open-only ReadOnly target at the host", asy
       "WriteLine(1);",
       "--permission-mode",
       "ReadOnly",
-      "--open-document-id",
-      socket.target.openId,
+      "--document-key",
+      fixtureDocumentKey("C:/model.rvt"),
     ],
     command,
     { subCommands: command.subCommands },
@@ -73,6 +106,7 @@ test("CLI has no actor flag; no-context host and script writes get context.missi
   fakeRuntimeHost("http://127.0.0.1:9");
   vi.stubEnv("PE_CONTEXT", "");
   const posts: Record<string, unknown>[] = [];
+  const roster = rosterOf("you", "a");
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.pathname === "/ops")
@@ -91,6 +125,7 @@ test("CLI has no actor flag; no-context host and script writes get context.missi
           },
         ],
       });
+    if (url.pathname === "/call") return roster.response();
     expect(url.pathname).toBe("/actions");
     const body = JSON.parse(await new Response(init?.body).text());
     posts.push(body);
@@ -119,32 +154,14 @@ test("CLI has no actor flag; no-context host and script writes get context.missi
     const call = host.subCommands.call;
     expect(call.args).not.toHaveProperty("actor");
     await expect(
-      invoke([
-        "call",
-        "--key",
-        "scripting.execute",
-        "--bridge-session-id",
-        "you",
-        "--open-document-id",
-        "a",
-      ]),
+      invoke(["call", "--key", "scripting.execute", "--document-key", roster.key]),
     ).rejects.toMatchObject({ refusal: { code: "context.missing" } });
     const script = commands.scriptCommand();
     expect(script.subCommands.execute.args).not.toHaveProperty("actor");
     await expect(
-      cli(
-        [
-          "execute",
-          "--script-content",
-          "WriteLine(1);",
-          "--bridge-session-id",
-          "you",
-          "--open-document-id",
-          "a",
-        ],
-        script,
-        { subCommands: script.subCommands },
-      ),
+      cli(["execute", "--script-content", "WriteLine(1);", "--document-key", roster.key], script, {
+        subCommands: script.subCommands,
+      }),
     ).rejects.toMatchObject({ refusal: { code: "context.missing" } });
     expect(posts).toHaveLength(2);
   } finally {
@@ -217,9 +234,13 @@ test.each([
         { ...policyError, message: "second error" },
       ];
     const calls: string[] = [];
+    const roster = rosterOf("fixture-session", "fixture-open");
     let actionId: string | undefined;
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
+      // The roster read that resolves the key is the one /call; the script itself never takes it.
+      if (url.pathname === "/call" && String(init?.body).includes("bridge.sessions.list"))
+        return roster.response();
       calls.push(url.pathname);
       if (url.pathname === "/ops")
         return Response.json({
@@ -275,10 +296,8 @@ test.each([
             "using var tx = new Transaction(doc);",
             "--permission-mode",
             "WriteTransaction",
-            "--bridge-session-id",
-            "fixture-session",
-            "--open-document-id",
-            "fixture-open",
+            "--document-key",
+            roster.key,
             ...(json ? ["--json"] : []),
           ],
           command,
