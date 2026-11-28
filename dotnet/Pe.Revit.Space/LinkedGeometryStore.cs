@@ -35,7 +35,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     internal const int MaxIndexEntries = 1 << 20;
     /// <summary>Pack generation (the random header nonce) and link lifetime (the SDK open id) pairs whose tripwire passed in
     ///     this process, each with the pack end offset its pass covered. It runs before the first hit of each pair, and again
-    ///     over the records past that offset when the pack has grown: a pack discarded or pruned and refilled at the same path is
+    ///     over the records past that offset that this pair did not append itself: a pack discarded or pruned and refilled at the same path is
     ///     a new generation, and a link reload mints a new open id. A store with no <see cref="Lifetime" /> runs it every open.</summary>
     internal static readonly Dictionary<string, Witness> Witnessed = new(StringComparer.Ordinal);
     /// <summary>One pack generation and link lifetime in this process: the end offset a passed sample covered, and the payload
@@ -46,14 +46,28 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     }
     /// <summary>Packs whose rejection could not be written to disk. This process never opens them again.</summary>
     private static readonly HashSet<string> Poisoned = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (long Offset, int Length)> _index = new(StringComparer.Ordinal);
-    private FileStream? _stream;
+    /// <summary>One held handle and index per pack file in this process, shared by every open store: two links of one Revit read
+    ///     and append the one link pack together, so <see cref="Counters.Held" /> only ever means another process holds it.
+    ///     ponytail: no lock, because every caller runs on the Revit API thread; a worker-thread reader would need one.</summary>
+    private static readonly Dictionary<string, Pack> Open_ = new(StringComparer.OrdinalIgnoreCase);
+    private sealed class Pack(string path, FileStream stream) {
+        public readonly string Path = path;
+        public FileStream? Stream = stream;
+        public readonly Dictionary<string, (long Offset, int Length)> Index = new(StringComparer.Ordinal);
+        public string Generation = "";
+        public int Refs = 1;
+    }
+    private Pack? _pack;
     private SHA256? _hash;
     private bool _operation;
     private bool _unavailable;
-    private string _generation = "";
-    /// <summary>This open's witness. With a tripwire, a record is served only below its end or from its own appends: never unchecked.</summary>
+    private FileStream? _stream => this._pack?.Stream;
+    private Dictionary<string, (long Offset, int Length)> _index => this._pack?.Index ?? NoIndex;
+    private static readonly Dictionary<string, (long Offset, int Length)> NoIndex = new();
+    /// <summary>This open's witness, for the pack generation it was taken under. With a tripwire, a record is served only below its
+    ///     end or from its own appends, never unchecked; a discard by any sharer is a new generation and an empty witness.</summary>
     private Witness _seen = new();
+    private string? _seenGeneration;
     private bool _checked;
     /// <summary>An import's Curve2D ribbons read its document's levels, which do not move its VersionGuid: Source and levels digest.</summary>
     private string? _importContext;
@@ -131,11 +145,17 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         this._operation = true;
         try {
             if (Poisoned.Contains(this.PackPath)) throw new InvalidDataException("Geometry pack was rejected earlier in this process");
-            System.IO.Directory.CreateDirectory(directory);
             this._hash = SHA256.Create();
-            // ponytail: one owner per pack. Two Revits reading the same link at the same moment means the second gets no reuse;
-            // per-reader copies or a lock service would lift that, if it is ever measured to matter.
-            this._stream = new FileStream(this.PackPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096);
+            if (Open_.TryGetValue(this.PackPath, out var shared) && shared.Stream is not null) {
+                // Another store of this process holds it: its index is current, because every append goes through it.
+                shared.Refs++;
+                this._pack = shared;
+                return this.Witnessing(witness, planned);
+            }
+            System.IO.Directory.CreateDirectory(directory);
+            // ponytail: one owning process per pack. Two Revits reading the same link at the same moment means the second gets no
+            // reuse; per-reader copies or a lock service would lift that, if it is ever measured to matter.
+            this._pack = Open_[this.PackPath] = new Pack(this.PackPath, new FileStream(this.PackPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096));
         } catch (Exception ex) {
             // Another process holding the pack is not an anomaly: this operation reads fresh and writes nothing.
             this._unavailable = true;
@@ -153,7 +173,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
             if (reader.ReadString() != identity) throw new InvalidDataException("Geometry pack identity mismatch");
             var nonce = reader.ReadBytes(16);
             if (nonce.Length != 16) throw new InvalidDataException("Invalid geometry pack header");
-            this._generation = Key(nonce);
+            this._pack!.Generation = Key(nonce);
             var complete = this._stream.Position;
             while (this._stream.Length - this._stream.Position >= RecordHeaderBytes) {
                 var key = reader.ReadBytes(32);
@@ -172,25 +192,41 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
             }
             // Only a complete structural prefix is authoritative after an interrupted append. A torn tail is not an anomaly.
             if (complete != this._stream.Length) this._stream.SetLength(complete);
-            this._checked = witness is not null;
-            if (this.Lifetime is not null) {
-                var key = $"{this._generation}|{this.Lifetime}";
-                if (!Witnessed.TryGetValue(key, out var seen)) Witnessed[key] = seen = new Witness();
-                this._seen = seen;
-            }
+        } catch (Exception ex) {
+            this.Discard(ex);
+            return this;
+        }
+        return this.Witnessing(witness, planned);
+    }
+
+    private LinkedGeometryStore Witnessing(Func<string, Geometry?>? witness, IEnumerable<string>? planned) {
+        this._checked = witness is not null;
+        try {
             // A witness covers only the records it saw: records past its end that this lifetime did not append are sampled first.
-            if (witness is not null && this._index.Values.Any(r => !this.Servable(r.Offset))) {
+            if (witness is not null && this._stream is not null && this._index.Values.Any(r => !this.Servable(r.Offset))) {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 bool live;
                 try { live = this.Tripwire(witness, planned); }
                 finally { this.Stats.TripwireMilliseconds = clock.Elapsed.TotalMilliseconds; }
                 // An empty or all-dead sample passes nothing, so the records it did not check are captured fresh, never served.
-                if (live) this._seen.End = this._stream.Length;
+                if (live && this._stream is not null) this.Seen().End = this._stream.Length;
             }
         } catch (Exception ex) {
             this.Discard(ex);
         }
         return this;
+    }
+
+    /// <summary>This store's witness for the pack's current generation: the shared <see cref="Witnessed" /> entry of its lifetime,
+    ///     or a per-open one with no lifetime. A generation change (a discard by any sharer) starts it empty.</summary>
+    private Witness Seen() {
+        var generation = this._pack?.Generation ?? "";
+        if (this._seenGeneration == generation) return this._seen;
+        this._seenGeneration = generation;
+        if (this.Lifetime is null) return this._seen = new Witness();
+        var key = $"{generation}|{this.Lifetime}";
+        if (!Witnessed.TryGetValue(key, out var seen)) Witnessed[key] = seen = new Witness();
+        return this._seen = seen;
     }
 
     /// <summary>A fresh pack header at the start of the held stream, with a new generation nonce.</summary>
@@ -199,7 +235,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         this._stream!.Position = 0;
         using var writer = new BinaryWriter(this._stream, Encoding.UTF8, true);
         writer.Write(PackMagic); writer.Write(Schema); writer.Write(identity); writer.Write(nonce); writer.Flush();
-        this._generation = Key(nonce);
+        this._pack!.Generation = Key(nonce);
     }
 
     /// <summary>
@@ -262,7 +298,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
 
     /// <summary>Whether a record at <paramref name="offset" /> may be served: no tripwire for this store (a host), below the
     ///     witnessed end, or appended by this lifetime in this process.</summary>
-    private bool Servable(long offset) => !this._checked || offset < this._seen.End || this._seen.Own.Contains(offset);
+    private bool Servable(long offset) => !this._checked || offset < this.Seen().End || this.Seen().Own.Contains(offset);
 
     internal static string Address(string uniqueId, Guid version, bool curves) => $"{uniqueId}|{version:D}|{(curves ? "curves" : "mesh")}";
 
@@ -290,7 +326,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         try {
             var key = this._hash?.ComputeHash(Encoding.UTF8.GetBytes(text));
             var name = key is null ? "" : Key(key);
-            if (!this._unavailable && this._index.TryGetValue(name, out var record) && this.Servable(record.Offset)) {
+            if (!this._unavailable && this._stream is not null && this._index.TryGetValue(name, out var record) && this.Servable(record.Offset)) {
                 try {
                     var (_, worksets, hit, _) = this.Load(name);
                     // A record captured under other open worksets is refused; this capture replaces it at the same address.
@@ -327,7 +363,7 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
                 using var writer = new BinaryWriter(this._stream, Encoding.UTF8, true);
                 writer.Write(key); writer.Write(bytes.Length); writer.Write(this.Digest(key, bytes)); writer.Write(bytes);
                 this._index[name] = (append + RecordHeaderBytes, bytes.Length);
-                this._seen.Own.Add(append + RecordHeaderBytes);
+                this.Seen().Own.Add(append + RecordHeaderBytes);
                 this.Stats.Appended++;
             } catch {
                 this._stream.SetLength(append);
@@ -356,11 +392,14 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         return (text, worksets, geometry, bytes);
     }
 
+    /// <summary>Serve nothing more from this pack in this process: every sharer sees no stream and reads fresh.</summary>
     private void Close() {
         this._unavailable = true;
-        this._index.Clear();
-        this._stream?.Dispose();
-        this._stream = null;
+        if (this._pack is not { } pack) return;
+        pack.Index.Clear();
+        pack.Stream?.Dispose();
+        pack.Stream = null;
+        if (Open_.TryGetValue(pack.Path, out var open) && open == pack) Open_.Remove(pack.Path);
     }
 
     /// <summary>Every record's key text, read from its payload prefix without a checksum or decode; only while this store is open.
@@ -467,18 +506,19 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     }
 
     public void Dispose() {
-        this._seen = new Witness();
-        try { this._stream?.Dispose(); }
+        var pack = this._pack;
+        this._pack = null;
+        this._seen = new Witness(); this._seenGeneration = null;
+        this._hash?.Dispose(); this._hash = null;
+        this._operation = false; this._unavailable = false;
+        if (pack is null || --pack.Refs > 0) return;
+        if (Open_.TryGetValue(pack.Path, out var open) && open == pack) Open_.Remove(pack.Path);
+        if (pack.Stream is not { } stream) return;
+        try { stream.Dispose(); }
         catch (Exception ex) { Log.Debug(ex, "Linked geometry pack close ignored"); }
-        finally {
-            if (this._stream is not null) {
-                try { File.SetLastWriteTimeUtc(this.PackPath, DateTime.UtcNow); }
-                catch (Exception ex) { Log.Debug(ex, "Linked geometry pack touch ignored"); }
-            }
-            this._stream = null;
-            this._hash?.Dispose(); this._hash = null;
-            this._index.Clear(); this._operation = false; this._unavailable = false;
-        }
+        // The last close touches the pack, so a hit-only or full pack stays recent for Prune.
+        try { File.SetLastWriteTimeUtc(pack.Path, DateTime.UtcNow); }
+        catch (Exception ex) { Log.Debug(ex, "Linked geometry pack touch ignored"); }
     }
 
     internal static void Prune() => Prune(Root);

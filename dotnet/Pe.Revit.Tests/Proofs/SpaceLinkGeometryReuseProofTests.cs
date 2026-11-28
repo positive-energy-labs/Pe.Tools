@@ -24,13 +24,14 @@ public sealed class SpaceLinkGeometryReuseProofTests {
 
         var repeat = fixture.Read();
         Assert.That((repeat.Reuse!.Hits, repeat.Reuse.Appended, repeat.Reuse.Mismatched, repeat.Reuse.Discarded), Is.EqualTo((n, 0, 0, false)));
-        Assert.That(repeat.Reuse.Sampled, Is.EqualTo(Math.Min(n, 4)), "The tripwire re-read its sample before the first hit.");
+        Assert.That(repeat.Reuse.Sampled, Is.Zero, "This link lifetime's own captures are served without a sample.");
         fixture.AssertFresh(repeat);
 
         fixture.Type.Unload(null);
         fixture.Type.Reload();
         var reloaded = fixture.Read();
-        Assert.That((reloaded.Reuse!.Hits, reloaded.Reuse.Appended), Is.EqualTo((n, 0)), "Unload then reload of one file reuses every element.");
+        Assert.That(reloaded.Reuse!.Sampled, Is.EqualTo(Math.Min(n, 4)), "A reload is a new lifetime: the tripwire re-read its sample before the first hit.");
+        Assert.That((reloaded.Reuse.Hits, reloaded.Reuse.Appended), Is.EqualTo((n, 0)), "Unload then reload of one file reuses every element.");
         fixture.AssertFresh(reloaded);
 
         fixture.Type.Unload(null);
@@ -72,6 +73,19 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         var inline = fixture.Read();
         Assert.That((inline.Reuse!.Hits, inline.Reuse.Sampled), Is.EqualTo((n, Math.Min(n, 4))), "Without it the first read runs the tripwire inline.");
         fixture.AssertFresh(first);
+    }
+
+    [Test]
+    public void ASecondLinkReadWhileAnotherHoldsThePackInOneProcessStillReusesIt(UIApplication uiApplication) {
+        using var fixture = new Fixture(uiApplication.Application);
+        var n = fixture.Read().Reuse!.Appended;
+        var first = fixture.Read();
+        // As Scene does: one partition keeps its pack open across captures while another link's partition builds.
+        using (first.Store!.Open()) {
+            var second = fixture.Read();
+            Assert.That((second.Reuse!.Held, second.Reuse.Hits, second.Reuse.Appended), Is.EqualTo((false, n, 0)), "Held means another process, never another link of this one.");
+            fixture.AssertFresh(second);
+        }
     }
 
     [Test]
@@ -134,7 +148,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
                     return (Name: name, element.VersionGuid, Session: version.VersionGUID, element.get_BoundingBox(null).Min);
                 } finally { doc.Close(false); }
             }).ToList();
-            foreach (var r in read) TestContext.Out.WriteLine($"{r.Name}: element {r.VersionGuid:D} file {r.Session:D} min ({r.Min.X}, {r.Min.Y}, {r.Min.Z})");
+            foreach (var r in read) TestContext.Progress.WriteLine($"{r.Name}: element {r.VersionGuid:D} file {r.Session:D} min ({r.Min.X}, {r.Min.Y}, {r.Min.Z})");
             foreach (var a in read)
             foreach (var b in read.Where(b => string.CompareOrdinal(a.Name, b.Name) < 0))
                 if (!a.Min.IsAlmostEqualTo(b.Min))
@@ -181,22 +195,24 @@ public sealed class SpaceLinkGeometryReuseProofTests {
                 return (store.Address(import, false), store.Address(import, true));
             }
             var (a, b) = (Addresses(links[0]), Addresses(links[1]));
-            TestContext.Out.WriteLine($"one {a}");
-            TestContext.Out.WriteLine($"two {b}");
+            TestContext.Progress.WriteLine($"one {a}");
+            TestContext.Progress.WriteLine($"two {b}");
             Assert.That(a.Mesh, Is.Not.Null.And.EqualTo(b.Mesh), "The import's mesh record is one element version in both files.");
             Assert.That(a.Curves, Is.Not.Null.And.Not.EqualTo(b.Curves), "Its ribbons are never reused across Sources.");
 
             var type = (RevitLinkType)host.GetElement(links[0].GetTypeId());
             type.Unload(null);
             Fixture.Session(application, one, d => Fixture.Edit(d, "Raise a level", e => {
+                using var imports = new FilteredElementCollector(e).OfClass(typeof(ImportInstance));
+                var placed = imports.Single().LevelId;
                 using var levels = new FilteredElementCollector(e).OfClass(typeof(Level));
-                var level = levels.Cast<Level>().First();
+                var level = levels.Cast<Level>().First(l => l.Id != placed); // raising the import's own level moves the import
                 level.Elevation += 1;
                 return level;
             }), null);
             type.Reload();
             var raised = Addresses(links[0]);
-            TestContext.Out.WriteLine($"raised {raised}");
+            TestContext.Progress.WriteLine($"raised {raised}");
             Assert.That(raised.Mesh, Is.EqualTo(a.Mesh), "A level edit leaves the import's version unchanged.");
             Assert.That(raised.Curves, Is.Not.Null.And.Not.EqualTo(a.Curves), "The ribbons read the levels, so their address moves with them.");
         } finally {
@@ -347,7 +363,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
                     s.Box.MaxX - f.Box.MaxX, s.Box.MaxY - f.Box.MaxY, s.Box.MaxZ - f.Box.MaxZ
                 }.Max(Math.Abs)).DefaultIfEmpty(0).Max()
                 : double.NaN;
-            TestContext.Out.WriteLine($"{what}: rows {partition.Prims.Length}/{rows.Count} native, triangles {served.Length}/{triangles.Count} native, "
+            TestContext.Progress.WriteLine($"{what}: rows {partition.Prims.Length}/{rows.Count} native, triangles {served.Length}/{triangles.Count} native, "
                                       + $"max vertex diff {diff:E2} ft, max box diff {boxes:E2} ft");
             Assert.That((partition.Prims.Length, served.Length), Is.EqualTo((rows.Count, triangles.Count)), $"{what}: the same tessellation was chosen");
             Assert.That(diff, Is.LessThan(1e-5), $"{what}: placed vertices equal native ones");
