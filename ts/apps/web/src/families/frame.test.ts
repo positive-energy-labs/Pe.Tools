@@ -43,7 +43,7 @@ test("an Air Terminals read the size of gate-1ebf1fb1's (4.1 MB native) publishe
   const observation = familiesObservationSchema.parse({
     id: "read-1",
     work: bindWork("families", null, "doc-a"),
-    document: { session: "s", openId: "project" },
+    document: "C:/project.rvt",
     filter: { categoryNames: ["Air Terminals"], familyNames: [], placementScope: "AllLoaded" },
     capturedAt: work.takenAt ?? "2026-11-11T10:36:35.000Z",
     completedAt: "2026-11-11T10:37:40.000Z",

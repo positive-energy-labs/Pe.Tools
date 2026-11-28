@@ -68,7 +68,7 @@ test("borrowed calls follow generated safety metadata, including rolled-back tra
   expect(
     readHostRequest(
       "GET",
-      '/pe/resources?keys=[{"kind":"families-matrix","target":{"session":"x","openId":"y"},"filter":{"categoryNames":["Mechanical Equipment"],"familyNames":[],"placementScope":"AllLoaded"}}]',
+      '/pe/resources?keys=[{"kind":"families-matrix","target":"C:/x.rvt","filter":{"categoryNames":["Mechanical Equipment"],"familyNames":[],"placementScope":"AllLoaded"}}]',
     ),
   ).toBe(false);
   expect(readHostRequest("GET", "/pe/resources?keys=bad")).toBe(false);

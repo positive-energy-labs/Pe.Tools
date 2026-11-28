@@ -29,11 +29,11 @@ test("a route key resolves the same document after a reopen", () => {
   expect(parseTarget(key)).toBe(key);
   expect(resolveInventoryDocument(key, cut("before"))).toMatchObject({
     kind: "resolved",
-    target: { key, ref: { openId: "before" } },
+    target: { key, fence: { openId: "before" } },
   });
   expect(resolveInventoryDocument(key, cut("after"))).toMatchObject({
     kind: "resolved",
-    target: { key, ref: { openId: "after" } },
+    target: { key, fence: { openId: "after" } },
   });
   expect(
     resolveInventoryDocument(key, {
@@ -62,7 +62,7 @@ test("an incomplete or failed census retains the exact fallback; a confirmed clo
   const first = readSoleTarget(machine, null);
   expect(first).toMatchObject({
     busy: false,
-    request: { key: fixtureDocumentKey("one/doc") },
+    request: { key: fixtureDocumentKey("doc") },
   });
   const slow = structuredClone(machine);
   Object.assign(slow.legs, { attachments: { ...slow.legs.attachments!, error: "Revit is busy" } });
@@ -94,7 +94,7 @@ test("N4: a fresh page mid-read (machine census busy, nothing kept) binds the li
   ]);
   const busy = structuredClone(machine);
   Object.assign(busy.revit.sessions![0]!.attachment!, { documents: null });
-  const key = fixtureDocumentKey("one/doc");
+  const key = fixtureDocumentKey("doc");
   const live = {
     kind: "ready" as const,
     sessions: {
@@ -177,7 +177,7 @@ test("an unavailable open-document list is checking, not a confirmed empty list"
 });
 
 test("target facts survive a refetch and an incomplete session but not a confirmed close", () => {
-  const key = fixtureDocumentKey("one/doc");
+  const key = fixtureDocumentKey("doc");
   const ready = {
     kind: "ready" as const,
     sessions: {

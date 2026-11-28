@@ -13,8 +13,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-// Mutants: drop the dispatched openId; bypass the no-target refusal; ignore the Page binding;
-// drop receiptTarget's openId. Each must fail through the actual Pea door, not a resolver helper.
+// Mutants: drop the dispatched document key; bypass the no-target refusal; ignore the Page binding;
+// drop receiptTarget's key. Each must fail through the actual Pea door, not a resolver helper.
 test.each(["read", "do"])(
   "%s names the non-active lifetime in the request and receipt, and defaults only from a Page",
   async (door) => {

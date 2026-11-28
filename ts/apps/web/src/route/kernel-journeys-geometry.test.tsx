@@ -142,7 +142,8 @@ test("JZ H04 typed Fans picture demands exact elements and reach, refuses docume
   }
 });
 
-const pictureDocumentKey = (openId: string) => fixtureDocumentKey(`h04/${openId}`);
+/** A picture document by its stable name; its key never depends on a session or an open. */
+const pictureDocumentKey = (name: string) => fixtureDocumentKey(`C:/h04/${name}.rvt`);
 
 function pictureJourney() {
   vi.stubGlobal(
@@ -568,7 +569,7 @@ test("JZ Fans Revert A then stage B: a plan on an incomplete fan calc is refused
   const { TypedWrite } = await import("#/frame/chrome");
   const { KeyScopeHost } = await import("@pe/kit/keys");
   const selectedDocument = bridge.openDocuments.find(
-    ({ openId }: { openId: string }) => openId === trace.target.openId,
+    ({ key }: { key: string }) => key === trace.target.key,
   )!;
   const mount = mountTypedRoute(
     fans,

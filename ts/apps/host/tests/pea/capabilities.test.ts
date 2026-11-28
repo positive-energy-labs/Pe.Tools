@@ -1068,7 +1068,7 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
     if (url.pathname === "/pe/capabilities") return Response.json(catalog());
     if (url.pathname === "/ops") return Response.json({ operations: [] });
     if (url.pathname.includes("/route-state/")) {
-      if (url.searchParams.get("target") === fixtureDocumentKey("b1/closed"))
+      if (url.searchParams.get("target") === fixtureDocumentKey("C:/Models/closed.rvt"))
         return Response.json({ error: "Work has not been started" }, { status: 404 });
       work.push(url);
       if (typeof init?.body === "string") workWrites.push(JSON.parse(init.body));
@@ -1088,21 +1088,21 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
             openDocuments: [
               {
                 openId: "a",
-                key: fixtureDocumentKey("b1/a"),
+                key: fixtureDocumentKey("C:/Models/a.rvt"),
                 fence: fixtureFence({ openId: "a" }),
                 address: "C:\\Models\\A.rvt",
                 isFamilyDocument: false,
               },
               {
                 openId: "b",
-                key: fixtureDocumentKey("b1/b"),
+                key: fixtureDocumentKey("C:/Models/b.rvt"),
                 fence: fixtureFence({ openId: "b" }),
                 address: "C:\\Models\\B.rvt",
                 isFamilyDocument: false,
               },
               {
                 openId: "outside",
-                key: fixtureDocumentKey("b1/outside"),
+                key: fixtureDocumentKey("C:/Models/outside.rvt"),
                 fence: fixtureFence({ openId: "outside" }),
                 address: "C:\\Models\\Other.rvt",
                 isFamilyDocument: false,
@@ -1117,8 +1117,8 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
   const head: Head = {
     thread: "t1",
     revision: 2,
-    targets: ["a", "b"].map((openId) => ({
-      request: { kind: "document" as const, key: fixtureDocumentKey(`b1/${openId}`) },
+    targets: ["a", "b"].map((name) => ({
+      request: { kind: "document" as const, key: fixtureDocumentKey(`C:/Models/${name}.rvt`) },
       admission: null,
     })),
   };
@@ -1134,21 +1134,21 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
         {
           key,
           timeoutSeconds: 30,
-          target: { kind: "document", key: fixtureDocumentKey("b1/b") },
+          target: { kind: "document", key: fixtureDocumentKey("C:/Models/b.rvt") },
         },
         head,
       ),
     ).toMatchObject({ ok: true, revision: 2 });
-    expect(dispatched).toEqual([fixtureDocumentKey("b1/b")]);
+    expect(dispatched).toEqual([fixtureDocumentKey("C:/Models/b.rvt")]);
     const route = { key: "route:families", timeoutSeconds: 30 };
     expect(await run(peRead, route, head)).toMatchObject({
       ok: false,
       content: expect.stringContaining("several-targets"),
     });
-    const target = { kind: "document", key: fixtureDocumentKey("b1/b") };
+    const target = { kind: "document", key: fixtureDocumentKey("C:/Models/b.rvt") };
     expect(await run(peRead, { ...route, target }, head)).toMatchObject({
       ok: true,
-      target: { session: "b1", documentKey: fixtureDocumentKey("b1/b") },
+      target: { session: "b1", documentKey: fixtureDocumentKey("C:/Models/b.rvt") },
     });
     expect(
       await run(
@@ -1172,13 +1172,13 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
           expectedRevision: 3,
           target: {
             kind: "document",
-            key: fixtureDocumentKey("b1/outside"),
+            key: fixtureDocumentKey("C:/Models/outside.rvt"),
           },
         },
         head,
       ),
     ).toMatchObject({ ok: true });
-    for (const openId of ["closed"]) {
+    for (const name of ["closed"]) {
       expect(
         await run(
           peDo,
@@ -1186,7 +1186,7 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
             ...route,
             key: "route:families.edit",
             expectedRevision: 3,
-            target: { kind: "document", key: fixtureDocumentKey(`b1/${openId}`) },
+            target: { kind: "document", key: fixtureDocumentKey(`C:/Models/${name}.rvt`) },
           },
           head,
         ),
@@ -1198,14 +1198,14 @@ test("ADR 0021: a thread with several targets refuses a call with no override; a
     expect(work.map((url) => url.searchParams.get("target"))).toEqual([
       target.key,
       target.key,
-      fixtureDocumentKey("b1/outside"),
+      fixtureDocumentKey("C:/Models/outside.rvt"),
     ]);
     expect(work.every((url) => !url.searchParams.has("open"))).toBe(true);
     expect(workWrites).toMatchObject([{ expectedRevision: 3 }, { expectedRevision: 3 }]);
     expect(head.targets.map((entry) => entry.request)).toEqual(
-      ["a", "b"].map((openId) => ({
+      ["a", "b"].map((name) => ({
         kind: "document",
-        key: fixtureDocumentKey(`b1/${openId}`),
+        key: fixtureDocumentKey(`C:/Models/${name}.rvt`),
       })),
     );
     connected = false;

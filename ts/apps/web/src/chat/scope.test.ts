@@ -30,7 +30,7 @@ test("one connected Revit with one user document defaults the draft to it", () =
   // The default is a wire-shaped request: the same schema the composer sends to PUT /pe/scope.
   expect(documentRequestSchema.parse(readDraftTarget(undefined, machine))).toEqual({
     kind: "document",
-    key: fixtureDocumentKey("pe.app-26/one"),
+    key: fixtureDocumentKey("one"),
   });
 });
 

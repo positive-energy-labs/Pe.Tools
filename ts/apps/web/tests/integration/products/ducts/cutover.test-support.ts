@@ -1,9 +1,7 @@
+import { selectedAct } from "../../../../../host/tests/bridge-fixture.ts";
 import { memoryLanding } from "@pe/runtime";
 import { FIRM_SEED } from "@pe/ducts-domain/input-layers";
-import {
-  fixtureDocumentKey,
-  fixtureFence,
-} from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
+import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { fixtureTimeline } from "../../../../src/shell/fixture-work-door.ts";
 import * as ductsReads from "@pe/duct-systems-contract/contract";
 import { createHash } from "node:crypto";
@@ -352,7 +350,9 @@ export function witnessFactory(dependencies: FixtureDependencies) {
           target: {
             kind: "document",
             key: fixtureDocumentKey(work?.address ?? "fixture/fans"),
-            fence: fixtureFence({ openId: "fans" }),
+            // The host test bridge's selected open: a witness paired with `fixtureNative` acts on
+            // that exact lifetime, and the host refuses any other fence (ADR 0060).
+            fence: selectedAct.fence,
           },
           ...(work ? { work } : {}),
         });

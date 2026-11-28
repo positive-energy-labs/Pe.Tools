@@ -129,8 +129,7 @@ test("native read route sends only the opaque document key", async () => {
   expect(result).toMatchObject({
     state: "answered",
     result: {
-      document: { session: "reopened-session", openId: "reopened-open" },
-      documentKey: target.key,
+      document: target.key,
     },
   });
   expect(transport.submit).not.toHaveBeenCalled();

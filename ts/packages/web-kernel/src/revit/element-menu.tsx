@@ -69,7 +69,10 @@ export async function showInRevit(
   submitAction: Submit,
 ): Promise<ShowElementsResult> {
   const act = documentActTargetSchema.safeParse(
-    target.scope && "act" in target.scope ? target.scope.act : null,
+    // A scope read back from a DOM declaration may be a bare legacy string; it carries no act.
+    target.scope && typeof target.scope === "object" && "act" in target.scope
+      ? target.scope.act
+      : null,
   ).data;
   let prepared = prepareElements(target, selectOnly);
   if (prepared.kind === "refused") return prepared;

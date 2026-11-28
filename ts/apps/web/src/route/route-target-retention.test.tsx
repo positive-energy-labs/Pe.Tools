@@ -72,7 +72,7 @@ test("the key keeps Work through closure and binds the reopened document", () =>
   hook.rerender();
   expect(hook.result.current.resolution).toMatchObject({
     kind: "resolved",
-    target: { key, ref: { openId: "reopened" } },
+    target: { key, fence: { openId: "reopened" } },
   });
   hook.unmount();
   registry.dispose();
