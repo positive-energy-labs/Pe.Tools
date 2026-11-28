@@ -109,7 +109,7 @@ function useNetworkData(ctx: NetworkContext) {
   const systems = useMemo(() => (system === "all" ? [] : system), [page.system]);
   const active = activeName(page.system, []);
   const selected = page.selected.map((item) => item.id).join(",");
-  const doc = target?.kind === "document" ? target.ref : null;
+  const doc = target?.kind === "document" ? target.key : null;
   const networkRead = ctx.read(networkSource);
   // The existing drawing views accept mutable arrays; decoded Values stay immutable.
   const snapshot = ("value" in networkRead ? networkRead.value : null) as
@@ -124,7 +124,7 @@ function useNetworkData(ctx: NetworkContext) {
   );
   const edit = useMemo(() => stagedValues(workDoc ?? null, workDoc ?? neutralFansWork), [workDoc]);
   const seen = held ? withStoredRulings(workDoc, held.network.store, held.network) : null;
-  const attentionDoc = doc ? `${doc.session}/${doc.openId}` : "ducts:unbound";
+  const attentionDoc = doc ?? "ducts:unbound";
   const selection = useMemo(
     () =>
       Atom.make<ReadonlySet<SubjectKey>>(new Set(selectedKeys(page.selected.map(({ id }) => id)))),

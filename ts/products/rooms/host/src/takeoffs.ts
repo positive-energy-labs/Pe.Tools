@@ -171,7 +171,7 @@ export const replacementEvidence = (bridge: RevitBridge["Service"], deps: Deps) 
 export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
   const { replacementFor, bind } = replacementEvidence(bridge, deps);
   const input = (ctx: CommandContext) => nativeRequestInput(ctx.admission.input);
-  const value = (ctx: CommandContext, native: Native, key: string, input: unknown) =>
+  const value = (native: Native, key: string, input: unknown) =>
     Effect.map(native(key, input), (value) => ({ value }));
   return {
     "takeoffs.adopt": command(commands["takeoffs.adopt"], preparedReplacementSchema, {
@@ -197,7 +197,7 @@ export function takeoffExecutors(bridge: RevitBridge["Service"], deps: Deps) {
       bind: (ctx) => bind(ctx, "takeoffs.partition", [{ ...input(ctx), runId: ctx.admission.id }]),
       run: (ctx, execution) =>
         runModel(ctx, execution, bridge, (native) => {
-          return value(ctx, native, "takeoffs.partition", {
+          return value(native, "takeoffs.partition", {
             ...nativeRequestInput(ctx.admission.input),
             runId: ctx.admission.id,
             replacing: replacing(execution.prepared),

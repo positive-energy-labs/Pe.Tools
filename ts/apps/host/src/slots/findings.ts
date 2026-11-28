@@ -3,7 +3,6 @@ import { Effect } from "effect";
 import { subjectName } from "@pe/agent-contracts/subject-ref";
 import { z } from "zod";
 import {
-  documentKeySchema,
   bindWork,
   refusalText,
   workHandle,

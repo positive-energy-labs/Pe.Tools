@@ -73,7 +73,7 @@ export async function showInRevit(
   ).data;
   let prepared = prepareElements(target, selectOnly);
   if (prepared.kind === "refused") return prepared;
-  if (!act || act.fence.openId !== prepared.document.openId)
+  if (!act || act.key !== prepared.document)
     return {
       kind: "refused",
       code: "stale-fence",
@@ -83,7 +83,7 @@ export async function showInRevit(
     if (prepared.kind === "family") {
       const captured = prepared;
       const scope = captured.scope;
-      const reading = await readFamilyPlacements(captured.request, act.key, captured.document);
+      const reading = await readFamilyPlacements(captured.request, act);
       if (reading.kind === "refused") return reading;
       if (!target.isCurrent?.())
         return {
@@ -106,7 +106,7 @@ export async function showInRevit(
       {
         id: crypto.randomUUID(),
         key: "revit.context.show-elements",
-        target: { kind: "document", ref: prepared.document, ...act },
+        target: { kind: "document", ...act },
         input: { ...prepared.request },
       },
       "",

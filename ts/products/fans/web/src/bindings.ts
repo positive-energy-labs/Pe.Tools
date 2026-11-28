@@ -14,7 +14,7 @@ export function bindings(ctx: FansDrawContext) {
     members: cellMembers(selected, elements),
     observation: {
       scope: {
-        document: ctx.target?.kind === "document" ? ctx.target.ref : null,
+        document: ctx.target?.kind === "document" ? ctx.target.key : null,
         source: "native" as const,
       },
       references:

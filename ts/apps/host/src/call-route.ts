@@ -1,5 +1,5 @@
 import { documentKeySchema } from "@pe/agent-contracts";
-import { openAct, recordRead } from "./read-fences.ts";
+import { recordRead } from "./read-fences.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { hostOffer } from "./host-ownership.ts";
 import type { HostOffers } from "@pe/host-internal/product";

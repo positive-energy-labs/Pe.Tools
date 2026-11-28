@@ -867,10 +867,12 @@ function CableControls({
   const [armed, setArmed] = useState<"close" | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const process = processOf(session.row);
+  // Close and reload act on one exact open lifetime: the row's key and fence (ADR 0060).
+  const act = document.key && document.fence ? { key: document.key, fence: document.fence } : null;
   const blocked =
     refusal ??
     (process ? null : "This Revit has no process yet; wait until it is launched.") ??
-    (document.openId ? null : "This document has no openId yet.");
+    (act ? null : "This document has no key and fence yet.");
   const cloud =
     document.persistence === "cloud" ||
     ("isWorkshared" in document && document.isWorkshared === true);
@@ -881,13 +883,13 @@ function CableControls({
       verb.kind === "close"
         ? instancesActions["instances.close"].input.parse({
             session: { selection, process: nativeProcessSchema.parse(process) },
-            document: { source: "sdk", session: selection, openId: document.openId },
+            document: act,
             unsaved: verb.unsaved,
           })
         : instancesActions["instances.open"].input.parse({
-            source: document.openId,
+            source: document.key,
             into: { session: selection },
-            reload: true,
+            reload: act,
           });
     setOutcome(
       outcomeOf(
@@ -910,7 +912,7 @@ function CableControls({
             kind="framed"
             busy={busy}
             {...gate(
-              `pe-revit doc open ${document.openId} --reload: reload the latest central changes into it`,
+              `pe-revit doc open ${act?.fence.openId} --reload: reload the latest central changes into it`,
             )}
             onClick={() => run({ kind: "reload" })}
           >
@@ -921,7 +923,7 @@ function CableControls({
           label="close"
           kind="framed"
           pressed={armed === "close"}
-          {...gate(`pe-revit doc close ${document.openId}`)}
+          {...gate(`pe-revit doc close ${act?.fence.openId}`)}
           onClick={() => setArmed(armed === "close" ? null : "close")}
         >
           close
@@ -946,7 +948,7 @@ function CableControls({
             <Button
               label="close, discard edits"
               kind="framed"
-              {...gate(`pe-revit doc close ${document.openId} --unsaved discard`)}
+              {...gate(`pe-revit doc close ${act?.fence.openId} --unsaved discard`)}
               onClick={() => run({ kind: "close", unsaved: "discard" })}
             >
               close, discard edits

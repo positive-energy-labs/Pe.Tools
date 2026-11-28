@@ -173,7 +173,7 @@ interface MentionChipProps {
   label: string;
   /** The kind word after the label: document, skill, route, op. */
   kind: string;
-  /** The pointer Pea reads again when the snapshot is stale (`doc:<session>/<openId>`). */
+  /** The pointer Pea reads again when the snapshot is stale (`doc:<document key>`). */
   pointer: string;
   /** The snapshot Pea received, shown on hover. */
   facts: Record<string, string | number | boolean | null>;

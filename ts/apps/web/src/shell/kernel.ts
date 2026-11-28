@@ -4,6 +4,7 @@ import {
   machineInventory,
   placesFileSchema,
   resolveCallTarget,
+  locateInventoryDocument,
   resolveInventoryDocument,
   shellDomains,
   type ShellActResult,
@@ -67,12 +68,13 @@ function resolveTarget({ needs, seed, key, sole, inventory }: TargetInput): Targ
     ? resolveInventoryDocument(key, inventory)
     : resolveCallTarget({ needs: "document" }, sole ? [sole] : [], inventory);
   if (result.kind !== "resolved" || result.target.kind !== "document") return result;
-  const { ref, key: selected } = result.target;
+  // The session is the one roster row that holds the key; resolution already refused a duplicate.
+  const located = locateInventoryDocument(result.target.key, inventory);
   if (needs === "session")
-    return { kind: "resolved", target: { kind: "session", session: ref.session } };
-  const observed = inventory.kind === "ready" ? inventory.sessions[ref.session] : null;
-  const document =
-    observed?.kind === "ready" ? observed.values.find((row) => row.key === selected) : null;
+    return located
+      ? { kind: "resolved", target: { kind: "session", session: located.session } }
+      : { kind: "choose", reason: "document-closed" };
+  const document = located?.doc;
   return (needs === "family" || needs === "project") && document?.kind !== needs
     ? { kind: "choose", reason: "wrong-document-kind" }
     : result;
@@ -106,12 +108,13 @@ export function readSoleTarget(
   const request = last && keep ? last : answered || !busy ? soleCandidate(observed) : null;
   const bound = request && resolveInventoryDocument(request.key, observed);
   if (bound?.kind !== "resolved" || bound.target.kind !== "document") return { request, busy };
-  const { session, openId } = bound.target.ref;
-  const attached = [
+  const { key } = bound.target;
+  const access = [
     ...(machine?.revit.sessions ?? []).flatMap((row) => (row.attachment ? [row.attachment] : [])),
     ...(machine?.revit.unclassifiedAttachments ?? []),
-  ].find((row) => row.session === session);
-  const access = attached?.documents?.find((doc) => doc.openId === openId)?.access;
+  ]
+    .flatMap((row) => row.documents ?? [])
+    .find((doc) => doc.key === key)?.access;
   return { request: access?.kind === "pea" ? null : request, busy };
 }
 

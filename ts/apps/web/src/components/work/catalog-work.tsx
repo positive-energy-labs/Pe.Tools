@@ -8,6 +8,7 @@
  */
 import { useEffect, useState } from "react";
 import {
+  sameOpenFence,
   catalogWorkCommands,
   catalogWorks,
   catalogWorkSpecs,
@@ -18,7 +19,6 @@ import {
   type ActionReceipt,
   type CatalogTouch,
   type DocumentActTarget,
-  type DocumentRef,
   type WorkHandle,
   type WorkKey,
   type RouteStatePatch,
@@ -98,14 +98,13 @@ const refusalOf = (row: ActionReceipt) =>
 export function CatalogWorkReview({
   owner,
   at,
-  target,
   act,
   client,
 }: {
   owner: Owner;
   /** The owner's Work key at this document (the route's key with `route: owner`). */
   at: WorkKey;
-  target: DocumentRef;
+  /** The document's exact open lifetime: the plan is sealed on it and the apply acts on it. */
   act: DocumentActTarget;
   client: CatalogWorkClient;
 }) {
@@ -139,15 +138,15 @@ export function CatalogWorkReview({
     plan &&
     work &&
     plan.revision === work.handle.revision &&
-    plan.seal.documentMark.session === target.session &&
-    plan.seal.documentMark.openId === target.openId
+    plan.seal.documentMark.key === act.key &&
+    sameOpenFence(plan.seal.documentMark.fence, act.fence)
       ? plan
       : null;
   const admit = (id: string, k: string) =>
     client.submit({
       id: `${id}-${crypto.randomUUID()}`,
       key: k,
-      target: { kind: "document", ref: target, ...act },
+      target: { kind: "document", ...act },
       input: { work: work!.handle },
     });
   const runPlan = async (): WriteRun => {

@@ -11,7 +11,6 @@ import {
   actionStatusSchema,
   actionReceiptSchema,
   documentKeySchema,
-  documentRefSchema,
   workHandleSchema,
   workKey,
   workWriteAckSchema,
@@ -173,12 +172,7 @@ export async function sendCommand(
     return { state: "answered", result: row };
   }
   if (nativeKey === undefined) return { state: "answered", result };
-  const resolvedOpenId = response.headers.get("x-pe-resolved-open-id");
   const resolvedKey = response.headers.get("x-pe-resolved-document-key");
-  const observed = documentRefSchema.safeParse({
-    session: response.headers.get("x-pe-resolved-session"),
-    openId: resolvedOpenId ? decodeURIComponent(resolvedOpenId) : undefined,
-  });
   return {
     state: "answered",
     result: {
@@ -187,10 +181,7 @@ export async function sendCommand(
       elapsedMs: Math.round(performance.now() - started),
       op: nativeKey,
       request: admission.input.request,
-      document: observed.data ?? null,
-      documentKey: resolvedKey
-        ? documentKeySchema.parse(decodeURIComponent(resolvedKey))
-        : undefined,
+      document: resolvedKey ? documentKeySchema.parse(decodeURIComponent(resolvedKey)) : null,
     },
   };
 }

@@ -1,15 +1,15 @@
 import type { DetachedAction } from "@pe/agent-contracts";
-import { documentRefSchema, type ActionReceipt, type DocumentRef } from "@pe/agent-contracts";
+import { documentKeySchema, type ActionReceipt, type DocumentKey } from "@pe/agent-contracts";
 import { revitTarget, type RevitElementReference } from "@pe/kit/lang/revit-target";
 import type { OpRequestOf, OpResponseOf } from "@pe/host-contracts/operation-types";
 
 type RevitTargetSource = "native" | "fixture" | "saved" | "dry-run";
 /** Construct from the displayed observation, never the current route selector or thread head. */
 export type RevitObservationScope = {
-  document: DocumentRef | null;
+  /** The displayed document's key; a handle that carries a key must carry this one. */
+  document: DocumentKey | null;
   source: RevitTargetSource;
-  /** The observation's existing native document key, needed when its handles carry one. */
-  documentKey?: string;
+  /** The exact open lifetime the observation was read on; an action needs it. */
   act?: import("@pe/agent-contracts").DocumentActTarget;
   /** Identity of the displayed reading, used to fence deferred native resolution. */
   observationId?: string;
@@ -24,7 +24,7 @@ export type ElementTarget = {
   family?: FamilyPlacementTarget;
   /** A deferred target must still belong to the same mounted observation at dispatch. */
   isCurrent?: () => boolean;
-  scope: RevitObservationScope | DocumentRef | null;
+  scope: RevitObservationScope | null;
 };
 
 export const revitReferences = (refs: readonly RevitElementReference[]) => revitTarget(null, refs);
@@ -39,11 +39,11 @@ export type PreparedElements =
   | { kind: "refused"; code: string; message: string }
   | {
       kind: "family";
-      document: DocumentRef;
+      document: DocumentKey;
       scope: RevitObservationScope;
       request: OpRequestOf<"revit.resolve.family-instances">;
     }
-  | { kind: "ready"; document: DocumentRef; request: OpRequestOf<"revit.context.show-elements"> };
+  | { kind: "ready"; document: DocumentKey; request: OpRequestOf<"revit.context.show-elements"> };
 
 export function prepareElements(target: ElementTarget, selectOnly: boolean): PreparedElements {
   const refuse = (code: string, message: string): PreparedElements => ({
@@ -62,12 +62,9 @@ export function prepareElements(target: ElementTarget, selectOnly: boolean): Pre
       "SourceNotNative",
       `Revit actions are unavailable for ${scope.source ?? "unknown"} data.`,
     );
-  const document = documentRefSchema.safeParse(scope.document);
+  const document = documentKeySchema.safeParse(scope.document);
   if (!document.success)
-    return refuse(
-      "DocumentLifetimeMissing",
-      "The displayed observation has no exact open document lifetime.",
-    );
+    return refuse("DocumentLifetimeMissing", "The displayed observation names no document.");
   if (target.family !== undefined) {
     if (target.ids.length || target.refs?.length)
       return refuse(
@@ -103,10 +100,7 @@ export function prepareElements(target: ElementTarget, selectOnly: boolean): Pre
   const ids = [...target.ids];
   const expectedUniqueIds: Record<string, string> = {};
   for (const ref of target.refs ?? []) {
-    if (
-      ref.documentKey !== undefined &&
-      (!scope.documentKey || ref.documentKey !== scope.documentKey)
-    )
+    if (ref.documentKey !== undefined && ref.documentKey !== document.data)
       return refuse(
         "HandleDocumentUnverified",
         "This handle does not belong to the displayed native document. Nested linked targets are unsupported.",

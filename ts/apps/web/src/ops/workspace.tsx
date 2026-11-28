@@ -5,7 +5,7 @@ import { Button } from "@pe/kit/lang/button";
 import { Code, stringify } from "@pe/kit/lang/code";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { NativeObservationScope } from "@pe/web-kernel/revit/observation";
-import type { DocumentKey, DocumentRef } from "@pe/agent-contracts";
+import type { DocumentKey } from "@pe/agent-contracts";
 import { nameOf, refusalOf } from "@pe/web-kernel/route/typed-route";
 import type { OpsContext } from "./route";
 import { requestOf } from "./form";
@@ -18,8 +18,7 @@ type Value = {
   request: unknown;
   value: unknown;
   elapsedMs: number;
-  document: DocumentRef | null;
-  documentKey?: DocumentKey;
+  document: DocumentKey | null;
 };
 export function Operation({ ctx }: { ctx: OpsContext }) {
   const page = ctx.page.read(),
@@ -121,7 +120,6 @@ export function Operation({ ctx }: { ctx: OpsContext }) {
                   value={{
                     scope: {
                       document: value.document,
-                      documentKey: value.documentKey,
                       source: "native",
                     },
                   }}

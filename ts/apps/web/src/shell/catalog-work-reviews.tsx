@@ -63,11 +63,9 @@ export function CatalogWorkReviews({
     !visible ||
     !key ||
     target?.kind !== "document" ||
-    !target.key ||
-    !target.fence ||
+    !("fence" in target) ||
     scoped?.kind !== "document" ||
-    scoped.ref.session !== target.ref.session ||
-    scoped.ref.openId !== target.ref.openId
+    scoped.key !== target.key
   )
     return null;
   const act = { key: target.key, fence: target.fence };
@@ -80,14 +78,7 @@ export function CatalogWorkReviews({
       >
         {owners.map(({ owner, at }) => {
           return (
-            <CatalogWorkReview
-              key={owner}
-              owner={owner}
-              at={at}
-              target={target.ref}
-              act={act}
-              client={catalogClient}
-            />
+            <CatalogWorkReview key={owner} owner={owner} at={at} act={act} client={catalogClient} />
           );
         })}
       </SubjectPopoverContent>

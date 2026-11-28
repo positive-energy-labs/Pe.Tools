@@ -338,7 +338,7 @@ export function sessionMetadataOwner(
                   const startedAt = view.runs.find(({ ref }) => ref.turn === run.turn)?.startedAt;
                   // Replaying a submission must preserve the document lifetimes captured at send.
                   if (startedAt && DateTime.toEpochMillis(startedAt) < capturedAt) return;
-                  const targets = observed.flatMap(({ document, request }) =>
+                  const targets = observed.flatMap(({ document }) =>
                     document?.lifetime ? [document.lifetime] : [],
                   );
                   return turnElementNamesSnapshotSchema.safeParse({

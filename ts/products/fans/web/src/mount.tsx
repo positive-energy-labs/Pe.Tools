@@ -359,8 +359,8 @@ export function CalcFrame({
   children: import("react").ReactNode;
 }) {
   const target = ctx.target;
-  const document = target?.kind === "document" ? target.ref : null;
-  const attentionDoc = document ? `${document.session}/${document.openId}` : "fans:unbound";
+  const document = target?.kind === "document" ? target.key : null;
+  const attentionDoc = document ?? "fans:unbound";
   const refProps = useRevitSubjectProps();
   const elements = ductElements(snapshot);
   const go = (id: number) => {

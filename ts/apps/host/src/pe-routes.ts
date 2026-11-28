@@ -12,7 +12,6 @@ import type { ShellDomain } from "../../../packages/agent-contracts/src/shell-st
 import { workKeySchema as mountedWorkKeySchema } from "@pe/agent-contracts";
 import { sdkSessionSelectionSchema, type DocumentKey } from "@pe/agent-contracts";
 import {
-  addressSchema,
   documentKeySchema,
   bindWork,
   documentRows,

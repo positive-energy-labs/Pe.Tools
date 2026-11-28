@@ -12,7 +12,6 @@ import {
   documentActTargetSchema,
   sameOpenFence,
   type DocumentActTarget,
-  canonicalRouteInput,
   type Basis,
 } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
