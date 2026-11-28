@@ -13,7 +13,7 @@ import {
   type ShellTimelineEvent,
   type WorkWriteAck,
 } from "@pe/agent-contracts";
-import type { SessionView } from "@pe/agent-contracts/pea-session";
+import { isActiveRun, type SessionView } from "@pe/agent-contracts/pea-session";
 import { leaf, read } from "@pe/host-internal/read-graph";
 import { DateTime } from "effect";
 import { z } from "zod";
@@ -75,7 +75,10 @@ export function shellTimelineLogFact(
   );
 }
 
-type PeaSession = { view: Pick<SessionView, "ref" | "title" | "runs"> };
+type PeaSession = {
+  view: Pick<SessionView, "ref" | "title" | "runs">;
+  stale?: boolean;
+};
 /**
  * The engine's sessions, bound after it starts. The engine is the one record of runs: this reads its
  * views and keeps nothing of its own, so the lane is empty while no engine is bound.
@@ -192,7 +195,7 @@ export function projectShellTimeline(
       });
     }
   }
-  for (const { view } of sessions) {
+  for (const { view, stale } of sessions) {
     for (const [index, run] of view.runs.entries()) {
       // A queued run has no start, so it has no span yet.
       if (
@@ -208,7 +211,7 @@ export function projectShellTimeline(
         at: DateTime.toEpochMillis(run.startedAt),
         endedAt: run.endedAt ? DateTime.toEpochMillis(run.endedAt) : null,
         run: run.ref,
-        phase: run.phase,
+        phase: stale && isActiveRun(run.phase) ? "unknown" : run.phase,
         actor: { kind: "pea", thread: view.ref, run: run.ref },
         label: view.title,
         detail: run.reason ?? null,

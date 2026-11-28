@@ -67,8 +67,8 @@ export const shellTimelineEventSchema = z.discriminatedUnion("kind", [
     lane: z.literal("pea"),
     /** The same `{thread, turn}` a receipt carries in `caller.run`. */
     run: z.strictObject({ thread: z.string(), turn: z.string() }),
-    phase: z.enum(RunPhase.literals),
-    /** Null while the run is open. */
+    phase: z.enum([...RunPhase.literals, "unknown"]),
+    /** Null while the run is open or if its end is unknown. */
     endedAt: z.number().nullable(),
     ...eventFields,
   }),

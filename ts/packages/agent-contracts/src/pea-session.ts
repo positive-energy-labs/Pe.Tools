@@ -21,6 +21,8 @@ export const RunPhase = Schema.Literals([
   "cancelled",
 ]);
 export type RunPhase = typeof RunPhase.Type;
+export const isActiveRun = (phase: string) =>
+  phase === "starting" || phase === "running" || phase === "waiting";
 const Phase = Schema.Union([RunPhase, Schema.Literal("idle")]);
 const optional = Schema.optionalKey;
 const DateTime = Schema.DateTimeUtcFromString;

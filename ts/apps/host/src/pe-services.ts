@@ -60,7 +60,7 @@ import { callerThread, currentCaller, requireHuman } from "./control.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import { Refused } from "@pe/host-internal/refused";
 import { SessionRef, type SessionRow, type SessionView } from "@pe/agent-contracts/pea-session";
-import { DateTime, Schema } from "effect";
+import { DateTime, Schedule, Schema } from "effect";
 import { AgentSettingsDoor } from "./engine/agent-settings.ts";
 
 /** The exporter a route needs but its composition did not provide; reading it is a wiring fault. */
@@ -171,7 +171,12 @@ function* hostPeRoutes(
   const roster = () => rows;
   const sessionViews = new Map<SessionRef, SessionView>();
   const version = new Map<SessionRef, number>();
-  hostWork?.peaSessions?.bind(() => [...sessionViews.values()].map((view) => ({ view })));
+  const pendingViews = new Map<SessionRef, { updatedAt: number }>();
+  const viewBackoff = Schedule.exponential("100 millis");
+  const peaSessions = hostWork?.peaSessions;
+  peaSessions?.bind(() =>
+    [...sessionViews.values()].map((view) => ({ view, stale: !version.has(view.ref) })),
+  );
   const sessionUnavailable = () =>
     new InvalidRead({
       problem: "session.unavailable",
@@ -370,27 +375,56 @@ function* hostPeRoutes(
         engine?.observeRoster((result) => {
           rosterReady = !("error" in result);
           if ("error" in result) {
+            pendingViews.clear();
+            if (version.size) {
+              version.clear();
+              peaSessions?.changed();
+            }
             changed();
             return;
           }
           rows = result;
           for (const row of rows) {
             const updatedAt = DateTime.toEpochMillis(row.updatedAt);
-            if (version.get(row.ref) === updatedAt) continue;
-            version.set(row.ref, updatedAt);
+            if (
+              version.get(row.ref) === updatedAt ||
+              pendingViews.get(row.ref)?.updatedAt === updatedAt
+            )
+              continue;
             if (row.archived) continue;
+            const pending = { updatedAt };
+            pendingViews.set(row.ref, pending);
+            const current = () => pendingViews.get(row.ref) === pending;
             forkCallback(
               engine.readSession(row.ref).pipe(
+                Effect.tapError(() =>
+                  Effect.sync(() => {
+                    if (current() && version.delete(row.ref)) peaSessions?.changed();
+                  }),
+                ),
+                Effect.retry({ schedule: viewBackoff, times: 3, while: current }),
                 Effect.tap((view) =>
                   Effect.sync(() => {
-                    if (version.get(row.ref) !== updatedAt) return;
-                    const runs = JSON.stringify(sessionViews.get(row.ref)?.runs);
+                    if (!current()) return;
+                    const previous = sessionViews.get(row.ref);
+                    const wasStale = !version.has(row.ref);
+                    version.set(row.ref, updatedAt);
                     sessionViews.set(row.ref, view);
-                    if (runs !== JSON.stringify(view.runs)) hostWork?.peaSessions?.changed();
+                    if (
+                      wasStale ||
+                      previous?.title !== view.title ||
+                      JSON.stringify(previous?.runs) !== JSON.stringify(view.runs)
+                    )
+                      peaSessions?.changed();
                     changed();
                   }),
                 ),
                 Effect.catch((error) => Effect.logWarning("Session view unavailable", error)),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    if (current()) pendingViews.delete(row.ref);
+                  }),
+                ),
               ),
             );
           }
@@ -422,6 +456,7 @@ function* hostPeRoutes(
         work?.retire();
         work = undefined;
         releases.forEach((release) => release());
+        pendingViews.clear();
         receipts.clear();
         beats.clear();
       };

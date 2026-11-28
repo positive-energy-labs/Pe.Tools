@@ -31,6 +31,7 @@ import {
   type ShellTimeline,
   type ShellTimelineEvent,
 } from "@pe/agent-contracts";
+import { isActiveRun } from "@pe/agent-contracts/pea-session";
 import { PendingEdits } from "./pending-edits";
 import { TimelineButtons, type TimelineOwner } from "./situation-band";
 import {
@@ -68,10 +69,11 @@ const peaGlyphs = {
   interrupted: [Pause, "Pea interrupted"],
   failed: [TriangleAlert, "Pea failed"],
   cancelled: [CircleStop, "Pea cancelled"],
+  unknown: [CircleHelp, "Pea status unknown"],
 } satisfies Record<PeaRun["phase"], readonly [LucideIcon, string]>;
 /** A run's span in words: the mark sits at its start. */
-function runLength({ at, endedAt }: PeaRun) {
-  if (endedAt === null) return "still open";
+function runLength({ at, endedAt, phase }: PeaRun) {
+  if (endedAt === null) return isActiveRun(phase) ? "still open" : "end unknown";
   const seconds = Math.max(0, Math.round((endedAt - at) / 1000));
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
