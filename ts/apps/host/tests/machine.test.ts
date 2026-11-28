@@ -507,12 +507,7 @@ const stampCases = [
 test.each(stampCases)(
   "the %s stamp decodes in the census and the document list",
   async (_, raw, stamp) => {
-    const sources = machineSources(
-      testJournal(),
-      undefined,
-      createProviders({ spawner: testSpawner(), probeOnStart: false }),
-      fixture().sources.update,
-    );
+    const sources = machineSources(testJournal(), undefined, fixture().sources.update);
     const census = { openId: "sdk-open", key: "project:unsaved:one", fence: null, stamp: raw };
     sdkRun.mockResolvedValueOnce(
       replay("session-list", {
