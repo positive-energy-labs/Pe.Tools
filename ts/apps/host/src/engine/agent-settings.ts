@@ -122,8 +122,22 @@ const lockedRuntimeFields = (id: string) =>
   id === "codex"
     ? ["homePath", "shadowHomePath", "setupMode", "binaryPath", "launchArgs"]
     : id === "pea-claude"
-      ? ["homePath"]
+      ? ["homePath", "launchArgs"]
       : [];
+
+const gatewayField: AgentSettingsField = {
+  path: ["inferenceGateway"],
+  type: "string",
+  title: "Inference gateway URL",
+  description:
+    "Applies to Codex and Pea Claude. Leave blank to inherit the firm default, or enter direct to bypass it.",
+  choices: [],
+  default: "",
+  secret: false,
+  driver: null,
+  hidden: false,
+  placeholder: "https://aperture.example.ts.net",
+};
 
 export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(function* (
   client: T3SettingsClient,
@@ -160,6 +174,13 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     const snapshot = project(current);
     const port = runtime?.();
     if (!port) return snapshot;
+    const gateway = yield* (
+      port.inference
+        ?.gateway()
+        .pipe(
+          Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })),
+        ) ?? Effect.succeed(undefined)
+    );
     const providers = yield* port
       .list()
       .pipe(Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })));
@@ -182,11 +203,14 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           const label = definition?.label ?? driver;
           const enabled = saved?.enabled ?? actual?.enabled ?? false;
           const nativeClaude = port.nativeClaude === id;
+          const nativeCodex = port.nativeCodex === id;
+          const route = port.inference?.applied(id);
           const canInstall =
             (nativeClaude && !actual?.installed) || actual?.setup?.canInstall === true;
-          const canSignIn = nativeClaude
-            ? actual?.installed === true
-            : actual?.setup?.canAuthenticate === true;
+          const canSignIn =
+            nativeClaude || nativeCodex
+              ? actual?.installed === true
+              : actual?.setup?.canAuthenticate === true;
           const [installation, signIn] = yield* Effect.all(
             [
               nativeClaude || canInstall
@@ -199,10 +223,12 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             { concurrency: 2 },
           );
           const signedIn = actual?.auth.status === "authenticated";
-          const accountSignedIn = nativeClaude
-            ? signIn?.phase === "succeeded" ||
-              (signedIn && actual.auth.type !== "apiKey" && actual.auth.type !== "bedrock")
-            : signedIn;
+          const accountSignedIn = route
+            ? route.credential === "subscription"
+            : nativeClaude
+              ? signIn?.phase === "succeeded" ||
+                (signedIn && actual.auth.type !== "apiKey" && actual.auth.type !== "bedrock")
+              : signedIn;
           const status = !enabled
             ? "Disabled"
             : !actual
@@ -236,10 +262,15 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             ...(actual?.message ? { detail: actual.message } : {}),
             ...(actual?.auth.label ? { account: actual.auth.label } : {}),
             signedIn: accountSignedIn,
+            ...(route
+              ? { inference: { ...route, pending: port.inference?.pending() ?? false } }
+              : {}),
             ...(actual?.runtimePaths ? { home: actual.runtimePaths.homePath } : {}),
             canInstall,
             canSignIn,
-            canSignOut: accountSignedIn && (actual?.auth.canLogout ?? canSignIn),
+            canSignOut:
+              accountSignedIn &&
+              (nativeClaude || nativeCodex || (actual?.auth.canLogout ?? canSignIn)),
             canUpdate: advisory?.canUpdate === true,
             ...(advisory ? { latestVersion: advisory.latestVersion } : {}),
             ...(update ? { updateStatus: update.status, updateDetail: update.message } : {}),
@@ -255,7 +286,22 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
         }),
       { concurrency: 6 },
     );
-    return { ...snapshot, providers: projected } satisfies AgentSettingsSnapshot;
+    return {
+      ...snapshot,
+      ...(gateway
+        ? {
+            spec: {
+              ...snapshot.spec,
+              general: [
+                { ...gatewayField, ...(gateway.firm ? { placeholder: gateway.firm } : {}) },
+                ...snapshot.spec.general,
+              ],
+            },
+            values: { ...snapshot.values, inferenceGateway: gateway.override },
+          }
+        : {}),
+      providers: projected,
+    } satisfies AgentSettingsSnapshot;
   });
 
   const update = Effect.fn("AgentSettingsDoor.update")(function* (
@@ -330,12 +376,28 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
       return yield* save(act.name.trim() ? { ...rest, displayName: act.name.trim() } : rest);
     }
     if (act.kind === "set-environment" || act.kind === "remove-environment") {
-      const environment = (current.environment ?? []).filter(({ name }) => name !== act.name);
+      const peRoute = port?.inference?.applied(instanceId);
+      const keyName = current.driver === "codex" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+      const managedKey = peRoute && act.name.toUpperCase() === keyName;
+      const reserved =
+        peRoute &&
+        /^(?:OPENAI_BASE_URL|ANTHROPIC_BASE_URL|CODEX_HOME|CLAUDE_CONFIG_DIR|ANTHROPIC_AUTH_TOKEN)$/i.test(
+          act.name,
+        );
+      if (reserved && act.kind === "set-environment")
+        return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+      const name = managedKey ? keyName : act.name;
+      const environment = (current.environment ?? []).filter((entry) =>
+        managedKey ? entry.name.toUpperCase() !== name : entry.name !== name,
+      );
       return yield* save({
         ...current,
         environment:
           act.kind === "set-environment"
-            ? [...environment, { name: act.name, value: act.value, sensitive: act.secret }]
+            ? [
+                ...environment,
+                { name, value: act.value, sensitive: managedKey ? true : act.secret },
+              ]
             : environment,
       });
     }
@@ -367,6 +429,22 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     read,
     act: Effect.fn("AgentSettingsDoor.act")(function* (act: AgentSettingsAct) {
       if (act.kind === "field" && act.instanceId === undefined) {
+        const inference = runtime?.()?.inference;
+        if (inference && act.path.length === 1 && act.path[0] === gatewayField.path[0]) {
+          yield* checkedField([gatewayField], act);
+          if (typeof act.value !== "string")
+            return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
+          yield* inference
+            .setGateway(act.value)
+            .pipe(
+              Effect.mapError((cause) =>
+                cause instanceof AgentSettingsRefusal
+                  ? cause
+                  : new AgentSettingsUnavailable({ operation: "update", cause }),
+              ),
+            );
+          return yield* read();
+        }
         const { path } = yield* checkedField(spec.general, act);
         const patch = path.reduceRight<Record<string, AgentSettingsValue>>(
           (rest, key, index) => ({ [key]: index === path.length - 1 ? act.value : rest }),

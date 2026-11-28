@@ -104,6 +104,43 @@ const codexConfigKind = generatedKind(["config.toml"]);
 const claudeConfigKind = generatedKind(["pea-mcp.json"]);
 const claudeSettingsKind = generatedKind(["pea-settings.json"]);
 const claudePostureKind = generatedKind(["pea-posture.txt"]);
+export type InferenceCredential = "subscription" | "personal-key" | "firm-key" | "none";
+export type InferenceRoute = {
+  gateway: string;
+  credential: InferenceCredential;
+};
+
+export function inferenceCredential(input: {
+  subscription: boolean;
+  personalKey: boolean;
+  firmKey: boolean;
+  gateway: string;
+}): InferenceCredential {
+  if (input.subscription) return "subscription";
+  if (input.personalKey) return "personal-key";
+  if (input.gateway || input.firmKey) return "firm-key";
+  return "none";
+}
+
+function codexProvider({ gateway, credential }: InferenceRoute) {
+  if (!gateway && (credential === "none" || credential === "subscription")) return [];
+  const subscription = credential === "subscription";
+  const key = credential === "personal-key" || (!gateway && credential === "firm-key");
+  const id = subscription ? "aperture-chatgpt" : gateway ? "aperture" : "openai-key";
+  const base = gateway
+    ? `${gateway}/${subscription ? "codex" : "v1"}`
+    : "https://api.openai.com/v1";
+  return [
+    `model_provider = "${id}"`,
+    "",
+    `[model_providers.${id}]`,
+    `name = "${gateway ? "Aperture" : "OpenAI"}"`,
+    `base_url = ${JSON.stringify(base)}`,
+    ...(key ? ['env_key = "OPENAI_API_KEY"'] : []),
+    `requires_openai_auth = ${subscription}`,
+    'wire_api = "responses"',
+  ];
+}
 class ProviderHomeOccupied extends Schema.TaggedError<ProviderHomeOccupied>()(
   "ProviderHomeOccupied",
   {
@@ -118,7 +155,8 @@ class ProviderHomeWriteFailed extends Schema.TaggedError<ProviderHomeWriteFailed
 export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(function* (input: {
   codexHome: string;
   claudeHome: string;
-  codexAuth: "firm-key" | "personal";
+  codex: InferenceRoute;
+  claude: InferenceRoute;
   sourceRoot: string | null;
   hostBaseUrl: string;
 }) {
@@ -140,17 +178,8 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
   const toml = [
     header,
     `developer_instructions = ${JSON.stringify(peaAgentInstructions)}`,
-    ...(input.codexAuth === "firm-key"
-      ? [
-          'model_provider = "openai-key"',
-          "",
-          "[model_providers.openai-key]",
-          'name = "OpenAI"',
-          'base_url = "https://api.openai.com/v1"',
-          'env_key = "OPENAI_API_KEY"',
-          'wire_api = "responses"',
-        ]
-      : []),
+    'cli_auth_credentials_store = "file"',
+    ...codexProvider(input.codex),
     "",
     "[shell_environment_policy]",
     'exclude = ["PE_T3_*", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"]',
@@ -180,7 +209,13 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
   };
   const claudePolicy = {
     ...claudeProviderPolicy.settings,
-    env: claudeProviderPolicy.env,
+    env: {
+      ...claudeProviderPolicy.env,
+      ...(input.claude.gateway ? { ANTHROPIC_BASE_URL: input.claude.gateway } : {}),
+      // Claude's explicit settings override its inherited API key, preserving the saved
+      // instance secret for the next time the user signs out.
+      ...(input.claude.credential === "subscription" ? { ANTHROPIC_API_KEY: "" } : {}),
+    },
   };
   yield* Effect.try({
     try: () => {
