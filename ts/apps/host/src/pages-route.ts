@@ -47,6 +47,7 @@ import {
   type Caller,
   type DocumentActTarget,
   sameOpenFence,
+  documentActTargetSchema,
   type OpenFence,
   documentKeySchema,
   type PageBinding,
@@ -848,6 +849,13 @@ export function createPagesHandler(
     }
   }
 
+  const stalePageAct = (door: string) =>
+    refused({
+      code: "stale-fence",
+      door,
+      reason: "The document opening changed. Read it again before acting.",
+    });
+
   async function door(
     verb: "call" | "act",
     slug: string,
@@ -876,7 +884,9 @@ export function createPagesHandler(
         if (resolution.kind !== "resolved") return unresolved(at, resolution);
         const target = resolution.target.kind === "document" ? resolution.target : null;
         const ref = lifetimeOf(resolution);
-        return await cross(
+        const expected = body.data.expectedDocument;
+        if (expected && !samePin(expected, ref)) return stalePageAct(at);
+        const response = await cross(
           page,
           slot,
           humanBound(ref),
@@ -889,6 +899,25 @@ export function createPagesHandler(
             ...(body.data.request === undefined ? {} : { request: body.data.request }),
           },
         );
+        if (expected && response.ok) {
+          const key = response.headers.get("x-pe-resolved-document-key");
+          const fence = response.headers.get("x-pe-resolved-fence");
+          // Exact reads use the lifetime that answered, including a reused retained reply.
+          const answered =
+            key && fence
+              ? documentActTargetSchema.safeParse({
+                  key: decodeURIComponent(key),
+                  fence: JSON.parse(decodeURIComponent(fence)),
+                }).data
+              : undefined;
+          if (!samePin(answered, expected)) return stalePageAct(at);
+        }
+        if (ref) {
+          const headers = new Headers(response.headers);
+          headers.set("x-pe-page-act", encodeURIComponent(JSON.stringify(ref)));
+          return new Response(response.body, { status: response.status, headers });
+        }
+        return response;
       }
       const body = actBodySchema.safeParse(raw);
       if (!body.success) return problem(400, "a page act is { key, input? }");
@@ -906,9 +935,12 @@ export function createPagesHandler(
         humanBound(ref) && readsOnly(action.key, action.input),
         humanBound(ref) && ref ? { page, target: ref } : undefined,
       );
+      const expected = body.data.expectedDocument;
+      if ((resolution.target.kind === "document" || expected) && !samePin(expected, ref))
+        return stalePageAct(at);
       return await cross(page, slot, humanBound(ref), ref, at, "/actions", {}, {
         id: randomUUID(),
-        target: resolution.target,
+        target: expected ? { kind: "document", ...expected } : resolution.target,
         ...action,
       } satisfies ActionAdmission);
     } catch (error) {

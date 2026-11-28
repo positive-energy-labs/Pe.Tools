@@ -20,7 +20,8 @@ const Page = createInstruments({
     redraw = setState;
     return { state, fire: event => kernel.fire(event) };
   },
-  target: () => pe.target(), read: (key, input) => pe.read(key, input), do: (key, input) => pe.do(key, input),
+  target: () => pe.target(), documentAct: () => pe.documentAct(), sameDocumentAct: pe.sameDocumentAct,
+  read: (key, input, act) => pe.read(key, input, act), do: (key, input, act) => pe.do(key, input, act),
   initialize: async () => {
     redraw(kernel.state);
   },

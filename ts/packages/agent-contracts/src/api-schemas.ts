@@ -147,3 +147,5 @@ export const agentSettingsSnapshotSchema = z.custom<typeof agentSettingsSnapshot
   Schema.is(agentSettingsSnapshot),
 );
 export { threadExportSchema } from "./thread-export.ts";
+
+export { documentActTargetSchema } from "./document-key.ts";

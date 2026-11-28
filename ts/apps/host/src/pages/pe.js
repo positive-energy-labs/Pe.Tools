@@ -316,6 +316,24 @@
     throw error;
   };
 
+  /** Capture the bound document's exact lifetime for a read or a deferred edit. */
+  pe.documentAct = async () => {
+    const reading = await readTarget();
+    const target = reading.resolution?.target;
+    if (target?.kind !== "document" || !target.fence)
+      throw new Error("The binding names no exact document opening. Bind it from the chip.");
+    return { key: target.key, fence: target.fence };
+  };
+
+  /** Compare two acts without turning a document address into an act. */
+  pe.sameDocumentAct = (first, second) =>
+    !!first?.fence &&
+    !!second?.fence &&
+    first.key === second.key &&
+    first.fence.openId === second.fence.openId &&
+    first.fence.incarnationId === second.fence.incarnationId &&
+    first.fence.keyEpoch === second.fence.keyEpoch;
+
   /**
    * Find catalog rows by words, exactly as `pe_find` and the `@` menu do: the host's one catalog and ranker answer,
    * in its order (`/pe/capabilities`). `kind` narrows (`op`, `script`, `page`, `skill`, `member`, ...). Rows are
@@ -339,13 +357,17 @@
   };
 
   /** Run a read on the bound document (`/pages/<slug>/call`). A mutation is refused here by the host; use `pe.do`. */
-  pe.read = async (key, request = {}) =>
-    json(await whenDiscovered(() => client.response("page.call", pageInput({ key, request }))));
+  pe.read = async (key, request = {}, expectedDocument) =>
+    json(
+      await whenDiscovered(() =>
+        client.response("page.call", pageInput({ key, request, expectedDocument })),
+      ),
+    );
 
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
-  const act = async (key, input) => {
+  const act = async (key, input, expectedDocument) => {
     let row = await json(
-      await sendAct(() => client.response("page.act", pageInput({ key, input }))),
+      await sendAct(() => client.response("page.act", pageInput({ key, input, expectedDocument }))),
     );
     const id = row.id;
     while (row.state === "running") {
@@ -364,11 +386,11 @@
    * waits until its receipt settles. The answer is the op's response either way. A script key
    * (`script:@sample-pod/src/Census.cs`) is `pe.script(key, input)`: the same call, the same answer.
    */
-  pe.do = async (key, input = {}) => {
-    if (key.startsWith("script:")) return pe.script(key, input);
+  pe.do = async (key, input = {}, expectedDocument) => {
+    if (key.startsWith("script:")) return pe.script(key, { ...input, expectedDocument });
     // `/call` never dispatches a mutation, so asking it again is safe; `act` below is sent once.
     const r = await whenDiscovered(() =>
-      client.response("page.call", pageInput({ key, request: input })),
+      client.response("page.call", pageInput({ key, request: input, expectedDocument })),
     );
     if (r.ok) return json(r);
     const wire = await r.json().catch(() => null);
@@ -376,7 +398,12 @@
     // Only "this is a mutation" moves on to act; a binding that names no one document stops here.
     if (!(r.status === 409 && answer && answer.notDispatched && !answer.resolution))
       return fail(r, answer ?? "");
-    const row = await act(key, input);
+    const seen = r.headers.get("x-pe-page-act");
+    const row = await act(
+      key,
+      input,
+      expectedDocument ?? (seen ? JSON.parse(decodeURIComponent(seen)) : undefined),
+    );
     if (row.state !== "succeeded")
       throw new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim());
     return row.result;
@@ -407,7 +434,15 @@
    * Answers what the script gave `Result(...)`. Throws with the compiler's or the runtime's own words when the script
    * did not succeed; the whole run record (status, diagnostics, output, artifacts) is `error.run` and `pe.lastRun`.
    */
-  pe.script = async (keyOrPath, { input, mode, permissionMode, timeoutSeconds = 120 } = {}) => {
+  pe.script = async (
+    keyOrPath,
+    { input, mode, permissionMode, timeoutSeconds = 120, expectedDocument } = {},
+  ) => {
+    if (expectedDocument === undefined) {
+      const target = (await readTarget()).resolution?.target;
+      if (target?.kind === "document" && target.fence)
+        expectedDocument = { key: target.key, fence: target.fence };
+    }
     const inline = keyOrPath.includes("\n") || !/^script:@|\.csx?$/i.test(keyOrPath);
     let key = inline || keyOrPath.startsWith("script:@") ? keyOrPath : scriptKey(keyOrPath);
     let scriptContent = inline ? keyOrPath : undefined;
@@ -422,12 +457,16 @@
     const run = { input, permissionMode: mode ?? permissionMode, timeoutSeconds };
     const row =
       scriptContent === undefined
-        ? await act(key, run)
-        : await act("scripting.execute", {
-            ...run,
-            scriptContent,
-            permissionMode: run.permissionMode ?? "ReadOnly",
-          });
+        ? await act(key, run, expectedDocument)
+        : await act(
+            "scripting.execute",
+            {
+              ...run,
+              scriptContent,
+              permissionMode: run.permissionMode ?? "ReadOnly",
+            },
+            expectedDocument,
+          );
     // A settled script answers its run record; a failed one keeps the same record as the receipt's evidence.
     const answered = row.result ?? row.evidence?.result;
     const record = answered && typeof answered === "object" ? answered : null;
@@ -526,18 +565,23 @@
         'pe.diff takes the run itself: pe.diff({ script: "heals/x.csx", input, expect: [ids] }, parameterNames). The (elementIds, parameterNames, run) form is retired; the changed ids now come from the run.',
       );
     const { script, input, mode, timeoutSeconds, expect = [] } = run;
+    const expectedDocument = run.expectedDocument ?? (await pe.documentAct());
     // ponytail: reads at most 500 elements a side; `truncated` says so. Page the read if a Page ever draws more.
     const cap = 500;
     const read = async (ids) => {
       const elements = new Map();
       if (!ids.length) return elements;
-      const { entries } = await pe.read("revit.detail.elements", {
-        query: {
-          kind: "ElementReferences",
-          elementIds: ids.slice(0, cap),
-          parameterQuery: { parameters: parameterNames.map((name) => ({ name })) },
+      const { entries } = await pe.read(
+        "revit.detail.elements",
+        {
+          query: {
+            kind: "ElementReferences",
+            elementIds: ids.slice(0, cap),
+            parameterQuery: { parameters: parameterNames.map((name) => ({ name })) },
+          },
         },
-      });
+        expectedDocument,
+      );
       for (const e of entries) {
         const values = new Map([["Type", { raw: e.typeName ?? null, shown: e.typeName ?? null }]]);
         for (const p of e.requestedParameters || [])
@@ -552,7 +596,7 @@
     const ids = (changes, ...kinds) => kinds.flatMap((kind) => changes?.[kind]?.ids || []);
     const dry = { ran: false, why: null, changes: null };
     try {
-      await pe.script(script, { input, mode: "ReadOnly", timeoutSeconds });
+      await pe.script(script, { input, mode: "ReadOnly", timeoutSeconds, expectedDocument });
       Object.assign(dry, { ran: true, changes: pe.lastRun?.changes ?? null });
     } catch (error) {
       if (!error.run) throw error;
@@ -561,7 +605,7 @@
     const before = await read([
       ...new Set([...ids(dry.changes, "modified", "deleted"), ...expect]),
     ]);
-    const data = await pe.script(script, { input, mode, timeoutSeconds });
+    const data = await pe.script(script, { input, mode, timeoutSeconds, expectedDocument });
     const changes = pe.lastRun?.changes ?? null;
     const after = await read(ids(changes, "added", "modified"));
     const elements = [];

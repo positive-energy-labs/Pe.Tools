@@ -709,12 +709,26 @@ describe("pages", () => {
       const root = await pagesRoot(live);
       const as = (caller: Caller) => ({
         get: (path: string) => asCaller(caller, root.fetch)(path),
-        post: (path: string, body: unknown, headers: Record<string, string> = {}) =>
-          asCaller(caller, root.fetch)(path, {
+        post: async (path: string, body: unknown, headers: Record<string, string> = {}) => {
+          if (
+            path.endsWith("/act") &&
+            body &&
+            typeof body === "object" &&
+            !("expectedDocument" in body)
+          ) {
+            const reading = await (
+              await asCaller(caller, root.fetch)(path.replace(/act$/, "target"))
+            ).json();
+            const target = reading.resolution?.target;
+            if (target?.kind === "document" && target.fence)
+              body = { ...body, expectedDocument: { key: target.key, fence: target.fence } };
+          }
+          return asCaller(caller, root.fetch)(path, {
             method: "POST",
             headers: { "content-type": "application/json", ...headers },
             body: JSON.stringify(body),
-          }),
+          });
+        },
         put: (path: string, body: unknown) =>
           asCaller(caller, root.fetch)(path, { method: "PUT", body: JSON.stringify(body) }),
       });
@@ -1109,6 +1123,23 @@ describe("pages", () => {
         code: "grant.required",
         door: "/pages/todo/act",
       });
+      expect(f.forwarded).toEqual([]);
+    });
+
+    it("restored Page consent cannot upgrade a saved edit to the new opening", async () => {
+      bind();
+      const sessions = [session("S1")];
+      const f = await host(sessions);
+      const pin = () => f.as(human).put("/pe/pages/todo/binding", { kind: "pinned", key: docA });
+      expect((await pin()).status).toBe(200);
+      const oldFence = sessions[0]!.documents![0]!.fence;
+      sessions[0] = session("S1", MODEL, "new-opening");
+      expect((await pin()).status).toBe(200);
+      const response = await f.page.post("/pages/todo/act", {
+        key: "revit.context.lens",
+        expectedDocument: { key: docA, fence: oldFence },
+      });
+      expect(await code(response)).toMatchObject({ code: "stale-fence" });
       expect(f.forwarded).toEqual([]);
     });
 
@@ -1586,7 +1617,14 @@ describe("pages", () => {
         names?: string[],
       ) => Promise<Record<string, unknown>>;
 
-      const answer = await diff({ script: "heals/taps.csx", input: { tight: true } }, ["Loss"]);
+      const expectedDocument = {
+        key: resolved.document.key,
+        fence: fixtureFence({ openId: "s1-fixture" }),
+      };
+      const answer = await diff(
+        { expectedDocument, script: "heals/taps.csx", input: { tight: true } },
+        ["Loss"],
+      );
 
       const posts = sent
         .filter((one) => one.method === "POST" && /\/(act|call)$/.test(one.url))
@@ -1594,6 +1632,7 @@ describe("pages", () => {
           (one) =>
             one.body as {
               key: string;
+              expectedDocument: typeof expectedDocument;
               input?: { permissionMode?: string };
               request?: { query: { elementIds: number[] } };
             },
@@ -1603,6 +1642,7 @@ describe("pages", () => {
           (one) => one.input?.permissionMode ?? one.request?.query.elementIds ?? "declared",
         ),
       ).toEqual(["ReadOnly", [1, 2], "declared", [3, 1]]);
+      expect(posts.map((post) => post.expectedDocument)).toEqual(Array(4).fill(expectedDocument));
       expect(answer).toMatchObject({
         data: { healed: 1 },
         changes: { undo: "Pe script: heal", kept: true },
@@ -1629,7 +1669,7 @@ describe("pages", () => {
       // read before has no rows; one the Page named in `expect` was read before and has them.
       dryFails = true;
       wrote = false;
-      const blind = await diff({ script: "heals/taps.csx" }, ["Loss"]);
+      const blind = await diff({ expectedDocument, script: "heals/taps.csx" }, ["Loss"]);
       expect(blind.dry).toMatchObject({
         ran: false,
         why: expect.stringContaining("script-owned transaction"),
@@ -1637,7 +1677,9 @@ describe("pages", () => {
       expect(blind).toMatchObject({ unread: 1, changes: { kept: true } });
       expect((blind.rows as { id: number }[]).map((row) => row.id)).toEqual([3, 3]);
       wrote = false;
-      const aimed = await diff({ script: "heals/taps.csx", expect: [1] }, ["Loss"]);
+      const aimed = await diff({ expectedDocument, script: "heals/taps.csx", expect: [1] }, [
+        "Loss",
+      ]);
       expect(aimed).toMatchObject({ unread: 0, dry: { ran: false } });
       expect(aimed.rows).toContainEqual({
         id: 1,

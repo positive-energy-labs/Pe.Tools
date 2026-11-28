@@ -114,6 +114,7 @@ export const refusalCodes = [
   "script.ungranted-documents",
   "page.unbound",
   "page.binding-not-yours",
+  "stale-fence",
   "page.use-page-door",
   "wrong-model",
 ] as const;

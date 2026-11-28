@@ -37,30 +37,34 @@ function VoltageDrop() {
   };
   const assertTarget = async () => {
     const target = await api.target(); setBound(target);
-    const read = api.getState().reading?.document;
-    if (!read || read.key !== target.key) throw new Error('The binding changed since this circuit reading. Read circuits again before acting.');
-    return target;
+    const read = api.getState().reading?.act;
+    if (!api.sameDocumentAct(read, await api.documentAct())) throw new Error('The binding changed since this circuit reading. Read circuits again before acting.');
+    return { target, expectedDocument: read };
   };
   const refresh = async () => {
     const panelNames = [...new Set(panels.split(',').map(name => name.trim()).filter(Boolean))];
     if (!panelNames.length) throw new Error('Enter at least one panel name before reading circuits.');
     const target = await api.target(); setBound(target);
-    const catalog = await api.read('revit.catalog.electrical-circuits.roster', { filter: { panelNames } });
-    const values = await api.do('script:@snowdon-circuits/src/Census.cs', { permissionMode: 'ReadOnly', timeoutSeconds: 60 });
+    const expectedDocument = await api.documentAct();
+    if (target.key !== expectedDocument.key) throw new Error('The binding changed. Read circuits again.');
+    const catalog = await api.read('revit.catalog.electrical-circuits.roster', { filter: { panelNames } }, expectedDocument);
+    const values = await api.do('script:@snowdon-circuits/src/Census.cs', { permissionMode: 'ReadOnly', timeoutSeconds: 60 }, expectedDocument);
     if (!values || values.error) throw new Error(values?.error || 'Circuit census returned no data.');
-    const current = await api.target();
-    if (current.key !== target.key) throw new Error('The binding changed during the reading. Read circuits again.');
-    await fire({ type: 'reading', reading: { v: SCHEMA_VERSION, panelNames, source: 'revit.catalog.electrical-circuits.roster + script:@snowdon-circuits/src/Census.cs', at: Date.now(), document: target, copyOnly: values.copyOnly, total: values.total, rows: adaptCircuits(catalog, values), issues: catalog.issues || [] } });
+    const current = await api.documentAct();
+    if (!api.sameDocumentAct(current, expectedDocument)) throw new Error('The binding changed during the reading. Read circuits again.');
+    await fire({ type: 'reading', reading: { v: SCHEMA_VERSION, panelNames, source: 'revit.catalog.electrical-circuits.roster + script:@snowdon-circuits/src/Census.cs', at: Date.now(), document: target, act: expectedDocument, copyOnly: values.copyOnly, total: values.total, rows: adaptCircuits(catalog, values), issues: catalog.issues || [] } });
   };
   const assertCopy = async () => {
-    const target = await assertTarget();
+    const { target, expectedDocument } = await assertTarget();
     if (!/copy|sandbox/i.test(target.title || '') || api.getState().reading?.copyOnly !== true) throw new Error('Wire changes are refused outside a disposable copy. Open a model whose title includes copy or sandbox, bind it, then read circuits.');
+    return expectedDocument;
   };
   const show = async row => {
-    await assertTarget();
+    const { expectedDocument } = await assertTarget();
     if (!row.elementIds.length) throw new Error('This circuit has no connected load or wire elements to show.');
-    const lens = await api.do('revit.context.lens', { elementIds: row.elementIds });
-    await api.do('revit.context.show-elements', { elementIds: row.elementIds, viewId: lens.viewId });
+    const lens = await api.do('revit.context.lens', { elementIds: row.elementIds }, expectedDocument);
+    await api.do('revit.context.show-elements', { elementIds: row.elementIds, viewId: lens.viewId }, expectedDocument);
+    return expectedDocument;
   };
   const select = row => {
     fire({ type: 'select', id: row.id });
@@ -70,40 +74,41 @@ function VoltageDrop() {
     });
   };
   const prepare = () => act('Reading wire evidence', async () => {
-    await assertCopy();
+    const expectedDocument = await assertCopy();
     if (!selected.wireParameter) throw new Error('The circuit has no Wire Size parameter. The override changes this calculation only.');
-    const answer = await api.do('revit.apply.parameter-values', { dryRun: true, edits: [{ elementId: selected.id, parameterId: selected.wireParameter.parameterId, value: input.size }] });
+    const answer = await api.do('revit.apply.parameter-values', { dryRun: true, edits: [{ elementId: selected.id, parameterId: selected.wireParameter.parameterId, value: input.size }] }, expectedDocument);
     const evidence = answer.results?.[0]?.current;
     if (!evidence) throw new Error(answer.results?.[0]?.error || 'Revit did not return exact wire evidence.');
-    await fire({ type: 'proposal', proposal: wireProposal(selected, input.size, evidence) });
+    await fire({ type: 'proposal', proposal: { ...wireProposal(selected, input.size, evidence), act: expectedDocument } });
   });
   const approve = () => act('Applying approved wire change', async () => {
     const proposal = api.getState().proposal;
-    await assertCopy();
+    const expectedDocument = await assertCopy();
     if (!proposal || proposal.circuitId !== api.getState().selectedId) throw new Error('Prepare the selected circuit proposal again.');
     if (proposal.blocked || !proposal.input) throw new Error(proposal.blocked || 'This proposal has no executable change.');
-    const receipt = await api.do(proposal.key, proposal.input);
+    if (!api.sameDocumentAct(expectedDocument, proposal.act)) throw new Error('Prepare the wire proposal again for this opening.');
+    const receipt = await api.do(proposal.key, proposal.input, proposal.act);
     if (receipt.applied !== 1) throw new Error(receipt.results?.[0]?.error || 'Revit did not apply the conductor change.');
     await refresh();
     await fire({ type: 'receipt', receipt: { at: Date.now(), ...receipt } });
   });
   const inspect = () => act('Inspecting selected circuit', async () => {
-    await show(selected);
-    const response = await api.do('script:@snowdon-circuits/src/InspectRun.cs', { permissionMode: 'ReadOnly', timeoutSeconds: 60 });
+    const expectedDocument = await show(selected);
+    const response = await api.do('script:@snowdon-circuits/src/InspectRun.cs', { permissionMode: 'ReadOnly', timeoutSeconds: 60 }, expectedDocument);
     setInspection({ source: 'script:@snowdon-circuits/src/InspectRun.cs', at: Date.now(), rows: response });
     set('tab', 'trace');
   });
   const capture = () => act('Capturing selected circuit', async () => {
-    await assertTarget();
-    const lens = await api.do('revit.context.lens', { elementIds: selected.elementIds, paddingFeet: 8 });
+    const { expectedDocument } = await assertTarget();
+    const lens = await api.do('revit.context.lens', { elementIds: selected.elementIds, paddingFeet: 8 }, expectedDocument);
     // Export the padded lens as configured. Focus would crop the tiny load again and lose its context.
-    const response = await api.read('revit.context.view-image', { target: { id: lens.viewId }, pixelSize: 2000 });
+    const response = await api.read('revit.context.view-image', { target: { id: lens.viewId }, pixelSize: 2000 }, expectedDocument);
     const url = response.captureUrl || response.imageUrl;
     if (!url) throw new Error('The circuit lens image was not kept by the host.');
     const image = { url, sha: (url.match(/([a-f0-9]{64})/i) || [])[1] || null, at: Date.now(), viewId: lens.viewId, viewName: lens.viewName, registration: response.registration || null };
-    const current = await api.target();
+    const current = await api.documentAct();
     const read = api.getState().reading.document;
-    if (current.key !== read.key) throw new Error('The binding changed while capturing. Capture the circuit again.');
+    if (!api.sameDocumentAct(current, expectedDocument)) throw new Error('The binding changed while capturing. Capture the circuit again.');
     const captured = { ...image, document: read, circuitId: selected.id, panel: selected.panel, number: selected.number };
     setPicture(captured); api.onCapture?.(captured);
   });
