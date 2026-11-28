@@ -90,7 +90,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         var n = fixture.Read().Reuse!.Appended;
         var first = fixture.Read();
         // As Scene does: one partition keeps its pack open across captures while another link's partition builds.
-        using (first.Store!.Open()) {
+        using (first.Store!.Open(_ => null, _ => false)) { // a holder: a link pack opens only witnessed; this one samples nothing
             var second = fixture.Read();
             Assert.That((second.Reuse!.Held, second.Reuse.Hits, second.Reuse.Appended), Is.EqualTo((false, n, 0)), "Held means another process, never another link of this one.");
             fixture.AssertFresh(second);
