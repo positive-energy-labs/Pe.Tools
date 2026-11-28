@@ -75,11 +75,7 @@ export function shellTimelineLogFact(
   );
 }
 
-/** One session as the engine holds it now, with the documents its thread and root thread target. */
-export type PeaSession = {
-  view: Pick<SessionView, "ref" | "title" | "runs">;
-  targets: readonly DocumentKey[];
-};
+type PeaSession = { view: Pick<SessionView, "ref" | "title" | "runs"> };
 /**
  * The engine's sessions, bound after it starts. The engine is the one record of runs: this reads its
  * views and keeps nothing of its own, so the lane is empty while no engine is bound.
@@ -196,13 +192,14 @@ export function projectShellTimeline(
       });
     }
   }
-  for (const { view, targets } of sessions) {
-    // ponytail: the thread's current targets place all its runs, including runs sent before the
-    // targets changed. Per-run send targets are the upgrade if that misplaces rows.
-    const targeted = targets.includes(document);
+  for (const { view } of sessions) {
     for (const [index, run] of view.runs.entries()) {
       // A queued run has no start, so it has no span yet.
-      if (!run.startedAt || !(targeted || receiptRuns.has(runKey(run.ref)))) continue;
+      if (
+        !run.startedAt ||
+        !(run.documentKeys?.includes(document) || receiptRuns.has(runKey(run.ref)))
+      )
+        continue;
       events.push({
         kind: "pea-run",
         lane: "pea",

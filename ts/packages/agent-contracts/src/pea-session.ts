@@ -168,6 +168,7 @@ export const SessionView = Schema.Struct({
     Schema.Struct({
       ref: RunRef,
       phase: RunPhase,
+      documentKeys: optional(Schema.Array(Schema.NonEmptyString)),
       startedAt: optional(DateTime),
       endedAt: optional(DateTime),
       reason: optional(Schema.String),

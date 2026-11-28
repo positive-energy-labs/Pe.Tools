@@ -123,22 +123,20 @@ const sessionRow = (thread: ShellThread, snoozedUntil: DateTime.Utc | undefined)
 const byId = <T extends { readonly id: string }>(records: readonly T[]) =>
   new Map(records.map((record) => [record.id, record]));
 
+const contextOf = (source: Pick<Message, "context"> | undefined) => {
+  for (const candidate of source?.context?.records ?? []) {
+    const record = Schema.decodeUnknownOption(Wire.ContextRecord)(candidate);
+    if (record._tag === "Some") return record.value.payload;
+  }
+};
+
 const draftOf = (source: Pick<TurnItem, "text" | "attachments" | "context">) => {
   const stored = source.attachments ?? [];
-  for (const candidate of source.context?.records ?? []) {
-    const record = Schema.decodeUnknownOption(Wire.ContextRecord)(candidate);
-    if (record._tag === "None") continue;
-    const { assetRefs, ...context } = record.value.payload;
-    return {
-      text: source.text ?? "",
-      attachments: assetRefs?.length === stored.length ? assetRefs : stored.map(({ id }) => id),
-      context,
-    };
-  }
+  const { assetRefs, ...context } = contextOf(source) ?? {};
   return {
     text: source.text ?? "",
-    attachments: stored.map(({ id }) => id),
-    context: {},
+    attachments: assetRefs?.length === stored.length ? assetRefs : stored.map(({ id }) => id),
+    context,
   };
 };
 
@@ -521,12 +519,17 @@ export class ThreadView {
         provider: this.provider?.driver ?? modelSelection.instanceId,
         model: modelSelection.model,
       },
-      runs: runs.map((run) => ({
-        ref: runRef(ref, run.id),
-        phase: phase(run.status),
-        ...(run.startedAt ? { startedAt: run.startedAt } : {}),
-        ...(run.completedAt ? { endedAt: run.completedAt } : {}),
-      })),
+      runs: runs.map((run) => {
+        // The original user message is also available by id when its turn item is hidden.
+        const targets = contextOf(this.messages.get(run.userMessageId))?.targets;
+        return {
+          ref: runRef(ref, run.id),
+          phase: phase(run.status),
+          ...(targets?.length ? { documentKeys: targets.map(({ request }) => request.key) } : {}),
+          ...(run.startedAt ? { startedAt: run.startedAt } : {}),
+          ...(run.completedAt ? { endedAt: run.completedAt } : {}),
+        };
+      }),
       delivery: this.delivery,
       queueHeld: runs.some((run) => run.status === "queued" && run.queueHeld === true),
       queue: runs

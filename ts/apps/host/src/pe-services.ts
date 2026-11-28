@@ -171,14 +171,7 @@ function* hostPeRoutes(
   const roster = () => rows;
   const sessionViews = new Map<SessionRef, SessionView>();
   const version = new Map<SessionRef, number>();
-  const headDocuments = (ref: SessionRef) =>
-    sessions.heads.read(ref).targets.map(({ request }) => request.key);
-  hostWork?.peaSessions?.bind(() =>
-    [...sessionViews.values()].map((view) => ({
-      view,
-      targets: [...headDocuments(view.ref), ...headDocuments(view.lineage.root)],
-    })),
-  );
+  hostWork?.peaSessions?.bind(() => [...sessionViews.values()].map((view) => ({ view })));
   const sessionUnavailable = () =>
     new InvalidRead({
       problem: "session.unavailable",
@@ -405,8 +398,6 @@ function* hostPeRoutes(
         }) ?? (() => {}),
         sessions.subscribe(() => {
           headInput = {};
-          // A changed head moves a session's runs between document Timelines.
-          hostWork?.peaSessions?.changed();
           changed();
         }),
         routes.workspace.subscribeUncaptured(readWorks),

@@ -960,13 +960,14 @@ effectTest(
               expect((yield* settings.read()).values[path]).toBe(value);
             }
             yield* activateFixture(engine, binaryPath);
-            const send = (text: string, session?: SessionRef) =>
+            const timelineDocument = documentKeySchema.parse("timeline-model");
+            const send = (text: string, session: SessionRef) =>
               act(engine, "agent-session.send", {
                 draftRevision: crypto.randomUUID(),
                 text,
                 session,
                 attachments: [],
-                context: {},
+                context: { targets: [{ request: { kind: "document", key: timelineDocument } }] },
                 mode: "auto",
               }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)));
             const staged = yield* act(engine, "agent-session.stage-asset", {
@@ -1146,12 +1147,11 @@ effectTest(
               return phase === "interrupted" || phase === "cancelled";
             });
             // The Timeline's Pea lane reads this same view: the stopped run is a span, not a success.
-            const timelineDocument = documentKeySchema.parse("timeline-model");
             const stoppedRow = projectShellTimeline(
               timelineDocument,
               [],
               [],
-              [{ view: stopped, targets: [timelineDocument] }],
+              [{ view: stopped }],
             ).events.find((event) => event.kind === "pea-run" && event.run.turn === run.turn);
             expect(stoppedRow).toMatchObject({
               run,
