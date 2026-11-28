@@ -7,7 +7,7 @@ const optional = Schema.optionalKey;
 const date = Schema.DateTimeUtcFromString;
 const ordinal = Schema.Int;
 const NativeRef = Schema.Struct({ driver: id, nativeId: nullableId });
-const status = Schema.Union([RunPhase, Schema.Literals(["preparing", "rolled_back"])]);
+const status = Schema.Union([RunPhase, Schema.Literal("preparing")]);
 const itemStatus = Schema.Literals([
   "idle",
   "pending",

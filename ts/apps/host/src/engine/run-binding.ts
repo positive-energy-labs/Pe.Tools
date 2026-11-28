@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { RunRef } from "@pe/agent-contracts";
+import type { RunPhase } from "@pe/agent-contracts/pea-session";
 import type { T3ContextRequest } from "@pe/mcps/server";
 import { Deferred, Effect, FiberSet, Option } from "effect";
 import {
@@ -10,15 +11,6 @@ import {
 } from "../control.ts";
 import { RunRegistry } from "../run-registry.ts";
 
-type Phase =
-  | "queued"
-  | "starting"
-  | "running"
-  | "waiting"
-  | "completed"
-  | "interrupted"
-  | "failed"
-  | "cancelled";
 type CodexTurn = { readonly thread: string; readonly turn: string };
 export type RunBindingEvent =
   | { readonly kind: "thread-lineage"; readonly thread: string; readonly parent: RunRef | null }
@@ -40,7 +32,7 @@ export type RunBindingEvent =
   | {
       readonly kind: "run";
       readonly ref: RunRef;
-      readonly phase: Phase;
+      readonly phase: RunPhase;
       /** The provider thread and turn pair from the attempt belonging to this exact run. */
       readonly codex?: CodexTurn;
       readonly providerTurnId?: string;
@@ -52,11 +44,12 @@ export interface RunBindingFeed {
 }
 
 const key = (ref: RunRef | CodexTurn) => JSON.stringify([ref.thread, ref.turn]);
-const closed: Partial<Record<Phase, "completed" | "failed" | "stopped">> = {
+const closed: Partial<Record<RunPhase, "completed" | "failed" | "stopped">> = {
   completed: "completed",
   failed: "failed",
   interrupted: "stopped",
   cancelled: "stopped",
+  rolled_back: "stopped",
 };
 const refused = (code: T3ContextRefused["code"], detail: string) =>
   new T3ContextRefused({ code, detail });
@@ -79,7 +72,7 @@ export const attachRunBinding = Effect.fn("T3.attachRunBinding")(function* (
       .digest("base64url");
   const lineage = new Map<string, RunRef | null>();
   const deleted = new Set<string>();
-  const phases = new Map<string, Phase>();
+  const phases = new Map<string, RunPhase>();
   const codex = new Map<string, RunRef | null>();
   const codexProviderTurns = new Map<string, RunRef | null>();
   const codexChildren = new Map<string, RunRef | null>();

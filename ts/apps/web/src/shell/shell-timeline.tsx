@@ -69,6 +69,7 @@ const peaGlyphs = {
   interrupted: [Pause, "Pea interrupted"],
   failed: [TriangleAlert, "Pea failed"],
   cancelled: [CircleStop, "Pea cancelled"],
+  rolled_back: [RotateCcw, "Pea rewound"],
   unknown: [CircleHelp, "Pea status unknown"],
 } satisfies Record<PeaRun["phase"], readonly [LucideIcon, string]>;
 /** A run's span in words: the mark sits at its start. */

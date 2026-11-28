@@ -164,7 +164,7 @@ test("the band renders every host occurrence, with actor details and typed run a
         source: { owner: "thread", id: "thread", revision: index },
         run: { thread: "thread", turn: `turn-${index}` },
         phase,
-        endedAt: phase === "running" || phase === "unknown" ? null : at + 65_000,
+        endedAt: ["running", "rolled_back", "unknown"].includes(phase) ? null : at + 65_000,
         label: `Session ${phase}`,
       }),
     ),
@@ -256,6 +256,7 @@ test("the band renders every host occurrence, with actor details and typed run a
   expect(pea.getByLabelText(/Pea finished · Session completed/)).toBeTruthy();
   expect(pea.getByLabelText(/Pea running · Session running.*still open/)).toBeTruthy();
   expect(pea.getByLabelText(/Pea status unknown · Session unknown.*end unknown/)).toBeTruthy();
+  expect(pea.getByLabelText(/Pea rewound · Session rolled_back.*end unknown/)).toBeTruthy();
   act(() => first.focus());
   expect((await screen.findByRole("tooltip")).textContent).toContain("Recorded occurrence");
   act(() => second.focus());

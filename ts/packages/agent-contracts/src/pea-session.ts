@@ -19,6 +19,7 @@ export const RunPhase = Schema.Literals([
   "interrupted",
   "failed",
   "cancelled",
+  "rolled_back",
 ]);
 export type RunPhase = typeof RunPhase.Type;
 export const isActiveRun = (phase: string) =>

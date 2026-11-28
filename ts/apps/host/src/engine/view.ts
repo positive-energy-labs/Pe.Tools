@@ -2,6 +2,7 @@ import { DateTime, Effect, Schema } from "effect";
 import {
   CallRef,
   ItemRef,
+  isActiveRun,
   MessageRef,
   QueuedRef,
   type Delivery,
@@ -21,10 +22,8 @@ type Run = typeof Wire.Run.Type;
 type TurnItem = typeof Wire.TurnItem.Type;
 type Message = typeof Wire.Message.Type;
 
-export const phase = (status: Run["status"]) =>
-  status === "preparing" ? "starting" : status === "rolled_back" ? "interrupted" : status;
-const active = (status: Run["status"]) =>
-  status === "preparing" || status === "starting" || status === "running" || status === "waiting";
+export const phase = (status: Run["status"]) => (status === "preparing" ? "starting" : status);
+const active = (status: Run["status"]) => status === "preparing" || isActiveRun(status);
 const runRef = (thread: SessionRef, turn: string): RunRef => ({ thread, turn });
 const childKind = (origin: typeof Wire.Subagent.Type.origin) =>
   origin === "app_owned" ? ("delegated" as const) : ("subagent" as const);
@@ -527,7 +526,8 @@ export class ThreadView {
           phase: phase(run.status),
           ...(targets?.length ? { documentKeys: targets.map(({ request }) => request.key) } : {}),
           ...(run.startedAt ? { startedAt: run.startedAt } : {}),
-          ...(run.completedAt ? { endedAt: run.completedAt } : {}),
+          // T3 v0.1.13 replaces completedAt with the rewind time when it rolls a run back.
+          ...(run.completedAt && run.status !== "rolled_back" ? { endedAt: run.completedAt } : {}),
         };
       }),
       delivery: this.delivery,
