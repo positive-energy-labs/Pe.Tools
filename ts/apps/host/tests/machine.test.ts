@@ -352,7 +352,9 @@ function acquiring(process: { pid: number; processStartUtc: string }): ActionRec
     input: { source: "C:/Tower.rvt", into: { start } },
     steps: [
       step("instances.open.start", { session: { process } }),
-      step("instances.open", { document: { openId: "product-id", path: work } }),
+      step("instances.open", {
+        document: { key: productKey, fence: productFence, path: work },
+      }),
     ],
     prepared: { state: "ready", value: { target: null, acquisition: intent } },
     recovery: [],

@@ -1,3 +1,4 @@
+import { cliFence } from "./sdk-document-identity.ts";
 import { execFile } from "node:child_process";
 import { readdir } from "node:fs/promises";
 import { join, win32 } from "node:path";
@@ -15,7 +16,6 @@ import {
   documentKeySchema,
   documentLineageEventSchema,
   keptMachineLegAt,
-  openFenceSchema,
 } from "@pe/agent-contracts";
 import { inputClock, type ClockStamp } from "@pe/runtime";
 import type {
@@ -52,7 +52,7 @@ import type { RevitBridge } from "@pe/host-internal/bridge";
 import { unreadLeg, type UpdateReader } from "./update-reader.ts";
 import type { ActionJournal } from "./action-journal.ts";
 import {
-  acquiredOpenIds,
+  acquiredDocuments,
   foldAcquisitions,
   heldProcess,
   processWhose,
@@ -152,7 +152,7 @@ function withAccess(
             !!document.fence &&
             sameOpenFence(lifetime.fence, document.fence),
         );
-        const acquisition = acquired.get(document.openId);
+        const acquisition = document.key ? acquired.get(document.key) : undefined;
         const access: MachineAccess = acquisition
           ? { kind: "pea", acquisition }
           : held
@@ -692,11 +692,11 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
             ? withAccess(
                 attachment,
                 allowed && process
-                  ? acquiredOpenIds(
+                  ? acquiredDocuments(
                       acquisitions,
                       process,
                       held?.value ?? null,
-                      attachment.documents?.map((doc) => doc.openId) ?? [],
+                      attachment.documents ?? [],
                     )
                   : new Map(),
                 allowed ? heldTargets : [],
@@ -817,11 +817,11 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
         attachment: socket
           ? withAccess(
               socket,
-              acquiredOpenIds(
+              acquiredDocuments(
                 foldAcquisitions(receipts),
                 row.process,
                 documents,
-                socket.documents?.map((doc) => doc.openId) ?? [],
+                socket.documents ?? [],
               ),
               sources.targets.targets(),
             )
@@ -1083,17 +1083,6 @@ const sdk = Effect.fn("machine.sdk")(function* <A>(args: string[], acceptedExitC
 
 const unreadable = (message: string) => new MachineReadFailed({ message });
 
-// The CLI envelope (beta.226 on) keeps CLR property names on the nested identity records.
-// Decode those wire records before publishing the camelCase identity shared with the bridge.
-const cliFence = z
-  .strictObject({ IncarnationId: z.string(), OpenId: z.string(), KeyEpoch: z.number() })
-  .transform(({ IncarnationId, OpenId, KeyEpoch }) => ({
-    incarnationId: IncarnationId,
-    openId: OpenId,
-    keyEpoch: KeyEpoch,
-  }))
-  .pipe(openFenceSchema)
-  .nullable();
 // beta.227: the stamp replaces top-level `isModified`. The CLI writes CLR names; the SDK's TS contract
 // advertises camelCase. Either decodes. Absent or unreadable is null, an unread stamp: the row stays,
 // and every guard counts null as modified (fail closed).

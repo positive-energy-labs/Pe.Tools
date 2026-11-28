@@ -9,7 +9,7 @@ import { readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { instancesLaunchSchema } from "@pe/agent-contracts";
-import { acquiredOpenIds, foldAcquisitions, planAcquisition } from "../src/acquisition.ts";
+import { acquiredDocuments, foldAcquisitions, planAcquisition } from "../src/acquisition.ts";
 import { downloadCloudVersion } from "../src/cloud-version.ts";
 import { bindCommandRuntime } from "../src/command-registry.ts";
 import { Effect } from "effect";
@@ -197,7 +197,7 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
     ]);
     expect(args).not.toContain("--unsynced");
     expect(args[2]).not.toContain("cld:");
-    return replay("doc-open", { result: { document: { path: args[2], openId: "e".repeat(32) } } });
+    return replay("doc-open", { result: { document: { path: args[2], ...cloudAct } } });
   };
   const bridge = detachedBridge();
   bindCommandRuntime(
@@ -251,11 +251,10 @@ test("recorded SDK envelopes: only the downloaded local work file crosses the ac
   const native = { openId: "e".repeat(32), isWorkshared: false, isDetached: true };
   for (const isCloud of [null, true, undefined])
     expect(
-      acquiredOpenIds(acquisitions, row.process, [{ ...native, isCloud }], [native.openId]).size,
+      acquiredDocuments(acquisitions, row.process, [{ ...native, isCloud }], [cloudAct]).size,
     ).toBe(0);
   expect(
-    acquiredOpenIds(acquisitions, row.process, [{ ...native, isCloud: false }], [native.openId])
-      .size,
+    acquiredDocuments(acquisitions, row.process, [{ ...native, isCloud: false }], [cloudAct]).size,
   ).toBe(1);
 });
 test("version acquisition never substitutes a reload, a template, a local source, or unverified links", () => {
@@ -280,3 +279,8 @@ test("version acquisition never substitutes a reload, a template, a local source
       ),
     ).toThrow();
 });
+
+const cloudAct = {
+  key: fixtureDocumentKey("version-copy"),
+  fence: fixtureFence({ openId: "e".repeat(32) }),
+};

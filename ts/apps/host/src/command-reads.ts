@@ -8,6 +8,7 @@ import { assertFresh, assertSealed } from "./document-marks.ts";
 import { readOriginalProcess } from "./native-receipts.ts";
 import { readMember, readMemberPod } from "./settings.ts";
 import { captureDirectory, listPackages } from "./packages.ts";
+import { documentCensus } from "./sdk-document-identity.ts";
 import { readMachineSession, withinLifecycleCensus } from "./machine.ts";
 import { onePackage, type AdmittedPackage } from "./packages.ts";
 import { join } from "node:path";
@@ -246,14 +247,14 @@ export function commandResources(
           if (dependency.probe.process) {
             const session = await readMachineSession(dependency.probe.process);
             if (!session.documents) throw Error("SDK document census unavailable");
-            return session.documents.map((doc) => doc.openId).sort();
+            return documentCensus(session.attachment?.documents ?? session.documents);
           }
           const session = await runPods(
             deps,
             SdkSession.resolve(bridge, { session: dependency.probe.session }),
           );
           if (!session.state) throw Error("Document census unavailable");
-          return session.state.openDocuments.map((doc) => doc.openId).sort();
+          return documentCensus(session.state.openDocuments);
         }
         case "directory":
           return directorySnapshot(await captureDirectory(dependency.probe.path));

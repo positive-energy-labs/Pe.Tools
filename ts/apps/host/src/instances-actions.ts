@@ -9,8 +9,6 @@ import {
   type NativeProcess,
   launchUnsynced,
   type SdkSessionSelection,
-  documentActTargetSchema,
-  sameOpenFence,
   type DocumentActTarget,
   type Basis,
 } from "@pe/agent-contracts";
@@ -72,6 +70,7 @@ import {
   foldAcquisitions,
   heldProcess,
   planAcquisition,
+  sameDocumentAct,
   unindependent,
   type Acquisition,
   type AcquisitionIntent,
@@ -79,13 +78,14 @@ import {
 
 import { resolveStartProject } from "./session-route.ts";
 import {
+  cliStamp,
   hostMachineFace,
   type AttachmentRead,
-  cliStamp,
   readMachineSession,
   receiptProcessOf,
   withinLifecycleCensus,
 } from "./machine.ts";
+import { documentCensus } from "./sdk-document-identity.ts";
 import { downloadCloudVersion } from "./cloud-version.ts";
 import {
   readSdk,
@@ -349,10 +349,8 @@ function processGone(
  * The row an act names: its key at that exact open lifetime (ADR 0060). A row that reopened the
  * same key has another fence and is not it, so a stale close or save finds nothing to act on.
  */
-const actsOn =
-  (act: DocumentActTarget) =>
-  (doc: { key?: string | null; fence?: DocumentActTarget["fence"] | null }) =>
-    doc.key === act.key && !!doc.fence && sameOpenFence(doc.fence, act.fence);
+const actsOn = (act: DocumentActTarget) => (doc: Parameters<typeof sameDocumentAct>[1]) =>
+  sameDocumentAct(act, doc);
 
 /** Resolve an act fleet-wide, then assert the selected process and the admitted fence. */
 function assertLifecycleAct(
@@ -446,18 +444,17 @@ async function observeLifecycle(
         .filter((doc) => !document || actsOn(document)(doc))
         .flatMap((doc) => (doc.key ? [{ kind: "document" as const, key: doc.key }] : [])),
     );
-    consumes.push(
-      {
-        kind: "incarnation",
-        probe: { target: ctx.admission.target, process: target.process },
-        expected: true,
-      },
-      {
+    consumes.push({
+      kind: "incarnation",
+      probe: { target: ctx.admission.target, process: target.process },
+      expected: true,
+    });
+    if (!document)
+      consumes.push({
         kind: "census",
         probe: { session, process: target.process },
-        expected: census.documents.flatMap((doc) => (doc.openId ? [doc.openId] : [])).sort(),
-      },
-    );
+        expected: documentCensus(attached?.documents ?? census.documents),
+      });
     if (ctx.caller.kind !== "human") {
       const held = heldProcess(foldAcquisitions(ctx.read.receipts()), target.process);
       if (held) basis = { kind: "acquisition", id: held.id, scope: { kind: "process", session } };
@@ -581,8 +578,8 @@ function controlRun(
   ctx: CommandContext,
   execution: ActionExecution,
   read: SdkReceiptReader,
-  document?: DocumentActTarget,
   argv: (session: Effect.Success<ReturnType<typeof controlledRequest>>) => readonly string[],
+  document?: DocumentActTarget,
 ) {
   return Effect.gen(function* () {
     const { target } = execution.prepared as z.infer<typeof controlledPreparedSchema>;
@@ -592,9 +589,9 @@ function controlRun(
       ctx.admission.key,
       { expectSession: session.expectSession, argv: argv(session), document },
       read,
+      { process: target.process },
       false,
       document && beforeDocumentSend(target.process, document),
-      { process: target.process },
     );
     yield* physicalEffects(execution, result);
     return result;
@@ -934,7 +931,8 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
         const artifactOf = foldAcquisitions(ctx.read.receipts()).find(
           (each) =>
             each.state === "held" &&
-            each.document?.sdkOpenId === ctx.admission.input.document.fence.openId &&
+            each.document &&
+            sameDocumentAct(each.document.act, ctx.admission.input.document) &&
             each.document.process.pid === ctx.admission.input.session.process.pid &&
             each.document.process.processStartUtc ===
               ctx.admission.input.session.process.processStartUtc,
@@ -1139,26 +1137,21 @@ function handoverCommand(read: SdkReceiptReader) {
           "acquisition.unproven",
         );
       });
+      const lifetime = document.act;
+      assertLifecycleAct(row.roster, document.process, lifetime);
       const product = row.attachment?.documents?.find(
-        (doc) => doc.access.kind === "pea" && doc.access.acquisition === id,
+        (doc) =>
+          sameDocumentAct(lifetime, doc) &&
+          doc.access.kind === "pea" &&
+          doc.access.acquisition === id,
       );
       if (!product) {
-        const sdk = row.documents?.filter((doc) => doc.openId === document.sdkOpenId) ?? [];
+        const sdk = row.documents?.filter((doc) => doc.openId === lifetime.fence.openId) ?? [];
         throw refused(
           `Acquisition '${id}' ${sdk.length !== 1 ? `has ${sdk.length} SDK documents with its openId in its process now.` : `joins no single independent product document: ${unindependent(sdk[0]!) ?? "no product join"}.`}`,
           "acquisition.unproven",
         );
       }
-      // The handover acts on the acquired document's exact open lifetime, as the roster holds it now.
-      const lifetime = documentActTargetSchema.safeParse({
-        key: product.key,
-        fence: product.fence,
-      }).data;
-      if (!lifetime)
-        throw refused(
-          `Acquisition '${id}' has no document key and fence on the roster yet.`,
-          "acquisition.unproven",
-        );
       const basis: Basis =
         ctx.caller.kind === "human"
           ? { kind: "human" }
@@ -1188,7 +1181,8 @@ function handoverCommand(read: SdkReceiptReader) {
       Effect.gen(function* () {
         const { target, acquired } = execution.prepared;
         const id = ctx.admission.input.acquisition;
-        const sdkOpenId = acquired.document!.sdkOpenId;
+        const document = acquired.document!.act;
+        const sdkOpenId = document.fence.openId;
         const expectSession = target!.expectSession!;
         const intent = acquired.intent.document!;
         const detached = "detach" in intent.origin && intent.origin.detach;
@@ -1197,6 +1191,7 @@ function handoverCommand(read: SdkReceiptReader) {
           io(() => reserveFolder(acquired.intent.root, folder)),
         );
         const save: StepInput = {
+          document,
           expectSession,
           argv: docSaveArgv({
             doc: sdkOpenId,
@@ -1209,9 +1204,15 @@ function handoverCommand(read: SdkReceiptReader) {
             expectDoc: sdkOpenId,
           }),
         };
-        yield* runSdk(execution, "instances.handover.save", save, read, {
-          process: target!.process,
-        });
+        yield* runSdk(
+          execution,
+          "instances.handover.save",
+          save,
+          read,
+          { process: target!.process },
+          false,
+          beforeDocumentSend(target!.process, document),
+        );
         return yield* execution.step(
           "file",
           "acquisition.handover",
@@ -1261,10 +1262,13 @@ function cleanupCommand(read: SdkReceiptReader, peaWork: string) {
         const target = await releaseTarget(acquired, read);
         const open = target
           ? (await listDocuments(target.selection, target.process, read)).find(
-              (doc) => doc.openId === acquired.document!.sdkOpenId,
+              (doc) => doc.openId === acquired.document!.act.fence.openId,
             )
           : undefined;
-        if (open) guardDiscard(ctx.caller, [open], "cleanup");
+        if (open) {
+          await beforeDocumentSend(target!.process, acquired.document.act)();
+          guardDiscard(ctx.caller, [open], "cleanup");
+        }
       }
       return {
         refinement: { basis: releaseBasis(ctx, id) },
@@ -1286,7 +1290,16 @@ function cleanupCommand(read: SdkReceiptReader, peaWork: string) {
             target && acquired.document
               ? await listDocuments(target.selection, target.process, read)
               : [];
-          const held = listed.find((doc) => doc.openId === acquired.document?.sdkOpenId);
+          const act = acquired.document?.act;
+          const held = listed.find((doc) => doc.openId === act?.fence.openId);
+          if (act && target) {
+            const roster = await hostMachineFace.roster();
+            if (
+              held ||
+              roster.some((socket) => socket.documents?.some((doc) => doc.key === act.key))
+            )
+              assertLifecycleAct(roster, target.process, act);
+          }
           const origin = acquired.intent.document?.origin;
           const saved = acquired.handover ? acquired.handover.work : acquired.baseline;
           const changed =
@@ -1315,31 +1328,38 @@ function cleanupCommand(read: SdkReceiptReader, peaWork: string) {
       Effect.gen(function* () {
         const { target, open, acquired, removals } = execution.prepared;
         const { acquisition: id, unsaved } = ctx.admission.input;
-        const sdkOpenId = acquired.document?.sdkOpenId;
+        const document = acquired.document?.act;
         const expectSession = target?.expectSession ?? undefined;
         const outcome = {
           acquisition: id,
-          closed: null as string | null,
+          closed: null as DocumentActTarget["key"] | null,
           removed: [] as string[],
           kept: [] as string[],
           stopped: null as { pid: number; processStartUtc: string } | null,
         };
-        if (open) {
+        if (open && target && document) {
           const close: StepInput = {
+            document,
             expectSession,
             argv: docCloseArgv({
-              doc: sdkOpenId,
+              doc: document.fence.openId,
               ...target!.selection,
               unsaved: unsaved!,
               requestId: REQUEST_ID,
               expectSession,
-              expectDoc: sdkOpenId,
+              expectDoc: document.fence.openId,
             }),
           };
-          yield* runSdk(execution, "instances.cleanup.close", close, read, {
-            process: target!.process,
-          });
-          outcome.closed = sdkOpenId!;
+          yield* runSdk(
+            execution,
+            "instances.cleanup.close",
+            close,
+            read,
+            { process: target.process },
+            false,
+            beforeDocumentSend(target.process, document),
+          );
+          outcome.closed = document.key;
         }
         for (const path of removals) {
           const removed = yield* execution.step("file", "acquisition.remove", { to: path }, () =>

@@ -1,5 +1,5 @@
 import { sameReceiptWork } from "./receipt-work.ts";
-import { documentKeySchema } from "./document-key.ts";
+import { documentActTargetSchema, documentKeySchema } from "./document-key.ts";
 import type { retainedConsumedSchema, retainedRefusalSchema } from "./receipt-evidence.ts";
 import { blobRefSchema } from "./blob-ref.ts";
 import { z } from "zod";
@@ -103,7 +103,7 @@ export const consumedSchema = z.discriminatedUnion("kind", [
   observed(
     "census",
     { session: z.string(), process: nativeProcessSchema.optional() },
-    z.array(z.string()),
+    z.array(documentActTargetSchema),
   ),
   observed("directory", { path: z.string() }, directorySnapshotSchema),
   observed(
