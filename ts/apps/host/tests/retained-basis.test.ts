@@ -837,6 +837,44 @@ test("a fresh roster reader can reacquire after the Revit queue recovers and Sav
   }
 });
 
+test("a same-key reopen acquires a fresh retained body after close", async () => {
+  const owner = new RetainedReadings();
+  const subject = retainedCallSubject(input);
+  const acquire = (id: string, on = fence) =>
+    run(
+      owner.read(
+        subject,
+        Effect.succeed({
+          value,
+          nativeRequestId: id,
+          target: {
+            session: "bridge-a",
+            document: row.address,
+            documentKey: ref,
+            ranOn: { key: ref, fence: on },
+          },
+        }),
+      ),
+    );
+  await expect(acquire("before-close")).resolves.toMatchObject({ reused: false });
+  owner.changed({
+    sessionId: "bridge-a",
+    kind: "state-sync",
+    documents: [],
+    closedDocuments: [ref],
+  });
+  owner.changed({
+    sessionId: "bridge-a",
+    kind: "state-sync",
+    documents: [ref],
+    openedDocuments: [ref],
+  });
+  await expect(acquire("after-reopen", { ...fence, openId: "new-open" })).resolves.toMatchObject({
+    nativeRequestId: "after-reopen",
+    reused: false,
+  });
+});
+
 test("invalidation during deferred basis capture fences ready publication", async () => {
   const owner = new RetainedReadings({ entries: 2, bytes: 1_000_000, idleMs: 1000 });
   const gate = Promise.withResolvers<void>();

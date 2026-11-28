@@ -18,6 +18,7 @@ import {
   admittedRouteEntries,
   addressSchema,
   documentKeySchema,
+  sameOpenFence,
   type DocumentKey,
 } from "@pe/agent-contracts";
 import { linkedCatalog } from "@pe/mcps/product-catalog";
@@ -81,6 +82,22 @@ export function commandLeafRefusal(
 
 const rosterKeys = (state: Pick<BridgeStateSnapshot, "openDocuments">) =>
   state.openDocuments.flatMap((row) => documentKeySchema.safeParse(row.key).data ?? []);
+function removedLifetimes(from: BridgeStateSnapshot, to: BridgeStateSnapshot) {
+  return rosterKeys({
+    openDocuments: from.openDocuments.filter(
+      (before) =>
+        !to.openDocuments.some(
+          (after) =>
+            after.key === before.key &&
+            after.openId === before.openId &&
+            (before.fence && after.fence
+              ? sameOpenFence(before.fence, after.fence)
+              : before.fence == null && after.fence == null),
+        ),
+    ),
+  });
+}
+
 /**
  * wave C: wire still carries openId. The invalidation event names changed opens by id; they are
  * joined to this session's roster here, and every reader past this frame sees keys only. An
@@ -467,13 +484,8 @@ export const RevitBridgeLive = Layer.effect(
                 sessionId: session.sessionId,
                 kind: "state-sync",
                 documents: rosterKeys(nextState),
-                // A lifetime that left the roster closed its key, even when a reopen holds it now.
-                closedDocuments: rosterKeys({
-                  openDocuments: prevState.openDocuments.filter(
-                    (before) =>
-                      !nextState.openDocuments.some((after) => after.openId === before.openId),
-                  ),
-                }),
+                closedDocuments: removedLifetimes(prevState, nextState),
+                openedDocuments: removedLifetimes(nextState, prevState),
                 docTitle: nextState.activeDocumentTitle ?? null,
                 ...(prevState.activeDocumentKey !== nextState.activeDocumentKey
                   ? { docChanged: true, prevDocTitle: prevState.activeDocumentTitle ?? null }

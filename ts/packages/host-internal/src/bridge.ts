@@ -70,6 +70,8 @@ export type HostBridgeEvent = {
   readonly documents?: readonly DocumentKey[];
   /** state-sync only: keys whose open lifetime ended since the previous roster. A reopen counts. */
   readonly closedDocuments?: readonly DocumentKey[];
+  /** state-sync only: keys with a new open lifetime. */
+  readonly openedDocuments?: readonly DocumentKey[];
   /** document-changed only: the keys that changed. Absent means any of `documents` may have. */
   readonly changedDocuments?: readonly DocumentKey[];
 };
@@ -86,8 +88,10 @@ export function staleBy(event: HostBridgeEvent) {
     if ("session" in scope) return scope.session === event.sessionId ? lifecycle : undefined;
     const held = event.documents?.includes(scope.key) ?? false;
     if (lifecycle) return held ? lifecycle : undefined;
-    if (event.kind === "state-sync")
+    if (event.kind === "state-sync") {
+      if (event.openedDocuments?.includes(scope.key)) return "changed" as const;
       return event.closedDocuments?.includes(scope.key) ? ("closed" as const) : undefined;
+    }
     return event.eventName === "document-changed" &&
       (event.changedDocuments?.includes(scope.key) ?? held)
       ? ("changed" as const)
