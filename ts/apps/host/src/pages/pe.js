@@ -4,15 +4,16 @@
  *   await pe.target();                                   // the document this page's binding names: { key, title }
  *   await pe.find("show elements");                      // the host's catalog ranked by words → [{ key, kind, title, description }]
  *   await pe.read("revit.context.summary");              // run a read on the bound document; the answer is the op's response
- *   await pe.do("revit.context.show-elements", { elementIds: [1234] });   // run a mutation as this page; waits until it settles
- *   await pe.script("./checks/census.csx", { input: { level: "L2" } });   // run the Pod's declared script; the answer is its Result(...)
+ *   const expectedDocument = await pe.documentAct();    // capture before reading or preparing inputs for this opening
+ *   await pe.do("revit.context.show-elements", { elementIds: [1234] }, expectedDocument);
+ *   await pe.script("./checks/census.csx", { input: { level: "L2" }, expectedDocument });
  *   // Bare paths and leading / resolve from the Pod root; ./ and ../ resolve beside the Page's index.html.
- *   await pe.do("script:@sample-pod/src/Census.cs");  // the same call by key, the key Pea runs too
+ *   await pe.do("script:@sample-pod/src/Census.cs", {}, expectedDocument);  // the same call by key
  *   const k = await pe.state({ reduce, base, render, describe }); // one shared event log
  *   // Declare agent events in HTML: <script type="application/json" id="pe-agent">{"verdict":"passed and explanation"}</script>
- *   await pe.picture([1234]);                            // lens then view-image: { url, sha, at, viewId, viewName, registration }
+ *   await pe.picture([1234], { expectedDocument });     // lens then view-image: { url, sha, at, viewId, viewName, registration }
  *   await pe.reading("checks/census.csx", run);          // one reading: { source, at, rows } with rows = what `run()` answered
- *   await pe.diff({ script: "./heals/taps.csx" }, ["Mark"]);   // run it and answer what it changed: elements and before/after rows
+ *   await pe.diff({ script: "./heals/taps.csx", expectedDocument }, ["Mark"]);
  *
  * `find`, `read` and `do` are the same words and keys as Pea's `pe_find`, `pe_read` and `pe_do`. The host knows which
  * page is calling from the page's own path (`pe.page` is the key it minted) and which document from the page's
@@ -387,7 +388,11 @@
    * (`script:@sample-pod/src/Census.cs`) is `pe.script(key, input)`: the same call, the same answer.
    */
   pe.do = async (key, input = {}, expectedDocument) => {
-    if (key.startsWith("script:")) return pe.script(key, { ...input, expectedDocument });
+    if (key.startsWith("script:"))
+      return pe.script(key, {
+        ...input,
+        expectedDocument: expectedDocument ?? input.expectedDocument,
+      });
     // `/call` never dispatches a mutation, so asking it again is safe; `act` below is sent once.
     const r = await whenDiscovered(() =>
       client.response("page.call", pageInput({ key, request: input, expectedDocument })),
@@ -398,12 +403,7 @@
     // Only "this is a mutation" moves on to act; a binding that names no one document stops here.
     if (!(r.status === 409 && answer && answer.notDispatched && !answer.resolution))
       return fail(r, answer ?? "");
-    const seen = r.headers.get("x-pe-page-act");
-    const row = await act(
-      key,
-      input,
-      expectedDocument ?? (seen ? JSON.parse(decodeURIComponent(seen)) : undefined),
-    );
+    const row = await act(key, input, expectedDocument);
     if (row.state !== "succeeded")
       throw new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim());
     return row.result;
@@ -438,11 +438,6 @@
     keyOrPath,
     { input, mode, permissionMode, timeoutSeconds = 120, expectedDocument } = {},
   ) => {
-    if (expectedDocument === undefined) {
-      const target = (await readTarget()).resolution?.target;
-      if (target?.kind === "document" && target.fence)
-        expectedDocument = { key: target.key, fence: target.fence };
-    }
     const inline = keyOrPath.includes("\n") || !/^script:@|\.csx?$/i.test(keyOrPath);
     let key = inline || keyOrPath.startsWith("script:@") ? keyOrPath : scriptKey(keyOrPath);
     let scriptContent = inline ? keyOrPath : undefined;
@@ -493,7 +488,10 @@
    * are temporary too. These checks do not certify pixels or occlusion. The default crop adds
    * twice the focus size on each side for context. `registration` places pixels in model XY when available.
    */
-  pe.picture = async (elementIds, { name, paddingFeet, pixelSize, marginPercent = 200 } = {}) => {
+  pe.picture = async (
+    elementIds,
+    { name, paddingFeet, pixelSize, marginPercent = 200, expectedDocument } = {},
+  ) => {
     const check = (result) => {
       if (!result.refused) return result;
       const error = new Error(
@@ -504,15 +502,23 @@
       error.restore = result.restore;
       throw error;
     };
-    const lens = await pe.do("revit.context.lens", { elementIds, name, paddingFeet });
+    const lens = await pe.do(
+      "revit.context.lens",
+      { elementIds, name, paddingFeet },
+      expectedDocument,
+    );
     check(lens);
     const image = check(
-      await pe.do("revit.context.view-image.focus", {
-        target: { id: lens.viewId },
-        focus: { elementIds },
-        pixelSize,
-        marginPercent,
-      }),
+      await pe.do(
+        "revit.context.view-image.focus",
+        {
+          target: { id: lens.viewId },
+          focus: { elementIds },
+          pixelSize,
+          marginPercent,
+        },
+        expectedDocument,
+      ),
     );
     if (!image.imageUrl) throw new Error(`view-image of ${lens.viewName} was not kept by the host`);
     // An <img> or SVG <image> sends no header, so the URL itself names this page's runtime owner (D47).
@@ -565,7 +571,9 @@
         'pe.diff takes the run itself: pe.diff({ script: "heals/x.csx", input, expect: [ids] }, parameterNames). The (elementIds, parameterNames, run) form is retired; the changed ids now come from the run.',
       );
     const { script, input, mode, timeoutSeconds, expect = [] } = run;
-    const expectedDocument = run.expectedDocument ?? (await pe.documentAct());
+    const { expectedDocument } = run;
+    if (!expectedDocument)
+      throw new Error("pe.diff requires the document act that produced its input.");
     // ponytail: reads at most 500 elements a side; `truncated` says so. Page the read if a Page ever draws more.
     const cap = 500;
     const read = async (ids) => {
