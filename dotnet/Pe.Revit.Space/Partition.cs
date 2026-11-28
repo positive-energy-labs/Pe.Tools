@@ -53,7 +53,7 @@ internal sealed class Partition {
     /// <summary>The verb ingest: every given element whole, curves included, then the query tree. Without
     ///     <paramref name="elements" /> it walks the whole document, which only status, rows and tree ask for.</summary>
     public void Build(long epoch, IEnumerable<Element>? elements = null, bool includeCurves = true) {
-        using var cache = this._store?.Open(this.Kind == SourceKind.Host ? null : this.Witness);
+        using var cache = this.OpenStore(elements, includeCurves);
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
@@ -68,18 +68,24 @@ internal sealed class Partition {
     }
 
     internal void BuildElements(IEnumerable<Element> elements, long epoch, Aabb? region = null) {
-        using var cache = this._store?.Open(this.Kind == SourceKind.Host ? null : this.Witness);
+        var list = elements as IReadOnlyCollection<Element> ?? elements.ToList();
+        using var cache = this.OpenStore(list, false);
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
         this.Outcomes.Clear();
-        foreach (var element in elements) {
+        foreach (var element in list) {
             if (!Ingest.Allowed(element)) continue;
             if (this.ReadElement(element, sink, rows, false, region) == 0) this.Skipped++;
         }
         // Scene capture only clips and writes triangles; it never traverses a triangle BVH.
         this.Adopt(sink.ToArray(), rows.ToArray(), false);
     }
+
+    /// <summary>A link's tripwire samples only the records this read will touch; a whole-document walk samples the whole pack.</summary>
+    private LinkedGeometryStore? OpenStore(IEnumerable<Element>? elements, bool curves) => this._store is not { } store ? null
+        : this.Kind == SourceKind.Host ? store.Open()
+        : store.Open(this.Witness, (elements as IReadOnlyCollection<Element>)?.Where(Ingest.Allowed).Select(e => store.Address(e, curves)).OfType<string>().ToList());
 
     private int ReadElement(Element element, List<Tri> sink, List<PrimRow> rows, bool includeCurves, Aabb? region) {
         // A host boundary element needs native per-solid rejection before the element's row bounds and
@@ -119,11 +125,32 @@ internal sealed class Partition {
         var triangles = new List<Tri>();
         var prims = new List<PrimRow>();
         var read = new GeometryRead();
-        Ingest.Element(element, 0, 0, triangles, this.Transform, prims, read, includeCurves);
+        // Link frame: the store places every record on read (LinkedGeometryStore.Place), so one record serves every placement.
+        Ingest.Element(element, 0, 0, triangles, Transform.Identity, prims, read, includeCurves);
         return new LinkedGeometryStore.Geometry(prims.ToArray(), triangles.ToArray(), read.Finish(this.Placement, element.UniqueId, prims.Count));
     }
 
     /// <summary>The tripwire's fresh read of a stored link record (`UniqueId|VersionGuid|kind`); null when the record is dead.</summary>
+    /// <summary>The tripwire off the request path: Revit idle after a link loads runs it over the pack's records whose element is
+    ///     live in this link (its UniqueId resolves at the stored VersionGuid), so the first box finds the pack witnessed. It reads
+    ///     each record's address, so it costs the pack, not the model. A pack with none of this link's records is left unwitnessed,
+    ///     and the first box runs the tripwire inline as before. (Random link elements found none of Walden ARCH's 0.3% on one run.)</summary>
+    internal void Prewitness() {
+        if (this.Kind == SourceKind.Host || this._store is not { } store) return;
+        using (store.Open(this.Witness, store.RecordTexts().Where(text => {
+            var parts = text.Split('|');
+            return parts.Length == 3 && this.Doc.GetElement(parts[0])?.VersionGuid.ToString("D") == parts[1];
+        }))) { }
+    }
+
+    /// <summary>Queues <see cref="Prewitness" /> for a loaded link, or for every loaded link of a host, on <paramref name="idle" />.</summary>
+    internal static void PrewitnessOnIdle(Document document, Action<Action> idle) => idle(() => {
+        if (!document.IsValidObject) return;
+        var links = document.IsLinked ? [document] : new FilteredElementCollector(document).OfClass(typeof(RevitLinkInstance))
+            .Cast<RevitLinkInstance>().Select(l => l.GetLinkDocument()).OfType<Document>().Distinct().ToList();
+        foreach (var link in links) new Partition(1, link, SourceKind.RevitLink, null, Transform.Identity).Prewitness();
+    });
+
     private LinkedGeometryStore.Geometry? Witness(string key) {
         var parts = key.Split('|');
         if (parts.Length != 3 || this.Doc.GetElement(parts[0]) is not { } element
