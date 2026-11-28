@@ -37,14 +37,16 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         File.Copy(fixture.Version2, fixture.LinkPath, true);
         fixture.Type.Reload();
         var newer = fixture.Read();
-        Assert.That((newer.Reuse!.Hits, newer.Reuse.Misses, newer.Reuse.Volatile), Is.EqualTo((n - 1, 2, 1)),
+        Assert.That(newer.Reuse!.Sampled, Is.GreaterThan(0), "The new file is a new link lifetime: its tripwire ran before any hit.");
+        Assert.That((newer.Reuse.Hits, newer.Reuse.Misses, newer.Reuse.Volatile), Is.EqualTo((n - 1, 2, 1)),
             "A new version at the same path re-reads only the moved cube and the first far cube, now older than the last save; the newest is refused.");
         Assert.That(newer.Prims.Where(row => row.UniqueId == fixture.Moved).Min(row => row.Box.MinY), Is.EqualTo(5).Within(1e-5));
         fixture.AssertFresh(newer);
 
         fixture.Type.LoadFrom(ModelPathUtils.ConvertUserVisiblePathToModelPath(fixture.Version1), null);
         var other = fixture.Read();
-        Assert.That((other.Reuse!.Hits, other.Reuse.Appended), Is.EqualTo((n, 0)), "Reuse crosses Sources: Reload From another file serves every stored element version.");
+        Assert.That(other.Reuse!.Sampled, Is.GreaterThan(0), "Reload From another file re-runs the tripwire before any hit.");
+        Assert.That((other.Reuse.Hits, other.Reuse.Appended), Is.EqualTo((n, 0)), "Reuse crosses Sources: Reload From another file serves every stored element version.");
         fixture.AssertFresh(other);
 
         using (var transaction = new Transaction(fixture.Host, "Move link instance")) {
@@ -70,6 +72,138 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         var inline = fixture.Read();
         Assert.That((inline.Reuse!.Hits, inline.Reuse.Sampled), Is.EqualTo((n, Math.Min(n, 4))), "Without it the first read runs the tripwire inline.");
         fixture.AssertFresh(first);
+    }
+
+    [Test]
+    public void RotatedAndMirroredInstancesPlaceRecordsAsANativeHostFrameCaptureDoes(UIApplication uiApplication) {
+        using var fixture = new Fixture(uiApplication.Application, cylinder: true);
+        var n = fixture.Read().Reuse!.Appended;
+        using (var transaction = new Transaction(fixture.Host, "Rotate link instance")) {
+            transaction.Start();
+            ElementTransformUtils.MoveElement(fixture.Host, fixture.Link.Id, new XYZ(7, 3, 0));
+            ElementTransformUtils.RotateElement(fixture.Host, fixture.Link.Id, Line.CreateBound(new XYZ(7, 3, 0), new XYZ(7, 3, 1)), Math.PI / 6);
+            transaction.Commit();
+        }
+        var rotated = fixture.Read();
+        Assert.That(rotated.Reuse!.Hits, Is.EqualTo(n));
+        Fixture.AssertNative(rotated, fixture.Elements(rotated.Doc), "rotated 30 degrees and moved");
+
+        ElementId mirror;
+        using (var transaction = new Transaction(fixture.Host, "Mirror link instance")) {
+            transaction.Start();
+            mirror = ElementTransformUtils.MirrorElements(fixture.Host, [fixture.Link.Id], Plane.CreateByNormalAndOrigin(XYZ.BasisX, new XYZ(50, 0, 0)), true).Single();
+            transaction.Commit();
+        }
+        var instance = (RevitLinkInstance)fixture.Host.GetElement(mirror);
+        var mirrored = new Pe.Revit.Space.Partition(2, instance.GetLinkDocument()!, SourceKind.RevitLink, instance.Id.Value(), instance.GetTotalTransform(), null, instance.UniqueId);
+        mirrored.Build(0, fixture.Elements(mirrored.Doc), false);
+        Assert.That(mirrored.Transform.Determinant, Is.LessThan(0), "The copy is a mirrored instance.");
+        Assert.That(mirrored.Reuse!.Hits, Is.EqualTo(n));
+        Fixture.AssertNative(mirrored, fixture.Elements(mirrored.Doc), "mirrored");
+    }
+
+    [Test]
+    public void AnElementVersionDiffersWhereverItsGeometryDiffersAcrossSaveAsBranches(UIApplication uiApplication) {
+        var application = uiApplication.Application;
+        var folder = Path.Combine(Path.GetTempPath(), "pe-version-branches-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try {
+            string Named(string name) => Path.Combine(folder, name + ".rvt");
+            var source = RevitFamilyFixtureHarness.CreateProjectDocument(application);
+            string cube;
+            try {
+                cube = Fixture.Edit(source, "Cube", d => Fixture.Cube(d, 0)).UniqueId;
+                source.SaveAs(Named("P"));
+            } finally { source.Close(false); }
+            void Branch(string from, string to, XYZ by) {
+                Fixture.Session(application, Named(from), d => Fixture.Edit(d, "Move", e => {
+                    ElementTransformUtils.MoveElement(e, e.GetElement(cube).Id, by);
+                    return (DirectShape)e.GetElement(cube);
+                }), Named(to));
+                // A later save session, so the edit is older than the file's version and would be stored.
+                Fixture.Session(application, Named(to), d => Fixture.Edit(d, "Later save session", e => Fixture.Cube(e, 100)), null);
+            }
+            Branch("P", "A", new XYZ(5, 0, 0)); // edit, Save As A
+            Branch("A", "B", new XYZ(5, 0, 0)); // edit again, Save As B
+            Branch("P", "C", new XYZ(0, 5, 0)); // a sibling of A from the same parent
+            var read = new[] { "A", "B", "C" }.Select(name => {
+                var doc = application.OpenDocumentFile(Named(name));
+                try {
+                    var element = doc.GetElement(cube);
+                    using var version = Document.GetDocumentVersion(doc);
+                    return (Name: name, element.VersionGuid, Session: version.VersionGUID, element.get_BoundingBox(null).Min);
+                } finally { doc.Close(false); }
+            }).ToList();
+            foreach (var r in read) TestContext.Out.WriteLine($"{r.Name}: element {r.VersionGuid:D} file {r.Session:D} min ({r.Min.X}, {r.Min.Y}, {r.Min.Z})");
+            foreach (var a in read)
+            foreach (var b in read.Where(b => string.CompareOrdinal(a.Name, b.Name) < 0))
+                if (!a.Min.IsAlmostEqualTo(b.Min))
+                    Assert.That(a.VersionGuid, Is.Not.EqualTo(b.VersionGuid), $"{a.Name} and {b.Name} hold different geometry under one VersionGuid.");
+            Assert.That(read.Select(r => r.VersionGuid).Distinct().Count(), Is.EqualTo(3));
+        } finally { Directory.Delete(folder, true); }
+    }
+
+    [Test]
+    public void AnImportsCurvesAddressNamesItsSourceAndLevelsButItsMeshAddressDoesNot(UIApplication uiApplication) {
+        var application = uiApplication.Application;
+        var folder = Path.Combine(Path.GetTempPath(), "pe-import-address-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        LinkedGeometryStore.RootOverride = Path.Combine(folder, "packs");
+        Document? host = null;
+        try {
+            var (one, two) = (Path.Combine(folder, "one.rvt"), Path.Combine(folder, "two.rvt"));
+            var source = RevitFamilyFixtureHarness.CreateProjectDocument(application);
+            try {
+                Fixture.Edit(source, "Cube", d => Fixture.Cube(d, 0));
+                using var plans = new FilteredElementCollector(source).OfClass(typeof(ViewPlan));
+                var plan = plans.Cast<ViewPlan>().First(v => !v.IsTemplate && v.ViewType == ViewType.FloorPlan);
+                using (var options = new DWGExportOptions()) source.Export(folder, "plan", [plan.Id], options);
+                Fixture.Edit(source, "Import", d => {
+                    using var options = new DWGImportOptions { ThisViewOnly = false };
+                    d.Import(Path.Combine(folder, "plan.dwg"), options, plan, out var id);
+                    return d.GetElement(id);
+                });
+                source.SaveAs(one);
+            } finally { source.Close(false); }
+            Fixture.Session(application, one, d => Fixture.Edit(d, "Later save session", e => Fixture.Cube(e, 100)), null);
+            File.Copy(one, two);
+            host = RevitFamilyFixtureHarness.CreateProjectDocument(application);
+            var links = Fixture.Edit(host, "Link both", d => new[] { one, two }.Select(path => {
+                using var options = new RevitLinkOptions(false);
+                var type = RevitLinkType.Create(d, ModelPathUtils.ConvertUserVisiblePathToModelPath(path), options);
+                return RevitLinkInstance.Create(d, type.ElementId);
+            }).ToList());
+            (string? Mesh, string? Curves) Addresses(RevitLinkInstance link) {
+                var doc = link.GetLinkDocument()!;
+                using var imports = new FilteredElementCollector(doc).OfClass(typeof(ImportInstance));
+                var import = imports.Cast<ImportInstance>().Single();
+                var store = LinkedGeometryStore.ForLink(doc, Transform.Identity)!;
+                return (store.Address(import, false), store.Address(import, true));
+            }
+            var (a, b) = (Addresses(links[0]), Addresses(links[1]));
+            TestContext.Out.WriteLine($"one {a}");
+            TestContext.Out.WriteLine($"two {b}");
+            Assert.That(a.Mesh, Is.Not.Null.And.EqualTo(b.Mesh), "The import's mesh record is one element version in both files.");
+            Assert.That(a.Curves, Is.Not.Null.And.Not.EqualTo(b.Curves), "Its ribbons are never reused across Sources.");
+
+            var type = (RevitLinkType)host.GetElement(links[0].GetTypeId());
+            type.Unload(null);
+            Fixture.Session(application, one, d => Fixture.Edit(d, "Raise a level", e => {
+                using var levels = new FilteredElementCollector(e).OfClass(typeof(Level));
+                var level = levels.Cast<Level>().First();
+                level.Elevation += 1;
+                return level;
+            }), null);
+            type.Reload();
+            var raised = Addresses(links[0]);
+            TestContext.Out.WriteLine($"raised {raised}");
+            Assert.That(raised.Mesh, Is.EqualTo(a.Mesh), "A level edit leaves the import's version unchanged.");
+            Assert.That(raised.Curves, Is.Not.Null.And.Not.EqualTo(a.Curves), "The ribbons read the levels, so their address moves with them.");
+        } finally {
+            host?.Close(false);
+            LinkedGeometryStore.RootOverride = null;
+            Directory.Delete(folder, true);
+        }
     }
 
     [Test]
@@ -129,16 +263,17 @@ public sealed class SpaceLinkGeometryReuseProofTests {
 
         private readonly bool _cubesOnly;
 
-        public Fixture(Autodesk.Revit.ApplicationServices.Application application, bool cubesOnly = false) {
+        public Fixture(Autodesk.Revit.ApplicationServices.Application application, bool cubesOnly = false, bool cylinder = false) {
             this._cubesOnly = cubesOnly;
             Directory.CreateDirectory(this._folder);
             LinkedGeometryStore.RootOverride = Path.Combine(this._folder, "packs"); // the shared pack of a real cache is never touched
+            try {
             // An element edited in a file's last save session carries the document version GUID the link loads with
             // (all 83 elements of a one-session file did, R2026), and is never stored. So each version ends with a
             // separate save session that only adds a far cube, and the cubes under test are older than it.
             var source = RevitFamilyFixtureHarness.CreateProjectDocument(application);
             try {
-                this.Moved = Edit(source, "Create link cubes", d => { var a = Cube(d, 0); Cube(d, 10); Cube(d, 20); return a; }).UniqueId;
+                this.Moved = Edit(source, "Create link cubes", d => { var a = Cube(d, 0); Cube(d, 10); Cube(d, 20); if (cylinder) Cylinder(d, 40); return a; }).UniqueId;
                 source.SaveAs(this.Version1);
             } finally { source.Close(false); }
             Session(application, this.Version1, d => Edit(d, "Later save session", e => Cube(e, 100)), null);
@@ -155,6 +290,12 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             var type = RevitLinkType.Create(this.Host, ModelPathUtils.ConvertUserVisiblePathToModelPath(this.LinkPath), options);
             this.Link = RevitLinkInstance.Create(this.Host, type.ElementId);
             place.Commit();
+            } catch {
+                this.Host?.Close(false);
+                LinkedGeometryStore.RootOverride = null; // a throw here never reaches Dispose
+                if (Directory.Exists(this._folder)) Directory.Delete(this._folder, true);
+                throw;
+            }
         }
 
         /// <summary>One verb-shaped read of the whole link, as <c>SpaceWorld.Prepare</c> builds a link partition.</summary>
@@ -165,7 +306,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             return partition;
         }
 
-        private IList<Element> Elements(Document doc) {
+        public IList<Element> Elements(Document doc) {
             using var collector = new FilteredElementCollector(doc).WhereElementIsNotElementType();
             return collector.ToElements().Where(e => !this._cubesOnly || e is DirectShape).ToList();
         }
@@ -184,6 +325,33 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             }
             Assert.That(JsonConvert.SerializeObject(partition.Prims), Is.EqualTo(JsonConvert.SerializeObject(rows)), "Served rows equal fresh rows.");
             Assert.That(partition.Tris, Is.EqualTo(triangles.ToArray()), "Served triangles equal fresh triangles.");
+        }
+
+        /// <summary>Served rows and triangles against a capture made natively in the host frame (<see cref="Ingest.Element" /> with
+        ///     the instance transform), which a placed link-frame record must equal, Medium or Fine choice included.</summary>
+        public static void AssertNative(Pe.Revit.Space.Partition partition, IEnumerable<Element> elements, string what) {
+            var (rows, triangles) = (new List<PrimRow>(), new List<Tri>());
+            foreach (var element in elements.Where(Ingest.Allowed)) {
+                var (own, mesh) = (new List<PrimRow>(), new List<Tri>());
+                Ingest.Element(element, 0, 0, mesh, partition.Transform, own, new GeometryRead(), false);
+                triangles.AddRange(mesh.Select(t => t with { Prim = rows.Count + t.Prim }));
+                rows.AddRange(own);
+            }
+            var served = partition.Tris;
+            var diff = served.Length == triangles.Count
+                ? served.Zip(triangles, (s, f) => new[] { s.A - f.A, s.B - f.B, s.C - f.C }.Max(d => d.Length())).DefaultIfEmpty(0).Max()
+                : double.NaN;
+            var boxes = partition.Prims.Length == rows.Count
+                ? partition.Prims.Zip(rows, (s, f) => new[] {
+                    s.Box.MinX - f.Box.MinX, s.Box.MinY - f.Box.MinY, s.Box.MinZ - f.Box.MinZ,
+                    s.Box.MaxX - f.Box.MaxX, s.Box.MaxY - f.Box.MaxY, s.Box.MaxZ - f.Box.MaxZ
+                }.Max(Math.Abs)).DefaultIfEmpty(0).Max()
+                : double.NaN;
+            TestContext.Out.WriteLine($"{what}: rows {partition.Prims.Length}/{rows.Count} native, triangles {served.Length}/{triangles.Count} native, "
+                                      + $"max vertex diff {diff:E2} ft, max box diff {boxes:E2} ft");
+            Assert.That((partition.Prims.Length, served.Length), Is.EqualTo((rows.Count, triangles.Count)), $"{what}: the same tessellation was chosen");
+            Assert.That(diff, Is.LessThan(1e-5), $"{what}: placed vertices equal native ones");
+            Assert.That(boxes, Is.LessThan(1e-5), $"{what}: placed row boxes equal native ones");
         }
 
         /// <summary>Rewrites the first record <paramref name="corrupt" /> accepts and recomputes its checksum, so only the tripwire or
@@ -216,7 +384,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             if (Directory.Exists(this._folder)) Directory.Delete(this._folder, true);
         }
 
-        private static void Session(Autodesk.Revit.ApplicationServices.Application application, string path, Action<Document> edit, string? saveAs) {
+        internal static void Session(Autodesk.Revit.ApplicationServices.Application application, string path, Action<Document> edit, string? saveAs) {
             var doc = application.OpenDocumentFile(path);
             try {
                 edit(doc);
@@ -224,7 +392,7 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             } finally { doc.Close(false); }
         }
 
-        private static DirectShape Edit(Document doc, string name, Func<Document, DirectShape> edit) {
+        internal static T Edit<T>(Document doc, string name, Func<Document, T> edit) {
             using var transaction = new Transaction(doc, name);
             transaction.Start();
             var shape = edit(doc);
@@ -232,7 +400,16 @@ public sealed class SpaceLinkGeometryReuseProofTests {
             return shape;
         }
 
-        private static DirectShape Cube(Document doc, double x) {
+        private static DirectShape Cylinder(Document doc, double x) {
+            var loop = new CurveLoop();
+            loop.Append(Arc.Create(new XYZ(x, 0, 0), 1, 0, Math.PI, XYZ.BasisX, XYZ.BasisY));
+            loop.Append(Arc.Create(new XYZ(x, 0, 0), 1, Math.PI, 2 * Math.PI, XYZ.BasisX, XYZ.BasisY));
+            var shape = DirectShape.CreateElement(doc, new ElementId(BuiltInCategory.OST_GenericModel));
+            shape.SetShape([GeometryCreationUtilities.CreateExtrusionGeometry([loop], XYZ.BasisZ, 2)]);
+            return shape;
+        }
+
+        internal static DirectShape Cube(Document doc, double x) {
             var points = new[] { new XYZ(x, 0, 0), new XYZ(x + 1, 0, 0), new XYZ(x + 1, 1, 0), new XYZ(x, 1, 0) };
             var loop = new CurveLoop();
             for (var i = 0; i < points.Length; i++) loop.Append(Line.CreateBound(points[i], points[(i + 1) % points.Length]));
