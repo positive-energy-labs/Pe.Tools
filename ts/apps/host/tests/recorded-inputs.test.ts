@@ -120,9 +120,11 @@ effectTest(
     Effect.gen(function* () {
       const dir = yield* bundle;
       const writer = yield* openRecordingWriter(stateFixture(dir), identity, bounds);
+      const A = fixtureDocumentKey("C:/a.rvt");
+      const B = fixtureDocumentKey("C:/b.rvt");
       const live = hostMarks({
         observedSince: 5,
-        changedAt: (ref) => ("A" === "A" ? 42 : null),
+        changedAt: (ref) => (ref === A ? 42 : null),
         subscribe: () => () => {},
       });
       const marks = yield* service(
@@ -131,8 +133,6 @@ effectTest(
           Layer.provide(Layer.succeed(HostDocumentMarks, live)),
         ),
       );
-      const A = fixtureDocumentKey("bridge-1/A");
-      const B = fixtureDocumentKey("bridge-1/B");
       expect(yield* marks.snapshot(A)).toEqual({ observedSince: 5, changedAt: 42 });
       yield* marks.snapshot(B);
       const recorded = yield* service(

@@ -233,9 +233,10 @@ test("an agent Page pin cannot borrow a person's write consent", () => {
       ),
     ).toBe("grant.required");
     bind(() => "acq-copy");
-    expect(
-      admitCrossing(identity.caller, { kind: "document", key: docA.key }, "/actions"),
-    ).toMatchObject({ kind: "acquisition", id: "acq-copy" });
+    // An acquisition is of one exact lifetime, so the act names its fence.
+    expect(admitCrossing(identity.caller, { kind: "document", ...docA }, "/actions")).toMatchObject(
+      { kind: "acquisition", id: "acq-copy" },
+    );
   } finally {
     minted.retire();
   }

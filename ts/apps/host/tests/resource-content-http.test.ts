@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -379,8 +382,8 @@ test("SDK HTTP versions ignore session/document/holdings sampling and request id
                   source: null,
                   hosts: null,
                   isActive: true,
-                  key: null,
-                  fence: null,
+                  key: fixtureDocumentKey("model"),
+                  fence: fixtureFence({ openId: "doc" }),
                   kind: null,
                   changeRevision: null,
                   isFamily: false,

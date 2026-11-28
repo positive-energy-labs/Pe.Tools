@@ -28,7 +28,7 @@ test("Pea undo falls back to its owner when the Place read returns non-JSON", as
   vi.stubEnv("PE_CONTEXT", "context-t1");
   fakeRuntimeHost("http://127.0.0.1:9");
   const project = "C:\\Models\\projectA.rvt";
-  const ref = fixtureDocumentKey("b1/project-a");
+  const ref = fixtureDocumentKey(project);
   const key = fixtureDocumentKey(project);
   const fansWork = { binding: "document", route: "fans", target: key };
   const works = [fansWork];

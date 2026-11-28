@@ -29,7 +29,7 @@ test("a command read keeps its Pea caller, exact document and command parent in 
   );
   expect(first).toMatchObject({
     caller: pea,
-    scope: { bridgeSessionId: "s1", openDocumentId: "doc-a" },
+    scope: { documentKey: fixtureDocumentKey("s1/doc-a") },
     ownership: { causalParent: "plan-7", owner: first!.requestId },
   });
   expect(first!.requestId).not.toBe(second!.requestId);

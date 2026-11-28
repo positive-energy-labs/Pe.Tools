@@ -22,8 +22,10 @@ const capture = JSON.parse(
 
 test("the families.read receipt for gate-ef940d36's Air Terminals read fits one reading frame, as its contract says", () => {
   // Rebind the historical observation to the test document's current Work key.
-  const work = bindWork("families", fixtureDocumentKey(capture.document));
-  const result = familiesReadResult({ ...capture, work }, 3);
+  // The recording predates ADR 0060 and names its document by session and openId; the key is ours.
+  const document = fixtureDocumentKey("C:/Chadds-r2.rvt");
+  const work = bindWork("families", document);
+  const result = familiesReadResult({ ...capture, document, work }, 3);
   expect(familyActions["families.read"].result.parse(result)).toEqual(result);
   const frame = JSON.stringify({
     kind: "snapshot",

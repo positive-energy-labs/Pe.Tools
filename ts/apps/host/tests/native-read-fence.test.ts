@@ -74,17 +74,7 @@ const harness = Effect.gen(function* () {
   return { reads: Context.get(services, NativeReads), claims, reply, read };
 });
 
-effectTest("a native read refuses an open without a document key", () =>
-  Effect.gen(function* () {
-    const { reads, reply, read } = yield* harness;
-    yield* reply;
-    const failure = yield* reads
-      .join(read, "session", null, admittedRequestIdentity(pea("keyless-open"), {}))
-      .pipe(Effect.flip);
-    expect(failure).toMatchObject({ status: 409, problem: "read.target" });
-  }),
-);
-
+// ADR 0060: a document lifetime always names its key, so a keyless open is no longer expressible.
 effectTest("every caller joined on one shared native flight records the open it ran on", () =>
   Effect.gen(function* () {
     const { reads, reply, read } = yield* harness;

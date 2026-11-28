@@ -1,4 +1,3 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, test } from "vite-plus/test";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { readFile, writeFile } from "node:fs/promises";
@@ -14,9 +13,11 @@ import { fixtureNative } from "./fixture-native.ts";
 
 test("INT-RECEIPT original-ID controls retain evidence: read answers and Stop refuses a settled action", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pe-receipt-controls-"));
+  // A retained session incarnation is the one original a restored row cannot act on (ADR 0060).
   const historical: RetainedOriginalTarget = {
-    kind: "document",
-    key: fixtureDocumentKey("original-document"),
+    kind: "session",
+    session: "original-session",
+    processIncarnation: { pid: 82836, startedAt: 1000 },
   };
   const uuid = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const lines = [JSON.stringify({ version: 8 })];

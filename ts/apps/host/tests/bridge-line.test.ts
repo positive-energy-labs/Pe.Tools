@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { DispatchLimits } from "@pe/host-internal/dispatch";
 import { bindActionDispatch } from "../src/action-dispatch.ts";
@@ -128,11 +131,20 @@ for (const change of ["unpin", "same-session repin"] as const)
               documents: [
                 {
                   openId: h.target.fence.openId,
+                  key: h.target.key,
+                  fence: h.target.fence,
                   title: "A",
                   isActive: false,
                   isFamilyDocument: false,
                 },
-                { openId: "other-open", title: "B", isActive: true, isFamilyDocument: false },
+                {
+                  openId: "other-open",
+                  key: fixtureDocumentKey("C:/other.rvt"),
+                  fence: fixtureFence({ openId: "other-open" }),
+                  title: "B",
+                  isActive: true,
+                  isFamilyDocument: false,
+                },
               ],
             },
           ],
@@ -153,9 +165,9 @@ for (const change of ["unpin", "same-session repin"] as const)
             body: JSON.stringify(choice),
           }),
         );
-      expect((yield* Effect.promise(() => bind({ kind: "pinned", key: h.target }))).status).toBe(
-        200,
-      );
+      expect(
+        (yield* Effect.promise(() => bind({ kind: "pinned", key: h.target.key }))).status,
+      ).toBe(200);
       let reads = 0;
       let readEntered!: () => void;
       const reading = new Promise<void>((resolve) => {

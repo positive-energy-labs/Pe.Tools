@@ -12,6 +12,7 @@ import {
 import { holdingsReadingSchema, discoveryMachine } from "@pe/agent-contracts";
 import { readHoldings } from "../src/holdings-reading.ts";
 
+const held = fixtureDocumentKey("C:/Fixture.rvt");
 function fixture(count = 7) {
   const machine = machineFixture([{ session: "s1", documents: null }]);
   const session = machine.revit.sessions![0]!;
@@ -21,7 +22,7 @@ function fixture(count = 7) {
         openId: "o1",
         title: "Fixture",
         sessionId: "s1",
-        key: fixtureDocumentKey("s1/o1"),
+        key: held,
         fence: fixtureFence({ openId: "o1" }),
         changeRevision: null,
         kind: "project",
@@ -69,7 +70,7 @@ function fixture(count = 7) {
     read: "holdings",
     session: { pid: 1 },
     processStartUtc: "2026-10-12T12:00:00.000Z",
-    openId: "o1",
+    key: held,
     limit: 3,
   });
   return { machine, session, request };
@@ -95,7 +96,7 @@ test("exact holdings pages cover every element once, survive observation ticks a
   });
   for (const request of [
     { ...f.request, session: { pid: 2 } },
-    { ...f.request, openId: "wrong" },
+    { ...f.request, key: fixtureDocumentKey("wrong") },
     { ...f.request, processStartUtc: "2026-10-12T13:00:00.000Z" },
   ])
     expect(readHoldings(f.machine, request).state).toBe("refused");
@@ -114,7 +115,7 @@ test("existing Instances HTTP reading pages exact holdings and refuses a wrong d
       read: "holdings",
       session: JSON.stringify({ pid: 1 }),
       processStartUtc: f.request.processStartUtc,
-      openId: "o1",
+      key: held,
       limit: "3",
       section: "elements",
       ...changes,
@@ -151,7 +152,7 @@ test("existing Instances HTTP reading pages exact holdings and refuses a wrong d
     const second = await request({ cursor: first.nextCursor });
     expect(second).toMatchObject({ state: "ok", offset: 3 });
     expect(second.rows.map((row: { id: number }) => row.id)).toEqual([3, 4, 5]);
-    expect(await request({ openId: "wrong" })).toMatchObject({
+    expect(await request({ key: "wrong" })).toMatchObject({
       state: "refused",
       code: "holdings.document-missing",
     });

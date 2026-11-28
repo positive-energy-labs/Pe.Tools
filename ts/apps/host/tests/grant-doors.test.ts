@@ -165,7 +165,7 @@ test("the catalog client reads saved and live observations with the declared pro
     {
       headers: {
         [HOST_RPC_BRIDGE_SESSION_HEADER]: "observed-session",
-        [HOST_RPC_DOCUMENT_KEY_HEADER]: "observed-document",
+        [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(target),
       },
     },
   );

@@ -45,8 +45,8 @@ test("every guide calc read resolves through pe-api and the registered host read
   for (const read of Object.values(GUIDE_CALC_READS)) {
     const args =
       read === GUIDE_CALC_READS.calc
-        ? { target: { session: "s", openId: "d" }, fan: [], calcPath: "" }
-        : { target: { session: "s", openId: "d" }, mode: "fan", unitId: 1, portIndex: 0 };
+        ? { target: "C:/guide.rvt", fan: [], calcPath: "" }
+        : { target: "C:/guide.rvt", mode: "fan", unitId: 1, portIndex: 0 };
     const raw = { read, args, subscription: `guide:${read}`, generation: 0 };
     const request = peRoutes["reads.value"].body.parse(apiInput.parse(raw));
     expect(apiInput.safeParse({ ...raw, args: {} }).success, read).toBe(false);

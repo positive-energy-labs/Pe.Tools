@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 
 // SMELL-FF-RETIRE-01: consumed Work retires only where a successful native receipt confirms it.
-const target = fixtureDocumentKey("s/o");
+const target = selectedAct.key;
 effectTest(
   "PUR-FFX-RETIRE-DEPTH-01: cancelled apply preserves consumed Work at the apply surface",
   () =>
@@ -61,7 +61,7 @@ effectTest(
           id: "cancelled-apply",
           key: "families.apply",
           input: {},
-          target: { kind: "document", key: target },
+          target: { kind: "document", ...selectedAct },
         },
         act: () => selectedAct,
         caller,

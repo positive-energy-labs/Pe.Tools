@@ -213,7 +213,7 @@ test.each([false, true])(
         targets: targets.map((ref) => ({
           request: { kind: "document" as const, key: f.key.target },
           admission: {
-            lifetime: ref,
+            lifetime: { key: ref.key, fence: ref.fence },
             revision: 1,
             at: "2026-11-08T05:00:00.000Z",
             via: "local" as const,
@@ -606,7 +606,7 @@ test("E9 a queued Page command loses authority before its first effect", async (
       targets: targets.map((ref) => ({
         request: { kind: "document" as const, key: f.key.target },
         admission: {
-          lifetime: ref,
+          lifetime: { key: ref.key, fence: ref.fence },
           revision: 1,
           at: "2026-11-08T05:00:00.000Z",
           via: "local" as const,

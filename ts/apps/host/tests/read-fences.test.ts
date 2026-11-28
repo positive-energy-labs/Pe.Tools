@@ -111,7 +111,7 @@ effectTest("a document write with no act fails at dispatch, never borrowing the 
         "unresolved",
       ),
     );
-    expect(closed._tag === "Failure" && JSON.stringify(closed.cause)).toContain("no resolved open");
+    expect(closed._tag === "Failure" && JSON.stringify(closed.cause)).toContain("document-closed");
     expect(Option.isNone(yield* Queue.poll(outgoing))).toBe(true);
   }),
 );

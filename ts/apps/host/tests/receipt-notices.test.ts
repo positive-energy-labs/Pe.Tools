@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { SessionRow, SessionView } from "@pe/agent-contracts/pea-session";
 /**
  * The one notice feed (ADR 0035 rule 7) over the host's own stores: the rows and their words, the
@@ -81,7 +84,10 @@ const none: NoticeSources = { threads: [], receipts: [], works: [], machine: nul
 test.each(["running", "succeeded", "failed"] as const)(
   "a person's pinned Page %s receipt names the Page and pinner in its notice",
   (state) => {
-    const lifetime = fixtureDocumentKey("S1/A");
+    const lifetime = {
+      key: fixtureDocumentKey("C:/a.rvt"),
+      fence: fixtureFence({ openId: "A" }),
+    };
     const succeeded = receipt("pin", "succeeded").action;
     if (succeeded.state !== "succeeded") throw Error("fixture did not succeed");
     const { result: _result, ...base } = succeeded;
@@ -90,7 +96,7 @@ test.each(["running", "succeeded", "failed"] as const)(
       state,
       caller: { kind: "page", page: "page:@pages/todo" },
       basis: { kind: "person-pin", page: "page:@pages/todo", boundBy: "human", lifetime },
-      target: { kind: "document", key: lifetime },
+      target: { kind: "document", ...lifetime },
       ...(state === "succeeded" ? { result: null } : {}),
       ...(state === "failed" ? { error: "Write failed", status: 500 } : {}),
     });

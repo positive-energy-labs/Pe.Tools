@@ -62,12 +62,12 @@ test("ctx.work with a document ref reads that document's Work for the owner", as
   const probe = read("pod.probe", {
     input: z.object({}),
     output: z.unknown(),
-    run: (ctx) => ctx.work("pod.hydronic.sizing", { session: "s", openId: "o" }),
+    run: (ctx) => ctx.work("pod.hydronic.sizing", "C:/sizing.rvt"),
   });
   const value = await evaluate(probe, {}, port);
   expect(value.data).toEqual({ doc: { chosen: {} }, revision: 3 });
   const expected = [
-    ["work-scope", { route: "pod.hydronic.sizing", target: { session: "s", openId: "o" } }],
+    ["work-scope", { route: "pod.hydronic.sizing", target: "C:/sizing.rvt" }],
     [
       "work",
       {

@@ -34,9 +34,9 @@ import { effectTest } from "./effect-test.ts";
 
 const identity = { build: "point-body-selection", catalog: "catalog" };
 const bounds = { maxBytes: 32 * 1024 * 1024, maxTakings: 4096 };
-const ref = fixtureDocumentKey("point-session/point-open");
 const path = address("C:/Models/point.rvt");
 const doc = fixtureDocumentKey(path),
+  ref = doc,
   foreign = fixtureDocumentKey("C:/Models/foreign.rvt");
 const consumer = (instance: string): RecordingConsumer => ({
   instance,

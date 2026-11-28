@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "vite-plus/test";
 
-test.each(["openId", "session"] as const)(
+// ADR 0060: a page knows its document by key alone.
+test.each(["key"] as const)(
   "review: Hydronic refuses a read assembled across a Page %s rebind",
   async (field) => {
     const html = await readFile(
@@ -11,7 +12,7 @@ test.each(["openId", "session"] as const)(
     const script = /<script type="module">([\s\S]*?)<\/script>/
       .exec(html)![1]!
       .replace(/^import .*;$/m, "const { fromRevit, size } = __math;");
-    const original = { session: "s", openId: "A", title: "Model A" };
+    const original = { key: "A", title: "Model A" };
     let current = original;
     const events: any[] = [];
     const readTargets: string[] = [];
@@ -41,7 +42,7 @@ test.each(["openId", "session"] as const)(
       target: async () => current,
       refuse: (message: string) => refusals.push(message),
       read: async (key: string, input: any) => {
-        readTargets.push(current.openId);
+        readTargets.push(current.key);
         if (key === "mep.system.members" && !input.systemUniqueId) {
           current = { ...original, [field]: "B", title: "Model B" };
           return { systems: [{ domain: "piping", uniqueId: "system-in-A" }] };
@@ -64,7 +65,7 @@ test.each(["openId", "session"] as const)(
       () => null,
       (error: any) => error,
     );
-    expect(readTargets).toEqual(field === "openId" ? ["A", "B", "B"] : ["A", "A", "A"]);
+    expect(readTargets).toEqual(["A", "B", "B"]);
     console.log(
       "published",
       events.map((e) => ({ target: e.reading.target, system: e.reading.system })),

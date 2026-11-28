@@ -1,5 +1,8 @@
 import { memoryLanding } from "@pe/runtime";
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
@@ -698,7 +701,12 @@ test("command Work reads carry context through binding and revalidation", async 
             caller: { kind: "human", via: "local" },
             requestHash: "fixture",
             work: { handle: { key: commandWorkKey, revision: 0 } },
-            documentMark: { session: "s", openId: "open", observedSince: null, changedAt: null },
+            documentMark: {
+              key: commandWorkKey.target,
+              fence: fixtureFence({ openId: "open" }),
+              observedSince: null,
+              changedAt: null,
+            },
             incarnation: {},
             dependencies: "fixture",
           },
