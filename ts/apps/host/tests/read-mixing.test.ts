@@ -12,7 +12,11 @@ test.each(["key"] as const)(
     const script = /<script type="module">([\s\S]*?)<\/script>/
       .exec(html)![1]!
       .replace(/^import .*;$/m, "const { fromRevit, size } = __math;");
-    const original = { key: "A", title: "Model A" };
+    const original = {
+      key: "A",
+      title: "Model A",
+      fence: { incarnationId: "process", openId: "first", keyEpoch: 0 },
+    };
     let current = original;
     const events: any[] = [];
     const readTargets: string[] = [];
@@ -40,11 +44,29 @@ test.each(["key"] as const)(
         },
       }),
       target: async () => current,
+      documentAct: async () => ({ key: current.key, fence: current.fence }),
+      sameDocumentAct: (a: typeof original, b: typeof original) =>
+        a.key === b.key && a.fence.openId === b.fence.openId,
       refuse: (message: string) => refusals.push(message),
-      read: async (key: string, input: any) => {
+      read: async (
+        key: string,
+        input: any,
+        expected: { key: string; fence: typeof original.fence },
+      ) => {
+        expect(expected).toEqual({ key: original.key, fence: original.fence });
+        if (expected.key !== current.key) {
+          const error = Error("The document opening changed. Read it again before acting.");
+          refusals.push(error.message);
+          throw error;
+        }
         readTargets.push(current.key);
         if (key === "mep.system.members" && !input.systemUniqueId) {
-          current = { ...original, [field]: "B", title: "Model B" };
+          current = {
+            ...original,
+            [field]: "B",
+            title: "Model B",
+            fence: { ...original.fence, openId: "second" },
+          };
           return { systems: [{ domain: "piping", uniqueId: "system-in-A" }] };
         }
         return key === "mep.system.members"
@@ -65,13 +87,7 @@ test.each(["key"] as const)(
       () => null,
       (error: any) => error,
     );
-    expect(readTargets).toEqual(["A", "B", "B"]);
-    console.log(
-      "published",
-      events.map((e) => ({ target: e.reading.target, system: e.reading.system })),
-      "native read targets",
-      readTargets,
-    );
+    expect(readTargets).toEqual(["A"]);
     expect(events).toHaveLength(0);
     expect(outcome).toBeInstanceOf(Error);
     expect(refusals).toEqual([outcome.message]);
