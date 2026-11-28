@@ -15,7 +15,11 @@ public sealed class ElementDigestComparisonTests {
     }
 
     [TearDown]
-    public void TearDown() => Directory.Delete(this._root, recursive: true);
+    public void TearDown() {
+        var alias = Path.Combine(this._root, "store", "alias");
+        if (Directory.Exists(alias)) Directory.Delete(alias);
+        Directory.Delete(this._root, recursive: true);
+    }
 
     [Test]
     public void Unrelated_digests_are_refused_and_another_source_can_share_lineage() {
