@@ -8,6 +8,7 @@ import {
 import { checkoutLayout, sourceRootVariable } from "@pe/host-contracts/service-identity";
 import { firmHome } from "@pe/host-contracts/product-paths";
 import { generatedKind, writeGenerated } from "@pe/host-contracts/kinds";
+import { peaAgentInstructions } from "@pe/mcps";
 import { hostOwnership } from "./host-ownership.ts";
 import {
   PE_AGENT_SHELL_VARIABLE,
@@ -102,6 +103,7 @@ const header = "# Pea-managed T3 provider home";
 const codexConfigKind = generatedKind(["config.toml"]);
 const claudeConfigKind = generatedKind(["pea-mcp.json"]);
 const claudeSettingsKind = generatedKind(["pea-settings.json"]);
+const claudePostureKind = generatedKind(["pea-posture.txt"]);
 class ProviderHomeOccupied extends Schema.TaggedError<ProviderHomeOccupied>()(
   "ProviderHomeOccupied",
   {
@@ -126,6 +128,7 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
   const codexConfig = codexConfigKind.in(input.codexHome);
   const claudeConfig = claudeConfigKind.in(input.claudeHome);
   const claudeSettings = claudeSettingsKind.in(input.claudeHome);
+  const claudePosture = claudePostureKind.in(input.claudeHome);
   const existing = yield* fs
     .readFileString(codexConfig.path)
     .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
@@ -136,6 +139,7 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
 
   const toml = [
     header,
+    `developer_instructions = ${JSON.stringify(peaAgentInstructions)}`,
     ...(input.codexAuth === "firm-key"
       ? [
           'model_provider = "openai-key"',
@@ -183,6 +187,7 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
       writeGenerated(codexConfig, toml);
       writeGenerated(claudeConfig, JSON.stringify(claudeMcp, null, 2));
       writeGenerated(claudeSettings, JSON.stringify(claudePolicy, null, 2));
+      writeGenerated(claudePosture, peaAgentInstructions);
     },
     catch: (cause) =>
       new ProviderHomeWriteFailed({
@@ -202,6 +207,9 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
       JSON.stringify(claudeSettings.path),
       "--setting-sources",
       "project,local",
+      // T3 folds the file into the SDK's system prompt append. Only the path goes in launch args.
+      "--append-system-prompt-file",
+      JSON.stringify(claudePosture.path),
       "--tools",
       claudeProviderPolicy.tools.join(","),
     ].join(" "),
