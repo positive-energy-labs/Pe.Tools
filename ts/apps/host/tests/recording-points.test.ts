@@ -62,6 +62,7 @@ const nativeBody = (
   live: HostInputReadSets["Service"],
   id: string,
   bodyRecipe = recipe,
+  inventoryFence: ReturnType<typeof fixtureFence> | null = fixtureFence({ openId: "point-open" }),
 ) =>
   Effect.gen(function* () {
     const root = yield* live.open(bodyRecipe, null);
@@ -74,7 +75,7 @@ const nativeBody = (
       Effect.succeed({
         key: doc,
         session: "point-session",
-        fence: fixtureFence({ openId: "point-open" }),
+        fence: inventoryFence,
         address: path,
       }),
     ).pipe(Effect.provideService(CurrentInputConsumption, root));
@@ -102,70 +103,82 @@ const nativeBody = (
     yield* root.close;
     return root.id;
   });
-const fixture = Effect.gen(function* () {
-  const dir = yield* temporary;
-  const writer = yield* openRecordingWriter(stateFixture(dir), identity, bounds);
-  const live = yield* readSets({ kind: "live", captureStore: writer });
-  const a = yield* nativeBody(writer, live, "native-A"),
-    b = yield* nativeBody(writer, live, "native-B");
-  const key = bindWork("test", fixtureDocumentKey(path)),
-    work = yield* live.open(workRecipe, null);
-  const workValue = { doc: { count: 7 }, revision: 1, handle: { key, revision: 1 } };
-  yield* captureInput(
-    writer,
-    workInput(key, "raw"),
-    workInputScope(key),
-    workInputCodecs.raw,
-    Effect.succeed(workValue),
-  ).pipe(Effect.provideService(CurrentInputConsumption, work));
-  yield* work.seal;
-  yield* work.close;
-  const container = yield* live.open(
-    { key: "resource.frame", input: { kind: "composed" }, scope: "{}" },
-    null,
-  );
-  yield* container.linkReadSet("native", a);
-  yield* container.linkReadSet("work", work.id);
-  yield* container.seal;
-  yield* container.close;
-  const second = yield* live.open({ key: "point.fixture", input: null, scope: "{}" }, null);
-  yield* second.linkReadSet("native", b);
-  yield* second.linkReadSet("work", work.id);
-  yield* second.seal;
-  yield* second.close;
-  const point = {
-    version: 1 as const,
-    id: randomUUID() as RecordingPointId,
-    document: doc,
-    reason: { kind: "captured" as const },
-    at: 1,
-    identity,
-    takingRange: { start: 0, end: writer.takingCursor() },
-    bindings: [
-      { ...consumer("A"), readSetId: container.id },
-      { ...consumer("B"), readSetId: second.id },
-    ],
-  };
-  yield* writer.points.keep(point);
-  const outsideRecipe = { ...recipe, input: { selector: "outside" } };
-  const outside = yield* nativeBody(writer, live, "outside", outsideRecipe);
-  // Capture is over. All selection below reopens durable read-only stores, with no live inputs.
-  const reader = yield* openRecordingReader(dir, identity, bounds);
-  const replay = yield* readSets({ kind: "recording", recordingStore: reader, at: null });
-  return {
-    dir,
-    writer,
-    reader,
-    replay,
-    points: recordingPoints(reader, replay),
-    point,
-    a,
-    b,
-    work: work.id,
-    outside,
-    outsideRecipe,
-  };
-});
+const makeFixture = (inventoryFence: ReturnType<typeof fixtureFence> | null) =>
+  Effect.gen(function* () {
+    const dir = yield* temporary;
+    const writer = yield* openRecordingWriter(stateFixture(dir), identity, bounds);
+    const live = yield* readSets({ kind: "live", captureStore: writer });
+    const a = yield* nativeBody(writer, live, "native-A", recipe, inventoryFence),
+      b = yield* nativeBody(writer, live, "native-B");
+    const key = bindWork("test", fixtureDocumentKey(path)),
+      work = yield* live.open(workRecipe, null);
+    const workValue = { doc: { count: 7 }, revision: 1, handle: { key, revision: 1 } };
+    yield* captureInput(
+      writer,
+      workInput(key, "raw"),
+      workInputScope(key),
+      workInputCodecs.raw,
+      Effect.succeed(workValue),
+    ).pipe(Effect.provideService(CurrentInputConsumption, work));
+    yield* work.seal;
+    yield* work.close;
+    const container = yield* live.open(
+      { key: "resource.frame", input: { kind: "composed" }, scope: "{}" },
+      null,
+    );
+    yield* container.linkReadSet("native", a);
+    yield* container.linkReadSet("work", work.id);
+    yield* container.seal;
+    yield* container.close;
+    const second = yield* live.open({ key: "point.fixture", input: null, scope: "{}" }, null);
+    yield* second.linkReadSet("native", b);
+    yield* second.linkReadSet("work", work.id);
+    yield* second.seal;
+    yield* second.close;
+    const point = {
+      version: 1 as const,
+      id: randomUUID() as RecordingPointId,
+      document: doc,
+      reason: { kind: "captured" as const },
+      at: 1,
+      identity,
+      takingRange: { start: 0, end: writer.takingCursor() },
+      bindings: [
+        { ...consumer("A"), readSetId: container.id },
+        { ...consumer("B"), readSetId: second.id },
+      ],
+    };
+    yield* writer.points.keep(point);
+    const outsideRecipe = { ...recipe, input: { selector: "outside" } };
+    const outside = yield* nativeBody(writer, live, "outside", outsideRecipe);
+    // Capture is over. All selection below reopens durable read-only stores, with no live inputs.
+    const reader = yield* openRecordingReader(dir, identity, bounds);
+    const replay = yield* readSets({ kind: "recording", recordingStore: reader, at: null });
+    return {
+      dir,
+      writer,
+      reader,
+      replay,
+      points: recordingPoints(reader, replay),
+      point,
+      a,
+      b,
+      work: work.id,
+      outside,
+      outsideRecipe,
+    };
+  });
+const fixture = makeFixture(fixtureFence({ openId: "point-open" }));
+
+effectTest("an unfenced inventory taking cannot authorize a native answer", () =>
+  Effect.gen(function* () {
+    const f = yield* makeFixture(null);
+    expect(yield* problem(f.points.open(doc, f.point.id, consumer("A"), recipe))).toBe(
+      "recording.scope",
+    );
+  }),
+);
+
 const selectedNative = (reader: RecordingReader, current: InputConsumption) =>
   Effect.gen(function* () {
     const attempt = current.start(nativeInput, scope);

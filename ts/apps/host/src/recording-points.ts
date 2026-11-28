@@ -141,7 +141,8 @@ export const recordingReadSetReferences = Effect.fn("RecordingPoints.references"
       const ranOn = taking.outcome.actualTarget.openDocumentLifetime;
       if (
         ![...documents.values()].some(
-          (row) => row.key === ranOn.key && (!row.fence || sameOpenFence(row.fence, ranOn.fence)),
+          (row) =>
+            row.key === ranOn.key && row.fence !== null && sameOpenFence(row.fence, ranOn.fence),
         )
       )
         return yield* refuse("scope", "Native taking belongs to another document lifetime");
