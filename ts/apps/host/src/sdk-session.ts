@@ -1,6 +1,10 @@
 import type { DoorFailure, ResolvedSdkSession } from "@pe/host-internal/request-contracts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
-import { documentActTargetSchema, sdkSessionTargetSchema } from "@pe/agent-contracts";
+import {
+  documentActTargetSchema,
+  sameOpenFence,
+  sdkSessionTargetSchema,
+} from "@pe/agent-contracts";
 import { Context, Effect, Layer } from "effect";
 import { NodeServices } from "@effect/platform-node";
 import {
@@ -39,14 +43,24 @@ const refuse = (message: string, result?: unknown) => Effect.fail(refusal(messag
 type ResolutionCache = Map<string, { resolved: Resolved; sessionId: string }>;
 type SdkDriver = (args: readonly string[]) => Effect.Effect<string, unknown>;
 export const SdkDriver = Context.Service<SdkDriver>("SdkDriver");
+export const HOST_RPC_DOCUMENT_FENCE_HEADER = "x-pe-document-fence";
 
 export function readSessionScope(headers: Record<string, string | undefined>): HostSessionScope {
   const raw = headers[HOST_RPC_SDK_SESSION_HEADER];
   const key = headers[HOST_RPC_DOCUMENT_KEY_HEADER];
+  const fence = headers[HOST_RPC_DOCUMENT_FENCE_HEADER];
   if (key !== undefined && !key) throw Error("Pass one document key");
   // Absent selectors stay absent: this same scope is the native capture/replay JSON fence.
   return {
     ...(key === undefined ? {} : { documentKey: decodeURIComponent(key) }),
+    ...(fence === undefined
+      ? {}
+      : {
+          documentFence: documentActTargetSchema.parse({
+            key: key && decodeURIComponent(key),
+            fence: JSON.parse(decodeURIComponent(fence)),
+          }).fence,
+        }),
     ...(raw === undefined ? {} : { session: sdkSessionTargetSchema.parse(JSON.parse(raw)) }),
     ...(headers[HOST_RPC_BRIDGE_SESSION_HEADER] === undefined
       ? {}
@@ -366,6 +380,11 @@ const SdkSessionLayer = Layer.effect(
         cache.delete(cache.keys().next().value!);
       if (resolved.keyed && !resolved.document)
         return yield* refuse("The document's roster row has no fence yet; retry admission");
+      if (
+        scope.documentFence &&
+        (!resolved.document || !sameOpenFence(scope.documentFence, resolved.document.fence))
+      )
+        return yield* refuse("stale-fence: the document opening changed before read admission");
       return {
         ...resolved,
         processIncarnation: {

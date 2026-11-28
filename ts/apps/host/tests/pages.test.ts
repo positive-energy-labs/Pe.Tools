@@ -1033,6 +1033,11 @@ describe("pages", () => {
       });
       expect(reads).toHaveLength(1);
       expect(reads[0]).toMatchObject({
+        headers: {
+          "x-pe-document-fence": encodeURIComponent(
+            JSON.stringify(session("S1").documents![0]!.fence),
+          ),
+        },
         body: {
           key: "revit.detail.elements",
           request: { query: { kind: "ElementReferences", elementIds: [1, 2] } },
@@ -1141,6 +1146,20 @@ describe("pages", () => {
       });
       expect(await code(response)).toMatchObject({ code: "stale-fence" });
       expect(f.forwarded).toEqual([]);
+    });
+
+    it("a Page forwards the fence admitted for an exact catalog read", async () => {
+      bind();
+      const sessions = [session("S1")];
+      const f = await host(sessions);
+      expect(
+        (await f.as(human).put("/pe/pages/todo/binding", { kind: "pinned", key: docA })).status,
+      ).toBe(200);
+      const expectedDocument = { key: docA, fence: sessions[0]!.documents![0]!.fence };
+      await f.page.post("/pages/todo/call", { key: "revit.detail.elements", expectedDocument });
+      expect(f.forwarded[0]?.headers["x-pe-document-fence"]).toBe(
+        encodeURIComponent(JSON.stringify(expectedDocument.fence)),
+      );
     });
 
     it.each(["unpin", "repin", "agent", "reopen"] as const)(

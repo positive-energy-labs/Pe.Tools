@@ -194,6 +194,34 @@ for (const operation of ["revit.detail.elements", "scripting.execute"] as const)
     }),
   );
 
+effectTest("an exact native read refuses an old fence before sending", () =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(RevitBridgeLive).pipe(
+      Effect.provideService(RevitProcessAlive, () => true),
+    );
+    const { bridge, incoming, outgoing, target } = yield* connectTestBridge().pipe(
+      Effect.provide(context),
+    );
+    const pending = yield* Effect.forkScoped(
+      bridge.invoke(
+        "revit.detail.elements",
+        {},
+        { key: target.key, fence: fixtureFence({ openId: "closed" }) },
+        target.session,
+        { kind: "key", key: target.key },
+        "exact-read",
+      ),
+    );
+    const answer = yield* Effect.raceFirst(Fiber.await(pending), Queue.take(outgoing));
+    if ("kind" in answer) {
+      yield* Queue.offer(incoming, reply("exact-read", target.fence.openId));
+      yield* Fiber.await(pending);
+    }
+    expect(answer).not.toHaveProperty("request");
+    expect(JSON.stringify(answer)).toContain("stale-fence");
+  }),
+);
+
 effectTest("catalogued reads record only the confirmed open for their own fiber", () =>
   Effect.gen(function* () {
     const context = yield* Layer.build(RevitBridgeLive).pipe(

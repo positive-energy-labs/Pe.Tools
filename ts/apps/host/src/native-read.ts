@@ -89,6 +89,7 @@ export const HostNativeReadLive = Layer.effect(
                   request.waitForRetirement,
                   request.demand,
                   request.label,
+                  request.scope.documentFence,
                 )
                 .pipe(
                   Effect.provideService(

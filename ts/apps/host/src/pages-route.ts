@@ -7,7 +7,7 @@ import {
   ContentHomeUnavailable,
 } from "./content-roots.ts";
 import { targetHomes } from "@pe/host-internal/target-homes";
-import { runSdkBoundary, readSessionScope } from "./sdk-session.ts";
+import { HOST_RPC_DOCUMENT_FENCE_HEADER, runSdkBoundary, readSessionScope } from "./sdk-session.ts";
 import { httpRoutes, peRouteUrl } from "@pe/agent-contracts/pe-api";
 import { servePeRoute, peClientScript, matchPeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
@@ -756,6 +756,7 @@ export function createPagesHandler(
         "/call",
         {
           [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(documentKey),
+          [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(ref.fence)),
         },
         {
           key: "revit.detail.elements",
@@ -893,7 +894,12 @@ export function createPagesHandler(
           ref,
           at,
           "/call",
-          target?.key ? { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(target.key) } : {},
+          {
+            ...(target?.key && { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(target.key) }),
+            ...(expected && {
+              [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(expected.fence)),
+            }),
+          },
           {
             key: bareOp(body.data.key),
             ...(body.data.request === undefined ? {} : { request: body.data.request }),
@@ -911,11 +917,6 @@ export function createPagesHandler(
                 }).data
               : undefined;
           if (!samePin(answered, expected)) return stalePageAct(at);
-        }
-        if (ref) {
-          const headers = new Headers(response.headers);
-          headers.set("x-pe-page-act", encodeURIComponent(JSON.stringify(ref)));
-          return new Response(response.body, { status: response.status, headers });
         }
         return response;
       }

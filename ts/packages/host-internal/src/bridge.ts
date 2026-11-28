@@ -103,10 +103,12 @@ export function staleBy(event: HostBridgeEvent) {
 /**
  * Which document an op runs on. A key is found on the one roster row that holds it, across every
  * attached session (ADR 0060); `active` is the named session's active document; `none` is a
- * documentless op. The dispatcher alone turns a key into the wire's open id.
+ * documentless op. Exact reads also carry the fence supplied at admission.
  */
 export type BridgeDocument =
-  | { readonly kind: "key"; readonly key: DocumentKey }
+  | ({ readonly kind: "key"; readonly key: DocumentKey } & Partial<
+      Pick<DocumentActTarget, "fence">
+    >)
   | { readonly kind: "active" }
   | { readonly kind: "none" };
 

@@ -670,7 +670,7 @@ internal sealed class BridgeAgent : IDisposable {
         if (op.Definition.Needs == OpNeeds.Nothing)
             return null;
 
-        if (mutation) {
+        if (mutation || request.TargetDocumentFence is not null) {
             if (string.IsNullOrWhiteSpace(request.TargetDocumentKey) || request.TargetDocumentFence is not { } fence)
                 throw DocumentActRefused("stale-fence");
             var key = request.TargetDocumentKey!;

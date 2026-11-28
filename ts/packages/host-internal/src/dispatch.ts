@@ -1161,7 +1161,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             { notDispatched: true },
           ),
         );
-      const targetDocumentFence = writes ? documentAct?.fence : undefined;
+      const targetDocumentFence = documentAct?.fence;
       const owner = shellDispatch;
       const target = targetDocumentFence
         ? documentActTargetSchema.safeParse({ key: targetDocumentKey, fence: targetDocumentFence })
@@ -1329,8 +1329,9 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         session,
         operationKey,
         payload,
-        // A handle is a read's door: it names no act.
-        null,
+        document.kind === "key" && document.fence
+          ? { key: document.key, fence: document.fence }
+          : null,
         document,
         requestId,
         demand,

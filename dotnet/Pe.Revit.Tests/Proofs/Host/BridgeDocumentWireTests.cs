@@ -59,6 +59,21 @@ public sealed class BridgeDocumentWireTests {
     }
 
     [Test]
+    public void An_exact_read_refuses_a_stale_fence_on_the_Revit_thread(UIApplication ui) {
+        var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
+        try {
+            var key = PeDocumentIdentity.KeyOf(document);
+            var row = PeDocumentIdentity.ReadSnapshot().Documents.Single(doc => doc.Key == key);
+            var stale = BridgeAgent.ProjectFence(row.Fence)! with { KeyEpoch = row.Fence.KeyEpoch + 1 };
+            var request = new BridgeRequest("stale-read", "revit.detail.elements", "{}", TargetDocumentKey: key.Value,
+                TargetDocumentFence: stale);
+            AssertRefusal(() => Resolve(request, mutation: false), "stale-fence");
+        } finally {
+            document.Close(false);
+        }
+    }
+
+    [Test]
     public void Temporary_release_refuses_a_stale_key_epoch(UIApplication ui) {
         using var tracker = new DocumentTracker(ui);
         Document? document = null;
