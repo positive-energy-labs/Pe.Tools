@@ -220,20 +220,29 @@ public static class Scene {
         var writtenBounds = Aabb.Empty;
         var crop = request.Bounds;
         using var writer = new BinaryWriter(vertices, System.Text.Encoding.UTF8, true);
+        // A link's context meshes go through the pack the Space reader keeps (opened once per source, tripwire first), so a
+        // second open after a restart serves them from disk. Their records are uncropped; Write clips them to the crop.
+        var packs = new Dictionary<Partition, IDisposable?>();
         LinkedGeometryStore.Geometry Capture(Partition partition, Element element, Aabb? region) {
-            var rows = new List<PrimRow>();
-            var mesh = new List<Tri>();
-            var read = new GeometryRead();
+            LinkedGeometryStore.Geometry captured;
             try {
-                Ingest.Element(element, partition.Source, 0, mesh, partition.Transform, rows, read,
-                    includeCurves: false, region: region, budget: budget, symbols: oriented.Meshes);
+                if (partition.Kind != SourceKind.Host && partition.Store is not null) {
+                    if (!packs.ContainsKey(partition)) packs[partition] = partition.OpenScene(reads.TryGetValue(partition, out var r) ? r.Reach.Kept : [element]);
+                    captured = partition.ReadScene(element, budget)!;
+                } else {
+                    var rows = new List<PrimRow>();
+                    var mesh = new List<Tri>();
+                    var read = new GeometryRead();
+                    Ingest.Element(element, partition.Source, 0, mesh, partition.Transform, rows, read,
+                        includeCurves: false, region: region, budget: budget, symbols: oriented.Meshes);
+                    captured = new LinkedGeometryStore.Geometry(rows.ToArray(), mesh.ToArray(), read.Finish(partition.Placement, element.UniqueId, rows.Count));
+                }
             } catch (SceneLimitException) {
                 partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
                 throw;
             }
-            var acquisition = read.Finish(partition.Placement, element.UniqueId, rows.Count);
-            partition.Outcomes.Add(acquisition);
-            var captured = new LinkedGeometryStore.Geometry(rows.ToArray(), mesh.ToArray(), acquisition);
+            partition.Outcomes.Add(captured.Acquisition);
+            captured = captured with { Rows = captured.Rows.Select(row => row with { Source = partition.Source }).ToArray() };
             extracted++;
             extractedTriangles += captured.Triangles.Length;
             partition.RecordScene(captured);
@@ -488,6 +497,7 @@ public static class Scene {
                     budget.GeometryCalls - focusGeometryCalls, phases),
                 new SceneCompleteness(limit is null && !evidence.Coverage.Any(g => g.Reason != CoverageReason.Approximate), deferred, limited, limit), detached, levels) { RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = request.ContextPaddingFt };
         } finally {
+            foreach (var pack in packs.Values) pack?.Dispose();
             oriented.Meshes.Entries.Clear();
         }
     }

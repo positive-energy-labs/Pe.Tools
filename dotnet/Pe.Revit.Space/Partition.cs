@@ -121,12 +121,25 @@ internal sealed class Partition {
         this.Categories = this.Categories.Concat(geometry.Rows.Select(row => row.Category)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private LinkedGeometryStore.Geometry Capture(Element element, bool includeCurves) {
+    /// <summary>Scene context's operation over this link's pack: the tripwire samples the records of <paramref name="planned" />
+    ///     before any hit. Null for the host, whose scene capture stays native (its crop rejects solids before the record exists).</summary>
+    internal IDisposable? OpenScene(IReadOnlyList<Element> planned) => this.Kind == SourceKind.Host ? null : this.OpenStore(planned, false);
+
+    /// <summary>One scene mesh read of a link element through the pack the Space reader shares: the same address and the same
+    ///     link-frame capture, so either reader serves the other's records. Uncropped; the scene clips on write. Null for the host.</summary>
+    internal LinkedGeometryStore.Geometry? ReadScene(Element element, SceneBudget budget) {
+        if (this.Kind == SourceKind.Host || this._store is not { } store) return null;
+        var captured = store.Read(element, false, () => this.Capture(element, false, budget));
+        return captured with { Acquisition = captured.Acquisition with { Placement = this.Placement } };
+    }
+
+    private LinkedGeometryStore.Geometry Capture(Element element, bool includeCurves, SceneBudget? budget = null) {
         var triangles = new List<Tri>();
         var prims = new List<PrimRow>();
         var read = new GeometryRead();
         // Link frame: the store places every record on read (LinkedGeometryStore.Place), so one record serves every placement.
-        Ingest.Element(element, 0, 0, triangles, Transform.Identity, prims, read, includeCurves);
+        // No region and no symbol cache: the tripwire's re-read (Witness) must produce these bytes exactly. A budget only throws.
+        Ingest.Element(element, 0, 0, triangles, Transform.Identity, prims, read, includeCurves, budget: budget);
         return new LinkedGeometryStore.Geometry(prims.ToArray(), triangles.ToArray(), read.Finish(this.Placement, element.UniqueId, prims.Count));
     }
 

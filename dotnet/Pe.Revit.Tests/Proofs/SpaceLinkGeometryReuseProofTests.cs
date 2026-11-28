@@ -72,6 +72,32 @@ public sealed class SpaceLinkGeometryReuseProofTests {
         fixture.AssertFresh(first);
     }
 
+    /// <summary>The /fans and /ducts picture's detailed context (`revit.detail.space-scene`, meshes) reads link meshes through the
+    ///     pack the Space reader keeps: a second process serves them, the artifact bytes do not move, and either reader serves the other.</summary>
+    [Test]
+    public void SceneContextMeshesShareTheLinkPackAcrossProcessesAndWithTheSpaceReader(UIApplication uiApplication) {
+        using var fixture = new Fixture(uiApplication.Application, cubesOnly: true);
+        var request = new SceneRequest(Bounds: new Aabb(-1, -1, -1, 25, 2, 2), ContextRepresentation: SceneContextRepresentation.Meshes);
+        (GeometryReuse Reuse, byte[] Bytes, string Elements) Capture() {
+            using var bytes = new MemoryStream();
+            var metadata = Scene.Write(fixture.Host, request, bytes);
+            var reuse = metadata.Evidence.GeometryCost!.PerSource.Single(s => s.LinkInstanceId == fixture.Link.Id.Value()).Reuse!;
+            return (reuse, bytes.ToArray(), JsonConvert.SerializeObject(metadata.Elements));
+        }
+        var cold = Capture();
+        Assert.That((cold.Reuse.Hits, cold.Reuse.Appended), Is.EqualTo((0, 3)), "The three cubes inside the bounds are stored on the first scene.");
+        LinkedGeometryStore.Witnessed.Clear(); // as a new process
+        var warm = Capture();
+        Assert.That((warm.Reuse.Hits, warm.Reuse.Misses, warm.Reuse.Sampled, warm.Reuse.Mismatched, warm.Reuse.Discarded), Is.EqualTo((3, 0, 3, 0, false)),
+            "The second process serves every cube after the tripwire re-read them.");
+        Assert.That(warm.Bytes, Is.EqualTo(cold.Bytes), "The served scene's vertices equal the captured scene's.");
+        Assert.That(warm.Elements, Is.EqualTo(cold.Elements));
+        var verb = fixture.Read();
+        Assert.That((verb.Reuse!.Hits, verb.Reuse.Misses, verb.Reuse.Volatile), Is.EqualTo((3, 0, 1)),
+            "The Space reader serves the scene's records; the far cube from the last save session is never stored.");
+        fixture.AssertFresh(verb);
+    }
+
     [Test]
     public void TripwireDiscardsAPackWithOneCorruptedVertexBeforeAnyHit(UIApplication uiApplication) =>
         AssertCorruptionDiscarded(uiApplication, payload => {
