@@ -27,7 +27,7 @@ const providerSettings = Schema.Struct({
   providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
 });
 
-export function normalizeGateway(value: string) {
+function normalizeGateway(value: string) {
   const url = URL.parse(value.trim());
   if (
     !url ||
