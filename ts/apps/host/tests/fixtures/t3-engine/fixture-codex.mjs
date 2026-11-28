@@ -224,13 +224,41 @@ for await (const line of createInterface({ input: process.stdin })) {
           hidden: false,
           isDefault: model === "o4-mini",
           defaultReasoningEffort: "medium",
-          supportedReasoningEfforts: [],
+          supportedReasoningEfforts:
+            model === "o4-mini"
+              ? ["medium", "high"].map((reasoningEffort) => ({
+                  reasoningEffort,
+                  description: reasoningEffort,
+                }))
+              : [],
+          additionalSpeedTiers: model === "o4-mini" ? ["fast"] : [],
         })),
         nextCursor: null,
       });
       break;
     case "skills/list":
-      reply({ data: [], nextCursor: null });
+      reply({
+        data: (params?.cwds ?? []).map((cwd) => ({
+          cwd,
+          errors: [],
+          skills: [
+            {
+              name: "fixture-review",
+              path: join(cwd, ".agents", "skills", "fixture-review", "SKILL.md"),
+              description: "Review fixture context",
+              scope: "repo",
+              enabled: true,
+            },
+            {
+              name: "disabled-review",
+              path: join(cwd, ".agents", "skills", "disabled-review", "SKILL.md"),
+              description: "Disabled fixture skill",
+              scope: "repo",
+              enabled: false,
+            },
+          ],
+        })),
+      });
       break;
     case "thread/start":
       reply(response(randomUUID()));
@@ -259,25 +287,34 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (!params.input?.some(({ text }) => text?.includes("Keep running")))
         setTimeout(async () => {
           if (activeTurns.get(threadId)?.id !== turn.id) return;
-          const text = write
-            ? await (write.startsWith("fixture-native-write ") ? nativeWrite : writeWork)(
-                threadId,
-                turn,
-                JSON.parse(write.slice(write.indexOf(" ") + 1)),
-              ).catch((error) => `Fixture MCP failed: ${error.message}`)
-            : params.input?.some(({ type, url }) => type === "image" && url === fixtureImage)
-              ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
-              : params.input?.some(({ text }) => text === "route-cutover-open")
-                ? await openRoute(threadId, turn.id).catch(
-                    (error) => `Fixture route command failed: ${error.message}`,
-                  )
-                : params.input?.some(({ text }) => text === "Inspect the retained elements")
-                  ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
-                  : params.input?.some(({ text }) => text === "pid")
-                    ? `PID=${process.pid}`
-                    : params.input?.some(({ text }) => text === "route-cutover-pages")
-                      ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
-                      : "PEA_FIXTURE";
+          const composerProbe = params.input?.some(({ text }) =>
+            text?.includes("composer-evidence"),
+          );
+          const text = composerProbe
+            ? JSON.stringify({
+                effort: params.effort,
+                tier: params.serviceTier,
+                input: params.input,
+              })
+            : write
+              ? await (write.startsWith("fixture-native-write ") ? nativeWrite : writeWork)(
+                  threadId,
+                  turn,
+                  JSON.parse(write.slice(write.indexOf(" ") + 1)),
+                ).catch((error) => `Fixture MCP failed: ${error.message}`)
+              : params.input?.some(({ type, url }) => type === "image" && url === fixtureImage)
+                ? `PEA_FIXTURE_IMAGE shell=${process.env.PE_AGENT_SHELL}`
+                : params.input?.some(({ text }) => text === "route-cutover-open")
+                  ? await openRoute(threadId, turn.id).catch(
+                      (error) => `Fixture route command failed: ${error.message}`,
+                    )
+                  : params.input?.some(({ text }) => text === "Inspect the retained elements")
+                    ? "Review 11001 and 11002. Example `11003`; [11004](https://example.invalid/element)."
+                    : params.input?.some(({ text }) => text === "pid")
+                      ? `PID=${process.pid}`
+                      : params.input?.some(({ text }) => text === "route-cutover-pages")
+                        ? "[See the readiness breakdown](/pages/chadds-duct-readiness/)\n\n[See the detail](/pages/chadds-duct-detail/?scope=all#airflow)\n\n[External reference](https://example.invalid/reference)"
+                        : "PEA_FIXTURE";
           if (activeTurns.get(threadId)?.id !== turn.id) return;
           const itemId = randomUUID();
           const item = { id: itemId, type: "agentMessage", text: "", phase: null };

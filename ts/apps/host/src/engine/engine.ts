@@ -20,8 +20,10 @@ import {
   type AgentModels,
   type AssetPort,
   type AssetRef,
+  type ComposerCommands,
   type MessageDraft,
   type ModelChoice,
+  type ModelTrait,
   type Outcome,
   type RunRef,
   type SessionRow,
@@ -74,6 +76,25 @@ const creation = { createdBy: "user", creationSource: "web" } as const;
 const imageMimeTypes = new Set(["image/gif", "image/jpeg", "image/png", "image/webp"]);
 const pendingAssetLifetime = 24 * 60 * 60 * 1000;
 const maxStagedAssets = 1024;
+
+function modelTrait(
+  descriptor: NonNullable<
+    NonNullable<typeof Wire.ProviderModel.Type.capabilities>["optionDescriptors"]
+  >[number],
+): ModelTrait {
+  const { id, label } = descriptor;
+  if (descriptor.type === "boolean")
+    return { id, label, kind: "boolean", defaultValue: descriptor.currentValue ?? false };
+  const defaultValue =
+    descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
+  return {
+    id,
+    label,
+    kind: "select",
+    choices: descriptor.options.map(({ id, label }) => ({ id, label })),
+    ...(defaultValue !== undefined ? { defaultValue } : {}),
+  };
+}
 
 class ReloadProjection extends Schema.TaggedError<ReloadProjection>()("ReloadProjection", {}) {}
 class RosterUnavailable extends Schema.TaggedError<RosterUnavailable>()("RosterUnavailable", {
@@ -488,14 +509,19 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         });
       attachments.push(attachment);
     }
-    const hasContext = Object.values(input.context).some((entries) => entries.length > 0);
-    const text = input.text.trim()
-      ? input.text
-      : attachments.length
-        ? "See attached files."
-        : hasContext
-          ? "See Pea context."
-          : "";
+    const { skill, ...context } = input.context;
+    const invokedSkill = skill && /^\/(\S+)/.exec(input.text.trimStart())?.[1] === skill;
+    const hasMentions = Boolean(context.mentions?.length);
+    const hasContext = Object.values(context).some((entries) => entries.length > 0);
+    const text = invokedSkill
+      ? input.text.replace(/^(\s*)\//, "$1$$")
+      : input.text.trim()
+        ? input.text
+        : attachments.length
+          ? "See attached files."
+          : hasContext
+            ? "See Pea context."
+            : "";
     if (!text)
       return yield* new ActUnavailable({ refusal: "refused", detail: "The message is empty" });
     // T3 replaces pending IDs when it claims an upload. Keep the Pe refs with the ordered draft.
@@ -504,9 +530,20 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       version: 1,
       contextId: messageId,
       label: "Pea context",
-      payload: { ...input.context, assetRefs: input.attachments },
+      payload: { ...context, ...(invokedSkill ? { skill } : {}), assetRefs: input.attachments },
     });
-    return { text, attachments, context: { version: 1, records: [record] } };
+    if (hasMentions && JSON.stringify(record.payload).length > 64_000)
+      return yield* new ActUnavailable({
+        refusal: "refused",
+        detail: "The mentioned context exceeds the message limit",
+      });
+    // T3 expands the referenced record for the model. The Pe view restores the human's draft.
+    const providerText = hasMentions
+      ? [input.text.trim() ? text : "", Wire.contextReference(messageId)]
+          .filter(Boolean)
+          .join("\n\n")
+      : text;
+    return { text: providerText, attachments, context: { version: 1, records: [record] } };
   });
   const observeSession = (session: SessionRef, emit: Observed<SessionUpdate>) => {
     let current: ThreadView | undefined;
@@ -588,12 +625,15 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           providers
             .filter(({ enabled }) => enabled)
             .flatMap((provider) =>
-              provider.models.map(({ slug, name }) => ({
+              provider.models.map(({ slug, name, capabilities }) => ({
                 instanceId: provider.instanceId,
                 provider: provider.displayName ?? provider.instanceId,
                 model: slug,
                 label: name,
                 enabled: provider.availability !== "unavailable",
+                ...(capabilities?.optionDescriptors?.length
+                  ? { traits: capabilities.optionDescriptors.map(modelTrait) }
+                  : {}),
               })),
             ),
         );
@@ -632,13 +672,60 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
   const availableModel = Effect.fn("T3Engine.availableModel")(function* (choice: ModelChoice) {
     const models = yield* catalog().pipe(Stream.runHead, Effect.timeout("10 seconds"));
-    return (
+    const selected =
       models._tag === "Some" &&
-      models.value.some(
+      models.value.find(
         (row) => row.enabled && row.instanceId === choice.instanceId && row.model === choice.model,
-      )
+      );
+    return (
+      selected &&
+      (!choice.options?.length ||
+        choice.options.every(({ id, value }) => {
+          const trait = selected.traits?.find((option) => option.id === id);
+          return trait?.kind === "boolean"
+            ? typeof value === "boolean"
+            : trait?.choices.some((option) => option.id === value);
+        }))
     );
   });
+
+  const observeCommands = (instanceId: string, emit: Observed<ComposerCommands>) => {
+    const scan = Effect.fn("T3Engine.composerCommands")(function* () {
+      const { providers } = yield* rpc["server.refreshProviders"]({
+        instanceId,
+        cwd: options.workspaceRoot,
+        workspaceSnapshotsOnDemand: true,
+      }).pipe(Effect.timeout("30 seconds"));
+      const snapshot = providers
+        .find((row) => row.instanceId === instanceId)
+        ?.workspaceSnapshots?.find(({ cwd }) => samePath(cwd, options.workspaceRoot));
+      const commands = new Map<string, ComposerCommands[number]>();
+      for (const { name, description } of snapshot?.slashCommands ?? [])
+        commands.set(name, { kind: "command", name, ...(description ? { description } : {}) });
+      for (const skill of snapshot?.skills ?? []) {
+        if (!skill.enabled || skill.userInvocable === false || commands.has(skill.name)) continue;
+        const description = skill.shortDescription ?? skill.description;
+        commands.set(skill.name, {
+          kind: skill.userInvocationOnly ? "command" : "skill",
+          name: skill.name,
+          ...(description ? { description } : {}),
+        });
+      }
+      emit([...commands.values()]);
+      yield* Effect.sleep(!snapshot || snapshot.slashCommandsPending ? "5 seconds" : "5 minutes");
+    });
+    const fiber = observe(
+      scan().pipe(
+        Effect.catch(() =>
+          Effect.sync(() => emit({ error: "The command catalog is unavailable" })).pipe(
+            Effect.andThen(Effect.sleep("5 seconds")),
+          ),
+        ),
+        Effect.forever,
+      ),
+    );
+    return () => fiber.interruptUnsafe();
+  };
 
   const ensureProject = Effect.fn("T3Engine.ensureProject")(function* () {
     const existing = workspaceProject();
@@ -709,9 +796,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     };
     if (!input.session || !state) {
       const project = yield* ensureProject();
-      const modelSelection = project.defaultModelSelection ?? options.model;
+      const modelSelection = input.model ?? project.defaultModelSelection ?? options.model;
       if (!modelSelection)
         return refuse("refused", "Choose a model in the composer before starting a session.");
+      if (input.model && !(yield* availableModel(input.model)))
+        return refuse("refused", "This model or its options are no longer offered");
       const threadId = SessionRef.make(stableId("session", commandId));
       const initialMessage = yield* wireJson(message);
       yield* (yield* SetSendTargets)(threadId, true);
@@ -988,6 +1077,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     assets,
     observeSession,
     observeModels,
+    observeCommands,
     settings: rpc.settings,
     pid: sidecar.pid,
     origin: sidecar.origin,

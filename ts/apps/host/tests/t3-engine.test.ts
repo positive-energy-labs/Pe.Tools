@@ -17,6 +17,7 @@ import { bootHost } from "./real-server.ts";
 import {
   AgentModels,
   CancelOutcome,
+  ComposerCommands,
   OrganizeInput,
   OrganizeOutcome,
   StageAssetOutcome,
@@ -168,6 +169,7 @@ effectTest("only a matching Stop fences active or children-only work", () =>
       "attachments.createUploadUrl": unused,
       "attachments.delete": unused,
       "server.getSettings": unused,
+      "server.refreshProviders": unused,
       subscribeServerConfig: () => Stream.never,
       "server.updateSettings": unused,
       settings: { getSettings: unused, updateSettings: unused },
@@ -501,11 +503,11 @@ effectTest(
 );
 
 effectTest(
-  "pinned T3 offers fixture models and persists the draft default and thread choice separately",
+  "pinned T3 projects workspace commands and delivers draft traits, skills and mention facts",
   () =>
     TestClock.withLive(
       isolatedEngine(
-        (engine, binaryPath) =>
+        (engine, binaryPath, sidecar) =>
           Effect.gen(function* () {
             const message = {
               draftRevision: "no-model",
@@ -542,12 +544,25 @@ effectTest(
             yield* Effect.addFinalizer(() => Effect.sync(() => release?.()));
             const catalog = yield* Deferred.await(ready).pipe(Effect.timeout("30 seconds"));
             expect(catalog.defaultModel).toBeUndefined();
-            expect(catalog.models).toContainEqual({
-              ...fixtureModel,
-              provider: "Pea test provider",
-              label: "Fixture Mini",
-              enabled: true,
-            });
+            expect(catalog.models).toContainEqual(
+              expect.objectContaining({
+                ...fixtureModel,
+                provider: "Pea test provider",
+                label: "Fixture Mini",
+                enabled: true,
+                traits: [
+                  expect.objectContaining({
+                    id: "reasoningEffort",
+                    defaultValue: "medium",
+                    choices: expect.arrayContaining([expect.objectContaining({ id: "high" })]),
+                  }),
+                  expect.objectContaining({
+                    id: "serviceTier",
+                    choices: expect.arrayContaining([expect.objectContaining({ id: "fast" })]),
+                  }),
+                ],
+              }),
+            );
             const alternate = { instanceId: fixtureModel.instanceId, model: "fixture-alternate" };
             expect(catalog.models).toContainEqual({
               ...alternate,
@@ -563,15 +578,146 @@ effectTest(
               (yield* Deferred.await(saved).pipe(Effect.timeout("10 seconds"))).defaultModel,
             ).toEqual(fixtureModel);
 
-            const sent = yield* send();
+            const commandsReady = yield* Deferred.make<ComposerCommands>();
+            const releaseCommands = observeEngine(
+              engine,
+              {
+                kind: "agent-composer-commands",
+                instanceId: fixtureModel.instanceId,
+              },
+              (frame) => {
+                if (frame.kind !== "snapshot") return;
+                const commands = Schema.decodeUnknownSync(ComposerCommands)(frame.value);
+                if (commands.some((command) => command.name === "fixture-review"))
+                  Deferred.doneUnsafe(commandsReady, Effect.succeed(commands));
+              },
+            );
+            yield* Effect.addFinalizer(() => Effect.sync(() => releaseCommands?.()));
+            const commands = yield* Deferred.await(commandsReady).pipe(
+              Effect.timeout("30 seconds"),
+            );
+            expect(commands).toContainEqual(
+              expect.objectContaining({ name: "compact", kind: "command" }),
+            );
+            expect(commands).toContainEqual({
+              name: "fixture-review",
+              kind: "skill",
+              description: "Review fixture context",
+            });
+            expect(commands.map(({ name }) => name)).not.toContain("disabled-review");
+
+            const choice = {
+              ...fixtureModel,
+              options: [
+                { id: "reasoningEffort", value: "high" },
+                { id: "serviceTier", value: "fast" },
+              ],
+            };
+            const context = {
+              skill: "fixture-review",
+              mentions: [
+                {
+                  key: "fixture-duct",
+                  kind: "document" as const,
+                  title: "Fixture Duct",
+                  takenAt: "2026-11-28T00:00:00Z",
+                  facts: { marker: "pe-mention-model-payload" },
+                },
+              ],
+            };
+            const text = "/fixture-review composer-evidence @Fixture Duct";
+            const sent = Schema.decodeUnknownSync(SendOutcome)(
+              yield* act(engine, "agent-session.send", {
+                ...message,
+                text,
+                context,
+                model: choice,
+              }),
+            );
             if (!sent.ok || !sent.value.run) throw Error(JSON.stringify(sent));
             const session = sent.value.session;
             const completed = yield* waitView(
               engine,
               session,
-              (view) => runForPrompt(view, message.text)?.phase === "completed",
+              (view) => runForPrompt(view, text)?.phase === "completed",
             );
-            expect(completed.model).toMatchObject(fixtureModel);
+            expect(completed.model).toMatchObject(choice);
+            expect(completed.items).toContainEqual(
+              expect.objectContaining({ kind: "user", text, context }),
+            );
+            const reply = completed.items.find(
+              (item) => item.kind === "assistant" && item.run.turn === sent.value.run?.turn,
+            );
+            expect(reply).toMatchObject({
+              text: expect.stringContaining("pe-mention-model-payload"),
+            });
+            expect(reply).toMatchObject({ text: expect.stringContaining("<t3_context") });
+            expect(reply).toMatchObject({ text: expect.stringContaining("$fixture-review") });
+            expect(reply?.kind === "assistant" && JSON.parse(reply.text)).toMatchObject({
+              effort: "high",
+              tier: "fast",
+            });
+
+            // The pre-change payload kept the record in the thread, without giving the model a reference to it.
+            const rpc = yield* connectT3(sidecar);
+            const baseline = "composer-evidence without a reference";
+            yield* rpc["orchestration.dispatchCommand"]({
+              type: "message.dispatch",
+              threadId: session,
+              createdBy: "user",
+              creationSource: "web",
+              commandId: crypto.randomUUID(),
+              messageId: crypto.randomUUID(),
+              dispatchMode: { type: "start_immediately" },
+              text: baseline,
+              attachments: [],
+              context: {
+                version: 1,
+                records: [
+                  {
+                    kind: "pea-context",
+                    version: 1,
+                    contextId: "unreferenced",
+                    label: "Pea context",
+                    payload: { mentions: context.mentions },
+                  },
+                ],
+              },
+            });
+            const without = yield* waitView(
+              engine,
+              session,
+              (view) => runForPrompt(view, baseline)?.phase === "completed",
+            );
+            const baselineReply = without.items.find(
+              (item) =>
+                item.kind === "assistant" &&
+                item.run.turn === runForPrompt(without, baseline)?.ref.turn,
+            );
+            expect(baselineReply).toMatchObject({ text: expect.stringContaining(baseline) });
+            expect(baselineReply).not.toMatchObject({
+              text: expect.stringContaining("pe-mention-model-payload"),
+            });
+            const threadChoice = {
+              ...choice,
+              options: [
+                { id: "reasoningEffort", value: "medium" },
+                { id: "serviceTier", value: "fast" },
+              ],
+            };
+            expect(
+              decodeOutcome(
+                yield* act(engine, "agent-session.set-model", { session, ...threadChoice }),
+              ),
+            ).toEqual({ ok: true, value: threadChoice });
+            yield* waitView(
+              engine,
+              session,
+              (view) =>
+                view.model.options?.some(
+                  ({ id, value }) => id === "reasoningEffort" && value === "medium",
+                ) === true,
+            );
             expect(
               decodeOutcome(
                 yield* act(engine, "agent-session.set-model", { session, ...alternate }),

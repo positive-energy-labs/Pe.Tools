@@ -146,15 +146,15 @@
 .dl-composer-box > [data-composer-cluster] {
   margin-inline-start: auto;
 }
-/* Every left control is a mark, not a framed button: one square, one glyph size, one centre line. */
-.dl-composer-box > [data-composer-lead] .dl-button {
+/* Icon-only actions have one square. Picker labels show the choices that will be sent. */
+.dl-composer-box > [data-composer-lead] .dl-button[data-icon-only] {
   inline-size: var(--composer-mark);
   block-size: var(--composer-mark);
   min-inline-size: 0;
   padding: 0;
   justify-content: center;
 }
-.dl-composer-box > [data-composer-lead] .dl-button svg {
+.dl-composer-box > [data-composer-lead] .dl-button[data-icon-only] svg {
   inline-size: var(--composer-glyph);
   block-size: var(--composer-glyph);
 }
