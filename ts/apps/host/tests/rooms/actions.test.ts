@@ -670,7 +670,6 @@ test.each(["live", "reopened"] as const)(
       // The open moved to a new lifetime (open-2 fence) after the plan read; the key is kept. The
       // client sends the live fence. ADR 0060: the fence is part of the act the plan was admitted
       // on, so the reopened act finds no plan (preview.stale) before the recorded read is asked.
-      // `read-fences.test.ts` proves the recorded read alone refuses a moved fence.
       const reopened = { ...selectedAct, fence: fixtureFence({ openId: "open-2" }) };
       const live = (await settle(native.bridge.snapshot(socket.target.session))).state;
       if (!live) throw Error("Missing open document inventory");
@@ -690,6 +689,10 @@ test.each(["live", "reopened"] as const)(
           ),
         ).toBe(true),
       );
+      const old = await submit("old-read-apply", "sheet.apply", selectedAct, "selected-open");
+      expect(old, JSON.stringify(old)).toMatchObject({ state: "failed", notDispatched: true });
+      expect(JSON.stringify(old)).toContain("stale-fence");
+      expect(native.calls).toEqual([]);
       const stale = await submit("apply", "sheet.apply", reopened, "selected-open");
       expect(stale, JSON.stringify(stale)).toMatchObject({ state: "failed", notDispatched: true });
       expect(JSON.stringify(stale)).toContain("Plan the current Work first");
