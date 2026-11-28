@@ -1033,13 +1033,21 @@ internal sealed class RevitDataRequestService {
         var receipt = document.HandleFamilyCopyFailures(family,
             () => OwnedTemporaryDocuments.Acquire(RevitUiSession.CurrentUIApplication, tracker, request.AcquisitionId,
                 // Source intent is the SDK key (ADR 0060), so a retry after the source reopens is still the same source.
-                $"{trackedSource.Key.Value}:{request.FamilyId}", () => document.EditFamily(family)), diagnostics);
+                $"{trackedSource.Key.Value}:{request.FamilyId}", () => {
+                    var editor = document.EditFamily(family);
+                    var tracked = tracker.Track(editor);
+                    var row = PeDocumentIdentity.ReadSnapshot().Documents.SingleOrDefault(row => row.Fence.OpenId == tracked.OpenId);
+                    if (row is not null)
+                        tracked.State(_ => new TemporaryAcquisitionActs())[request.AcquisitionId] =
+                            new(row.Key.Value, BridgeAgent.ProjectFence(row.Fence)!);
+                    return editor;
+                }), diagnostics);
         return TemporaryResult(receipt);
     }
 
     [Op("document.temporary.release", OpSubject.None, OpTouches.Metadata, Does = "Release only the native lifetime owned by acquisitionId. Default refuses changes since acquisition; discard is an explicit decision. Borrowed documents never close. A recovery-required result needs a user decision. Does not load a family back.", Title = "Release Temporary Document", Finds = ["family", "temporary", "release", "cleanup"], Actor = OpActor.Any, Cost = OpCost.Mutation, Thread = OpThread.Revit)]
     internal static TemporaryDocumentData ReleaseTemporaryDocument(TemporaryDocumentReleaseRequest request, SessionWrite scope) {
-        var openId = ResolveTemporaryRelease(request.ExpectedFence);
+        var openId = ResolveTemporaryRelease(request).Fence.OpenId;
         var tracker = DocumentTrackerAccessor.Current ?? throw new InvalidOperationException("Document tracker is unavailable.");
         return TemporaryResult(OwnedTemporaryDocuments.Release(RevitUiSession.CurrentUIApplication, tracker,
             request.AcquisitionId, request.ReleaseId, openId, request.Discard));
@@ -1049,20 +1057,39 @@ internal sealed class RevitDataRequestService {
     private static TemporaryDocumentData TemporaryDocumentStatus(TemporaryDocumentStatusRequest request) =>
         TemporaryResult(OwnedTemporaryDocuments.Status(request.AcquisitionId));
 
-    private static string ResolveTemporaryRelease(TemporaryDocumentRef? expected) {
-        if (expected?.Fence is not { } fence || !PeDocumentIdentity.ReadSnapshot().Documents.Any(row =>
-                row.Key.Value == expected.Key && BridgeAgent.ProjectFence(row.Fence) == fence))
+    private sealed class TemporaryAcquisitionActs : Dictionary<string, TemporaryDocumentRef> { }
+
+    internal static TemporaryDocumentRef ResolveTemporaryRelease(TemporaryDocumentReleaseRequest request) {
+        var expected = request.ExpectedFence;
+        if (expected?.Fence is not { } fence)
             throw BridgeAgent.DocumentActRefused("stale-fence");
-        return fence.OpenId;
+        var row = BridgeAgent.ResolveReadTarget(expected.Key, PeDocumentIdentity.ReadSnapshot().Documents);
+        if (BridgeAgent.ProjectFence(row.Fence) != fence ||
+            AcquiredAct(request.AcquisitionId, fence.OpenId) != expected)
+            throw BridgeAgent.DocumentActRefused("stale-fence");
+        var (document, refusal) = PeDocumentIdentity.ResolveActTarget(RevitUiSession.CurrentUIApplication,
+            new DocumentActTarget(row.Key, row.Fence));
+        if (document is null)
+            throw BridgeAgent.DocumentActRefused(refusal ?? "document-closed");
+        return expected;
+    }
+
+    private static TemporaryDocumentRef? AcquiredAct(string acquisitionId, string openId) {
+        var tracked = DocumentTrackerAccessor.Current?.Open.SingleOrDefault(row => row.OpenId == openId);
+        return tracked?.State(_ => new TemporaryAcquisitionActs()).TryGetValue(acquisitionId, out var act) == true
+            ? act
+            : null;
     }
 
     private static TemporaryDocumentData TemporaryResult(TemporaryDocumentReceipt receipt) {
-        var row = receipt.OpenId is { } openId
-            ? PeDocumentIdentity.ReadSnapshot().Documents.SingleOrDefault(row => row.Fence.OpenId == openId)
-            : null;
+        var act = receipt.OpenId is { } openId ? AcquiredAct(receipt.AcquisitionId, openId) : null;
+        if (act is not null) {
+            var rows = PeDocumentIdentity.ReadSnapshot().Documents.Where(row => row.Key.Value == act.Key).Take(2).ToArray();
+            if (rows.Length != 1 || BridgeAgent.ProjectFence(rows[0].Fence) != act.Fence)
+                act = null;
+        }
         return new(receipt.AcquisitionId, receipt.Status,
-            row is null ? null : new(row.Key.Value, BridgeAgent.ProjectFence(row.Fence)!),
-            receipt.RecoveryId, receipt.Detail, receipt.RecordedStatus);
+            act, receipt.RecoveryId, receipt.Detail, receipt.RecordedStatus);
     }
 
     [Op("family.open", OpSubject.Elements, OpTouches.Metadata, Does = "Open a loaded family from the active project in the Revit family editor and activate it (saves to a scratch .rfa to make activation possible).", Title = "Open Family In Editor", Finds = ["family-editor", "family", "open", "edit-family", "activate"], Actor = OpActor.Any, Cost = OpCost.Mutation)]

@@ -10,6 +10,7 @@ using Pe.Shared.HostContracts.Transport;
 using Pe.Shared.Product;
 using Pe.Revit.Scripting.Transport;
 using Pe.Shared.RevitData;
+using Pe.Shared.RevitData.Families;
 using Pe.Shared.RevitData.Schedules;
 using Pe.Shared.RevitData.Serialization;
 using Pe.Revit.Parameters;
@@ -656,6 +657,16 @@ internal sealed class BridgeAgent : IDisposable {
         out (string Key, DocumentOpenFence Fence)? resolved) {
         cancellationToken.ThrowIfCancellationRequested();
         resolved = null;
+        if (request.OperationKey == "document.temporary.release") {
+            var release = JsonConvert.DeserializeObject<TemporaryDocumentReleaseRequest>(request.PayloadJson, SdkOperations.Json)
+                ?? throw DocumentActRefused("stale-fence");
+            if (release.ExpectedFence is not { } expected ||
+                request.TargetDocumentKey != expected.Key || request.TargetDocumentFence != expected.Fence)
+                throw DocumentActRefused("stale-fence");
+            var act = RevitDataRequestService.ResolveTemporaryRelease(release);
+            resolved = (act.Key, act.Fence);
+            return null;
+        }
         if (op.Definition.Needs == OpNeeds.Nothing)
             return null;
 

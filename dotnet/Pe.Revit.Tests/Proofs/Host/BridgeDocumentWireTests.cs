@@ -6,6 +6,7 @@ using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
+using System.Reflection;
 
 namespace Pe.Revit.Tests.Proofs;
 
@@ -74,6 +75,51 @@ public sealed class BridgeDocumentWireTests {
             Assert.That(document!.IsValidObject, Is.True);
         } finally {
             if (document is { IsValidObject: true }) document.Close(false);
+        }
+    }
+
+    [Test]
+    public void Temporary_status_cannot_refresh_an_acquisition_after_Save_As(UIApplication ui) {
+        var folder = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(BridgeDocumentWireTests));
+        var sourcePath = Path.Combine(folder, "Source.rfa");
+        using (var source = RevitFamilyFixtureHarness.CreateFamilyDocument(ui.Application, BuiltInCategory.OST_GenericModel, "Source")) {
+            using (var tx = new Transaction(source, "Seed family")) {
+                tx.Start();
+                RevitFamilyFixtureHarness.EnsureFamilyType(source, "Original");
+                tx.Commit();
+            }
+            source.SaveAs(sourcePath);
+            source.Close(false);
+        }
+        var project = RevitFamilyFixtureHarness.CreateProjectDocument(ui.Application);
+        Document? editor = null;
+        try {
+            var family = RevitFamilyFixtureHarness.LoadFamilyIntoProject(ui.Application, project, sourcePath);
+            var id = Guid.NewGuid().ToString();
+            var acquire = typeof(RevitDataRequestService).GetMethod("AcquireTemporaryFamily", BindingFlags.Static | BindingFlags.NonPublic)!;
+            var status = typeof(RevitDataRequestService).GetMethod("TemporaryDocumentStatus", BindingFlags.Static | BindingFlags.NonPublic)!;
+            var documentsBefore = ui.Application.Documents.Cast<Document>().ToArray();
+            var acquired = (TemporaryDocumentData)acquire.Invoke(null,
+                [new TemporaryFamilyAcquireRequest(id, family.Id.Value()), new ProjectDocument(project), null])!;
+            editor = ui.Application.Documents.Cast<Document>().Single(doc => !documentsBefore.Any(before => before.Equals(doc)));
+            var initial = (TemporaryDocumentData)status.Invoke(null, [new TemporaryDocumentStatusRequest(id)])!;
+            Assert.That(initial.Document, Is.Not.Null);
+            Assert.That(initial.Document, Is.EqualTo(acquired.Document));
+            var release = new TemporaryDocumentReleaseRequest(id, Guid.NewGuid().ToString(), initial.Document, Discard: true);
+            Assert.That(RevitDataRequestService.ResolveTemporaryRelease(release), Is.EqualTo(initial.Document));
+            editor.SaveAs(Path.Combine(folder, "Successor.rfa"));
+            var successorKey = PeDocumentIdentity.KeyOf(editor);
+            Assert.That(successorKey.Value, Is.Not.EqualTo(initial.Document!.Key));
+            var recovered = (TemporaryDocumentData)status.Invoke(null, [new TemporaryDocumentStatusRequest(id)])!;
+            Assert.That(recovered.Document, Is.Null);
+            var successor = PeDocumentIdentity.ReadSnapshot().Documents.Single(doc => doc.Key == successorKey);
+            AssertRefusal(() => RevitDataRequestService.ReleaseTemporaryDocument(
+                release with { ExpectedFence = new(successorKey.Value, BridgeAgent.ProjectFence(successor.Fence)!) }, null!), "stale-fence");
+            Assert.That(editor.IsValidObject, Is.True);
+        } finally {
+            if (editor is { IsValidObject: true }) editor.Close(false);
+            project.Close(false);
+            Directory.Delete(folder, recursive: true);
         }
     }
 

@@ -1072,6 +1072,22 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               };
       }
       // New work targets only an attached session; a session in reconciliation takes none.
+      if (operationKey === "document.temporary.release") {
+        const expected = documentActTargetSchema.safeParse(
+          payload && typeof payload === "object" && "expectedFence" in payload
+            ? payload.expectedFence
+            : undefined,
+        );
+        if (!expected.success)
+          return yield* new BridgeError(
+            "stale-fence: temporary release requires its acquisition act",
+            409,
+            {
+              notDispatched: true,
+            },
+          );
+        documentAct = expected.data;
+      }
       const session = yield* sessionFor(
         bridgeSessionId,
         operationKey === CANCEL_OPERATION_KEY
