@@ -221,9 +221,6 @@ public static class Scene {
         var writtenBounds = Aabb.Empty;
         var crop = request.Bounds;
         using var writer = new BinaryWriter(vertices, System.Text.Encoding.UTF8, true);
-        // A link's context meshes go through the pack the Space reader keeps (opened once per source, tripwire first), so a
-        // second open after a restart serves them from disk. Their records are uncropped; Write clips them to the crop.
-        var packs = new Dictionary<Partition, IDisposable?>();
         LinkedGeometryStore.Geometry Capture(Partition partition, Element element, Aabb? region, Aabb? elementBounds = null) {
             LinkedGeometryStore.Geometry captured;
             try {
@@ -231,8 +228,7 @@ public static class Scene {
                 // The pack accepts only whole, uncropped link-frame records.
                 var whole = region is null || elementBounds is { } box && region.Value.Contains(box);
                 if (whole && partition.Kind != SourceKind.Host && partition.Store is not null) {
-                    if (!packs.ContainsKey(partition)) packs[partition] = partition.OpenScene(reads.TryGetValue(partition, out var r) ? r.Reach.Kept : [element]);
-                    captured = partition.ReadScene(element, budget)!;
+                    captured = partition.ReadScene(element, budget, reads.TryGetValue(partition, out var r) ? r.Reach.Kept : [element])!;
                 } else {
                     var rows = new List<PrimRow>();
                     var mesh = new List<Tri>();
@@ -502,7 +498,7 @@ public static class Scene {
                     budget.GeometryCalls - focusGeometryCalls, phases),
                 new SceneCompleteness(limit is null && !evidence.Coverage.Any(g => g.Reason != CoverageReason.Approximate), deferred, limited, limit), detached, levels) { RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = request.ContextPaddingFt };
         } finally {
-            foreach (var pack in packs.Values) pack?.Dispose();
+            foreach (var partition in world.Partitions) partition.CloseScene();
             oriented.Meshes.Entries.Clear();
         }
     }

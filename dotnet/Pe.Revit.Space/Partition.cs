@@ -121,14 +121,15 @@ internal sealed class Partition {
         this.Categories = this.Categories.Concat(geometry.Rows.Select(row => row.Category)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    /// <summary>Scene context's operation over this link's pack: the tripwire samples the records of <paramref name="planned" />
-    ///     before any hit. Null for the host, whose scene capture stays native (its crop rejects solids before the record exists).</summary>
-    internal IDisposable? OpenScene(IReadOnlyList<Element> planned) => this.Kind == SourceKind.Host ? null : this.OpenStore(planned, false);
+    /// <summary>Release this scene's lease on the shared pack.</summary>
+    internal void CloseScene() => this._store?.Dispose();
 
     /// <summary>One scene mesh read of a link element through the pack the Space reader shares: the same address and the same
     ///     link-frame capture, so either reader serves the other's records. Uncropped; the scene clips on write. Null for the host.</summary>
-    internal LinkedGeometryStore.Geometry? ReadScene(Element element, SceneBudget budget) {
+    internal LinkedGeometryStore.Geometry? ReadScene(Element element, SceneBudget budget, IReadOnlyList<Element> planned) {
         if (this.Kind == SourceKind.Host || this._store is not { } store) return null;
+        // Each link witnesses its own records on one process-wide pack handle.
+        if (!store.IsOpen) _ = this.OpenStore(planned, false);
         var captured = store.Read(element, false, () => this.Capture(element, false, budget));
         return captured with { Acquisition = captured.Acquisition with { Placement = this.Placement } };
     }
@@ -150,10 +151,7 @@ internal sealed class Partition {
     ///     and the first box runs the tripwire inline as before. (Random link elements found none of Walden ARCH's 0.3% on one run.)</summary>
     internal void Prewitness() {
         if (this.Kind == SourceKind.Host || this._store is not { } store) return;
-        using (store.Open(this.Witness, store.RecordTexts().Where(text => {
-            var parts = text.Split('|');
-            return parts.Length == 3 && this.Doc.GetElement(parts[0])?.VersionGuid.ToString("D") == parts[1];
-        }))) { }
+        using (store.Open(this.Witness, store.RecordTexts().Where(text => this.Live(text) is not null))) { }
     }
 
     /// <summary>Queues <see cref="Prewitness" /> for a loaded link, or for every loaded link of a host, on <paramref name="idle" />.</summary>
@@ -164,11 +162,14 @@ internal sealed class Partition {
         foreach (var link in links) new Partition(1, link, SourceKind.RevitLink, null, Transform.Identity).Prewitness();
     });
 
-    private LinkedGeometryStore.Geometry? Witness(string key) {
+    private LinkedGeometryStore.Geometry? Witness(string key) => this.Live(key) is { } live ? this.Capture(live.Element, live.Curves) : null;
+
+    /// <summary>The element a stored record addresses, when this link holds it at exactly that address; null for a dead record.</summary>
+    private (Element Element, bool Curves)? Live(string key) {
         var parts = key.Split('|');
-        if (parts.Length != 3 || this.Doc.GetElement(parts[0]) is not { } element
-            || element.VersionGuid.ToString("D") != parts[1]) return null;
-        return this.Capture(element, parts[2] == "curves");
+        if (parts.Length < 3 || this._store is not { } store || this.Doc.GetElement(parts[0]) is not { } element) return null;
+        var curves = parts[2] == "curves";
+        return store.Address(element, curves) == key ? (element, curves) : null;
     }
 
     /// <summary>
