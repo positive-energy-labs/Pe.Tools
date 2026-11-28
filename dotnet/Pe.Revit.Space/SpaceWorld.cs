@@ -7,7 +7,9 @@ public static class SpaceWorld {
     private static readonly Dictionary<string, ChangeState> States = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object Sync = new();
 
-    public static void Wire(IDocumentTracker documents) {
+    /// <param name="idle">Runs work once on the next Revit idle; the link tripwire runs there after a document opens.</param>
+    public static void Wire(IDocumentTracker documents, Action<Action>? idle = null) {
+        if (idle is not null) documents.Opened += tracked => Partition.PrewitnessOnIdle(tracked.Resolve(), idle);
         documents.Changed += (tracked, change) => {
             lock (Sync) {
                 State(OpenKey(tracked.Resolve())).Epoch++;

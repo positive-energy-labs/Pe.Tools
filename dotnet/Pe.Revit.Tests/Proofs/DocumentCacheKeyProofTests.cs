@@ -30,7 +30,7 @@ public sealed class DocumentCacheKeyProofTests {
 
     [Test]
     public void SpaceChangeStateFollowsSaveAsAndLeavesWithItsDocument(UIApplication uiApplication) =>
-        Run(uiApplication, SpaceWorld.Wire, (document, _) => SpaceWorld.Epoch(document), "Space change epoch");
+        Run(uiApplication, documents => SpaceWorld.Wire(documents), (document, _) => SpaceWorld.Epoch(document), "Space change epoch");
 
     /// <summary><paramref name="read" /> seeds the store on its first call (reopened: false) and reads it after.</summary>
     private static void Run(UIApplication uiApplication, Action<IDocumentTracker> wire, Func<Document, bool, long> read, string what) {
