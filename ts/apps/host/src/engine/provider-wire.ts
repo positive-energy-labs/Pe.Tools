@@ -46,11 +46,6 @@ const flow = { ...instance, flowId: Schema.String };
 
 export const providerRpcs = [
   Rpc.make("server.getConfig", { payload: {}, success: providerConfig, error: wireError }),
-  Rpc.make("server.refreshProviders", {
-    payload: { ...instance, fresh: Schema.Boolean, workspaceSnapshotsOnDemand: Schema.Boolean },
-    success: providerConfig,
-    error: wireError,
-  }),
   Rpc.make("server.updateProvider", {
     payload: { ...instance, provider: Schema.String },
     success: providerConfig,
@@ -132,7 +127,7 @@ const first = <A, E>(stream: Stream.Stream<A, E>) =>
   );
 type RpcClient = Pick<
   Effect.Success<ReturnType<typeof connectT3>>,
-  (typeof providerRpcs)[number]["_tag"]
+  (typeof providerRpcs)[number]["_tag"] | "server.refreshProviders"
 >;
 
 export function providerRuntime(rpc: RpcClient): ProviderRuntime {

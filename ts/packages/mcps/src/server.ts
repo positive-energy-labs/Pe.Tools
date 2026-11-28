@@ -58,9 +58,11 @@ export async function createPeaMcpServer(
   bindCall?: CallBinding,
 ): Promise<McpServer> {
   const bound = { ...context, headers: Object.freeze({ ...context.headers }) };
+  // A T3 session gets the kernel in its provider's system prompt (t3-provider-homes.ts); a second
+  // copy here doubled it in Claude's context. External clients still read it from MCP.
   const server = new McpServer(
     { name: "pea", version: "0.0.0" },
-    { instructions: peaAgentInstructions },
+    bindCall ? {} : { instructions: peaAgentInstructions },
   );
   const calls = new Map<string, string>();
   for (const tool of Object.values(peaProductTools))

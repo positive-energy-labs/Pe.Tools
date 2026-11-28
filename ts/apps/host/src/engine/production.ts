@@ -83,17 +83,29 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (hostBase
       },
     });
   }
-  if (!Object.hasOwn(providerInstances, managedClaude)) {
-    // The native MCP configuration is Pe-owned. Keep it on a dedicated provider instance.
+  const claude = providerInstances[managedClaude];
+  const claudeConfig = Schema.decodeUnknownOption(Schema.JsonObject)(claude?.config);
+  const existingClaude = claudeConfig._tag === "Some" ? claudeConfig.value : {};
+  // The native MCP configuration and posture are Pe-owned. Keep them on a dedicated instance and
+  // rewrite its launch args when a newer host changes them; other fields stay the person's.
+  if (
+    existingClaude.homePath !== claudeHome ||
+    existingClaude.launchArgs !== providerHomes.claudeLaunchArgs
+  ) {
     yield* engine.settings.updateSettings({
       patch: {},
       providerInstanceMutation: {
-        operation: "create",
+        operation: "upsert",
         instanceId: managedClaude,
         instance: {
-          driver: "claudeAgent",
           displayName: "Pea Claude",
-          config: { homePath: claudeHome, launchArgs: providerHomes.claudeLaunchArgs },
+          ...claude,
+          driver: "claudeAgent",
+          config: {
+            ...existingClaude,
+            homePath: claudeHome,
+            launchArgs: providerHomes.claudeLaunchArgs,
+          },
         },
       },
     });

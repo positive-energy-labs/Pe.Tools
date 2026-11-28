@@ -105,9 +105,11 @@ const rpcs = RpcGroup.make(
     stream: true,
   }),
   Rpc.make("server.refreshProviders", {
+    // One declaration serves the composer's command catalog (cwd) and the Providers page (fresh).
     payload: {
       instanceId: Schema.NonEmptyString,
-      cwd: Schema.NonEmptyString,
+      cwd: Schema.optionalKey(Schema.NonEmptyString),
+      fresh: Schema.optionalKey(Schema.Boolean),
       workspaceSnapshotsOnDemand: Schema.Boolean,
     },
     success: WorkspaceProviderCatalog,

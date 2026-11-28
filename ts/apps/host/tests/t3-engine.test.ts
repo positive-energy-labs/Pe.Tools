@@ -176,7 +176,6 @@ effectTest("only a matching Stop fences active or children-only work", () =>
       subscribeServerConfig: () => Stream.never,
       "server.updateSettings": unused,
       "server.getConfig": unused,
-      "server.refreshProviders": unused,
       "server.updateProvider": unused,
       "provider.install.subscribe": unusedStream,
       "provider.install.start": unused,
