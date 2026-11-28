@@ -149,6 +149,9 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     ///     records this reader could be served (a shared pack is mostly other links' records). Null counts every record.</param>
     internal LinkedGeometryStore Open(Func<string, Geometry?>? witness = null, Func<string, bool>? live = null) {
         if (this._operation) return this;
+        // A link pack is shared by every link and reused across Sources, so it is read only through its tripwire: an unwitnessed
+        // open (a standalone Read included) would serve every record unchecked.
+        if (this._session is not null && witness is null) throw new InvalidOperationException("A link geometry pack opens only with a tripwire witness");
         this._operation = true;
         try {
             if (Poisoned.Contains(this.PackPath)) throw new InvalidDataException("Geometry pack was rejected earlier in this process");
@@ -203,9 +206,11 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
             // refilled with other records, so every witness and own append over them, in any process, must lapse. The header
             // keeps its length (same identity), so rewriting it in place leaves every record where it is.
             if (complete != this._stream.Length) {
-                this._stream.SetLength(complete);
+                // The new generation is durable before any byte is freed, so a crash between the two never leaves a repaired
+                // pack under the old generation.
                 this.WriteHeader();
                 this._stream.Flush(true);
+                this._stream.SetLength(complete);
             }
         } catch (Exception ex) {
             this.Discard(ex);

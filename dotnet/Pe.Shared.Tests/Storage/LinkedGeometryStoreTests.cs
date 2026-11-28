@@ -310,9 +310,15 @@ public sealed class LinkedGeometryStoreTests {
     public void A_final_record_that_runs_past_the_end_is_a_torn_append() {
         Fill("a", "b");
         using (var file = new FileStream(this.Pack, FileMode.Open, FileAccess.Write)) file.SetLength(file.Length - 1);
-        using var store = new LinkedGeometryStore(this._folder).Open();
-        Assert.That(store.Stats.Discarded, Is.False);
-        Assert.That(store.Read("a", () => throw new AssertionException("The complete prefix is served")).Rows.Single().ElementId, Is.EqualTo(1));
+        using (var store = new LinkedGeometryStore(this._folder).Open()) {
+            Assert.That(store.Stats.Discarded, Is.False);
+            Assert.That(store.Read("a", () => throw new AssertionException("The complete prefix is served")).Rows.Single().ElementId, Is.EqualTo(1));
+            store.Read("c", () => Sample("c")); // appended where the torn b was cut off
+        }
+        // Past the repaired tail: the refill is whole only if the torn bytes were cut, not left in front of it.
+        using var next = new LinkedGeometryStore(this._folder).Open();
+        Assert.That(next.Stats.Discarded, Is.False);
+        Assert.That(next.Read("c", () => throw new AssertionException("The refill after the repaired tail is served")).Rows.Single().ElementId, Is.EqualTo(1));
     }
 
     [Test]

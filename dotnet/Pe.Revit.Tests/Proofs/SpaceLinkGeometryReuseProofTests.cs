@@ -76,6 +76,15 @@ public sealed class SpaceLinkGeometryReuseProofTests {
     }
 
     [Test]
+    public void ALinkPackRefusesAnUnwitnessedRead(UIApplication uiApplication) {
+        using var fixture = new Fixture(uiApplication.Application, cubesOnly: true);
+        var store = LinkedGeometryStore.ForLink(fixture.Link.GetLinkDocument()!, fixture.Link.GetTotalTransform())!;
+        Assert.Throws<InvalidOperationException>(() => store.Read("any", () => throw new AssertionException("never captured")),
+            "A standalone read would open the shared pack without a tripwire and serve it unchecked.");
+        Assert.Throws<InvalidOperationException>(() => store.Open());
+    }
+
+    [Test]
     public void ASecondLinkReadWhileAnotherHoldsThePackInOneProcessStillReusesIt(UIApplication uiApplication) {
         using var fixture = new Fixture(uiApplication.Application);
         var n = fixture.Read().Reuse!.Appended;
