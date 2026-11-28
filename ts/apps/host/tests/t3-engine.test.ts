@@ -44,6 +44,7 @@ import { observeEngine, sessionDoor } from "../src/engine/host.ts";
 import { connectT3 } from "../src/engine/rpc.ts";
 import * as Rpc from "../src/engine/rpc.ts";
 import { startSidecar } from "../src/engine/sidecar.ts";
+import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
 
@@ -1140,9 +1141,23 @@ effectTest(
             const cancelled = yield* Fiber.join(cancelFiber);
             expect(cancelled).toMatchObject({ ok: true, value: { stopped: [run] } });
             expect(closed).toEqual([run]);
-            yield* waitView(engine, session, (view) => {
+            const stopped = yield* waitView(engine, session, (view) => {
               const phase = view.runs.find(({ ref }) => ref.turn === run.turn)?.phase;
               return phase === "interrupted" || phase === "cancelled";
+            });
+            // The Timeline's Pea lane reads this same view: the stopped run is a span, not a success.
+            const timelineDocument = documentKeySchema.parse("timeline-model");
+            const stoppedRow = projectShellTimeline(
+              timelineDocument,
+              [],
+              [],
+              [{ view: stopped, targets: [timelineDocument] }],
+            ).events.find((event) => event.kind === "pea-run" && event.run.turn === run.turn);
+            expect(stoppedRow).toMatchObject({
+              run,
+              phase: expect.stringMatching(/^(interrupted|cancelled)$/),
+              at: expect.any(Number),
+              endedAt: expect.any(Number),
             });
             expect(facts).toContainEqual(
               expect.objectContaining({
