@@ -984,7 +984,11 @@ export class ActionJournal implements ReceiptReader {
       return { kind: "cancelled", message: messageOf(error) };
     }
     try {
-      validateFootprintCaller(this.activeCallers.get(row.id) ?? row.caller, row.effects);
+      validateFootprintCaller(
+        this.activeCallers.get(row.id) ?? row.caller,
+        row.effects,
+        row.target,
+      );
     } catch (error) {
       return { kind: "refused", message: messageOf(error) };
     }
@@ -1369,7 +1373,11 @@ export class ActionJournal implements ReceiptReader {
       throw new CommandRejected({ kind: "trust", code: dead.refusal.code, message: dead.message });
     try {
       // Parsing validates portable receipt data but clones away the Page's weak capability.
-      validateFootprintCaller(this.activeCallers.get(row.id) ?? retained.caller, row.effects);
+      validateFootprintCaller(
+        this.activeCallers.get(row.id) ?? retained.caller,
+        row.effects,
+        row.target,
+      );
     } catch (error) {
       if (!(error instanceof Refused) || moment === "admit") throw error;
       throw new CommandRejected({

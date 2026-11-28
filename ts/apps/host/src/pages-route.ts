@@ -929,19 +929,20 @@ export function createPagesHandler(
       if ("problem" in action) return problem(400, action.problem);
       // Decided here first, so a refusal names this door; `/actions` decides again under the same slot.
       const ref = lifetimeOf(resolution);
+      const expected = body.data.expectedDocument;
+      if ((resolution.target.kind === "document" || expected) && !samePin(expected, ref))
+        return stalePageAct(at);
+      const target = expected ? { kind: "document" as const, ...expected } : resolution.target;
       admitPage(
         slot,
-        resolution.target,
+        target,
         at,
         humanBound(ref) && readsOnly(action.key, action.input),
         humanBound(ref) && ref ? { page, target: ref } : undefined,
       );
-      const expected = body.data.expectedDocument;
-      if ((resolution.target.kind === "document" || expected) && !samePin(expected, ref))
-        return stalePageAct(at);
       return await cross(page, slot, humanBound(ref), ref, at, "/actions", {}, {
         id: randomUUID(),
-        target: expected ? { kind: "document", ...expected } : resolution.target,
+        target,
         ...action,
       } satisfies ActionAdmission);
     } catch (error) {

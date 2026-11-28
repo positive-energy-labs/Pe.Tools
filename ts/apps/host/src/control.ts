@@ -431,7 +431,11 @@ export const assertRunAdmission = (origin: Origin) => {
   }
 };
 /** Page/device trust is a separate adapter; a bound document never grants host-resource writes. */
-export const validateFootprintCaller = (caller: Caller, footprint: Footprint) => {
+export const validateFootprintCaller = (
+  caller: Caller,
+  footprint: Footprint,
+  target: ExecutionTarget,
+) => {
   if (caller.kind === "human" || caller.kind === "pea") return;
   for (const effect of footprint) {
     if (effect.kind !== "document")
@@ -440,7 +444,13 @@ export const validateFootprintCaller = (caller: Caller, footprint: Footprint) =>
         "/actions",
         `${caller.kind} has no member, file, publication or session effect capability`,
       );
-    admitCrossing(caller, { kind: "document", key: effect.key }, "/actions");
+    if (target.kind !== "document" || !("fence" in target) || target.key !== effect.key)
+      throw refuse(
+        "grant.required",
+        "/actions",
+        `The effect on ${effect.key} needs its own admitted document fence.`,
+      );
+    admitCrossing(caller, target, "/actions");
   }
 };
 /** A Pea command already admitted stops when its run is stopped, fails or the host restarts. */

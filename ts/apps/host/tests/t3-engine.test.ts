@@ -1022,7 +1022,11 @@ effectTest(
         const thread = sent.value.session;
         const slot = { kind: "thread", thread } as const;
         const target = (document: NonNullable<typeof a>) =>
-          ({ kind: "document", key: documentKeySchema.parse(document.key) }) as const;
+          ({
+            kind: "document",
+            key: documentKeySchema.parse(document.key),
+            fence: document.fence!,
+          }) as const;
         expect(admitPage(slot, target(a!), "/pages/carriage/act")).toMatchObject({
           kind: "grant",
           thread,

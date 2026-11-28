@@ -43,6 +43,7 @@ const docB: DocumentActTarget = {
   fence: fixtureFence({ incarnationId: "S2", openId: "B" }),
 };
 const pea: Caller = { kind: "pea", context: "c1", thread: "t1" };
+const act = (target: DocumentActTarget) => ({ kind: "document" as const, ...target });
 
 /** A head whose targets a human added at `revision`. */
 const headWith = (lifetimes: DocumentActTarget[], revision = 3): ThreadHead => ({
@@ -89,7 +90,10 @@ test("a script needs authority over its target alone, whatever else is open besi
       const footprint = admitScript(caller, docA, "/actions", false);
       expect(footprint).toEqual([{ kind: "document", key: docA.key }]);
       // The journal's own check of the footprint it was handed, before dispatch.
-      expect(() => validateFootprintCaller(caller, footprint)).not.toThrow();
+      expect(() => validateFootprintCaller(caller, footprint, act(docA))).not.toThrow();
+      expect(refusal(() => validateFootprintCaller(caller, footprint, act(sibling)))).toBe(
+        "grant.required",
+      );
       // The fence is no grant: a run aimed at the sibling itself still needs authority over it.
       expect(refusal(() => admitScript(caller, sibling, "/actions", false))).toBe("grant.required");
     }
@@ -143,7 +147,7 @@ test("external device target removal revokes its own transport exception", async
   bindControl({ deviceThread: () => "t1" });
   heads.t1 = headWith([docA]);
   const external: Caller = { kind: "external-mcp", context: "m", label: "device", device: "d1" };
-  const basis = admitCrossing(external, { kind: "document", key: docA.key }, "/actions");
+  const basis = admitCrossing(external, act(docA), "/actions");
   heads.t1 = emptyThreadHead;
   expect((await live(basis))?.refusal.code).toBe("grant.revoked");
 });
@@ -155,13 +159,11 @@ test("an external MCP device writes only its thread's human-added targets", () =
   });
   heads.t1 = headWith([docA]);
   const mcp: Caller = { kind: "external-mcp", context: "m", label: "MCP", device: "d1" };
-  expect(admitCrossing(mcp, { kind: "document", key: docA.key }, "/actions")).toMatchObject({
+  expect(admitCrossing(mcp, act(docA), "/actions")).toMatchObject({
     kind: "grant",
     device: "d1",
   });
-  expect(refusal(() => admitCrossing(mcp, { kind: "document", key: docB.key }, "/actions"))).toBe(
-    "grant.required",
-  );
+  expect(refusal(() => admitCrossing(mcp, act(docB), "/actions"))).toBe("grant.required");
 });
 
 test("a human Page pin consents only to the exact minted document lifetime", () => {
@@ -176,19 +178,24 @@ test("a human Page pin consents only to the exact minted document lifetime", () 
   try {
     const identity = callerOf({ kind: "local" }, { "x-pe-context": minted.token });
     if ("refusal" in identity) throw Error(identity.refusal.detail);
-    expect(admitCrossing(identity.caller, { kind: "document", key: docA.key }, "/actions")).toEqual(
-      {
-        kind: "person-pin",
-        page: "page:@pages/pin",
-        boundBy: "human",
-        lifetime: docA,
-      },
-    );
+    expect(admitCrossing(identity.caller, act(docA), "/actions")).toEqual({
+      kind: "person-pin",
+      page: "page:@pages/pin",
+      boundBy: "human",
+      lifetime: docA,
+    });
     expect(
       refusal(() =>
-        admitCrossing(identity.caller, { kind: "document", key: docB.key }, "/actions"),
+        admitCrossing(identity.caller, { kind: "document", key: docA.key }, "/actions"),
       ),
     ).toBe("grant.required");
+    const reopened = { ...docA, fence: { ...docA.fence, openId: "A-again" } };
+    expect(refusal(() => admitCrossing(identity.caller, act(reopened), "/actions"))).toBe(
+      "grant.required",
+    );
+    expect(refusal(() => admitCrossing(identity.caller, act(docB), "/actions"))).toBe(
+      "grant.required",
+    );
     expect(consentedRead(identity.caller, "scripting.execute", {}, docA)).toBe(true);
     expect(consentedRead(identity.caller, "scripting.execute", {}, docB)).toBe(false);
     expect(
@@ -199,18 +206,14 @@ test("a human Page pin consents only to the exact minted document lifetime", () 
         docA,
       ),
     ).toBe(false);
-    expect(
-      refusal(() =>
-        admitCrossing(identity.caller, { kind: "document", key: docB.key }, "/actions", true),
-      ),
-    ).toBe("grant.required");
+    expect(refusal(() => admitCrossing(identity.caller, act(docB), "/actions", true))).toBe(
+      "grant.required",
+    );
     // Even an acquisition elsewhere cannot widen this person's pin to another lifetime.
     bind((ref) => (ref.key === docB.key ? "acq-other" : null));
-    expect(
-      refusal(() =>
-        admitCrossing(identity.caller, { kind: "document", key: docB.key }, "/actions"),
-      ),
-    ).toBe("grant.required");
+    expect(refusal(() => admitCrossing(identity.caller, act(docB), "/actions"))).toBe(
+      "grant.required",
+    );
   } finally {
     minted.retire();
   }
@@ -272,7 +275,7 @@ test("re-adding a target cannot revive an external device's older admission", as
   bindControl({ deviceThread: () => "t1" });
   heads.t1 = headWith([docA]);
   const external: Caller = { kind: "external-mcp", context: "m", label: "device", device: "d1" };
-  const basis = admitCrossing(external, { kind: "document", key: docA.key }, "/actions");
+  const basis = admitCrossing(external, act(docA), "/actions");
   heads.t1 = headWith([docA], 5);
   expect((await live(basis))?.refusal.code).toBe("grant.revoked");
 });
@@ -326,19 +329,13 @@ test("a page native read keeps only its minted door through request admission", 
     expect(Reflect.set(transport.caller, "page", "page:@pages/other")).toBe(false);
     expect(originOf(identity.caller).caller).toEqual({ kind: "page", page: "page:@pages/pin" });
     expect(JSON.stringify(originOf(identity.caller))).not.toContain(minted.token);
-    expect(
-      admitCrossing(identity.caller, { kind: "document", key: docA.key }, "/call", true),
-    ).toBeNull();
+    expect(admitCrossing(identity.caller, act(docA), "/call", true)).toBeNull();
     const unminted = admittedRequestIdentity({ kind: "page", page: "page:@pages/pin" }, {});
-    expect(
-      refusal(() =>
-        admitCrossing(unminted.caller, { kind: "document", key: docA.key }, "/call", true),
-      ),
-    ).toBe("page.use-page-door");
+    expect(refusal(() => admitCrossing(unminted.caller, act(docA), "/call", true))).toBe(
+      "page.use-page-door",
+    );
     minted.retire();
-    expect(() =>
-      admitCrossing(identity.caller, { kind: "document", key: docA.key }, "/call", true),
-    ).toThrow(Refused);
+    expect(() => admitCrossing(identity.caller, act(docA), "/call", true)).toThrow(Refused);
   } finally {
     minted.retire();
   }
