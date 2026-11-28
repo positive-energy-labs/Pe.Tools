@@ -34,6 +34,7 @@ import { readScheduleCapture } from "./schedule-client.ts";
 import { actionResult, submitAction, controlAction, recoverAction } from "./action-client.ts";
 import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { contextFetch as fetch } from "@pe/runtime/context";
+import { resolveDocumentKey } from "@pe/agent-contracts/target";
 
 export interface AdmissionContext extends HostSessionScope {
   hostBaseUrl: string;
@@ -99,6 +100,55 @@ export async function readCapabilityIntent(
     needs: selected.needs === "nothing" && !isTsOnlyOperationKey(key) ? "session" : selected.needs,
     mutates,
     session: catalog?.bridgeSessionId,
+  };
+}
+
+/**
+ * Resolve a document address to its exact act against the host's live roster (ADR 0060). The
+ * caller names the key only; session, open id and fence are read here and never typed by a caller.
+ * The host repeats the fence check on the Revit thread, so this is selection, not the guard.
+ */
+export async function resolveDocumentScope(
+  documentKey: string,
+  context: Pick<AdmissionContext, "hostBaseUrl" | "timeoutMs">,
+): Promise<HostSessionScope> {
+  const key = documentKeySchema.parse(documentKey);
+  const { sessions } = await new HostRpcCaller({
+    hostBaseUrl: context.hostBaseUrl,
+    timeoutMs: context.timeoutMs ?? 30_000,
+    catalogOverride: tsOnlyOperationCatalog,
+  }).call("bridge.sessions.list");
+  const resolution = resolveDocumentKey(
+    key,
+    sessions
+      .filter((session) => session.connected)
+      .flatMap((session) =>
+        (session.openDocuments ?? []).map((document) => ({
+          key: documentKeySchema.safeParse(document.key).data ?? null,
+          fence: document.fence ?? null,
+          session: session.sessionId,
+          openId: document.openId,
+        })),
+      ),
+  );
+  if (resolution.kind === "ambiguous")
+    throw Error(
+      `Document key '${key}' is ambiguous: more than one open document reports it. Close one; there is no first match.`,
+    );
+  if (resolution.kind !== "resolved")
+    throw Error(
+      `Document key '${key}' is ${resolution.kind}: no open document reports it. Read open keys with \`pea find --kind document\`.`,
+    );
+  const { session, openId, fence } = resolution.document;
+  if (!fence)
+    throw Error(
+      `Document key '${key}' is open but its roster row has no fence yet. Retry when the roster reports one.`,
+    );
+  return {
+    bridgeSessionId: session,
+    openDocumentId: openId,
+    documentKey: key,
+    documentFence: fence,
   };
 }
 
