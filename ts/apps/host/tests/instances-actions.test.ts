@@ -313,6 +313,7 @@ async function setup(
     documents: [openId],
     reads: 0,
     fail: false,
+    rekeyed: false,
     /** Native independence facts the SDK census reports for every document; unknown by default. */
     facts: {} as {
       isWorkshared?: boolean;
@@ -389,16 +390,15 @@ async function setup(
     attachments: async () => [
       {
         session: "bridge-dev",
-        pid: originalProcess.pid,
+        pid: sessionRows[0] === observedRow ? observed.process.pid : originalProcess.pid,
         processStartUtcUnixMs: Date.parse(originalProcess.processStartUtc),
         documentIdentity: census.identity,
         documents: census.documents.map((openId) => ({
           session: "bridge-dev",
           openId,
-          key: keyOf(openId),
           address: openId,
           title: openId,
-          fence: fixtureFence({ openId }),
+          ...(census.rekeyed ? rekeyedAct : actOn(openId)),
           isFamilyDocument: false,
           isActive: false,
         })),
@@ -468,6 +468,7 @@ const keyOf = (id: string) => fixtureDocumentKey(`document-${id}`);
 const actOn = (id: string) => ({ key: keyOf(id), fence: fixtureFence({ openId: id }) });
 const grantedLifetime = actOn(openId);
 /** A head whose one target a human added. */
+const rekeyedAct = { key: keyOf("rekeyed"), fence: fixtureFence({ openId, keyEpoch: 1 }) };
 function grantHead(): ThreadHead {
   return {
     targets: [
@@ -642,6 +643,36 @@ test("an agent opens a new copy into the Revit an acquisition started; a reload 
 });
 test("each Pea acquisition starts its own named Revit, never the person's dev session name", async () => {
   // The person's foreground dev session holds the checkout's default name ("dev" here).
+test.each(["save", "close"])(
+  "%s refuses a key changed while the action was queued",
+  async (verb) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    cleanup.push(async () => release());
+    const f = await setup(async (args) => {
+      if (args[0] === "doc" && args[1] === "save") await held;
+      return { result: { state: "ok" } };
+    });
+    const save = { session, document: sdkDocument, to: { kind: "self" } };
+    await f.invoke("instances.save", save, "human", undefined, "first");
+    try {
+      await vi.waitFor(() => expect(f.calls.filter((args) => args[1] === "save")).toHaveLength(1));
+      const second = await f.invoke(
+        `instances.${verb}`,
+        verb === "save" ? save : { session, document: sdkDocument, unsaved: "keep" },
+      );
+      f.census.rekeyed = true;
+      release();
+      expect(await f.owner.wait(second.id)).toMatchObject({ notDispatched: true });
+      expect(
+        f.calls.filter((args) => args[0] === "doc" && ["save", "close"].includes(args[1]!)),
+      ).toHaveLength(1);
+    } finally {
+      release();
+    }
+  },
+);
+
   const f = await setup(() => startedAnswer, [controlledRow()]);
   const starts: string[][] = [];
   const acquisitions: string[] = [];

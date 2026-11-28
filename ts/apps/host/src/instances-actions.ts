@@ -79,6 +79,8 @@ import {
 
 import { resolveStartProject } from "./session-route.ts";
 import {
+  hostMachineFace,
+  type AttachmentRead,
   cliStamp,
   readMachineSession,
   receiptProcessOf,
@@ -352,6 +354,35 @@ const actsOn =
   (doc: { key?: string | null; fence?: DocumentActTarget["fence"] | null }) =>
     doc.key === act.key && !!doc.fence && sameOpenFence(doc.fence, act.fence);
 
+/** Resolve an act fleet-wide, then assert the selected process and the admitted fence. */
+function assertLifecycleAct(
+  roster: readonly AttachmentRead[],
+  process: Pick<Target["process"], "pid" | "processStartUtc">,
+  act: DocumentActTarget,
+) {
+  const matches = roster.flatMap((socket) =>
+    (socket.documents ?? []).filter((row) => row.key === act.key).map((row) => ({ socket, row })),
+  );
+  if (matches.length > 1) throw refused("Several open documents hold this key", "ambiguous");
+  const match = matches[0];
+  if (
+    !match ||
+    match.socket.pid !== process.pid ||
+    match.socket.processStartUtcUnixMs !== Date.parse(process.processStartUtc) ||
+    match.row.openId !== act.fence.openId ||
+    !actsOn(act)(match.row)
+  )
+    throw refused(
+      "The document key or open fence changed since this act was admitted",
+      "stale-fence",
+    );
+}
+
+const beforeDocumentSend =
+  (process: Pick<Target["process"], "pid" | "processStartUtc">, document: DocumentActTarget) =>
+  async () =>
+    assertLifecycleAct(await hostMachineFace.roster(), process, document);
+
 /** One complete census provides both resource aliases. The engine alone checks caller trust. */
 async function observeLifecycle(
   ctx: CommandContext,
@@ -387,12 +418,15 @@ async function observeLifecycle(
     const affected = census.documents.filter(
       (doc) => !document || doc.openId === document.fence.openId,
     );
-    if (document && (!affected.length || (attached && !attached.documents?.some(actsOn(document)))))
-      throw refused("The document was closed or reopened since this act was issued", "stale-fence");
+    if (document) {
+      assertLifecycleAct(census.roster, target.process, document);
+      if (!affected.length)
+        throw refused("The document is absent from the SDK's census", "stale-fence");
+    }
     if (
       attached &&
       (census.documents.length !== attached.documents?.length ||
-        affected.some(
+        census.documents.some(
           (doc) =>
             attached.documents?.filter((candidate) => candidate.openId === doc.openId).length !== 1,
         ))
@@ -547,6 +581,7 @@ function controlRun(
   ctx: CommandContext,
   execution: ActionExecution,
   read: SdkReceiptReader,
+  document?: DocumentActTarget,
   argv: (session: Effect.Success<ReturnType<typeof controlledRequest>>) => readonly string[],
 ) {
   return Effect.gen(function* () {
@@ -555,8 +590,10 @@ function controlRun(
     const result = yield* runSdk(
       execution,
       ctx.admission.key,
-      { expectSession: session.expectSession, argv: argv(session) },
+      { expectSession: session.expectSession, argv: argv(session), document },
       read,
+      false,
+      document && beforeDocumentSend(target.process, document),
       { process: target.process },
     );
     yield* physicalEffects(execution, result);
@@ -859,14 +896,19 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
           guardDiscard(ctx.caller, docs, "close"),
         ),
       run: (ctx, execution) =>
-        controlRun(ctx, execution, read, (session) =>
-          docCloseArgv({
-            ...session,
-            // SDK wire: `--doc` names the open lifetime, taken from the act's fence.
-            doc: ctx.admission.input.document.fence.openId,
-            unsaved: ctx.admission.input.unsaved,
-            expectDoc: ctx.admission.input.document.fence.openId,
-          }),
+        controlRun(
+          ctx,
+          execution,
+          read,
+          (session) =>
+            docCloseArgv({
+              ...session,
+              // SDK wire: `--doc` names the open lifetime, taken from the act's fence.
+              doc: ctx.admission.input.document.fence.openId,
+              unsaved: ctx.admission.input.unsaved,
+              expectDoc: ctx.admission.input.document.fence.openId,
+            }),
+          ctx.admission.input.document,
         ),
     }),
     "instances.save": command(commands["instances.save"], controlledPreparedSchema, {
@@ -900,15 +942,20 @@ export function instancesExecutors(deps: InstancesActionDependencies = {}) {
       run: (ctx, execution) =>
         Effect.gen(function* () {
           const { document, to, release } = ctx.admission.input;
-          const result = yield* controlRun(ctx, execution, read, (session) =>
-            docSaveArgv({
-              ...session,
-              doc: document.fence.openId,
-              expectDoc: document.fence.openId,
-              release,
-              ...(to.kind === "save-as" ? { out: to.out, worksets: to.worksets } : {}),
-              ...(to.kind === "central" ? { central: true, comment: to.comment } : {}),
-            }),
+          const result = yield* controlRun(
+            ctx,
+            execution,
+            read,
+            (session) =>
+              docSaveArgv({
+                ...session,
+                doc: document.fence.openId,
+                expectDoc: document.fence.openId,
+                release,
+                ...(to.kind === "save-as" ? { out: to.out, worksets: to.worksets } : {}),
+                ...(to.kind === "central" ? { central: true, comment: to.comment } : {}),
+              }),
+            document,
           );
           if (execution.prepared.artifactOf && to.kind === "save-as")
             yield* execution.step(

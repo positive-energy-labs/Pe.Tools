@@ -813,6 +813,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
       if (!documents) return yield* lifecycleDocumentsUnread();
       return {
         documents,
+        roster: sockets,
         attachment: socket
           ? withAccess(
               socket,
@@ -883,6 +884,7 @@ const makeMachineOwner = Effect.fn("MachineOwner.make")(function* (
   return {
     refresh,
     sessionCensus,
+    roster: sources.attachments,
     observe,
     current: () => latest,
     acquisitions: () => acquisitions,
@@ -927,6 +929,7 @@ export const machineOwnerPromise = (machine: MachineOwner["Service"]) => {
       process: Pick<ProcessIdentity, "pid" | "processStartUtc">,
       signal?: AbortSignal,
     ) => edge(machine.sessionCensus(process), signal),
+    roster: () => edge(machine.roster()),
     observe: machine.observe,
     current: machine.current,
     acquisitions: machine.acquisitions,
@@ -975,6 +978,7 @@ export const hostMachineClock = (stamped: (clock: ClockStamp) => void) =>
 export const hostMachineFace: MachineOwnerPromise = {
   refresh: () => liveMachine().refresh(),
   sessionCensus: (process, signal) => liveMachine().sessionCensus(process, signal),
+  roster: () => liveMachine().roster(),
   observe: (accept) => liveMachine().observe(accept),
   current: () => liveMachine().current(),
   acquisitions: () => liveMachine().acquisitions(),
