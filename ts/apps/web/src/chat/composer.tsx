@@ -23,7 +23,8 @@ import type { ChatMessage } from "#/workbench/transcript";
 import { AssetReel, referModel, threadAssets } from "./asset-reel";
 import type { ChatDraft } from "#/workbench/prompt";
 import { OpenDocument } from "./composer-open";
-import { ComposerModel } from "./composer-model";
+import { ComposerModel, useComposerModels } from "./composer-model";
+import { useComposerCommands } from "./composer-commands";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
 import { chatReading, type ChatReadingHandle } from "./owner-ports";
@@ -67,15 +68,32 @@ export function ComposerDrawing({
     text: editor.text,
     mentions: [...(editor.context.mentions ?? [])],
   };
-  const setDraft: Dispatch<SetStateAction<ChatDraft>> = (update) => {
-    const next = typeof update === "function" ? update(draft) : update;
+  const patchDraft = (next: ChatDraft, skill: string | undefined) => {
+    const { skill: _previous, ...context } = editor.context;
     dispatch({
       kind: "patch",
       revision: editor.revision,
-      value: { text: next.text, context: { ...editor.context, mentions: next.mentions } },
+      value: {
+        text: next.text,
+        context: { ...context, mentions: next.mentions, ...(skill ? { skill } : {}) },
+      },
     });
   };
-  const mentions = useComposerMentions(handle, draft, setDraft, area, false);
+  const models = useComposerModels(session, isNew, view.model);
+  const slash = useComposerCommands(
+    remote ? models.current?.instanceId : undefined,
+    draft.text,
+    area,
+    (text, skill) => patchDraft(withText(draft, text), skill),
+  );
+  const setDraft: Dispatch<SetStateAction<ChatDraft>> = (update) => {
+    const next = typeof update === "function" ? update(draft) : update;
+    const previous = editor.context.skill;
+    const kept =
+      previous && /^\/(\S+)/.exec(next.text.trimStart())?.[1] === previous ? previous : undefined;
+    patchDraft(next, slash.skillFor(next.text) ?? kept);
+  };
+  const mentions = useComposerMentions(handle, draft, setDraft, area, slash.open);
   const { draftTarget } = useTargetReader();
   const machineReading = chatReading<Machine>(handle, "machine");
   const machine = previousOf(machineReading) ?? null;
@@ -144,7 +162,12 @@ export function ComposerDrawing({
         <Composer
           dragging={files.dragging}
           drop={files.dropProps}
-          menus={mentions.menu}
+          menus={
+            <>
+              {slash.menu}
+              {mentions.menu}
+            </>
+          }
           work={
             <>
               <DocumentProposalHead
@@ -269,8 +292,7 @@ export function ComposerDrawing({
               <OpenDocument />
               {remote ? (
                 <ComposerModel
-                  session={session}
-                  isNew={isNew}
+                  catalog={models}
                   disabled={!view.canChooseModel}
                   onPick={(choice) => dispatch({ kind: "chooseModel", choice })}
                 />
@@ -312,6 +334,7 @@ export function ComposerDrawing({
           }
           onSend={() => submit(false)}
           onKey={(event) => {
+            if (slash.onKeyDown(event)) return true;
             if (mentions.onKeyDown(event)) return true;
             if (event.key !== "Enter" || event.shiftKey || !(event.metaKey || event.ctrlKey))
               return false;
@@ -322,12 +345,13 @@ export function ComposerDrawing({
           name="input"
           aria-label="Message"
           areaRef={setArea}
-          placeholder="Ask Pea; @ to point at a thing"
+          placeholder="Ask Pea; / for commands, @ to point at a thing"
           value={editor.text}
           onChange={(event) => {
             setDraft(withText(draft, event.currentTarget.value));
             mentions.onCaret(event.currentTarget.selectionStart);
             mentions.reset();
+            slash.reset();
           }}
           onSelect={(event) => mentions.onCaret(event.currentTarget.selectionStart)}
           onPaste={files.pasteHandler}

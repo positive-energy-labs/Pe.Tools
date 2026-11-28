@@ -57,6 +57,7 @@ export const PeContext = Schema.Struct({
   targets: optional(Schema.Array(promptTarget)),
   mentions: optional(Schema.Array(mention)),
   workLinks: optional(Schema.Array(Schema.String)),
+  skill: optional(Schema.NonEmptyString),
 });
 export type PeContext = typeof PeContext.Type;
 
@@ -134,23 +135,55 @@ export type Delivery = typeof Delivery.Type;
 export const QueueEntry = Schema.Struct({ id: QueuedRef, ...MessageDraft.fields });
 export type QueueEntry = typeof QueueEntry.Type;
 
+const ModelOptionValue = Schema.Union([Schema.NonEmptyString, Schema.Boolean]);
+export const ModelOption = Schema.Struct({
+  id: Schema.NonEmptyString,
+  value: ModelOptionValue,
+});
 export const ModelChoice = Schema.Struct({
   instanceId: Schema.NonEmptyString,
   model: Schema.NonEmptyString,
+  options: optional(Schema.Array(ModelOption)),
 });
 export type ModelChoice = typeof ModelChoice.Type;
+const optionDescriptor = { id: Schema.NonEmptyString, label: Schema.String };
+export const ModelTrait = Schema.Union([
+  Schema.Struct({
+    ...optionDescriptor,
+    kind: Schema.Literal("select"),
+    defaultValue: optional(Schema.NonEmptyString),
+    choices: Schema.Array(Schema.Struct({ id: Schema.NonEmptyString, label: Schema.String })),
+  }),
+  Schema.Struct({
+    ...optionDescriptor,
+    kind: Schema.Literal("boolean"),
+    defaultValue: optional(Schema.Boolean),
+  }),
+]);
+export type ModelTrait = typeof ModelTrait.Type;
 export const AgentModels = Schema.Struct({
   defaultModel: optional(ModelChoice),
   models: Schema.Array(
     Schema.Struct({
-      ...ModelChoice.fields,
+      instanceId: ModelChoice.fields.instanceId,
+      model: ModelChoice.fields.model,
       provider: Schema.String,
       label: Schema.String,
       enabled: Schema.Boolean,
+      traits: optional(Schema.Array(ModelTrait)),
     }),
   ),
 });
 export type AgentModels = typeof AgentModels.Type;
+
+export const ComposerCommands = Schema.Array(
+  Schema.Struct({
+    kind: Schema.Literals(["command", "skill"]),
+    name: Schema.NonEmptyString,
+    description: optional(Schema.String),
+  }),
+);
+export type ComposerCommands = typeof ComposerCommands.Type;
 
 export const SessionView = Schema.Struct({
   ref: SessionRef,
@@ -166,6 +199,7 @@ export const SessionView = Schema.Struct({
     provider: Schema.String,
     model: Schema.String,
     instanceId: optional(Schema.NonEmptyString),
+    options: ModelChoice.fields.options,
   }),
   runs: Schema.Array(
     Schema.Struct({
@@ -208,6 +242,7 @@ export type Outcome<A> =
 
 export const SendInput = Schema.Struct({
   session: optional(SessionRef),
+  model: optional(ModelChoice),
   draftRevision: Schema.String,
   text: Schema.String,
   attachments: Schema.Array(AssetRef),
@@ -280,6 +315,10 @@ export const AgentSessionReading = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("agent-sessions") }),
   Schema.Struct({ kind: Schema.Literal("agent-session"), session: SessionRef }),
   Schema.Struct({ kind: Schema.Literal("agent-models") }),
+  Schema.Struct({
+    kind: Schema.Literal("agent-composer-commands"),
+    instanceId: Schema.NonEmptyString,
+  }),
 ]);
 export const SessionItemUpdate = Schema.Struct({
   kind: Schema.Literal("item"),

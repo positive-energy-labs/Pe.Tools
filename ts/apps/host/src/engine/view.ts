@@ -125,15 +125,23 @@ const byId = <T extends { readonly id: string }>(records: readonly T[]) =>
 const contextOf = (source: Pick<Message, "context"> | undefined) => {
   for (const candidate of source?.context?.records ?? []) {
     const record = Schema.decodeUnknownOption(Wire.ContextRecord)(candidate);
-    if (record._tag === "Some") return record.value.payload;
+    if (record._tag === "Some") return record.value;
   }
 };
 
 const draftOf = (source: Pick<TurnItem, "text" | "attachments" | "context">) => {
   const stored = source.attachments ?? [];
-  const { assetRefs, ...context } = contextOf(source) ?? {};
+  const record = contextOf(source);
+  const { assetRefs, ...context } = record?.payload ?? {};
+  let text = source.text ?? "";
+  if (record && context.mentions?.length) {
+    const reference = Wire.contextReference(record.contextId);
+    if (text === reference) text = "";
+    else if (text.endsWith(`\n\n${reference}`)) text = text.slice(0, -reference.length - 2);
+  }
+  if (context.skill) text = text.replace(/^(\s*)\$/, "$1/");
   return {
-    text: source.text ?? "",
+    text,
     attachments: assetRefs?.length === stored.length ? assetRefs : stored.map(({ id }) => id),
     context,
   };
@@ -517,10 +525,11 @@ export class ThreadView {
         instanceId: modelSelection.instanceId,
         provider: this.provider?.driver ?? modelSelection.instanceId,
         model: modelSelection.model,
+        ...(modelSelection.options ? { options: modelSelection.options } : {}),
       },
       runs: runs.map((run) => {
         // The original user message is also available by id when its turn item is hidden.
-        const targets = contextOf(this.messages.get(run.userMessageId))?.targets;
+        const targets = contextOf(this.messages.get(run.userMessageId))?.payload.targets;
         return {
           ref: runRef(ref, run.id),
           phase: phase(run.status),

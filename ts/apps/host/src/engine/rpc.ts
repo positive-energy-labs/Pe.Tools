@@ -12,6 +12,7 @@ import {
   ShellFrame,
   ShellThread,
   ThreadFrame,
+  WorkspaceProviderCatalog,
 } from "./wire.ts";
 
 const sequence = Schema.optionalKey(Schema.Int);
@@ -100,6 +101,15 @@ const rpcs = RpcGroup.make(
     success: ConfigFrame,
     error: wireError,
     stream: true,
+  }),
+  Rpc.make("server.refreshProviders", {
+    payload: {
+      instanceId: Schema.NonEmptyString,
+      cwd: Schema.NonEmptyString,
+      workspaceSnapshotsOnDemand: Schema.Boolean,
+    },
+    success: WorkspaceProviderCatalog,
+    error: wireError,
   }),
   Rpc.make("server.updateSettings", {
     payload: SettingsUpdate,
