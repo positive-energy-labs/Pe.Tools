@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { delimiter, join } from "node:path";
-import { Effect, FileSystem, Schema } from "effect";
+import { Effect, FileSystem, Schema, Semaphore } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
@@ -18,6 +18,7 @@ import {
 import { openEngine } from "./engine.ts";
 import { attachRunBinding } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
+import { codexOnPath, resolveCodexBinary, withCodexSetup } from "./codex-setup.ts";
 import { AgentSettingsRefusal } from "./agent-settings.ts";
 import { withNativeCodexAuth, type RuntimeProvider } from "./provider-wire.ts";
 
@@ -137,6 +138,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const runs = yield* RunRegistry;
   const fs = yield* FileSystem.FileSystem;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const providerWrites = yield* Semaphore.make(1);
   const policy = inferencePolicy(machine);
   const baseDir = join(machine.state, "t3");
   const sidecarData = join(baseDir, "userdata");
@@ -248,47 +250,13 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const applied =
     previous ??
     (yield* plan(persisted?._tag === "Some" ? persisted.value.providerInstances : {}, [], true));
-  const codexBinaryForExternal = Effect.gen(function* () {
-    const tools = join(baseDir, "tools", "codex");
-    const active = yield* fs.readFileString(join(tools, "active.json")).pipe(
-      Effect.flatMap(
-        Schema.decodeUnknownEffect(
-          Schema.fromJsonString(
-            Schema.Struct({
-              version: Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/)),
-            }),
-          ),
-        ),
-      ),
-      Effect.option,
-    );
-    if (active._tag === "Some") {
-      const binary = join(
-        tools,
-        active.value.version,
-        "bin",
-        process.platform === "win32" ? "codex.exe" : "codex",
-      );
-      if (yield* fs.exists(binary)) return binary;
-    }
-    if (process.platform === "win32") {
-      const paths = yield* spawner
-        .string(
-          ChildProcess.make("where.exe", ["codex.exe"], {
-            stderr: "ignore",
-          }),
-        )
-        .pipe(
-          Effect.scoped,
-          Effect.timeout("4 seconds"),
-          Effect.orElseSucceed(() => ""),
-        );
-      const local = paths.trim().split(/\r?\n/)[0];
-      if (local) return local;
-    }
-    return "codex";
-  });
-  const binaryPath = applied.codexMode === "existing" ? yield* codexBinaryForExternal : undefined;
+  const peReleases = join(machine.state, "provider-tools", "codex", "releases");
+  const resolveBinary = resolveCodexBinary(
+    join(baseDir, "tools", "codex"),
+    peReleases,
+    codexOnPath().pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+  ).pipe(Effect.provideService(FileSystem.FileSystem, fs));
+  const initialCodex = applied.codexMode === "existing" ? yield* resolveBinary : undefined;
   const providerHomes = yield* registerT3ProviderHomes({
     codexHome,
     claudeHome,
@@ -338,14 +306,18 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       .getSettings()
       .pipe(Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)));
   const { providerInstances } = yield* readSettings();
-  const codex = providerInstances.codex;
-  const codexConfig = Schema.decodeUnknownOption(Schema.JsonObject)(codex?.config);
-  const existingConfig = codexConfig._tag === "Some" ? codexConfig.value : {};
-  if (
-    existingConfig.setupMode !== applied.codexMode ||
-    existingConfig.homePath !== codexHome ||
-    (binaryPath !== undefined && existingConfig.binaryPath !== binaryPath)
+  const configureCodex = Effect.fn("InferencePolicy.configureCodex")(function* (
+    codex: Schema.JsonObject | undefined,
+    binaryPath: string | undefined,
   ) {
+    const codexConfig = Schema.decodeUnknownOption(Schema.JsonObject)(codex?.config);
+    const existingConfig = codexConfig._tag === "Some" ? codexConfig.value : {};
+    if (
+      existingConfig.setupMode === applied.codexMode &&
+      existingConfig.homePath === codexHome &&
+      (binaryPath === undefined || existingConfig.binaryPath === binaryPath)
+    )
+      return;
     yield* engine.settings.updateSettings({
       patch: {},
       providerInstanceMutation: {
@@ -363,7 +335,11 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         },
       },
     });
-  }
+  });
+  yield* configureCodex(
+    providerInstances.codex,
+    applied.codexMode === "existing" ? (initialCodex?.path ?? "codex") : undefined,
+  );
   const claude = providerInstances[managedClaude];
   const claudeConfig = Schema.decodeUnknownOption(Schema.JsonObject)(claude?.config);
   const existingClaude = claudeConfig._tag === "Some" ? claudeConfig.value : {};
@@ -392,9 +368,21 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     });
   }
   const claudeProviders = yield* withClaudeSetup(engine.providers, managedClaude, claudeHome);
-  const providers = binaryPath
-    ? yield* withNativeCodexAuth(claudeProviders, codexHome, binaryPath)
-    : claudeProviders;
+  let providers = claudeProviders;
+  if (applied.codexMode === "existing") {
+    const setup = yield* withCodexSetup(
+      claudeProviders,
+      peReleases,
+      initialCodex,
+      resolveBinary,
+      providerWrites,
+      (path) =>
+        readSettings().pipe(
+          Effect.flatMap(({ providerInstances }) => configureCodex(providerInstances.codex, path)),
+        ),
+    );
+    providers = setup.providers(yield* withNativeCodexAuth(claudeProviders, codexHome, setup.path));
+  }
   let next: InferencePlan | undefined;
   const reconcile = Effect.fn("InferencePolicy.reconcile")(function* () {
     const [{ providerInstances }, statuses] = yield* Effect.all(
@@ -410,6 +398,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     reconcile,
     providers: {
       ...providers,
+      providerWrites,
       codexHome,
       inference: {
         ...policy,
