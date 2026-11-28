@@ -141,12 +141,8 @@
   --press-travel: 1.5px;
   --move-open: 280ms;
   --move-desk: 240ms;
-  --move-stack: 260ms;
   --move-unfold: 240ms;
-  --move-find: 160ms;
-  --move-drawer: 200ms;
-  --move-leaf: 160ms;
-  --ease-drawer: cubic-bezier(0.25, 0.75, 0.35, 1);
+  --move-find: 240ms;
   /* Ambient loops in the chat lens: the streaming caret, the running sheen, the waiting bud. */
   --motion-blink: 1.1s;
   --motion-sheen: 2.4s;

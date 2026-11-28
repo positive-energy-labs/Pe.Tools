@@ -1,5 +1,6 @@
 /** SDK session readings at drawer and desk density. Both retain session and document keys
  * for Connectors. Lifecycle verbs and arming details stay with their owning Work. */
+import { unsaved } from "@pe/agent-contracts";
 import { useState, type ReactNode } from "react";
 import type { MachineAccess, MachineAttachmentDocument, MachineSession } from "@pe/agent-contracts";
 
@@ -130,7 +131,7 @@ export function SessionRow({ session, facts, anchor, verbs, strip }: SessionView
             {documents === null
               ? "documents unknown"
               : active
-                ? `${active.title ?? active.path}${active.isModified ? " · unsaved" : ""}${
+                ? `${active.title ?? active.path}${unsaved(active) ? " · unsaved" : ""}${
                     documents.length > 1 ? ` +${documents.length - 1}` : ""
                   }`
                 : "no document open"}
@@ -149,7 +150,7 @@ export function heldRowParts(document: SessionDocument, access?: MachineAccess):
   return {
     active: document.isActive,
     label: document.title ?? document.path,
-    aside: document.isModified ? "unsaved" : undefined,
+    aside: unsaved(document) ? "unsaved" : undefined,
     meta:
       access && access.kind !== "read" ? (
         <>
@@ -161,7 +162,7 @@ export function heldRowParts(document: SessionDocument, access?: MachineAccess):
       ) : (
         persistenceOf(document)
       ),
-    title: `${document.path ?? ""}${document.isModified ? " \u00b7 unsaved work" : ""}`,
+    title: `${document.path ?? ""}${unsaved(document) ? " \u00b7 unsaved work" : ""}`,
   };
 }
 

@@ -10,6 +10,7 @@ import {
 import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { targetHomes } from "@pe/host-internal/target-homes";
 import { openShellState } from "./places.ts";
+import type { AdmittedRoutes } from "./shell-place-intent.ts";
 import type { ShellVector } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { settleOnce } from "@pe/runtime/obligation";
 import type { Receipt } from "@pe/agent-contracts";
@@ -117,6 +118,7 @@ function* hostPeRoutes(
     },
   });
   bindPackageLifecycle(content.lifecycle);
+  const admittedRoutes: AdmittedRoutes = () => routes.workspace.admittedRoutes();
   let rows: readonly SessionRow[] = [];
   const sessions = sessionMetadataOwner(
     hostState(),
@@ -152,6 +154,7 @@ function* hostPeRoutes(
       return matches.length === 1 ? (matches[0] ?? null) : null;
     },
     (ref) => rows.some((row) => row.ref === ref),
+    admittedRoutes,
   );
   if (engine) {
     const previousArchive = hostState().retiredConversations;
@@ -248,7 +251,7 @@ function* hostPeRoutes(
       );
     },
   };
-  const shell = openShellState();
+  const shell = openShellState(hostState(), admittedRoutes);
   const inventoryInput: { current?: object; committed?: object } = {};
   let headInput = {};
   type Census = {

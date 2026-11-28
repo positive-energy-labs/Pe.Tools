@@ -5,6 +5,14 @@
 \*   - Pe.Tools ADR 0038 + ADR 0052 (sync / overwrite / discard of a project doc is held for the person)
 \*   - Pe.Tools WorkCommit.tla (durable action journal, SDK receipt, conditional Work retirement)
 \*   - Pe.Revit.Sdk ADR 0003 & ADR 0009 (single-threaded Revit queue, modals, hangs, crashes, reset)
+\*   - Pe.Revit.Sdk docs/models/DocumentContent.tla (the trunk's nouns, Revit 2026.5 laws; LANES.md R-2):
+\*       isModified  Revit IsModified, a law: set by an edit, cleared by a save (here a sync or Save As).
+\*       digest      key K4, the content's identity. Never NumberOfSaves: a workshared local's own save
+\*                   does not raise it (FALSIFIED in the SDK at d6d2ac3), so two locals share a save count
+\*                   over different content. Every same-bytes check here (ApplyBackToMain, the
+\*                   DispatchHead conflict gate) compares digests.
+\*       source      the Source the bytes descend from. Save As and Detach mint a new one
+\*                   (SaveAsMintsSource = TRUE in DocumentContent.tla).
 \*
 \* Default cfg runs wide enough for live 3D simulation (3 Revits, 3 Actors, 6 Docs).
 \* Exhaustive checking uses HostWorld__Check.cfg with a finite StateConstraint.
@@ -41,12 +49,13 @@ VARIABLES
     revitQueue,     \* [Revits -> Seq(OpIds)] single-threaded FIFO queue per Revit
     revitRunning,   \* [Revits -> OpIds \cup {NO_OP}] at most one op on API thread
     activeDoc,      \* [Revits -> Docs \cup {NONE}] Revit's active tab; never a write target
-    docs,           \* [Docs -> [revit, open, inc, openId, epoch, role, dirtyRev, baseRev, sandboxDirty]]
+    docs,           \* [Docs -> [revit, open, inc, openId, epoch, role, source, isModified, digest, baseDigest,
+                    \*           sandboxDirty]]
     nextOpenId,     \* monotonic openId allocator
     work,           \* [Docs -> [staged, version, committedVersion, owner]]
     offThread,      \* [OffJobs -> {"idle", "running"}]
     consumers,      \* [Consumers -> [cut, torn]] views/Pods reading one closed host cut
-    lineage,        \* set of [from, to, kind, maturity] document lineage edges
+    sources,        \* set of [from, to, source, kind, maturity] edges; source is the Source `to` holds after
     ops,            \* [1..MaxOps -> op record with monotonic seq]
     nextOpSlot,     \* 1..MaxOps round-robin slot cursor
     nextOpSeq,      \* monotonic operation sequence id (prevents visual slot-recycling jumps)
@@ -54,35 +63,38 @@ VARIABLES
     lastEvent       \* [action, actor, revit, doc, opSlot, detail, maturity]
 
 vars == <<hostPhase, cutRev, actors, revitPhase, revitInc, revitQueue, revitRunning, activeDoc,
-          docs, nextOpenId, work, offThread, consumers, lineage, ops, nextOpSlot, nextOpSeq,
+          docs, nextOpenId, work, offThread, consumers, sources, ops, nextOpSlot, nextOpSeq,
           receipts, lastEvent>>
 
 Ev(action, actor, revit, doc, slot, kind, detail) ==
     [action |-> action, actor |-> actor, revit |-> revit, doc |-> doc, opSlot |-> slot,
      detail |-> detail, maturity |-> Maturity(action, kind)]
 
-Edge(from, to, kind) == [from |-> from, to |-> to, kind |-> kind, maturity |-> Maturity("", kind)]
+Edge(from, to, source, kind) ==
+    [from |-> from, to |-> to, source |-> source, kind |-> kind, maturity |-> Maturity("", kind)]
 
 EmptyOp ==
     [seq |-> 0, active |-> FALSE, actor |-> NONE, kind |-> NONE, doc |-> NONE, revit |-> NONE,
      fInc |-> 0, fOpenId |-> 0, fEpoch |-> 0, stage |-> "empty", landed |-> 0,
      validAtApply |-> TRUE, leakedMain |-> FALSE, appliedDoc |-> NONE,
-     consumedVersion |-> 0, baseRev |-> 0, approved |-> FALSE]
+     consumedVersion |-> 0, baseDigest |-> 0, approved |-> FALSE]
 
 EmptyWork == [staged |-> FALSE, version |-> 0, committedVersion |-> 0, owner |-> NONE]
 
-Doc(revit, open, openId, role) ==
+\* ponytail: digest is a per-doc content counter, sound for every comparison here (a doc against itself or
+\* against a baseDigest copied from it); a cross-doc same-bytes check needs DocumentContent's global `fresh`.
+Doc(revit, open, openId, role, source) ==
     [revit |-> revit, open |-> open, inc |-> 1, openId |-> openId, epoch |-> 0, role |-> role,
-     dirtyRev |-> 0, baseRev |-> 0, sandboxDirty |-> FALSE]
+     source |-> source, isModified |-> FALSE, digest |-> 0, baseDigest |-> 0, sandboxDirty |-> FALSE]
 
 InitDocs ==
     [d \in Docs |->
-        CASE d = "d_main"   -> Doc("r1", TRUE,  1, "main")
-          [] d = "d_link"   -> Doc("r1", TRUE,  4, "link")
-          [] d = "d_loc2"   -> Doc("r2", TRUE,  2, "peer")
-          [] d = "d_detach" -> Doc("r2", FALSE, 0, "sandbox")
-          [] d = "d_saveas" -> Doc("r1", FALSE, 0, "main")
-          [] d = "d_fam"    -> Doc("r3", TRUE,  3, "family")]
+        CASE d = "d_main"   -> Doc("r1", TRUE,  1, "main",    "src_central")
+          [] d = "d_link"   -> Doc("r1", TRUE,  4, "link",    "src_link")
+          [] d = "d_loc2"   -> Doc("r2", TRUE,  2, "peer",    "src_central")
+          [] d = "d_detach" -> Doc("r2", FALSE, 0, "sandbox", NONE)
+          [] d = "d_saveas" -> Doc("r1", FALSE, 0, "main",    NONE)
+          [] d = "d_fam"    -> Doc("r3", TRUE,  3, "family",  "src_fam")]
 
 Init ==
     /\ hostPhase = "up"
@@ -100,7 +112,8 @@ Init ==
                               ELSE EmptyWork]
     /\ offThread = [j \in OffJobs |-> "idle"]
     /\ consumers = [c \in Consumers |-> [cut |-> 1, torn |-> FALSE]]
-    /\ lineage = {Edge("central", "d_main", "local"), Edge("central", "d_loc2", "local")}
+    /\ sources = {Edge("src_central", "d_main", "src_central", "local"),
+                  Edge("src_central", "d_loc2", "src_central", "local")}
     /\ ops = [i \in 1..MaxOps |-> EmptyOp]
     /\ nextOpSlot = 1
     /\ nextOpSeq = 1
@@ -153,7 +166,7 @@ StartOffThread(actor, job) ==
     /\ cutRev' = cutRev + 1
     /\ lastEvent' = Ev("StartOffThread", actor, "host", NONE, 0, NONE, job)
     /\ UNCHANGED <<hostPhase, revitPhase, revitInc, revitQueue, revitRunning, activeDoc,
-                   docs, nextOpenId, work, consumers, lineage, ops, nextOpSlot, nextOpSeq, receipts>>
+                   docs, nextOpenId, work, consumers, sources, ops, nextOpSlot, nextOpSeq, receipts>>
 
 FinishOffThread(job) ==
     /\ HostUp
@@ -163,7 +176,7 @@ FinishOffThread(job) ==
     /\ cutRev' = cutRev + 1
     /\ lastEvent' = Ev("FinishOffThread", "host", "host", NONE, 0, NONE, job)
     /\ UNCHANGED <<hostPhase, revitPhase, revitInc, revitQueue, revitRunning, activeDoc,
-                   docs, nextOpenId, work, consumers, lineage, ops, nextOpSlot, nextOpSeq, receipts>>
+                   docs, nextOpenId, work, consumers, sources, ops, nextOpSlot, nextOpSeq, receipts>>
 
 \* Views and user Pods read the host's closed cut; no Revit queue is touched.
 \* Correct kernel publishes to every consumer in one step; torn_consumer_cut publishes one at a time.
@@ -178,7 +191,7 @@ SyncConsumers(batch) ==
     /\ lastEvent' = Ev("SyncConsumers", "host", "host", NONE, 0, NONE,
                        "Views & Pods picked up the closed host cut")
     /\ UNCHANGED <<hostPhase, cutRev, actors, revitPhase, revitInc, revitQueue, revitRunning, activeDoc,
-                   docs, nextOpenId, work, offThread, lineage, ops, nextOpSlot, nextOpSeq, receipts>>
+                   docs, nextOpenId, work, offThread, sources, ops, nextOpSlot, nextOpSeq, receipts>>
 
 ------------------------------------------------------------------------
 (* 2. Staging Work & Proposing Fenced Operations *)
@@ -193,7 +206,7 @@ StageWork(actor, d) ==
     /\ cutRev' = cutRev + 1
     /\ lastEvent' = Ev("StageWork", actor, docs[d].revit, d, 0, NONE, "Draft edit staged in Host Work")
     /\ UNCHANGED <<hostPhase, revitPhase, revitInc, revitQueue, revitRunning, activeDoc,
-                   docs, nextOpenId, offThread, consumers, lineage, ops, nextOpSlot, nextOpSeq, receipts>>
+                   docs, nextOpenId, offThread, consumers, sources, ops, nextOpSlot, nextOpSeq, receipts>>
 
 \* Work is never locked while Revit runs: the owner keeps editing a doc whose write is in flight.
 EditWorkWhileBusy(d) ==
@@ -208,10 +221,10 @@ EditWorkWhileBusy(d) ==
     /\ lastEvent' = Ev("EditWorkWhileBusy", work[d].owner, docs[d].revit, d, 0, NONE,
                        "Work edited while Revit runs the previous version")
     /\ UNCHANGED <<hostPhase, revitPhase, revitInc, revitQueue, revitRunning, activeDoc,
-                   docs, nextOpenId, offThread, consumers, lineage, ops, nextOpSlot, nextOpSeq, receipts>>
+                   docs, nextOpenId, offThread, consumers, sources, ops, nextOpSlot, nextOpSeq, receipts>>
 
 \* One constructor for every op. stage: "queued" (enters revitQueue), "held_for_human", "refused_conflict".
-Propose(actor, kind, d, stage, consumed, baseRev, leaked, action, detail) ==
+Propose(actor, kind, d, stage, consumed, baseDigest, leaked, action, detail) ==
     LET s == nextOpSlot
         r == docs[d].revit
     IN /\ SlotFree(s)
@@ -221,7 +234,7 @@ Propose(actor, kind, d, stage, consumed, baseRev, leaked, action, detail) ==
                              !.actor = actor, !.kind = kind, !.doc = d, !.revit = r,
                              !.fInc = docs[d].inc, !.fOpenId = docs[d].openId, !.fEpoch = docs[d].epoch,
                              !.stage = stage, !.leakedMain = leaked,
-                             !.consumedVersion = consumed, !.baseRev = baseRev]]
+                             !.consumedVersion = consumed, !.baseDigest = baseDigest]]
        /\ revitQueue' = IF stage = "queued" THEN [revitQueue EXCEPT ![r] = Append(@, s)] ELSE revitQueue
        /\ receipts' = [receipts EXCEPT ![s] = "none"]
        /\ nextOpSlot' = AdvanceSlot(s)
@@ -231,7 +244,7 @@ Propose(actor, kind, d, stage, consumed, baseRev, leaked, action, detail) ==
        /\ lastEvent' = Ev(action, actor, r, d, s, kind, detail)
 
 ProposeUnchanged == UNCHANGED <<hostPhase, revitPhase, revitInc, revitRunning, activeDoc, docs,
-                                 nextOpenId, work, offThread, consumers, lineage>>
+                                 nextOpenId, work, offThread, consumers, sources>>
 
 EnqueueRead(actor, d) ==
     /\ HostUp
@@ -275,9 +288,9 @@ ApplyBackToMain ==
     /\ HostUp
     /\ docs["d_detach"].open
     /\ docs["d_main"].open
-    /\ docs["d_detach"].dirtyRev > docs["d_detach"].baseRev
-    /\ LET base == docs["d_detach"].baseRev
-           stage == CASE docs["d_main"].dirtyRev # base  -> "refused_conflict"
+    /\ docs["d_detach"].digest # docs["d_detach"].baseDigest
+    /\ LET base == docs["d_detach"].baseDigest
+           stage == CASE docs["d_main"].digest # base    -> "refused_conflict"
                       [] Drift = "unreviewed_merge"       -> "queued"
                       [] OTHER                            -> "held_for_human"
        IN Propose("pea1", "apply_back", "d_main", stage, 0, base, FALSE, "ApplyBackToMain",
@@ -298,7 +311,7 @@ ApproveHeldAct(s) ==
     /\ actors' = MarkActor("user")
     /\ cutRev' = cutRev + 1
     /\ UNCHANGED <<hostPhase, revitPhase, revitInc, revitRunning, activeDoc, docs, nextOpenId, work,
-                   offThread, consumers, lineage, nextOpSlot, nextOpSeq, receipts>>
+                   offThread, consumers, sources, nextOpSlot, nextOpSeq, receipts>>
 
 RejectHeldAct(s) ==
     /\ HostUp
@@ -309,7 +322,7 @@ RejectHeldAct(s) ==
     /\ lastEvent' = Ev("RejectHeldAct", "user", ops[s].revit, ops[s].doc, s, ops[s].kind,
                        "Person rejected the held act")
     /\ UNCHANGED <<hostPhase, revitPhase, revitInc, revitQueue, revitRunning, activeDoc, docs, nextOpenId,
-                   work, offThread, consumers, lineage, nextOpSlot, nextOpSeq, receipts>>
+                   work, offThread, consumers, sources, nextOpSlot, nextOpSeq, receipts>>
 
 ------------------------------------------------------------------------
 (* 3. Fence Gate & Single-Threaded Revit Execution *)
@@ -332,7 +345,7 @@ DispatchHead(r) ==
            admit == IF Drift = "skip_fence_check" THEN docs[d].open ELSE fenceOk
            refusal == CASE ~docs[d].open \/ (op.kind = "apply_back" /\ ~docs["d_detach"].open) -> "refused_closed"
                         [] ~admit                                                               -> "refused_stale"
-                        [] op.kind = "apply_back" /\ docs[d].dirtyRev # op.baseRev               -> "refused_conflict"
+                        [] op.kind = "apply_back" /\ docs[d].digest # op.baseDigest             -> "refused_conflict"
                         [] OTHER                                                                -> NONE
        IN /\ revitQueue' = [revitQueue EXCEPT ![r] = Tail(@)]
           /\ IF refusal # NONE
@@ -348,7 +361,7 @@ DispatchHead(r) ==
                                      "Fence verified; entered Revit API thread")
     /\ actors' = Quiet
     /\ cutRev' = cutRev + 1
-    /\ UNCHANGED <<hostPhase, revitInc, activeDoc, docs, nextOpenId, work, offThread, consumers, lineage,
+    /\ UNCHANGED <<hostPhase, revitInc, activeDoc, docs, nextOpenId, work, offThread, consumers, sources,
                    nextOpSlot, nextOpSeq, receipts>>
 
 Journaled == {"write", "sync", "apply_back"}  \* left in_revit across a host crash until receipts reconcile
@@ -362,10 +375,13 @@ CompleteInRevit(r) ==
        IN /\ revitPhase' = [revitPhase EXCEPT ![r] = "ready"]
           /\ revitRunning' = [revitRunning EXCEPT ![r] = NO_OP]
           /\ receipts' = [receipts EXCEPT ![s] = "landed"]
-          \* Reads, previews (rolled back) and syncs leave the model's dirtyRev alone.
-          /\ docs' = IF op.kind \in {"write", "apply_back"}
-                     THEN [docs EXCEPT ![d].dirtyRev = @ + 1, ![d].sandboxDirty = (@ \/ op.leakedMain)]
-                     ELSE docs
+          \* An edit mints a digest and sets IsModified; a sync saves and clears it. Reads and previews
+          \* (rolled back) change neither.
+          /\ docs' = CASE op.kind \in {"write", "apply_back"}
+                          -> [docs EXCEPT ![d].digest = @ + 1, ![d].isModified = TRUE,
+                                          ![d].sandboxDirty = (@ \/ op.leakedMain)]
+                       [] op.kind = "sync" -> [docs EXCEPT ![d].isModified = FALSE]
+                       [] OTHER -> docs
           /\ ops' = [ops EXCEPT ![s].stage = (CASE op.kind \in Journaled /\ ~HostUp -> "in_revit"
                                                  [] op.kind = "preview"            -> "previewed"
                                                  [] OTHER                          -> "committed"),
@@ -374,9 +390,9 @@ CompleteInRevit(r) ==
           /\ work' = IF op.kind = "write" /\ HostUp
                      THEN [work EXCEPT ![op.doc] = RetireWork(@, op.consumedVersion)]
                      ELSE work
-          /\ lineage' = IF op.kind = "apply_back"
-                        THEN lineage \cup {Edge("d_detach", "d_main", "apply_back")}
-                        ELSE lineage
+          /\ sources' = IF op.kind = "apply_back"
+                        THEN sources \cup {Edge("d_detach", "d_main", docs["d_main"].source, "apply_back")}
+                        ELSE sources
           /\ lastEvent' = Ev("CompleteInRevit", op.actor, r, d, s, op.kind,
                              (CASE op.kind = "write"      -> "Revit committed write & wrote SDK receipt"
                                 [] op.kind = "preview"    -> "Preview ran & rolled back; model unchanged"
@@ -398,7 +414,7 @@ CancelQueuedOp(r) ==
                              "Bounded ladder evicted queued op before dispatch")
     /\ cutRev' = cutRev + 1
     /\ UNCHANGED <<hostPhase, actors, revitPhase, revitInc, revitRunning, activeDoc, docs, nextOpenId,
-                   work, offThread, consumers, lineage, nextOpSlot, nextOpSeq, receipts>>
+                   work, offThread, consumers, sources, nextOpSlot, nextOpSeq, receipts>>
 
 ------------------------------------------------------------------------
 (* 4. Document Lifecycle: Tabs, Detach Branch, Save As, Close & Reopen, Discard *)
@@ -413,21 +429,22 @@ SwitchActiveTab(r, d) ==
     /\ cutRev' = cutRev + 1
     /\ lastEvent' = Ev("SwitchActiveTab", "user", r, d, 0, NONE, "Engineer switched Revit's active tab")
     /\ UNCHANGED <<hostPhase, revitPhase, revitInc, revitQueue, revitRunning, docs, nextOpenId, work,
-                   offThread, consumers, lineage, ops, nextOpSlot, nextOpSeq, receipts>>
+                   offThread, consumers, sources, ops, nextOpSlot, nextOpSeq, receipts>>
 
 \* ADR 0060: a detach starts a new lifetime with empty state; d_main keeps its own.
+\* The copy mints a new Source and inherits d_main's content, so its digest and baseDigest are d_main's.
 DetachCopyForPea ==
     /\ HostUp
     /\ docs["d_main"].open
     /\ ~docs["d_detach"].open
     /\ revitPhase["r2"] \in {"ready", "busy"}
     /\ docs' = [docs EXCEPT !["d_detach"] =
-                  [Doc("r2", TRUE, nextOpenId, "sandbox") EXCEPT
-                     !.inc = revitInc["r2"], !.dirtyRev = docs["d_main"].dirtyRev,
-                     !.baseRev = docs["d_main"].dirtyRev]]
+                  [Doc("r2", TRUE, nextOpenId, "sandbox", "src_detach") EXCEPT
+                     !.inc = revitInc["r2"], !.digest = docs["d_main"].digest,
+                     !.baseDigest = docs["d_main"].digest]]
     /\ activeDoc' = [activeDoc EXCEPT !["r2"] = "d_detach"]
     /\ work' = [work EXCEPT !["d_detach"] = EmptyWork]
-    /\ lineage' = lineage \cup {Edge("d_main", "d_detach", "detach")}
+    /\ sources' = sources \cup {Edge("d_main", "d_detach", "src_detach", "detach")}
     /\ nextOpenId' = nextOpenId + 1
     /\ actors' = MarkActor("pea1")
     /\ cutRev' = cutRev + 1
@@ -448,7 +465,7 @@ DiscardDetachedBranch ==
     /\ lastEvent' = Ev("DiscardDetachedBranch", "user", "r2", "d_detach", 0, NONE,
                        "Detached branch discarded; d_main untouched")
     /\ UNCHANGED <<hostPhase, revitPhase, revitInc, revitQueue, revitRunning, nextOpenId, offThread,
-                   consumers, lineage, ops, nextOpSlot, nextOpSeq, receipts>>
+                   consumers, sources, ops, nextOpSlot, nextOpSeq, receipts>>
 
 SaveAsMainDoc ==
     /\ HostUp
@@ -457,13 +474,15 @@ SaveAsMainDoc ==
     /\ revitPhase["r1"] = "ready"
     /\ docs' = [docs EXCEPT
                   !["d_main"].open = FALSE,
+                  \* Save As writes a new file under a new Source: same content and digest, not modified.
                   !["d_saveas"] = [docs["d_main"] EXCEPT !.inc = revitInc["r1"], !.epoch = @ + 1,
+                                                         !.source = "src_saveas", !.isModified = FALSE,
                                                          !.sandboxDirty = FALSE]]
     /\ activeDoc' = [activeDoc EXCEPT !["r1"] = IF @ = "d_main" THEN "d_saveas" ELSE @]
     \* Only a Save As moves state (ADR 0060); drop_work_on_saveas loses it instead.
     /\ work' = [work EXCEPT !["d_saveas"] = IF Drift = "drop_work_on_saveas" THEN @ ELSE work["d_main"],
                             !["d_main"] = [@ EXCEPT !.staged = FALSE, !.owner = NONE]]
-    /\ lineage' = lineage \cup {Edge("d_main", "d_saveas", "saveas")}
+    /\ sources' = sources \cup {Edge("d_main", "d_saveas", "src_saveas", "saveas")}
     /\ actors' = MarkActor("user")
     /\ cutRev' = cutRev + 1
     /\ lastEvent' = Ev("SaveAsMainDoc", "user", "r1", "d_saveas", 0, NONE,
@@ -482,7 +501,7 @@ CloseAndReopenDoc(d) ==
     /\ lastEvent' = Ev("CloseAndReopenDoc", "user", docs[d].revit, d, 0, NONE,
                        "Document closed & reopened: fresh OpenFence minted")
     /\ UNCHANGED <<hostPhase, revitPhase, revitInc, revitQueue, revitRunning, activeDoc, work, offThread,
-                   consumers, lineage, ops, nextOpSlot, nextOpSeq, receipts>>
+                   consumers, sources, ops, nextOpSlot, nextOpSeq, receipts>>
 
 ------------------------------------------------------------------------
 (* 5. Revit Hostility: Modal Dialogs, API Hangs, Crashes, and SDK Reset *)
@@ -494,7 +513,7 @@ RevitModalJam(r) ==
     /\ lastEvent' = Ev("RevitModalJam", "revit", r, NONE, 0, NONE,
                        "Revit threw an unexpected modal dialog; API thread blocked")
     /\ UNCHANGED <<hostPhase, actors, revitInc, revitQueue, revitRunning, activeDoc, docs, nextOpenId,
-                   work, offThread, consumers, lineage, ops, nextOpSlot, nextOpSeq, receipts>>
+                   work, offThread, consumers, sources, ops, nextOpSlot, nextOpSeq, receipts>>
 
 RevitApiHang(r) ==
     /\ revitPhase[r] = "busy"
@@ -502,7 +521,7 @@ RevitApiHang(r) ==
     /\ cutRev' = cutRev + 1
     /\ lastEvent' = Ev("RevitApiHang", "revit", r, NONE, 0, NONE, "Revit API thread hung (unresponsive)")
     /\ UNCHANGED <<hostPhase, actors, revitInc, revitQueue, revitRunning, activeDoc, docs, nextOpenId,
-                   work, offThread, consumers, lineage, ops, nextOpSlot, nextOpSeq, receipts>>
+                   work, offThread, consumers, sources, ops, nextOpSlot, nextOpSeq, receipts>>
 
 Abandon(r) ==
     [i \in 1..MaxOps |->
@@ -522,7 +541,7 @@ RevitCrash(r) ==
     /\ cutRev' = cutRev + 1
     /\ lastEvent' = Ev("RevitCrash", "revit", r, NONE, 0, NONE,
                        "Revit crashed! Host retained Work & isolated other sessions")
-    /\ UNCHANGED <<hostPhase, actors, revitInc, nextOpenId, work, offThread, consumers, lineage,
+    /\ UNCHANGED <<hostPhase, actors, revitInc, nextOpenId, work, offThread, consumers, sources,
                    nextOpSlot, nextOpSeq, receipts>>
 
 DismissModal(r) ==
@@ -537,7 +556,7 @@ DismissModal(r) ==
           /\ lastEvent' = Ev("DismissModal", "sdk", r, NONE, 0, NONE,
                              "SDK dismissed blocking dialog & resumed queue")
     /\ UNCHANGED <<hostPhase, actors, revitInc, revitQueue, activeDoc, docs, nextOpenId, work, offThread,
-                   consumers, lineage, nextOpSlot, nextOpSeq, receipts>>
+                   consumers, sources, nextOpSlot, nextOpSeq, receipts>>
 
 SessionResetRevit(r) ==
     /\ HostUp
@@ -558,7 +577,7 @@ SessionResetRevit(r) ==
           /\ cutRev' = cutRev + 1
           /\ lastEvent' = Ev("SessionResetRevit", "sdk", r, NONE, 0, NONE,
                              "SDK reset Revit with fresh incarnation & reopened manifest")
-    /\ UNCHANGED <<hostPhase, actors, work, offThread, consumers, lineage, nextOpSlot, nextOpSeq, receipts>>
+    /\ UNCHANGED <<hostPhase, actors, work, offThread, consumers, sources, nextOpSlot, nextOpSeq, receipts>>
 
 ------------------------------------------------------------------------
 (* 6. Rare Host Crash & Journal/Receipt Recovery *)
@@ -571,7 +590,7 @@ HostCrash ==
     /\ lastEvent' = Ev("HostCrash", "host", NONE, NONE, 0, NONE,
                        "Rare host restart triggered; durable journal holds intent")
     /\ UNCHANGED <<cutRev, actors, revitPhase, revitInc, revitQueue, revitRunning, activeDoc,
-                   docs, nextOpenId, work, consumers, lineage, ops, nextOpSlot, nextOpSeq, receipts>>
+                   docs, nextOpenId, work, consumers, sources, ops, nextOpSlot, nextOpSeq, receipts>>
 
 LandedInFlight(i) == ops[i].stage = "in_revit" /\ receipts[i] = "landed"
 
@@ -591,7 +610,7 @@ HostRecover ==
     /\ lastEvent' = Ev("HostRecover", "host", "host", NONE, 0, NONE,
                        "Host reconciled SDK receipts & retired landed Work without re-writing")
     /\ UNCHANGED <<actors, revitPhase, revitInc, revitQueue, revitRunning, activeDoc, docs, nextOpenId,
-                   offThread, consumers, lineage, nextOpSlot, nextOpSeq, receipts>>
+                   offThread, consumers, sources, nextOpSlot, nextOpSeq, receipts>>
 
 ------------------------------------------------------------------------
 Next ==
@@ -642,7 +661,7 @@ CheckConstraint ==
 \* consumers are projected to (caught up?, torn) so raw cut numbers do not split states.
 CheckView ==
     <<cutRev, hostPhase, revitPhase, revitInc, revitQueue, revitRunning, activeDoc,
-      docs, nextOpenId, work, offThread, lineage, ops, nextOpSlot, receipts,
+      docs, nextOpenId, work, offThread, sources, ops, nextOpSlot, receipts,
       [c \in Consumers |-> <<consumers[c].cut = cutRev, consumers[c].torn>>]>>
 
 ------------------------------------------------------------------------
@@ -661,7 +680,8 @@ NoDoubleWriteAfterCrash ==
     \A i \in 1..MaxOps : ops[i].landed <= 1
 
 WorkConservedOnSaveAs ==
-    (docs["d_saveas"].open /\ ~docs["d_main"].open /\ work["d_main"].version > 0 /\ docs["d_saveas"].dirtyRev = 0)
+    (docs["d_saveas"].open /\ ~docs["d_main"].open /\ work["d_main"].version > 0
+     /\ docs["d_saveas"].digest = docs["d_main"].digest)
         => (work["d_saveas"].staged \/ work["d_saveas"].version > 0)
 
 \* Rank 2: Revit applies an op to the doc its fence names, whatever tab is active.

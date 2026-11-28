@@ -10,7 +10,9 @@
       "window": "windowed",
       "persistence": "local",
       "central": null,
-      "isModified": false
+      "stamp": null,
+      "source": null,
+      "hosts": null
     },
     "result": {
       "openId": "36720a38fc29437da66eac4e43db77f0",

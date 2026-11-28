@@ -26,7 +26,7 @@ public class CSharpStorePolicyTests {
     }
 
     [Test]
-    public void Geometry_checksum_miss_evicts_only_that_entry() {
+    public void Geometry_checksum_miss_discards_the_whole_pack() {
         var folder = Path.Combine(Path.GetTempPath(), "pe-pack-" + Guid.NewGuid().ToString("N"));
         try {
             using (var store = new LinkedGeometryStore(folder).Open()) {
@@ -35,13 +35,14 @@ public class CSharpStorePolicyTests {
             }
             var path = Path.Combine(folder, "geometry.pack");
             using (var stream = new FileStream(path, FileMode.Open, FileAccess.Write)) {
-                stream.Position = 8 + 32 + 4; // First record checksum, after the pack header, key and length.
+                stream.Position = 25 + 32 + 4; // First record checksum, after the pack header (signature, schema, empty identity, nonce), key and length.
                 stream.WriteByte(0xFF);
             }
             using (var store = new LinkedGeometryStore(folder).Open()) {
                 var captured = new LinkedGeometryStore.Geometry([], [], new Acquisition(new Pe.Revit.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None));
                 Assert.That(store.Read("bad", () => captured), Is.SameAs(captured));
-                store.Read("good", () => throw new AssertionException("An unrelated entry must stay cached"));
+                Assert.That(store.Stats.Discarded, Is.True, "A checksum failure is an identity anomaly: the whole pack is discarded");
+                Assert.That(store.Read("good", () => captured), Is.SameAs(captured), "Nothing more is served from a discarded pack");
             }
         } finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
@@ -58,7 +59,7 @@ public class CSharpStorePolicyTests {
             var pack = Path.Combine(folder, "geometry.pack");
             File.WriteAllText(pack, "bad");
             using (var store = new LinkedGeometryStore(folder).Open()) {
-                Assert.That(File.Exists(pack), Is.False);
+                Assert.That(new FileInfo(pack).Length, Is.EqualTo(25), "The bad bytes are replaced in place by a fresh header.");
                 var captured = new LinkedGeometryStore.Geometry([], [], new Acquisition(new Pe.Revit.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None));
                 Assert.That(store.Read("test", () => captured), Is.SameAs(captured));
             }

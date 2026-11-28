@@ -32,13 +32,15 @@ public sealed class SpaceSceneScopeProofTests {
                 ElementTransformUtils.MoveElement(doc, link.Id, new XYZ(0, -98, 0));
                 transaction.Commit();
             }
-            var links = new[] { link };
-            var generation = SpaceWorld.LinkGeneration(doc, links);
             var captures = 0;
-            LinkedGeometryStore.Geometry Capture() { captures++; return new([], [], new Acquisition(new Pe.Revit.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None)); }
-            var store = LinkedGeometryStore.For(link.GetLinkDocument()!, link.Id.Value(), link.GetTotalTransform(), generation);
+            LinkedGeometryStore.Geometry Empty() => new([], [], new Acquisition(new Pe.Revit.Space.Placement("test", null), "empty", AcquisitionOutcome.Empty, AcquisitionReason.None));
+            LinkedGeometryStore.Geometry Capture() { captures++; return Empty(); }
+            var key = $"identity-proof-{Guid.NewGuid():N}"; // one shared pack per Revit build: a fixed key would hit an earlier run
+            // A link pack reads only through its tripwire; this one samples only this proof's own record, never the real pack's others.
+            void Read(LinkedGeometryStore linked) { using var opened = linked.Open(_ => Empty(), text => text == key); opened.Read(key, Capture); }
+            var store = LinkedGeometryStore.ForLink(link.GetLinkDocument()!, link.GetTotalTransform());
             Assert.That(store, Is.Not.Null, "A clean saved loaded linked snapshot is cacheable.");
-            store!.Read("identity-proof", Capture);
+            Read(store!);
             using var bytes = new MemoryStream();
             var scene = Scene.Write(doc, new SceneRequest([focus.Id.Value()], 3, ContextRepresentation: SceneContextRepresentation.Meshes), bytes);
             using var repeated = new MemoryStream();
@@ -49,10 +51,7 @@ public sealed class SpaceSceneScopeProofTests {
                 Cube(doc, 200);
                 transaction.Commit();
             }
-            var sameGeneration = SpaceWorld.LinkGeneration(doc, links);
-            Assert.That(sameGeneration, Is.EqualTo(generation));
-            LinkedGeometryStore.For(link.GetLinkDocument()!, link.Id.Value(), link.GetTotalTransform(), sameGeneration)!
-                .Read("identity-proof", Capture);
+            Read(LinkedGeometryStore.ForLink(link.GetLinkDocument()!, link.GetTotalTransform())!);
             Assert.That(captures, Is.EqualTo(1), "Ordinary host edits preserve linked geometry reuse.");
             var linked = scene.Elements.Where(e => e.Handle.LinkInstanceId == link.Id.Value()).ToList();
             Assert.That(linked.Any(e => e.Handle.ElementId == nearId), Is.True);
@@ -69,9 +68,8 @@ public sealed class SpaceSceneScopeProofTests {
                 ElementTransformUtils.MoveElement(doc, link.Id, new XYZ(1, 0, 0));
                 transaction.Commit();
             }
-            LinkedGeometryStore.For(link.GetLinkDocument()!, link.Id.Value(), link.GetTotalTransform(),
-                SpaceWorld.LinkGeneration(doc, links))!.Read("identity-proof", Capture);
-            Assert.That(captures, Is.EqualTo(2), "A link placement change cannot read old host-coordinate triangles.");
+            Read(LinkedGeometryStore.ForLink(link.GetLinkDocument()!, link.GetTotalTransform())!);
+            Assert.That(captures, Is.EqualTo(1), "A link placement change reuses the link-frame record; the store places it on read.");
         } finally {
             doc.Close(false);
             if (File.Exists(path)) File.Delete(path);

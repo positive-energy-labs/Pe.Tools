@@ -5,6 +5,7 @@
  * the box shows as chips, so a click and a typed `where=cloud` are one state. A row click picks
  * the jack; it never launches.
  */
+import { unsaved } from "@pe/agent-contracts";
 import { useMemo, type ReactNode } from "react";
 
 import { EmptyState } from "@pe/kit/lang/empty";
@@ -140,7 +141,7 @@ export function documentColumns(layout: "row" | "stack"): Column<DocRow>[] {
                     {row.openIn.session.whose === "pea" ? "Pea's " : ""}
                     {row.openIn.session.row.year}
                   </span>
-                  {row.openIn.document.isModified ? (
+                  {unsaved(row.openIn.document) ? (
                     <span className="font-semibold">unsaved</span>
                   ) : null}
                   {accessOf(row.openIn.session, row.openIn.document)?.kind === "target" ? (

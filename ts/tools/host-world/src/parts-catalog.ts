@@ -54,7 +54,7 @@ export const PART_GUIDES: Record<string, PartGuide> = {
     title: "Refused Chute",
     role: "Where blocked ops land",
     engineerSummary:
-      "Operations refused for a stale fence, a closed document, or a revision conflict rest here, along with proposals the engineer rejected.",
+      "Operations refused for a stale fence, a closed document, or a content conflict rest here, along with proposals the engineer rejected.",
     safetyNet:
       "A refused op never reached Revit, so nothing was written to the wrong file. Your staged Work is still in Pe.Host to retry.",
     mechanics:
@@ -92,15 +92,16 @@ export const PART_GUIDES: Record<string, PartGuide> = {
       { label: "HostWorld.tla · SyncConsumers", path: "ts/tools/host-world/models/HostWorld.tla" },
     ],
   },
-  "lineage-rail": {
-    id: "lineage-rail",
-    title: "Document Lineage",
-    role: "Document ancestry",
+  "source-rail": {
+    id: "source-rail",
+    title: "Source Rail",
+    role: "Document Sources",
     engineerSummary:
-      "Follow a model from Central to its locals, detached copies, and Save As branches.",
+      "Locals share the Central Source. Detach and Save As each create a new Source.",
     safetyNet:
-      "Each edge carries its own maturity. The bring-back path is marked as target vision.",
-    mechanics: "The TLC lineage relation supplies each directed edge and its maturity.",
+      "The content digest (K4) tracks a document's content independently of NumberOfSaves. IsModified marks unsaved edits.",
+    mechanics:
+      "Each Source edge names the destination's Source and whether the path is live or target vision.",
     anchors: [{ label: "HostWorld.tla · Edge", path: "ts/tools/host-world/models/HostWorld.tla" }],
   },
   "journal-drum": {
@@ -240,13 +241,21 @@ export const PART_GUIDES: Record<string, PartGuide> = {
 // Display names for spec ids (I1: name the Subject). Unknown ids fall back to a humanized id, so a new
 // actor, Revit, document or job added to HostWorld.tla still renders without touching this file.
 const DOC_LABELS: Record<string, string> = {
-  central: "Central",
   d_main: "Tower_HVAC_Loc1.rvt",
   d_link: "Tower_MEP_Link.rvt",
   d_loc2: "Tower_HVAC_Loc2.rvt",
   d_detach: "Pea_Detached_Copy.rvt",
   d_saveas: "Tower_HVAC_R2.rvt",
   d_fam: "AHU_Roof_Unit.rfa",
+};
+
+const SOURCE_LABELS: Record<string, string> = {
+  src_central: "Central Source",
+  src_link: "Link Source",
+  src_fam: "Family Source",
+  src_detach: "Detached Source",
+  src_saveas: "Save As Source",
+  none: "No Source",
 };
 
 const REVIT_LABELS: Record<string, string> = {
@@ -271,13 +280,15 @@ const JOB_LABELS: Record<string, string> = {
 };
 
 const humanize = (id: string) => id.replaceAll("_", " ");
-export const nameDoc = (id = "none") => DOC_LABELS[id] ?? humanize(id);
+export const nameSource = (id: string) => SOURCE_LABELS[id] ?? humanize(id);
+export const nameDoc = (id = "none") =>
+  DOC_LABELS[id] ?? (id.startsWith("src_") ? nameSource(id) : humanize(id));
 export const nameRevit = (id: string) => REVIT_LABELS[id] ?? `Revit ${id}`;
 export const nameActor = (id: string) => ACTOR_LABELS[id] ?? humanize(id);
 export const nameJob = (id: string) => JOB_LABELS[id] ?? humanize(id);
 export const maturityLabel = (maturity: Maturity) =>
   maturity === "live" ? "LIVE TODAY" : "TARGET VISION";
-export const lineageKindLabel = {
+export const sourceKindLabel = {
   local: "Local",
   detach: "Detach",
   saveas: "Save As",
@@ -379,7 +390,7 @@ export function describeEvent(e: EventCtx): { tone: Tone; text: string } {
       if (e.refused)
         return {
           tone: "caution",
-          text: `${doc} changed since detach. The bring-back was refused.`,
+          text: `The bring-back was refused because ${doc}'s content digest differs from the detach baseline.`,
         };
       return e.held
         ? {
@@ -403,7 +414,7 @@ export function describeEvent(e: EventCtx): { tone: Tone; text: string } {
     case "RefuseConflict":
       return {
         tone: "caution",
-        text: `${doc} changed since detach. The bring-back was refused before writing.`,
+        text: `Dispatch refused the bring-back because ${doc}'s content digest differs from the detach baseline.`,
       };
     case "DispatchToRevit":
       return e.fenceOk === false
@@ -430,7 +441,7 @@ export function describeEvent(e: EventCtx): { tone: Tone; text: string } {
         case "write":
           return {
             tone: "done",
-            text: `${rv} wrote to ${doc} and returned a receipt for the version it consumed.`,
+            text: `${rv} wrote to ${doc}, marked it modified, and returned a receipt for the Work version it consumed.`,
           };
         case "preview":
           return {
@@ -438,7 +449,10 @@ export function describeEvent(e: EventCtx): { tone: Tone; text: string } {
             text: `${rv} ran and rolled back the preview of ${doc}. The model is unchanged.`,
           };
         case "sync":
-          return { tone: "done", text: `${rv} synchronized ${doc} with Central.` };
+          return {
+            tone: "done",
+            text: `${rv} synchronized ${doc} with Central and cleared IsModified.`,
+          };
         case "apply_back":
           return { tone: "done", text: `${rv} brought the detached edits back to ${doc}.` };
         default:
@@ -455,7 +469,7 @@ export function describeEvent(e: EventCtx): { tone: Tone; text: string } {
     case "DetachCopyForPea":
       return {
         tone: "pea",
-        text: `${who} opened a detached copy in ${rv}. Your main model is untouched.`,
+        text: `${who} opened a detached copy in ${rv} with a new Source and the main model's digest as its baseline.`,
       };
     case "SwitchActiveTab":
       return {
@@ -470,7 +484,7 @@ export function describeEvent(e: EventCtx): { tone: Tone; text: string } {
     case "SaveAsMainDoc":
       return {
         tone: "caution",
-        text: `Save As gave the model a new identity (${doc}); your staged Work moved with it.`,
+        text: `Save As created a new Source for ${doc}, cleared IsModified, and carried over the staged Work.`,
       };
     case "CloseAndReopenDoc":
       return {

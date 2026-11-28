@@ -25,6 +25,7 @@ import {
   type SessionTargetRow,
   type Machine,
   type MachineSession,
+  unsaved,
 } from "@pe/agent-contracts";
 
 import { ArmingStrip } from "@pe/kit/lang/arming-strip";
@@ -932,7 +933,7 @@ function CableControls({
           target={title}
           icon={Square}
           says={
-            document.isModified
+            unsaved(document)
               ? "It has unsaved work: closing saves it first."
               : "Nothing is unsaved."
           }

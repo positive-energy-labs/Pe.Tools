@@ -1692,8 +1692,8 @@ internal sealed class RevitDataRequestService {
         DbDocument document,
         DbDocument? activeDocument
     ) {
-        var documentKey = document.GetDocumentKey();
-        var activeDocumentKey = activeDocument == null ? null : activeDocument.GetDocumentKey();
+        var documentKey = PeDocumentIdentity.KeyOf(document).Value;
+        var activeDocumentKey = activeDocument == null ? null : PeDocumentIdentity.KeyOf(activeDocument).Value;
         return new RevitDocumentSummary(
             documentKey,
             document.Title,

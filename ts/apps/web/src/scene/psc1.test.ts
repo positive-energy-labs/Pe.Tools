@@ -80,7 +80,11 @@ const psc1 = (meta: Psc1Metadata, floats = meta.triangles * 9, magic = 0x3143535
 
 describe("PSC1 decode", () => {
   it("decodes positions and one instance per element, keyed like the spike", () => {
-    const { meshes, metadata: meta } = decodeScene(psc1(metadata()));
+    const sources = [
+      { documentKey: "doc-a", linkInstanceId: null, sdkSource: "host-source" },
+      { documentKey: "doc-a", linkInstanceId: 7, sdkSource: "link-source" },
+    ] as Psc1Metadata["sources"];
+    const { meshes, metadata: meta } = decodeScene(psc1(metadata({ sources })));
     expect(meta.triangles).toBe(2);
     expect(meshes.positions).toHaveLength(18);
     expect(meshes.positions[17]).toBe(17);
@@ -91,6 +95,8 @@ describe("PSC1 decode", () => {
       {
         key: spaceElementKey({ uniqueId: "u-1", hostDocumentKey: "doc-host" }),
         revitId: 1,
+        sourceElementId: 1,
+        sdkSource: "host-source",
         documentKey: "doc-a",
         linkInstanceId: null,
         uniqueId: "u-1",
@@ -101,6 +107,8 @@ describe("PSC1 decode", () => {
         vertexCount: 3,
       },
       expect.objectContaining({
+        sourceElementId: 2,
+        sdkSource: "link-source",
         key: spaceElementKey({
           uniqueId: "u-2",
           hostDocumentKey: "doc-host",

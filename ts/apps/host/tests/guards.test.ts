@@ -10,13 +10,13 @@ import { CommandRejected } from "@pe/host-internal/command-executor";
 import { guardDiscard, guardSave, guards } from "../src/guards.ts";
 import { human, pea } from "./callers.ts";
 
-const project = { title: "Office", isFamily: false, isModified: true };
+const project = { title: "Office", isFamily: false, stamp: { isModified: true } };
 
 test("a process-wide guard holds the selected document and captures the originating run", () => {
   const commandTarget = {
     ...project,
     key: documentKeySchema.parse("project:file:c:/target.rvt"),
-    isModified: false,
+    stamp: { isModified: false },
   };
   const blocked = { ...project, key: documentKeySchema.parse("project:file:c:/blocked.rvt") };
   const caller: Caller = {
@@ -96,10 +96,13 @@ test("only the person is not guarded: Pea, a Page, an MCP device, a service and 
   expect(heldAct(() => guardSave(pea(), "self", { ...project, isFamily: true }))).toBeNull();
   expect(heldAct(() => guardDiscard(pea(), [{ ...project, isFamily: true }], "close"))).toBeNull();
   expect(
-    heldAct(() => guardDiscard(pea(), [{ ...project, isModified: false }], "close")),
+    heldAct(() => guardDiscard(pea(), [{ ...project, stamp: { isModified: false } }], "close")),
   ).toBeNull();
-  // Held when the fact cannot be read: no `isModified`, or a document the census does not name.
+  // Held when the fact cannot be read: no stamp, a null stamp, or a document the census does not name.
   expect(heldAct(() => guardDiscard(pea(), [{ title: "Office" }], "close"))).toBe(
+    "overwrite-or-discard",
+  );
+  expect(heldAct(() => guardDiscard(pea(), [{ title: "Office", stamp: null }], "close"))).toBe(
     "overwrite-or-discard",
   );
   expect(heldAct(() => guardDiscard(pea(), [{}], "stop"))).toBe("overwrite-or-discard");

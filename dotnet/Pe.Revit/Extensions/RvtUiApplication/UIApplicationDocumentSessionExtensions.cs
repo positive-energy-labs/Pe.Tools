@@ -36,8 +36,7 @@ public static class UIApplicationDocumentSessionExtensions {
             return false;
 
         return uiApp.GetOpenDocuments().Any(openDoc =>
-            ReferenceEquals(openDoc, doc) ||
-            string.Equals(openDoc.GetDocumentKey(), doc.GetDocumentKey(), StringComparison.OrdinalIgnoreCase));
+            ReferenceEquals(openDoc, doc) || openDoc.Equals(doc));
     }
 
     public static bool IsDocumentActive(this UIApplication uiApp, Document doc) {
@@ -48,8 +47,7 @@ public static class UIApplicationDocumentSessionExtensions {
         if (activeDocument == null)
             return false;
 
-        return ReferenceEquals(activeDocument, doc) ||
-               string.Equals(activeDocument.GetDocumentKey(), doc.GetDocumentKey(), StringComparison.OrdinalIgnoreCase);
+        return ReferenceEquals(activeDocument, doc) || activeDocument.Equals(doc);
     }
 
     public static Document? FindOpenFamilyDocument(this UIApplication uiApp, Family family) {

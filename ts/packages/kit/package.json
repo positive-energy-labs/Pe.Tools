@@ -35,7 +35,6 @@
     "./lang/find-sheet": "./src/components/lang/find-sheet.tsx",
     "./lang/index-tabs": "./src/components/lang/index-tabs.tsx",
     "./lang/move": "./src/components/lang/move.ts",
-    "./lang/pane-ear": "./src/components/lang/pane-ear.tsx",
     "./lang/readout": "./src/components/lang/readout.tsx",
     "./lang/row": "./src/components/lang/row.tsx",
     "./lang/subject-text": "./src/components/lang/subject-text.tsx",

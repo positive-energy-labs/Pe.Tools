@@ -97,19 +97,26 @@ export type PlaceCommit = z.infer<(typeof placeCommitSchemas)[number]>;
 export const shellActResultSchema = z.discriminatedUnion("kind", [
   ...placeCommitSchemas,
   z.strictObject({ kind: z.literal("committed"), bases: shellVectorSchema }),
-  z.strictObject({
-    kind: z.literal("refused"),
-    reason: z.enum([
-      "read-set",
-      "stale-basis",
-      "stale-revision",
-      "stale-fence",
-      "closed",
-      "ambiguous",
-      "missing",
-      "place-limit",
-    ]),
-  }),
+  z.discriminatedUnion("reason", [
+    z.strictObject({
+      kind: z.literal("refused"),
+      reason: z.enum([
+        "read-set",
+        "stale-basis",
+        "stale-revision",
+        "stale-fence",
+        "closed",
+        "ambiguous",
+        "missing",
+        "place-limit",
+      ]),
+    }),
+    z.strictObject({
+      kind: z.literal("refused"),
+      reason: z.literal("invalid-place-link"),
+      error: z.string(),
+    }),
+  ]),
 ]);
 export type ShellActResult = z.infer<typeof shellActResultSchema>;
 export type ShellActRefusal = Extract<ShellActResult, { kind: "refused" }>;

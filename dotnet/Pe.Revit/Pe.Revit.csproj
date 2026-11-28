@@ -17,6 +17,8 @@
         <PackageReference Include="Nice3point.Revit.Extensions" Version="$(RevitVersion).*" Condition="'$(RevitVersion)' != '2025'"/>
         <PackageReference Include="Mingmoe.Demystifier" Version="0.9.9"/>
         <PackageReference Include="Pe.Revit.Tasks" Version="$(PeSdkCompanionVersion)"/>
+        <!-- PeDocumentIdentity: the one document key door (KeyOf, SourceOf). -->
+        <PackageReference Include="Pe.Revit.Loader" Version="$(PeSdkCompanionVersion)"/>
 
     </ItemGroup>
 

@@ -673,6 +673,7 @@ internal sealed class BridgeAgent : IDisposable {
         var message = code switch {
             "document-closed" => "The selected document key is closed.",
             "ambiguous" => "The selected document key names multiple open documents.",
+            "linked-read-only" => "The selected document is a loaded link; it is read-only through its host.",
             _ => "The selected document no longer has the requested execution fence."
         };
         return BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", code, message, null)]);
@@ -821,7 +822,8 @@ internal sealed class BridgeAgent : IDisposable {
         var identity = PeDocumentIdentity.ReadSnapshot();
         var tracker = DocumentTrackerAccessor.Current;
         var documents = new List<BridgeDocumentSnapshot>();
-        foreach (var row in identity.Documents) {
+        // A loaded link is in the roster with its hosts; it is read-only through them, not a document of its own here.
+        foreach (var row in identity.Documents.Where(row => row.Hosts.Count == 0)) {
             var openId = row.Fence.OpenId;
             var captured = new BridgeDocumentSnapshot(openId, row.Title, row.Path, row.Kind == "family",
                 row.IsActive, null);
@@ -841,7 +843,7 @@ internal sealed class BridgeAgent : IDisposable {
                 Path = row.Path,
                 CentralPath = row.CentralPath,
                 Window = row.Window,
-                IsModified = row.IsModified,
+                IsModified = row.Stamp.IsModified,
                 ChangeRevision = row.ChangeRevision
             });
         }

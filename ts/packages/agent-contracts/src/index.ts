@@ -84,6 +84,7 @@ export {
   liveDocumentSchema,
   openFenceSchema,
   sameDocumentKey,
+  unsaved,
   type DocumentActTarget,
   type DocumentKey,
   type DocumentLineageEvent,

@@ -12,7 +12,7 @@ import { useDestination } from "#/navigation/state";
 import { useShellLine, type ShellLine } from "#/shell/line-scope";
 import { usePlaceVerbs } from "#/shell/kernel-scope";
 import { groupedRuns, runTitle } from "#/shell/register";
-import { recentRefusal, useDeskReadings, useRevitLaunch } from "./register-desk";
+import { recentRefusal, useDeskReadings, useRevitLaunch } from "./desk/model";
 import { useOpenRegisterRow } from "./register-rows";
 
 const groups = [

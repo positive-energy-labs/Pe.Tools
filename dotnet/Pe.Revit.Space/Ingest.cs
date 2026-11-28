@@ -1,3 +1,4 @@
+using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.Space;
 
 /// <summary>
@@ -122,7 +123,7 @@ internal static class Ingest {
             budget?.AfterNative();
             // Winding keeps native-copy parity; the caller's link transform is never corrected (SpaceSymbolGeometryProofTests).
             if (ge is not null) Walk(ge, xf, prim, sink, ref sawSolid, region, false, budget, symbols,
-                symbols is null ? "" : e.Document.GetDocumentKey(), o.DetailLevel, miss);
+                symbols is null ? "" : PeDocumentIdentity.KeyOf(e.Document).Value, o.DetailLevel, miss);
         } } catch (SceneLimitException) { throw; }
         catch (OperationCanceledException) { throw; }
         catch {

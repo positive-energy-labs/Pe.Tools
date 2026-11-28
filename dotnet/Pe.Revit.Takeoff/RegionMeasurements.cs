@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Pe.Revit.Space;
 using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Takeoff;
 
@@ -65,7 +66,7 @@ internal static class RegionMeasurements
             var label = shape.InteriorPoint.Coordinate;
             // ponytail: one interior height probe, matching Partition; sample multiple points when variable-height rooms are supported.
             var probe = Pe.Revit.Space.Verbs.Probe(world, new XYZ(label.X, label.Y, levelZ + 3.5), purpose: ProbePurpose.RoomHeights);
-            probe.Evidence.RequireBasis(doc.GetDocumentKey(), SpaceWorld.Epoch(doc));
+            probe.Evidence.RequireBasis(PeDocumentIdentity.KeyOf(doc).Value, SpaceWorld.Epoch(doc));
             var floor = probe.Floor?.Z;
             var ceiling = probe.Ceiling?.Z;
             var knobs = Pe.Revit.Partition.Knobs.Default;

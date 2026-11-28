@@ -109,7 +109,7 @@ test("selected session contract decodes the recording and refuses nested hostile
       v.result.sessions[0].receipt.payload = "foreign";
     },
     (v: typeof value) => {
-      v.result.sessions[0].bridge.documents[0].isModified = "false";
+      v.result.sessions[0].bridge.documents[0].stamp = { saves: 0, isModified: "false" };
     },
     (v: typeof value) => {
       delete v.result.sessions[0].shape.quarantine;

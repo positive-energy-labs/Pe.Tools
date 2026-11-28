@@ -487,6 +487,26 @@ test("an actual admitted standalone Fans Place enrolls without a chat or native 
   expect(kept(router.history.location.href)).toEqual(strings);
 });
 
+test("a bare entry after this window enrolled a Place is restored from it, never retargets it", async () => {
+  await seedPlaces([]);
+  const router = await mount("/fans?fixture=layout&contextRadiusFt=15", false, true);
+  await waitFor(() => expect(shown(router).tab).not.toBeNull());
+  const [enrolled] = places();
+  const radius = (link: string) =>
+    new URL(link, "http://place.invalid").searchParams.get("contextRadiusFt");
+  expect(radius(enrolled!.link)).toBe("15");
+  // A new, untagged entry on the same path, as a link or a typed address reaches it.
+  await act(() => router.history.push("/fans?fixture=layout"));
+  await settle();
+  await waitFor(() => expect(shown(router).tab).toBe(enrolled!.id));
+  expect(places().map(({ id, link }) => [id, radius(link)])).toEqual([[enrolled!.id, "15"]]);
+  expect(
+    new URL(router.history.location.href, "http://place.invalid").searchParams.get(
+      "contextRadiusFt",
+    ),
+  ).toBe("15");
+});
+
 test("an admitted Place keeps its codec bytes through open, switch, bare URL restore, Back and reload", async () => {
   // Object, list, numeric, numeric-looking string, empty string, plain string and literal-percent
   // values: each one the legacy codec or TanStack's parse/stringify re-encoded (`%257B`, `"{..}"`)

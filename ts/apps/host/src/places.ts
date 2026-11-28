@@ -1,8 +1,8 @@
 import { documentLineageEventSchema, placesFileSchema } from "@pe/agent-contracts";
 import { read, stateKind, writeState, type StateRoot } from "@pe/host-contracts/kinds";
 import { z } from "zod";
-import { hostState } from "./host-ownership.ts";
 import { createShellState } from "./shell-state.ts";
+import type { AdmittedRoutes } from "./shell-place-intent.ts";
 
 const storedSchema = placesFileSchema.extend({
   fields: placesFileSchema.shape.fields.unwrap(),
@@ -25,7 +25,7 @@ const incarnationKind = stateKind({
   segments: () => ["shell-incarnation.json"],
 });
 
-export function openShellState(root: StateRoot = hostState()) {
+export function openShellState(root: StateRoot, admittedRoutes?: AdmittedRoutes) {
   const file = placesKind.in(root);
   const saved = read(file);
   const stamp = incarnationKind.in(root);
@@ -50,6 +50,7 @@ export function openShellState(root: StateRoot = hostState()) {
         };
   return createShellState({
     incarnation,
+    admittedRoutes,
     initial: { ...state, places: { places, fields } },
     persist: (state) =>
       writeState(

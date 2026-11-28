@@ -1,4 +1,11 @@
-import { isRefused, lineageKindLabel, maturityLabel, nameDoc, PART_GUIDES } from "./parts-catalog";
+import {
+  isRefused,
+  maturityLabel,
+  nameDoc,
+  nameSource,
+  PART_GUIDES,
+  sourceKindLabel,
+} from "./parts-catalog";
 import { refinementForPart, slicesForPart } from "./refinements";
 import { isHostWorldState } from "./scene/layout-contract";
 import type { Maturity, ModelInfo, TlcSnapshot } from "./types";
@@ -118,7 +125,13 @@ export function renderPartInspector(
   let slice: unknown = { hostPhase: s.hostPhase, cutRev: s.cutRev, offThread: s.offThread };
   if (docId) {
     const doc = s.docs[docId];
-    if (doc) slice = { ...doc, activeTab: s.activeDoc[doc.revit] === docId, work: s.work[docId] };
+    if (doc)
+      slice = {
+        ...doc,
+        source: nameSource(doc.source),
+        activeTab: s.activeDoc[doc.revit] === docId,
+        work: s.work[docId],
+      };
   } else if (op) {
     slice = { ...op, target: nameDoc(op.doc), appliedTo: nameDoc(op.appliedDoc) };
   } else if (partId.startsWith("revit-")) {
@@ -128,7 +141,17 @@ export function renderPartInspector(
         .filter(([, d]) => d.revit === rId)
         .map(([k, d]) => [
           nameDoc(k),
-          { open: d.open, openId: d.openId, epoch: d.epoch, role: d.role, work: s.work[k] },
+          {
+            open: d.open,
+            openId: d.openId,
+            epoch: d.epoch,
+            role: d.role,
+            source: nameSource(d.source),
+            isModified: d.isModified,
+            digest: d.digest,
+            baseDigest: d.baseDigest,
+            work: s.work[k],
+          },
         ]),
     );
     slice = {
@@ -140,18 +163,24 @@ export function renderPartInspector(
       documents: rDocs,
     };
   } else if (partId === "human-hold") {
-    slice = held.map(({ seq, kind, doc, baseRev }) => ({ seq, kind, doc: nameDoc(doc), baseRev }));
+    slice = held.map(({ seq, kind, doc, baseDigest }) => ({
+      seq,
+      kind,
+      doc: nameDoc(doc),
+      baseDigest,
+    }));
   } else if (partId === "fence-bin") {
     slice = Object.values(s.ops).filter((item) => isRefused(item.stage));
   } else if (partId === "consumers-rail") {
     slice = { hostCut: s.cutRev, consumers: s.consumers };
-  } else if (partId === "lineage-rail") {
+  } else if (partId === "source-rail") {
     const maturities: Maturity[] = ["live", "vision"];
     for (const maturity of maturities) {
-      const edges = s.lineage
+      const edges = (s.sources ?? [])
         .filter((edge) => edge.maturity === maturity)
         .map(
-          ({ from, to, kind }) => `${nameDoc(from)} → ${nameDoc(to)} · ${lineageKindLabel[kind]}`,
+          ({ from, to, kind, source }) =>
+            `${nameDoc(from)} → ${nameDoc(to)} · ${sourceKindLabel[kind]} · ${nameSource(source)}`,
         );
       appendInspectorValue(
         els.inspectBody,
@@ -159,6 +188,17 @@ export function renderPartInspector(
         edges.length ? edges.join("\n") : "No edges",
       );
     }
+    const openDocs = Object.entries(s.docs).filter(([, doc]) => doc.open);
+    appendInspectorValue(
+      els.inspectBody,
+      "OPEN DOCUMENTS",
+      Object.fromEntries(
+        openDocs.map(([id, { source, isModified, digest }]) => [
+          nameDoc(id),
+          { source: nameSource(source), isModified, digest },
+        ]),
+      ),
+    );
     return;
   } else if (partId.startsWith("actor-")) {
     const aId = partId.slice(6);

@@ -60,8 +60,20 @@ public sealed class SpatialEvidenceTests {
         Assert.That(evidence.SameSources(evidence with { Sources = [evidence.Sources[0] with { Revision = new(RevisionKind.Observed, 8, null, null) }] }), Is.False);
     }
 
+    [Test]
+    public void A_failed_acquisition_is_never_reused_so_it_is_read_again() {
+        var directory = Path.Combine(Path.GetTempPath(), "evidence-cache-" + Guid.NewGuid().ToString("N"));
+        try {
+            var failed = new GeometryRead { Failed = true, Reason = AcquisitionReason.GeometryRead }.Finish(Host, "subject", 0);
+            Assert.That(failed.Outcome, Is.EqualTo(AcquisitionOutcome.Failed));
+            new LinkedGeometryStore(directory).Read("subject", () => new LinkedGeometryStore.Geometry([], [], failed));
+            var reads = 0;
+            new LinkedGeometryStore(directory).Read("subject", () => { reads++; return new LinkedGeometryStore.Geometry([], [], failed); });
+            Assert.That(reads, Is.EqualTo(1), "A failed read may be transient: it is captured again, never served from the pack.");
+        } finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+    }
+
     [TestCase(AcquisitionOutcome.Partial, AcquisitionReason.Triangulate, true)]
-    [TestCase(AcquisitionOutcome.Failed, AcquisitionReason.GeometryRead, false)]
     [TestCase(AcquisitionOutcome.Empty, AcquisitionReason.None, false)]
     public void Cache_reuse_preserves_acquisition_with_or_without_triangles(AcquisitionOutcome outcome, AcquisitionReason reason, bool triangles) {
         var directory = Path.Combine(Path.GetTempPath(), "evidence-cache-" + Guid.NewGuid().ToString("N"));
