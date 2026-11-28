@@ -1,5 +1,3 @@
-import { SessionView } from "@pe/agent-contracts/pea-session";
-import { DateTime, Schema } from "effect";
 import { stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { mkdtempSync } from "../../../tests/isolated-home/storage.ts";
 import { journalAt } from "./effect-test.ts";
@@ -11,13 +9,12 @@ import { PostHog } from "posthog-node";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { expect, test, vi } from "vite-plus/test";
+import { expect, test } from "vite-plus/test";
 import { receiptBodySchema, type Receipt } from "@pe/agent-contracts";
 import {
   projectReceipt,
   createReceiptExport,
   acceptNativeProducer,
-  recordSessionRuns,
   recordUpdateFact,
   commandCodes,
   admitBuild,
@@ -291,48 +288,9 @@ test("native receipt source identity is retained, deduped, and never replaced wi
   }
 });
 
-const sentSession = () => {
-  const session = "thread:private-thread";
-  const run = { thread: session, turn: "private-turn" };
-  return Schema.decodeUnknownSync(SessionView)({
-    ref: session,
-    title: "private title",
-    lineage: { root: session },
-    model: { provider: "codex", model: "model" },
-    runs: [
-      {
-        ref: run,
-        phase: "completed",
-        startedAt: "2026-10-13T16:00:00Z",
-        endedAt: "2026-10-13T16:00:03Z",
-      },
-    ],
-    delivery: { busy: false },
-    queueHeld: false,
-    queue: [],
-    children: [],
-    background: [],
-    items: [
-      { kind: "assistant", ref: "private-reply", run, text: "private answer", streaming: false },
-    ],
-  });
-};
-
-test("thread and update adapters keep opaque joins and honest endings", async () => {
+test("the update adapter keeps one fact per request and an honest ending", async () => {
   const f = fixture();
   try {
-    const view = sentSession();
-    recordSessionRuns(f.exporter, view);
-    recordSessionRuns(f.exporter, view);
-    await expect.poll(async () => (await f.journal.read({ kinds: ["turn"] })).length).toBe(2);
-    const rows = await f.journal.read({ kinds: ["turn"] });
-    expect(rows[0]!.join.requestId).toBe(rows[1]!.join.requestId);
-    expect(JSON.stringify(f.sent)).not.toContain("private");
-    expect((f.sent.at(-1) as { properties: object }).properties).toMatchObject({
-      phase: "finished",
-      outcome: "succeeded",
-      component: "pea",
-    });
     const requestId = randomUUID();
     recordUpdateFact(f.exporter, {
       kind: "settled",
@@ -361,111 +319,6 @@ test("thread and update adapters keep opaque joins and honest endings", async ()
       event: "update_outcome",
       properties: { mode: "automatic", failed_leg: "msi", exit_code: 1603 },
     });
-  } finally {
-    await f.close();
-  }
-});
-
-test("replaying a T3 run before and after compaction leaves its committed receipts unchanged", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "pe-export-restart-"));
-  const path = join(dir, "journal.json");
-  const open = (processSessionId: string) => {
-    const journal = journalAt(path, Date.now, () => stamp);
-    const exporter = createReceiptExport({
-      journal,
-      root: stateFixture(dir),
-      stamps: { host: { ...stamp, component: "host", processSessionId }, web: null },
-    });
-    return { journal, exporter };
-  };
-  const warning = vi.spyOn(console, "warn");
-  try {
-    const view = sentSession();
-    const first = open(randomUUID());
-    recordSessionRuns(first.exporter, view);
-    await first.exporter.close();
-    const committed = await first.journal.read({ kinds: ["turn"] });
-    expect(committed).toHaveLength(2);
-
-    const restarted = open(randomUUID());
-    expect(await restarted.journal.read({ kinds: ["turn"] })).toEqual(committed);
-    recordSessionRuns(restarted.exporter, view);
-    await restarted.exporter.close();
-    expect(await restarted.journal.read({ kinds: ["turn"] })).toEqual(committed);
-    await restarted.journal.close();
-
-    // A torn tail forces a reload compaction, which prunes mappings not named by a receipt join.
-    const torn = readFileSync(path, "utf8") + "{";
-    writeFileSync(path, torn);
-    const compacted = open(randomUUID());
-    expect(await compacted.journal.read({ kinds: ["turn"] })).toEqual(committed);
-    const bytes = readFileSync(path, "utf8");
-    expect(bytes).not.toBe(torn);
-    expect(bytes.endsWith("\n")).toBe(true);
-    recordSessionRuns(compacted.exporter, view);
-    await compacted.exporter.close();
-    expect(await compacted.journal.read({ kinds: ["turn"] })).toEqual(committed);
-    expect(readFileSync(path, "utf8")).toBe(bytes);
-    expect(warning).not.toHaveBeenCalledWith(
-      "Session run receipts could not be recorded",
-      expect.anything(),
-    );
-    const original = committed.find(
-      ({ body }) => body.kind === "turn" && body.phase === "started",
-    )!;
-    await expect(
-      compacted.journal.recordRunFact(
-        { kind: "turn", phase: "started" },
-        original.join,
-        original.stamp,
-        { id: original.id, at: new Date(Date.parse(original.at) + 1).toISOString() },
-      ),
-    ).rejects.toThrow("Receipt id conflicts with its committed fact");
-    expect(await compacted.journal.read({ kinds: ["turn"] })).toEqual(committed);
-  } finally {
-    warning.mockRestore();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
-  }
-});
-
-test("a conflicting run fact is reported and later runs still record", async () => {
-  const f = fixture();
-  const warning = vi.spyOn(console, "warn");
-  try {
-    const view = sentSession();
-    const run = view.runs[0]!;
-    recordSessionRuns(f.exporter, view);
-    await expect.poll(async () => (await f.journal.read({ kinds: ["turn"] })).length).toBe(2);
-    const committed = await f.journal.read({ kinds: ["turn"] });
-    const later = { ...run, ref: { ...run.ref, turn: "later" } };
-    recordSessionRuns(f.exporter, {
-      ...view,
-      runs: [{ ...run, startedAt: DateTime.add(run.startedAt!, { seconds: 1 }) }, later],
-    });
-    await f.exporter.close();
-    const rows = await f.journal.read({ kinds: ["turn"] });
-    expect(rows).toHaveLength(4);
-    expect(rows.slice(0, 2)).toEqual(committed);
-    expect(rows.slice(2).map(({ join }) => join.turnId)).toEqual(
-      Array(2).fill(await f.journal.opaqueId("turn", `${later.ref.thread}:${later.ref.turn}`)),
-    );
-    expect(warning).toHaveBeenCalledExactlyOnceWith(
-      "Session run receipts could not be recorded",
-      expect.objectContaining({ message: "Receipt id conflicts with its committed fact" }),
-    );
-  } finally {
-    warning.mockRestore();
-    await f.close();
-  }
-});
-
-test("Pea's final words never reach the export", async () => {
-  const f = fixture();
-  try {
-    recordSessionRuns(f.exporter, sentSession());
-    await expect.poll(async () => (await f.journal.read({ kinds: ["turn"] })).length).toBe(2);
-    await f.exporter.close();
-    expect(JSON.stringify(f.sent)).not.toContain("private");
   } finally {
     await f.close();
   }

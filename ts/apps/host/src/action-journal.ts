@@ -863,23 +863,6 @@ export class ActionJournal implements ReceiptReader {
       : undefined;
     return this.serial(() => this.appendFact(admitted, identity));
   }
-  async recordRunFact(
-    body: Extract<ReceiptFact, { kind: "turn" }>,
-    join: ReceiptJoin,
-    stamp: ReceiptStamp | null,
-    source: Pick<Receipt, "id" | "at">,
-  ): Promise<Receipt> {
-    return this.serial(() => {
-      const previous = this.receipts.get(source.id);
-      // A replay is observed by a different host process and may see a different transcript window.
-      const fact =
-        previous?.body.kind === "turn" ? { ...body, toolCount: previous.body.toolCount } : body;
-      return this.appendFact(
-        { body: fact, join, stamp: previous ? previous.stamp : stamp },
-        source,
-      );
-    });
-  }
   private async appendFact(
     fact: Pick<Receipt, "body" | "join" | "stamp">,
     source?: Pick<Receipt, "id" | "at">,

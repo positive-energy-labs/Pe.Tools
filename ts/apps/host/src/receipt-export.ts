@@ -1,9 +1,7 @@
-import type { SessionView } from "@pe/agent-contracts/pea-session";
-import { DateTime } from "effect";
 import { commandCodes as nativeCommandCodes } from "@pe/host-contracts/native-commands";
 import { peRoutes } from "@pe/mcps/product-catalog";
 import { Context, Effect, Layer } from "effect";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { isSea } from "node:sea";
 import { receiptBuildStamp } from "./build-stamp.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -55,7 +53,6 @@ const eventFields = {
   bridge_queue: ["op", "phase", "queue_depth", "wait_ms"],
   ribbon_click: ["command_code"],
   palette_action: ["palette", "tab", "item_kind", "mode", "outcome"],
-  pea_turn: ["phase", "outcome", "fault_code", "duration_ms", "tool_count"],
   reading_timeout: ["reading_kind", "reading_leg", "elapsed_ms"],
   reading_failure: ["reading_kind", "reading_leg", "fault_code"],
   stream_fault: ["stream_kind", "fault_code", "elapsed_ms"],
@@ -196,17 +193,9 @@ export function projectReceipt(
         wait_ms: body.waitMs,
       };
       break;
+    // Retired: the session engine is the one record of runs. A retained row is never sent.
     case "turn":
-      event = "pea_turn";
-      properties = {
-        phase: body.phase,
-        outcome:
-          body.phase === "finished" ? "succeeded" : body.phase === "failed" ? "failed" : undefined,
-        fault_code: body.code,
-        duration_ms: body.durationMs,
-        tool_count: body.toolCount,
-      };
-      break;
+      return null;
     case "diagnostic": {
       if (
         (body.readingKind && !readings.has(body.readingKind)) ||
@@ -862,51 +851,6 @@ export async function acceptNativeProducer(
 }
 export function bindNativeProducers(exporter: ReceiptExporter) {
   return subscribeReceiptProducers((p) => exporter.track(acceptNativeProducer(exporter, p)));
-}
-
-/** Record facts by T3 run id. A replay uses the same source ids as the original observation. */
-export function recordSessionRuns(exporter: ReceiptExporter, view: SessionView) {
-  const stamp = exporter.stamps.host
-    ? receiptStampSchema.parse({ ...exporter.stamps.host, component: "pea" })
-    : null;
-  const journal = exporter.journal;
-  exporter.track(
-    (async () => {
-      const threadId = await journal.opaqueId("thread", view.ref);
-      for (const run of view.runs) {
-        if (!run.startedAt) continue;
-        try {
-          const { thread, turn } = run.ref;
-          const key = `${thread}:${turn}`;
-          const turnId = await journal.opaqueId("turn", key);
-          const requestId = await journal.opaqueId("request", `session-run:${key}`);
-          const startedAt = DateTime.formatIso(run.startedAt);
-          const record = (body: Extract<ReceiptFact, { kind: "turn" }>, at: string) => {
-            const hash = createHash("sha256")
-              .update(JSON.stringify(["session-run", thread, turn, body.phase]))
-              .digest("hex");
-            // UUIDv8 with an RFC variant. No mapping is needed to replay this source id.
-            const id = `${hash.slice(0, 8)}-${hash.slice(8, 12)}-8${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
-            return journal.recordRunFact(body, { requestId, threadId, turnId }, stamp, { id, at });
-          };
-          await record({ kind: "turn", phase: "started" }, startedAt);
-          if (!run.endedAt) continue;
-          const endedAt = DateTime.formatIso(run.endedAt);
-          await record(
-            {
-              kind: "turn",
-              phase: run.phase === "failed" ? "failed" : "finished",
-              ...(run.phase === "failed" ? { code: "turn.failed" as const } : {}),
-              durationMs: elapsed(startedAt, endedAt),
-            },
-            endedAt,
-          );
-        } catch (error) {
-          console.warn("Session run receipts could not be recorded", error);
-        }
-      }
-    })().catch((error) => console.warn("Session run receipts could not be recorded", error)),
-  );
 }
 
 export function recordUpdateFact(exporter: ReceiptExporter, fact: UpdateFact) {

@@ -204,6 +204,7 @@ export const receiptBodySchema = z.discriminatedUnion("kind", [
     verdict: nativeVerdictSchema,
     localRef: exactSdkReceiptRefSchema,
   }),
+  // No writer: the session engine is the one record of runs. Kept so retained journals decode.
   z.strictObject({
     kind: z.literal("turn"),
     phase: z.enum(["started", "finished", "failed"]),
