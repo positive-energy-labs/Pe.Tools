@@ -1,77 +1,281 @@
-import type { CSSProperties } from "react";
 import { flushSync } from "react-dom";
+import { boxTransform, flightPose, moved, revealFrames, type Rect, type Travel } from "./move-pose";
 
 import "./motion.css";
 
-/** Run one named visual transition around a synchronous change. */
-export type Move = "open" | "desk" | "stack" | "unfold" | "find" | "drawer" | "leaf";
-/** Which way a two-way move goes. `drawer`: fore rises a sheet from the desk's foot, back lays it
- *  down again. `leaf`: fore brings a later sibling in from the right, back an earlier one from the
- *  left. Vertical means depth; horizontal means order among siblings. */
+export type { Travel } from "./move-pose";
+
+/**
+ * The house's one move primitive, on the Web Animations API. A move reads every piece where it is
+ * drawn, lets the change commit, and flies each piece from that pose to its new box with
+ * transform, opacity and clip-path only. The page stays live under a move: a press lands on what
+ * is drawn, and a second move retargets every piece from where it is drawn. No view transition.
+ */
+export type Move = "open" | "desk" | "find" | "unfold";
 export type MoveWay = "fore" | "back";
+/** How a move ended: its pieces landed, a newer move took them over, or its change stayed. */
+export type Landed = "landed" | "retargeted" | "stayed";
+/** A navigation's landing, which settles in the commit's microtask checkpoint. */
+type Arrival = PromiseLike<{ kind: "landed" | "stayed" }>;
 
-/** The groups a move animates. A Place keeps one name as a card, a page and a lip, so the browser
- *  morphs it; the line is the fixed point of every move and never travels. */
-export const moveGroup = {
-  line: "pe-line",
-  desk: "pe-desk",
-  find: "pe-find",
-  /** A control panel page's sheet (and the tape beside it): what `drawer` raises and `leaf` turns. */
-  sheet: "pe-sheet",
-  /** The Desk page's boards: the ground a `drawer` sheet rises over and is laid back onto. */
-  boards: "pe-boards",
-  place: (id: string) => `pe-place-${safe(id)}`,
-  ear: (id: string) => `pe-ear-${safe(id)}`,
-} as const;
+export type PieceProps = {
+  "data-piece": string;
+  "data-piece-travel": Travel;
+  "data-piece-shape"?: string;
+  "data-piece-home"?: string;
+  "data-piece-hidden"?: "";
+  inert?: boolean;
+  "aria-hidden"?: boolean;
+};
 
-/** The style that names a Place's group (`view-transition-class: place` lets a move style every
- *  Place at once). */
-export const placeMove = (
-  id?: string | null,
-): (CSSProperties & { viewTransitionClass: string }) | undefined =>
-  id ? { viewTransitionName: moveGroup.place(id), viewTransitionClass: "place" } : undefined;
+/**
+ * Spread onto the element that draws a piece: one identity across moves, whatever element draws
+ * it. `hidden` hides by visibility, so the piece keeps its layout and a move can hold it drawn
+ * while it leaves; it must be out of flow. Never hide a piece by the `hidden` attribute or
+ * display:none (Tailwind's preflight makes `[hidden]` display:none !important, which no keyframe
+ * outranks). `home` is the piece it rises out of and is laid back into; `shape` names its drawn
+ * form, so a change of form fades its words in while its box travels.
+ */
+export function piece(
+  id: string,
+  {
+    travel = "box",
+    shape,
+    home,
+    hidden = false,
+  }: { travel?: Travel; shape?: string; home?: string; hidden?: boolean } = {},
+): PieceProps {
+  return {
+    "data-piece": id,
+    "data-piece-travel": travel,
+    "data-piece-shape": shape,
+    "data-piece-home": home,
+    ...(hidden && { "data-piece-hidden": "", inert: true, "aria-hidden": true }),
+  };
+}
 
-/** Name the pane ear through a fold. */
-export const earMove = (id: string): CSSProperties => ({ viewTransitionName: moveGroup.ear(id) });
+type Seen = { el: HTMLElement; rect: Rect };
+/** A running flight: the box it lands on, how it travels there, and a slide piece's own x shift. */
+type Flight = { el: HTMLElement; last: Rect; travel: Travel; base: number };
 
-let active: ViewTransition | null = null;
+const flights = new Map<string, Flight>();
+let playing: ((ended: Landed) => void) | null = null;
 
-export function move(
+/** Run one change as one move. Never throws. */
+export async function move(
   name: Move,
-  change: () => void,
-  { settle = false, way }: { settle?: boolean; way?: MoveWay } = {},
-) {
+  change: () => void | Arrival,
+  { way }: { way?: MoveWay } = {},
+): Promise<Landed> {
+  // An engine without the Web Animations API (jsdom) commits the change and draws no move.
+  const animates = typeof Element.prototype.animate === "function";
+  const first = animates ? drawnNow() : new Map<string, Seen>();
+  const arrival = flushSync(change);
+  if (arrival) {
+    const landing = await Promise.resolve(arrival).catch(() => ({ kind: "stayed" as const }));
+    if (landing.kind === "stayed") return "stayed";
+    // The change committed after the press: a piece a newer move set flying since is drawn by
+    // its flight now, not where the press saw it.
+    for (const [id, seen] of first) if (flying(id, seen.el)) seen.rect = poseOf(id, seen.el);
+  }
+  return animates ? play(name, way, first) : "landed";
+}
+
+/** Every drawn piece's pose now: a piece in flight from its flight, the rest from layout. */
+function drawnNow(): Map<string, Seen> {
+  const seen = new Map<string, Seen>();
+  for (const el of pieces())
+    if (drawn(el)) seen.set(el.dataset.piece!, { el, rect: poseOf(el.dataset.piece!, el) });
+  return seen;
+}
+
+function play(name: Move, way: MoveWay | undefined, first: Map<string, Seen>) {
+  // Every commit plays: a newer move takes every piece over from where it is drawn.
+  playing?.("retargeted");
+  for (const flight of flights.values())
+    for (const animation of flight.el.getAnimations({ subtree: true }))
+      if (animation.id === TAG) animation.cancel();
+  flights.clear();
   const root = document.documentElement;
-  if (!document.startViewTransition) return change();
   root.dataset.move = name;
   if (way) root.dataset.moveWay = way;
   else delete root.dataset.moveWay;
-  const moving = document.startViewTransition(async () => {
-    flushSync(change);
-    if (settle) await settled();
+
+  const now = new Map(
+    pieces()
+      .filter(drawn)
+      .map((el) => [el.dataset.piece!, el]),
+  );
+  const animations = reduced() ? arriveStill(now, first) : fly(name, now, first);
+  return new Promise<Landed>((resolve) => {
+    const end = (ended: Landed) => {
+      if (playing !== end) return;
+      playing = null;
+      delete root.dataset.move;
+      delete root.dataset.moveWay;
+      resolve(ended);
+    };
+    playing = end;
+    // A cancelled flight belongs to a newer move, which resolved this one already.
+    void Promise.all(animations.map((animation) => animation.finished)).then(
+      () => end("landed"),
+      () => {},
+    );
   });
-  active = moving;
-  const clear = () => {
-    if (active !== moving) return;
-    active = null;
-    delete root.dataset.move;
-    delete root.dataset.moveWay;
-  };
-  // A newer move can skip the animation while the previous update still settles.
-  void moving.ready.catch(() => {});
-  void moving.finished.then(clear, clear);
 }
 
-// ponytail: a routed change commits after the press, so the new picture is taken once the DOM goes
-// quiet for 48 ms, capped at 300 ms (a streaming reading never goes quiet). A router-level
-// `viewTransition` hook replaces this if the shell's navigation ever exposes one.
-const settled = () =>
-  new Promise<void>((done) => {
-    const end = () => (watch.disconnect(), clearTimeout(quiet), clearTimeout(cap), done());
-    let quiet = setTimeout(end, 48);
-    const cap = setTimeout(end, 300);
-    const watch = new MutationObserver(() => (clearTimeout(quiet), (quiet = setTimeout(end, 48))));
-    watch.observe(document.body, { subtree: true, childList: true });
-  });
+/** Reduced motion draws no travel: an 80 ms opacity on each arriving piece. */
+function arriveStill(now: Map<string, HTMLElement>, first: Map<string, Seen>) {
+  return [...now]
+    .filter(([id]) => !first.has(id))
+    .map(([, el]) => el.animate({ opacity: [0, 1] }, { id: TAG, duration: 80, easing: "linear" }));
+}
 
-const safe = (id: string) => id.replace(/[^a-zA-Z0-9_-]/g, "_");
+function fly(name: Move, now: Map<string, HTMLElement>, first: Map<string, Seen>) {
+  const duration = durationOf(name);
+  const timing: KeyframeAnimationOptions = {
+    id: TAG,
+    duration,
+    easing: token("--ease-settle") || "ease-out",
+    fill: "backwards",
+  };
+  const animations: Animation[] = [];
+  const run = (el: Element, keyframes: PropertyIndexedKeyframes, options = {}) =>
+    animations.push(el.animate(keyframes, { ...timing, ...options }));
+
+  for (const [id, el] of now) {
+    const travel = travelOf(el);
+    const last = rectOf(el);
+    const was = first.get(id);
+    const from = was?.rect ?? (el.dataset.pieceHome && first.get(el.dataset.pieceHome)?.rect);
+    if (!from || last.w < 1 || last.h < 1) {
+      if (was) continue; // Nothing to draw it from: it holds its new box.
+      // A piece with no old pose and no home enters from its move's pose.
+      run(
+        el,
+        { opacity: [0, 1], translate: [token("--piece-enter", el) || "0 0", "0 0"] },
+        { delay: duration * 0.35, duration: duration * 0.65 },
+      );
+      flights.set(id, { el, last, travel: "fade", base: 0 });
+      continue;
+    }
+    // A fade piece only arrives and leaves; one that is already drawn holds its new box.
+    if (travel === "fade" ? was !== undefined : !moved(from, last)) continue;
+    let base = 0;
+    if (travel === "fade") run(el, { opacity: [0, 1] });
+    else if (travel === "reveal") {
+      // Not a growing clip-path: Chrome hit-tests a running composited clip-path flight at its
+      // first keyframe, not where it is drawn, so its content could not be pressed until it
+      // landed. The box grows out of its home under a held clip, and every child is drawn still
+      // by the inverse: the same picture, on transforms the hit test follows.
+      const children = boxesIn(el);
+      const corners = children.map((child) => {
+        const at = rectOf(child);
+        return `${last.x - at.x}px ${last.y - at.y}px`;
+      });
+      const { box, content } = revealFrames(from, last);
+      run(el, { transformOrigin: ["0 0", "0 0"], transform: box, clipPath: [INSET, INSET] });
+      children.forEach((child, index) =>
+        run(child, { transformOrigin: [corners[index]!, corners[index]!], transform: content }),
+      );
+    } else if (travel === "slide") {
+      // The slide composes onto the piece's own transform, which the commit may have changed.
+      const own = getComputedStyle(el).transform;
+      const rest = own === "none" ? "" : own;
+      base = matrixOf(own).e;
+      run(el, {
+        transform: [`translate(${from.x - last.x}px, 0px) ${rest}`, `translate(0px, 0px) ${rest}`],
+      });
+    } else {
+      run(el, {
+        transformOrigin: ["0 0", "0 0"],
+        transform: [boxTransform(from, last), "translate(0px, 0px) scale(1, 1)"],
+      });
+      if (was && was.el.dataset.pieceShape !== el.dataset.pieceShape)
+        for (const child of el.children)
+          run(child, { opacity: [0, 0, 1], offset: [0, 0.35, 1] }, { easing: "linear" });
+    }
+    flights.set(id, { el, last, travel, base });
+  }
+
+  // A piece that left by `piece({ hidden })` is still laid out: hold it drawn for the move,
+  // never a clone, so a canvas in it keeps its picture. One with a home is laid back into its
+  // home's new box; the rest leave to their move's pose. A piece React unmounted, or whose content
+  // `<Activity>` hid, cannot be drawn and does not animate out.
+  for (const [id, { el, rect }] of first) {
+    if (now.has(id) || !el.isConnected || !("pieceHidden" in el.dataset)) continue;
+    const home = el.dataset.pieceHome ? now.get(el.dataset.pieceHome) : undefined;
+    // It flies from where it was drawn; its box is where `visibility` kept its layout.
+    const box = rectOf(el);
+    const keep = {
+      visibility: ["visible", "visible"],
+      transformOrigin: ["0 0", "0 0"],
+      transform: [boxTransform(rect, box), boxTransform(home ? rectOf(home) : rect, box)],
+    };
+    if (home) {
+      // Held above its home while it is laid into it.
+      run(el, { ...keep, zIndex: ["6", "6"] }, { fill: "none" });
+      run(el, { opacity: [1, 1, 0], offset: [0, 0.55, 1] }, { fill: "none" });
+    } else
+      run(
+        el,
+        { ...keep, opacity: [1, 0], translate: ["0 0", token("--piece-leave", el) || "0 0"] },
+        { duration: duration * 0.55, fill: "none" },
+      );
+  }
+  return animations;
+}
+
+/** How long a move takes. ponytail: one token per move; round 4's distance rule replaces this
+ *  one function. */
+const durationOf = (name: Move) => {
+  const value = token(`--move-${name}`);
+  return (parseFloat(value) || 240) * (value.endsWith("ms") ? 1 : 1000);
+};
+
+const TAG = "pe-move";
+const INSET = "inset(0px)";
+const pieces = () => [...document.querySelectorAll<HTMLElement>("[data-piece]")];
+const drawn = (el: HTMLElement) => el.checkVisibility({ visibilityProperty: true });
+const travelOf = (el: HTMLElement) => (el.dataset.pieceTravel ?? "box") as Travel;
+const reduced = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+const token = (name: string, el: Element = document.documentElement) =>
+  getComputedStyle(el).getPropertyValue(name).trim();
+const rectOf = (el: Element): Rect => {
+  const { left, top, width, height } = el.getBoundingClientRect();
+  return { x: left, y: top, w: width, h: height };
+};
+const matrixOf = (transform: string) =>
+  new DOMMatrixReadOnly(transform === "none" ? undefined : transform);
+
+/** The boxes a piece's content is drawn in: its children, and through a child that draws no box
+ *  (display: contents, as a pane's content wrapper is) its children. ponytail: text directly in
+ *  a reveal piece or a contents wrapper is not held still; no reveal piece has any (build-3-4b
+ *  census), and a piece that is a direct child of a reveal piece would trade its counter for its
+ *  own flight; none is. */
+const boxesIn = (el: Element): Element[] =>
+  [...el.children].flatMap((child) =>
+    getComputedStyle(child).display === "contents" ? boxesIn(child) : [child],
+  );
+
+/** A flight counts only while it runs: a landed piece is where its box is. */
+function flying(id: string, el: HTMLElement) {
+  const flight = flights.get(id);
+  return flight?.el === el &&
+    el
+      .getAnimations()
+      .some((animation) => animation.id === TAG && animation.playState === "running")
+    ? flight
+    : undefined;
+}
+
+/** Where a piece is drawn now. A piece in flight is drawn at its landing box moved by the flight's
+ *  current transform, which stays true after a commit moved its box. */
+function poseOf(id: string, el: HTMLElement): Rect {
+  const flight = flying(id, el);
+  if (!flight) return rectOf(el);
+  return flightPose(flight.travel, flight.last, {
+    matrix: matrixOf(getComputedStyle(el).transform),
+    base: flight.base,
+  });
+}

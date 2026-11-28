@@ -37,6 +37,12 @@ export type PlaceInput = Readonly<{
 }> &
   Readonly<{ admission: AdmissionPort } | { admission: null }>;
 
+/** The href an admitted write of `search` lands on: the entry's path and hash, `search`'s query. */
+export function admittedHref(at: { pathname: string; hash: string }, search: URLSearchParams) {
+  const query = search.toString();
+  return `${at.pathname}${query ? `?${query}` : ""}${at.hash}`;
+}
+
 /** The router's existing history is the only URL owner; writes also notify Back/Forward listeners. */
 export function admittedRouterAddress(history: EntryHistory): AdmittedAddressPort {
   return {
@@ -53,12 +59,11 @@ export function admittedRouterAddress(history: EntryHistory): AdmittedAddressPor
     },
     checkpoint: (entry) => history.recordAdmission?.(entry),
     write(search, mode, picker) {
-      const query = search.toString();
       // Carry the entry's state: a dropped route-tab tag left the tab without custody until re-render.
-      history[mode](
-        `${history.location.pathname}${query ? `?${query}` : ""}${history.location.hash}`,
-        { ...history.location.state, __peDocumentPick: picker === true },
-      );
+      history[mode](admittedHref(history.location, search), {
+        ...history.location.state,
+        __peDocumentPick: picker === true,
+      });
     },
     subscribe: (listener) =>
       history.subscribe(({ action }) => listener(/^(BACK|FORWARD|GO)$/.test(action.type))),

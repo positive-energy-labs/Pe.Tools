@@ -368,7 +368,7 @@ test("a split that declares no floor holds the kit floor on both sides", () => {
 });
 
 // S7b: a frame supplies its own rail and grounds; nothing about them is the kit's to fix.
-test("a frame's corner rail folds its own splits and its routes' splits into a head", () => {
+test("a frame's splits and its routes' splits each fold a side to a lip the seam holds", () => {
   const frame = {
     solution: {
       splits: { working: { mode: "rail", sizes: [320] }, review: { mode: "fit", sizes: [8] } },
@@ -422,14 +422,10 @@ test("a frame's corner rail folds its own splits and its routes' splits into a h
       frame={{ ...frame, ground: "desk" }}
     />,
   );
-  // No rail strip: every fold is a corner.
-  expect(
-    view.container.querySelector('[data-slot="pane-rail"]:not([data-pane-rail-place="corner"])'),
-  ).toBeNull();
   const working = view.container.querySelector<HTMLElement>('[data-slot="pane-split"]')!;
   expect(working.dataset.surface).toBe("desk");
-  // A corner fold takes no strip and no gutter.
-  expect(working.style.gridTemplateColumns).toMatch(/^0px 0px /);
+  // A folded side is a lip one control thick, with its seam still beside it.
+  expect(working.style.gridTemplateColumns).toMatch(/^var\(--control-h\) var\(--gutter\) /);
   // Every frame-owned split (outside any pane: working and review) draws the frame's ground and
   // recedes no side; only the route's graph, inside a pane, keeps the kit's.
   const frameSplits = [
@@ -442,24 +438,25 @@ test("a frame's corner rail folds its own splits and its routes' splits into a h
       0,
     );
   }
-  // The corner sits in the head of the first pane open on that edge, even a headless one, and
-  // that pane keeps its name without drawing its title.
+  // A headless pane keeps its name without drawing its title or a head for a fold control.
   const inbox = view.container.querySelector<HTMLElement>('[data-pane-id="inbox"]')!;
   expect(inbox.dataset.surface).toBe("sheet");
   expect(inbox.getAttribute("aria-label")).toBe("Review inbox");
-  expect(inbox.querySelector('[data-slot="pane-title"]')).toBeNull();
-  expect(inbox.querySelector('[data-slot="pane-header"] [aria-label="Expand Plan"]')).toBeTruthy();
-  // A route's split folds to a corner too, in its own open pane's head, never the sheet's.
-  const work = view.container.querySelector<HTMLElement>('[data-pane-id="work"]')!;
-  expect(
-    work.querySelector('[data-slot="pane-header"] [aria-label="Expand Rulings"]'),
-  ).toBeTruthy();
-  expect(screen.getAllByRole("button", { name: /^Expand / })).toHaveLength(2);
+  expect(inbox.querySelector('[data-slot="pane-header"]')).toBeNull();
+  // Each lip sits on its own split's edge, never in a pane's head.
+  const lips = screen.getAllByRole("button", { name: /^Expand / });
+  expect(lips.map((lip) => [lip.getAttribute("aria-label"), lip.dataset.slot])).toEqual([
+    ["Expand Plan", "pane-rail"],
+    ["Expand Rulings", "pane-rail"],
+  ]);
+  for (const lip of lips) expect(lip.closest('[data-slot="pane-header"]')).toBeNull();
+  // A folded split's seam offers nothing to put aside: its side is already the lip.
+  expect(screen.queryByRole("button", { name: /^Fold / })).toBeNull();
 });
 
-// S7b J4 (protoui frames-h4): a corner owed to a folded side moved with it and vanished, and a
-// corner press counted as reaching the pane it sits in, so a frame solve kept that pane open.
-test("corners go to the pane still open, and a corner press reaches no pane", () => {
+// S7b J4 (protoui frames-h4): a fold control press counted as reaching the pane it sits in, so a
+// frame solve kept that pane open. A lip or a seam glyph inside a pane reaches no pane.
+test("a lip press inside an open pane reaches no pane", () => {
   const dispatch = vi.fn();
   const frame = {
     solution: {
@@ -468,7 +465,7 @@ test("corners go to the pane still open, and a corner press reaches no pane", ()
     },
     dispatch,
   } as const;
-  const view = render(
+  render(
     <GraphLayoutView
       layout={layout}
       panes={panes}
@@ -477,14 +474,10 @@ test("corners go to the pane still open, and a corner press reaches no pane", ()
       frame={frame}
     />,
   );
-  const regions = view.container.querySelector<HTMLElement>('[data-pane-id="regions"]')!;
-  const head = regions.querySelector('[data-slot="pane-header"]')!;
-  expect(head.querySelector('[aria-label="Expand Plan"]')).toBeTruthy();
-  const inbox = screen.getByRole("button", { name: "Expand Review inbox" });
-  expect(inbox.closest('[data-slot="pane-rail"]')).not.toBeNull();
-  const corner = screen.getByRole("button", { name: "Expand Plan" });
-  fireEvent.pointerDown(corner);
-  fireEvent.focus(corner);
-  fireEvent.click(corner);
-  expect(dispatch.mock.calls.map(([act]) => act)).toEqual([{ kind: "expand", leaf: "plan" }]);
+  const lip = screen.getByRole("button", { name: "Expand Review inbox" });
+  expect(lip.dataset.slot).toBe("pane-rail");
+  fireEvent.pointerDown(lip);
+  fireEvent.focus(lip);
+  fireEvent.click(lip);
+  expect(dispatch.mock.calls.map(([act]) => act)).toEqual([{ kind: "expand", leaf: "inbox" }]);
 });

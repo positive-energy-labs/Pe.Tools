@@ -56,7 +56,7 @@ The desk is the floor when no tool is open. Ctrl+. brings it forward over a tool
 
 The Find lifts a sheet over the current Place. Its cursor plate moves with the selected row, and only that row shows its verb. Keep the kit's two-pixel focus ring in the search field. Ctrl+L opens the Find with this window's link selected.
 
-A folded pane wears the kit ear on its own corner, flush to the edge on either side. Pressing an ear opens the pane it names.
+A seam puts a pane aside with the quiet chevrons it always shows. The folded pane becomes a lip at the edge it left, with the sheet's border and its chevron and name on one axis. Pressing the lip opens the pane it names.
 
 Neon supplies the base typefaces, colors, shadows, desk card placement and interactions on every route. The kit owns the pane fold.
 

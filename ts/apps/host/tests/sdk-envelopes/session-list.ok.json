@@ -31,7 +31,9 @@
               "path": "C:\\Users\\person\\source\\repos\\Pe.Tools-we1\\.artifacts\\accept\\r1\\docs\\B-copy.rvt",
               "isActive": true,
               "isFamily": false,
-              "isModified": false,
+              "stamp": null,
+              "source": null,
+              "hosts": null,
               "projectGuid": null,
               "modelGuid": null,
               "region": null,
@@ -55,7 +57,9 @@
               "path": "C:\\Users\\person\\source\\repos\\Pe.Tools-we1\\.artifacts\\accept\\r1\\docs\\A.rvt",
               "isActive": false,
               "isFamily": false,
-              "isModified": false,
+              "stamp": null,
+              "source": null,
+              "hosts": null,
               "projectGuid": null,
               "modelGuid": null,
               "region": null,
@@ -108,7 +112,12 @@
       },
       {
         "case": "gone-receipt",
-        "processKnowledge": { "end": null, "evidencePath": null, "problem": null, "state": "gone" },
+        "processKnowledge": {
+          "end": null,
+          "evidencePath": null,
+          "problem": null,
+          "state": "gone"
+        },
         "process": {
           "pid": 73872,
           "processStartUtc": "2026-10-13T04:08:31.4923720Z",

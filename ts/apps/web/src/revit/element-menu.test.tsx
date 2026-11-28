@@ -110,14 +110,18 @@ test("kind, linked path and conflicting expected identities refuse", () => {
 });
 
 test("native handle document keys must match the displayed observation", () => {
-  const refs = [{ elementId: 42, uniqueId: "captured", documentKey: "project:path:original" }];
+  const refs = [
+    { elementId: 42, uniqueId: "captured", documentKey: "project:file:c:/original.rvt" },
+  ];
   expect(
-    prepareElements({ ids: [], refs, scope: { ...scope, documentKey: "project:path:other" } }, true)
-      .kind,
+    prepareElements(
+      { ids: [], refs, scope: { ...scope, documentKey: "project:file:c:/other.rvt" } },
+      true,
+    ).kind,
   ).toBe("refused");
   expect(
     prepareElements(
-      { ids: [], refs, scope: { ...scope, documentKey: "project:path:original" } },
+      { ids: [], refs, scope: { ...scope, documentKey: "project:file:c:/original.rvt" } },
       true,
     ).kind,
   ).toBe("ready");

@@ -1,5 +1,6 @@
 using Pe.Revit.Space;
 using System.IO;
+using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Tests;
 
@@ -36,7 +37,7 @@ public sealed class SpaceHostContextCacheProofTests {
             }
             // The retained pack belongs to verb preparation; scene capture may bypass it entirely.
             SpaceWorld.Prepare(document);
-            using (var cached = LinkedGeometryStore.For(document, null, Transform.Identity, generation!)) {
+            using (var cached = LinkedGeometryStore.ForHost(document, generation!)) {
                 var whole = cached!.Read(compound.UniqueId + "/curves",
                     () => throw new InvalidOperationException("Uncropped compound geometry must already be cached."));
                 Assert.That(whole.Triangles.Length, Is.EqualTo(24));
@@ -52,12 +53,12 @@ public sealed class SpaceHostContextCacheProofTests {
 
             // A separate test generation marks one valid cached row so a native fallback cannot mimic a hit.
             var interiorGeneration = "interior-context-proof-" + Guid.NewGuid().ToString("N");
-            using (var cached = LinkedGeometryStore.For(document, null, Transform.Identity, interiorGeneration)) {
+            using (var cached = LinkedGeometryStore.ForHost(document, interiorGeneration)) {
                 var triangles = new List<Tri>();
                 var rows = new List<PrimRow>();
                 Ingest.Element(interior, 0, 0, triangles, Transform.Identity, rows, new GeometryRead(), false);
                 cached!.Read(interior.UniqueId + "/mesh", () => new LinkedGeometryStore.Geometry(
-                    rows.Select(row => row with { Category = "cached-interior-proof" }).ToArray(), triangles.ToArray(), new Acquisition(new Pe.Revit.Space.Placement(document.GetDocumentKey(), null), interior.UniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None)));
+                    rows.Select(row => row with { Category = "cached-interior-proof" }).ToArray(), triangles.ToArray(), new Acquisition(new Pe.Revit.Space.Placement(PeDocumentIdentity.KeyOf(document).Value, null), interior.UniqueId, AcquisitionOutcome.Acquired, AcquisitionReason.None)));
             }
             var partition = new Pe.Revit.Space.Partition(0, document, SourceKind.Host, null, Transform.Identity, interiorGeneration);
             partition.BuildElements([interior], SpaceWorld.Epoch(document), new Aabb(-4, -4, -4, 5, 5, 5));

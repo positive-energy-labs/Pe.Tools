@@ -62,7 +62,16 @@ export type RouteViewRoute = {
   [R in RouteKey]: Routes[R] extends { agent: object } ? R : never;
 }[RouteKey];
 
-/** Root keys a link carries beside any route's fields; no route declares one. `shell` is never carried. */
+/** Root keys that describe the window and never belong to a Place link. */
+export const windowKeys = ["shell", "desk", "facing"] as const;
+
+export function withoutWindowKeys(search: URLSearchParams): URLSearchParams {
+  const query = new URLSearchParams(search);
+  for (const key of windowKeys) query.delete(key);
+  return query;
+}
+
+/** Root keys a link carries beside any route's fields; no route declares one. */
 const carryKeys = [
   "thread",
   "target",
@@ -139,12 +148,12 @@ export interface RouteAddress<R extends RouteKey> {
   /**
    * The one link builder: a shareable path with the given keys and carry, defaults and drafts
    * dropped. A key that is not a URL key is a type error, and a thrown one for an untyped caller;
-   * nothing is read from the current location, so no draft or shell leaks.
+   * nothing is read from the current location, so no draft or window key leaks.
    */
   link(page?: LinkPage<R> | LinkedPage<R>, carry?: Carry): string;
   /**
    * A browser Place's link, canonical: `link(page, { target, work })`. The path must be the route's; a
-   * draft or the browser `shell` drops; a conversation's `thread`, an unknown key, or a value
+   * draft or window key drops; a conversation's `thread`, an unknown key, or a value
    * its field cannot read is refused, never defaulted. Target and work are kept: dropping them
    * would retarget the tab.
    */
@@ -310,10 +319,10 @@ function build(route: RouteKey) {
       };
     const page: Page = {};
     const carry: Carry = {};
-    for (const [name, value] of url.searchParams) {
+    for (const [name, value] of withoutWindowKeys(url.searchParams)) {
       const field = fields[name];
       if (name === "target" || name === "work") carry[name] = value;
-      else if (name === "shell" || (field?.url && field.share === false)) continue;
+      else if (field?.url && field.share === false) continue;
       else if (!field?.url)
         return { ok: false as const, error: `a ${route} tab link carries no '${name}'` };
       else {
@@ -450,12 +459,17 @@ export function canonicalPlace(route: string, link: string, registered?: string)
   // A Pod's path is its live registration's authenticated address; an unknown name has none.
   const path = builtin ? routeAddress(builtin).path : registered;
   if (!path) return { ok: false as const, error: `${route} is not a registered route` };
-  const url = new URL(link, "http://tab.invalid");
+  let url: URL;
+  try {
+    url = new URL(link, "http://tab.invalid");
+  } catch {
+    return { ok: false as const, error: "a tab link is a path and search" };
+  }
   if (url.origin !== "http://tab.invalid" || url.hash || url.pathname !== path)
     return { ok: false as const, error: `a ${route} tab links ${path}, not ${link}` };
   if (url.searchParams.has("thread"))
     return { ok: false as const, error: `a ${route} tab link carries no 'thread'` };
-  url.searchParams.delete("shell");
+  url.search = withoutWindowKeys(url.searchParams).toString();
   return { ok: true as const, link: `${url.pathname}${url.search}` };
 }
 

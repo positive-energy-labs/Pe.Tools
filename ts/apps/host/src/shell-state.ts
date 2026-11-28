@@ -26,7 +26,7 @@ import {
 import type { z } from "zod";
 import { basis, compareBasis, type ReadingOutcome } from "@pe/runtime/basis";
 import { moveFields, moveTab } from "./shell-lineage.ts";
-import { applyPlaceIntent } from "./shell-place-intent.ts";
+import { applyPlaceIntent, type AdmittedRoutes } from "./shell-place-intent.ts";
 import { emitRuntimeTrace, type ShellLineageOutcome } from "@pe/runtime/trace-port";
 
 export type ShellRoster = Readonly<{
@@ -73,6 +73,7 @@ type Options = {
   incarnation: number;
   initial: Shared;
   persist: (state: Shared) => void;
+  admittedRoutes?: AdmittedRoutes;
 };
 
 type MoveLineage = (
@@ -81,7 +82,9 @@ type MoveLineage = (
 ) => void | Promise<void>;
 
 const ok = <T>(value: T) => ({ kind: "success", value }) as const;
-const refuse = (reason: ShellActRefusal["reason"]): ShellActRefusal => ({
+const refuse = (
+  reason: Exclude<ShellActRefusal["reason"], "invalid-place-link">,
+): ShellActRefusal => ({
   kind: "refused",
   reason,
 });
@@ -139,7 +142,7 @@ type Subscriber = {
   pending: ShellTransfer[];
 };
 
-export function createShellState({ incarnation, initial, persist }: Options) {
+export function createShellState({ incarnation, initial, persist, admittedRoutes }: Options) {
   let shared = immutable(initial);
   let sequence = 0;
   let applyingLineage = false;
@@ -309,6 +312,7 @@ export function createShellState({ incarnation, initial, persist }: Options) {
           act,
           shared.saveAs,
           new Set(inventory().map(({ key }) => key)),
+          admittedRoutes,
         );
         if (result.kind === "refused") return result;
         const { tabs, ...receipt } = result;

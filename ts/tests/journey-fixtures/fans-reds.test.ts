@@ -316,9 +316,9 @@ const nativeFans = () =>
   JSON.parse(
     execFileSync(
       process.execPath,
-      // E2E_OPEN_ID: the controlled document's openId (`pe-revit doc open` prints it).
+      // E2E_DOCUMENT_KEY: the controlled document's key (`pe-revit doc open` prints it).
       ["--import", "jiti/register", "src/main.ts", "script", "execute", "--stdin", "--json"].concat(
-        ["--open-document-id", process.env.E2E_OPEN_ID!],
+        ["--document-key", process.env.E2E_DOCUMENT_KEY!],
       ),
       {
         cwd: join(process.env.CHAOS_PRODUCT_ROOT!, "ts/apps/pea"),

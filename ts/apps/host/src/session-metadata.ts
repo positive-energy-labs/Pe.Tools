@@ -34,6 +34,7 @@ import type { SessionEnginePort } from "./engine/background.ts";
 import { SetSendTargets } from "./engine/engine.ts";
 import { SendScopeWriter } from "./request-identity.ts";
 import { readTurnElementNames, type TurnElementNamesNativeRead } from "./turn-element-names.ts";
+import { canonicalHostPlace, type AdmittedRoutes } from "./shell-place-intent.ts";
 import {
   emptyWorkContext,
   rememberPlace,
@@ -80,6 +81,7 @@ export function sessionMetadataOwner(
   root: StateRoot | StateDirectory,
   observeDocument?: ObserveDocument,
   knownSession: (id: SessionRef) => boolean = () => false,
+  admittedRoutes?: AdmittedRoutes,
 ) {
   const file = metadataKind.in(root);
   const saved = read(file);
@@ -355,10 +357,14 @@ export function sessionMetadataOwner(
           for (const { request, label, document } of observed)
             work = rememberTarget(work, request, label, () => document).context;
           for (const link of input.context.workLinks ?? []) {
-            const place = new URL(link, "http://place.invalid");
-            if (place.origin !== "http://place.invalid") continue;
-            const route = routeAt(place.pathname);
-            if (route) work = rememberPlace(work, route, link);
+            const place = URL.parse(link, "http://place.invalid");
+            if (!place || place.origin !== "http://place.invalid") continue;
+            const route =
+              routeAt(place.pathname) ??
+              admittedRoutes?.().find(({ address }) => address === place.pathname)?.key;
+            if (!route) continue;
+            const canonical = canonicalHostPlace(route, link, admittedRoutes);
+            if (canonical.ok) work = rememberPlace(work, route, canonical.link);
           }
           if (
             snapshot &&

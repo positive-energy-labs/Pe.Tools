@@ -12,6 +12,7 @@ import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
   appRouteMount,
   SURFACE_SHELLS,
+  withoutWindowKeys,
   type AppSurface,
   type SurfaceShell,
 } from "@pe/agent-contracts";
@@ -76,7 +77,7 @@ export function fullWindowDestination(destination: string, origin: string): stri
   const admitted = admittedDestination(destination, origin);
   if (!admitted) return null;
   const url = new URL(admitted, origin);
-  url.searchParams.delete("shell");
+  url.search = withoutWindowKeys(url.searchParams).toString();
   return url.href;
 }
 

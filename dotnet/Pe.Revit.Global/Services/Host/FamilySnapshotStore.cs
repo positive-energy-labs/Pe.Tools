@@ -3,6 +3,7 @@ using Pe.Shared.RevitData.Families;
 using Pe.Shared.StorageRuntime;
 using Serilog;
 using System.Security.Cryptography;
+using Pe.Revit.Loader.Documents;
 using RevitDocument = Autodesk.Revit.DB.Document;
 
 namespace Pe.Revit.Global.Services.Host;
@@ -59,7 +60,7 @@ internal static class FamilySnapshotStore {
             StoredFile.WriteAtomic(path, Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(payload)), overwrite: true);
             Log.Debug(
                 "Family snapshot store persisted: Document={DocumentKey}, Entries={Entries}",
-                document.GetDocumentKey(),
+                PeDocumentIdentity.KeyOf(document).Value,
                 entries.Count
             );
         } catch (Exception ex) {
@@ -118,7 +119,7 @@ internal static class FamilySnapshotStore {
 
             Log.Debug(
                 "Family snapshot store warm-start: Document={DocumentKey}, Seeded={Seeded} of {Persisted}",
-                document.GetDocumentKey(),
+                PeDocumentIdentity.KeyOf(document).Value,
                 seeded,
                 payload.Entries.Count
             );
@@ -131,7 +132,7 @@ internal static class FamilySnapshotStore {
     internal static string ResolveStorePath(RevitDocument document) {
         var directory = Path.Combine(StorageClient.Default.Global().State().DirectoryPath, "family-snapshots");
         _ = Directory.CreateDirectory(directory);
-        var keyBytes = Encoding.UTF8.GetBytes(document.GetDocumentKey());
+        var keyBytes = Encoding.UTF8.GetBytes(PeDocumentIdentity.SourceOf(document).Value);
         string hash;
         using (var sha = SHA256.Create())
             hash = Convert.ToBase64String(sha.ComputeHash(keyBytes)).Replace('/', '-').Replace('+', '_').TrimEnd('=');

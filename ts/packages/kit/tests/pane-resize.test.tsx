@@ -457,6 +457,17 @@ test("either side folds only to its rail under its floor, and the seam keeps the
     );
   }
   const view = render(<Dock collapsed={null} />);
+  // The open seam offers each side aside, the start side's glyph pointing at the start edge.
+  for (const [title, side] of [
+    ["pea", "start"],
+    ["tools", "end"],
+  ] as const) {
+    const aside = screen.getByRole("button", { name: `Fold ${title}` });
+    expect(aside.dataset.side).toBe(side);
+    fireEvent.click(aside);
+    expect(onCollapsedChange).toHaveBeenLastCalledWith(side);
+  }
+  onCollapsedChange.mockClear();
   const seam = screen.getByRole("separator");
   const press = (key: string, times: number) => {
     for (let i = 0; i < times; i++) fireEvent.keyDown(seam, { key });
@@ -470,17 +481,14 @@ test("either side folds only to its rail under its floor, and the seam keeps the
   expect(onCollapsedChange).toHaveBeenLastCalledWith("start");
   const split = view.container.firstElementChild as HTMLElement;
   view.rerender(<Dock collapsed="start" />);
-  expect(split.style.gridTemplateColumns).toBe(
-    "calc(var(--control-h) + var(--gutter)) var(--gutter) minmax(0, 1fr)",
-  );
+  expect(split.style.gridTemplateColumns).toBe("var(--control-h) var(--gutter) minmax(0, 1fr)");
   expect(screen.getByRole("button", { name: "Expand pea" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Expand tools" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Fold / })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Expand pea" }));
   expect(onCollapsedChange).toHaveBeenLastCalledWith(null);
   view.rerender(<Dock collapsed="end" />);
-  expect(split.style.gridTemplateColumns).toBe(
-    "minmax(0, 1fr) var(--gutter) calc(var(--control-h) + var(--gutter))",
-  );
+  expect(split.style.gridTemplateColumns).toBe("minmax(0, 1fr) var(--gutter) var(--control-h)");
 });
 
 test.each(["start", "end"] as const)(

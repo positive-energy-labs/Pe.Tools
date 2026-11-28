@@ -1,3 +1,4 @@
+using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.Space;
 
 /// <summary>One operation's source triangles, tags, and query tree.</summary>
@@ -7,17 +8,20 @@ internal sealed class Partition {
     private int[] _start = [0];
     private readonly LinkedGeometryStore? _store;
 
-    public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, string? generation = null, string? linkInstanceUniqueId = null) {
+    /// <param name="hostGeneration">The host's SDK open identity and epoch; a host without one reads no pack. Links key their pack per element version.</param>
+    public Partition(int source, Document doc, SourceKind kind, long? linkInstanceId, Transform transform, string? hostGeneration = null, string? linkInstanceUniqueId = null) {
         this.Source = source;
         this.Doc = doc;
         this.Kind = kind;
         this.LinkInstanceId = linkInstanceId;
         this.LinkInstanceUniqueId = linkInstanceUniqueId;
         this.Transform = transform;
-        this.DocumentKey = doc.GetDocumentKey();
+        this.DocumentKey = PeDocumentIdentity.KeyOf(doc).Value;
         this.Placement = new Placement(this.DocumentKey, linkInstanceUniqueId);
         this.Bvh = Bvh.Build([]);
-        this._store = generation is null ? null : LinkedGeometryStore.For(doc, linkInstanceId, transform, generation);
+        this._store = kind == SourceKind.Host
+            ? hostGeneration is null ? null : LinkedGeometryStore.ForHost(doc, hostGeneration)
+            : LinkedGeometryStore.ForLink(doc, transform);
     }
 
     public int Source { get; }
@@ -29,6 +33,8 @@ internal sealed class Partition {
     public string DocumentKey { get; }
     internal Placement Placement { get; set; } = null!;
     internal List<Acquisition> Outcomes { get; } = [];
+    internal GeometryReuse? Reuse => this._store?.Stats.Report();
+    internal LinkedGeometryStore? Store => this._store;
     internal bool Wants(Filter filter, PrimRow row) => filter.Wants(row, this.DocumentKey, this.Placement);
 
     public Tri[] Tris => this._tris;
@@ -47,7 +53,7 @@ internal sealed class Partition {
     /// <summary>The verb ingest: every given element whole, curves included, then the query tree. Without
     ///     <paramref name="elements" /> it walks the whole document, which only status, rows and tree ask for.</summary>
     public void Build(long epoch, IEnumerable<Element>? elements = null, bool includeCurves = true) {
-        using var cache = this._store?.Open();
+        using var cache = this.OpenStore();
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
@@ -62,18 +68,27 @@ internal sealed class Partition {
     }
 
     internal void BuildElements(IEnumerable<Element> elements, long epoch, Aabb? region = null) {
-        using var cache = this._store?.Open();
+        var list = elements as IReadOnlyCollection<Element> ?? elements.ToList();
+        using var cache = this.OpenStore();
         var sink = new List<Tri>();
         var rows = new List<PrimRow>();
         this.Skipped = 0;
         this.Outcomes.Clear();
-        foreach (var element in elements) {
+        foreach (var element in list) {
             if (!Ingest.Allowed(element)) continue;
             if (this.ReadElement(element, sink, rows, false, region) == 0) this.Skipped++;
         }
         // Scene capture only clips and writes triangles; it never traverses a triangle BVH.
         this.Adopt(sink.ToArray(), rows.ToArray(), false);
     }
+
+    /// <summary>A link's tripwire spot-checks the whole pack for the records this link could be served, whatever this read touches.</summary>
+    private LinkedGeometryStore? OpenStore(SceneBudget? budget = null) => this._store is not { } store ? null
+        : this.Kind == SourceKind.Host ? store.Open()
+        : store.Open(key => this.Witness(key, budget), key => {
+            budget?.Check();
+            return this.Live(key) is not null;
+        });
 
     private int ReadElement(Element element, List<Tri> sink, List<PrimRow> rows, bool includeCurves, Aabb? region) {
         // A host boundary element needs native per-solid rejection before the element's row bounds and
@@ -85,13 +100,7 @@ internal sealed class Partition {
             return count;
         }
         // Disk rows are uncropped and source-neutral. The caller's region is applied only after capture.
-        var captured = this._store.Read(element.UniqueId + (includeCurves ? "/curves" : "/mesh"), () => {
-            var triangles = new List<Tri>();
-            var prims = new List<PrimRow>();
-            var read = new GeometryRead();
-            Ingest.Element(element, 0, 0, triangles, this.Transform, prims, read, includeCurves);
-            return new LinkedGeometryStore.Geometry(prims.ToArray(), triangles.ToArray(), read.Finish(this.Placement, element.UniqueId, prims.Count));
-        });
+        var captured = this._store.Read(element, includeCurves, () => this.Capture(element, includeCurves));
         this.Outcomes.Add(captured.Acquisition with { Placement = this.Placement });
         var start = 0;
         var added = 0;
@@ -115,7 +124,58 @@ internal sealed class Partition {
         this.Categories = this.Categories.Concat(geometry.Rows.Select(row => row.Category)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    internal IDisposable? OpenScene() => this._store?.Open();
+    /// <summary>Release this scene's lease on the shared pack.</summary>
+    internal void CloseScene() => this._store?.Dispose();
+
+    /// <summary>One scene mesh read of a link element through the pack the Space reader shares: the same address and the same
+    ///     link-frame capture, so either reader serves the other's records. Uncropped; the scene clips on write. Null for the host.</summary>
+    internal LinkedGeometryStore.Geometry? ReadScene(Element element, SceneBudget budget) {
+        if (this.Kind == SourceKind.Host || this._store is not { } store) return null;
+        // Each link witnesses its own records on one process-wide pack handle.
+        if (!store.IsOpen) _ = this.OpenStore(budget);
+        var captured = store.Read(element, false, () => this.Capture(element, false, budget));
+        return captured with { Acquisition = captured.Acquisition with { Placement = this.Placement } };
+    }
+
+    private LinkedGeometryStore.Geometry Capture(Element element, bool includeCurves, SceneBudget? budget = null) {
+        var triangles = new List<Tri>();
+        var prims = new List<PrimRow>();
+        var read = new GeometryRead();
+        // Link frame: the store places every record on read (LinkedGeometryStore.Place), so one record serves every placement.
+        // So the Medium or Fine choice is made on link-frame boxes, and a rotated instance may get a choice a host-frame read would
+        // not have made: accepted (main-agent ruling, 2026-11-28), because a content-addressed record must not depend on placement.
+        // No region or symbol cache: the tripwire must reproduce these bytes exactly. A budget only throws.
+        Ingest.Element(element, 0, 0, triangles, Transform.Identity, prims, read, includeCurves, budget: budget);
+        return new LinkedGeometryStore.Geometry(prims.ToArray(), triangles.ToArray(), read.Finish(this.Placement, element.UniqueId, prims.Count));
+    }
+
+    /// <summary>The tripwire off the request path: Revit idle after a link loads runs the same spot check the first box would,
+    ///     so the first box finds the pack witnessed. A pack with none of this link's records is left unwitnessed, and the first
+    ///     box runs the tripwire inline as before.</summary>
+    internal void Prewitness() {
+        if (this.Kind == SourceKind.Host) return;
+        using (this.OpenStore()) { }
+    }
+
+    /// <summary>Queues <see cref="Prewitness" /> for a loaded link, or for every loaded link of a host, on <paramref name="idle" />.</summary>
+    internal static void PrewitnessOnIdle(Document document, Action<Action> idle) => idle(() => {
+        if (!document.IsValidObject) return;
+        var links = document.IsLinked ? [document] : new FilteredElementCollector(document).OfClass(typeof(RevitLinkInstance))
+            .Cast<RevitLinkInstance>().Select(l => l.GetLinkDocument()).OfType<Document>().Distinct().ToList();
+        foreach (var link in links) new Partition(1, link, SourceKind.RevitLink, null, Transform.Identity).Prewitness();
+    });
+
+    /// <summary>Recaptures a live link record in its own frame for the tripwire.</summary>
+    private LinkedGeometryStore.Geometry? Witness(string key, SceneBudget? budget) =>
+        this.Live(key) is { } live ? this.Capture(live.Element, live.Curves, budget) : null;
+
+    /// <summary>The element a stored record addresses, when this link holds it at exactly that address; null for a dead record.</summary>
+    private (Element Element, bool Curves)? Live(string key) {
+        var parts = key.Split('|');
+        if (parts.Length < 3 || this._store is not { } store || this.Doc.GetElement(parts[0]) is not { } element) return null;
+        var curves = parts[2] == "curves";
+        return store.Address(element, curves) == key ? (element, curves) : null;
+    }
 
     /// <summary>
     ///     The one context query of this source instance, split in two so planning precedes acquisition:

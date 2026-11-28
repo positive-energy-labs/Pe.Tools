@@ -1,4 +1,5 @@
 using Pe.Shared.RevitData;
+using Pe.Revit.Loader.Documents;
 using System.IO;
 using System.Numerics;
 using System.Runtime.Serialization;
@@ -70,7 +71,7 @@ public enum SceneSourceState {
 /// <param name="DocumentKey">Empty when the link is not loaded; Name then names its link type.</param>
 /// <param name="Read">What the context read did in this source; null when context was not read or the source is not loaded.</param>
 public sealed record SceneSource(Placement Placement, string DocumentKey, long? LinkInstanceId, IReadOnlyList<double> SourceToHost,
-    SceneSourceState State, string Name, SceneSourceRead? Read);
+    SceneSourceState State, string Name, SceneSourceRead? Read, string? SdkSource = null);
 /// <param name="Counted">Ids within reach, counted without loading.</param>
 /// <param name="Kept">Elements handed to representation.</param>
 /// <param name="Excluded">Ids within reach per exclusion class; classes may overlap. Quick-filter classes are removed before iteration; run-insulation is classified after reading its host. <c>no-geometry</c> (native geometry has nothing to draw: curtain hosts, reveals, openings) and <c>outside-crop</c> (geometry wholly outside the picture's crop) are classified after the geometry read and stay counted in Kept.</param>
@@ -220,20 +221,28 @@ public static class Scene {
         var writtenBounds = Aabb.Empty;
         var crop = request.Bounds;
         using var writer = new BinaryWriter(vertices, System.Text.Encoding.UTF8, true);
-        LinkedGeometryStore.Geometry Capture(Partition partition, Element element, Aabb? region) {
-            var rows = new List<PrimRow>();
-            var mesh = new List<Tri>();
-            var read = new GeometryRead();
+        LinkedGeometryStore.Geometry Capture(Partition partition, Element element, Aabb? region, Aabb? elementBounds = null) {
+            LinkedGeometryStore.Geometry captured;
             try {
-                Ingest.Element(element, partition.Source, 0, mesh, partition.Transform, rows, read,
-                    includeCurves: false, region: region, budget: budget, symbols: oriented.Meshes);
+                // A straddling element takes the native crop so its outside solids spend no scene budget.
+                // The pack accepts only whole, uncropped link-frame records.
+                var whole = region is null || elementBounds is { } box && region.Value.Contains(box);
+                if (whole && partition.Kind != SourceKind.Host && partition.Store is not null) {
+                    captured = partition.ReadScene(element, budget)!;
+                } else {
+                    var rows = new List<PrimRow>();
+                    var mesh = new List<Tri>();
+                    var read = new GeometryRead();
+                    Ingest.Element(element, partition.Source, 0, mesh, partition.Transform, rows, read,
+                        includeCurves: false, region: region, budget: budget, symbols: oriented.Meshes);
+                    captured = new LinkedGeometryStore.Geometry(rows.ToArray(), mesh.ToArray(), read.Finish(partition.Placement, element.UniqueId, rows.Count));
+                }
             } catch (SceneLimitException) {
                 partition.Outcomes.Add(new Acquisition(partition.Placement, element.UniqueId, AcquisitionOutcome.Deferred, AcquisitionReason.Budget));
                 throw;
             }
-            var acquisition = read.Finish(partition.Placement, element.UniqueId, rows.Count);
-            partition.Outcomes.Add(acquisition);
-            var captured = new LinkedGeometryStore.Geometry(rows.ToArray(), mesh.ToArray(), acquisition);
+            partition.Outcomes.Add(captured.Acquisition);
+            captured = captured with { Rows = captured.Rows.Select(row => row with { Source = partition.Source }).ToArray() };
             extracted++;
             extractedTriangles += captured.Triangles.Length;
             partition.RecordScene(captured);
@@ -371,7 +380,7 @@ public static class Scene {
                         }
                         var envelope = !isFocus && context == SceneContextRepresentation.TriangleBoxes && element is DirectShape;
                         // An element's envelope needs its whole geometry, before the scene crop clips any triangles.
-                        var captured = Timed("meshes", () => Capture(partition, element, envelope ? null : crop));
+                        var captured = Timed("meshes", () => Capture(partition, element, envelope ? null : crop, bounds));
                         box = envelope ? Timed("meshes", () => TriangleBox.Fit(captured.Triangles, budget.Check)) : null;
                         if (box is null) {
                             var wrote = Timed("meshes", () => captured.Rows.Aggregate(false, (any, meshRow) => Write(partition, meshRow, captured.Triangles, isFocus) | any));
@@ -444,7 +453,7 @@ public static class Scene {
                     if (element is null) { omitted++; limit ??= "missing-element"; Cut(candidate.Source); continue; }
                     try {
                         budget.Check();
-                        var captured = Capture(candidate.Source, element, crop);
+                        var captured = Capture(candidate.Source, element, crop, candidate.Bounds);
                         foreach (var row in captured.Rows) Write(candidate.Source, row, captured.Triangles, false);
                         if (captured.Acquisition.Outcome is AcquisitionOutcome.Partial or AcquisitionOutcome.Failed) {
                             omitted++; limit ??= "missing-geometry"; Cut(candidate.Source);
@@ -481,13 +490,15 @@ public static class Scene {
                         p is not null && reads.TryGetValue(p, out var r)
                             ? new SceneSourceRead(r.Reach.Counted, r.Kept, Merge(r.Reach.Excluded, classified.GetValueOrDefault(p)),
                                 r.Reach.RejectedAfterLoad, r.Cut, r.Reach.Milliseconds, r.Reach.QueryMilliseconds,
-                                r.Reach.ExcludeMilliseconds, r.Reach.IterateMilliseconds) : null);
+                                r.Reach.ExcludeMilliseconds, r.Reach.IterateMilliseconds) : null,
+                        p is null ? null : PeDocumentIdentity.SourceOf(p.Doc).Value);
                 }).ToList(), context == SceneContextRepresentation.None ? "focus" : "context", unavailable,
                 new SceneWork(broad, extracted, extractedTriangles, clock.Elapsed.TotalMilliseconds,
                     budget.PeakRetainedTriangles, budget.NativeCalls, budget.Diagnostics(), budget.NativeTriangles,
                     budget.GeometryCalls - focusGeometryCalls, phases),
                 new SceneCompleteness(limit is null && !evidence.Coverage.Any(g => g.Reason != CoverageReason.Approximate), deferred, limited, limit), detached, levels) { RequestedContextPaddingFt = requestedPadding, EffectiveContextPaddingFt = request.ContextPaddingFt };
         } finally {
+            foreach (var partition in world.Partitions) partition.CloseScene();
             oriented.Meshes.Entries.Clear();
         }
     }

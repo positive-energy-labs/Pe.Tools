@@ -7,6 +7,7 @@ import {
   nameDoc,
   nameJob,
   nameRevit,
+  nameSource,
   PHASE_WORDS,
   type Tone,
 } from "../parts-catalog";
@@ -779,26 +780,32 @@ export function createSwitchyardLayout(
     }),
   );
 
-  const lineageId = "lineage-rail";
-  const lineageX = BX + BW / 2 + 1.07;
-  const lineage = new THREE.Group();
-  root.add(lineage);
-  partAnchors.set(lineageId, new THREE.Vector3(lineageX + 1.1, 1.2, 0));
-  let lineageKey = "";
+  const sourceRailId = "source-rail";
+  const sourceRailX = BX + BW / 2 + 1.07;
+  const sourceRail = new THREE.Group();
+  root.add(sourceRail);
+  const sourceRailAnchor = new THREE.Vector3(sourceRailX + 1.1, 1.2, 0);
+  partAnchors.set(sourceRailId, sourceRailAnchor);
+  let sourceRailKey = "";
 
-  function applyLineage(edges: HostWorldState["lineage"]) {
+  function applySources(edges: HostWorldState["sources"]) {
     const key = JSON.stringify(edges);
-    if (key === lineageKey) return;
-    lineageKey = key;
-    disposeMeshes(lineage);
-    lineage.clear();
-    const nodes = [...new Set(["central", ...edges.flatMap(({ from, to }) => [from, to])])];
+    if (key === sourceRailKey) return;
+    sourceRailKey = key;
+    disposeMeshes(sourceRail);
+    sourceRail.clear();
+    const nodes = [...new Set(edges.flatMap(({ from, to }) => [from, to]))];
+    const mintedSources = new Map(
+      edges
+        .filter(({ kind }) => kind === "detach" || kind === "saveas")
+        .map(({ to, source }) => [to, source]),
+    );
     const nodeStride = Math.min(2.1, spineLen / nodes.length);
     stationBox(
-      lineage,
-      lineageId,
+      sourceRail,
+      sourceRailId,
       [3.55, 0.22, Math.max(2, nodes.length * nodeStride + 0.85)],
-      [lineageX + 1.3, 0.11, 0],
+      [sourceRailX + 1.3, 0.11, 0],
       pal.slab,
     );
     const nodeZ = new Map(
@@ -806,29 +813,31 @@ export function createSwitchyardLayout(
     );
     const postHeight = 0.65 + Math.max(0, edges.length - 2) * 0.14;
     for (const [node, z] of nodeZ) {
+      const source = mintedSources.get(node) ?? (node.startsWith("src_") ? node : undefined);
       stationBox(
-        lineage,
-        lineageId,
+        sourceRail,
+        sourceRailId,
         [1, postHeight, 0.83],
-        [lineageX, 0.22 + postHeight / 2, z],
-        node === "central" ? pal.slabAlt : pal.paper,
+        [sourceRailX, 0.22 + postHeight / 2, z],
+        source ? pal.slabAlt : pal.paper,
       );
-      const label = makeGlyphPlate(node.replace(/^d_/, "").toUpperCase(), 0.93, cssHex(pal.ink));
-      label.mesh.position.set(lineageX, 0.222 + postHeight, z);
-      lineage.add(label.mesh);
+      const caption = source ? nameSource(source).replace(/ Source$/, "") : node.replace(/^d_/, "");
+      const label = makeGlyphPlate(caption.toUpperCase(), 0.93, cssHex(pal.ink));
+      label.mesh.position.set(sourceRailX, 0.222 + postHeight, z);
+      sourceRail.add(label.mesh);
     }
     edges.forEach(({ from, to, maturity }, index) => {
       const z0 = nodeZ.get(from)!;
       const z1 = nodeZ.get(to)!;
       const y = 0.6 + index * 0.14;
-      const start = new THREE.Vector3(lineageX + 0.5, y, z0);
-      const end = new THREE.Vector3(lineageX + 0.53, y, z1);
-      const lane = lineageX + 1.1 + (index / Math.max(1, edges.length - 1)) * 1.6;
+      const start = new THREE.Vector3(sourceRailX + 0.5, y, z0);
+      const end = new THREE.Vector3(sourceRailX + 0.53, y, z1);
+      const lane = sourceRailX + 1.1 + (index / Math.max(1, edges.length - 1)) * 1.6;
       const bends = [start, new THREE.Vector3(lane, y, z0), new THREE.Vector3(lane, y, z1), end];
       const ink = maturity === "live" ? pal.host : pal.caution;
       const bar = (a: THREE.Vector3, b: THREE.Vector3) => {
         if (a.distanceToSquared(b) > 0.0001)
-          lineage.add(makeStrut(a, b, 0.062, ink, ink, lineageId));
+          sourceRail.add(makeStrut(a, b, 0.062, ink, ink, sourceRailId));
       };
       for (let i = 1; i < bends.length; i++) {
         const a = bends[i - 1]!;
@@ -914,7 +923,7 @@ export function createSwitchyardLayout(
         for (const item of pulses) item.mesh.visible = false;
       }
       if (freshEvent) trackTime = 1;
-      applyLineage(s.lineage ?? []);
+      applySources(s.sources ?? []);
       const held = Object.values(s.ops).some((op) => op.stage === "held_for_human");
       holdBeam.color.setHex(held ? p.caution : p.slabAlt);
 
@@ -1047,14 +1056,14 @@ export function createSwitchyardLayout(
         });
       }
 
-      // Documents: sheets = 1 + Save-As epochs + committed revisions (capped); clip = staged Work.
+      // The capped sheet stack uses the document's epoch and digest. The clip marks staged Work.
       for (const docId of docIds) {
         const doc = s.docs[docId];
         const dv = docVisuals.get(docId);
         if (!doc || !dv) continue;
         dv.group.visible = doc.open;
         if (!doc.open) partAnchors.delete(`doc-${docId}`);
-        setFolioSheets(dv, 1 + doc.epoch + doc.dirtyRev);
+        setFolioSheets(dv, 1 + doc.epoch + doc.digest);
         const w = s.work[docId];
         dv.clip.visible = Boolean(w?.staged);
         dv.clipMat.color.setHex(p.caution);
@@ -1275,6 +1284,8 @@ export function createSwitchyardLayout(
       const runningJobs = Object.entries(s.offThread)
         .filter(([, v]) => v === "running")
         .map(([k]) => nameJob(k));
+      const sources = s.sources ?? [];
+      const visionCount = sources.filter((edge) => edge.maturity === "vision").length;
       const out: ToneInfo[] = [
         {
           id: "host-kernel",
@@ -1326,13 +1337,13 @@ export function createSwitchyardLayout(
           worldPos: partAnchors.get(holdId)!.toArray(),
         },
         {
-          id: lineageId,
-          kind: "lineage",
-          label: "Lineage Rail",
-          sublabel: `${(s.lineage ?? []).filter((edge) => edge.maturity === "live").length} live · ${(s.lineage ?? []).filter((edge) => edge.maturity === "vision").length} vision`,
-          tone: (s.lineage ?? []).some((edge) => edge.maturity === "vision") ? "caution" : "host",
+          id: sourceRailId,
+          kind: "source",
+          label: "Source Rail",
+          sublabel: `${sources.length - visionCount} live · ${visionCount} vision`,
+          tone: visionCount ? "caution" : "host",
           priority: 3,
-          worldPos: partAnchors.get(lineageId)!.toArray(),
+          worldPos: sourceRailAnchor.toArray(),
         },
       ];
       if (consumerIds.length) {
@@ -1406,7 +1417,11 @@ export function createSwitchyardLayout(
           id: `doc-${docId}`,
           kind: "doc",
           label: nameDoc(docId),
-          sublabel: [active ? "Active tab" : "", w?.staged ? `v${w.version} staged` : ""]
+          sublabel: [
+            active ? "Active tab" : "",
+            doc.isModified ? "modified" : "",
+            w?.staged ? `v${w.version} staged` : "",
+          ]
             .filter(Boolean)
             .join(" · "),
           tone: active ? "host" : "",

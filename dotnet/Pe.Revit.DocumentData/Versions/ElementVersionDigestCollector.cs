@@ -1,3 +1,4 @@
+using Pe.Revit.Loader.Documents;
 namespace Pe.Revit.DocumentData.Versions;
 
 public static class ElementVersionDigestCollector {
@@ -20,16 +21,18 @@ public static class ElementVersionDigestCollector {
                     ? new ElementVersionBox(box.Min.X, box.Min.Y, box.Min.Z, box.Max.X, box.Max.Y, box.Max.Z)
                     : null
             ))
+            .OrderBy(row => row.ElementId) // the order ElementVersionDigests.Apply rebuilds
             .ToList();
 
         return new ElementVersionDigest(
-            document.GetDocumentKey(),
+            PeDocumentIdentity.KeyOf(document).Value,
             document.Title,
             document.GetDocumentPath(),
             version.VersionGUID,
             version.NumberOfSaves,
             document.IsModified,
-            rows
+            rows,
+            Source: PeDocumentIdentity.SourceOf(document).Value
         );
     }
 }

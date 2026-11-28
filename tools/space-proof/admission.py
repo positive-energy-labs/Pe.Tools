@@ -76,7 +76,7 @@ def call(s, ps, ev, tag, key, request, extra_args=()):
     before = ps.memory_info().private
     peak = R.Peak(s.pid)
     peak.start()
-    code, resp, wall = s.pea(tag, ["host", "call", "--key", key, "--open-document-id", s.doc, "--request-file", str(reqf), "--verbosity", "full", *extra_args])
+    code, resp, wall = s.pea(tag, ["host", "call", "--key", key, "--document-key", s.doc, "--request-file", str(reqf), "--verbosity", "full", *extra_args])
     peak.stop_ = True
     after = ps.memory_info().private
     mod = s.modified()
@@ -166,7 +166,7 @@ def run_variant(variant, model, args, out, results, pins):
         if code != 0:
             s.sdk("dialogs", "session", "dialogs", "--id", R.SID)
             raise RuntimeError(f"open exit {code}: {[d.get('code') for d in (env or {}).get('diagnostics', [])]}")
-        s.doc = env["result"]["document"]["openId"]
+        s.doc = env["result"]["document"]["key"]
         R.slot_log(f"OPENED {model} {variant}; PID {s.pid}; timed reads follow")
         ps = psutil.Process(s.pid)
         proc["privateAtOpen"] = ps.memory_info().private

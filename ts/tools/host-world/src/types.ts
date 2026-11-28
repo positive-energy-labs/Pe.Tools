@@ -36,8 +36,10 @@ interface HostWorldDoc {
   openId: number;
   epoch: number;
   role: string;
-  dirtyRev: number;
-  baseRev: number;
+  source: "src_central" | "src_link" | "src_fam" | "src_detach" | "src_saveas" | "none";
+  isModified: boolean;
+  digest: number;
+  baseDigest: number;
   sandboxDirty: boolean;
 }
 
@@ -64,15 +66,16 @@ export interface HostWorldOp {
   leakedMain: boolean;
   appliedDoc: string;
   consumedVersion: number;
-  baseRev: number;
+  baseDigest: number;
   approved: boolean;
 }
 
 export type Maturity = "live" | "vision";
 
-interface HostWorldLineage {
+interface HostWorldSource {
   from: string;
   to: string;
+  source: string;
   kind: "local" | "detach" | "saveas" | "apply_back";
   maturity: Maturity;
 }
@@ -101,7 +104,7 @@ export interface HostWorldState {
   work: Record<string, HostWorldWork>;
   offThread: Record<string, string>;
   consumers: Record<string, { cut: number; torn: boolean }>;
-  lineage: HostWorldLineage[];
+  sources: HostWorldSource[];
   ops: Record<string, HostWorldOp>;
   nextOpSlot: number;
   nextOpSeq: number;
@@ -161,7 +164,7 @@ export interface PickableInfo {
     | "var"
     | "hold"
     | "consumer"
-    | "lineage";
+    | "source";
   label: string;
   sublabel?: string;
   worldPos: [number, number, number];

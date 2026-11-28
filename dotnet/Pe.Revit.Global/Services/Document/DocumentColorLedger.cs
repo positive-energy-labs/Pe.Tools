@@ -1,4 +1,5 @@
 using Pe.Revit.Extensions.ProjDocument;
+using Pe.Revit.Loader.Documents;
 using Pe.Shared.StorageRuntime;
 using Pe.Shared.StorageRuntime.Json;
 using Newtonsoft.Json;
@@ -81,7 +82,7 @@ public static class DocumentColorLedger {
     public static WpfColor GetColor(Autodesk.Revit.DB.Document? document) {
         if (document == null || !document.IsValidObject) return Colors.Gray;
 
-        var key = document.GetDocumentKey();
+        var key = PeDocumentIdentity.SourceOf(document).Value;
         if (Data.Assignments.TryGetValue(key, out var slot)) {
             foreach (var entry in Palette) {
                 if (entry.Slot == slot)

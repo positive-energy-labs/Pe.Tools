@@ -28,7 +28,9 @@ const local = (key: DocumentKey, fence: OpenFence, path: string): LiveDocument =
   centralPath: "c:/central.rvt",
   window: "windowed",
   isActive: true,
-  isModified: false,
+  source: key,
+  stamp: { saves: 0, isModified: false },
+  hosts: [],
   changeRevision: 0,
 });
 const localA = local(keyA, fenceA, "c:/local-a.rvt");

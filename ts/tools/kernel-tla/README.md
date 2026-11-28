@@ -9,6 +9,12 @@ pnpm tla check TransitionAdmission --mutants
 pnpm tla check KernelComposition --json
 ```
 
+The runner discovers configs in [models](models) and in a sibling
+`Pe.Revit.Sdk/docs/models` directory when present. Set `PE_SDK_MODELS_DIR`
+to point to another SDK model directory. Mutants use `Model__Mutant_Bug.cfg`
+or `Model-mut-bug.cfg`. Both forms require a `\* target: InvariantName`
+comment and deadlock checking enabled.
+
 With no model names, the runner checks every default config, then every
 mutant. With names, `--mutants` adds those models' mutants. Use `--json` for
 one JSON object per config on stdout. The same rows append to

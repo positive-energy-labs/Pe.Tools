@@ -7,7 +7,7 @@
 // .private/fixtures/<project>/truth/<level>.json per view.
 //
 //   pea script execute --file eval/partition/capture-truth.cs --permission-mode ReadOnly --actor human `
-//       --bridge-session-id <bridge> --open-document-id <openId> > .artifacts/tmp/truth-raw.json
+//       --document-key <key> > .artifacts/tmp/truth-raw.json
 //   python eval/partition/truth-save.py .artifacts/tmp/truth-raw.json <project> [<fixture root>]
 using Autodesk.Revit.DB;
 using System.Collections.Generic;

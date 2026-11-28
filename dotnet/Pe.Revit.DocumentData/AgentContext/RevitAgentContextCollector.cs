@@ -2,6 +2,7 @@ using Pe.Revit.DocumentData.Schedules;
 using Pe.Shared.RevitData;
 using Serilog;
 using System.Diagnostics;
+using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.DocumentData.AgentContext;
 
@@ -272,7 +273,7 @@ public static class RevitAgentContextCollector {
         AddTruncationIssue(issues, "AgentContextHiddenCategoriesTruncated", hidden.Count, maxHiddenCategories, nameof(RevitAgentHiddenCategoryState));
         return hidden.Take(maxHiddenCategories)
             .Select(category => new RevitAgentHiddenCategoryState(
-                new RevitAgentContextHandle(RevitAgentContextHandleKind.Category, document.GetDocumentKey(), category.Id.Value(), null, category.Name),
+                new RevitAgentContextHandle(RevitAgentContextHandleKind.Category, PeDocumentIdentity.KeyOf(document).Value, category.Id.Value(), null, category.Name),
                 category.CategoryType.ToString()
             ))
             .ToList();
@@ -446,7 +447,7 @@ public static class RevitAgentContextCollector {
                 "Reference text is required.",
                 TypeName: nameof(RevitAgentContextResolveRequest)
             ));
-            return new RevitAgentContextResolveData(referenceText, 0, [], issues);
+            return new RevitAgentContextResolveData(PeDocumentIdentity.KeyOf(document).Value, referenceText, 0, [], issues);
         }
 
         var totalStopwatch = Stopwatch.StartNew();
@@ -505,7 +506,7 @@ public static class RevitAgentContextCollector {
         }
 
         Log.Debug("RevitAgentContext resolve completed in {ElapsedMilliseconds} ms with {CandidateCount} raw candidate(s) and {ResultCount} result(s)", totalStopwatch.ElapsedMilliseconds, candidates.Count, results.Count);
-        return new RevitAgentContextResolveData(referenceText, results.Count, results, issues);
+        return new RevitAgentContextResolveData(PeDocumentIdentity.KeyOf(document).Value, referenceText, results.Count, results, issues);
     }
 
     // Shared with GlanceAttentionCollector (same assembly).
@@ -919,7 +920,7 @@ public static class RevitAgentContextCollector {
                 return new RevitAgentVisibleCategorySummary(
                     new RevitAgentContextHandle(
                         RevitAgentContextHandleKind.Category,
-                        document.GetDocumentKey(),
+                        PeDocumentIdentity.KeyOf(document).Value,
                         null,
                         null,
                         group.Key,
@@ -1152,7 +1153,7 @@ public static class RevitAgentContextCollector {
         string label
     ) => new(
         kind,
-        document.GetDocumentKey(),
+        PeDocumentIdentity.KeyOf(document).Value,
         element.Id.Value(),
         element.UniqueId,
         label,

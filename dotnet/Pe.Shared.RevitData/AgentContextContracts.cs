@@ -171,6 +171,7 @@ public record RevitAgentContextCandidate(
 );
 
 public record RevitAgentContextResolveData(
+    string DocumentKey,
     string ReferenceText,
     int CandidateCount,
     List<RevitAgentContextCandidate> Candidates,

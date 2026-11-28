@@ -2,6 +2,7 @@ using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Events;
 using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Tasks;
+using Pe.Revit.Loader.Documents;
 
 namespace Pe.Revit.Operations;
 
@@ -120,7 +121,7 @@ public sealed class SessionWrite(Document? document) : OperationScope(document) 
     public T Temporarily<T>(View view, ViewTemporary what, string name, Action set, Func<T> use, Action undo,
         Func<T, T>? whenLeft = null) {
         // Read before the change: a failed undo can leave the view in a state that cannot be asked.
-        var (documentKey, uniqueId, viewId) = (this.Document.GetDocumentKey(), view.UniqueId, view.Id.Value());
+        var (documentKey, uniqueId, viewId) = (PeDocumentIdentity.KeyOf(this.Document).Value, view.UniqueId, view.Id.Value());
         void Record(bool held) => this.Restores.Add(new ScopeRestore(documentKey, uniqueId, viewId, what, held));
         _ = this.Own.Add($"PE temporary {name}");
         _ = this.Own.Add($"PE restore {name}");
