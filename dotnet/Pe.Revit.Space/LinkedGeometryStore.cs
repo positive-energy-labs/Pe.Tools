@@ -237,6 +237,9 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
                 // nothing, so the records it did not check are captured fresh, never served.
                 if (passed && this._stream is not null) this.Seen().End = this._stream.Length;
             }
+        } catch (SceneLimitException ex) when (ex.Reason == "element-acquisition-limit") {
+            // A witness may be outside the crop. Leave this open uncached and let the requested element spend its own budget.
+            this._unavailable = true;
         } catch (Exception ex) when (ex is not (SceneLimitException or OperationCanceledException)) {
             this.Discard(ex);
         }
@@ -445,11 +448,11 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
     private (string Text, string Worksets) Prefix((long Offset, int Length) record) {
         var stream = this._stream!;
         stream.Position = record.Offset;
-        using var reader = new PackReader(stream);
+        using var reader = new BinaryReader(stream, Encoding.UTF8, true);
         if (record.Length < 4 || reader.ReadInt32() != Schema) throw new InvalidDataException("Geometry record schema mismatch");
         return (Field(), Field());
         string Field() {
-            var length = reader.ReadLength();
+            var length = ReadLength(reader);
             if (length < 0 || length > MaxAddressBytes || stream.Position + length > record.Offset + record.Length)
                 throw new InvalidDataException("Impossible geometry record address length");
             var bytes = reader.ReadBytes(length);
@@ -458,9 +461,16 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         }
     }
 
-    // Read7BitEncodedInt is protected on .NET Framework.
-    private sealed class PackReader(Stream stream) : BinaryReader(stream, Encoding.UTF8, true) {
-        internal int ReadLength() => this.Read7BitEncodedInt();
+    // String lengths are non-negative Int32s. .NET Framework's decoder wraps an overflowing fifth byte.
+    private static int ReadLength(BinaryReader reader) {
+        var length = 0;
+        for (var shift = 0; shift <= 28; shift += 7) {
+            var next = reader.ReadByte();
+            if (shift == 28 && next > 0x07) break;
+            length |= (next & 0x7f) << shift;
+            if (next < 0x80) return length;
+        }
+        throw new InvalidDataException("Invalid geometry record address length encoding");
     }
 
     /// <summary>An anomaly: the rejection is made durable first (the header magic is zeroed and flushed, so every later open

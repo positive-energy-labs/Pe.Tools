@@ -278,15 +278,23 @@ public static class SyncDigestStore {
 
     /// <summary>Read store checkpoints under the writers' directory locks, including paths naming base and latest directly.</summary>
     internal static (T Before, T After) ReadPair<T>(string before, string after, string storeRoot, Func<string, T> read) {
-        var prefix = Path.GetFullPath(storeRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        var directories = new[] { before, after }
+        var prefix = DigestPaths.DirectoryPrefix(Path.GetFullPath(storeRoot));
+        var inputs = new[] { before, after }
             .Where(path => path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             .Select(path => Path.GetDirectoryName(path)!)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+        if (inputs.Length == 0) return (read(before), read(after));
+
+        var root = DigestPaths.FinalDirectory(storeRoot);
+        var finalPrefix = DigestPaths.DirectoryPrefix(root);
+        var directories = inputs.Select(DigestPaths.FinalDirectory)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(path => path, StringComparer.Ordinal)
+            .ToArray();
+        if (directories.Any(path => path != root && !path.StartsWith(finalPrefix, StringComparison.Ordinal)))
+            throw new ArgumentException("A checkpoint directory resolves outside the sync digest store.");
         var deadline = DateTime.UtcNow.AddSeconds(2);
-        using var first = directories.Length > 0 ? AcquireReader(directories[0], deadline) : null;
+        using var first = AcquireReader(directories[0], deadline);
         using var second = directories.Length > 1 ? AcquireReader(directories[1], deadline) : null;
         return (read(before), read(after));
     }

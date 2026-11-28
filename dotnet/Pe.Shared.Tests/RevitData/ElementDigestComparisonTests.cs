@@ -69,12 +69,7 @@ public sealed class ElementDigestComparisonTests {
             ElementVersionDigests.Write(file, Snapshot("source", Guid.Empty, 1));
         var (admitted, root) = ElementDigestOps.Resolve(new(Path: Path.Combine(inside, "digest.json.gz")), store, null);
         Directory.Delete(inside);
-        using var junction = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
-            FileName = "cmd.exe", Arguments = $"/d /c mklink /J \"{inside}\" \"{outside}\"",
-            UseShellExecute = false, CreateNoWindow = true
-        })!;
-        junction.WaitForExit();
-        Assert.That(junction.ExitCode, Is.Zero);
+        CreateJunction(inside, outside);
         try {
             Assert.That(Assert.Throws<ArgumentException>(() => ElementDigestOps.Read(admitted, root))!.Message,
                 Does.Contain("outside the approved"));
@@ -107,12 +102,16 @@ public sealed class ElementDigestComparisonTests {
         Assert.That(Assert.Throws<InvalidDataException>(() => ElementVersionDigests.ReadBounded(bytes, 10_000, 1))!.Message, Does.Contain("row limit"));
     }
 
-    [Test]
-    public async Task Base_and_latest_are_read_after_the_compaction_writer_releases_its_lock() {
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task Base_and_latest_are_read_after_the_compaction_writer_releases_its_lock(bool aliasLatest) {
+        if (aliasLatest && !OperatingSystem.IsWindows()) Assert.Ignore("Windows junctions");
         var store = Directory.CreateDirectory(Path.Combine(this._root, "store")).FullName;
         var folder = Directory.CreateDirectory(Path.Combine(store, "source")).FullName;
+        var alias = Path.Combine(store, "alias");
+        if (aliasLatest) CreateJunction(alias, folder);
         var @base = Path.Combine(folder, "base.json.gz");
-        var latest = Path.Combine(folder, "latest.json.gz");
+        var latest = Path.Combine(aliasLatest ? alias : folder, "latest.json.gz");
         using var started = new ManualResetEventSlim();
         using var read = new ManualResetEventSlim();
         Task<(string Before, string After)> pair;
@@ -133,6 +132,15 @@ public sealed class ElementDigestComparisonTests {
         }
         Assert.That(await pair, Is.EqualTo(("after compaction", "after compaction")));
         Assert.That(readWhileCompacting, Is.False);
+    }
+
+    private static void CreateJunction(string path, string target) {
+        using var junction = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
+            FileName = "cmd.exe", Arguments = $"/d /c mklink /J \"{path}\" \"{target}\"",
+            UseShellExecute = false, CreateNoWindow = true
+        })!;
+        junction.WaitForExit();
+        Assert.That(junction.ExitCode, Is.Zero);
     }
 
     private static ElementVersionDigest Snapshot(string source, Guid version, params int[] ids) =>

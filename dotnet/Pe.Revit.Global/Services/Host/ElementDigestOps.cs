@@ -1,13 +1,9 @@
-using Microsoft.Win32.SafeHandles;
 using Pe.Revit.Loader.Documents;
 using Pe.Revit.Parameters;
 using Pe.Shared.HostContracts.Operations;
 using Pe.Shared.Product;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Serialization;
-using System.ComponentModel;
-using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using ProjectDocument = Pe.Revit.Operations.ProjectDocument;
 
@@ -34,7 +30,6 @@ internal static class ElementDigestOps {
     internal const int MaxCompressedBytes = 32 * 1024 * 1024;
     private const int MaxExpandedCharacters = 256 * 1024 * 1024;
     private const int MaxRows = 1_000_000;
-    private const uint BackupSemantics = 0x02000000; // CreateFile opens directories with this flag.
     // ponytail: require at least half the IDs on each side; sufficient to refuse unrelated project digests.
     private const double MinimumSharedFraction = 0.5;
 
@@ -116,7 +111,7 @@ internal static class ElementDigestOps {
         var path = Path.GetFullPath(input);
         var root = new[] { storeRoot, derivedRoot }.OfType<string>()
             .Select(Path.GetFullPath)
-            .FirstOrDefault(value => path.StartsWith(DirectoryPrefix(value), StringComparison.OrdinalIgnoreCase));
+            .FirstOrDefault(value => path.StartsWith(DigestPaths.DirectoryPrefix(value), StringComparison.OrdinalIgnoreCase));
         if (root is null)
             throw new ArgumentException("A digest path must be inside the sync digest store or the open project's Derived directory.");
         return (path, root);
@@ -125,35 +120,13 @@ internal static class ElementDigestOps {
     internal static ElementVersionDigest Read(string path, string root) {
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         // Validate and read the same handle. Resolve the root itself so drive aliases and junctions above it work.
-        using var directory = OpenDirectory(root, 0, FileShare.ReadWrite, IntPtr.Zero, FileMode.Open, BackupSemantics, IntPtr.Zero);
-        if (directory.IsInvalid)
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not open the approved digest directory.");
-        if (!FinalPath(stream.SafeFileHandle).StartsWith(DirectoryPrefix(FinalPath(directory)), StringComparison.Ordinal))
+        using var directory = DigestPaths.OpenDirectory(root);
+        if (!DigestPaths.FinalPath(stream.SafeFileHandle).StartsWith(
+                DigestPaths.DirectoryPrefix(DigestPaths.FinalPath(directory)), StringComparison.Ordinal))
             throw new ArgumentException("The opened digest is outside the approved directory.");
         if (stream.Length > MaxCompressedBytes)
             throw new InvalidDataException("The compressed digest exceeds the 32 MiB size limit.");
         return ElementVersionDigests.ReadBounded(stream, MaxExpandedCharacters, MaxRows);
     }
 
-    private static string DirectoryPrefix(string path) => path.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
-    private static string FinalPath(SafeFileHandle handle) {
-        var path = new StringBuilder(512);
-        var length = GetFinalPathNameByHandle(handle, path, (uint)path.Capacity, 0);
-        if (length >= path.Capacity && length <= 32768) {
-            path.EnsureCapacity((int)length + 1);
-            length = GetFinalPathNameByHandle(handle, path, (uint)path.Capacity, 0);
-        }
-        if (length == 0)
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not verify the final digest path.");
-        if (length >= path.Capacity)
-            throw new IOException("The final digest path is too long.");
-        return path.ToString();
-    }
-
-    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    private static extern SafeFileHandle OpenDirectory(string path, uint access, FileShare share, IntPtr security, FileMode disposition, uint flags, IntPtr template);
-
-    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    private static extern uint GetFinalPathNameByHandle(SafeFileHandle handle, StringBuilder path, uint capacity, uint flags);
 }
