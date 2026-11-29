@@ -68,21 +68,27 @@ public sealed class BridgeDocumentWireTests {
         var request = RequestFor(document);
         var sibling = ui.Application.NewProjectDocument(UnitSystem.Imperial);
         try {
-            // Revit gives new projects distinct draft keys. Change only the sibling's tracked key
-            // to create the collision while keeping the live SDK resolver and both Revit wrappers.
+            // Revit gives new projects distinct draft keys. Inject the collision in the native
+            // tracker across the SDK load context, keeping both Revit wrappers and the real gate.
             var lookup = (Delegate)AppDomain.CurrentDomain.GetData("Pe.Revit.Loader.DocumentKeyByOpenId.v1")!;
-            var tracker = lookup.Target!.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                .Select(field => field.GetValue(lookup.Target)).OfType<DocumentTracker>().Single();
-            var tracked = tracker.Track(sibling);
-            var key = tracked.Key;
-            var setKey = typeof(TrackedDocument).GetProperty(nameof(TrackedDocument.Key))!;
-            setKey.SetValue(tracked, new DocumentKey(request.TargetDocumentKey!));
+            var tracker = lookup.Target!.GetType().GetField("tracker", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+                .GetValue(lookup.Target)!;
+            var track = tracker.GetType().GetMethod(nameof(DocumentTracker.Track))!;
+            var tracked = track.Invoke(tracker, [sibling])!;
+            var keyProperty = tracked.GetType().GetProperty(nameof(TrackedDocument.Key))!;
+            var key = keyProperty.GetValue(tracked);
+            keyProperty.SetValue(tracked, Activator.CreateInstance(keyProperty.PropertyType, request.TargetDocumentKey!));
             try {
                 Assert.That(PeDocumentIdentity.KeyOf(sibling).Value, Is.EqualTo(request.TargetDocumentKey));
+                var rows = PeDocumentIdentity.ReadSnapshot().Documents
+                    .Where(row => row.Key.Value == request.TargetDocumentKey).ToArray();
+                Assert.That(rows, Has.Length.EqualTo(2));
+                Assert.That(rows.Select(row => BridgeAgent.ProjectFence(row.Fence)),
+                    Does.Contain(request.TargetDocumentFence));
                 AssertRefusal(() => Begin(request), "ambiguous");
                 Assert.That(OpAttempt.Observe(request.RequestId), Is.TypeOf<OpAttempt.ObservationAbsent>());
             } finally {
-                setKey.SetValue(tracked, key);
+                keyProperty.SetValue(tracked, key);
             }
         } finally {
             if (OpAttempt.Observe(request.RequestId) is OpAttempt.ObservationFound)
@@ -180,6 +186,9 @@ public sealed class BridgeDocumentWireTests {
         try {
             document.SaveAs(path);
             request = RequestFor(document);
+            var hostCut = PeDocumentIdentity.ReadSnapshot().Documents
+                .Single(row => row.Key.Value == request.TargetDocumentKey);
+            Assert.That(BridgeAgent.ProjectFence(hostCut.Fence), Is.EqualTo(request.TargetDocumentFence));
             document.Close(false);
             document = ui.Application.OpenDocumentFile(path);
             var replacement = RequestFor(document);
