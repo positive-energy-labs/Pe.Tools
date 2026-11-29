@@ -49,6 +49,42 @@ import { projectShellTimeline } from "../src/reads/shell-timeline.ts";
 import { sessionRows, ThreadView } from "../src/engine/view.ts";
 import { ShellFrame, ThreadFrame } from "../src/engine/wire.ts";
 
+effectTest("the model catalog omits ultracode and keeps other traits", () =>
+  Effect.sync(() => {
+    const frame = {
+      instanceId: "fixture",
+      displayName: "Fixture",
+      enabled: true,
+      models: [
+        {
+          slug: "fixture-model",
+          name: "Fixture model",
+          capabilities: {
+            optionDescriptors: [
+              { id: "UltraCode", label: "Ultracode", type: "boolean", currentValue: true },
+              { id: "fast", label: "Fast", type: "boolean", currentValue: true },
+            ],
+          },
+        },
+      ],
+    } as const;
+    expect(Engine.catalogModels([frame])).toEqual([
+      {
+        instanceId: "fixture",
+        provider: "Fixture",
+        model: "fixture-model",
+        label: "Fixture model",
+        enabled: true,
+        traits: [{ id: "fast", label: "Fast", kind: "boolean", defaultValue: true }],
+      },
+    ]);
+    expect(Engine.catalogModels([frame], true)[0]?.traits?.[0]).toMatchObject({
+      id: "UltraCode",
+      defaultValue: true,
+    });
+  }),
+);
+
 // The published binary emitted these frames. The fixture model name is normalized.
 const chunk = Schema.Struct({
   _tag: Schema.Literal("Chunk"),
