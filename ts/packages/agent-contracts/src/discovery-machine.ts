@@ -100,8 +100,6 @@ function boundedSession(
                     request: {
                       read: "holdings",
                       section: "elements",
-                      session: { pid: session.row.process.pid },
-                      processStartUtc: session.row.process.processStartUtc,
                       key,
                       limit: 50,
                     },

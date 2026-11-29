@@ -65,38 +65,18 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
       "holdings.documents-unavailable",
       "Open-document observation is unread or failed.",
     );
-  const matches = sessions.filter(({ row }) =>
-    "id" in request.session
-      ? "id" in row && row.id === request.session.id
-      : "process" in row && row.process?.pid === request.session.pid,
-  );
-  if (matches.length !== 1)
-    return refuse("holdings.session-missing", "The exact session is not available.");
-  const session = matches[0]!;
+  const held = open[0];
+  if (!held)
+    return refuse("holdings.document-missing", "This document has no open SDK roster row.");
+  const session = held.session;
   const row = session.row;
-  if (
-    !("process" in row) ||
-    !row.process ||
-    row.process.processStartUtc !== request.processStartUtc
-  )
-    return refuse("holdings.incarnation-mismatch", "The process incarnation changed.");
+  const process = current.find((candidate) => candidate.session === session)?.process;
+  if (!process) return refuse("holdings.session-missing", "The document has no observed process.");
   if (row.execution?.allowed !== true)
     return refuse(
       "holdings.foreign-runtime",
       row.execution?.detail ?? "Runtime ownership is not verified.",
     );
-  if (
-    !session.documentsLeg.observedAtUtc ||
-    session.documentsLeg.error ||
-    session.documents === null
-  )
-    return refuse(
-      "holdings.documents-unavailable",
-      "Open-document observation is unread or failed.",
-    );
-  const held = open[0];
-  if (!held || held.session !== session)
-    return refuse("holdings.document-missing", "This document is not open in the named session.");
   const openId = held.document.openId;
   if (!session.holdingsLeg.observedAtUtc || session.holdingsLeg.error || session.holdings === null)
     return refuse(
@@ -118,8 +98,9 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
   const digest = createHash("sha256")
     .update(
       JSON.stringify({
-        process: row.process,
+        process,
         key: request.key,
+        openId,
         facts,
         elements: ordered,
         worksets: sortedWorksets,
@@ -152,8 +133,8 @@ export function readHoldings(machine: Machine, request: HoldingsReading): Holdin
   const next = offset + rows.length;
   return {
     state: "ok" as const,
-    process: row.process,
-    session: request.session,
+    process,
+    session: "id" in row ? { id: row.id } : { pid: process.pid },
     key: request.key,
     title: document.title,
     observedAtUtc: session.holdingsLeg.observedAtUtc,

@@ -13,6 +13,7 @@ import { holdingsReadingSchema, discoveryMachine } from "@pe/agent-contracts";
 import { readHoldings } from "../src/holdings-reading.ts";
 
 const held = fixtureDocumentKey("C:/Fixture.rvt");
+const processStartUtc = "2026-10-12T12:00:00.000Z";
 function fixture(count = 7) {
   const machine = machineFixture([{ session: "s1", documents: null }]);
   const session = machine.revit.sessions![0]!;
@@ -68,8 +69,6 @@ function fixture(count = 7) {
   const request = holdingsReadingSchema.parse({
     kind: "sdk",
     read: "holdings",
-    session: { pid: 1 },
-    processStartUtc: "2026-10-12T12:00:00.000Z",
     key: held,
     limit: 3,
   });
@@ -78,8 +77,15 @@ function fixture(count = 7) {
 test("holdings refuses a duplicate key in a different process", () => {
   const { machine, session, request } = fixture();
   const other = machineFixture([{ session: "s2", documents: null }]).revit.sessions![0]!;
-  Object.assign(other, { documents: session.documents, documentsLeg: session.documentsLeg });
-  Object.assign(other.row, { process: { pid: 2, processStartUtc: request.processStartUtc } });
+  Object.assign(other, {
+    documents: session.documents!.map((row) => ({
+      ...row,
+      openId: "o2",
+      fence: fixtureFence({ incarnationId: "other-process", openId: "o2" }),
+    })),
+    documentsLeg: session.documentsLeg,
+  });
+  Object.assign(other.row, { process: { pid: 2, processStartUtc } });
   Object.assign(machine.revit, { sessions: [session, other] });
   expect(readHoldings(machine, request)).toMatchObject({ state: "refused", code: "ambiguous" });
 });
@@ -89,7 +95,7 @@ test.each([true, false])(
   (duplicate) => {
     const { machine, session, request } = fixture();
     const other = machineFixture([{ session: "s2", documents: null }]).revit.sessions![0]!;
-    Object.assign(other.row, { process: { pid: 2, processStartUtc: request.processStartUtc } });
+    Object.assign(other.row, { process: { pid: 2, processStartUtc } });
     Object.assign(other, {
       documents: null,
       documentsLeg: { ...session.documentsLeg, error: "probe failed" },
@@ -123,12 +129,14 @@ test("exact holdings pages cover every element once, survive observation ticks a
   expect(readHoldings(f.machine, { ...f.request, cursor: first.nextCursor! })).toMatchObject({
     code: "holdings.stale-cursor",
   });
-  for (const request of [
-    { ...f.request, session: { pid: 2 } },
-    { ...f.request, key: fixtureDocumentKey("wrong") },
-    { ...f.request, processStartUtc: "2026-10-12T13:00:00.000Z" },
-  ])
-    expect(readHoldings(f.machine, request).state).toBe("refused");
+  expect(readHoldings(f.machine, { ...f.request, key: fixtureDocumentKey("wrong") }).state).toBe(
+    "refused",
+  );
+  Object.assign(f.session.row, { process: { pid: 2, processStartUtc } });
+  expect(readHoldings(f.machine, f.request)).toMatchObject({ state: "ok", process: { pid: 2 } });
+  expect(readHoldings(f.machine, { ...f.request, cursor: first.nextCursor! })).toMatchObject({
+    code: "holdings.stale-cursor",
+  });
   Object.assign(f.session, { holdings: null });
   expect(readHoldings(f.machine, f.request)).toMatchObject({ code: "holdings.unavailable" });
 });
@@ -142,8 +150,6 @@ test("existing Instances HTTP reading pages exact holdings and refuses a wrong d
   const request = async (changes: Record<string, string> = {}) => {
     const query = new URLSearchParams({
       read: "holdings",
-      session: JSON.stringify({ pid: 1 }),
-      processStartUtc: f.request.processStartUtc,
       key: held,
       limit: "3",
       section: "elements",

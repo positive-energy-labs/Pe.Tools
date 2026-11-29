@@ -427,9 +427,6 @@ test("SDK HTTP versions ignore session/document/holdings sampling and request id
     hostResourceObserver(undefined, undefined, undefined, undefined, undefined, owner),
   );
   try {
-    const firstSession = seed.revit.sessions![0]!.row;
-    if (!("process" in firstSession) || !firstSession.process)
-      throw Error("Fixture needs a process");
     for (const name of [
       "sessions-observation",
       "sessions-request",
@@ -447,8 +444,6 @@ test("SDK HTTP versions ignore session/document/holdings sampling and request id
               kind: "sdk" as const,
               read: "holdings" as const,
               section: "worksets" as const,
-              session: { id: "sdk-0" },
-              processStartUtc: firstSession.process.processStartUtc,
               key: fixtureDocumentKey("model"),
               limit: 50,
             }
