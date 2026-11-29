@@ -36,7 +36,7 @@ const CLAUDE_TOOLS = [
   "Monitor",
   "SendMessage",
   // No plan mode (owner ruling 6) and no question tool (S-noask): a genuine block ends the run.
-  // Pea's own MCP is the only declared server; its resources are read through these.
+  // MCP resources are read through these.
   "ListMcpResourcesTool",
   "ReadMcpResourceTool",
   "ReadMcpResourceDirTool",
@@ -141,6 +141,9 @@ function codexProvider({ gateway, credential }: InferenceRoute) {
     'wire_api = "responses"',
   ];
 }
+
+const gatewayMcpUrl = (gateway: string) => (gateway ? `${gateway}/v1/mcp` : undefined);
+
 class ProviderHomeOccupied extends Schema.TaggedError<ProviderHomeOccupied>()(
   "ProviderHomeOccupied",
   {
@@ -175,6 +178,8 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
       message: "T3's Pea registration requires a dedicated Codex config.",
     });
 
+  const codexGatewayMcp = gatewayMcpUrl(input.codex.gateway);
+  const claudeGatewayMcp = gatewayMcpUrl(input.claude.gateway);
   const toml = [
     header,
     `developer_instructions = ${JSON.stringify(peaAgentInstructions)}`,
@@ -196,6 +201,9 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
       ([name, value]) => `${name} = ${JSON.stringify(value)}`,
     ),
     "",
+    ...(codexGatewayMcp
+      ? ["[mcp_servers.gateway]", `url = ${JSON.stringify(codexGatewayMcp)}`, ""]
+      : []),
   ].join("\n");
   const claudeMcp = {
     mcpServers: {
@@ -205,6 +213,7 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
         args: pea.args,
         env: { ...env, [T3_PROVIDER_VARIABLE]: "claude" },
       },
+      ...(claudeGatewayMcp ? { gateway: { type: "http", url: claudeGatewayMcp } } : {}),
     },
   };
   const claudePolicy = {

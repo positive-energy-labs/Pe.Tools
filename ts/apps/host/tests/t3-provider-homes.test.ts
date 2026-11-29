@@ -59,12 +59,13 @@ effectTest(
       vi.stubEnv(T3_CONTEXT_SECRET_VARIABLE, "t3-exchange-value");
       try {
         const claude = yield* registerT3ProviderHomes(options);
-        const files = yield* Effect.all([
+        const readHomes = Effect.all([
           fs.readFileString(join(codexHome, "config.toml")),
           fs.readFileString(join(claudeHome, "pea-mcp.json")),
           fs.readFileString(join(claudeHome, "pea-settings.json")),
           fs.readFileString(join(claudeHome, "pea-posture.txt")),
         ]);
+        const files = yield* readHomes;
         const [codex, mcp, settings, claudePosture] = files;
         expect(codex!.split("\n\n")[0]).toContain(
           `\ndeveloper_instructions = ${JSON.stringify(peaAgentInstructions)}`,
@@ -77,6 +78,10 @@ effectTest(
           `--append-system-prompt-file ${JSON.stringify(join(claudeHome, "pea-posture.txt"))}`,
         );
         expect(codex).toContain("[mcp_servers.pea]");
+        expect(codex!.match(/^\[mcp_servers\..+\]$/gm)).toEqual([
+          "[mcp_servers.pea]",
+          "[mcp_servers.pea.env]",
+        ]);
         const shellPolicy = codex!.split("[shell_environment_policy]")[1]!.split("\n[")[0]!;
         const excluded: string[] = JSON.parse(shellPolicy.match(/^exclude = (.+)$/m)![1]!);
         expect(excluded.some((glob) => matchesGlob(PE_AGENT_SHELL_VARIABLE, glob))).toBe(false);
@@ -88,6 +93,7 @@ effectTest(
         expect(JSON.parse(mcp!)).toMatchObject({
           mcpServers: { pea: { type: "stdio", env: { [T3_PROVIDER_VARIABLE]: "claude" } } },
         });
+        expect(Object.keys(JSON.parse(mcp!).mcpServers)).toEqual(["pea"]);
         expect(JSON.parse(settings!)).toEqual({
           ...claudeProviderPolicy.settings,
           env: claudeProviderPolicy.env,
@@ -102,8 +108,6 @@ effectTest(
           /firm-openai-value|firm-anthropic-value|t3-exchange-value/,
         );
         expect(files.join("\n")).not.toContain(HOST_CONTEXT_VARIABLE);
-        yield* registerT3ProviderHomes(options);
-        expect(yield* fs.readFileString(join(codexHome, "config.toml"))).toBe(codex);
         const gateway = "https://aperture.example.test";
         for (const [credential, path, key, auth] of [
           ["firm-key", "/v1", false, false],
@@ -119,6 +123,15 @@ effectTest(
           expect(config).toContain(`base_url = "${gateway}${path}"`);
           expect(config.includes('env_key = "OPENAI_API_KEY"')).toBe(key);
           expect(config).toContain(`requires_openai_auth = ${auth}`);
+          expect(config).toContain("[mcp_servers.pea]");
+          expect(config.split("\n[mcp_servers.gateway]\n")[1]).toBe(`url = "${gateway}/v1/mcp"\n`);
+          const gatewayManifest = yield* fs.readFileString(join(claudeHome, "pea-mcp.json"));
+          expect(JSON.parse(gatewayManifest)).toEqual({
+            mcpServers: {
+              ...JSON.parse(mcp!).mcpServers,
+              gateway: { type: "http", url: `${gateway}/v1/mcp` },
+            },
+          });
           const claudeSettings = yield* fs.readFileString(join(claudeHome, "pea-settings.json"));
           expect(JSON.parse(claudeSettings).env).toEqual({
             ...claudeProviderPolicy.env,
@@ -126,6 +139,8 @@ effectTest(
             ...(auth ? { ANTHROPIC_API_KEY: "" } : {}),
           });
         }
+        expect(yield* registerT3ProviderHomes(options)).toEqual(claude);
+        expect(yield* readHomes).toEqual(files);
         yield* fs.writeFileString(join(codexHome, "config.toml"), "# personal config\n");
         expect(yield* Effect.result(registerT3ProviderHomes(options))).toMatchObject({
           _tag: "Failure",
