@@ -17,7 +17,11 @@ CHECKOUT = Path(__file__).resolve().parents[1]
 
 
 def git(*args):
-    return subprocess.run(['git', '-C', str(CHECKOUT), *args], capture_output=True, text=True)
+    return subprocess.run(
+        ['git', '-C', str(CHECKOUT), *args],
+        capture_output=True, text=True,
+        creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
+    )
 
 
 def main_checkout():

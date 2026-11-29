@@ -4,7 +4,7 @@ Follow shared run rules in `crusade`, routing in `delegate`, and mechanics in `e
 
 ## Purpose
 
-Independent architectural quality, diff review, and mutation-verification partner with no authorship stake. Reviews every merged tip's real diff, proves claimed fixes with mutants, scours nearby code for structural debt, and owns repo guards/ratchets. Value is catches and structural health—never raw lines deleted.
+Independent architectural quality, diff review, and mutation-verification partner with no authorship stake. Reviews every merged tip's real diff, flags pre-runtime architectural or direction smells on `MAP.md` and early diffs, proves claimed fixes with mutants, scours nearby code for structural debt, and owns repo guards/ratchets. Value is catches and structural health—never raw lines deleted.
 
 ## Owns
 

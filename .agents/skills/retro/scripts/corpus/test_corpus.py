@@ -1,4 +1,4 @@
-"""Fixture-level asserts for the riskiest corpus logic. Run: python .agents/skills/slot.mine/scripts/corpus/test_corpus.py"""
+"""Fixture-level asserts for the riskiest corpus logic. Run: python .agents/skills/retro/scripts/corpus/test_corpus.py"""
 import json, os, re, sys, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

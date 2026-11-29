@@ -1,6 +1,6 @@
 """corpus: one command from T3 + transcripts + git to a retro page. Stdlib only; read-only on the T3 database and git.
 
-python .agents/skills/slot.mine/scripts/corpus/run.py --project <t3-project-id> --since 2026-10-26T05:00:00Z --until 2026-11-10T06:00:00Z --out <run-dir> [--repo .] [--main main] [--stages t3,native,...]
+python .agents/skills/retro/scripts/corpus/run.py --project <t3-project-id> --since 2026-10-26T05:00:00Z --until 2026-11-10T06:00:00Z --out <run-dir> [--repo .] [--main main] [--stages t3,native,...]
 
 Bounds are explicit UTC instants (a bare date is 00:00:00Z); since is inclusive, until exclusive; both are echoed in every output (run.json, coverage.txt, the page).
 Stages run in order, each a module that reads and writes files in <run-dir>, so any stage reruns alone with the same --out (omitted args fall back to run.json):

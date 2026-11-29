@@ -1,7 +1,6 @@
 ---
 name: crusade
-description: Run an autonomous multi-role campaign or closed-loop wave run across many agents. Trigger on "crusade", "control", "campaign", "run the waves", "drive the agents", "overnight", "run this while I sleep", "set a loop on", or "goal loop". Explicit opt-in only—use `delegate` for normal interactive delegation.
-disable-model-invocation: true
+description: Run an autonomous multi-role campaign or closed-loop wave run across many agents. Trigger on "crusade", "control", "campaign", "run the waves", "drive the agents", "overnight", "run this while I sleep", "set a loop on", or "goal loop". Use `delegate` for normal interactive delegation.
 argument-hint: "Which map/plant, which standing roles or sensor, and what limits hold?"
 scope: general
 ---
@@ -24,15 +23,15 @@ Passed by absolute path in every brief (see `## This repo` for location):
 - `base.sha` — frozen plan SHA (anchor for `pulse.py` and `cycle.py`)
 - `OWNER-QUEUE.md` — standalone owner items (`decision`, `default taken`, `cost of waiting`, `time to answer`)
 - `BACKLOG.md` — one line per fault: `- [open|fixing|fixed|owed?|owed] <id> <role> <sha> <path:line or row>: <what was seen + evidence>`
-- `ROWS.md` — two headings read by `cycle.py` / `cadence.py`:
-  - `## Test rows` — slice falsifiers backed by automated tests; stamped `PROVEN`/`FALSIFIED` by `integrator`'s suite, never driven.
+- `ROWS.md` — two headings read by `cycle.py` / `cadence.py` (every stamp names `PROVEN|FALSIFIED|UNPROVEN`, lane, exact SHA, command/journey, and observed result):
+  - `## Test rows` — slice falsifiers backed by automated tests; stamped by `integrator`'s suite, never driven.
   - `## Journey rows` — critical user journeys driven by `driver` at an exact SHA; names its own route folders. A later tip carries the stamp unless its diff touches those folders (tests, fixtures, docs, and generated files never void a journey row).
 - `cycle/<n>.md`, `wave/<n>.md`, `integrator.md`, `purger.md`, `last-read/<role>.sha`, `wake.id`
 
 ## Waves, writers, and landing
 
-- **Stance table at launch:** Before launching partners, `root` computes one table from `delegate` + `meter.py` (every standing role + child tier: model, effort, cost mode `mixture|indulgent|conserve`, knowledge mode `continuation|cold|rebuttal`) for owner approval.
-- **Map lines:** `Wave: <n> <branches>`, `Wave-Status: <n> ACTIVE|CLOSED`, and `Estimate: <branch> <hours>h <lines>L <sign>` (`-` shrink, `+` grow, `0` neutral).
+- **Stance table at launch:** Before launching partners, `root` computes one compact staffing table from `delegate` + `meter.py` (each standing role + child tier: model, effort ≤ `high`, and why) for owner approval.
+- **Map lines:** `Wave: <n> <branches>`, `Wave-Status: <n> ACTIVE|CLOSED`, and `Estimate: <branch> <hours>h <lines>L <sign>` (`-` shrink, `+` grow, `0` neutral; calibrate later waves from `wave/<n>.md` actuals, and never drop data-integrity guards to chase a `-` line target).
 - **Parallel writers by default:** Up to 8 writers per wave on disjoint file sets, each in its own worktree cut from `crusade/<run>`. Share cross-slice contracts verbatim in every affected brief.
 - **Writer proof bar:** Typecheck + touched tests (plus tests/guards of importers on deletes/renames). No full suites, no mutants. Brief sets time/line box (`2×` estimated hours). Report must include commit SHA + last test output, plus concise structured receipt (`Outcome`, `Did`, `Ran -> saw`, `Not verified`, `Blocked`, `Where`). Never cherry-pick.
 - **Driven-fix bar:** A fix brief for a driver finding names the journey command, repo guards, and finished user-visible state. Writer proves the journey red at base and green on fix before handing off.
@@ -50,6 +49,6 @@ For signature-driven campaigns without full 5-role staffing, freeze a declaratio
 
 ## This repo
 
-- Standing charters live in `.agents/roles/` (`root`, `implementor`, `integrator`, `driver`, `purger`).
+- Standing charters live in `.agents/roles/` (`root`, `implementor`, `integrator`, `driver`, `purger`). Default role staffing: `root`/`implementor`/`purger` on Opus or Neon; `driver`/`integrator` on Sol (`medium`–`high`, capped at `high`).
 - Run directories live under `.artifacts/runs/<run>-<yyyymmdd>/`; remove worktrees/scratch dirs with `python tools/clean.py <path>`.
 - Runbook mechanics (Revit custody, `machine.py` admission, `tools/acceptance.py`) live in `execute`; run scripts (`cycle.py`, `pulse.py`, `cadence.py`) live in `retro`; model routing and `meter.py` live in `delegate`.

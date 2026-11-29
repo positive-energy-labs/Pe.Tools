@@ -24,7 +24,7 @@ Pe.Tools has custom Revit, host, browser, and memory-admission tooling. Always v
 | Pea and host ops | `pea` (verify checkout and host URL first) |
 | Browser proof | `pea browser` (`@pe/browser`); harness preview only to show the user a page |
 
-**Subagents:** Always through T3 `delegate_task` if available (`delegate` owns model and effort routing.)
+**Subagents:** Always through T3 `delegate_task` if available (`mode: "async"` default; `mode: "wait"` only when blocking the current turn). Rely on completion wakes—never poll (`delegate` owns model and effort routing).
 
 ## Proof lanes
 

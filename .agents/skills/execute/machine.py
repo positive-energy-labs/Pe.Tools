@@ -79,7 +79,11 @@ def free_gib():
 def processes():
     script = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine,"
               "WorkingSetSize,@{n='Created';e={$_.CreationDate.ToUniversalTime().ToString('o')}} | ConvertTo-Json -Compress")
-    out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, encoding="utf-8").stdout
+    out = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True, encoding="utf-8",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    ).stdout
     rows = json.loads(out or "[]", strict=False)  # PS 5.1 ConvertTo-Json leaves raw newlines from multi-line command lines
     now = dt.datetime.now(dt.timezone.utc)
     result = []
@@ -223,7 +227,11 @@ def stop(pids):
             rc = 3
             continue
         # Build servers too: `dotnet build-server shutdown` stops every server on the machine, not this pid.
-        res = subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, text=True)
+        res = subprocess.run(
+            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            capture_output=True, text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
         how = "taskkill /T /F"
         ok = res.returncode == 0
         receipt = {"at": dt.datetime.now(dt.timezone.utc).isoformat(), "caller": caller, "pid": pid, "kind": p["kind"],

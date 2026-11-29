@@ -1,6 +1,6 @@
 """render.py: re-render <run-dir>/retro.html from the run's artifacts plus optional roles, without rerunning the pipeline.
 
-python .agents/skills/slot.mine/scripts/corpus/render.py --run <run-dir> [--roles roles.json] [--seed 7] [--samples-per-group 3] [--out retro.html]
+python .agents/skills/retro/scripts/corpus/render.py --run <run-dir> [--roles roles.json] [--seed 7] [--samples-per-group 3] [--out retro.html]
 
 Reads: run.json lanes.json epochs.json threads.json events.jsonl coverage.json commits.json native_summary.json survival.json (+ roles).
 Writes: retro.html (page.template.html with two JSON blocks substituted: id="retro-data", id="retro-roles") and samples.jsonl (drawn again with the roles).

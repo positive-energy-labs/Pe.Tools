@@ -53,8 +53,8 @@ Rules: every `evidence` must be traceable to a timestamp in the shard. Do not in
 ## Merge into roles.json
 
 ```
-python .agents/skills/slot.mine/scripts/corpus/merge_labels.py --out <run-dir>/roles.json --epochs <run-dir>/epochs.json <batch>.jsonl ...
-python .agents/skills/slot.mine/scripts/corpus/render.py --run <run-dir> --roles <run-dir>/roles.json
+python .agents/skills/retro/scripts/corpus/merge_labels.py --out <run-dir>/roles.json --epochs <run-dir>/epochs.json <batch>.jsonl ...
+python .agents/skills/retro/scripts/corpus/render.py --run <run-dir> --roles <run-dir>/roles.json
 ```
 
 `roles.json` is `{ "<lane short id>": { "<epoch n as a string>": "<role>", "*": "<optional lane default>" } }`; a lane or epoch absent from it renders as unlabelled grey. `merge_labels.py` writes `roles.detail.json` beside it (evidence, secondary, confidence, switch, lane summary), which the epoch side panel shows. A later batch overrides an earlier one for the same lane and epoch and the override is printed; a lane or epoch the run does not have is dropped and printed. Epoch numbers belong to one run: after a rerun that changes epochs, carry labels with `--remap-roles <old roles.json> --remap-from <old epochs.json> --epochs <new epochs.json>` instead of relabelling.

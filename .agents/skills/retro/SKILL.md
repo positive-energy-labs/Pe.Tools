@@ -8,7 +8,7 @@ scope: repo
 
 Measure what actually happened, pair it with what felt wrong, and turn systemic signals into durable fixes—starting at the lowest level of the Strength Ladder (types, guards, tooling) and reaching for prompt/skill edits last.
 
-**Never edit skills or prompts from inside the thread that did the work.** Meta-reflection inside an active work context overfits to one turn and adds ceremony. Land code, guard, and tooling fixes directly; when skills themselves need pruning or rewriting, bring the retro signals into a fresh thread.
+**Never edit skills or prompts from inside the thread that did the work (unless the owner explicitly asks).** Meta-reflection inside an active work context overfits to one turn and adds ceremony. Land code, guard, and tooling fixes directly; when skills themselves need pruning or rewriting, bring the retro signals into a fresh thread.
 
 ## Scripts (`.agents/skills/retro/scripts/`)
 
@@ -37,10 +37,6 @@ Measure what actually happened, pair it with what felt wrong, and turn systemic 
 ## Analysis & turning signals into fixes
 
 - **No blame, name the mechanism.** Pair what the owner felt with what the instruments measured. A feeling without measurement is a lead; a measurement without pain is a gauge.
-- **Rank findings by Strength Ladder level (lowest first):**
-  1. **Code / types / architecture** (make the failure impossible)
-  2. **Guards / tests / ratchets / tooling** (catch or automate it mechanically)
-  3. **Process / role boundary** (`crusade` or workflow change)
-  4. **Prompt / skill edit** (last resort—propose for a fresh thread)
+- **Rank findings lowest-first on `AGENTS.md`'s Strength Ladder** (Delete → types/schemas → codegen/guards/ratchets → tooling/harness → prose/skills last). Check thread briefs for confounding steering before attributing an outcome to skills or tooling.
 - **Present findings in chat** (compact, anchored to thread/turn/item IDs and exact commands): 2-sentence outcome, frozen scope, code pulse + where hours/cost went, ranked systemic findings table (`mechanism | cost | anchor | ladder level | proposed fix`), copy/don't-copy contrast from the good run, and open questions.
 - **Route fixes cleanly:** Land approved code/guard/tooling fixes, file durable verdicts in `docs`, or hand off skill-pruning proposals to a fresh thread.

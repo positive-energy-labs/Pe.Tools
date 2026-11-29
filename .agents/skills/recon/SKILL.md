@@ -45,4 +45,4 @@ Give each area one reader agent. Each reader writes its own file and returns a s
 
 ## Stop
 
-Stop when the census index has no unexplained unread first-party assembly, and every claim is stamped. A decompile read is `PROVEN[static decompile, ...]`, never runtime proof.
+Stop when the census index has no unexplained unread first-party assembly, and every claim names its exact evidence source. A decompile read establishes what shipped code says (static decompile), never runtime proof.

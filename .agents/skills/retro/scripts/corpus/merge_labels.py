@@ -1,7 +1,7 @@
 """merge_labels.py: merge labelled JSONL batches (see label_brief.md) into roles.json, the file render.py consumes.
 
-python .agents/skills/slot.mine/scripts/corpus/merge_labels.py --out <run-dir>/roles.json [--into old/roles.json] [--epochs <run-dir>/epochs.json] batch1.jsonl batch2.jsonl ...
-python .agents/skills/slot.mine/scripts/corpus/merge_labels.py --out <run-dir>/roles.json --remap-roles old/roles.json --remap-from old/epochs.json --epochs <run-dir>/epochs.json
+python .agents/skills/retro/scripts/corpus/merge_labels.py --out <run-dir>/roles.json [--into old/roles.json] [--epochs <run-dir>/epochs.json] batch1.jsonl batch2.jsonl ...
+python .agents/skills/retro/scripts/corpus/merge_labels.py --out <run-dir>/roles.json --remap-roles old/roles.json --remap-from old/epochs.json --epochs <run-dir>/epochs.json
 
 roles.json (exactly what render.py reads):  { "<lane short id>": { "<epoch n>": "<role>", "*": "<optional default role for the lane>" } }
 roles.detail.json (written beside it, shown in the epoch panel):  { "<short>": { "<n>": {role, secondary, confidence, evidence, evidence_ts, switch, switch_ts},

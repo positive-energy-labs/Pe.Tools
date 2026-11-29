@@ -33,6 +33,10 @@ RETIRED = re.compile(
     r'`(index|reflect|prove|purge|diagnose|teach|tune|relay|mine|control'
     r'|triangulate|demiurge|goal|research|write|ground|realy)`'
 )
+# Retired kind-prefixed directory paths that must not linger in scripts or satellites.
+STALE_DIR_PREFIX = re.compile(r'\.agents/skills/(?:root|lens|loop|pass|slot)\.[a-z0-9-]+')
+# Retired user-facing trigger words that must still route to some live skill's description.
+REQUIRED_ROUTED_TRIGGERS = ('handoff', 'purge', 'prune', 'prove', 'teach')
 SLASH = re.compile(r'["`]/([a-z][a-z0-9-]*)["`]')
 SLASH_OK = {'usage', 'tmp'}
 
@@ -126,11 +130,15 @@ def main():
             if m and not m.group(2).startswith(('"', "'")) and ': ' in m.group(2):
                 fail(name, 'frontmatter %s: has unquoted ": "; quote the value' % m.group(1))
 
-    # 3. Unique trigger phrases
+    # 3. Unique trigger phrases + required retired-word routing
     for phrase, names in sorted(owners.items()):
         uniq = sorted(set(names))
         if len(uniq) > 1:
             fail('triggers', '%r is claimed by %s' % (phrase, ', '.join(uniq)))
+    all_descs = ' '.join(field(frontmatter(t) or '', 'description') or '' for t in skills.values()).lower()
+    for word in REQUIRED_ROUTED_TRIGGERS:
+        if word not in all_descs:
+            fail('triggers', 'retired trigger word %r no longer routes to any live skill description' % word)
 
     # 4. Portability & composability checks
     all_names = set(skills.keys())
@@ -172,6 +180,15 @@ def main():
             fail(where, 'references retired skill `%s`' % m)
         for m in sorted(set(SLASH.findall(b)) - all_names - SLASH_OK):
             fail(where, 'slash command /%s names no skill' % m)
+    for root_dir, subdirs, files in os.walk(HERE):
+        subdirs[:] = [d for d in subdirs if d not in ('__pycache__', 'corpus') or root_dir.endswith('scripts')]
+        for fn in files:
+            if not fn.endswith(('.md', '.py')) or fn in ('LEDGER.md', 'check.py'):
+                continue
+            fp = os.path.join(root_dir, fn)
+            rel = os.path.relpath(fp, HERE).replace('\\', '/')
+            for m in sorted(set(STALE_DIR_PREFIX.findall(read(fp)))):
+                fail(rel, 'stale prefixed skill path %s' % m)
 
     # 6. Project `scope: core` skills into Pea's bundled core-skills.generated.ts
     core_list = [(n, skills[n]) for n in sorted(core_names)]

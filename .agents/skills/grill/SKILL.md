@@ -12,10 +12,10 @@ Decisions belong to the user; facts belong to you. Surface hidden assumptions, e
 
 - **Answer first.** If the user asked a question, answer it before asking yours.
 - **Inspect in the same turn.** Look up observable facts immediately instead of turning lookups into questions.
-- **Ask the whole current frontier at once.** Group every open decision whose prerequisites are settled into a short numbered list, each with your recommendation, so the user can reply quickly (`1. B, 2. yes`). Save dependent follow-ups for the next round.
+- **Ask the whole current frontier inline at once.** Group every open decision whose prerequisites are settled into a short numbered list in chat (never a blocking question UI), each with your recommendation and what to inspect if relevant, so the user can reply quickly (`1. B, 2. yes`). Save dependent follow-ups for the next round.
 - **Name fuzzy concepts.** Two words for one thing, or one word carrying two meanings, is an open question—pin it down early.
 - **Stress-test before closing.** Test at least one concrete edge case against current reality. Surface contradictions with existing behavior or earlier answers instead of quietly absorbing them.
-- **Read back and stop.** Briefly restate the settled verdicts as you understood them before acting. Stop once nothing material is silently assumed and the user confirms.
+- **Read back and stop—or proceed on reversible defaults if unattended.** Briefly restate settled verdicts before acting, and stop once nothing material is silently assumed and the user confirms. If the user stepped away or asked you to work autonomously, take reversible defaults, record them clearly, and keep moving.
 
 Format each question cleanly so it is easy to scan and answer:
 

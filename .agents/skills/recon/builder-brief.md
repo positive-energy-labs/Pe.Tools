@@ -21,5 +21,5 @@ You are a CLEAN-ROOM implementer in the Pe.Tools repo (C# Revit add-in tooling).
 - Compile first (`dotnet build` the test project). Then only `dotnet tool run pe-revit -- test --project .\dotnet\Pe.Revit.Tests\Pe.Revit.Tests.csproj --filter "FullyQualifiedName~{FILE}" --timeout-seconds 1800 --json`, in the background. Never `dotnet test`, never touch Revit.exe, never `--attach` to someone's session. A busy or refused session is a boundary: read the message, wait, re-check with `--plan`.
 
 ## Done means
-- Every tool has a passing fresh test or an honest FALSIFIED/UNPROVEN line. Final commit on your branch; stop what you started.
-- Reply under 60 lines: branch and head SHA; tool → PROVEN[fresh, test, sha, date] / FALSIFIED[what broke] / UNPROVEN[why]; every ambiguity you decided; deviations from the spec; files touched.
+- Every tool has a passing fresh Revit test or an honest failure/unverified note. Final commit on your branch; stop what you started.
+- Reply under 60 lines: branch and head SHA; per-tool status (passing fresh test + SHA/date, failed + cause, or unverified + why); every ambiguity you decided; deviations from the spec; files touched.
