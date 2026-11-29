@@ -53,12 +53,14 @@ function mount({
   catalog = CATALOG,
   engine = [],
   providers = [],
+  model = instance,
 }: {
   draft?: MessageDraft;
   busy?: boolean;
   catalog?: AgentModels;
   engine?: ComposerCommands;
   providers?: unknown[];
+  model?: { instanceId: string; model: string };
 } = {}) {
   vi.stubGlobal(
     "ResizeObserver",
@@ -83,7 +85,7 @@ function mount({
     ref,
     title: "Thread",
     lineage: { root: ref },
-    model: { provider: "fixture", ...instance },
+    model: { provider: "fixture", ...model },
     runs: busy ? [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }] : [],
     delivery: busy ? { busy: true, steerBlocked: false, run } : { busy: false },
     queueHeld: false,
@@ -151,4 +153,40 @@ test("a status prefill never costs the draft: only composer commands are offered
   expect(screen.getByRole("button", { name: "Remove @Model A" })).toBeTruthy();
   expect(screen.getByText("Attachment 1")).toBeTruthy();
   expect(editor()).toMatchObject(draft);
+});
+
+test("two instances that share a name stay two engines, told apart, each with its own mark", async () => {
+  const sonnet = { provider: "Claude", model: "sonnet", label: "Claude Sonnet" };
+  const lane = (credential: string) => ({ credential, gateway: "", pending: false });
+  const { agent } = mount({
+    catalog: {
+      defaultModel: instance,
+      models: [
+        { ...sonnet, instanceId: "claude-a", enabled: false },
+        { ...sonnet, instanceId: "claude-b", enabled: true },
+      ],
+    },
+    model: { instanceId: "claude-a", model: "sonnet" },
+    providers: [
+      { id: "claude-a", mark: "claude", displayName: "Claude", inference: lane("firm-key") },
+      // A mark resolves by instance id: this one's differs from its namesake's.
+      { id: "claude-b", mark: "codex", displayName: "Claude", inference: lane("personal-key") },
+    ],
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Choose a model/ }));
+  // The unavailable current instance no longer hides the enabled one.
+  expect(
+    await screen.findByRole("option", { name: "Claude, firm key, direct", selected: true }),
+  ).toBeTruthy();
+  const other = screen.getByRole("option", { name: "Claude, your key, direct" });
+  expect(other.querySelector("[data-provider]")?.getAttribute("data-provider")).toBe("codex");
+  fireEvent.click(other);
+  const model = await screen.findByRole("option", { name: /Claude Sonnet/ });
+  expect(model.getAttribute("aria-disabled")).not.toBe("true");
+  fireEvent.click(model);
+  await waitFor(() =>
+    expect(agent.setModel).toHaveBeenCalledWith(
+      expect.objectContaining({ instanceId: "claude-b", model: "sonnet" }),
+    ),
+  );
 });

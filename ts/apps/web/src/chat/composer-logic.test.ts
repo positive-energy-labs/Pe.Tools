@@ -1,7 +1,14 @@
 import { expect, test } from "vite-plus/test";
 import { SessionRef, type AgentModels } from "@pe/agent-contracts/pea-session";
 import { commandRows, parseCommand } from "./composer-commands";
-import { choicesOf, enginesOf, laneWords, modelWord, traitRungs } from "./composer-provider";
+import {
+  choicesOf,
+  engineLabels,
+  enginesOf,
+  laneWords,
+  modelWord,
+  traitRungs,
+} from "./composer-provider";
 import { contextReading, subagentWord } from "./composer-gauges";
 
 type Row = AgentModels["models"][number];
@@ -48,26 +55,31 @@ test("a typed composer command carries its query; anything else is text for Pea"
   expect(parseCommand("model")).toBeUndefined();
 });
 
-test("engines group by the catalog's provider, one row per model, the chosen instance kept", () => {
-  const engines = enginesOf(
-    [
-      row("claude-a", "Claude", "sonnet", false),
-      row("codex", "Codex", "gpt-5.5"),
-      row("claude-b", "Claude", "sonnet"),
-      row("claude-b", "Claude", "opus"),
-    ],
-    { instanceId: "claude-a" },
-  );
-  expect(engines.map(({ name }) => name)).toEqual(["Claude", "Codex"]);
-  expect(engines[0]!.rows.map(({ instanceId, model }) => `${instanceId}/${model}`)).toEqual([
-    "claude-a/sonnet",
-    "claude-b/opus",
+test("engines are instances: a shared name never merges two, and the reader can tell them apart", () => {
+  const engines = enginesOf([
+    row("claude-a", "Claude", "sonnet", false),
+    row("codex", "Codex", "gpt-5.5"),
+    row("claude-b", "Claude", "sonnet"),
+    row("claude-b", "Claude", "opus"),
+    row("claude-b", "Claude", "opus"),
   ]);
-  // Nothing chosen on that instance: the enabled one wins.
-  expect(
-    enginesOf([row("a", "Claude", "sonnet", false), row("b", "Claude", "sonnet")])[0]!.rows[0]!
-      .instanceId,
-  ).toBe("b");
+  expect(engines.map(({ instanceId }) => instanceId)).toEqual(["claude-a", "codex", "claude-b"]);
+  expect(engines[2]!.rows.map(({ model }) => model)).toEqual(["sonnet", "opus"]);
+  const lanes: Record<string, string> = {
+    "claude-a": "firm key, gateway",
+    "claude-b": "your key, direct",
+  };
+  expect([...engineLabels(engines, (id) => lanes[id]).values()]).toEqual([
+    "Claude, firm key, gateway",
+    "Codex",
+    "Claude, your key, direct",
+  ]);
+  // The same lane on both: their place among the engines of that name.
+  expect([...engineLabels(engines, () => "own environment").values()]).toEqual([
+    "Claude 1",
+    "Codex",
+    "Claude 2",
+  ]);
 });
 
 test("the provider label drops the engine word the mark already says, and never cuts a word", () => {
