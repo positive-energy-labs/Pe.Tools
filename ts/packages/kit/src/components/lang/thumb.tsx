@@ -32,7 +32,7 @@ export function Thumb({
       {...button}
       aria-label={label}
       data-mine={mine ? "" : undefined}
-      className="flex aspect-square h-full shrink-0 cursor-pointer items-center justify-center overflow-hidden border border-line bg-transparent p-0 text-ink-2 opacity-85 hover:opacity-100 focus-visible:opacity-100 data-mine:shadow-[inset_0_-2px_0_var(--pe-commit)] [&>svg]:size-[0.9em]"
+      className="flex aspect-square h-full shrink-0 cursor-pointer items-center justify-center overflow-hidden border border-line bg-transparent p-0 text-ink-2 data-mine:shadow-[inset_0_-2px_0_var(--pe-commit)] [&>svg]:size-[0.9em]"
     >
       {src ? <img src={src} alt={label} className="h-full w-full object-cover" /> : glyph}
     </button>
