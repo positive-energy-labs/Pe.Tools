@@ -622,9 +622,11 @@ tr.dl-row[data-active] {
   width: 1.1em;
   height: 1.1em;
 }
+/* The title clips at its own line box (overflow: hidden for the ellipsis), so the wave must sit
+   inside it. Measured: 3px cut the wave at 24px rows; 1px and 2px still cut it at the tray's 20px. */
 .dl-row[data-failed] .dl-row-title {
   text-decoration: underline wavy var(--pe-caution);
-  text-underline-offset: 3px;
+  text-underline-offset: 0;
 }
 .dl-row[aria-disabled="true"] {
   color: var(--pe-ink-2);
