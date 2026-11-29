@@ -18,9 +18,22 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       Response.json({
         data: [
-          { id: "shared-model", provider: { id: "stored", requires_client_auth: false } },
-          { id: "shared-model", provider: { id: "pass-through", requires_client_auth: true } },
-          { id: "other-model" },
+          {
+            id: "shared-model",
+            supported_endpoints: ["/v1/responses"],
+            metadata: { provider: { id: "stored", requires_client_auth: false } },
+          },
+          {
+            id: "shared-model",
+            supported_endpoints: ["/v1/responses"],
+            metadata: {
+              provider: { id: "pass-through", requires_client_auth: true },
+              locked: false,
+            },
+          },
+          { id: "locked-model", metadata: { locked: true } },
+          { id: "malformed-lock", metadata: { locked: null } },
+          { id: "other-model", supported_endpoints: "unknown", metadata: { provider: null } },
         ],
       }),
     );
@@ -57,8 +70,21 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     expect(first.gatewayModels).toEqual({
       gateway,
       models: [
-        { id: "shared-model", providerId: "stored", requiresClientAuth: false },
-        { id: "shared-model", providerId: "pass-through", requiresClientAuth: true },
+        {
+          id: "shared-model",
+          providerId: "stored",
+          requiresClientAuth: false,
+          endpoints: ["/v1/responses"],
+        },
+        {
+          id: "shared-model",
+          providerId: "pass-through",
+          requiresClientAuth: true,
+          locked: false,
+          endpoints: ["/v1/responses"],
+        },
+        { id: "locked-model", locked: true },
+        { id: "malformed-lock", locked: "malformed" },
         { id: "other-model" },
       ],
     });

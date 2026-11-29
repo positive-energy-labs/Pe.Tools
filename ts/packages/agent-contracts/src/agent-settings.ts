@@ -176,6 +176,8 @@ export const agentSettingsSnapshotSchema = Schema.Struct({
           id: Schema.NonEmptyString,
           providerId: optional(Schema.String),
           requiresClientAuth: optional(Schema.Boolean),
+          locked: optional(Schema.Union([Schema.Boolean, Schema.Literal("malformed")])),
+          endpoints: optional(Schema.Array(Schema.String)),
         }),
       ),
     }),
