@@ -1,0 +1,363 @@
+// @vitest-environment jsdom
+// The composer drawn alone over the real draft controller: a seeded draft, a session that may be
+// running, and a catalog. Each test is one review finding (2026-11-29) held shut.
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+import { RegistryContext } from "@effect/atom-react";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { DateTime } from "effect";
+import { readingKey } from "@pe/agent-contracts";
+import {
+  AssetRef,
+  SessionRef,
+  type AgentModels,
+  type ComposerCommands,
+  type MessageDraft,
+  type SessionView,
+} from "@pe/agent-contracts/pea-session";
+import { peReadings } from "../host/resource-stream";
+import { createComposer } from "#/workbench/composer-controller";
+import { useComposer } from "#/workbench/use-composer";
+import { CHAT_SEEDS } from "../design-system/chat-examples";
+import { assetCount, CaptureStrip, type ThreadAsset } from "./capture-strip";
+import { ComposerDrawing } from "./composer";
+
+const door = vi.hoisted(() => vi.fn());
+vi.mock("#/host/pe-client", () => ({ peClient: { call: door } }));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  door.mockReset();
+});
+
+const ref = SessionRef.make("thread");
+const key = { session: ref };
+const run = { thread: ref, turn: "running" };
+const doc = {
+  key: "doc:s/1",
+  kind: "document" as const,
+  title: "Model A",
+  facts: {},
+  takenAt: "2026-11-29T00:00:00Z",
+};
+const instance = { instanceId: "instance-one", model: "first-model" };
+const CATALOG: AgentModels = {
+  defaultModel: instance,
+  models: [{ ...instance, provider: "First", label: "First model", enabled: true }],
+};
+
+function mount({
+  draft = { text: "", attachments: [], context: {} },
+  busy = false,
+  catalog = CATALOG,
+  engine = [],
+  providers = [],
+  model = instance as {
+    instanceId: string;
+    model: string;
+    options?: { id: string; value: string }[];
+  },
+}: {
+  draft?: MessageDraft;
+  busy?: boolean;
+  catalog?: AgentModels;
+  engine?: ComposerCommands;
+  providers?: unknown[];
+  model?: { instanceId: string; model: string; options?: { id: string; value: string }[] };
+} = {}) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  const catalogs = new Set<(frame: { kind: "stale"; key: string }) => void>();
+  vi.spyOn(peReadings, "subscribe").mockImplementation((request, accept) => {
+    const at = readingKey(request);
+    if (request.kind === "agent-models") {
+      accept({ key: at, kind: "snapshot", value: catalog });
+      catalogs.add(accept);
+    }
+    if (request.kind === "agent-composer-commands")
+      accept({ key: at, kind: "snapshot", value: engine });
+    return () => {};
+  });
+  door.mockImplementation(async (id: string) => {
+    if (id === "agent-settings.get") return { providers };
+    throw Error(`Unexpected door ${id}`);
+  });
+  const session: SessionView = {
+    ref,
+    title: "Thread",
+    lineage: { root: ref },
+    model: { provider: "fixture", ...model },
+    runs: busy ? [{ ref: run, phase: "running", startedAt: DateTime.makeUnsafe(0) }] : [],
+    delivery: busy ? { busy: true, steerBlocked: false, run } : { busy: false },
+    queueHeld: false,
+    queue: [],
+    items: [],
+    children: [],
+    background: [],
+  };
+  const agent = {
+    send: vi.fn().mockResolvedValue({ ok: true, value: { session: ref } }),
+    setModel: vi.fn().mockResolvedValue({ ok: true, value: instance }),
+    cancel: vi.fn().mockResolvedValue({ ok: true, value: { stopped: [run] } }),
+    editQueued: vi.fn().mockResolvedValue({ ok: true, value: null }),
+    promoteQueued: vi.fn().mockResolvedValue({ ok: true, value: null }),
+  };
+  const stored = JSON.stringify({ normal: { ...draft, revision: "seed" } });
+  const controller = createComposer({
+    readSession: () => session,
+    agent,
+    assets: { stage: async () => ({ ok: true, value: AssetRef.make("staged") }) },
+    storage: { getItem: () => stored, setItem() {} },
+    onCreated() {},
+  });
+  const handle = { value: { state: "ready" as const, value: CHAT_SEEDS.attach.readings } };
+  function Box() {
+    return (
+      <ComposerDrawing
+        composer={useComposer(controller, key, false)}
+        handle={handle}
+        session={session}
+        messages={[]}
+        remote
+        draft={false}
+        openSession={() => {}}
+      />
+    );
+  }
+  const registry = AtomRegistry.make();
+  render(
+    <RegistryContext.Provider value={registry}>
+      <Box />
+    </RegistryContext.Provider>,
+  );
+  const message = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+  const staleCatalog = () => {
+    const at = readingKey({ kind: "agent-models" });
+    act(() => catalogs.forEach((accept) => accept({ kind: "stale", key: at })));
+  };
+  return { agent, message, staleCatalog, editor: () => controller.view(key, false).editor };
+}
+
+test("a status prefill never costs the draft: only composer commands are offered over it", async () => {
+  const draft = {
+    text: "Check @Model A",
+    attachments: [AssetRef.make("plan.pdf")],
+    context: { mentions: [doc] },
+  };
+  const { message, editor } = mount({ draft, engine: [{ kind: "command", name: "compact" }] });
+  expect(message.value).toBe("Check @Model A");
+  fireEvent.click(screen.getByRole("button", { name: /^Context window: .*, type \/context$/ }));
+  await waitFor(() => expect(message.value).toBe("/context"));
+  // The prefill is edited into an engine command's word: the engine's rows are not offered here.
+  fireEvent.change(message, { target: { value: "/co" } });
+  expect(await screen.findByRole("option", { name: /^\/context/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /\/compact/ })).toBeNull();
+  fireEvent.keyDown(message, { key: "Escape" });
+  fireEvent.keyDown(message, { key: "Escape" });
+  await waitFor(() => expect(message.value).toBe("Check @Model A"));
+  expect(screen.getByRole("button", { name: "Remove @Model A" })).toBeTruthy();
+  expect(screen.getByText("Attachment 1")).toBeTruthy();
+  expect(editor()).toMatchObject(draft);
+});
+
+test("two instances that share a name stay two engines, told apart, each with its own mark", async () => {
+  const sonnet = { provider: "Claude", model: "sonnet", label: "Claude Sonnet" };
+  const lane = (credential: string) => ({ credential, gateway: "", pending: false });
+  const { agent } = mount({
+    catalog: {
+      defaultModel: instance,
+      models: [
+        { ...sonnet, instanceId: "claude-a", enabled: false },
+        { ...sonnet, instanceId: "claude-b", enabled: true },
+      ],
+    },
+    model: { instanceId: "claude-a", model: "sonnet" },
+    providers: [
+      { id: "claude-a", mark: "claude", displayName: "Claude", inference: lane("firm-key") },
+      // A mark resolves by instance id: this one's differs from its namesake's.
+      { id: "claude-b", mark: "codex", displayName: "Claude", inference: lane("personal-key") },
+    ],
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Choose a model/ }));
+  // The unavailable current instance no longer hides the enabled one.
+  expect(
+    await screen.findByRole("option", { name: "Claude, firm key, direct", selected: true }),
+  ).toBeTruthy();
+  const other = screen.getByRole("option", { name: "Claude, your key, direct" });
+  expect(other.querySelector("[data-provider]")?.getAttribute("data-provider")).toBe("codex");
+  fireEvent.click(other);
+  const model = await screen.findByRole("option", { name: /Claude Sonnet/ });
+  expect(model.getAttribute("aria-disabled")).not.toBe("true");
+  fireEvent.click(model);
+  await waitFor(() =>
+    expect(agent.setModel).toHaveBeenCalledWith(
+      expect.objectContaining({ instanceId: "claude-b", model: "sonnet" }),
+    ),
+  );
+});
+
+test("modified Enter sends what is typed; a command given words it takes none of says so", async () => {
+  const { agent, message } = mount();
+  fireEvent.change(message, { target: { value: "/stop now" } });
+  fireEvent.keyDown(message, { key: "Enter" });
+  expect(await screen.findByText(/\/stop takes nothing after it/)).toBeTruthy();
+  expect(agent.cancel).not.toHaveBeenCalled();
+  expect(message.value).toBe("/stop now");
+  fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
+  await waitFor(() =>
+    expect(agent.send).toHaveBeenCalledWith(expect.objectContaining({ text: "/stop now" })),
+  );
+  // The reason was about the text just sent; it leaves with it.
+  expect(screen.queryByText(/\/stop takes nothing after it/)).toBeNull();
+  // With the menu open on a shadowed word, Ctrl+Enter still sends it: the engine's own /context.
+  fireEvent.change(message, { target: { value: "/context" } });
+  await screen.findByRole("option", { name: /^\/context/ });
+  fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
+  await waitFor(() =>
+    expect(agent.send).toHaveBeenLastCalledWith(expect.objectContaining({ text: "/context" })),
+  );
+});
+
+test("a running turn's Stop stops it under a status word's prefill", async () => {
+  const { agent, message } = mount({ busy: true });
+  fireEvent.click(screen.getByRole("button", { name: /^Context window: .*, type \/context$/ }));
+  await waitFor(() => expect(message.value).toBe("/context"));
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  await waitFor(() => expect(agent.cancel).toHaveBeenCalled());
+});
+
+test("a trait is picked on a ready catalog only, drops options the model no longer offers, and returns to defaults", async () => {
+  const effort = {
+    kind: "select" as const,
+    id: "effort",
+    label: "Effort",
+    defaultValue: "low",
+    choices: [
+      { id: "low", label: "Low" },
+      { id: "high", label: "High" },
+    ],
+  };
+  const { agent, message, staleCatalog } = mount({
+    catalog: {
+      defaultModel: instance,
+      models: [
+        { ...instance, provider: "First", label: "First model", enabled: true, traits: [effort] },
+      ],
+    },
+    model: {
+      ...instance,
+      options: [
+        { id: "effort", value: "high" },
+        { id: "retired", value: "x" },
+      ],
+    },
+  });
+  fireEvent.change(message, { target: { value: "/reasoning" } });
+  fireEvent.click(await screen.findByRole("option", { name: /^\/reasoning/ }));
+  fireEvent.click(await screen.findByRole("option", { name: "Low" }));
+  await waitFor(() =>
+    expect(agent.setModel).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ...instance, options: [{ id: "effort", value: "low" }] }),
+    ),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Use the model's defaults" }));
+  await waitFor(() =>
+    expect(agent.setModel).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ options: expect.anything() }),
+    ),
+  );
+  const calls = agent.setModel.mock.calls.length;
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  staleCatalog();
+  fireEvent.change(message, { target: { value: "/reasoning" } });
+  fireEvent.click(await screen.findByRole("option", { name: /^\/reasoning/ }));
+  const low = await screen.findByRole("option", { name: "Low" });
+  await waitFor(() => expect(low.getAttribute("aria-disabled")).toBe("true"));
+  fireEvent.click(low);
+  expect(agent.setModel.mock.calls.length).toBe(calls);
+});
+
+test("/model sonnet opens the model rung searching sonnet; a row is offered as its control is", async () => {
+  const { message } = mount({
+    catalog: {
+      defaultModel: instance,
+      models: [
+        { ...instance, provider: "First", label: "First model", enabled: true },
+        {
+          instanceId: "instance-one",
+          model: "sonnet",
+          provider: "First",
+          label: "Sonnet",
+          enabled: true,
+        },
+      ],
+    },
+  });
+  fireEvent.change(message, { target: { value: "/model sonnet" } });
+  fireEvent.keyDown(message, { key: "Enter" });
+  const search = (await screen.findByRole("combobox", { name: /./ })) as HTMLInputElement;
+  await waitFor(() => expect(search.value).toBe("sonnet"));
+  expect(screen.getByRole("option", { name: /Sonnet/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /First model/ })).toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  // The chosen model has no reasoning choice: its row says so rather than opening nothing.
+  fireEvent.change(message, { target: { value: "/rea" } });
+  const reasoning = await screen.findByRole("option", { name: /^\/reasoning/ });
+  expect(reasoning.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(reasoning);
+  expect(message.value).toBe("/rea");
+});
+
+test("the strip's list filters by kind, and a model mention's source turn is its own action", async () => {
+  const assets: ThreadAsset[] = [
+    { messageId: "m1", turn: 1, kind: "model", name: "Model A", mention: doc },
+    {
+      messageId: "m1",
+      turn: 1,
+      kind: "file",
+      name: "plan.pdf",
+      mimeType: "application/pdf",
+      size: 9,
+    },
+    { messageId: "m2", turn: 2, kind: "capture", name: "Level 1", src: "data:image/png;base64," },
+  ];
+  expect(assetCount(assets)).toBe("1 capture 1 file 1 model");
+  // jsdom has no CSS.escape, which finds the source message.
+  if (!globalThis.CSS?.escape) vi.stubGlobal("CSS", { escape: (value: string) => value });
+  const moment = document.createElement("div");
+  moment.dataset.annotation = "moment";
+  moment.dataset.key = "m1";
+  // Chromium's scrollIntoView returns a promise of a result; a press must not take it as its outcome.
+  const scroll = vi.fn(() => Promise.resolve({}));
+  moment.scrollIntoView = scroll;
+  document.body.append(moment);
+  const onMention = vi.fn();
+  function Strip() {
+    const [open, setOpen] = useState(true);
+    return (
+      <CaptureStrip assets={assets} onMention={onMention} open={open} onOpenChange={setOpen} />
+    );
+  }
+  render(<Strip />);
+  const names = () => screen.getAllByRole("option").map((option) => option.textContent);
+  fireEvent.click(await screen.findByRole("button", { name: "1 captures" }));
+  await waitFor(() => expect(names()).toEqual([expect.stringContaining("Level 1")]));
+  fireEvent.click(screen.getByRole("button", { name: "1 model" }));
+  await waitFor(() => expect(names()).toEqual([expect.stringContaining("Model A")]));
+  fireEvent.click(screen.getByRole("button", { name: "Go to turn 1" }));
+  expect(scroll).toHaveBeenCalled();
+  expect(onMention).not.toHaveBeenCalled();
+  await act(() => Promise.resolve());
+  expect(screen.getByRole("button", { name: "Go to turn 1" })).toBeTruthy();
+  moment.remove();
+});

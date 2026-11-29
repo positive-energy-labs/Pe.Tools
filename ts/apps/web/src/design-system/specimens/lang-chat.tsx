@@ -9,7 +9,8 @@ import {
   MessageHead,
   ToolStatus,
 } from "#/components/lang/conversation";
-import { ArrowUp, GitFork, Paperclip } from "lucide-react";
+import { ArrowUp, FileText, GitFork, Paperclip } from "lucide-react";
+import { Thumb } from "@pe/kit/lang/thumb";
 import { Button } from "@pe/kit/lang/button";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { Pane } from "@pe/kit/lang/pane";
@@ -48,6 +49,12 @@ export function LangChatSpecimens() {
               onPick={() => {}}
             />
           </Pane>
+        </div>
+      </SpecimenFrame>
+      <SpecimenFrame name="Thumb" importPath="@pe/kit/lang/thumb">
+        <div className="flex h-6 gap-1">
+          <Thumb label="Pea captured: Level 2 plan" glyph={<FileText aria-hidden />} />
+          <Thumb label="You added: schedule.pdf" mine glyph={<FileText aria-hidden />} />
         </div>
       </SpecimenFrame>
       <SpecimenFrame name="Conversation" importPath="#/components/lang/conversation">
