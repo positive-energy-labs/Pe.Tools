@@ -55,7 +55,12 @@ test.each([
     ],
   };
   const view = render(
-    <ProviderSettings snapshot={snapshot} apply={async () => {}} disabled={false} />,
+    <ProviderSettings
+      snapshot={snapshot}
+      apply={async () => {}}
+      disabled={false}
+      initialProviderId="pea-claude"
+    />,
   );
   expect(view.getByText(`Gateway key (gateway.test). ${detail}`)).toBeTruthy();
   view.rerender(
@@ -66,6 +71,7 @@ test.each([
       }}
       apply={async () => {}}
       disabled={false}
+      initialProviderId="pea-claude"
     />,
   );
   expect(
@@ -113,8 +119,9 @@ test("renders the checked-in settings projection and submits a checkbox edit fro
   );
 });
 
-test("shows annotated choices and a write-only password for a provider instance", async () => {
+test("compact picker hides raw driver fields at first glance and opens engine detail in place", async () => {
   const spec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
+  const apply = vi.fn(async () => {});
   const view = render(
     <ProviderSettings
       snapshot={{
@@ -129,6 +136,7 @@ test("shows annotated choices and a write-only password for a provider instance"
             displayName: "Office",
             status: "Sign-in required",
             enabled: true,
+            installed: true,
             canInstall: true,
             canUpdate: false,
             canSignIn: true,
@@ -141,11 +149,29 @@ test("shows annotated choices and a write-only password for a provider instance"
           },
         ],
       }}
-      apply={async () => {}}
+      apply={apply}
       disabled={false}
     />,
   );
-  expect(view.getByRole("button", { name: "Office" }).getAttribute("aria-pressed")).toBe("true");
+  // First glance shows compact picker row, never raw driver fields.
+  expect(view.getByText("Office")).toBeTruthy();
+  expect(view.getByText("Own environment")).toBeTruthy();
+  expect(view.queryByLabelText("API key")).toBeNull();
+  expect(view.queryByText("Binary path")).toBeNull();
+
+  // Toggling the row switch calls enable-provider without opening detail.
+  fireEvent.click(view.getByRole("switch", { name: "Enable Office" }));
+  await waitFor(() =>
+    expect(apply).toHaveBeenCalledWith({
+      kind: "enable-provider",
+      instanceId: "office",
+      enabled: false,
+    }),
+  );
+  expect(view.queryByLabelText("API key")).toBeNull();
+
+  // Clicking the row opens engine detail in place with all driver fields and environment controls.
+  fireEvent.click(view.getByText("Office"));
   expect(view.getByRole("button", { name: "Sign-in method" }).textContent).toContain(
     "Gemini API key",
   );
@@ -157,4 +183,9 @@ test("shows annotated choices and a write-only password for a provider instance"
   expect(view.getByLabelText("Value for API_TOKEN")).toHaveProperty("value", "");
   expect(view.queryByText("GCP project")).toBeNull();
   expect(view.queryByText("Custom Models")).toBeNull();
+
+  // Back returns to the compact picker.
+  fireEvent.click(view.getByRole("button", { name: "All providers" }));
+  expect(view.queryByLabelText("API key")).toBeNull();
+  expect(view.getByText("Own environment")).toBeTruthy();
 });

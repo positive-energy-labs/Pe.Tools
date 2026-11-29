@@ -1,20 +1,26 @@
 import { useState, type FormEvent } from "react";
 import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
+import { Accordion, type AccordionGroup } from "@pe/kit/lang/accordion";
 import { Button } from "@pe/kit/lang/button";
+import { FactChip } from "@pe/kit/lang/chip";
 import { Input } from "@pe/kit/lang/input";
 import { ListPopup } from "@pe/kit/lang/list-popup";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { Row } from "@pe/kit/lang/row";
 import { Section } from "@pe/kit/lang/section";
+import { Switch } from "@pe/kit/lang/switch";
 import { Terminal } from "lucide-react";
 import { ProviderMark } from "#/components/lang/provider-mark";
-import { AgentSettingsForm, SettingsFields, type ApplySetting } from "./settings-fields";
+import { AgentSettingsForm, type ApplySetting } from "./settings-fields";
+import { ProviderDetailView } from "./provider-parts";
 import {
-  ProviderAccountSection,
-  ProviderEnvironmentSection,
-  ProviderSetupSection,
-  providerStatusText,
-} from "./provider-parts";
-import { providerInferenceDetail } from "./provider-model";
+  credentialAndRouteSummary,
+  isProviderReady,
+  providerStateBadge,
+  readGatewayState,
+  visibleProviders,
+  type OfferedModel,
+} from "./provider-model";
 
 const refusal = (locked: boolean) => (locked ? "Wait for the provider to be ready." : undefined);
 
@@ -25,21 +31,27 @@ export function ProviderSettings({
   snapshot,
   disabled,
   apply,
+  models,
   initialProviderId,
 }: {
   snapshot: AgentSettingsSnapshot;
   disabled: boolean;
   apply: (act: AgentSettingsAct) => Promise<void>;
+  models?: readonly OfferedModel[];
+  /** Open a single engine's detail directly instead of the compact picker. */
   initialProviderId?: string;
 }) {
-  const [selected, setSelected] = useState<string | null | undefined>(initialProviderId);
+  const [selectedId, setSelectedId] = useState<string | null>(initialProviderId ?? null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [adding, setAdding] = useState<string>();
-  const rows = snapshot.providers ?? [];
-  const provider =
-    selected === null ? undefined : (rows.find(({ id }) => id === selected) ?? rows[0]);
+  const [openExtra, setOpenExtra] = useState<string | null>(null);
+
+  const rows = visibleProviders(snapshot);
+  const allRows = snapshot.providers ?? [];
+  const provider = selectedId ? allRows.find(({ id }) => id === selectedId) : undefined;
   const locked = busy || disabled;
+
   const save: ApplySetting = async (act) => {
     if (locked) return false;
     setBusy(true);
@@ -56,69 +68,132 @@ export function ProviderSettings({
       setBusy(false);
     }
   };
+
   const fields =
     snapshot.spec.drivers
       .find(({ driver }) => driver === provider?.driver)
       ?.fields.filter(({ path }) => !provider?.lockedFields?.includes(path[0])) ?? [];
+
+  const gateway = readGatewayState(snapshot);
+  const enabledCount = rows.filter((row) => row.enabled).length;
+  const readyCount = rows.filter((row) => isProviderReady(row, models)).length;
+  const activeGateway = gateway.configured || gateway.applied;
+
+  const defaultsGroup: AccordionGroup[] = [
+    {
+      key: "defaults",
+      label: "Agent defaults & gateway",
+      state: gateway.host ? `${gateway.host} · tools on` : "direct",
+      body: (
+        <div className="flex min-w-0 flex-col gap-2 pt-1">
+          {activeGateway ? (
+            <OutcomeLine
+              kind="advisory"
+              label="Gateway tools on by default"
+              says={`${activeGateway}/v1/mcp`}
+            />
+          ) : null}
+          <AgentSettingsForm snapshot={snapshot} apply={apply} disabled={locked} />
+        </div>
+      ),
+    },
+  ];
+
   return (
-    <section aria-label="Providers" className="@container">
-      <div className="hairline-t grid min-w-0 gap-3 pt-2 @md:grid-cols-[minmax(9rem,1fr)_minmax(0,2fr)]">
-        <div className="hairline-rows min-w-0 max-h-64 overflow-y-auto @md:max-h-none">
-          {rows.map((row) => (
-            <div key={row.id} className="flex min-w-0 flex-col gap-0.5 py-1">
-              <div className="flex min-w-0 items-center justify-between gap-1">
-                <Button
-                  label={row.displayName}
-                  pressed={row.id === provider?.id}
-                  kind="quiet"
-                  onClick={() => {
-                    setSelected(row.id);
-                    setError(undefined);
-                  }}
-                >
-                  {row.mark ? (
-                    <ProviderMark harness={row.mark} aria-hidden />
-                  ) : (
-                    <Terminal size="1em" aria-hidden />
-                  )}
-                  <span className="truncate">{row.displayName}</span>
-                </Button>
-                <Input
-                  type="checkbox"
-                  aria-label={`Enable ${row.displayName}`}
-                  checked={row.enabled}
-                  disabled={locked}
-                  onChange={(event) =>
-                    void save({
-                      kind: "enable-provider",
-                      instanceId: row.id,
-                      enabled: event.target.checked,
-                    })
-                  }
-                />
-              </div>
-              <span className="text-ink-2 break-words">
-                {providerStatusText(row)}
-                {row.version ? (
-                  <>
-                    {" "}
-                    · <code>{row.version}</code>
-                  </>
-                ) : null}
-              </span>
+    <section aria-label="Providers" className="flex min-w-0 flex-col gap-2">
+      {provider ? (
+        <ProviderDetailView
+          provider={provider}
+          fields={fields}
+          gatewayModels={snapshot.gatewayModels}
+          models={models}
+          save={save}
+          locked={locked}
+          onBack={() => {
+            setSelectedId(null);
+            setError(undefined);
+          }}
+        />
+      ) : (
+        <>
+          <Section
+            label="Engines"
+            aside={
+              <FactChip
+                title="Engines that can answer now"
+                tone={readyCount > 0 ? "done" : "caution"}
+              >
+                {enabledCount > 0 ? `${readyCount}/${enabledCount} ready` : "0 ready"}
+              </FactChip>
+            }
+          >
+            <div className="hairline-rows" role="list" aria-label="Engines">
+              {rows.map((row) => {
+                const badge = providerStateBadge(row, models);
+                const facts = [row.version, row.enabled && row.account ? row.account : null].filter(
+                  Boolean,
+                );
+                const openDetail = () => {
+                  setSelectedId(row.id);
+                  setError(undefined);
+                };
+                return (
+                  <div key={row.id} role="listitem">
+                    <Row
+                      lines={2}
+                      role="button"
+                      tabIndex={0}
+                      lead={
+                        row.mark ? (
+                          <ProviderMark harness={row.mark} aria-hidden />
+                        ) : (
+                          <Terminal size="1em" aria-hidden />
+                        )
+                      }
+                      label={row.displayName}
+                      aside={facts.length ? facts.join(" · ") : undefined}
+                      meta={<span data-tone={badge.tone}>{badge.text}</span>}
+                      sub={
+                        <span className="flex min-w-0 items-center justify-between gap-2">
+                          <span className="min-w-0 truncate text-ink-2">
+                            {credentialAndRouteSummary(row)}
+                          </span>
+                          <span
+                            className="shrink-0"
+                            onClick={(event) => event.stopPropagation()}
+                            onKeyDown={(event) => event.stopPropagation()}
+                          >
+                            <Switch
+                              size="sm"
+                              aria-label={`Enable ${row.displayName}`}
+                              checked={row.enabled}
+                              disabled={locked}
+                              onCheckedChange={(checked) =>
+                                void save({
+                                  kind: "enable-provider",
+                                  instanceId: row.id,
+                                  enabled: checked,
+                                })
+                              }
+                            />
+                          </span>
+                        </span>
+                      }
+                      onClick={openDetail}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          openDetail();
+                        }
+                      }}
+                    />
+                  </div>
+                );
+              })}
             </div>
-          ))}
-          <div className="flex flex-wrap gap-1 py-2">
-            <Button
-              label="Agent defaults"
-              pressed={selected === null}
-              onClick={() => {
-                setSelected(null);
-                setError(undefined);
-              }}
-            >
-              Agent defaults
-            </Button>
+          </Section>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <ListPopup
               anchor="trigger"
               aria-label="Provider drivers"
@@ -133,23 +208,30 @@ export function ProviderSettings({
               disabled={locked}
               onPick={({ driver }) => setAdding(driver)}
             />
+            {activeGateway ? (
+              <FactChip title={`Gateway tools registered at ${activeGateway}/v1/mcp`}>
+                gateway tools on
+              </FactChip>
+            ) : null}
           </div>
+
           {adding ? (
             <form
-              className="flex gap-1"
+              className="flex flex-wrap gap-1"
               key={adding}
               onSubmit={async (event) => {
                 event.preventDefault();
                 const id = formValue(event, "id");
                 if (await save({ kind: "create-instance", driver: adding, instanceId: id })) {
                   setAdding(undefined);
-                  setSelected(id);
+                  setSelectedId(id);
                 }
               }}
             >
               <Input
                 name="id"
                 aria-label="Provider instance ID"
+                placeholder="Instance ID"
                 required
                 maxLength={64}
                 pattern="[a-zA-Z][a-zA-Z0-9_\-]*"
@@ -162,79 +244,19 @@ export function ProviderSettings({
               </Button>
             </form>
           ) : null}
-        </div>
-        <div className="min-w-0">
-          {error ? <OutcomeLine kind="error" label={error} /> : null}
-          {busy ? <OutcomeLine kind="busy" label="Applying provider change" /> : null}
-          {selected === null ? (
-            <AgentSettingsForm snapshot={snapshot} apply={apply} disabled={locked} />
-          ) : provider ? (
-            <div key={provider.id} className="flex min-w-0 flex-col gap-2">
-              <Section label="Status">
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <span>{providerStatusText(provider)}</span>
-                  {provider.enabled ? (
-                    <Button
-                      label="Refresh status"
-                      refusal={refusal(locked)}
-                      onClick={() =>
-                        void save({ kind: "refresh-provider", instanceId: provider.id })
-                      }
-                    >
-                      Refresh
-                    </Button>
-                  ) : null}
-                </div>
-                <p>{providerInferenceDetail(provider, snapshot.gatewayModels)}</p>
-                {provider.enabled && provider.detail ? (
-                  <p className="break-words">{provider.detail}</p>
-                ) : null}
-              </Section>
-              <Section label="Display name">
-                <form
-                  key={provider.displayName}
-                  className="flex items-center gap-1 pt-1"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void save({
-                      kind: "name-provider",
-                      instanceId: provider.id,
-                      name: formValue(event, "name"),
-                    });
-                  }}
-                >
-                  <div className="min-w-0 flex-1">
-                    <Input
-                      name="name"
-                      aria-label="Display name"
-                      maxLength={256}
-                      defaultValue={provider.displayName}
-                      disabled={locked}
-                    />
-                  </div>
-                  <Button type="submit" label="Save display name" refusal={refusal(locked)}>
-                    Save
-                  </Button>
-                </form>
-              </Section>
-              <ProviderSetupSection provider={provider} save={save} locked={locked} />
-              <ProviderAccountSection provider={provider} save={save} locked={locked} />
-              <Section label="Runtime">
-                {provider.home ? <code className="break-all">{provider.home}</code> : null}
-                <SettingsFields
-                  fields={fields}
-                  values={provider.values}
-                  disabled={locked}
-                  instanceId={provider.id}
-                  save={save}
-                />
-              </Section>
-              <ProviderEnvironmentSection provider={provider} save={save} locked={locked} />
-            </div>
-          ) : (
-            <OutcomeLine kind="busy" label="Reading provider status" />
-          )}
-        </div>
+
+          <Accordion
+            label="Agent defaults"
+            open={openExtra}
+            onOpen={setOpenExtra}
+            groups={defaultsGroup}
+          />
+        </>
+      )}
+
+      {/* Reserved single-line slot so errors never shift rows when a control is pressed. */}
+      <div className="min-h-(--item-h) flex items-center" aria-live="polite">
+        {error ? <OutcomeLine kind="error" label={error} /> : null}
       </div>
     </section>
   );

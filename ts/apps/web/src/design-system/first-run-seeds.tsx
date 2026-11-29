@@ -71,7 +71,7 @@ export function FirstRunSeedsDemo() {
     <Demo
       label="Agent settings"
       consumers="machine/provider-settings.tsx"
-      spec="The provider list opens a detail pane with runtime setup, account and environment controls. Agent defaults use the host field projection."
+      spec="Compact engine picker with state, credential, route and switch; clicking a row opens that engine's full detail in place."
     >
       <div data-surface="page" className="w-[680px] max-w-full">
         <ProviderSettings snapshot={example} disabled apply={async () => {}} />
