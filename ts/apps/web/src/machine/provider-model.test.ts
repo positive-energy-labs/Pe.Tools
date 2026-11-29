@@ -235,6 +235,25 @@ describe("readiness test (isProviderReady / canAnyEngineAnswer)", () => {
     expect(peaReadiness(snap, { modelsState: "ready", models: [], settingsError: false })).toBe(
       "setup",
     );
+    // Pending route change is not ready yet; provider still checking status holds in checking.
+    expect(
+      isProviderReady(
+        makeProvider({
+          inference: {
+            credential: "gateway-key",
+            gateway: "https://aperture.firm.ts.net",
+            pending: true,
+          },
+        }),
+        [codexModel],
+      ),
+    ).toBe(false);
+    expect(
+      peaReadiness(
+        makeSnapshot([makeProvider({ installed: undefined, status: "Checking status" })]),
+        { modelsState: "ready", models: [], settingsError: false },
+      ),
+    ).toBe("checking");
   });
 
   test("accepts subscription, personal-key, firm-key, and custom authenticated instances", () => {

@@ -127,7 +127,11 @@ export type PeaReadiness = "checking" | "ready" | "setup";
 
 function hasRunnableCredential(provider: ProviderReading): boolean {
   if (provider.inference) {
-    return provider.inference.credential !== "none" && !provider.inference.modelUnavailableReason;
+    return (
+      provider.inference.credential !== "none" &&
+      !provider.inference.pending &&
+      !provider.inference.modelUnavailableReason
+    );
   }
   // Never guess an unmanaged instance's sign-in from status text; an enabled offered model is enough.
   return true;
@@ -187,7 +191,17 @@ export function peaReadiness(
   if (options.modelsState === "failed") {
     return "setup";
   }
-  return canAnyEngineAnswer(snapshot, options.models) ? "ready" : "setup";
+  if (canAnyEngineAnswer(snapshot, options.models)) {
+    return "ready";
+  }
+  if (
+    visibleProviders(snapshot).some(
+      (provider) => provider.enabled && provider.status === "Checking status",
+    )
+  ) {
+    return "checking";
+  }
+  return "setup";
 }
 
 /** True while an async host operation is in flight and Settings/Setup needs live progress reads. */
