@@ -263,9 +263,11 @@ for (const mutant of [
         ),
       );
       const answer = yield* Effect.raceFirst(Fiber.await(pending), Queue.take(outgoing));
+      if ("kind" in answer) {
+        yield* Queue.offer(incoming, reply(mutant, target.fence.openId));
+        yield* Fiber.join(pending);
+      }
       expect(answer).toMatchObject({ request: { targetDocumentFence: selectedAct.fence } });
-      yield* Queue.offer(incoming, reply(mutant, target.fence.openId));
-      yield* Fiber.join(pending);
     }),
   );
 
