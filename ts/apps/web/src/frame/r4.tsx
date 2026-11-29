@@ -1,8 +1,10 @@
-import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { GraduationCap, Settings2 } from "lucide-react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { pane, routeAddress, split } from "@pe/agent-contracts";
-import { GraphLayoutView, type GraphFrameAct } from "@pe/kit";
+import { GraphLayoutView } from "@pe/kit";
 import { EmptyState } from "@pe/kit/lang/empty";
+import { Scroll } from "@pe/kit/lang/scroll";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { chipRecipe } from "@pe/kit/lang/chip";
@@ -13,7 +15,7 @@ import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { TypedShell } from "#/shell/typed-shell";
 import { leasedRoute } from "#/shell/builtin-contributions";
 import { admittedRouterAddress } from "#/shell/typed-address";
-import { RetainedRoutes, useKernelFrame, useShellNavigation } from "#/shell/kernel-root";
+import { RetainedRoutes, useShellNavigation } from "#/shell/kernel-root";
 import { ShellLineScope, useShellLine } from "#/shell/line-scope";
 import { routeRegistry } from "#/route/registry";
 import { publicRoutes } from "#/route/route-discovery";
@@ -24,10 +26,14 @@ import { useThreadWorks } from "#/workbench/thread-work";
 import { BandDestination } from "#/navigation/route-controls";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { SHELL_REGIONS } from "#/route/teaching";
+import { HELP_CHORD, TutorialFace } from "#/route/help";
+import { SettingsProjection } from "#/navigation/options";
+import { useScopeKeys } from "@pe/kit/keys";
+import { DeskDoors, useDeskDoor, useFace } from "#/shell/desk";
 import { FrameCompact, useCaptionVariables } from "./measure";
 import { useFrameSolve } from "./pose";
 import { SentenceLine } from "./line-sentence";
-import { ControlPanel } from "./panel";
+import { Desk, DeskStateContext, useDeskState } from "./desk/desk";
 import { RegisterFind } from "./find";
 import { TrayChrome } from "#/navigation/window-chrome";
 import "./frame.css";
@@ -63,56 +69,91 @@ export function R4Frame(props: FrameProps) {
   const failure = useShellNavigation()?.failure;
   const root = useFrameSolve(null, "frame:root", host.titlebarArea);
   useCaptionVariables(root.solution.caption, root.viewport, host.overlay);
+  const face = useFace();
+  const desk = useDeskState();
+  // Alt+/ turns the front surface to its Tutorial and back, from anywhere, the composer included.
+  useScopeKeys(
+    [
+      {
+        hotkey: HELP_CHORD.hotkey,
+        label: HELP_CHORD.label,
+        callback: () => void face.toggle("tutorial"),
+        options: { ignoreInputs: false },
+      },
+    ],
+    document.documentElement,
+  );
   return (
     <FrameCompact value={root.solution.compact}>
-      <ShellLineScope compact={root.solution.compact}>
-        <div ref={root.host} className="flex h-dvh min-h-0 min-w-0 flex-col">
-          <TrayChrome />
-          <SentenceLine />
-          <div
-            className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-            data-app-content
-          >
-            {failure && (
-              <div className="px-3 py-1">
-                <p role="alert" className="m-0">
-                  This tool didn’t open.
-                </p>
-                <OutcomeDetails detail={failure} />
+      <DeskStateContext value={desk}>
+        <DeskDoors value={desk}>
+          <ShellLineScope compact={root.solution.compact}>
+            <div ref={root.host} className="flex h-dvh min-h-0 min-w-0 flex-col">
+              <TrayChrome />
+              <SentenceLine />
+              <div
+                className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                data-app-content
+              >
+                {failure && (
+                  <div className="px-3 py-1">
+                    <p role="alert" className="m-0">
+                      This tool didn’t open.
+                    </p>
+                    <OutcomeDetails detail={failure} />
+                  </div>
+                )}
+                <Page {...props} />
+                <RegisterFind />
               </div>
-            )}
-            <Page {...props} />
-            <ControlPanel />
-            <RegisterFind />
-          </div>
-        </div>
-      </ShellLineScope>
+            </div>
+          </ShellLineScope>
+        </DeskDoors>
+      </DeskStateContext>
     </FrameCompact>
   );
 }
 
 function Page(props: FrameProps) {
   const frame = useFrameSolve(SHEETS, "frame:r4");
-  const parts = useDockParts(props, frame.dispatch);
+  const parts = useDockParts(props);
   const place = useShellNavigation()?.active?.id;
   const line = useShellLine();
-  const covered = !line.onTool || !!line.state.panel;
-  const sheet = (content: ReactNode, block: ReactNode, id?: string | null) =>
-    [
-      <div
-        className="flex min-h-0 min-w-0 flex-1 flex-col"
-        {...(id && piece(`tool:${id}`, { travel: "fade" }))}
-      >
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{content}</div>
-        <div data-r4-block="">{block}</div>
-      </div>,
-      { ...paneFrame("fill"), ground: "sheet" as const, head: false },
-    ] as const;
+  // A Place put up, or Pea's explicit open of one, reveals a folded tools pane: the open asked
+  // for that tool. With no tool the pane is the whole desk, so nothing folds it back.
+  const opened = useRouterState({
+    select: (state) =>
+      (state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
+  });
+  const { dispatch } = frame;
+  // Once per Place put up and once per open command: Back/Forward replaying a command, a cleared
+  // command, or StrictMode's second run never undoes the person's own fold.
+  const last = useRef<{ place?: string | null; commands: Set<string> }>({ commands: new Set() });
+  useLayoutEffect(() => {
+    const seen = last.current;
+    const fresh = !!opened && !seen.commands.has(opened);
+    if (opened) seen.commands.add(opened);
+    const moved = place !== seen.place;
+    seen.place = place;
+    if (place && (moved || fresh)) dispatch({ kind: "expand", leaf: "end" });
+  }, [place, opened, dispatch]);
+  const column = (content: ReactNode, block: ReactNode, id?: string | null, foot?: ReactNode) => (
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      {...(id && piece(`tool:${id}`, { travel: "fade" }))}
+    >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">{content}</div>
+      <div data-r4-block="">
+        <div data-r4-band="">{block}</div>
+        {foot}
+      </div>
+    </div>
+  );
   return (
     <div
       data-r4-desk=""
       data-surface="desk"
-      inert={covered || !!line.state.find}
+      inert={!!line.state.find}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <div
@@ -126,8 +167,28 @@ function Page(props: FrameProps) {
           active={() => true}
           frame={{ ...frame, ground: "desk", resizeReveal: "interaction" }}
           bodies={{
-            end: (body) => body(...sheet(parts.tools, parts.toolHead, place)),
-            start: (body) => body(...sheet(parts.pea, parts.peaHead)),
+            // The tools pane is the desk: it draws the desk ground, and the up tool lies on it as a
+            // sheet beside the rail or sidebar.
+            end: (body) =>
+              body(
+                <Desk
+                  sheet={column(
+                    <ToolFaces>{parts.tools}</ToolFaces>,
+                    parts.toolHead,
+                    place,
+                    <FaceDoors />,
+                  )}
+                  pane={frame.solution.splits["route-dock"]?.sizes[0] ?? 0}
+                  floor={frame.minimums.end?.width ?? 0}
+                />,
+                { ...paneFrame("fill"), ground: "desk", head: false },
+              ),
+            start: (body) =>
+              body(column(parts.pea, parts.peaHead), {
+                ...paneFrame("fill"),
+                ground: "sheet",
+                head: false,
+              }),
           }}
         />
       </div>
@@ -135,17 +196,9 @@ function Page(props: FrameProps) {
   );
 }
 
-function useDockParts(
-  { children, renderRoute }: FrameProps,
-  dispatch: (act: GraphFrameAct) => void,
-) {
-  const shell = useKernelFrame();
+function useDockParts({ children, renderRoute }: FrameProps) {
   const tabs = useShellNavigation();
-  if (!shell || !tabs) throw Error("The dock requires the shell root");
-  const docked = shell.snapshot.slots.some(({ body }) => body === "end");
-  useLayoutEffect(() => {
-    dispatch({ kind: docked ? "expand" : "fold", leaf: "end" });
-  }, [docked, dispatch]);
+  if (!tabs) throw Error("The dock requires the shell root");
   const router = useRouter();
   const chatAddress = useMemo(
     () =>
@@ -168,7 +221,8 @@ function useDockParts(
   // A Work pressed on a closed document: its tool says what was kept and how to reconnect, while
   // the source row's remembered Work still finds that document closed. It follows the Place the
   // press opened, whatever conversation is selected.
-  const { desk, allDocuments } = useShellLine();
+  const { allDocuments } = useShellLine();
+  const desk = useDeskDoor();
   const closed = tabs.closedWork;
   const works = useThreadWorks();
   const reconnect =
@@ -208,11 +262,11 @@ function useDockParts(
     peaHead: <div ref={setPeaHead} className="contents" />,
     tools: (
       <>
-        {reconnect && <ClosedWorkBand closed={reconnect} onOpen={() => desk()} />}
+        {reconnect && <ClosedWorkBand closed={reconnect} onOpen={() => desk?.reveal()} />}
         {missingDocument && (
           <div className="grid flex-1 place-content-center justify-items-center gap-2 p-(--gutter) text-center">
             <p className="m-0">Open a Revit document to use this tool.</p>
-            <Button label="Open in Revit" onClick={() => desk()}>
+            <Button label="Open in Revit" onClick={() => desk?.reveal()}>
               Open in Revit
             </Button>
           </div>
@@ -226,6 +280,62 @@ function useDockParts(
     ),
     toolHead: <div ref={setToolHead} className="contents" />,
   };
+}
+
+/** The up tool's sheet shows its face: the tool, its Tutorial or its own settings. The tool stays
+ *  mounted under a face, so turning back loses nothing. */
+function ToolFaces({ children }: { children: ReactNode }) {
+  const { face } = useFace();
+  const route = useShellNavigation()?.route;
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const name = (route && publicRoutes.declaration(route)?.name) ?? "This tool";
+  const shown = route ? face : "tool";
+  return (
+    <>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" hidden={shown !== "tool"}>
+        {children}
+      </div>
+      {shown !== "tool" && (
+        <Scroll className="flex-1">
+          {shown === "tutorial" ? (
+            <TutorialFace name={name} pathname={pathname} />
+          ) : (
+            <div data-tool-settings="" className="flex flex-col gap-3 px-8 py-6">
+              <h1 className="t-title">{name} settings</h1>
+              <SettingsProjection subject={route ?? undefined} appearance={false} />
+            </div>
+          )}
+        </Scroll>
+      )}
+    </>
+  );
+}
+
+/** The two faces' doors, at the sheet's foot: one icon each, pressed while it is shown. */
+function FaceDoors() {
+  const { face, toggle } = useFace();
+  const route = useShellNavigation()?.route;
+  if (!route) return null;
+  const name = publicRoutes.declaration(route)?.name ?? "this tool";
+  return (
+    <span data-face-doors="" role="group" aria-label={`${name}: tutorial and settings`}>
+      <Button
+        kind="quiet"
+        icon={GraduationCap}
+        pressed={face === "tutorial"}
+        aria-keyshortcuts={HELP_CHORD.hotkey}
+        label={face === "tutorial" ? `Back to ${name} (Alt+/)` : `Tutorial for ${name} (Alt+/)`}
+        onClick={() => void toggle("tutorial")}
+      />
+      <Button
+        kind="quiet"
+        icon={Settings2}
+        pressed={face === "settings"}
+        label={face === "settings" ? `Back to ${name}` : `${name} settings`}
+        onClick={() => void toggle("settings")}
+      />
+    </span>
+  );
 }
 
 /** Retained Work for a closed document, saved or never saved: its name, what is kept, the one way

@@ -19,7 +19,8 @@ export function SettingsHelpTrigger({ onOpen }: { onOpen?: () => void }) {
       }}
     >
       Settings
-      {chip ? <span> · {chip}</span> : null}
+      {/* The line sheds the chip first: the reason above carries the same identity. */}
+      {chip ? <span data-shed="1"> · {chip}</span> : null}
     </Button>
   );
 }

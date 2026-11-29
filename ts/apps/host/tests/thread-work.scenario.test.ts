@@ -44,13 +44,13 @@ test("explicit Pea opens travel live through world and cannot address another co
       }
     }
   };
-  const open = (thread: string, route = "families") =>
+  const open = (thread: string, route = "families", extra: Record<string, unknown> = {}) =>
     actAs({ kind: "pea", context: "test-context", thread: "selected-chat" }, () =>
       app.fetch(
         new Request(`http://host/pe/route-view/${route}/open`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ thread }),
+          body: JSON.stringify({ thread, ...extra }),
         }),
       ),
     );
@@ -88,6 +88,18 @@ test("explicit Pea opens travel live through world and cannot address another co
       link: "/families",
       commandId: receipt.commandId,
     });
+    // A face travels beside the link, never in it: the link stays the Place's.
+    const faced = await open("selected-chat", "families", { facing: "tutorial" });
+    expect(faced.status).toBe(200);
+    expect((await next()).value).toEqual({
+      type: "route-view-open",
+      route: "families",
+      thread: "selected-chat",
+      link: "/families",
+      commandId: (await faced.json()).commandId,
+      facing: "tutorial",
+    });
+    expect((await open("selected-chat", "families", { facing: "tool" })).status).toBe(400);
     const missing = await app.fetch(
       new Request("http://host/pe/route-view/families?thread=selected-chat"),
     );

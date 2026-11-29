@@ -94,19 +94,27 @@ export const routeViewSnapshotSchema = routeViewSchema.extend({
   revision: z.number().int().positive(),
 });
 
+/** A tool's face other than the tool: its Tutorial or its own settings. In the browser it is the
+ *  window key `?facing=` (`windowKeys`), so it is never part of a Place's link. */
+export const routeFacingSchema = z.enum(["tutorial", "settings"]);
+export type RouteFacing = z.infer<typeof routeFacingSchema>;
+
 /**
  * An explicit open request. The host builds the link from the route's registered identity
- * (`viewOpenLink`), one path for builtins and Pods; the caller carries only the target.
+ * (`viewOpenLink`), one path for builtins and Pods; the caller carries only the target, and the
+ * face to open it on.
  */
 export const routeViewOpenSchema = z.strictObject({
   thread: z.string().min(1).max(256),
   target: z.string().max(8192).optional(),
+  facing: routeFacingSchema.optional(),
 });
 export type RouteViewOpen = z.infer<typeof routeViewOpenSchema>;
 /** What the host delivers to the browser currently showing this conversation. Never persisted/replayed. */
 export const routeViewOpenedSchema = z.strictObject({
   thread: z.string().min(1).max(256),
   link: z.string().startsWith("/").max(8192),
+  facing: routeFacingSchema.optional(),
 });
 export type RouteViewOpenIntent = z.infer<typeof routeViewOpenedSchema> & {
   type: "route-view-open";

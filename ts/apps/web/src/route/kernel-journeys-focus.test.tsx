@@ -8,6 +8,8 @@ import { timelineReceipts } from "../../../host/src/reads/work-timeline";
 import { refusalOf, valueOf } from "@pe/web-kernel/route/typed-route";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { host as placesHost, seedPlaces, shellTestPorts } from "#/shell/kernel-places.test-support";
+import { OpenOwnerContext } from "#/machine/context";
+import { inertOpenOwner } from "#/machine/open-owner.test-support";
 // @vitest-environment jsdom
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { useState, useSyncExternalStore } from "react";
@@ -1939,7 +1941,9 @@ test("JZ E8-12 close a Place clears a capacity refusal and permits another Place
       <RegistryContext.Provider value={appAtomRegistry}>
         <ShellKernelRoot {...shellTestPorts}>
           <ShellNavigation>
-            <R4Frame renderRoute={(body) => body}>{null}</R4Frame>
+            <OpenOwnerContext value={inertOpenOwner}>
+              <R4Frame renderRoute={(body) => body}>{null}</R4Frame>
+            </OpenOwnerContext>
           </ShellNavigation>
         </ShellKernelRoot>
       </RegistryContext.Provider>

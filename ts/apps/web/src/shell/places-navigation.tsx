@@ -5,6 +5,7 @@ import {
   routeAt,
   routeOf,
   routeViewOpenedSchema,
+  type RouteFacing,
   THREAD_TABS_MAX,
   withoutWindowKeys,
   type Carry,
@@ -251,7 +252,6 @@ function useNavigationInput() {
   const location = useRouterState({ select: (state) => state.location });
   const thread = location.search.thread ?? "";
   const route = tabRouteAt(location.pathname);
-  useLayoutEffect(() => root.docked(route !== null), [root, route]);
   const carry = placeCarry(route ?? "chat", `${location.pathname}?${rawQuery(router)}`);
   // The frame reads the document this window works on as a route does: the pin, else the sole one.
   const targeted = useKernelRouteTarget(
@@ -456,7 +456,8 @@ function useNavigationInput() {
       replace = false,
       command,
       places,
-    }: { replace?: boolean; command?: string; places?: Basis } = {},
+      facing,
+    }: { replace?: boolean; command?: string; places?: Basis; facing?: RouteFacing } = {},
   ) => {
     const key =
       read().find((tab) => tab.id === id)?.route ??
@@ -470,6 +471,8 @@ function useNavigationInput() {
     query.delete("thread");
     if (thread) query.set("thread", thread);
     if (surface === "tray") query.set("shell", "tray");
+    // The one window key a navigation may set: Pea's open on a face (route-view `facing`).
+    if (facing) query.set("facing", facing);
     const tab = id && key ? { id, route: key } : undefined;
     let rendered: Promise<unknown> = Promise.resolve();
     const landing = land(
@@ -543,7 +546,11 @@ function useNavigationInput() {
     (event: RouteViewOpenIntent) => {
       if (
         event.type !== "route-view-open" ||
-        !routeViewOpenedSchema.safeParse({ thread: event.thread, link: event.link }).success ||
+        !routeViewOpenedSchema.safeParse({
+          thread: event.thread,
+          link: event.link,
+          facing: event.facing,
+        }).success ||
         !z.uuid().safeParse(event.commandId).success
       )
         return;
@@ -558,7 +565,8 @@ function useNavigationInput() {
       );
       void (async () => {
         const saved = existing ?? (await put(event.route, checked.link)).place;
-        await navigate(saved.link, saved.id, { command: event.commandId }).landing;
+        await navigate(saved.link, saved.id, { command: event.commandId, facing: event.facing })
+          .landing;
         recordPlace(event.thread, saved.route, saved.link);
       })().catch(fail);
     },

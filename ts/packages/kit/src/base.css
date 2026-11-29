@@ -139,8 +139,14 @@
   --motion-release: 150ms;
   --ease-settle: cubic-bezier(0.22, 0.84, 0.24, 1);
   --press-travel: 1.5px;
-  --move-open: 280ms;
-  --move-desk: 240ms;
+  /* The desk's moves and a Place's open share one pace: 320 ms, stretched by 15 ms per
+     square-root pixel of the longest travel, to 520 ms (move.ts durationOf). */
+  --move-open: 320ms;
+  --move-open-rate: 15;
+  --move-open-ceiling: 520ms;
+  --move-desk: 320ms;
+  --move-desk-rate: 15;
+  --move-desk-ceiling: 520ms;
   --move-unfold: 240ms;
   --move-find: 240ms;
   /* Ambient loops in the chat lens: the streaming caret, the running sheen, the waiting bud. */

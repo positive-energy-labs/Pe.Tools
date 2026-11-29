@@ -3,12 +3,25 @@
 }
 
 [data-r4-block] {
+  display: flex;
   flex: none;
+  align-items: center;
   min-width: 0;
   padding-inline: calc(var(--gutter) / 2);
   border-top: 1.5px solid var(--pe-ink);
 }
 
-[data-r4-block]:not(:has(> :not(:empty))) {
+[data-r4-band] {
+  flex: 1;
+  min-width: 0;
+}
+
+[data-r4-block]:not(:has(> [data-r4-band] > :not(:empty), > [data-face-doors])) {
   display: none;
+}
+
+[data-face-doors] {
+  display: flex;
+  flex: none;
+  gap: 2px;
 }
