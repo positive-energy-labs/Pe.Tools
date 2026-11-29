@@ -337,7 +337,8 @@ test("the strip's list filters by kind, and a model mention's source turn is its
   const moment = document.createElement("div");
   moment.dataset.annotation = "moment";
   moment.dataset.key = "m1";
-  const scroll = vi.fn();
+  // Chromium's scrollIntoView returns a promise of a result; a press must not take it as its outcome.
+  const scroll = vi.fn(() => Promise.resolve({}));
   moment.scrollIntoView = scroll;
   document.body.append(moment);
   const onMention = vi.fn();
@@ -356,5 +357,7 @@ test("the strip's list filters by kind, and a model mention's source turn is its
   fireEvent.click(screen.getByRole("button", { name: "Go to turn 1" }));
   expect(scroll).toHaveBeenCalled();
   expect(onMention).not.toHaveBeenCalled();
+  await act(() => Promise.resolve());
+  expect(screen.getByRole("button", { name: "Go to turn 1" })).toBeTruthy();
   moment.remove();
 });

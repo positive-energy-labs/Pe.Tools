@@ -190,7 +190,14 @@ export function CaptureStrip({
           // A press on a model mentions it, so its source turn is its own action.
           actions: (
             <>
-              <Button label={`Go to turn ${asset.turn}`} onClick={() => toTurn(asset)}>
+              <Button
+                label={`Go to turn ${asset.turn}`}
+                // Returns nothing: Chromium's scrollIntoView returns a promise, which a Button
+                // would take as its outcome and draw.
+                onClick={() => {
+                  toTurn(asset);
+                }}
+              >
                 <span className="face-mono">#{asset.turn}</span>
               </Button>
               <CopyAsset asset={asset} />
