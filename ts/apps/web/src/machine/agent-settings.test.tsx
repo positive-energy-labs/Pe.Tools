@@ -1,13 +1,77 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { agentSettingsSpecSchema } from "@pe/agent-contracts/agent-settings";
+import {
+  agentSettingsSpecSchema,
+  type AgentSettingsSnapshot,
+} from "@pe/agent-contracts/agent-settings";
 import { Schema } from "effect";
 import generated from "../../../host/src/engine/agent-settings.generated.json";
 import { AgentSettingsForm } from "./settings-fields";
 import { ProviderSettings } from "./provider-settings";
 
 afterEach(cleanup);
+
+test.each([
+  [[], "Client credential requirements are unknown."],
+  [[{}], "Client credential requirements are unknown."],
+  [[{ requiresClientAuth: true }], "The gateway lists models that require client credentials."],
+  [
+    [{ requiresClientAuth: false }],
+    "The gateway lists models that accept requests without client credentials.",
+  ],
+  [
+    [{ requiresClientAuth: true }, { requiresClientAuth: false }],
+    "Client credential requirements vary by model.",
+  ],
+] as const)("explains the Claude firm gateway model list %j", (models, detail) => {
+  const gateway = "https://gateway.test";
+  const gatewayModels = {
+    gateway,
+    models: models.map((row, index) => ({ ...row, id: String(index) })),
+  };
+  const snapshot: AgentSettingsSnapshot = {
+    spec: Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated),
+    values: {},
+    instances: [],
+    gatewayModels,
+    providers: [
+      {
+        id: "pea-claude",
+        driver: "claudeAgent",
+        label: "Claude",
+        displayName: "Pea Claude",
+        mark: "claude",
+        enabled: true,
+        signedIn: false,
+        canInstall: false,
+        canUpdate: false,
+        canSignIn: true,
+        canSignOut: false,
+        environment: [],
+        values: {},
+        inference: { gateway, credential: "firm-key", pending: false },
+      },
+    ],
+  };
+  const view = render(
+    <ProviderSettings snapshot={snapshot} apply={async () => {}} disabled={false} />,
+  );
+  expect(view.getByText(`Firm gateway (gateway.test). ${detail}`)).toBeTruthy();
+  view.rerender(
+    <ProviderSettings
+      snapshot={{
+        ...snapshot,
+        gatewayModels: { ...gatewayModels, gateway: "https://next.test" },
+      }}
+      apply={async () => {}}
+      disabled={false}
+    />,
+  );
+  expect(
+    view.getByText("Firm gateway (gateway.test). Client credential requirements are unknown."),
+  ).toBeTruthy();
+});
 
 test("renders the checked-in settings projection and submits a checkbox edit from it", async () => {
   const spec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
