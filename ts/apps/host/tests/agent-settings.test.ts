@@ -227,7 +227,7 @@ effectTest(
             override = value;
           }),
         applied: (id) =>
-          id === "codex" ? { gateway: "https://firm.test", credential: "firm-key" } : undefined,
+          id === "codex" ? { gateway: "https://firm.test", credential: "gateway-key" } : undefined,
         pending: () => override !== "",
       },
     } satisfies ProviderRuntime;
@@ -242,7 +242,7 @@ effectTest(
     });
     expect(changed.values.inferenceGateway).toBe("https://machine.test");
     expect(changed.providers?.find(({ id }) => id === "codex")?.inference).toEqual({
-      credential: "firm-key",
+      credential: "gateway-key",
       gateway: "https://firm.test",
       pending: true,
     });

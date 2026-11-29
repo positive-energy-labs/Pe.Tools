@@ -127,6 +127,7 @@ export type InferencePlan = {
 const samePlan = (a: InferencePlan, b: InferencePlan) =>
   a.codex.gateway === b.codex.gateway &&
   a.codex.credential === b.codex.credential &&
+  a.claude.gateway === b.claude.gateway &&
   a.claude.credential === b.claude.credential &&
   a.codexMode === b.codexMode;
 

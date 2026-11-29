@@ -22,7 +22,7 @@ function statusText(provider: ProviderReading) {
     .join(" · ");
 }
 
-function firmGatewayStatus(gateway: string, reading: AgentSettingsSnapshot["gatewayModels"]) {
+function gatewayKeyStatus(gateway: string, reading: AgentSettingsSnapshot["gatewayModels"]) {
   const modes = new Set(
     reading?.gateway === gateway ? reading.models.map((row) => row.requiresClientAuth) : [],
   );
@@ -34,7 +34,7 @@ function firmGatewayStatus(gateway: string, reading: AgentSettingsSnapshot["gate
         : modes.has(false)
           ? "The gateway lists models that accept requests without client credentials."
           : "Client credential requirements are unknown.";
-  return `Firm gateway (${URL.parse(gateway)?.hostname ?? gateway}). ${detail}`;
+  return `Gateway key (${URL.parse(gateway)?.hostname ?? gateway}). ${detail}`;
 }
 
 export function ProviderSettings({
@@ -203,8 +203,8 @@ export function ProviderSettings({
                   <p>
                     {provider.mark === "claude" &&
                     provider.inference.gateway &&
-                    provider.inference.credential === "firm-key" ? (
-                      firmGatewayStatus(provider.inference.gateway, snapshot.gatewayModels)
+                    provider.inference.credential === "gateway-key" ? (
+                      gatewayKeyStatus(provider.inference.gateway, snapshot.gatewayModels)
                     ) : (
                       <>
                         {
@@ -215,6 +215,7 @@ export function ProviderSettings({
                                 : "Your Claude subscription",
                             "personal-key": "Your API key",
                             "firm-key": "Firm key",
+                            "gateway-key": "Gateway key",
                             none: "No credential configured",
                           }[provider.inference.credential]
                         }

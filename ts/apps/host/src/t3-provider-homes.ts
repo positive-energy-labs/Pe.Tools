@@ -104,7 +104,12 @@ const codexConfigKind = generatedKind(["config.toml"]);
 const claudeConfigKind = generatedKind(["pea-mcp.json"]);
 const claudeSettingsKind = generatedKind(["pea-settings.json"]);
 const claudePostureKind = generatedKind(["pea-posture.txt"]);
-export type InferenceCredential = "subscription" | "personal-key" | "firm-key" | "none";
+export type InferenceCredential =
+  | "subscription"
+  | "personal-key"
+  | "gateway-key"
+  | "firm-key"
+  | "none";
 export type InferenceRoute = {
   gateway: string;
   credential: InferenceCredential;
@@ -118,14 +123,15 @@ export function inferenceCredential(input: {
 }): InferenceCredential {
   if (input.subscription) return "subscription";
   if (input.personalKey) return "personal-key";
-  if (input.gateway || input.firmKey) return "firm-key";
+  if (input.gateway) return "gateway-key";
+  if (input.firmKey) return "firm-key";
   return "none";
 }
 
 function codexProvider({ gateway, credential }: InferenceRoute) {
   if (!gateway && (credential === "none" || credential === "subscription")) return [];
   const subscription = credential === "subscription";
-  const key = credential === "personal-key" || (!gateway && credential === "firm-key");
+  const key = credential === "personal-key" || credential === "firm-key";
   const id = subscription ? "aperture-chatgpt" : gateway ? "aperture" : "openai-key";
   const base = gateway
     ? `${gateway}/${subscription ? "codex" : "v1"}`
