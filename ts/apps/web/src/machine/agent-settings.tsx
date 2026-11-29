@@ -210,19 +210,15 @@ export function MachineAgentSettings({
     );
   }
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <div className="min-h-(--item-h) flex items-center">
-        {error ? <OutcomeLine kind="error" label="Waiting for current provider status" /> : null}
-      </div>
-      <ProviderSettings
-        snapshot={snapshot}
-        disabled={stale || error}
-        models={models}
-        initialProviderId={initialProviderId}
-        apply={async (act) => {
-          await apply(act);
-        }}
-      />
-    </div>
+    <ProviderSettings
+      snapshot={snapshot}
+      disabled={stale || error}
+      staleError={error ? "Waiting for current provider status" : undefined}
+      models={models}
+      initialProviderId={initialProviderId}
+      apply={async (act) => {
+        await apply(act);
+      }}
+    />
   );
 }

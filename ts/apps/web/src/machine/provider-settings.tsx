@@ -1,5 +1,9 @@
 import { useState, type FormEvent } from "react";
-import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
+import type {
+  AgentSettingsAct,
+  AgentSettingsSnapshot,
+  ProviderReading,
+} from "@pe/agent-contracts/agent-settings";
 import { Accordion, type AccordionGroup } from "@pe/kit/lang/accordion";
 import { Button } from "@pe/kit/lang/button";
 import { FactChip } from "@pe/kit/lang/chip";
@@ -27,15 +31,27 @@ const refusal = (locked: boolean) => (locked ? "Wait for the provider to be read
 const formValue = (event: FormEvent<HTMLFormElement>, name: string) =>
   String(new FormData(event.currentTarget).get(name) ?? "");
 
+function isPrimaryEngine(row: ProviderReading): boolean {
+  return (
+    row.id === "codex" ||
+    row.id === "pea-claude" ||
+    row.enabled ||
+    row.installed === true ||
+    row.id !== row.driver
+  );
+}
+
 export function ProviderSettings({
   snapshot,
   disabled,
+  staleError,
   apply,
   models,
   initialProviderId,
 }: {
   snapshot: AgentSettingsSnapshot;
   disabled: boolean;
+  staleError?: string;
   apply: (act: AgentSettingsAct) => Promise<void>;
   models?: readonly OfferedModel[];
   /** Open a single engine's detail directly instead of the compact picker. */
@@ -79,7 +95,85 @@ export function ProviderSettings({
   const readyCount = rows.filter((row) => isProviderReady(row, models)).length;
   const activeGateway = gateway.configured || gateway.applied;
 
-  const defaultsGroup: AccordionGroup[] = [
+  const primaryRows = rows.filter(isPrimaryEngine);
+  const otherRows = rows.filter((row) => !isPrimaryEngine(row));
+  const displayedPrimary = primaryRows.length > 0 ? primaryRows : rows;
+  const displayedOther = primaryRows.length > 0 ? otherRows : [];
+
+  const renderEngineRow = (row: ProviderReading) => {
+    const badge = providerStateBadge(row, models);
+    const facts = [row.version, row.enabled && row.account ? row.account : null].filter(Boolean);
+    const openDetail = () => {
+      setSelectedId(row.id);
+      setError(undefined);
+    };
+    return (
+      <div key={row.id}>
+        <Row
+          lines={2}
+          role="button"
+          tabIndex={0}
+          lead={
+            row.mark ? (
+              <ProviderMark harness={row.mark} aria-hidden />
+            ) : (
+              <Terminal size="1em" aria-hidden />
+            )
+          }
+          label={row.displayName}
+          aside={facts.length ? facts.join(" · ") : undefined}
+          meta={<span data-tone={badge.tone}>{badge.text}</span>}
+          sub={
+            <span className="flex min-w-0 items-center justify-between gap-2">
+              <span className="min-w-0 truncate text-ink-2">{credentialAndRouteSummary(row)}</span>
+              <span
+                className="shrink-0"
+                onClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => event.stopPropagation()}
+              >
+                <Switch
+                  size="sm"
+                  aria-label={`Enable ${row.displayName}`}
+                  checked={row.enabled}
+                  disabled={locked}
+                  onCheckedChange={(checked) =>
+                    void save({
+                      kind: "enable-provider",
+                      instanceId: row.id,
+                      enabled: checked,
+                    })
+                  }
+                />
+              </span>
+            </span>
+          }
+          onClick={openDetail}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              openDetail();
+            }
+          }}
+        />
+      </div>
+    );
+  };
+
+  const extraGroups: AccordionGroup[] = [
+    ...(displayedOther.length > 0
+      ? [
+          {
+            key: "other-drivers",
+            label: "Other drivers",
+            state: `${displayedOther.length} disabled`,
+            body: (
+              <div className="hairline-rows pt-1" role="group" aria-label="Other drivers">
+                {displayedOther.map(renderEngineRow)}
+              </div>
+            ),
+          },
+        ]
+      : []),
     {
       key: "defaults",
       label: "Agent defaults & gateway",
@@ -98,6 +192,8 @@ export function ProviderSettings({
       ),
     },
   ];
+
+  const statusError = error ?? staleError;
 
   return (
     <section aria-label="Providers" className="flex min-w-0 flex-col gap-2">
@@ -128,68 +224,7 @@ export function ProviderSettings({
             }
           >
             <div className="hairline-rows" role="group" aria-label="Engines">
-              {rows.map((row) => {
-                const badge = providerStateBadge(row, models);
-                const facts = [row.version, row.enabled && row.account ? row.account : null].filter(
-                  Boolean,
-                );
-                const openDetail = () => {
-                  setSelectedId(row.id);
-                  setError(undefined);
-                };
-                return (
-                  <div key={row.id}>
-                    <Row
-                      lines={2}
-                      role="button"
-                      tabIndex={0}
-                      lead={
-                        row.mark ? (
-                          <ProviderMark harness={row.mark} aria-hidden />
-                        ) : (
-                          <Terminal size="1em" aria-hidden />
-                        )
-                      }
-                      label={row.displayName}
-                      aside={facts.length ? facts.join(" · ") : undefined}
-                      meta={<span data-tone={badge.tone}>{badge.text}</span>}
-                      sub={
-                        <span className="flex min-w-0 items-center justify-between gap-2">
-                          <span className="min-w-0 truncate text-ink-2">
-                            {credentialAndRouteSummary(row)}
-                          </span>
-                          <span
-                            className="shrink-0"
-                            onClick={(event) => event.stopPropagation()}
-                            onKeyDown={(event) => event.stopPropagation()}
-                          >
-                            <Switch
-                              size="sm"
-                              aria-label={`Enable ${row.displayName}`}
-                              checked={row.enabled}
-                              disabled={locked}
-                              onCheckedChange={(checked) =>
-                                void save({
-                                  kind: "enable-provider",
-                                  instanceId: row.id,
-                                  enabled: checked,
-                                })
-                              }
-                            />
-                          </span>
-                        </span>
-                      }
-                      onClick={openDetail}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          openDetail();
-                        }
-                      }}
-                    />
-                  </div>
-                );
-              })}
+              {displayedPrimary.map(renderEngineRow)}
             </div>
           </Section>
 
@@ -246,17 +281,17 @@ export function ProviderSettings({
           ) : null}
 
           <Accordion
-            label="Agent defaults"
+            label="More provider settings"
             open={openExtra}
             onOpen={setOpenExtra}
-            groups={defaultsGroup}
+            groups={extraGroups}
           />
         </>
       )}
 
       {/* Reserved single-line slot so errors never shift rows when a control is pressed. */}
       <div className="min-h-(--item-h) flex items-center" aria-live="polite">
-        {error ? <OutcomeLine kind="error" label={error} /> : null}
+        {statusError ? <OutcomeLine kind="error" label={statusError} /> : null}
       </div>
     </section>
   );
