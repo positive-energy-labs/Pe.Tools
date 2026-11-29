@@ -79,6 +79,20 @@ effectTest(
         expect(claude.claudeLaunchArgs).toContain(
           `--append-system-prompt-file ${JSON.stringify(join(claudeHome, "pea-posture.txt"))}`,
         );
+        for (const [driver, invalid] of [
+          ["codex", { gateway: "https://gateway.test", credential: "firm-key" }],
+          ["claude", { gateway: "", credential: "gateway-key" }],
+        ] as const) {
+          const outcome = yield* registerT3ProviderHomes({
+            ...options,
+            [driver]: invalid,
+          }).pipe(Effect.result);
+          expect(outcome).toMatchObject({
+            _tag: "Failure",
+            failure: { _tag: "ProviderRouteRefused", driver, credential: invalid.credential },
+          });
+          expect(yield* readHomes).toEqual(files);
+        }
         expect(codex).toContain("[mcp_servers.pea]");
         expect(codex!.match(/^\[mcp_servers\..+\]$/gm)).toEqual([
           "[mcp_servers.pea]",

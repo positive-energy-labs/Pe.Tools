@@ -160,6 +160,13 @@ class ProviderHomeWriteFailed extends Schema.TaggedError<ProviderHomeWriteFailed
   "ProviderHomeWriteFailed",
   { message: Schema.String, cause: Schema.Defect() },
 ) {}
+class ProviderRouteRefused extends Schema.TaggedError<ProviderRouteRefused>()(
+  "ProviderRouteRefused",
+  {
+    driver: Schema.Literals(["codex", "claude"]),
+    credential: Schema.Literals(["firm-key", "gateway-key"]),
+  },
+) {}
 /** Configure isolated provider homes before T3 launches either provider. Credentials ride spawn env. */
 export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(function* (input: {
   codexHome: string;
@@ -169,6 +176,11 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
   sourceRoot: string | null;
   hostBaseUrl: string;
 }) {
+  for (const driver of ["codex", "claude"] as const) {
+    const { gateway, credential } = input[driver];
+    if ((credential === "firm-key" && gateway) || (credential === "gateway-key" && !gateway))
+      return yield* new ProviderRouteRefused({ driver, credential });
+  }
   const fs = yield* FileSystem.FileSystem;
   const pea = peaMcpServer(input.sourceRoot, input.hostBaseUrl);
   const env = Object.fromEntries(pea.env.map(({ name, value }) => [name, value]));
