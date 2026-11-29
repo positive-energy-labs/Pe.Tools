@@ -74,7 +74,7 @@ export function EdgeGauge({
               aria-label={label}
               aria-valuemin={0}
               aria-valuemax={1}
-              aria-valuenow={level}
+              aria-valuenow={share === undefined ? undefined : level}
               aria-valuetext={hint}
             >
               <span className={fill()} data-tone={tone} style={{ width: `${level * 100}%` }} />
