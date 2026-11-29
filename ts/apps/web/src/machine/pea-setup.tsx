@@ -11,7 +11,7 @@ import { Row } from "@pe/kit/lang/row";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { ComposerFrame } from "#/components/lang/conversation";
 import { ProviderMark } from "#/components/lang/provider-mark";
-import { useAgentSettings, useOfferedModels } from "./agent-settings";
+import { setHostSetupWorkNotice, useAgentSettings, useOfferedModels } from "./agent-settings";
 import { ProviderSignInFlow } from "./provider-parts";
 import {
   canAnyEngineAnswer,
@@ -31,6 +31,7 @@ import {
   findProvider,
   hasSavedApiKey,
   runSetupSteps,
+  type AdmittedHostWork,
   type SetupPath,
   type SetupStepId,
   type SetupStepStatus,
@@ -44,6 +45,12 @@ const PATH_OPTIONS: readonly { readonly id: SetupPath; readonly label: string }[
 
 function pathLabel(path: SetupPath): string {
   return PATH_OPTIONS.find((item) => item.id === path)?.label ?? "Firm gateway";
+}
+
+function hostWorkStillRunningMessage(work: AdmittedHostWork): string {
+  return work.kind === "install"
+    ? `${work.engineName} installation is still running on the host.`
+    : `${work.engineName} sign-in is still waiting on the host.`;
 }
 
 /**
@@ -60,7 +67,7 @@ export function PeaComposerSlot({
   allowSetup: boolean;
   children: (state: { readonly noEngine: boolean }) => ReactNode;
 }) {
-  const { snapshot, error, apply, refresh } = useAgentSettings(remote);
+  const { snapshot, error, hostWorkNotice, apply, refresh } = useAgentSettings(remote);
   const models = useOfferedModels(remote);
 
   if (!remote) return children({ noEngine: false });
@@ -73,6 +80,8 @@ export function PeaComposerSlot({
       snapshot={snapshot}
       models={models}
       disabled={error}
+      initialHostNotice={hostWorkNotice}
+      onHostWorkLeftRunning={(notice) => setHostSetupWorkNotice(notice)}
       apply={apply}
       refresh={refresh}
     />
@@ -83,14 +92,18 @@ export function PeaSetupFrame({
   snapshot,
   models,
   disabled,
+  initialHostNotice = null,
+  onHostWorkLeftRunning,
   apply,
   refresh,
 }: {
   snapshot: AgentSettingsSnapshot;
   models?: readonly OfferedModel[];
   disabled: boolean;
-  apply: (act: AgentSettingsAct) => Promise<AgentSettingsSnapshot>;
-  refresh: () => Promise<AgentSettingsSnapshot | null | undefined>;
+  initialHostNotice?: string | null;
+  onHostWorkLeftRunning?: (notice: string) => void;
+  apply: (act: AgentSettingsAct, signal?: AbortSignal) => Promise<AgentSettingsSnapshot>;
+  refresh: (signal?: AbortSignal) => Promise<AgentSettingsSnapshot | null | undefined>;
 }) {
   const gateway = useMemo(() => readGatewayState(snapshot), [snapshot]);
   const providers = useMemo(() => visibleProviders(snapshot), [snapshot]);
@@ -115,8 +128,12 @@ export function PeaSetupFrame({
   const [runSteps, setRunSteps] = useState<readonly SetupStepStatus[] | null>(null);
   const [failedStep, setFailedStep] = useState<SetupStepId | null>(null);
   const [footError, setFootError] = useState<string | null>(null);
+  const [footNotice, setFootNotice] = useState<string | null>(initialHostNotice);
 
   const abortRef = useRef<AbortController | null>(null);
+  const admittedWorkRef = useRef<AdmittedHostWork | null>(null);
+  const onLeftRunningRef = useRef(onHostWorkLeftRunning);
+  onLeftRunningRef.current = onHostWorkLeftRunning;
   const keyInputRef = useRef<HTMLInputElement | null>(null);
   const modelsRef = useRef(models);
   modelsRef.current = models;
@@ -141,6 +158,10 @@ export function PeaSetupFrame({
 
   useEffect(() => {
     return () => {
+      if (abortRef.current && admittedWorkRef.current) {
+        const notice = hostWorkStillRunningMessage(admittedWorkRef.current);
+        onLeftRunningRef.current?.(notice);
+      }
       abortRef.current?.abort();
       if (keyInputRef.current) keyInputRef.current.value = "";
     };
@@ -188,7 +209,9 @@ export function PeaSetupFrame({
           ? "Enter an API key to continue."
           : null;
 
-  const resetRun = () => {
+  const resetRun = (reportLeftRunning = false) => {
+    const leftWork = reportLeftRunning ? admittedWorkRef.current : null;
+    admittedWorkRef.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
     clearKeyDraft();
@@ -196,6 +219,11 @@ export function PeaSetupFrame({
     setRunSteps(null);
     setFailedStep(null);
     setFootError(null);
+    if (leftWork) {
+      const notice = hostWorkStillRunningMessage(leftWork);
+      setFootNotice(notice);
+      onLeftRunningRef.current?.(notice);
+    }
   };
 
   const startSetup = async () => {
@@ -203,9 +231,11 @@ export function PeaSetupFrame({
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
+    admittedWorkRef.current = null;
     setRunning(true);
     setFailedStep(null);
     setFootError(null);
+    setFootNotice(null);
     const runConfig = config;
 
     try {
@@ -217,9 +247,13 @@ export function PeaSetupFrame({
           if (!controller.signal.aborted) setRunSteps(next);
         },
         onKeyWriteSettled: clearKeyDraft,
+        onHostWork: (work) => {
+          if (!controller.signal.aborted) admittedWorkRef.current = work;
+        },
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
+      admittedWorkRef.current = null;
       if (outcome.ok) {
         if (runConfig.path === "personal-key") clearKeyDraft();
       } else if ("failedStep" in outcome) {
@@ -227,6 +261,7 @@ export function PeaSetupFrame({
       }
     } catch (caught) {
       if (!controller.signal.aborted) {
+        admittedWorkRef.current = null;
         const raw = caught instanceof Error ? caught.message : "Setup could not finish.";
         const trimmedKey = runConfig.apiKey.trim();
         setFootError(trimmedKey && raw.includes(trimmedKey) ? "Setup could not finish." : raw);
@@ -336,15 +371,14 @@ export function PeaSetupFrame({
                   ariaLabel="Engine"
                   value={targetEngineId}
                   onChange={(next) => {
-                    if (running) return;
+                    if (next === targetEngineId) return;
                     setEngineId(next);
-                    resetRun();
+                    resetRun(running);
                   }}
                   options={selectableEngines.map((row) => ({
                     value: row.id,
                     label: row.displayName,
                     title: row.displayName,
-                    disabled: running,
                   }))}
                 />
               ) : null}
@@ -359,15 +393,15 @@ export function PeaSetupFrame({
                 keyOf={(item) => item.id}
                 labelOf={(item) => item.label}
                 selected={[path]}
-                disabled={running}
                 row={(item) => ({
                   label: item.label,
                   meta: item.id === "gateway" && gateway.host ? gateway.host : undefined,
                 })}
                 empty="No paths"
                 onPick={(item) => {
+                  if (item.id === path) return;
                   setPath(item.id);
-                  resetRun();
+                  resetRun(running);
                 }}
               />
             </>
@@ -402,6 +436,8 @@ export function PeaSetupFrame({
                   </Button>
                 ) : footError ? (
                   <OutcomeLine kind="error" label="Setup refused" says={footError} />
+                ) : footNotice ? (
+                  <OutcomeLine kind="advisory" label={footNotice} />
                 ) : null}
               </span>
             </>

@@ -39,15 +39,24 @@ export type SetupRunOutcome =
   | { readonly ok: false; readonly failedStep: SetupStepId; readonly reason: string }
   | { readonly ok: false; readonly cancelled: true };
 
+export type AdmittedHostWork = {
+  readonly kind: "install" | "sign-in";
+  readonly instanceId: string;
+  readonly engineName: string;
+  readonly operationId?: string;
+};
+
 export type SetupRunnerDeps = {
-  readonly act: (act: AgentSettingsAct) => Promise<AgentSettingsSnapshot>;
-  readonly read: () => Promise<AgentSettingsSnapshot | null | undefined>;
+  readonly act: (act: AgentSettingsAct, signal?: AbortSignal) => Promise<AgentSettingsSnapshot>;
+  readonly read: (signal?: AbortSignal) => Promise<AgentSettingsSnapshot | null | undefined>;
   readonly readModels: () => readonly OfferedModel[] | undefined;
   readonly onSteps: (steps: readonly SetupStepStatus[]) => void;
   readonly onKeyWriteSettled?: () => void;
+  readonly onHostWork?: (work: AdmittedHostWork | null) => void;
   readonly signal: AbortSignal;
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly pollIntervalMs?: number;
+  readonly actTimeoutMs?: number;
   readonly routeTimeoutMs?: number;
   readonly installTimeoutMs?: number;
   readonly signInTimeoutMs?: number;
@@ -294,6 +303,50 @@ function readinessFailureReason(
   return `${provider.displayName} is not ready yet.`;
 }
 
+class RunCancelledError extends Error {
+  constructor() {
+    super("Setup cancelled.");
+  }
+}
+
+class RunTimeoutError extends Error {
+  constructor() {
+    super("Timed out waiting for host.");
+  }
+}
+
+async function runBounded<T>(
+  timeoutMs: number,
+  parent: AbortSignal,
+  fn: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  if (parent.aborted) throw new RunCancelledError();
+  const local = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onParentAbort: (() => void) | undefined;
+
+  const aborted = new Promise<never>((_resolve, reject) => {
+    const rejectWithReason = () => {
+      reject(local.signal.reason instanceof Error ? local.signal.reason : new RunCancelledError());
+    };
+    local.signal.addEventListener("abort", rejectWithReason, { once: true });
+    onParentAbort = () => local.abort(new RunCancelledError());
+    parent.addEventListener("abort", onParentAbort, { once: true });
+    if (timeoutMs <= 0) {
+      local.abort(new RunTimeoutError());
+    } else {
+      timer = setTimeout(() => local.abort(new RunTimeoutError()), timeoutMs);
+    }
+  });
+
+  try {
+    return await Promise.race([fn(local.signal), aborted]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    if (onParentAbort) parent.removeEventListener("abort", onParentAbort);
+  }
+}
+
 /**
  * Runs real host setup acts in order, skips already-satisfied steps, updates step marks in place,
  * and stops at the first failure with that step's exact host reason.
@@ -305,6 +358,7 @@ export async function runSetupSteps(
 ): Promise<SetupRunOutcome> {
   const sleep = deps.sleep ?? defaultSleep;
   const pollMs = deps.pollIntervalMs ?? 1000;
+  const actTimeoutMs = deps.actTimeoutMs ?? 20_000;
   const routeTimeoutMs = deps.routeTimeoutMs ?? 30_000;
   const installTimeoutMs = deps.installTimeoutMs ?? 480_000;
   const signInTimeoutMs = deps.signInTimeoutMs ?? 600_000;
@@ -328,6 +382,12 @@ export async function runSetupSteps(
     return { ok: false, failedStep: id, reason };
   };
 
+  const boundedRead = (remainingMs: number) =>
+    runBounded(Math.max(1, remainingMs), deps.signal, (sig) => deps.read(sig));
+
+  const boundedAct = (action: AgentSettingsAct, remainingMs = actTimeoutMs) =>
+    runBounded(Math.max(1, remainingMs), deps.signal, (sig) => deps.act(action, sig));
+
   const pollUntil = async (
     timeoutMs: number,
     check: (
@@ -338,15 +398,30 @@ export async function runSetupSteps(
   ): Promise<{ ok: true } | { ok: false; reason: string } | { cancelled: true }> => {
     const deadline = Date.now() + timeoutMs;
     while (!deps.signal.aborted) {
-      const next = await deps.read();
+      const remaining = deadline - Date.now();
+      let next: AgentSettingsSnapshot | null | undefined;
+      try {
+        next = await boundedRead(Math.max(1, remaining));
+      } catch (caught) {
+        if (caught instanceof RunCancelledError || deps.signal.aborted) {
+          return { cancelled: true };
+        }
+        if (caught instanceof RunTimeoutError) {
+          return { ok: false, reason: "Timed out waiting for host." };
+        }
+        if (Date.now() >= deadline) {
+          return { ok: false, reason: errorMessage(caught, "Timed out waiting for host.") };
+        }
+      }
       if (deps.signal.aborted) return { cancelled: true };
       if (next) snapshot = next;
       const verdict = check(snapshot, deps.readModels());
       if (verdict === "done") return { ok: true };
       if ("fail" in verdict) return { ok: false, reason: verdict.fail };
       if (verdict.wait !== null) updateStep(stepId, "busy", verdict.wait);
-      if (Date.now() >= deadline) return { ok: false, reason: "Timed out waiting for host." };
-      await sleep(pollMs, deps.signal);
+      const waitLeft = deadline - Date.now();
+      if (waitLeft <= 0) return { ok: false, reason: "Timed out waiting for host." };
+      await sleep(Math.min(pollMs, waitLeft), deps.signal);
     }
     return { cancelled: true };
   };
@@ -368,13 +443,19 @@ export async function runSetupSteps(
       }
 
       updateStep("route", "busy", gatewayHost(targetGateway));
+      const routeDeadline = Date.now() + routeTimeoutMs;
+      const routeRemaining = () => Math.max(1, routeDeadline - Date.now());
 
       // Re-read before writing so a stale tab cannot overwrite a newer override from another window.
       let freshSnapshot: AgentSettingsSnapshot | null | undefined;
       try {
-        freshSnapshot = await deps.read();
+        freshSnapshot = await boundedRead(
+          routeTimeoutMs > 0 ? routeRemaining() : Math.min(actTimeoutMs, 5_000),
+        );
       } catch (caught) {
-        if (deps.signal.aborted) return { ok: false, cancelled: true };
+        if (caught instanceof RunCancelledError || deps.signal.aborted) {
+          return { ok: false, cancelled: true };
+        }
         return fail("route", errorMessage(caught, "Could not read current gateway setting."));
       }
       if (deps.signal.aborted) return { ok: false, cancelled: true };
@@ -402,17 +483,24 @@ export async function runSetupSteps(
 
       const rollbackGatewayIfUnchanged = async () => {
         if (wroteGateway === null) return;
+        const rollbackLimit = Math.min(5_000, actTimeoutMs);
+        const rollbackSignal = new AbortController().signal;
         try {
-          const latest = await deps.read();
+          const latest = await runBounded(rollbackLimit, rollbackSignal, (sig) => deps.read(sig));
           const currentOverride = latest
             ? canonicalOverride(readGatewayState(latest).override)
             : null;
           if (currentOverride === wroteGateway) {
-            const restored = await deps.act({
-              kind: "field",
-              path: ["inferenceGateway"],
-              value: previousOverride,
-            });
+            const restored = await runBounded(rollbackLimit, rollbackSignal, (sig) =>
+              deps.act(
+                {
+                  kind: "field",
+                  path: ["inferenceGateway"],
+                  value: previousOverride,
+                },
+                sig,
+              ),
+            );
             snapshot = restored;
           }
         } catch {
@@ -423,15 +511,22 @@ export async function runSetupSteps(
       if (needsWrite) {
         wroteGateway = targetGateway;
         try {
-          snapshot = await deps.act({
-            kind: "field",
-            path: ["inferenceGateway"],
-            value: targetGateway,
-          });
+          snapshot = await boundedAct(
+            {
+              kind: "field",
+              path: ["inferenceGateway"],
+              value: targetGateway,
+            },
+            routeTimeoutMs > 0 ? routeRemaining() : actTimeoutMs,
+          );
         } catch (caught) {
-          if (deps.signal.aborted) {
+          if (caught instanceof RunCancelledError || deps.signal.aborted) {
             await rollbackGatewayIfUnchanged();
             return { ok: false, cancelled: true };
+          }
+          if (caught instanceof RunTimeoutError) {
+            await rollbackGatewayIfUnchanged();
+            return fail("route", "Timed out waiting for host.");
           }
           wroteGateway = null;
           return fail(
@@ -442,7 +537,7 @@ export async function runSetupSteps(
       }
 
       const waited = await pollUntil(
-        routeTimeoutMs,
+        Math.max(0, routeDeadline - Date.now()),
         (snap) => {
           const current = findProvider(snap, config.instanceId);
           if (!current) return { wait: "restarting engine…" };
@@ -494,15 +589,23 @@ export async function runSetupSteps(
       }
 
       updateStep("install", "busy", installFact(provider) ?? "starting…");
+      const installDeadline = Date.now() + installTimeoutMs;
+      const installRemaining = () => Math.max(1, installDeadline - Date.now());
       if (!provider.enabled) {
         try {
-          snapshot = await deps.act({
-            kind: "enable-provider",
-            instanceId: config.instanceId,
-            enabled: true,
-          });
+          snapshot = await boundedAct(
+            {
+              kind: "enable-provider",
+              instanceId: config.instanceId,
+              enabled: true,
+            },
+            Math.min(actTimeoutMs, installRemaining()),
+          );
           provider = findProvider(snapshot, config.instanceId);
         } catch (caught) {
+          if (caught instanceof RunCancelledError || deps.signal.aborted) {
+            return { ok: false, cancelled: true };
+          }
           return fail("install", errorMessage(caught, "Could not enable engine."));
         }
       }
@@ -516,14 +619,29 @@ export async function runSetupSteps(
             );
           }
           try {
-            snapshot = await deps.act({ kind: "install", instanceId: config.instanceId });
+            snapshot = await boundedAct(
+              { kind: "install", instanceId: config.instanceId },
+              Math.min(actTimeoutMs, installRemaining()),
+            );
+            provider = findProvider(snapshot, config.instanceId);
           } catch (caught) {
+            if (caught instanceof RunCancelledError || deps.signal.aborted) {
+              return { ok: false, cancelled: true };
+            }
             return fail("install", errorMessage(caught, "Could not start installation."));
           }
         }
+        if (provider && isProviderInstalling(provider)) {
+          deps.onHostWork?.({
+            kind: "install",
+            instanceId: provider.id,
+            engineName: provider.displayName,
+            operationId: provider.installation?.operationId,
+          });
+        }
 
         const waited = await pollUntil(
-          installTimeoutMs,
+          Math.max(0, installDeadline - Date.now()),
           (snap) => {
             const current = findProvider(snap, config.instanceId);
             if (!current) return { wait: "waiting for host…" };
@@ -536,23 +654,38 @@ export async function runSetupSteps(
               return { fail: current.installation?.message ?? "Installation cancelled." };
             }
             if (phase === "succeeded") return "done";
+            if (isProviderInstalling(current)) {
+              deps.onHostWork?.({
+                kind: "install",
+                instanceId: current.id,
+                engineName: current.displayName,
+                operationId: current.installation?.operationId,
+              });
+            }
             return { wait: installFact(current) ?? "installing…" };
           },
           "install",
         );
         if ("cancelled" in waited) return { ok: false, cancelled: true };
+        deps.onHostWork?.(null);
         if (!waited.ok) return fail("install", waited.reason);
 
         // Ensure provider status reflects the newly installed binary.
         provider = findProvider(snapshot, config.instanceId);
         if (provider && provider.installed !== true) {
           try {
-            snapshot = await deps.act({
-              kind: "refresh-provider",
-              instanceId: config.instanceId,
-            });
+            snapshot = await boundedAct(
+              {
+                kind: "refresh-provider",
+                instanceId: config.instanceId,
+              },
+              Math.min(actTimeoutMs, installRemaining()),
+            );
             provider = findProvider(snapshot, config.instanceId);
-          } catch {
+          } catch (caught) {
+            if (caught instanceof RunCancelledError || deps.signal.aborted) {
+              return { ok: false, cancelled: true };
+            }
             // Fall through to installed check below.
           }
         }
@@ -595,21 +728,28 @@ export async function runSetupSteps(
         }
         const keyName = apiKeyVarName(provider);
         updateStep("credential", "busy", "saving key…");
+        const keyDeadline = Date.now() + routeTimeoutMs;
         try {
-          snapshot = await deps.act({
-            kind: "set-environment",
-            instanceId: config.instanceId,
-            name: keyName,
-            value: trimmed,
-            secret: true,
-          });
+          snapshot = await boundedAct(
+            {
+              kind: "set-environment",
+              instanceId: config.instanceId,
+              name: keyName,
+              value: trimmed,
+              secret: true,
+            },
+            Math.min(actTimeoutMs, Math.max(1, keyDeadline - Date.now())),
+          );
         } catch (caught) {
+          if (caught instanceof RunCancelledError || deps.signal.aborted) {
+            return { ok: false, cancelled: true };
+          }
           return fail("credential", errorMessage(caught, "Could not save API key.", trimmed));
         } finally {
           deps.onKeyWriteSettled?.();
         }
         const waited = await pollUntil(
-          routeTimeoutMs,
+          Math.max(0, keyDeadline - Date.now()),
           (snap) => {
             const current = findProvider(snap, config.instanceId);
             if (!current) return { wait: "applying key…" };
@@ -633,18 +773,33 @@ export async function runSetupSteps(
         continue;
       }
       updateStep("credential", "busy", "starting sign-in…");
+      const signInDeadline = Date.now() + signInTimeoutMs;
       if (!isProviderSigningIn(provider)) {
         if (!provider.canSignIn) {
           return fail("credential", "Sign-in is not available for this engine.");
         }
         try {
-          snapshot = await deps.act({ kind: "sign-in", instanceId: config.instanceId });
+          snapshot = await boundedAct(
+            { kind: "sign-in", instanceId: config.instanceId },
+            Math.min(actTimeoutMs, Math.max(1, signInDeadline - Date.now())),
+          );
+          provider = findProvider(snapshot, config.instanceId);
         } catch (caught) {
+          if (caught instanceof RunCancelledError || deps.signal.aborted) {
+            return { ok: false, cancelled: true };
+          }
           return fail("credential", errorMessage(caught, "Could not start sign-in."));
         }
       }
+      if (provider && isProviderSigningIn(provider)) {
+        deps.onHostWork?.({
+          kind: "sign-in",
+          instanceId: provider.id,
+          engineName: provider.displayName,
+        });
+      }
       const waited = await pollUntil(
-        signInTimeoutMs,
+        Math.max(0, signInDeadline - Date.now()),
         (snap) => {
           const current = findProvider(snap, config.instanceId);
           if (!current) return { wait: "waiting for sign-in…" };
@@ -657,11 +812,19 @@ export async function runSetupSteps(
             return { fail: current.signIn?.message ?? "Sign-in cancelled." };
           }
           if (phase === "succeeded") return "done";
+          if (isProviderSigningIn(current)) {
+            deps.onHostWork?.({
+              kind: "sign-in",
+              instanceId: current.id,
+              engineName: current.displayName,
+            });
+          }
           return { wait: current.signIn?.message ?? "finish sign-in below" };
         },
         "credential",
       );
       if ("cancelled" in waited) return { ok: false, cancelled: true };
+      deps.onHostWork?.(null);
       if (!waited.ok) return fail("credential", waited.reason);
       provider = findProvider(snapshot, config.instanceId);
       updateStep("credential", "receipt", provider?.account ?? "signed in");
@@ -670,14 +833,23 @@ export async function runSetupSteps(
 
     if (step.id === "check") {
       updateStep("check", "busy", "checking models…");
+      const checkDeadline = Date.now() + checkTimeoutMs;
       try {
-        snapshot = await deps.act({ kind: "refresh-provider", instanceId: config.instanceId });
+        snapshot = await boundedAct(
+          { kind: "refresh-provider", instanceId: config.instanceId },
+          checkTimeoutMs > 0
+            ? Math.min(actTimeoutMs, Math.max(1, checkDeadline - Date.now()))
+            : actTimeoutMs,
+        );
       } catch (caught) {
+        if (caught instanceof RunCancelledError || deps.signal.aborted) {
+          return { ok: false, cancelled: true };
+        }
         return fail("check", errorMessage(caught, "Could not refresh engine status."));
       }
 
       const waited = await pollUntil(
-        checkTimeoutMs,
+        Math.max(0, checkDeadline - Date.now()),
         (snap, models) => {
           const current = findProvider(snap, config.instanceId);
           if (!current) return { wait: "waiting for engine…" };

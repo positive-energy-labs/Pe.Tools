@@ -980,3 +980,161 @@ describe("typed API key safety (Item 2)", () => {
     expect(calls.map((c) => c.kind)).toEqual(["refresh-provider"]);
   });
 });
+
+describe("bounded waits and host-work notices (Item 4)", () => {
+  test("bounds a hung read by remaining deadline and aborts its signal", async () => {
+    let seenSignal: AbortSignal | undefined;
+    const state = makeSnapshot([
+      makeProvider({
+        installed: true,
+        status: "Ready",
+        inference: { credential: "none", gateway: "", pending: false },
+      }),
+    ]);
+
+    const started = Date.now();
+    const outcome = await runSetupSteps(
+      state,
+      {
+        path: "gateway",
+        instanceId: "codex",
+        gatewayUrl: "https://aperture.firm.ts.net",
+        apiKey: "",
+      },
+      {
+        act: async () => state,
+        read: async (signal?: AbortSignal) => {
+          seenSignal = signal;
+          // Hang forever unless bounded by timeout/abort.
+          return await new Promise<AgentSettingsSnapshot>(() => {});
+        },
+        readModels: () => [],
+        onSteps: () => {},
+        signal: new AbortController().signal,
+        sleep: instantSleep,
+        routeTimeoutMs: 40,
+      },
+    );
+
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(seenSignal?.aborted).toBe(true);
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok && "failedStep" in outcome) {
+      expect(outcome.failedStep).toBe("route");
+    }
+  });
+
+  test("cancelling aborts an in-flight act immediately via its signal", async () => {
+    let seenActSignal: AbortSignal | undefined;
+    const controller = new AbortController();
+    const state = makeSnapshot([
+      makeProvider({
+        installed: false,
+        inference: { credential: "none", gateway: "", pending: false },
+      }),
+    ]);
+
+    const promise = runSetupSteps(
+      state,
+      {
+        path: "subscription",
+        instanceId: "codex",
+        gatewayUrl: "",
+        apiKey: "",
+      },
+      {
+        act: async (_action, signal?: AbortSignal) => {
+          seenActSignal = signal;
+          return await new Promise<AgentSettingsSnapshot>(() => {});
+        },
+        read: async () => state,
+        readModels: () => [],
+        onSteps: () => {},
+        signal: controller.signal,
+        sleep: instantSleep,
+        installTimeoutMs: 5000,
+      },
+    );
+
+    await waitFor(() => expect(seenActSignal).toBeDefined());
+    controller.abort();
+    const outcome = await promise;
+    expect(seenActSignal?.aborted).toBe(true);
+    expect(outcome).toEqual({ ok: false, cancelled: true });
+  });
+
+  test("switching path or unmounting mid-run reports admitted host install/sign-in instead of pretending it stopped", async () => {
+    const installingSnapshot = makeSnapshot([
+      makeProvider({
+        installed: false,
+        installation: {
+          phase: "downloading",
+          operationId: "op-live",
+          downloadedBytes: 10,
+          totalBytes: 100,
+          version: null,
+          installedVersion: null,
+          canRemove: false,
+          message: "Downloading Codex.",
+        },
+      }),
+    ]);
+    const initial = makeSnapshot([makeProvider({ installed: false })]);
+    const leftRunning: string[] = [];
+
+    const view = render(
+      <PeaSetupFrame
+        snapshot={initial}
+        models={[]}
+        disabled={false}
+        apply={async () => installingSnapshot}
+        refresh={async () => installingSnapshot}
+        onHostWorkLeftRunning={(notice) => leftRunning.push(notice)}
+      />,
+    );
+
+    fireEvent.click(view.getByRole("button", { name: "Set up Codex" }));
+    await waitFor(() => expect(view.getByText(/downloading 10%/i)).toBeTruthy());
+
+    // Switching path mid-run surfaces what was left running on the host.
+    fireEvent.click(view.getByRole("button", { name: "Change setup path" }));
+    fireEvent.click(await view.findByText("Firm gateway"));
+    await waitFor(() =>
+      expect(view.getByText(/Codex installation is still running on the host/i)).toBeTruthy(),
+    );
+
+    // Starting again and unmounting mid-run reports what was left running on the host.
+    const signInSnapshot = makeSnapshot([
+      makeProvider({
+        installed: true,
+        status: "Sign-in required",
+        signIn: {
+          flowId: "flow-1",
+          phase: "waiting",
+          url: "https://auth.example",
+          code: "ABCD",
+          message: "Complete sign-in.",
+        },
+      }),
+    ]);
+    view.rerender(
+      <PeaSetupFrame
+        snapshot={makeSnapshot([makeProvider({ installed: true, status: "Sign-in required" })])}
+        models={[]}
+        disabled={false}
+        apply={async () => signInSnapshot}
+        refresh={async () => signInSnapshot}
+        onHostWorkLeftRunning={(notice) => leftRunning.push(notice)}
+      />,
+    );
+    fireEvent.click(view.getByRole("button", { name: "Change setup path" }));
+    fireEvent.click(await view.findByText("My subscription"));
+    fireEvent.click(view.getByRole("button", { name: "Set up Codex" }));
+    await waitFor(() => expect(view.getByText(/Complete sign-in/i)).toBeTruthy());
+
+    view.unmount();
+    expect(leftRunning.some((msg) => /Codex sign-in is still waiting on the host/i.test(msg))).toBe(
+      true,
+    );
+  });
+});

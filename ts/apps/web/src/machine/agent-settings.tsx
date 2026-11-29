@@ -23,12 +23,13 @@ export function useOfferedModels(remote: boolean): readonly OfferedModel[] | und
 interface AgentSettingsState {
   readonly snapshot: AgentSettingsSnapshot | null | undefined;
   readonly error: boolean;
+  readonly hostWorkNotice: string | null;
 }
 
 const POLL_MS = 1500;
 const MODELS_REQUEST = { kind: "agent-models" } as const;
 
-let current: AgentSettingsState = { snapshot: undefined, error: false };
+let current: AgentSettingsState = { snapshot: undefined, error: false, hostWorkNotice: null };
 let revision = 0;
 let saving = false;
 let subscribers = 0;
@@ -37,6 +38,23 @@ let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let unsubscribeModels: (() => void) | undefined;
 let listeningFocus = false;
 const listeners = new Set<() => void>();
+
+function linkAbortSignals(local: AbortController, external?: AbortSignal): () => void {
+  if (!external) return () => {};
+  if (external.aborted) {
+    local.abort(external.reason);
+    return () => {};
+  }
+  const onAbort = () => local.abort(external.reason);
+  external.addEventListener("abort", onAbort, { once: true });
+  return () => external.removeEventListener("abort", onAbort);
+}
+
+export function setHostSetupWorkNotice(notice: string | null) {
+  if (current.hostWorkNotice === notice) return;
+  current = { ...current, hostWorkNotice: notice };
+  emit();
+}
 
 function emit() {
   for (const listener of listeners) listener();
@@ -59,39 +77,57 @@ function schedulePoll() {
   }, POLL_MS);
 }
 
-async function fetchAgentSettings(): Promise<AgentSettingsSnapshot | null | undefined> {
-  if (saving) return current.snapshot;
-  inflight?.abort();
+async function fetchAgentSettings(
+  signal?: AbortSignal,
+): Promise<AgentSettingsSnapshot | null | undefined> {
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
+  if (saving && !signal) return current.snapshot;
+  if (!signal) inflight?.abort();
   const controller = new AbortController();
-  inflight = controller;
+  const unlink = linkAbortSignals(controller, signal);
+  if (!signal) inflight = controller;
   const observed = revision;
   try {
     const next = await peClient.call("agent-settings.get", {}, { signal: controller.signal });
     if (!controller.signal.aborted && revision === observed) {
-      current = { snapshot: next, error: false };
+      current = { ...current, snapshot: next, error: false };
       emit();
     }
-    return current.snapshot;
-  } catch {
+    return next;
+  } catch (caught) {
+    if (signal?.aborted) throw caught;
     if (!controller.signal.aborted && revision === observed) {
       current = { ...current, error: true };
       emit();
     }
     return current.snapshot;
   } finally {
+    unlink();
     if (inflight === controller) inflight = undefined;
     schedulePoll();
   }
 }
 
-async function applyAgentSettingsAct(body: AgentSettingsAct): Promise<AgentSettingsSnapshot> {
+async function applyAgentSettingsAct(
+  body: AgentSettingsAct,
+  signal?: AbortSignal,
+): Promise<AgentSettingsSnapshot> {
+  if (signal?.aborted) {
+    throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  }
   saving = true;
   revision += 1;
   clearTimer();
   inflight?.abort();
   try {
-    const next = await peClient.call("agent-settings.act", { body });
-    current = { snapshot: next, error: false };
+    const next = await peClient.call(
+      "agent-settings.act",
+      { body },
+      signal ? { signal } : undefined,
+    );
+    current = { ...current, snapshot: next, error: false };
     emit();
     return next;
   } finally {
@@ -153,7 +189,7 @@ const getStoreSnapshot = () => current;
 /** Reset shared state between isolated jsdom tests. */
 export function resetAgentSettingsStoreForTests() {
   detachSharedTransport();
-  current = { snapshot: undefined, error: false };
+  current = { snapshot: undefined, error: false, hostWorkNotice: null };
   revision = 0;
   saving = false;
   subscribers = 0;
@@ -177,13 +213,17 @@ export function useAgentSettings(remote: boolean) {
     };
   }, [remote]);
 
-  const apply = useCallback((body: AgentSettingsAct) => applyAgentSettingsAct(body), []);
+  const apply = useCallback(
+    (body: AgentSettingsAct, signal?: AbortSignal) => applyAgentSettingsAct(body, signal),
+    [],
+  );
 
-  const refresh = useCallback(() => fetchAgentSettings(), []);
+  const refresh = useCallback((signal?: AbortSignal) => fetchAgentSettings(signal), []);
 
   return {
     snapshot: remote ? state.snapshot : undefined,
     error: remote ? state.error : false,
+    hostWorkNotice: remote ? state.hostWorkNotice : null,
     apply,
     refresh,
   };
