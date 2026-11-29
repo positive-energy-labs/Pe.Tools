@@ -11,9 +11,8 @@ Routes == {"routeA", "routeB"}
 Roles == Routes \cup {Root, Frame}
 FirstKey == <<"p1", "d1">>
 Domains == {"inv", "plc", "thr", "att"}
-SlotKinds == {"pane", "picture", "sheet", "overlay"}
 
-\* The frame workload exercises two routes and two acts on one attachment.
+\* The routes workload exercises two routes and two acts on one attachment.
 \* The host workload races one contribution and one act against lease
 \* replacement, cut delivery and readmission on the same document. The
 \* Work workload also changes DocumentKey and races staging against those
@@ -75,18 +74,9 @@ EmptyRoutes == [r \in Routes |-> None]
 RootHandle == Handle(Root, <<"kernel-root">>)
 FrameHandle == Handle(Frame, <<"kernel-frame">>)
 
-Slot(kind, body) == [kind |-> kind, body |-> body]
-RouteSlots ==
-    [routeA |-> Slot("sheet", "review"), routeB |-> Slot("overlay", "marks")]
-Slots ==
-    [id \in {"pea", "goal", "picture"} \cup {r \in Routes : s.routes[r] # None} |->
-        CASE id = "pea" -> Slot("pane", "opaque Pea")
-          [] id = "goal" -> Slot("pane", "goal")
-          [] id = "picture" -> Slot("picture", "viewport")
-          [] OTHER -> s.routes[id].slot]
-
-\* Private producers. Frame receives only slot descriptors and positions.
-\* Notice projection shares the command result and the retained failure.
+\* Private producers. The frame only reads the kernel's view: it has no slots,
+\* chrome, layout or acts (the desk owns its own geometry). Notice projection
+\* shares the command result and the retained failure.
 Notices ==
     (IF s.act.status \in Settled THEN {s.act.status} ELSE {})
     \cup (IF s.cut.inv.result.kind = "failure" /\ Drift # "drop_failure_notice"
@@ -97,29 +87,13 @@ ResolveTarget ==
     IF FreshCut /\ s.cut.inv.result.kind = "success"
     THEN IF s.cut.plc.result.value = "follow" THEN s.cut.inv.result.value ELSE s.admission.key[2]
     ELSE NoTarget
-Wide == s.layoutOwner # "none"
-Solve == [id \in DOMAIN Slots |-> IF id = "pea" /\ Wide THEN "wide" ELSE "normal"]
-ComputeChrome ==
-    [connection |-> IF ResolveTarget = NoTarget THEN "unavailable" ELSE "ready",
-     drawerOpen |-> s.drawer.open,
-     canAct |-> s.admission.custody = "controlled" /\ ResolveTarget # NoTarget]
-FrameSlots ==
-    [id \in DOMAIN Slots |->
-        IF Drift = "frame_interprets" /\ Wide /\ id = "pea"
-        THEN Slots[id] ELSE [kind |-> Slots[id].kind]]
 Projection ==
-    [target |-> ResolveTarget, layout |-> Solve,
-     chrome |-> IF Drift = "second_producer" /\ Wide
-                THEN [ComputeChrome EXCEPT !.connection = "external"] ELSE ComputeChrome,
-     slots |-> FrameSlots, inventory |-> s.cut.inv.result, notices |-> Notices]
+    [target |-> IF Drift = "second_producer" /\ s.admission.custody = "observed"
+                THEN "external" ELSE ResolveTarget,
+     inventory |-> s.cut.inv.result, notices |-> Notices]
 
-\* Without chrome undo (wave 5, C10) the drawer moves only in Apply, which also moves
-\* act.status, so an "unversioned_drawer" mutant is equivalent and was retired. Production
-\* still versions every chrome change; kernel.test.ts reads the retained view's old chrome.
 Version ==
     <<s.admission.fence, s.admission.live, s.admission.custody, CutBases(s.cut), s.lease,
-      DOMAIN Slots, IF Drift = "unversioned_layout" THEN FALSE ELSE Wide,
-      s.drawer.rev,
       s.act.seq, IF Drift = "unversioned_status" THEN "idle" ELSE s.act.status>>
 
 \* Identity models possession of the privately minted object, distinct
@@ -148,16 +122,16 @@ CurrentBasis == [attachment |-> s.admission.attachment, cut |-> CutBases(s.cut),
                  lease |-> s.lease, rev |-> s.intent.rev]
 Attempt(seq, status, fence, basis, evidence) ==
     [seq |-> seq, status |-> status, fence |-> fence, basis |-> basis,
-     evidence |-> evidence, ack |-> FALSE, dispatchVersion |-> None]
+     evidence |-> evidence, ack |-> FALSE]
 
 Init ==
-    \E workload \in {"frame", "host", "work"} :
+    \E workload \in {"routes", "host", "work"} :
         s = [workload |-> workload, admission |-> AdmissionPort(1, FirstAttachment, FirstKey),
              cut |-> Cuts(FirstAttachment, FirstKey[2])[1], cutOwner |-> Root,
-             lease |-> 0, routes |-> EmptyRoutes, layoutOwner |-> "none", view |-> None,
+             lease |-> 0, routes |-> EmptyRoutes, view |-> None,
              frameRead |-> None,
              intent |-> Intent(0, None), act |-> Attempt(0, "idle", None, None, None),
-             work |-> {}, workOwner |-> None, drawer |-> [open |-> FALSE, rev |-> 0]]
+             work |-> {}, workOwner |-> None]
 
 TakeCut(h, c) ==
     /\ h = RootHandle \/ (Drift = "frame_ingests_cut" /\ h = FrameHandle)
@@ -203,12 +177,7 @@ RoutePublish(h, route) ==
           /\ h = Handle(route, LeaseFence(s.admission.fence, 0))
        \/ /\ Drift = "retired_entry_lease" /\ s.admission.attachment # FirstAttachment
           /\ h = Handle(route, LeaseFence(EntryFence(1), 0))
-    /\ s' = [s EXCEPT !.routes[route] = [owner |-> h, slot |-> RouteSlots[route]]]
-
-Arrange(h) ==
-    /\ ~Wide
-    /\ h = FrameHandle \/ (Drift = "route_chrome" /\ h.role \in Routes)
-    /\ s' = [s EXCEPT !.layoutOwner = h.role]
+    /\ s' = [s EXCEPT !.routes[route] = [owner |-> h]]
 
 AcquireView ==
     /\ s.admission.live
@@ -252,19 +221,16 @@ CancelIntent ==
     /\ s.intent.seal # None /\ s.act.status = "idle"
     /\ s' = [s EXCEPT !.intent.seal = None]
 
-FrameViewAllowed(owned, version, current) == owned /\ version = current
-
-Dispatch(v, callerFence) ==
-    /\ FrameViewAllowed(OwnsView(v), v.version, Version)
-       \/ (OwnsView(v) /\ Drift = "stale_dispatch")
-    /\ s.act.status = "idle" /\ s.act.seq < (IF s.workload = "frame" THEN 2 ELSE 1)
+\* A route's invocation dispatches. No frame view gates it: the frame has no acts.
+Dispatch(callerFence) ==
+    /\ s.act.status = "idle" /\ s.act.seq < (IF s.workload = "routes" THEN 2 ELSE 1)
     /\ s.admission.custody = "controlled" \/ Drift = "dispatch_uncontrolled"
     /\ UsableEvidence /\ s.intent.seal = CurrentBasis
     /\ LET n == s.act.seq + 1
            fence == IF Drift = "caller_invocation" THEN callerFence
                     ELSE InvocationFence(s.admission.fence, n)
            attempt == Attempt(n, "dispatched", fence, CurrentBasis, s.cut.inv.basis)
-       IN s' = [s EXCEPT !.act = [attempt EXCEPT !.dispatchVersion = Version]]
+       IN s' = [s EXCEPT !.act = attempt]
 
 ApplyComparison(b) ==
     CASE Drift = "basis_drops_lease" -> [b EXCEPT !.lease = 0]
@@ -283,15 +249,13 @@ Apply ==
     /\ \/ ApplyGuard
        \/ Drift = "apply_skips_recheck"
        \/ /\ Drift = "apply_observed" /\ ApplyBasis
-    /\ s' = [s EXCEPT !.act.status = "applied",
-                      !.act.dispatchVersion = None,
-                      !.drawer.open = ~@, !.drawer.rev = @ + 1]
+    /\ s' = [s EXCEPT !.act.status = "applied"]
 
 Settle(status) ==
     /\ \/ s.act.status = "dispatched"
        \/ /\ s.act.status = "held" /\ status = "discarded"
        \/ /\ Drift = "overwrite_applied" /\ s.act.status = "applied" /\ status = "failed"
-    /\ s' = [s EXCEPT !.act.status = status, !.act.ack = FALSE, !.act.dispatchVersion = None]
+    /\ s' = [s EXCEPT !.act.status = status, !.act.ack = FALSE]
 
 AckHeld ==
     /\ s.act.status = "held" /\ ~s.act.ack
@@ -322,7 +286,7 @@ HostInputs ==
     \/ /\ s.admission.attachment # FirstAttachment
        /\ RoutePublish(Handle("routeA", LeaseFence(EntryFence(1), 0)), "routeA")
 
-FrameInputs ==
+RouteInputs ==
     \/ ReplaceLease(RootHandle, 0)
     \/ \E route \in Routes :
            \E h \in {FrameHandle, RootHandle}
@@ -330,14 +294,12 @@ FrameInputs ==
                  \cup {ForgedHandle(CurrentHandle(route))}
                  \cup {Handle(route, LeaseFence(s.admission.fence, 0))} :
                RoutePublish(h, route)
-    \/ \E h \in {FrameHandle, RootHandle} \cup {CurrentHandle(r) : r \in Routes} : Arrange(h)
 
 ActInputs ==
     \/ EditIntent
     \/ SealIntent
     \/ CancelIntent
-    \/ /\ s.view # None
-       /\ \E v \in {s.view, ForgedView(s.view)} : Dispatch(v, <<"caller", s.act.seq + 1>>)
+    \/ Dispatch(<<"caller", s.act.seq + 1>>)
     \/ Apply
     \/ \E status \in {"held", "failed", "unknown", "discarded"} : Settle(status)
     \/ AckHeld
@@ -349,7 +311,7 @@ CutInputs ==
     IN \E h \in {RootHandle, FrameHandle}, i \in indices : TakeCut(h, cuts[i])
 
 Operating ==
-    \/ IF s.workload = "frame" THEN FrameInputs ELSE (HostInputs \/ CutInputs)
+    \/ IF s.workload = "routes" THEN RouteInputs ELSE (HostInputs \/ CutInputs)
     \/ /\ s.workload = "work"
        /\ \E h \in WorkHandles : StageWork(h)
     \/ /\ s.workload # "work"
@@ -390,19 +352,8 @@ LeaseBound ==
 SealedHandle ==
     \A r \in Routes : s.routes[r] # None => s.routes[r].owner.issuer = "kernel"
 
-FourSlotKinds ==
-    /\ \A id \in DOMAIN Slots : Slots[id].kind \in SlotKinds
-    /\ Slots.pea.kind = "pane" /\ Slots.goal.kind = "pane"
-FrameOpacity ==
-    s.frameRead # None =>
-        LET slots == s.frameRead.current.snapshot.slots IN
-        \A id \in DOMAIN slots : DOMAIN slots[id] = {"kind"}
 SoleProducers ==
-    s.frameRead # None =>
-        LET projected == s.frameRead.current.snapshot IN
-        /\ projected.target = ResolveTarget
-        /\ projected.layout = Solve
-        /\ projected.chrome = ComputeChrome
+    s.frameRead # None => s.frameRead.current.snapshot.target = ResolveTarget
 
 SealedView == s.frameRead # None => s.frameRead.forged = None
 SnapshotRead == s.frameRead # None => s.frameRead.owned = s.view.snapshot
@@ -418,10 +369,6 @@ LeaseMinted ==
        /\ (s.lease # s'.lease \/ (s.routes # EmptyRoutes /\ s'.routes = EmptyRoutes))
        => s'.lease = s.lease + 1]_s
 FrameCannotIngest == [][s.cut # s'.cut => s'.cutOwner = Root]_s
-RouteCannotArrange == [][s.layoutOwner # s'.layoutOwner => s'.layoutOwner = Frame]_s
-CurrentViewDispatch ==
-    [][s.act.status = "idle" /\ s'.act.status = "dispatched" =>
-        s.view.version = s'.act.dispatchVersion]_s
 DispatchControlled ==
     [][s.act.status = "idle" /\ s'.act.status = "dispatched"
        => s.admission.live /\ s.admission.custody = "controlled"]_s

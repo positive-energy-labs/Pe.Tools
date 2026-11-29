@@ -22,7 +22,6 @@ import {
 import { applyShellTransfer } from "@pe/runtime/resource-stream";
 import { compareBasis } from "@pe/runtime/basis";
 import { z } from "zod";
-import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 import type { AdmissionPort } from "./admission-port";
 import { createAdmissionPlaceStore } from "./admission-store";
 import { freezePage } from "./freeze-page";
@@ -165,7 +164,6 @@ export function createShellKernel(options: {
   sendPlace(act: PlaceAct): Promise<ShellActResult>;
   saveFields?(act: Extract<ShellAct, { kind: "write-fields" }>): Promise<ShellActResult>;
 }) {
-  const identity = {};
   const listeners = new Set<() => void>();
   const views = new WeakMap<VersionedFrameView, ShellFrame>();
   const leases = new WeakSet<RouteHandle>();
@@ -211,12 +209,6 @@ export function createShellKernel(options: {
         focus,
       }),
     );
-    emitRuntimeTrace(identity, (id) => ({
-      kind: "kernel-frame",
-      action: "publish",
-      id: id(next),
-      version: next.version,
-    }));
     for (const listener of listeners) listener();
     return next;
   }
