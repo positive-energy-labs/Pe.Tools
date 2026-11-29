@@ -135,11 +135,18 @@ function fly(name: Move, now: Map<string, HTMLElement>, first: Map<string, Seen>
   const fromOf = (id: string, el: HTMLElement) =>
     first.get(id)?.rect ??
     (el.dataset.pieceHome ? first.get(el.dataset.pieceHome)?.rect : undefined);
+  // Arrivals travel from their old pose; a departure laid into its home travels to that home.
   const longest = Math.max(
     0,
     ...[...now].map(([id, el]) => {
       const from = fromOf(id, el);
       return from ? travelled(from, rectOf(el)) : 0;
+    }),
+    ...[...first].map(([id, { el, rect }]) => {
+      const home = el.dataset.pieceHome ? now.get(el.dataset.pieceHome) : undefined;
+      return !now.has(id) && el.isConnected && "pieceHidden" in el.dataset && home
+        ? travelled(rect, rectOf(home))
+        : 0;
     }),
   );
   const duration = durationOf(name, longest);

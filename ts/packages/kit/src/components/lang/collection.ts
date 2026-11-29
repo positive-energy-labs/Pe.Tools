@@ -334,7 +334,8 @@ export function useCollection<T>(options: CollectionOptions<T>) {
         head: `${rung!.crumb ?? rung!.label} › ${next.label}`,
       });
     else if (levels && query.trim() && level + 1 < levels.length)
-      for (const parent of levelItems)
+      // A parent whose rung ends at it has nothing below it to search.
+      for (const parent of levelItems.filter((item) => !rung?.ends?.(item)))
         pools.push({
           items: levels[level + 1]!.items([...path, parent]),
           path: [...path, parent],

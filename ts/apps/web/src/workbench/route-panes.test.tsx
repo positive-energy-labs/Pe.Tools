@@ -702,9 +702,11 @@ test("route-view-open: same binding keeps the Page and tags the command; another
   ).toBeUndefined();
 });
 
-test("route-view-open on a face shows the tool's Tutorial in front, and the Place's link keeps no face", async () => {
+test("route-view-open on a face unfolds the tools, shows the Tutorial in front, and the Place's link keeps no face", async () => {
   const router = await mount("/pea?thread=T");
   await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Fold tools" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Expand tools" })).toBeTruthy());
   const base = routeAddress("duct-systems").link(undefined, {
     target: routeAddress("duct-systems").read(
       Object.fromEntries(new URL(tabA.link, "http://x").searchParams),
@@ -722,6 +724,7 @@ test("route-view-open on a face shows the tool's Tutorial in front, and the Plac
   );
   await waitFor(() => expect(shown(router).tab).toBe("aaaaaaaa-0000-4000-8000-00000000000a"));
   expect(new URLSearchParams(router.state.location.searchStr).get("facing")).toBe("tutorial");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Expand tools" })).toBeNull());
   expect(screen.getByRole("button", { name: /^Back to .*\(Alt\+\/\)$/ })).toBeTruthy();
   expect(places().some((tab) => new URL(tab.link, "http://x").searchParams.has("facing"))).toBe(
     false,

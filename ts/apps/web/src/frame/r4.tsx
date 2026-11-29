@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { GraduationCap, Settings2 } from "lucide-react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { pane, routeAddress, split } from "@pe/agent-contracts";
@@ -119,6 +119,16 @@ function Page(props: FrameProps) {
   const parts = useDockParts(props);
   const place = useShellNavigation()?.active?.id;
   const line = useShellLine();
+  // A Place put up, or Pea's explicit open of one, reveals a folded tools pane: the open asked
+  // for that tool. With no tool the pane is the whole desk, so nothing folds it back.
+  const opened = useRouterState({
+    select: (state) =>
+      (state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
+  });
+  const { dispatch } = frame;
+  useLayoutEffect(() => {
+    if (place) dispatch({ kind: "expand", leaf: "end" });
+  }, [place, opened, dispatch]);
   const column = (content: ReactNode, block: ReactNode, id?: string | null, foot?: ReactNode) => (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col"

@@ -176,9 +176,10 @@ function leafOrder(input: FrameInput) {
         ...leaves.filter(({ id }) => !chosen.has(id)),
         ...leaves,
       ].filter((leaf) => leaf !== undefined);
+      // Fit never reopens a side the person folded: it chooses among the open sides only.
+      const fitting = preferred.find((leaf) => !chosen.has(leaf.id) && holds(leaf));
       mandatory.add(
-        (leaves.find(({ id }) => id === expanded) ?? preferred.find(holds) ?? preferred[0])?.id ??
-          "",
+        (leaves.find(({ id }) => id === expanded) ?? fitting ?? preferred[0])?.id ?? "",
       );
     }
   }

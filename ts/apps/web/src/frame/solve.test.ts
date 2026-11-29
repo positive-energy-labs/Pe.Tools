@@ -442,6 +442,39 @@ test("a split of rails keeps a side that fits whenever either side fits", () => 
   }
 });
 
+test("fit never reopens a side of a rails split that the person folded", () => {
+  for (let seed = 1; seed <= 400; seed++) {
+    const r = random(seed);
+    const root = split(
+      "root",
+      {
+        axis: "h",
+        sized: "end",
+        size: r.int(100, 600),
+        minSize: r.int(80, 900),
+        minOtherSize: r.int(80, 900),
+        rails: { start: { title: "a" }, end: { title: "b" } },
+      },
+      pane("a"),
+      pane("b"),
+    );
+    const folded = r.pick(["a", "b"] as const);
+    const solved = solveFrame({
+      tree: root,
+      measured: {
+        viewport: { width: r.int(200, 1200), height: 800 },
+        caption: null,
+        minimums: {},
+        rail: 24,
+        gutter: 8,
+      },
+      pose: { sizes: {}, folded: [folded] },
+      history: { focused: r.chance(0.5) ? r.pick(["a", "b"]) : null, expanded: null },
+    });
+    expect(solved.folded, `seed ${seed}`).toContain(folded);
+  }
+});
+
 test("the open sidebar pushes only while the tool keeps its comfort and its floor", () => {
   expect(deskRoom(1036)).toBe("push");
   expect(deskRoom(992)).toBe("push");
