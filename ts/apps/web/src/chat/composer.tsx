@@ -1,40 +1,58 @@
-import { useShellNavigation } from "#/shell/kernel-root";
-import {
-  useEffect,
-  useMemo,
-  useState,
-  type Dispatch,
-  type ReactNode,
-  type SetStateAction,
-} from "react";
-import { ArrowUp, Paperclip, Square } from "lucide-react";
+// Pea's composer (owner rulings 2026-11-29, c2 "one mark"): a bare box whose left cluster is attach,
+// Revit target, then provider (rightmost, so its changing width moves nothing else) and whose right
+// is one icon-only run button. Context and subagents are gauges on the box's edges; under it, one
+// mono status line (each word prefills its command) and the capture strip. "/" opens one menu of
+// the composer's commands and the engine's; each composer command opens its control at its mark.
+import { useShellNavigation, useTargetReader } from "#/shell/kernel-root";
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { ArrowUp, Check, CornerDownLeft, ListPlus, Paperclip, Square } from "lucide-react";
 import { documentKeySchema, type Machine } from "@pe/agent-contracts";
-import type { PeContext, SessionView } from "@pe/agent-contracts/pea-session";
+import type { PeContext, SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
 import { Button } from "@pe/kit/lang/button";
-import { ListPopup } from "@pe/kit/lang/list-popup";
 import { listOf } from "@pe/kit/lang/collection";
+import { ShedWords } from "@pe/kit/lang/shed-words";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { FileChip, MentionChip } from "@pe/kit/lang/chip";
+import { FileChip, MentionChip, NarrowChip } from "@pe/kit/lang/chip";
 import { Composer, ComposerFrame } from "#/components/lang/conversation";
 import { previousOf } from "#/host/resource-state";
-import { useTargetReader } from "#/shell/kernel-root";
 import { mentionWord } from "#/workbench/mention-kind";
 import type { ChatMessage } from "#/workbench/transcript";
-import { AssetReel, referModel, threadAssets } from "./asset-reel";
 import type { ChatDraft } from "#/workbench/prompt";
-import { OpenDocument } from "./composer-open";
-import { ComposerModel, useComposerModels } from "./composer-model";
-import { useComposerCommands } from "./composer-commands";
+import { sessionTargets } from "#/workbench/session-reading";
+import type { useComposer } from "#/workbench/use-composer";
+import { assetCount, CaptureStrip, referModel, threadAssets } from "./capture-strip";
+import { useComposerCommands, type ComposerCommand } from "./composer-commands";
+import { ContextGauge, contextReading, SubagentGauge, subagentWord } from "./composer-gauges";
+import {
+  laneWords,
+  PICKER_RUNG,
+  ProviderControl,
+  traitRungs,
+  traitWord,
+  useComposerModels,
+  useProviders,
+} from "./composer-provider";
+import { RevitTarget } from "./composer-target";
 import { DocumentProposalHead } from "./proposal-head";
 import { useComposerMentions } from "./composer-mentions";
 import { chatReading, type ChatReadingHandle } from "./owner-ports";
 import { scopeChoices } from "./scope";
-import { sessionTargets } from "#/workbench/session-reading";
 import { useFileIntake } from "./use-attachments";
-import type { useComposer } from "#/workbench/use-composer";
 import { dropMention, withText } from "./use-mentions";
 
-const label = { send: "Send", steer: "Steer", queue: "Queue", stop: "Stop", save: "Save" };
+const RUN = {
+  send: { label: "Send", icon: ArrowUp },
+  steer: { label: "Steer", icon: CornerDownLeft },
+  queue: { label: "Queue", icon: ListPlus },
+  stop: { label: "Stop", icon: Square },
+  save: { label: "Save", icon: Check },
+} as const;
+
+/** Which of the composer's controls is open: one at a time, each at its own mark. */
+type Opened =
+  | { kind: "picker"; rung?: number }
+  | { kind: "document"; query?: string }
+  | { kind: "open" | "context" | "subagents" | "captures" };
 
 export function ComposerDrawing({
   composer: { view, dispatch },
@@ -43,9 +61,9 @@ export function ComposerDrawing({
   messages,
   remote,
   draft: isNew,
-  lineage,
   target,
   prompt,
+  openSession,
 }: {
   composer: ReturnType<typeof useComposer>;
   handle: ChatReadingHandle;
@@ -53,14 +71,20 @@ export function ComposerDrawing({
   messages?: ChatMessage[];
   remote: boolean;
   draft: boolean;
-  lineage?: ReactNode;
   target?: string;
   prompt?: string;
+  openSession: (ref: SessionRef) => void;
 }) {
   const { editor } = view;
   const navigation = useShellNavigation();
   const assets = useMemo(() => (messages ? threadAssets(messages) : []), [messages]);
   const [area, setArea] = useState<HTMLTextAreaElement | null>(null);
+  const [opened, setOpened] = useState<Opened>();
+  const openOf = (kind: Opened["kind"]) => opened?.kind === kind;
+  const toggle = (kind: Opened["kind"]) => (next: boolean) =>
+    setOpened(next ? { kind } : opened?.kind === kind ? undefined : opened);
+  // A status word prefills its command over the draft, so the draft is never lost to it.
+  const [command, setCommand] = useState<string>();
   const files = useFileIntake(editor.attachments.length, (files) =>
     remote ? dispatch({ kind: "stage", files }) : undefined,
   );
@@ -80,20 +104,14 @@ export function ComposerDrawing({
     });
   };
   const models = useComposerModels(session, isNew, view.model);
-  const slash = useComposerCommands(
-    remote ? models.current?.instanceId : undefined,
-    draft.text,
-    area,
-    (text, skill) => patchDraft(withText(draft, text), skill),
-  );
-  const setDraft: Dispatch<SetStateAction<ChatDraft>> = (update) => {
-    const next = typeof update === "function" ? update(draft) : update;
-    const previous = editor.context.skill;
-    const kept =
-      previous && /^\/(\S+)/.exec(next.text.trimStart())?.[1] === previous ? previous : undefined;
-    patchDraft(next, slash.skillFor(next.text) ?? kept);
-  };
-  const mentions = useComposerMentions(handle, draft, setDraft, area, slash.open);
+  const providers = useProviders(remote, openOf("picker"));
+  const children = session?.children ?? [];
+  const attachRefusal = !remote
+    ? "Fixture: nothing here reaches a host"
+    : view.staging
+      ? "Staging attachments"
+      : undefined;
+
   const { draftTarget } = useTargetReader();
   const machineReading = chatReading<Machine>(handle, "machine");
   const machine = previousOf(machineReading) ?? null;
@@ -109,25 +127,69 @@ export function ComposerDrawing({
           : sessionTargets(session));
   const workTarget = targets?.length === 1 ? targets[0] : undefined;
   const workKey = documentKeySchema.safeParse(workTarget?.request.key);
-  const scopeLabel = targets?.map(({ label, request }) => label ?? request.key).join(", ");
   const selected = targets?.map(({ request }) => request.key) ?? [];
-  const clear = { key: "", title: "Clear document context" };
-  const choices = listOf(machineReading, (value) =>
-    selected.length ? [clear, ...scopeChoices(value)] : scopeChoices(value),
-  );
+  const choices = listOf(machineReading, scopeChoices);
   const changeTargets = ({ key, title }: { key: string; title: string }) => {
     const previous = targets ?? [];
-    const next = !key
-      ? []
-      : selected.includes(key)
-        ? previous.filter(({ request }) => request.key !== key)
-        : [...previous, { request: { kind: "document" as const, key }, label: title }];
+    const next = selected.includes(key)
+      ? previous.filter(({ request }) => request.key !== key)
+      : [...previous, { request: { kind: "document" as const, key }, label: title }];
     dispatch({
       kind: "patch",
       revision: editor.revision,
       value: { context: { ...editor.context, targets: next } },
     });
   };
+
+  const clearInput = () => {
+    if (command !== undefined) setCommand(undefined);
+    else patchDraft(withText(draft, ""), undefined);
+  };
+  const run = (name: ComposerCommand, query?: string) => {
+    clearInput();
+    if (name === "attach") return files.browse();
+    if (name === "stop") return dispatch({ kind: "stop" });
+    // The menu's own close runs in this press; the control opens after it, or it would close too.
+    queueMicrotask(() =>
+      setOpened(
+        name in PICKER_RUNG
+          ? { kind: "picker", rung: PICKER_RUNG[name as keyof typeof PICKER_RUNG] }
+          : name === "document"
+            ? { kind: "document", query }
+            : { kind: name as "open" | "context" | "subagents" | "captures" },
+      ),
+    );
+  };
+  const slash = useComposerCommands({
+    instanceId: remote ? models.current?.instanceId : undefined,
+    text: command ?? draft.text,
+    area,
+    refusals: {
+      attach: attachRefusal,
+      subagents: children.length ? undefined : "No subagents in this thread",
+      captures: assets.length ? undefined : "No captures or files in this thread",
+      stop: view.canStop ? undefined : "Nothing is running",
+    },
+    setText: (text, skill) => {
+      setCommand(undefined);
+      patchDraft(withText(draft, text), skill);
+    },
+    run,
+  });
+  const setDraft: Dispatch<SetStateAction<ChatDraft>> = (update) => {
+    const next = typeof update === "function" ? update(draft) : update;
+    const previous = editor.context.skill;
+    const kept =
+      previous && /^\/(\S+)/.exec(next.text.trimStart())?.[1] === previous ? previous : undefined;
+    patchDraft(next, slash.skillFor(next.text) ?? kept);
+  };
+  const mentions = useComposerMentions(
+    handle,
+    draft,
+    setDraft,
+    area,
+    slash.open || command !== undefined,
+  );
   useEffect(() => {
     if (prompt && !view.editing && !editor.text)
       dispatch({ kind: "patch", revision: editor.revision, value: { text: prompt } });
@@ -136,7 +198,7 @@ export function ComposerDrawing({
   }, [prompt]);
 
   const submit = (alternate: boolean) => {
-    if (!remote || view.disabled) return;
+    if (!remote || view.disabled || command !== undefined) return;
     if (view.primary !== "stop" && !view.editing) {
       const workLink = navigation?.workLink();
       if (targets || workLink)
@@ -154,11 +216,66 @@ export function ComposerDrawing({
     }
     dispatch({ kind: "submit", alternate });
   };
+  const prefill = (name: ComposerCommand) => {
+    const text = `/${name}`;
+    slash.reset();
+    setCommand(text);
+    requestAnimationFrame(() => {
+      area?.focus();
+      area?.setSelectionRange(text.length, text.length);
+    });
+  };
+
+  const provider = providers?.find(({ id }) => id === models.current?.instanceId);
+  const lane = provider?.inference && laneWords(provider.inference, provider.mark);
+  const fastTrait = traitRungs(models.selected?.traits)[1]!.trait;
+  const words: { name: ComposerCommand; word: string; what: string }[] = [
+    { name: "context", word: contextReading(session?.usage).word, what: "Context window" },
+    { name: "subagents", word: subagentWord(children), what: "Subagents" },
+    { name: "captures", word: assetCount(assets), what: "Captures and files" },
+    {
+      name: "document",
+      word: targets?.length
+        ? (targets.map(({ label, request }) => label ?? request.key).join(", ") ?? "")
+        : "no document",
+      what: "Revit document",
+    },
+    ...(lane
+      ? [
+          {
+            name: "engine" as const,
+            word: lane.short,
+            what: `${models.selected?.provider ?? "Engine"} lane`,
+          },
+        ]
+      : []),
+    ...(fastTrait
+      ? [
+          {
+            name: "fast" as const,
+            word: traitWord(models.current, fastTrait) ?? "fast",
+            what: "Fast",
+          },
+        ]
+      : []),
+  ];
   const editing = Boolean(view.editing);
   const promoteTo = view.promoteTo;
+  const Run = RUN[view.primary];
   return (
-    <div className="pointer-events-auto">
-      <ComposerFrame>
+    <ComposerFrame>
+      <div className="relative">
+        <ContextGauge
+          usage={session?.usage}
+          open={openOf("context")}
+          onOpenChange={toggle("context")}
+        />
+        <SubagentGauge
+          children={children}
+          open={openOf("subagents")}
+          onOpenChange={toggle("subagents")}
+          onOpen={openSession}
+        />
         <Composer
           dragging={files.dragging}
           drop={files.dropProps}
@@ -174,7 +291,6 @@ export function ComposerDrawing({
                 documentKey={workKey.data ?? null}
                 subject={workTarget?.label ?? "document"}
               />
-              {lineage}
               {remote && session?.queue.length ? (
                 <section aria-label="Queued messages" className="hairline-rows">
                   {session.queueHeld ? <p role="status">Queue held until the next send</p> : null}
@@ -237,8 +353,21 @@ export function ComposerDrawing({
                   </Button>
                 </div>
               ) : null}
-              {editor.attachments.length || draft.mentions.length ? (
-                <div className="flex flex-wrap items-end gap-1.5">
+              {/* The chips above the text: Revit targets, mentions, staged files. A dropped
+                    Place joins here as a pointer chip when drops land. */}
+              {targets?.length || draft.mentions.length || editor.attachments.length ? (
+                <div className="flex min-w-0 flex-wrap items-end gap-1.5">
+                  {targets?.map(({ request, label }) => (
+                    <NarrowChip
+                      key={request.key}
+                      label={label ?? request.key}
+                      title={`Pea works on ${label ?? request.key}`}
+                      onEdit={() => setOpened({ kind: "document" })}
+                      onRemove={() =>
+                        changeTargets({ key: request.key, title: label ?? request.key })
+                      }
+                    />
+                  ))}
                   {draft.mentions.map((mention) => (
                     <MentionChip
                       key={mention.key}
@@ -271,69 +400,68 @@ export function ComposerDrawing({
             </>
           }
           refusal={files.refusal ?? view.error}
-          tools={
-            <>
-              <ListPopup<{ key: string; title: string }>
-                anchor="trigger"
-                side="top"
-                aria-label="Document context"
-                triggerLabel="Choose document context"
-                trigger={scopeLabel || "Document context"}
-                status={choices.status}
-                failure={choices.failure}
-                items={choices.items}
-                keyOf={({ key }) => key}
-                labelOf={({ title }) => title}
-                selected={selected}
-                row={({ title }) => ({ label: title })}
-                empty="No open documents to include"
-                onPick={changeTargets}
-              />
-              <OpenDocument />
-              {remote ? (
-                <ComposerModel
-                  catalog={models}
-                  disabled={!view.canChooseModel}
-                  onPick={(choice) => dispatch({ kind: "chooseModel", choice })}
-                />
-              ) : null}
-            </>
-          }
           attach={
             <>
               <Button
                 icon={Paperclip}
                 label="Attach files"
-                refusal={
-                  !remote
-                    ? "Fixture: nothing here reaches a host"
-                    : view.staging
-                      ? "Staging attachments"
-                      : undefined
-                }
+                refusal={attachRefusal}
                 onClick={files.browse}
               />
               <input {...files.fileInputProps} />
             </>
           }
+          tools={
+            <>
+              <RevitTarget
+                choices={choices.items}
+                status={choices.status}
+                failure={choices.failure}
+                selected={selected}
+                open={openOf("document")}
+                onOpenChange={toggle("document")}
+                bay={openOf("open")}
+                onBayChange={toggle("open")}
+                query={opened?.kind === "document" ? opened.query : undefined}
+                onPick={changeTargets}
+              />
+              {remote ? (
+                <ProviderControl
+                  catalog={models}
+                  providers={providers}
+                  disabled={!view.canChooseModel}
+                  open={openOf("picker")}
+                  onOpenChange={toggle("picker")}
+                  rung={opened?.kind === "picker" ? opened.rung : undefined}
+                  onPick={(choice) => dispatch({ kind: "chooseModel", choice })}
+                />
+              ) : null}
+            </>
+          }
           fork={
-            remote && view.canStop && view.primary !== "stop" ? (
-              <Button icon={Square} label="Stop" onClick={() => dispatch({ kind: "stop" })} />
-            ) : undefined
+            // The stop slot keeps its square while nothing runs, so Stop arriving moves nothing.
+            <span className="inline-flex size-(--composer-mark)">
+              {remote && view.canStop && view.primary !== "stop" ? (
+                <Button icon={Square} label="Stop" onClick={() => dispatch({ kind: "stop" })} />
+              ) : null}
+            </span>
           }
           send={
             <Button
               kind="commit"
-              label={label[view.primary]}
-              icon={view.primary === "stop" ? Square : ArrowUp}
+              label={Run.label}
+              icon={Run.icon}
               refusal={remote ? view.refusal : "Fixture: nothing here reaches a host"}
               onClick={(event) => submit(event.metaKey || event.ctrlKey)}
-            >
-              {label[view.primary]}
-            </Button>
+            />
           }
           onSend={() => submit(false)}
           onKey={(event) => {
+            if (command !== undefined && event.key === "Escape") {
+              event.preventDefault();
+              setCommand(undefined);
+              return true;
+            }
             if (slash.onKeyDown(event)) return true;
             if (mentions.onKeyDown(event)) return true;
             if (event.key !== "Enter" || event.shiftKey || !(event.metaKey || event.ctrlKey))
@@ -346,9 +474,11 @@ export function ComposerDrawing({
           aria-label="Message"
           areaRef={setArea}
           placeholder="Ask Pea; / for commands, @ to point at a thing"
-          value={editor.text}
+          value={command ?? editor.text}
           onChange={(event) => {
-            setDraft(withText(draft, event.currentTarget.value));
+            const value = event.currentTarget.value;
+            if (command !== undefined) setCommand(value || undefined);
+            else setDraft(withText(draft, value));
             mentions.onCaret(event.currentTarget.selectionStart);
             mentions.reset();
             slash.reset();
@@ -356,11 +486,32 @@ export function ComposerDrawing({
           onSelect={(event) => mentions.onCaret(event.currentTarget.selectionStart)}
           onPaste={files.pasteHandler}
         />
-        <AssetReel
-          assets={assets}
-          onMention={(mention) => setDraft((draft) => referModel(draft, mention))}
-        />
-      </ComposerFrame>
-    </div>
+      </div>
+      <div
+        className="flex h-(--item-h) min-w-0 items-center [--shed-line:var(--item-h)]"
+        role="group"
+        aria-label="Composer status"
+      >
+        <ShedWords>
+          {words.map(({ name, word, what }) => (
+            <TooltipHint key={name} content={`${what}: /${name}`}>
+              <Button
+                kind="quiet"
+                label={`${what}: ${word}, type /${name}`}
+                onClick={() => prefill(name)}
+              >
+                <span className="face-mono">{word}</span>
+              </Button>
+            </TooltipHint>
+          ))}
+        </ShedWords>
+      </div>
+      <CaptureStrip
+        assets={assets}
+        onMention={(mention) => setDraft((current) => referModel(current, mention))}
+        open={openOf("captures")}
+        onOpenChange={toggle("captures")}
+      />
+    </ComposerFrame>
   );
 }

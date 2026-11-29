@@ -7,7 +7,7 @@ declare module "@tanstack/react-router" {
   }
 }
 
-export const sessionDestination = (session?: SessionRef) => ({
+const sessionDestination = (session?: SessionRef) => ({
   to: "." as const,
   search: (previous: Record<string, unknown>) => ({
     ...previous,
