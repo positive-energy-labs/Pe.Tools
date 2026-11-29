@@ -216,6 +216,8 @@ test("modified Enter sends what is typed; a command given words it takes none of
   await waitFor(() =>
     expect(agent.send).toHaveBeenCalledWith(expect.objectContaining({ text: "/stop now" })),
   );
+  // The reason was about the text just sent; it leaves with it.
+  expect(screen.queryByText(/\/stop takes nothing after it/)).toBeNull();
   // With the menu open on a shadowed word, Ctrl+Enter still sends it: the engine's own /context.
   fireEvent.change(message, { target: { value: "/context" } });
   await screen.findByRole("option", { name: /^\/context/ });

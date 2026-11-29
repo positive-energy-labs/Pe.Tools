@@ -221,6 +221,7 @@ export function ComposerDrawing({
     if (command !== undefined)
       return setSaid("A status word's command is never sent; Escape returns your draft");
     if (!remote || view.disabled) return;
+    setSaid(undefined);
     if (view.primary !== "stop" && !view.editing) {
       const workLink = navigation?.workLink();
       if (targets || workLink)
@@ -478,7 +479,7 @@ export function ComposerDrawing({
               // Stop stops whatever the box holds, a status word's command included.
               onClick={(event) =>
                 remote && view.primary === "stop"
-                  ? dispatch({ kind: "stop" })
+                  ? (setSaid(undefined), dispatch({ kind: "stop" }))
                   : submit(event.metaKey || event.ctrlKey)
               }
             />
