@@ -1083,7 +1083,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
     const cancelRequest = Effect.fn("Dispatcher.cancelRequest")(function* (requestId: string) {
       for (const session of (yield* Ref.get(sessions)).values()) {
         const request = (yield* Ref.get(session.requests)).get(requestId);
-        if (!request) continue;
+        // A replay waiter can still hold the mailbox after Revit has settled the attempt.
+        if (!request || (request.terminal && Deferred.isDoneUnsafe(request.terminal))) continue;
         const target = {
           session: session.sessionId,
           document: null,
