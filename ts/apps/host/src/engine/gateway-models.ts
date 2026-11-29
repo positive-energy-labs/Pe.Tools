@@ -201,6 +201,7 @@ export function gatewayModelConfig(
 ): Schema.JsonObject {
   if (route && !reading) return config;
   const previous = Option.getOrUndefined(stringArray(config.peaGatewayModelIds)) ?? [];
+  if (!route && !previous.length) return config;
   const custom = Option.getOrUndefined(jsonArray(config.customModels ?? []));
   if (!custom) return config;
   const previousIds = new Set(previous);

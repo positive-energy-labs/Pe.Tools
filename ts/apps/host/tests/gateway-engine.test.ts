@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { NodeServices } from "@effect/platform-node";
 import { DateTime, Deferred, Effect, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
@@ -11,6 +13,13 @@ import {
 import { makeGatewayModelReader, type GatewayModelRoute } from "../src/engine/gateway-models.ts";
 import * as Rpc from "../src/engine/rpc.ts";
 import type { ModelSelection, Projection } from "../src/engine/wire.ts";
+import * as Engine from "../src/engine/engine.ts";
+import * as GatewayModels from "../src/engine/gateway-models.ts";
+import * as Production from "../src/engine/production.ts";
+import * as ProviderHomes from "../src/t3-provider-homes.ts";
+import { startHostEngine } from "../src/engine/background.ts";
+import { hostState } from "../src/host-ownership.ts";
+import { RunRegistry } from "../src/run-registry.ts";
 import { effectTest } from "./effect-test.ts";
 
 const workspaceRoot = "fixture-world";
@@ -367,4 +376,90 @@ effectTest("keeps the entire saved eligible gateway choice as the catalog and la
     ).toMatchObject({ ok: true });
     expect(launch).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: saved }));
   }),
+);
+
+effectTest("direct startup creates no gateway cache and writes only to remove managed ids", () =>
+  Effect.gen(function* () {
+    const { engine } = yield* engineFixture();
+    const state = hostState().state;
+    const codexConfig = {
+      setupMode: "managed",
+      homePath: join(state, "t3-provider-homes", "codex"),
+      customModels: ["personal-model"],
+    };
+    let config: Record<string, Schema.Json> = codexConfig;
+    const settings = () => ({
+      providerInstances: {
+        codex: { driver: "codex", config },
+        claudeAgent: { driver: "claudeAgent", enabled: false },
+        "pea-claude": {
+          driver: "claudeAgent",
+          displayName: "Claude",
+          config: { homePath: join(state, "t3-provider-homes", "claude"), launchArgs: "fixture" },
+        },
+      },
+    });
+    const writes = vi.fn((_input: Parameters<typeof engine.settings.updateSettings>[0]) =>
+      Effect.succeed(settings()),
+    );
+    const open = vi.spyOn(Engine, "openEngine").mockReturnValue(
+      Effect.succeed({
+        ...engine,
+        settings: { getSettings: () => Effect.sync(settings), updateSettings: writes },
+      }),
+    );
+    const homes = vi
+      .spyOn(ProviderHomes, "registerT3ProviderHomes")
+      .mockReturnValue(Effect.succeed({ claudeLaunchArgs: "fixture" }));
+    const reader = vi.spyOn(GatewayModels, "makeGatewayModelReader");
+    const production = Production.openHostEngine;
+    const applied = {
+      codex: { gateway: "", credential: "none" },
+      claude: { gateway: "", credential: "none" },
+      codexMode: "managed",
+    } as const;
+    const ready = yield* Deferred.make<void>();
+    const start = vi
+      .spyOn(Production, "openHostEngine")
+      .mockImplementation((base, read) =>
+        production(base, read, applied).pipe(Effect.tap(() => Deferred.succeed(ready, undefined))),
+      );
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => storeRows([]));
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        fetch.mockRestore();
+        start.mockRestore();
+        reader.mockRestore();
+        homes.mockRestore();
+        open.mockRestore();
+      }),
+    );
+
+    const running = yield* startHostEngine("http://127.0.0.1");
+    yield* Deferred.await(ready);
+    expect(writes).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(reader).not.toHaveBeenCalled();
+
+    config = {
+      ...codexConfig,
+      customModels: ["personal-model", "gpt-6.2-sol"],
+      peaGatewayModelIds: ["gpt-6.2-sol"],
+    };
+    yield* production("http://127.0.0.1", running.gatewayModels, applied);
+    expect(writes).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        providerInstanceMutation: expect.objectContaining({
+          instanceId: "codex",
+          instance: { driver: "codex", config: codexConfig },
+        }),
+      }),
+    );
+    expect(reader).not.toHaveBeenCalled();
+
+    yield* running.gatewayModels(gateway);
+    yield* running.gatewayModels("https://other-gateway.test");
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  }).pipe(Effect.provide(RunRegistry.layer), Effect.provide(NodeServices.layer)),
 );
