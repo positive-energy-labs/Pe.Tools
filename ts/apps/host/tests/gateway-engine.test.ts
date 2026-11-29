@@ -1,0 +1,206 @@
+import { DateTime, Deferred, Effect, Schema, Stream } from "effect";
+import { expect, vi } from "vite-plus/test";
+import { SessionRef, type AgentModels } from "@pe/agent-contracts/pea-session";
+import {
+  openEngineOnSidecar,
+  type EngineOptions,
+  type SessionEngine,
+} from "../src/engine/engine.ts";
+import { makeGatewayModelReader, type GatewayModelRoute } from "../src/engine/gateway-models.ts";
+import * as Rpc from "../src/engine/rpc.ts";
+import type { Projection } from "../src/engine/wire.ts";
+import { effectTest } from "./effect-test.ts";
+
+const workspaceRoot = "fixture-world";
+const session = SessionRef.make("saved-thread");
+const original = { instanceId: "codex", model: "gpt-5.6-sol" };
+const replacement = { instanceId: "codex", model: "gpt-6.2-sol" };
+const updatedAt = DateTime.makeUnsafe(0);
+
+const engineFixture = (gatewayCatalog?: EngineOptions["gatewayCatalog"]) =>
+  Effect.gen(function* () {
+    const project = {
+      id: "fixture-project",
+      workspaceRoot,
+      updatedAt,
+      defaultModelSelection: original,
+    };
+    const projection: typeof Projection.Type = {
+      thread: {
+        id: session,
+        title: "Saved thread",
+        modelSelection: original,
+        updatedAt,
+        archivedAt: null,
+        lineage: { rootThreadId: session, parentThreadId: null, relationshipToParent: null },
+        activeProviderThreadId: null,
+        forkedFrom: null,
+      },
+      runs: [],
+      attempts: [],
+      messages: [],
+      subagents: [],
+      providerThreads: [],
+      providerSessions: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      turnItems: [],
+      visibleTurnItems: [],
+    };
+    const unused = () => Effect.die("Unexpected T3 RPC");
+    const unusedStream = () => {
+      throw new Error("Unexpected T3 stream");
+    };
+    const dispatch = vi.fn(unused);
+    const get = vi.fn();
+    get.mockReturnValue(Effect.succeed(projection));
+    const launch = vi.fn();
+    launch.mockImplementation((input: unknown) => {
+      const { threadId } = Schema.decodeUnknownSync(Schema.Struct({ threadId: SessionRef }))(input);
+      return Effect.succeed({ threadId, projection });
+    });
+    const config = {
+      providers: [
+        {
+          instanceId: "codex",
+          enabled: true,
+          models: [original, replacement].map(({ model }) => ({ slug: model, name: model })),
+        },
+      ],
+    };
+    const fake: Effect.Success<ReturnType<typeof Rpc.connectT3>> = {
+      "orchestration.subscribeShell": () =>
+        Stream.make({
+          kind: "snapshot" as const,
+          snapshot: { snapshotSequence: 1, threads: [], archivedThreads: [], projects: [project] },
+        }).pipe(Stream.concat(Stream.never)),
+      "orchestration.subscribeThread": unusedStream,
+      "orchestration.getArchivedShellSnapshot": () =>
+        Effect.succeed({ snapshotSequence: 1, threads: [] }),
+      "orchestration.getThreadProjection": get,
+      "orchestration.dispatchCommand": dispatch,
+      "orchestration.launchThread": launch,
+      "projects.mutate": unused,
+      "attachments.createUploadUrl": unused,
+      "attachments.delete": unused,
+      "server.getSettings": unused,
+      "server.refreshProviders": unused,
+      subscribeServerConfig: () =>
+        Stream.make({ type: "snapshot" as const, config }).pipe(Stream.concat(Stream.never)),
+      "server.updateSettings": unused,
+      "server.getConfig": unused,
+      "server.updateProvider": unused,
+      "provider.install.subscribe": unusedStream,
+      "provider.install.start": unused,
+      "provider.install.cancel": unused,
+      "provider.install.remove": unused,
+      "provider.auth.subscribe": unusedStream,
+      "provider.auth.start": unused,
+      "provider.auth.cancel": unused,
+      "provider.auth.logout": unused,
+      "provider.auth.complete": unused,
+      "provider.auth.respond": unused,
+      settings: { getSettings: unused, updateSettings: unused },
+    };
+    const connection = vi.spyOn(Rpc, "connectT3").mockReturnValueOnce(Effect.succeed(fake));
+    yield* Effect.addFinalizer(() => Effect.sync(() => connection.mockRestore()));
+    const engine = yield* openEngineOnSidecar(
+      { baseDir: "", workspaceRoot, ...(gatewayCatalog ? { gatewayCatalog } : {}) },
+      { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
+    );
+    return { engine, dispatch, launch };
+  });
+
+const gateway = "https://gateway.test";
+const routes = new Map<string, GatewayModelRoute>([
+  ["codex", { endpoint: "/v1/responses", credential: "gateway-key" }],
+]);
+const storeRows = (models: readonly string[]) =>
+  Response.json({
+    data: models.map((id) => ({
+      id,
+      supported_endpoints: ["/v1/responses"],
+      metadata: { provider: { id: "stored", requires_client_auth: false } },
+    })),
+  });
+
+const firstCatalog = (engine: SessionEngine) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const catalog = yield* Deferred.make<AgentModels>();
+      const release = engine.observeModels((next) => {
+        if (!("error" in next)) Deferred.doneUnsafe(catalog, Effect.succeed(next));
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(release));
+      return yield* Deferred.await(catalog);
+    }),
+  );
+
+effectTest("publishes and sends the first gateway model and refuses a stale stored model", () =>
+  Effect.gen(function* () {
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => storeRows([replacement.model]));
+    yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
+    const read = yield* makeGatewayModelReader();
+    const { engine, dispatch, launch } = yield* engineFixture({ routes, read: read(gateway) });
+    expect(yield* firstCatalog(engine)).toEqual({
+      defaultModel: replacement,
+      models: [{ ...replacement, provider: "Codex", label: replacement.model, enabled: true }],
+    });
+    const draft = {
+      draftRevision: "first",
+      text: "Hello",
+      attachments: [],
+      mode: "auto",
+      context: {},
+    } as const;
+    expect(yield* engine.handle.send({ ...draft, session })).toEqual({
+      ok: false,
+      refusal: "refused",
+      detail: "gpt-5.6-sol is unavailable. The gateway does not list the model.",
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(launch).not.toHaveBeenCalled();
+
+    expect(yield* engine.handle.send(draft)).toMatchObject({ ok: true });
+    expect(launch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ modelSelection: replacement }),
+    );
+  }),
+);
+
+effectTest("no applied gateway reproduces the original catalog and send default", () =>
+  Effect.gen(function* () {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      throw new Error("Unexpected network request");
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
+    const { engine, launch } = yield* engineFixture();
+    expect(JSON.stringify(yield* firstCatalog(engine))).toBe(
+      JSON.stringify({
+        models: [original, replacement].map((model) => ({
+          instanceId: model.instanceId,
+          provider: "Codex",
+          model: model.model,
+          label: model.model,
+          enabled: true,
+        })),
+        defaultModel: original,
+      }),
+    );
+    expect(
+      yield* engine.handle.send({
+        text: "Hello",
+        draftRevision: "direct",
+        attachments: [],
+        context: {},
+        mode: "auto",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(launch).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ modelSelection: original }),
+    );
+    expect(fetch).not.toHaveBeenCalled();
+  }),
+);
