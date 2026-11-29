@@ -163,6 +163,7 @@ export function ComposerDrawing({
   const slash = useComposerCommands({
     instanceId: remote ? models.current?.instanceId : undefined,
     text: command ?? draft.text,
+    prefilled: command !== undefined,
     area,
     refusals: {
       attach: attachRefusal,
@@ -170,10 +171,8 @@ export function ComposerDrawing({
       captures: assets.length ? undefined : "No captures or files in this thread",
       stop: view.canStop ? undefined : "Nothing is running",
     },
-    setText: (text, skill) => {
-      setCommand(undefined);
-      patchDraft(withText(draft, text), skill);
-    },
+    // Only reached over the draft itself: a prefill offers no engine rows.
+    setText: (text, skill) => patchDraft(withText(draft, text), skill),
     run,
   });
   const setDraft: Dispatch<SetStateAction<ChatDraft>> = (update) => {

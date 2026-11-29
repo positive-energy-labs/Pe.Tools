@@ -66,6 +66,7 @@ const SkillIcon = MENTION_KINDS.skill.icon;
 export function useComposerCommands({
   instanceId,
   text,
+  prefilled,
   area,
   refusals,
   setText,
@@ -73,6 +74,9 @@ export function useComposerCommands({
 }: {
   instanceId: string | undefined;
   text: string;
+  /** A status word's command covers the draft: only composer commands are offered, since an
+   *  engine command or skill would replace the draft it covers. */
+  prefilled: boolean;
   area: HTMLTextAreaElement | null;
   refusals: Partial<Record<ComposerCommand, string>>;
   setText: (text: string, skill?: string) => void;
@@ -85,7 +89,7 @@ export function useComposerCommands({
     const decoded = decode(value);
     return decoded._tag === "Some" ? decoded.value : [];
   });
-  const rows = commandRows(refusals, engine.items);
+  const rows = commandRows(refusals, prefilled ? [] : engine.items);
   const [dismissed, setDismissed] = useState(false);
   const collection = useRef<Collection<CommandRow> | null>(null);
   const query = /^\/(\S*)$/.exec(text)?.[1];
@@ -147,7 +151,7 @@ export function useComposerCommands({
         }}
         aria-label="Commands"
         items={rows}
-        status={instanceId ? engine.status : undefined}
+        status={instanceId && !prefilled ? engine.status : undefined}
         failure={engine.failure}
         keyOf={({ name }) => name}
         labelOf={({ name }) => name}
