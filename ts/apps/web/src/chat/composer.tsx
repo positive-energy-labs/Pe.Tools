@@ -50,7 +50,7 @@ const RUN = {
 
 /** Which of the composer's controls is open: one at a time, each at its own mark. */
 type Opened =
-  | { kind: "picker"; rung?: number }
+  | { kind: "picker"; rung?: number; query?: string }
   | { kind: "document"; query?: string }
   | { kind: "open" | "context" | "subagents" | "captures" };
 
@@ -85,6 +85,8 @@ export function ComposerDrawing({
     setOpened(next ? { kind } : opened?.kind === kind ? undefined : opened);
   // A status word prefills its command over the draft, so the draft is never lost to it.
   const [command, setCommand] = useState<string>();
+  // Why the last typed command did not run; it clears on the next keystroke.
+  const [said, setSaid] = useState<string>();
   const files = useFileIntake(editor.attachments.length, (files) =>
     remote ? dispatch({ kind: "stage", files }) : undefined,
   );
@@ -153,28 +155,46 @@ export function ComposerDrawing({
     queueMicrotask(() =>
       setOpened(
         name in PICKER_RUNG
-          ? { kind: "picker", rung: PICKER_RUNG[name as keyof typeof PICKER_RUNG] }
+          ? { kind: "picker", rung: PICKER_RUNG[name as keyof typeof PICKER_RUNG], query }
           : name === "document"
             ? { kind: "document", query }
             : { kind: name as "open" | "context" | "subagents" | "captures" },
       ),
     );
   };
+  // A command is offered as the control it opens is: absent or inert, the row says why.
+  const pickerRefusal = !remote
+    ? "Fixture: nothing here reaches a host"
+    : !view.canChooseModel
+      ? "Waiting for the host"
+      : undefined;
+  const [reasoningTrait, fastTrait] = traitRungs(models.selected?.traits).map(({ trait }) => trait);
+  const traitRefusal = (trait: unknown, word: string) =>
+    pickerRefusal ??
+    (!models.selected
+      ? "Choose a model first"
+      : trait
+        ? undefined
+        : `${models.selected.label} has no ${word} choice`);
   const slash = useComposerCommands({
     instanceId: remote ? models.current?.instanceId : undefined,
     text: command ?? draft.text,
+    prefilled: command !== undefined,
     area,
     refusals: {
       attach: attachRefusal,
       subagents: children.length ? undefined : "No subagents in this thread",
       captures: assets.length ? undefined : "No captures or files in this thread",
       stop: view.canStop ? undefined : "Nothing is running",
+      engine: pickerRefusal,
+      model: pickerRefusal,
+      reasoning: traitRefusal(reasoningTrait, "reasoning"),
+      fast: traitRefusal(fastTrait, "fast"),
     },
-    setText: (text, skill) => {
-      setCommand(undefined);
-      patchDraft(withText(draft, text), skill);
-    },
+    // Only reached over the draft itself: a prefill offers no engine rows.
+    setText: (text, skill) => patchDraft(withText(draft, text), skill),
     run,
+    refuse: setSaid,
   });
   const setDraft: Dispatch<SetStateAction<ChatDraft>> = (update) => {
     const next = typeof update === "function" ? update(draft) : update;
@@ -198,7 +218,10 @@ export function ComposerDrawing({
   }, [prompt]);
 
   const submit = (alternate: boolean) => {
-    if (!remote || view.disabled || command !== undefined) return;
+    if (command !== undefined)
+      return setSaid("A status word's command is never sent; Escape returns your draft");
+    if (!remote || view.disabled) return;
+    setSaid(undefined);
     if (view.primary !== "stop" && !view.editing) {
       const workLink = navigation?.workLink();
       if (targets || workLink)
@@ -228,7 +251,6 @@ export function ComposerDrawing({
 
   const provider = providers?.find(({ id }) => id === models.current?.instanceId);
   const lane = laneOf(provider);
-  const fastTrait = traitRungs(models.selected?.traits)[1]!.trait;
   const words: { name: ComposerCommand; word: string; what: string }[] = [
     { name: "context", word: contextReading(session?.usage).word, what: "Context window" },
     { name: "subagents", word: subagentWord(children), what: "Subagents" },
@@ -400,7 +422,7 @@ export function ComposerDrawing({
               ) : null}
             </>
           }
-          refusal={files.refusal ?? view.error}
+          refusal={said ?? files.refusal ?? view.error}
           attach={
             <>
               <Button
@@ -434,6 +456,7 @@ export function ComposerDrawing({
                   open={openOf("picker")}
                   onOpenChange={toggle("picker")}
                   rung={opened?.kind === "picker" ? opened.rung : undefined}
+                  query={opened?.kind === "picker" ? opened.query : undefined}
                   onPick={(choice) => dispatch({ kind: "chooseModel", choice })}
                 />
               ) : null}
@@ -453,7 +476,12 @@ export function ComposerDrawing({
               label={Run.label}
               icon={Run.icon}
               refusal={remote ? view.refusal : "Fixture: nothing here reaches a host"}
-              onClick={(event) => submit(event.metaKey || event.ctrlKey)}
+              // Stop stops whatever the box holds, a status word's command included.
+              onClick={(event) =>
+                remote && view.primary === "stop"
+                  ? (setSaid(undefined), dispatch({ kind: "stop" }))
+                  : submit(event.metaKey || event.ctrlKey)
+              }
             />
           }
           onSend={() => submit(false)}
@@ -461,6 +489,7 @@ export function ComposerDrawing({
             if (command !== undefined && event.key === "Escape") {
               event.preventDefault();
               setCommand(undefined);
+              setSaid(undefined);
               return true;
             }
             if (slash.onKeyDown(event)) return true;
@@ -478,6 +507,7 @@ export function ComposerDrawing({
           value={command ?? editor.text}
           onChange={(event) => {
             const value = event.currentTarget.value;
+            setSaid(undefined);
             if (command !== undefined) setCommand(value || undefined);
             else setDraft(withText(draft, value));
             mentions.onCaret(event.currentTarget.selectionStart);

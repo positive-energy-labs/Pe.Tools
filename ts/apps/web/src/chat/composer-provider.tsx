@@ -47,22 +47,48 @@ export function useComposerModels(
   return { current, selected, models, status, failure };
 }
 
-/** Engines as the catalog names them (`provider`), in catalog order; one model per id within an
- *  engine, the chosen instance first, then an enabled one. */
-export function enginesOf(models: readonly Row[], current?: { instanceId?: string }) {
-  const engines = new Map<string, Row[]>();
+/** Engines in catalog order, one per instance, with its models once each. Two instances may share
+ *  a name (two Claude instances on different keys), so an instance is told by its id, never its name;
+ *  `engineLabels` tells repeated names apart for the reader. */
+export function enginesOf(models: readonly Row[]) {
+  const engines = new Map<string, { instanceId: string; name: string; rows: Row[] }>();
   for (const row of models) {
-    const rows = engines.get(row.provider) ?? [];
-    engines.set(row.provider, rows);
-    const at = rows.findIndex(({ model }) => model === row.model);
-    if (at < 0) rows.push(row);
-    else if (
-      row.instanceId === current?.instanceId ||
-      (!rows[at]!.enabled && row.enabled && rows[at]!.instanceId !== current?.instanceId)
-    )
-      rows[at] = row;
+    const engine = engines.get(row.instanceId) ?? {
+      instanceId: row.instanceId,
+      name: row.provider,
+      rows: [],
+    };
+    engines.set(row.instanceId, engine);
+    if (!engine.rows.some(({ model }) => model === row.model)) engine.rows.push(row);
   }
-  return [...engines].map(([name, rows]) => ({ name, rows }));
+  return [...engines.values()];
+}
+
+/** Each engine's name as the reader sees it: a repeated name gains its lane, or its place among
+ *  the engines of that name when the lanes match too. */
+export function engineLabels(
+  engines: readonly { instanceId: string; name: string }[],
+  laneOfInstance: (instanceId: string) => string | undefined,
+) {
+  const labels = new Map<string, string>();
+  for (const { instanceId, name } of engines) {
+    const twins = engines.filter((engine) => engine.name === name);
+    const lane = laneOfInstance(instanceId);
+    const told =
+      lane &&
+      twins.every(
+        (twin) => twin.instanceId === instanceId || laneOfInstance(twin.instanceId) !== lane,
+      );
+    labels.set(
+      instanceId,
+      twins.length < 2
+        ? name
+        : told
+          ? `${name}, ${lane}`
+          : `${name} ${twins.findIndex((twin) => twin.instanceId === instanceId) + 1}`,
+    );
+  }
+  return labels;
 }
 
 const isReasoning = ({ id, label }: ModelTrait) => /effort|reasoning/i.test(`${id} ${label}`);
@@ -167,7 +193,7 @@ export function useProviders(remote: boolean, open: boolean) {
 }
 
 type Hit =
-  | { rung: "engine"; key: string; label: string }
+  | { rung: "engine"; key: string; label: string; instanceId: string }
   | { rung: "model"; key: string; label: string; row: Row }
   | { rung: "trait"; key: string; label: string; trait: ModelTrait; value: string | boolean };
 
@@ -181,6 +207,7 @@ export function ProviderControl({
   open,
   onOpenChange,
   rung,
+  query,
   onPick,
 }: {
   catalog: ReturnType<typeof useComposerModels>;
@@ -190,19 +217,19 @@ export function ProviderControl({
   onOpenChange: (open: boolean) => void;
   /** The rung to open on (a typed command); undefined opens on the engine. */
   rung: number | undefined;
+  /** What was typed after the command ("/model sonnet"): the rung's search, prefilled. */
+  query?: string;
   onPick: (choice: ModelChoice) => void;
 }) {
-  const engines = enginesOf(models, current);
-  const engine = selected?.provider ?? engines[0]?.name;
+  const engines = enginesOf(models);
+  const markOf = (instanceId: string | undefined) =>
+    providers?.find(({ id }) => id === instanceId)?.mark;
+  const labels = engineLabels(engines, (id) => laneOf(providers?.find((p) => p.id === id))?.short);
+  const engine = selected?.instanceId ?? current?.instanceId ?? engines[0]?.instanceId;
   const [browsing, setBrowsing] = useState<string>();
   const shown = browsing ?? engine;
-  const provider = providers?.find(
-    ({ id }) => id === (selected?.instanceId ?? current?.instanceId),
-  );
-  const markOf = (name: string | undefined) =>
-    providers?.find(({ id }) =>
-      models.some((row) => row.provider === name && row.instanceId === id),
-    )?.mark ?? name?.toLowerCase();
+  const provider = providers?.find(({ id }) => id === engine);
+  const wordOf = (row: Row) => modelWord(row.label, row.provider, markOf(row.instanceId));
   const rungs = traitRungs(selected?.traits);
   const reasoning = traitWord(current, rungs[0]!.trait);
   const lane = laneOf(provider);
@@ -212,34 +239,42 @@ export function ProviderControl({
       : !row.enabled
         ? "This provider is unavailable"
         : undefined;
+  // A trait is picked against a ready catalog only, and the payload keeps only options the model
+  // still offers: the host refuses a whole change that carries one it no longer knows.
+  const traitRefusal = !selected ? undefined : refusal(selected);
+  const offered = new Set(selected?.traits?.map(({ id }) => id));
+  const kept = (current?.options ?? []).filter(({ id }) => offered.has(id));
   const pickTrait = (trait: ModelTrait, value: string | boolean) => {
-    if (!selected) return;
+    if (!selected || traitRefusal) return;
     onPick({
       instanceId: selected.instanceId,
       model: selected.model,
-      options: [
-        ...(current?.options ?? []).filter(({ id }) => id !== trait.id),
-        { id: trait.id, value },
-      ],
+      options: [...kept.filter(({ id }) => id !== trait.id), { id: trait.id, value }],
     });
   };
   const levels: Level<Hit>[] = [
     {
       label: "Engine",
-      crumb: shown ?? "Engine",
+      crumb: (shown && labels.get(shown)) ?? "Engine",
       independent: true,
       items: () =>
-        engines.map(({ name }) => ({ rung: "engine", key: `engine:${name}`, label: name })),
-      onPick: (hit) => setBrowsing(hit.label),
+        engines.map(({ instanceId }) => ({
+          rung: "engine",
+          key: `engine:${instanceId}`,
+          label: labels.get(instanceId)!,
+          instanceId,
+        })),
+      onPick: (hit) => {
+        if (hit.rung === "engine") setBrowsing(hit.instanceId);
+      },
     },
     {
       label: "Model",
-      crumb:
-        shown === engine && selected ? modelWord(selected.label, engine, markOf(engine)) : "Model",
+      crumb: shown === engine && selected ? wordOf(selected) : "Model",
       independent: true,
-      note: `No ${shown ?? ""} models offered. Check Agent settings.`,
+      note: `No ${(shown && labels.get(shown)) ?? ""} models offered. Check Agent settings.`,
       items: () =>
-        (engines.find(({ name }) => name === shown)?.rows ?? []).map((row) => ({
+        (engines.find(({ instanceId }) => instanceId === shown)?.rows ?? []).map((row) => ({
           rung: "model",
           key: `model:${row.instanceId}:${row.model}`,
           label: row.label,
@@ -256,7 +291,7 @@ export function ProviderControl({
         crumb: traitWord(current, trait) ?? label,
         independent: true,
         note: selected
-          ? `${modelWord(selected.label, engine ?? "", markOf(engine))} has no ${label.toLowerCase()} choice`
+          ? `${wordOf(selected)} has no ${label.toLowerCase()} choice`
           : "Choose a model first",
         items: () =>
           trait && selected
@@ -277,21 +312,17 @@ export function ProviderControl({
   ];
   const chosen = selected
     ? [
-        `engine:${selected.provider}`,
+        `engine:${selected.instanceId}`,
         `model:${selected.instanceId}:${selected.model}`,
         ...rungs.flatMap(({ trait }) =>
           trait ? [`trait:${trait.id}:${String(valueOf(current, trait))}`] : [],
         ),
       ]
     : [];
-  const words = selected
-    ? [modelWord(selected.label, selected.provider, markOf(selected.provider)), reasoning]
-        .filter(Boolean)
-        .join(" ")
-    : undefined;
+  const words = selected ? [wordOf(selected), reasoning].filter(Boolean).join(" ") : undefined;
   return (
     <ListPopup<Hit>
-      key={rung ?? "engine"}
+      key={`${rung ?? "engine"}:${query ?? ""}`}
       anchor="trigger"
       face={selected ? "inline" : "icon"}
       side="top"
@@ -309,15 +340,15 @@ export function ProviderControl({
       }
       title={
         selected
-          ? [selected.provider, selected.label, reasoning].filter(Boolean).join(", ")
+          ? [labels.get(selected.instanceId), selected.label, reasoning].filter(Boolean).join(", ")
           : "Choose a model"
       }
       trigger={
         <>
-          <ProviderMark harness={markOf(selected?.provider)} aria-hidden />
+          <ProviderMark harness={markOf(selected?.instanceId)} aria-hidden />
           {selected ? (
             <ShedWords>
-              {modelWord(selected.label, selected.provider, markOf(selected.provider))}
+              {wordOf(selected)}
               {reasoning ? <span className="text-ink-2">{reasoning}</span> : null}
             </ShedWords>
           ) : null}
@@ -326,12 +357,13 @@ export function ProviderControl({
       header={
         lane ? (
           <p className="m-0 px-1 t-small text-ink-2">
-            {selected?.provider} lane: <span className="face-mono">{lane.long}</span>
+            {labels.get(engine ?? "")} lane: <span className="face-mono">{lane.long}</span>
           </p>
         ) : null
       }
       levels={levels}
       startLevel={rung ?? 0}
+      initialQuery={query}
       status={status}
       failure={failure}
       keyOf={({ key }) => key}
@@ -344,14 +376,29 @@ export function ProviderControl({
       row={(hit) => ({
         lead:
           hit.rung === "engine" ? (
-            <ProviderMark harness={markOf(hit.label)} aria-hidden />
+            <ProviderMark harness={markOf(hit.instanceId)} aria-hidden />
           ) : undefined,
         label: hit.label,
-        refusal: hit.rung === "model" ? refusal(hit.row) : undefined,
+        refusal:
+          hit.rung === "model" ? refusal(hit.row) : hit.rung === "trait" ? traitRefusal : undefined,
       })}
       footer={(level) =>
         level >= PICKER_RUNG.reasoning ? (
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-1">
+            <Button
+              label="Use the model's defaults"
+              refusal={
+                !selected
+                  ? "Choose a model first"
+                  : (traitRefusal ??
+                    (current?.options?.length ? undefined : "Already the defaults"))
+              }
+              onClick={() =>
+                selected && onPick({ instanceId: selected.instanceId, model: selected.model })
+              }
+            >
+              Defaults
+            </Button>
             <Button label="Close the picker" onClick={() => onOpenChange(false)}>
               Done
             </Button>

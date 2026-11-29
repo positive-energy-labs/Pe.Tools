@@ -104,12 +104,26 @@ const readGatewayModels = Effect.fn("GatewayModels.read")(
 
 export const makeGatewayModelReader = Effect.fn("GatewayModels.makeReader")(function* () {
   // Room for a gateway change and back, so a pending lookup is not evicted and repeated.
-  const cache = yield* Cache.make({
+  const lastGood = yield* Cache.make({
     capacity: 4,
-    timeToLive: "1 minute",
-    lookup: readGatewayModels,
+    timeToLive: "75 seconds",
+    lookup: (_gateway: string): Effect.Effect<GatewayReading | undefined> =>
+      Effect.succeed(undefined),
   });
-  return (gateway: string) => Cache.get(cache, gateway);
+  const cache = yield* Cache.makeWith(
+    (gateway: string) =>
+      readGatewayModels(gateway).pipe(
+        Effect.tap((reading) => (reading ? Cache.set(lastGood, gateway, reading) : Effect.void)),
+      ),
+    {
+      capacity: 4,
+      timeToLive: (exit) => (exit._tag === "Success" && exit.value ? "1 minute" : "5 seconds"),
+    },
+  );
+  return Effect.fn("GatewayModels.get")(function* (gateway: string) {
+    const reading = yield* Cache.get(cache, gateway);
+    return reading ?? Option.getOrUndefined(yield* Cache.getOption(lastGood, gateway));
+  });
 });
 
 export type GatewayModelReader = Effect.Success<ReturnType<typeof makeGatewayModelReader>>;
@@ -187,6 +201,7 @@ export function gatewayModelConfig(
 ): Schema.JsonObject {
   if (route && !reading) return config;
   const previous = Option.getOrUndefined(stringArray(config.peaGatewayModelIds)) ?? [];
+  if (!route && !previous.length) return config;
   const custom = Option.getOrUndefined(jsonArray(config.customModels ?? []));
   if (!custom) return config;
   const previousIds = new Set(previous);
@@ -197,12 +212,15 @@ export function gatewayModelConfig(
     ),
   );
   const match = route ? gatewayModelMatch(route, reading) : undefined;
-  const added =
+  const eligible = new Set(
     route && match && typeof match !== "string"
       ? [...match].filter(
           (id) => id.startsWith(nativeModelPrefix[route.endpoint]) && !retainedIds.has(id),
         )
-      : [];
+      : [],
+  );
+  const surviving = previous.filter((id) => eligible.delete(id));
+  const added = [...surviving, ...[...eligible].sort()];
   const customIds = new Set(custom);
   if (
     previous.length === added.length &&

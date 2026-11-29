@@ -1235,6 +1235,18 @@ effectTest(
   () => {
     const facts: RunBindingEvent[] = [];
     const closed: RunRef[] = [];
+    const gateway = "https://gateway.test";
+    const available = {
+      gateway,
+      models: [
+        {
+          id: fixtureModel.model,
+          endpoints: ["/v1/responses"],
+          requiresClientAuth: false,
+        },
+      ],
+    };
+    let reading: typeof available | undefined = available;
     return TestClock.withLive(
       isolatedEngine(
         (engine, binaryPath) =>
@@ -1299,13 +1311,16 @@ effectTest(
               ],
               workLinks: ["fixture-work"],
             };
-            const first = yield* act(engine, "agent-session.send", {
+            const firstDraft = {
               draftRevision: crypto.randomUUID(),
               text: "Say PEA_FIXTURE",
               attachments: [staged.value],
               context,
               mode: "auto",
-            }).pipe(Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)));
+            };
+            const first = yield* act(engine, "agent-session.send", firstDraft).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)),
+            );
             if (!first.ok) return yield* Effect.fail(first);
             const session = first.value.session;
             const settled = yield* waitView(
@@ -1313,6 +1328,15 @@ effectTest(
               session,
               (view) => view.runs.at(-1)?.phase === "completed",
             );
+            reading = undefined;
+            const replay = yield* act(engine, "agent-session.send", firstDraft).pipe(
+              Effect.flatMap(Schema.decodeUnknownEffect(SendOutcome)),
+            );
+            expect(replay).toMatchObject({
+              ok: true,
+              value: { session, run: { thread: session, turn: settled.runs.at(-1)?.ref.turn } },
+            });
+            reading = available;
             expect(settled.items).toEqual(
               expect.arrayContaining([
                 expect.objectContaining({ kind: "user", attachments: [staged.value], context }),
@@ -1509,6 +1533,12 @@ effectTest(
             );
           }),
         {
+          gatewayCatalog: {
+            routes: new Map([
+              [fixtureModel.instanceId, { endpoint: "/v1/responses", credential: "gateway-key" }],
+            ]),
+            read: Effect.sync(() => reading),
+          },
           bindRuns: (feed) =>
             Effect.acquireRelease(
               Effect.sync(() =>

@@ -149,7 +149,12 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   const spec = yield* Schema.decodeUnknownEffect(agentSettingsSpecSchema)(generated);
   // T3 replaces the whole instance. Extra provider writes are refused while one reads and saves.
   const providerWrites = yield* Semaphore.make(1);
-  const gatewayModels = readGatewayModels ?? (yield* makeGatewayModelReader());
+  const gatewayModels =
+    readGatewayModels ??
+    (yield* Effect.map(
+      Effect.cached(Effect.suspend(makeGatewayModelReader)),
+      (reader) => (gateway: string) => Effect.flatMap(reader, (read) => read(gateway)),
+    ));
   const decodeSettings = Schema.decodeUnknownEffect(serverSettings);
   const settings = Effect.suspend(() => client.getSettings()).pipe(
     Effect.flatMap(decodeSettings),

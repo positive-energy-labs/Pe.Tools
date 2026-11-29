@@ -21,7 +21,8 @@ const error = "The session engine is unavailable.";
 const unavailable = Effect.succeed({ ok: false, refusal: "unavailable", detail: error } as const);
 
 export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: string) {
-  const gatewayModels = yield* makeGatewayModelReader();
+  const reader = yield* Effect.cached(Effect.suspend(makeGatewayModelReader));
+  const gatewayModels = (gateway: string) => Effect.flatMap(reader, (read) => read(gateway));
   type RunningEngine = Effect.Success<ReturnType<typeof openHostEngine>>;
   let ready: RunningEngine | undefined;
   let ended = false;

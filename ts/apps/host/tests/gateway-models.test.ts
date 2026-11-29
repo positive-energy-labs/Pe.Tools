@@ -1,4 +1,5 @@
 ﻿import { Effect } from "effect";
+import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
 import { catalogModels } from "../src/engine/engine.ts";
 import {
@@ -102,7 +103,7 @@ effectTest("offers exact gateway models on the applied endpoint and credential",
     expect(
       gatewayModelConfig(local, { ...claudeRoute, credential: "subscription" }, reading)
         .customModels,
-    ).toEqual([...local.customModels, "claude-sonnet-5-5", "claude-opus-5-5"]);
+    ).toEqual([...local.customModels, "claude-opus-5-5", "claude-sonnet-5-5"]);
     for (const [model, reason] of [
       ["gpt-5.6-sol", "does not list"],
       ["locked", "locked"],
@@ -118,4 +119,60 @@ effectTest("offers exact gateway models on the applied endpoint and credential",
       "did not answer",
     );
   }),
+);
+
+effectTest("retries failures in five seconds and bounds reuse of the last good reading", () =>
+  Effect.gen(function* () {
+    const failure = () => new Response(null, { status: 503 });
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => failure());
+    yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
+    const read = yield* makeGatewayModelReader();
+    const reading = read("https://gateway.test");
+    expect(yield* reading).toBeUndefined();
+    fetch.mockImplementation(async () =>
+      Response.json({ data: [wireRow("gpt-first", [codex], false)] }),
+    );
+    yield* TestClock.adjust("4 seconds");
+    expect(yield* reading).toBeUndefined();
+    yield* TestClock.adjust("1 second");
+    const good = yield* reading;
+    expect(good?.models[0]?.id).toBe("gpt-first");
+
+    yield* TestClock.adjust("59 seconds");
+    expect(yield* reading).toBe(good);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fetch.mockImplementation(async () => failure());
+    yield* TestClock.adjust("1 second");
+    expect(yield* reading).toBe(good);
+    yield* TestClock.adjust("5 seconds");
+    expect(yield* reading).toBe(good);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    yield* TestClock.adjust("10 seconds");
+    expect(yield* reading).toBeUndefined();
+  }),
+);
+
+effectTest(
+  "gateway registration ignores reordered rows and appends only new ids in stable order",
+  () =>
+    Effect.sync(() => {
+      const route = { endpoint: codex, credential: "gateway-key" } as const;
+      const reading = (ids: string[]) => ({
+        gateway: "https://gateway.test",
+        models: ids.map((id) => ({
+          id,
+          endpoints: [codex],
+          requiresClientAuth: false,
+        })),
+      });
+      const existing = {
+        customModels: ["personal-model", "gpt-z", "gpt-x"],
+        peaGatewayModelIds: ["gpt-z", "gpt-x"],
+      };
+      expect(gatewayModelConfig(existing, route, reading(["gpt-x", "gpt-z"]))).toBe(existing);
+      expect(gatewayModelConfig(existing, route, reading(["gpt-b", "gpt-x", "gpt-a"]))).toEqual({
+        customModels: ["personal-model", "gpt-x", "gpt-a", "gpt-b"],
+        peaGatewayModelIds: ["gpt-x", "gpt-a", "gpt-b"],
+      });
+    }),
 );

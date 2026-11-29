@@ -25,6 +25,8 @@ const COMPOSER_COMMANDS = [
   ["stop", "Stop the running turn"],
 ] as const;
 export type ComposerCommand = (typeof COMPOSER_COMMANDS)[number][0];
+/** The commands whose control has a search, so a word after them is its query. */
+const TAKES_QUERY = new Set<ComposerCommand>(["document", "engine", "model", "reasoning", "fast"]);
 
 export type CommandRow = {
   name: string;
@@ -66,17 +68,24 @@ const SkillIcon = MENTION_KINDS.skill.icon;
 export function useComposerCommands({
   instanceId,
   text,
+  prefilled,
   area,
   refusals,
   setText,
   run,
+  refuse,
 }: {
   instanceId: string | undefined;
   text: string;
+  /** A status word's command covers the draft: only composer commands are offered, since an
+   *  engine command or skill would replace the draft it covers. */
+  prefilled: boolean;
   area: HTMLTextAreaElement | null;
   refusals: Partial<Record<ComposerCommand, string>>;
   setText: (text: string, skill?: string) => void;
   run: (name: ComposerCommand, query?: string) => void;
+  /** Say why a typed command did not run, at the send. */
+  refuse: (reason: string) => void;
 }) {
   const { reading } = useEnvironmentReading(
     instanceId ? { kind: "agent-composer-commands", instanceId } : null,
@@ -85,7 +94,7 @@ export function useComposerCommands({
     const decoded = decode(value);
     return decoded._tag === "Some" ? decoded.value : [];
   });
-  const rows = commandRows(refusals, engine.items);
+  const rows = commandRows(refusals, prefilled ? [] : engine.items);
   const [dismissed, setDismissed] = useState(false);
   const collection = useRef<Collection<CommandRow> | null>(null);
   const query = /^\/(\S*)$/.exec(text)?.[1];
@@ -115,12 +124,22 @@ export function useComposerCommands({
     },
     reset: () => setDismissed(false),
     onKeyDown(event: KeyboardEvent) {
-      // Enter on a whole typed composer command ("/model sonnet") runs it; the menu is closed once
-      // an argument follows the word.
-      if (!open && event.key === "Enter" && !event.shiftKey && typed) {
-        const row = rows.find(({ name }) => name === typed.name);
+      // Plain Enter on a whole typed composer command ("/model sonnet") runs it; the menu is closed
+      // once an argument follows the word. Ctrl/Cmd+Enter is the send path: it sends the text.
+      const plain = !event.shiftKey && !event.metaKey && !event.ctrlKey;
+      // Open or not, Ctrl/Cmd+Enter leaves the menu to the send: a shadowed engine word ("/context")
+      // reaches the engine this way.
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        setDismissed(true);
+        return false;
+      }
+      if (!open && event.key === "Enter" && plain && typed) {
         event.preventDefault();
-        if (row) pick(row, typed.query);
+        const row = rows.find(({ name }) => name === typed.name)!;
+        if (typed.query && !TAKES_QUERY.has(typed.name))
+          refuse(`/${typed.name} takes nothing after it; Ctrl+Enter sends the text to Pea`);
+        else if (row.refusal) refuse(row.refusal);
+        else pick(row, typed.query);
         return true;
       }
       if (!open) return false;
@@ -147,7 +166,7 @@ export function useComposerCommands({
         }}
         aria-label="Commands"
         items={rows}
-        status={instanceId ? engine.status : undefined}
+        status={instanceId && !prefilled ? engine.status : undefined}
         failure={engine.failure}
         keyOf={({ name }) => name}
         labelOf={({ name }) => name}
