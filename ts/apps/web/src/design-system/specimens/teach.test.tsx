@@ -1,39 +1,24 @@
 // @vitest-environment jsdom
 import { StrictMode } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Pane } from "@pe/kit/lang/pane";
 import { useList } from "@pe/kit/lang/collection";
 import { ListView } from "@pe/kit/lang/list-view";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { readTeaching, type Teaching } from "@pe/kit/lang/teach";
-import { TeachPage, TeachRegion, TeachTarget, useTeaching } from "@pe/kit/lang/use-teach";
+import { TeachRegion, useTeaching } from "@pe/kit/lang/use-teach";
 import { KeyScope, useScopeKeys } from "@pe/kit/keys";
 import { QueryBox } from "@pe/kit/table/query";
-import { HelpOwner, HelpWorld, RouteHelpButton } from "#/route/help";
-import { Deferred } from "@pe/kit/lang/section";
-import { Table } from "@pe/kit/table/table";
+import { HelpWorld } from "#/route/help";
 import { LeaderDiagram } from "@pe/kit/lang/leader-diagram";
-const diagram = vi.fn(() => null);
-function LocalDiagram() {
-  return diagram();
-}
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
 }));
 let enter: IntersectionObserverCallback[];
-function reveal() {
-  act(() => {
-    for (const run of enter.splice(0))
-      run([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver);
-    vi.advanceTimersToNextFrame();
-    vi.advanceTimersToNextFrame();
-  });
-}
 beforeEach(() => {
   enter = [];
-  diagram.mockClear();
   vi.stubGlobal("IntersectionObserver", function (callback: IntersectionObserverCallback) {
     return { observe: () => enter.push(callback), disconnect: noop };
   });
@@ -51,23 +36,6 @@ afterEach(() => {
   expect(readTeaching()).toEqual([]);
 });
 const noop = () => {};
-const helpDocs = (
-  <>
-    <Deferred>
-      <p>Local help prose</p>
-    </Deferred>
-    <Deferred>
-      <article id="case-local">Local help case</article>
-      <LocalDiagram />
-      <Table
-        rows={[{ key: "local", name: "Local row" }]}
-        columns={[{ key: "name", label: "Name", cell: (row) => row.name }]}
-        rowKey={(row) => row.key}
-        label="Local help table"
-      />
-    </Deferred>
-  </>
-);
 test("quantity leaders still connect their track to composed rows in either direction", () => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
     function (this: HTMLElement) {
@@ -85,107 +53,6 @@ test("quantity leaders still connect their track to composed rows in either dire
   expect(view.container.querySelector("[data-leader-line=part]")?.getAttribute("d")).toBe(
     "M150 20 V120 H100",
   );
-});
-test("Help paints its generated screen before mounting prose, cases or invoking diagrams", () => {
-  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
-  render(
-    <>
-      <HelpOwner />
-      <RouteHelpButton name="Example" docs={helpDocs} />
-    </>,
-  );
-  fireEvent.click(screen.getByRole("button", { name: "How this tool works" }));
-  expect(document.querySelector("[data-teach-legend]")).toBeTruthy();
-  expect(screen.queryByText("Local help prose")).toBeNull();
-  expect(document.querySelectorAll("article[id^=case-]")).toHaveLength(0);
-  expect(screen.queryAllByRole("grid")).toHaveLength(0);
-  reveal();
-  expect(document.querySelectorAll("article[id^=case-]")).toHaveLength(0);
-  expect(screen.queryByText("Local help prose")).toBeNull();
-  expect(diagram).not.toHaveBeenCalled();
-  reveal();
-  reveal();
-  expect(screen.getByText("Local help prose")).toBeTruthy();
-  expect(document.querySelectorAll("article[id^=case-]")).toHaveLength(1);
-  expect(diagram).toHaveBeenCalledTimes(1);
-  const tables = screen.getAllByRole("grid");
-  expect(tables).toHaveLength(1);
-  tables.forEach((table) => {
-    expect(table.closest("[data-table-scroll]")).toBeTruthy();
-    within(table)
-      .getAllByRole("gridcell")
-      .forEach((cell) => expect(cell.getAttribute("data-column-label")).toBeTruthy());
-  });
-  act(() => within(tables[0]!).getAllByRole("gridcell")[0]!.focus());
-  // Only the owner's own chord is live; the dialog's TeachLive=false keeps its contents out.
-  expect(
-    readTeaching().flatMap((f) => (f.kind === "keys" ? f.items.map((i) => i.label) : [f.kind])),
-  ).toEqual(["How this tool works"]);
-});
-test("Alt+/ teaches the URL's page even from Pea's composer; Pea's own trigger teaches Pea", async () => {
-  window.history.pushState({}, "", "/duct-systems");
-  render(
-    <>
-      <HelpOwner />
-      <TeachTarget value="/duct-systems">
-        <RouteHelpButton name="Ducts" />
-        <TeachPage value="/pea">
-          <RouteHelpButton name="Pea" />
-          <Pane title="Composer">
-            <textarea aria-label="draft" />
-          </Pane>
-        </TeachPage>
-      </TeachTarget>
-    </>,
-  );
-  // Only the URL page's trigger claims the chord.
-  const triggers = screen.getAllByRole("button", { name: "How this tool works" });
-  expect(triggers.map((t) => t.hasAttribute("aria-keyshortcuts"))).toEqual([true, false]);
-  act(() => screen.getByLabelText("draft").focus());
-  fireEvent.keyDown(document.activeElement!, { key: "/", code: "Slash", altKey: true });
-  await waitFor(() => expect(screen.getByText("Ducts", { selector: ".t-title" })).toBeTruthy());
-  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
-  await waitFor(() => expect(screen.queryByText("Ducts", { selector: ".t-title" })).toBeNull());
-  fireEvent.click(triggers[1]!);
-  await waitFor(() => expect(screen.getByText("Pea", { selector: ".t-title" })).toBeTruthy());
-  window.history.pushState({}, "", "/");
-});
-test("Alt+/ toggles; a page's later trigger unmounting restores the earlier one", async () => {
-  window.history.pushState({}, "", "/duct-systems");
-  const view = render(
-    <>
-      <HelpOwner />
-      <TeachTarget value="/duct-systems">
-        <RouteHelpButton name="Ducts" />
-        <RouteHelpButton name="Ducts later" />
-      </TeachTarget>
-    </>,
-  );
-  const chord = () =>
-    fireEvent.keyDown(document.activeElement ?? document.body, {
-      key: "/",
-      code: "Slash",
-      altKey: true,
-    });
-  chord();
-  await waitFor(() =>
-    expect(screen.getByText("Ducts later", { selector: ".t-title" })).toBeTruthy(),
-  );
-  chord();
-  await waitFor(() =>
-    expect(screen.queryByText("Ducts later", { selector: ".t-title" })).toBeNull(),
-  );
-  view.rerender(
-    <>
-      <HelpOwner />
-      <TeachTarget value="/duct-systems">
-        <RouteHelpButton name="Ducts" />
-      </TeachTarget>
-    </>,
-  );
-  chord();
-  await waitFor(() => expect(screen.getByText("Ducts", { selector: ".t-title" })).toBeTruthy());
-  window.history.pushState({}, "", "/");
 });
 const options = [
   { value: "parallel", label: "parallel", title: "Measured" },

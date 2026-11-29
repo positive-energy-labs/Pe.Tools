@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -17,6 +17,9 @@ import { OpenOwnerContext, type OpenOwner } from "#/machine/context";
 import { MACHINE_SEEDS, OBSERVED_ICON } from "#/machine/open-examples";
 import { followNotices } from "#/machine/notice-follow";
 import { ShellLineScope } from "#/shell/line-scope";
+import { SettingsBody } from "#/machine/body";
+import type { GroupKey } from "#/machine/model";
+import { useMachine } from "#/machine/use-machine";
 import { RegisterFind } from "./find";
 import { SentenceLine } from "./line-sentence";
 import { ControlPanel } from "./panel";
@@ -126,7 +129,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount() {
+/** The /settings route's machine section, as that route draws it. */
+function MachineSettings() {
+  const reading = useMachine();
+  const [group, setGroup] = useState<GroupKey | null>();
+  return (
+    <SettingsBody {...reading} shell="web" group={group} onGroup={setGroup} appearance={false} />
+  );
+}
+
+function mount(body: ReactNode = <ControlPanel />) {
   const router = createRouter({
     routeTree: createRootRoute(),
     history: createMemoryHistory({ initialEntries: ["/pea"] }),
@@ -137,7 +149,7 @@ function mount() {
         <TooltipProvider>
           <ShellLineScope compact={false}>
             <SentenceLine />
-            <ControlPanel />
+            {body}
             <RegisterFind />
           </ShellLineScope>
         </TooltipProvider>
@@ -189,8 +201,7 @@ test("Settings counts the running Revit whose documents cannot be picked yet", (
       revit: { ...empty.observation.revit, sessions: [OBSERVED_ICON] },
     },
   };
-  mount();
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  mount(<MachineSettings />);
   expect(screen.getByText("1 running")).toBeTruthy();
   expect(screen.getByRole("button", { name: /Document: No Revit is connected/ })).toBeTruthy();
 });
@@ -265,7 +276,7 @@ test("a delivered tray card remains unread on the Desk until the row is opened",
     );
     await waitFor(() => expect(delivered).toHaveBeenCalledExactlyOnceWith(row));
     chord(".");
-    expect(screen.getByRole("dialog", { name: "Control panel: Desk" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Desk" })).toBeTruthy();
     expect(screen.getByText("Unread")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: row.what }));
     await waitFor(() => expect(screen.queryByText("Unread")).toBeNull());

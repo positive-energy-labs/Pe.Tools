@@ -20,7 +20,7 @@ import { publicRoutes } from "#/route/route-discovery";
 import { rawQuery } from "#/route/url";
 import { useShellNavigation, type Landing } from "./places-navigation";
 import { useKernelFrame } from "./kernel-scope";
-import { chordOf, line, lineMove, LINE_START, type LineEvent, type PanelPage } from "./line";
+import { chordOf, line, lineMove, LINE_START, type LineEvent } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
 import { stagesOf, tabTitle } from "./places";
 import { DeskAct } from "./desk-act";
@@ -238,7 +238,6 @@ function useLineValue(compact: boolean) {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   });
-  const openPanel = (page: PanelPage, focus?: string | null) => act({ kind: "panel", page, focus });
   /** Open a Place as one move. It plays in the shell commit that draws the verb's landing, and the
    *  line's own reset (the desk and the find close) is flushed before that commit paints. */
   const arrive = (verb: () => Promise<Landing> | undefined) =>
@@ -257,10 +256,9 @@ function useLineValue(compact: boolean) {
     allTools,
     document: picked,
     allDocuments: documents.map((doc) => ({ ...doc, here: doc.key === key })),
-    openPanel,
     closePanel: () => act({ kind: "address" }),
     closeFind: () => act({ kind: "find-close" }),
-    desk: (focus?: string | null) => openPanel("documents", focus),
+    desk: (focus?: string | null) => act({ kind: "panel", focus }),
     sentence,
     places,
     tools,

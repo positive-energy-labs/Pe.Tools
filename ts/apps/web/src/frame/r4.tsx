@@ -1,8 +1,10 @@
 import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { GraduationCap, Settings2 } from "lucide-react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { pane, routeAddress, split } from "@pe/agent-contracts";
 import { GraphLayoutView, type GraphFrameAct } from "@pe/kit";
 import { EmptyState } from "@pe/kit/lang/empty";
+import { Scroll } from "@pe/kit/lang/scroll";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { chipRecipe } from "@pe/kit/lang/chip";
@@ -24,6 +26,10 @@ import { useThreadWorks } from "#/workbench/thread-work";
 import { BandDestination } from "#/navigation/route-controls";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { SHELL_REGIONS } from "#/route/teaching";
+import { HELP_CHORD, TutorialFace } from "#/route/help";
+import { SettingsProjection } from "#/navigation/options";
+import { useScopeKeys } from "@pe/kit/keys";
+import { useFace } from "#/shell/desk";
 import { FrameCompact, useCaptionVariables } from "./measure";
 import { useFrameSolve } from "./pose";
 import { SentenceLine } from "./line-sentence";
@@ -63,6 +69,19 @@ export function R4Frame(props: FrameProps) {
   const failure = useShellNavigation()?.failure;
   const root = useFrameSolve(null, "frame:root", host.titlebarArea);
   useCaptionVariables(root.solution.caption, root.viewport, host.overlay);
+  const face = useFace();
+  // Alt+/ turns the front surface to its Tutorial and back, from anywhere, the composer included.
+  useScopeKeys(
+    [
+      {
+        hotkey: HELP_CHORD.hotkey,
+        label: HELP_CHORD.label,
+        callback: () => void face.toggle("tutorial"),
+        options: { ignoreInputs: false },
+      },
+    ],
+    document.documentElement,
+  );
   return (
     <FrameCompact value={root.solution.compact}>
       <ShellLineScope compact={root.solution.compact}>
@@ -97,14 +116,17 @@ function Page(props: FrameProps) {
   const place = useShellNavigation()?.active?.id;
   const line = useShellLine();
   const covered = !line.onTool || !!line.state.panel;
-  const sheet = (content: ReactNode, block: ReactNode, id?: string | null) =>
+  const sheet = (content: ReactNode, block: ReactNode, id?: string | null, foot?: ReactNode) =>
     [
       <div
         className="flex min-h-0 min-w-0 flex-1 flex-col"
         {...(id && piece(`tool:${id}`, { travel: "fade" }))}
       >
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">{content}</div>
-        <div data-r4-block="">{block}</div>
+        <div data-r4-block="">
+          <div data-r4-band="">{block}</div>
+          {foot}
+        </div>
       </div>,
       { ...paneFrame("fill"), ground: "sheet" as const, head: false },
     ] as const;
@@ -126,7 +148,15 @@ function Page(props: FrameProps) {
           active={() => true}
           frame={{ ...frame, ground: "desk", resizeReveal: "interaction" }}
           bodies={{
-            end: (body) => body(...sheet(parts.tools, parts.toolHead, place)),
+            end: (body) =>
+              body(
+                ...sheet(
+                  <ToolFaces>{parts.tools}</ToolFaces>,
+                  parts.toolHead,
+                  place,
+                  <FaceDoors />,
+                ),
+              ),
             start: (body) => body(...sheet(parts.pea, parts.peaHead)),
           }}
         />
@@ -226,6 +256,62 @@ function useDockParts(
     ),
     toolHead: <div ref={setToolHead} className="contents" />,
   };
+}
+
+/** The up tool's sheet shows its face: the tool, its Tutorial or its own settings. The tool stays
+ *  mounted under a face, so turning back loses nothing. */
+function ToolFaces({ children }: { children: ReactNode }) {
+  const { face } = useFace();
+  const route = useShellNavigation()?.route;
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const name = (route && publicRoutes.declaration(route)?.name) ?? "This tool";
+  const shown = route ? face : "tool";
+  return (
+    <>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col" hidden={shown !== "tool"}>
+        {children}
+      </div>
+      {shown !== "tool" && (
+        <Scroll className="flex-1">
+          {shown === "tutorial" ? (
+            <TutorialFace name={name} pathname={pathname} />
+          ) : (
+            <div data-tool-settings="" className="flex flex-col gap-3 px-8 py-6">
+              <h1 className="t-title">{name} settings</h1>
+              <SettingsProjection subject={route ?? undefined} appearance={false} />
+            </div>
+          )}
+        </Scroll>
+      )}
+    </>
+  );
+}
+
+/** The two faces' doors, at the sheet's foot: one icon each, pressed while it is shown. */
+function FaceDoors() {
+  const { face, toggle } = useFace();
+  const route = useShellNavigation()?.route;
+  if (!route) return null;
+  const name = publicRoutes.declaration(route)?.name ?? "this tool";
+  return (
+    <span data-face-doors="" role="group" aria-label={`${name}: tutorial and settings`}>
+      <Button
+        kind="quiet"
+        icon={GraduationCap}
+        pressed={face === "tutorial"}
+        aria-keyshortcuts={HELP_CHORD.hotkey}
+        label={face === "tutorial" ? `Back to ${name} (Alt+/)` : `Tutorial for ${name} (Alt+/)`}
+        onClick={() => void toggle("tutorial")}
+      />
+      <Button
+        kind="quiet"
+        icon={Settings2}
+        pressed={face === "settings"}
+        label={face === "settings" ? `Back to ${name}` : `${name} settings`}
+        onClick={() => void toggle("settings")}
+      />
+    </span>
+  );
 }
 
 /** Retained Work for a closed document, saved or never saved: its name, what is kept, the one way

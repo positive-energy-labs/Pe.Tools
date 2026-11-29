@@ -9,6 +9,8 @@ import { OpenControlScope } from "#/machine/context";
 import { admittedDestination, locationLabel } from "#/navigation/model";
 import { isUnseen } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
+import { settingsDestination } from "#/machine/model";
+import { useFace } from "#/shell/desk";
 import { useShellLine, type ShellLine } from "#/shell/line-scope";
 import { usePlaceVerbs } from "#/shell/kernel-scope";
 import { groupedRuns, runTitle } from "#/shell/register";
@@ -60,6 +62,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
     setSelect((n) => n + 1);
   }, [request]);
   const go = useDestination();
+  const face = useFace();
   const openRun = useOpenRegisterRow(line.closePanel);
   const { sessions, idle, recents } = useDeskReadings();
   const { run, outcome, say } = useRevitLaunch(sessions);
@@ -216,13 +219,13 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
       key: "settings",
       group: "Desk and session",
       title: "Settings",
-      open: () => line.openPanel("settings"),
+      open: () => opening(() => go(settingsDestination())),
     },
     {
       key: "tutorial",
       group: "Desk and session",
       title: "Tutorial",
-      open: () => line.openPanel("tutorial"),
+      open: () => opening(() => void face.toggle("tutorial")),
     },
     ...idle.map(
       (year): FindRow => ({
