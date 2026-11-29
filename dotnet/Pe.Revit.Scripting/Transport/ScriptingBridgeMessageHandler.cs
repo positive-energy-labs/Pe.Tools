@@ -1,5 +1,5 @@
 using Autodesk.Revit.UI;
-using Pe.Revit.Loader.Documents;
+using Pe.Revit.Extensions.ProjDocument;
 using Pe.Revit.Operations;
 using Pe.Revit.Scripting.Bootstrap;
 using Pe.Revit.Scripting.Execution;
@@ -101,25 +101,14 @@ public sealed class ScriptingBridgeMessageHandler : IExternalEventHandler, IDisp
     ) {
         // The bridge has just validated this opening on this turn. Carry that exact row across
         // ExternalEvent instead of carrying the wrapper, whose key can change in place.
-        if (!PeDocumentIdentity.TryGetOpenId(target.Value, out var openId))
-            throw ScriptTargetRefused("stale-fence");
-        var admitted = PeDocumentIdentity.ReadSnapshot().Documents.SingleOrDefault(row => row.Fence.OpenId == openId)
-            ?? throw ScriptTargetRefused("stale-fence");
-        var act = new DocumentActTarget(admitted.Key, admitted.Fence);
+        var act = target.Value.CaptureQueuedAct(ScriptTargetRefused);
         return this.EnqueueAsync(
             "execute script",
-            () => this.ExecuteOnApiThread(request, ResolveQueuedTarget(this.RequireUiApplication(), act, cancellationToken),
+            () => this.ExecuteOnApiThread(request,
+                new RevitDocument(act.ResolveQueuedAct(this.RequireUiApplication(), cancellationToken, ScriptTargetRefused)),
                 cancellationToken, scope),
             cancellationToken
         );
-    }
-
-    private static RevitDocument ResolveQueuedTarget(UIApplication ui, DocumentActTarget act, CancellationToken cancellationToken) {
-        cancellationToken.ThrowIfCancellationRequested();
-        var (document, refusal) = PeDocumentIdentity.ResolveActTarget(ui, act);
-        return document is not null
-            ? new RevitDocument(document)
-            : throw ScriptTargetRefused(refusal is null or "not-found" or "document-closed" ? "stale-fence" : refusal);
     }
 
     private static BridgeOperationException ScriptTargetRefused(string code) {

@@ -16,6 +16,20 @@ public static class DocumentIdentityExtensions {
         return fence is not null;
     }
 
+    /// <summary>Capture the admitted opening before handing an effect off to another API turn.</summary>
+    public static DocumentActTarget CaptureQueuedAct(this Document doc, Func<string, Exception> refuse) =>
+        doc.TryGetOpenLifetime(out var key, out var fence)
+            ? new DocumentActTarget(key, fence)
+            : throw refuse("stale-fence");
+
+    /// <summary>Resolve on the callback's API turn, immediately before running the effect.</summary>
+    public static Document ResolveQueuedAct(this DocumentActTarget act, Autodesk.Revit.UI.UIApplication ui,
+        CancellationToken cancellationToken, Func<string, Exception> refuse) {
+        cancellationToken.ThrowIfCancellationRequested();
+        var (document, refusal) = PeDocumentIdentity.ResolveActTarget(ui, act);
+        return document ?? throw refuse(refusal is null or "not-found" or "document-closed" ? "stale-fence" : refusal);
+    }
+
     /// <summary>
     ///     Returns <c>doc.ParameterBindings</c> as an IEnumerable of <c>(Definition, ElementBinding)</c>.
     ///     Revit exposes <c>DefinitionBindingMapIterator</c>, which is awkward for LINQ and composition.

@@ -14,14 +14,14 @@ namespace Pe.App.Host;
 internal static class ParameterBridgeOps {
     [Op("revit.apply.parameter-values", OpSubject.Elements, OpTouches.Metadata, Internal = true, Does = "Write element parameter values in one transaction, including parameters no schedule shows. Read first: a dry run resolves each edit (parameterId exactly, or parameterName for discovery) and returns its current evidence (element, parameter, storage, read-only, hasValue, raw value). A wet run addresses each edit by parameterId and carries that evidence as expected; stale or missing evidence refuses the edit, identical edits to one parameter write once, and differing edits to one parameter refuse together.", Title = "Apply Parameter Values", Finds = ["parameters", "apply", "mutation", "elements", "unscheduled", "evidence", "expected", "write"], Actor = OpActor.Any, Cost = OpCost.Mutation, Example = "{ \"dryRun\": true, \"edits\": [{ \"elementId\": 12345, \"parameterName\": \"Mark\", \"value\": \"AHU-1\" }] }")]
     private static Task<ParameterValueApplyData> Apply(ParameterValueApplyRequest request, RevitDocument document, ModelWrite scope, CancellationToken cancellationToken) =>
-        PaletteThreading.RunRevitEffectAsync(() => {
+        EngineEdge.RunDocumentEffectAsync(document.Value, target => {
             // The mode is the entry (ADR 0028): the evidence read is revit.detail.parameter-values.
             if (request.DryRun)
                 throw BridgeOperationExceptions.BadRequest("This entry writes; read evidence through revit.detail.parameter-values.");
-            if (document.Value.IsReadOnly)
+            if (target.IsReadOnly)
                 throw BridgeOperationExceptions.Conflict("The document is read-only. Open a writable document, or plan to read evidence.");
-            EngineEdge.RequireReachableCentral(document.Value);
-            try { return ParameterValueApplier.Apply(document.Value, request); }
+            EngineEdge.RequireReachableCentral(target);
+            try { return ParameterValueApplier.Apply(target, request); }
             catch (ArgumentException exception) { throw BridgeOperationExceptions.BadRequest(exception.Message); }
         }, cancellationToken);
 

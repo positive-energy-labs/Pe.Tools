@@ -12,6 +12,7 @@ using Pe.Shared.RevitData.Families;
 using System.Reflection;
 using Newtonsoft.Json;
 using Pe.Revit.Tasks;
+using Pe.Revit.Ui.Core;
 
 namespace Pe.Revit.Tests.Proofs;
 
@@ -178,6 +179,41 @@ public sealed class BridgeDocumentWireTests {
             AssertRefusal(() => script.GetAwaiter().GetResult(), "stale-fence");
             Settle(request, BridgeWire.Verdicts.Refused);
         } finally {
+            document.Close(false);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Test]
+    public void Parameter_callback_refuses_the_admitted_fence_after_Save_As(UIApplication ui) {
+        var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
+        var folder = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(BridgeDocumentWireTests));
+        var runAsync = RevitTaskAccessor.RunAsync;
+        var request = RequestFor(document) with { OperationKey = "revit.apply.parameter-values" };
+        try {
+            var (_, lifetime) = Resolve(request, mutation: true);
+            Assert.That(lifetime, Is.Not.Null);
+            var run = new TaskCompletionSource<bool>();
+            Action? callback = null;
+            RevitTaskAccessor.RunAsync = action => {
+                callback = action;
+                return run.Task;
+            };
+            var apply = typeof(Pe.App.AppCore).Assembly.GetType("Pe.App.Host.ParameterBridgeOps")!
+                .GetMethod("Apply", BindingFlags.Static | BindingFlags.NonPublic)!;
+            var result = (Task)apply.Invoke(null,
+                [new ParameterValueApplyRequest([], DryRun: true), new RevitDocument(document), new ModelWrite(document), CancellationToken.None])!;
+            Assert.That(callback, Is.Not.Null);
+            document.SaveAs(Path.Combine(folder, "Successor.rvt"));
+            try {
+                callback!();
+                run.SetResult(true);
+            } catch (Exception exception) {
+                run.SetException(exception);
+            }
+            AssertRefusal(() => result.GetAwaiter().GetResult(), "stale-fence");
+        } finally {
+            RevitTaskAccessor.RunAsync = runAsync;
             document.Close(false);
             Directory.Delete(folder, recursive: true);
         }
