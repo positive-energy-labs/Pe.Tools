@@ -104,7 +104,12 @@ const codexConfigKind = generatedKind(["config.toml"]);
 const claudeConfigKind = generatedKind(["pea-mcp.json"]);
 const claudeSettingsKind = generatedKind(["pea-settings.json"]);
 const claudePostureKind = generatedKind(["pea-posture.txt"]);
-export type InferenceCredential = "subscription" | "personal-key" | "firm-key" | "none";
+export type InferenceCredential =
+  | "subscription"
+  | "personal-key"
+  | "gateway-key"
+  | "firm-key"
+  | "none";
 export type InferenceRoute = {
   gateway: string;
   credential: InferenceCredential;
@@ -118,14 +123,15 @@ export function inferenceCredential(input: {
 }): InferenceCredential {
   if (input.subscription) return "subscription";
   if (input.personalKey) return "personal-key";
-  if (input.gateway || input.firmKey) return "firm-key";
+  if (input.gateway) return "gateway-key";
+  if (input.firmKey) return "firm-key";
   return "none";
 }
 
 function codexProvider({ gateway, credential }: InferenceRoute) {
   if (!gateway && (credential === "none" || credential === "subscription")) return [];
   const subscription = credential === "subscription";
-  const key = credential === "personal-key" || (!gateway && credential === "firm-key");
+  const key = credential === "personal-key" || credential === "firm-key";
   const id = subscription ? "aperture-chatgpt" : gateway ? "aperture" : "openai-key";
   const base = gateway
     ? `${gateway}/${subscription ? "codex" : "v1"}`
@@ -154,6 +160,13 @@ class ProviderHomeWriteFailed extends Schema.TaggedError<ProviderHomeWriteFailed
   "ProviderHomeWriteFailed",
   { message: Schema.String, cause: Schema.Defect() },
 ) {}
+class ProviderRouteRefused extends Schema.TaggedError<ProviderRouteRefused>()(
+  "ProviderRouteRefused",
+  {
+    driver: Schema.Literals(["codex", "claude"]),
+    credential: Schema.Literals(["firm-key", "gateway-key"]),
+  },
+) {}
 /** Configure isolated provider homes before T3 launches either provider. Credentials ride spawn env. */
 export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(function* (input: {
   codexHome: string;
@@ -163,6 +176,11 @@ export const registerT3ProviderHomes = Effect.fn("T3.registerProviderHomes")(fun
   sourceRoot: string | null;
   hostBaseUrl: string;
 }) {
+  for (const driver of ["codex", "claude"] as const) {
+    const { gateway, credential } = input[driver];
+    if ((credential === "firm-key" && gateway) || (credential === "gateway-key" && !gateway))
+      return yield* new ProviderRouteRefused({ driver, credential });
+  }
   const fs = yield* FileSystem.FileSystem;
   const pea = peaMcpServer(input.sourceRoot, input.hostBaseUrl);
   const env = Object.fromEntries(pea.env.map(({ name, value }) => [name, value]));

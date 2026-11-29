@@ -50,14 +50,14 @@ test.each([
         canSignOut: false,
         environment: [],
         values: {},
-        inference: { gateway, credential: "firm-key", pending: false },
+        inference: { gateway, credential: "gateway-key", pending: false },
       },
     ],
   };
   const view = render(
     <ProviderSettings snapshot={snapshot} apply={async () => {}} disabled={false} />,
   );
-  expect(view.getByText(`Firm gateway (gateway.test). ${detail}`)).toBeTruthy();
+  expect(view.getByText(`Gateway key (gateway.test). ${detail}`)).toBeTruthy();
   view.rerender(
     <ProviderSettings
       snapshot={{
@@ -69,7 +69,7 @@ test.each([
     />,
   );
   expect(
-    view.getByText("Firm gateway (gateway.test). Client credential requirements are unknown."),
+    view.getByText("Gateway key (gateway.test). Client credential requirements are unknown."),
   ).toBeTruthy();
 });
 

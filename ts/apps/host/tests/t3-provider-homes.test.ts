@@ -28,9 +28,11 @@ test("credential precedence is independent of gateway routing", () => {
               ? "subscription"
               : personalKey
                 ? "personal-key"
-                : firmKey || gateway
-                  ? "firm-key"
-                  : "none",
+                : gateway
+                  ? "gateway-key"
+                  : firmKey
+                    ? "firm-key"
+                    : "none",
           );
         }
       }
@@ -77,6 +79,20 @@ effectTest(
         expect(claude.claudeLaunchArgs).toContain(
           `--append-system-prompt-file ${JSON.stringify(join(claudeHome, "pea-posture.txt"))}`,
         );
+        for (const [driver, invalid] of [
+          ["codex", { gateway: "https://gateway.test", credential: "firm-key" }],
+          ["claude", { gateway: "", credential: "gateway-key" }],
+        ] as const) {
+          const outcome = yield* registerT3ProviderHomes({
+            ...options,
+            [driver]: invalid,
+          }).pipe(Effect.result);
+          expect(outcome).toMatchObject({
+            _tag: "Failure",
+            failure: { _tag: "ProviderRouteRefused", driver, credential: invalid.credential },
+          });
+          expect(yield* readHomes).toEqual(files);
+        }
         expect(codex).toContain("[mcp_servers.pea]");
         expect(codex!.match(/^\[mcp_servers\..+\]$/gm)).toEqual([
           "[mcp_servers.pea]",
@@ -110,7 +126,7 @@ effectTest(
         expect(files.join("\n")).not.toContain(HOST_CONTEXT_VARIABLE);
         const gateway = "https://aperture.example.test";
         for (const [credential, path, key, auth] of [
-          ["firm-key", "/v1", false, false],
+          ["gateway-key", "/v1", false, false],
           ["personal-key", "/v1", true, false],
           ["subscription", "/codex", false, true],
         ] as const) {
