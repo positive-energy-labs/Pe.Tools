@@ -209,6 +209,7 @@ export async function fixtureNative(
       captures?: Parameters<typeof makeCallRoute>[0],
       composition: Parameters<typeof makeCallRoute>[2] = {},
       routes: Layer.Layer<never, any, any> = Layer.empty,
+      admittedCaller?: Caller,
     ) {
       const readSdk = deps.sdk ?? sdkSessions;
       const dependencies = {
@@ -246,6 +247,7 @@ export async function fixtureNative(
         ),
         bridge,
         Layer.succeed(SdkDriver, (args) => Effect.promise(() => dependencies.sdk(args))),
+        admittedCaller,
       );
       handlers.push(web);
       const request = async (req: Request, caller: Caller = { kind: "human", via: "local" }) => {

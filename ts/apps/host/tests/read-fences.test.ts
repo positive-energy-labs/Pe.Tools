@@ -10,6 +10,7 @@ import { recordRead, writeAct } from "../src/read-fences.ts";
 import { connectTestBridge, selectedAct } from "./bridge-fixture.ts";
 import { effectTest } from "./effect-test.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
+import { TestClock } from "effect/testing";
 
 const key = fixtureDocumentKey("C:/a.rvt");
 const open = (openId: string) => ({ key, fence: fixtureFence({ openId }) });
@@ -156,7 +157,82 @@ effectTest("script dispatch reports ranOn, but a write cannot record it as a rea
   }),
 );
 
-for (const operation of ["revit.detail.elements", "scripting.execute"] as const)
+effectTest("a native resend reaches Revit while the original request is unanswered", () =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(RevitBridgeLive).pipe(
+      Effect.provideService(RevitProcessAlive, () => true),
+    );
+    const { bridge, incoming, outgoing, target } = yield* connectTestBridge().pipe(
+      Effect.provide(context),
+    );
+    const invoke = () =>
+      bridge.invoke(
+        "scripting.execute",
+        {},
+        selectedAct,
+        target.session,
+        { kind: "key", key: target.key },
+        "pending-resend",
+      );
+    const first = yield* Effect.forkScoped(invoke());
+    const original = yield* Queue.take(outgoing);
+    const retry = yield* Effect.forkScoped(invoke());
+    const answer = yield* Effect.raceFirst(Fiber.await(retry), Queue.take(outgoing));
+    yield* Queue.offer(incoming, reply("pending-resend", target.fence.openId));
+    yield* Fiber.join(first);
+    expect(answer).toEqual(original);
+    yield* Fiber.join(retry);
+  }),
+);
+
+effectTest("a queued native write sends after a fleet duplicate clears", () =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(RevitBridgeLive).pipe(
+      Effect.provideService(RevitProcessAlive, () => true),
+    );
+    const { bridge, incoming, outgoing, target, openDocuments } = yield* connectTestBridge().pipe(
+      Effect.provide(context),
+    );
+    const selection = { kind: "key" as const, key: target.key };
+    const first = yield* Effect.forkScoped(
+      bridge.invoke("revit.detail.elements", {}, null, target.session, selection, "blocker"),
+    );
+    yield* Queue.take(outgoing);
+    const next = yield* Effect.forkScoped(
+      bridge.invoke("scripting.execute", {}, selectedAct, target.session, selection, "deferred"),
+    );
+    const queued = Effect.map(
+      bridge.list,
+      (list) => list.find((socket) => socket.sessionId === target.session)?.lineJobs === 1,
+    );
+    yield* Effect.repeat(queued, { until: Boolean });
+    const second = yield* connectTestBridge(
+      43,
+      {},
+      {
+        openDocuments: openDocuments.map((row) => ({
+          ...row,
+          fence: { ...row.fence!, incarnationId: "second-process" },
+        })),
+      },
+    ).pipe(Effect.provide(context));
+    yield* Queue.offer(incoming, reply("blocker", target.fence.openId));
+    yield* Fiber.join(first);
+    yield* Effect.repeat(queued, { until: (held) => !held });
+    yield* TestClock.adjust("1 second");
+    expect(next.pollUnsafe()).toBeUndefined();
+    expect(yield* Queue.size(outgoing)).toBe(0);
+    yield* Fiber.interrupt(second.connection);
+    const answer = yield* Effect.raceFirst(Fiber.await(next), Queue.take(outgoing));
+    expect(answer).toMatchObject({
+      request: { requestId: "deferred", targetDocumentFence: selectedAct.fence },
+    });
+    yield* Queue.offer(incoming, reply("deferred", target.fence.openId));
+    yield* Fiber.join(next);
+  }),
+);
+
+for (const operation of ["revit.detail.elements"] as const)
   effectTest(
     `IgnoreVisibleFleetDuplicate: queued ${operation} defers while a second process holds the key`,
     () =>
@@ -172,14 +248,7 @@ for (const operation of ["revit.detail.elements", "scripting.execute"] as const)
         );
         yield* Queue.take(outgoing);
         const next = yield* Effect.forkScoped(
-          bridge.invoke(
-            operation,
-            {},
-            operation === "scripting.execute" ? selectedAct : null,
-            target.session,
-            selection,
-            "duplicate",
-          ),
+          bridge.invoke(operation, {}, null, target.session, selection, "duplicate"),
         );
         yield* Effect.yieldNow;
         yield* connectTestBridge(

@@ -65,12 +65,29 @@ public sealed class BridgeDocumentWireTests {
     [Test]
     public void FirstMatchNotUnique(UIApplication ui) {
         var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
+        var request = RequestFor(document);
+        var sibling = ui.Application.NewProjectDocument(UnitSystem.Imperial);
         try {
-            var key = PeDocumentIdentity.KeyOf(document);
-            var row = PeDocumentIdentity.ReadSnapshot().Documents.Single(document => document.Key == key);
-            var duplicate = row with { Fence = row.Fence with { OpenId = "another-open" } };
-            AssertRefusal(() => BridgeAgent.ResolveReadTarget(key.Value, [row, duplicate]), "ambiguous");
+            // Revit gives new projects distinct draft keys. Change only the sibling's tracked key
+            // to create the collision while keeping the live SDK resolver and both Revit wrappers.
+            var lookup = (Delegate)AppDomain.CurrentDomain.GetData("Pe.Revit.Loader.DocumentKeyByOpenId.v1")!;
+            var tracker = lookup.Target!.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                .Select(field => field.GetValue(lookup.Target)).OfType<DocumentTracker>().Single();
+            var tracked = tracker.Track(sibling);
+            var key = tracked.Key;
+            var setKey = typeof(TrackedDocument).GetProperty(nameof(TrackedDocument.Key))!;
+            setKey.SetValue(tracked, new DocumentKey(request.TargetDocumentKey!));
+            try {
+                Assert.That(PeDocumentIdentity.KeyOf(sibling).Value, Is.EqualTo(request.TargetDocumentKey));
+                AssertRefusal(() => Begin(request), "ambiguous");
+                Assert.That(OpAttempt.Observe(request.RequestId), Is.TypeOf<OpAttempt.ObservationAbsent>());
+            } finally {
+                setKey.SetValue(tracked, key);
+            }
         } finally {
+            if (OpAttempt.Observe(request.RequestId) is OpAttempt.ObservationFound)
+                Settle(request, BridgeWire.Verdicts.Refused);
+            sibling.Close(false);
             document.Close(false);
         }
     }
@@ -156,11 +173,26 @@ public sealed class BridgeDocumentWireTests {
 
     [Test]
     public void TrustHostCheck(UIApplication ui) {
+        var folder = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(BridgeDocumentWireTests));
+        var path = Path.Combine(folder, "Reopened.rvt");
         var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
-        var request = RequestFor(document);
-        document.Close(false);
-        AssertRefusal(() => Begin(request), "not-found");
-        Assert.That(OpAttempt.Observe(request.RequestId), Is.TypeOf<OpAttempt.ObservationAbsent>());
+        BridgeRequest? request = null;
+        try {
+            document.SaveAs(path);
+            request = RequestFor(document);
+            document.Close(false);
+            document = ui.Application.OpenDocumentFile(path);
+            var replacement = RequestFor(document);
+            Assert.That(replacement.TargetDocumentKey, Is.EqualTo(request.TargetDocumentKey));
+            Assert.That(replacement.TargetDocumentFence, Is.Not.EqualTo(request.TargetDocumentFence));
+            AssertRefusal(() => Begin(request), "stale-fence");
+            Assert.That(OpAttempt.Observe(request.RequestId), Is.TypeOf<OpAttempt.ObservationAbsent>());
+        } finally {
+            if (request is not null && OpAttempt.Observe(request.RequestId) is OpAttempt.ObservationFound)
+                Settle(request, BridgeWire.Verdicts.Refused);
+            if (document.IsValidObject) document.Close(false);
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Test]

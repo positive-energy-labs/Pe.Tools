@@ -5,10 +5,61 @@ import { copyFile, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vite-plus/test";
-import { ADMISSION_RESEND_HEADER } from "@pe/agent-contracts";
+import { ADMISSION_RESEND_HEADER, type Caller, type ThreadHead } from "@pe/agent-contracts";
 import { sha256Hex } from "@pe/host-contracts/kinds";
 import { selectedAct } from "./bridge-fixture.ts";
 import { fixtureNative } from "./fixture-native.ts";
+import { bindControl } from "../src/control.ts";
+
+test("a same-device action resend returns its receipt after the thread grant is removed", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-replay-grant-"));
+  const native = await fixtureNative(dir, "retained-script-Succeeded", "retained-host-ops-catalog");
+  const caller: Caller = {
+    kind: "external-mcp",
+    context: "replay",
+    label: "Fixture",
+    device: "device",
+  };
+  let head: ThreadHead = {
+    revision: 1,
+    targets: [
+      {
+        request: { kind: "document", key: selectedAct.key },
+        admission: {
+          lifetime: selectedAct,
+          revision: 1,
+          at: new Date().toISOString(),
+          via: "local",
+        },
+      },
+    ],
+  };
+  bindControl({ heads: () => head, deviceThread: () => "replay-thread" });
+  try {
+    await native.connect();
+    const admission = {
+      id: "retained-after-grant",
+      key: "scripting.execute",
+      target: { kind: "document", ...selectedAct },
+      input: { scriptContent: "WriteLine(1);" },
+    };
+    // Exercise the route with an admitted MCP identity. Loopback middleware blocks MCP callers on
+    // this door before the route can inspect their grant.
+    const actions = native.actions(undefined, undefined, undefined, undefined, caller);
+    const original = await actions(admission, caller);
+    expect(original.ok, await original.text()).toBe(true);
+    const receipt = await native.journal.wait(admission.id);
+    expect(receipt.state).toBe("succeeded");
+    head = { revision: 2, targets: [] };
+    const retry = await actions(admission, caller);
+    expect(retry.ok, await retry.clone().text()).toBe(true);
+    expect(await retry.json()).toMatchObject({ id: admission.id, state: "succeeded" });
+  } finally {
+    bindControl({ heads: () => undefined, deviceThread: () => null });
+    await native.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 function memberWrite() {
   return {

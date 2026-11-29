@@ -1469,7 +1469,11 @@ export class ActionJournal implements ReceiptReader {
     }
   }
 
-  async invoke(raw: unknown, crossing: Crossing): Promise<ActionReceipt> {
+  async invoke(
+    raw: unknown,
+    crossing: Crossing,
+    authorize?: () => Basis | null,
+  ): Promise<ActionReceipt> {
     const request = z.object({ id: z.string().min(1), key: z.string().min(1) }).parse(raw);
     const inputRefusal = this.inputContext?.check({ kind: "command", key: request.key });
     if (inputRefusal) throw inputRefusal;
@@ -1541,7 +1545,7 @@ export class ActionJournal implements ReceiptReader {
     // Receipt callers remain portable data.
     crossing = { ...crossing, caller: retainActionCaller(crossing.caller) };
     const located: { documentKey: string | null } = { documentKey: null };
-    const context = this.context(admission, crossing, [], located);
+    let context!: CommandContext;
     let executor!: CommandExecutor;
     let definition!: Command;
     let binding: CommandBinding | undefined;
@@ -1569,6 +1573,11 @@ export class ActionJournal implements ReceiptReader {
     // the lock against the same committed row.
     let observed: { error: unknown } | undefined;
     try {
+      if (authorize) {
+        crossing = { ...crossing, basis: authorize() };
+        row = { ...row, basis: crossing.basis };
+      }
+      context = this.context(admission, crossing, [], located);
       if (!this.environment) throw Error("Command environment is unavailable");
       executor = this.environment.resolve(admission.key);
       definition =
@@ -2098,7 +2107,7 @@ export class ActionJournal implements ReceiptReader {
       );
       return structuredClone(row);
     });
-    return admitted ?? this.invoke(raw, crossing);
+    return admitted ?? this.invoke(raw, crossing, authorize);
   }
   /**
    * Signal the running action's in-flight bridge request. `signal` is given the step id, which IS

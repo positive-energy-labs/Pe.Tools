@@ -149,6 +149,7 @@ type Job = {
   readonly reply: Deferred.Deferred<BridgeResponse, BridgeError>;
   readonly result: Deferred.Deferred<JobAnswer, BridgeError | NoRevitSession>;
   readonly terminal: Deferred.Deferred<NativeOutcome>;
+  readonly retired: Deferred.Deferred<void>;
   readonly state: Ref.Ref<JobState>;
   /**
    * Set when the caller's answer fails but Revit may still own the dispatch: the request stays
@@ -179,6 +180,7 @@ export type BridgeRequest = {
   readonly requestId: string;
   readonly phase: "queued" | "dispatched" | "cancelled";
   readonly terminal?: Deferred.Deferred<NativeOutcome>;
+  readonly job?: Job;
   /** The connection epoch a dispatched request went out on. */
   readonly epoch?: number;
 };
@@ -689,7 +691,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const reserved = job?.reply;
       const owed = job?.owed;
       const provenanceRefusal = ports.commandLeafRefusal(operationKey, command);
-      if (provenanceRefusal)
+      if (provenanceRefusal && !job?.resend)
         return yield* Effect.fail(new BridgeError(provenanceRefusal, 403, { notDispatched: true }));
       const reply = reserved ?? (yield* Deferred.make<BridgeResponse, BridgeError>());
       let dispatchedOn: Connection | undefined;
@@ -751,6 +753,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               reply,
               phase: "dispatched",
               terminal: job?.terminal,
+              job,
               epoch: connection.epoch,
             });
             return ["dispatched", next] as const;
@@ -911,13 +914,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               fence: res.resolvedFence,
             }).data ?? null,
         };
-      }).pipe(
-        Effect.ensuring(
-          Effect.flatMap(owed ? Ref.get(owed) : Effect.succeed(null), (pending) =>
-            pending ? Effect.void : releaseRequest(session, requestId),
-          ),
-        ),
-      );
+      }).pipe(Effect.ensuring(job ? Effect.void : releaseRequest(session, requestId)));
     });
 
     const releaseRequest = (session: Session, requestId: string) =>
@@ -989,7 +986,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               }`,
             );
         }
-      }).pipe(Effect.ensuring(releaseRequest(session, job.requestId)));
+      });
 
     // Ids a revoke named before their request reached this registry: a begun step may still be
     // validating when the revoke lands. Such a request is refused the moment it queues.
@@ -1257,12 +1254,49 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const wireId = requestId ?? randomUUID();
       const handle = yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          for (const actor of (yield* Ref.get(sessions)).values())
-            if ((yield* Ref.get(actor.requests)).has(wireId))
-              return yield* Effect.fail(
-                new BridgeError("Duplicate native request id", 409, { notDispatched: true }),
-              );
           const payloadJson = yield* encodePayloadJson(payload);
+          for (const actor of (yield* Ref.get(sessions)).values()) {
+            let previous = (yield* Ref.get(actor.requests)).get(wireId);
+            while (previous?.job) {
+              const original = previous.job;
+              const connection = yield* Ref.get(actor.connection);
+              if (
+                resend &&
+                actor === session &&
+                connection &&
+                previous.phase === "dispatched" &&
+                original.operationKey === operationKey &&
+                original.payloadJson === payloadJson &&
+                original.targetDocumentKey === targetDocumentKey &&
+                !(yield* Deferred.isDone(original.result))
+              ) {
+                // Identical frames share their native answer. A different intent waits for the
+                // mailbox to retire before Revit can answer its conflict on the same wire id.
+                return {
+                  answer: Effect.gen(function* () {
+                    yield* connection
+                      .send({
+                        kind: "Request",
+                        request: {
+                          requestId: wireId,
+                          operationKey,
+                          payloadJson,
+                          derivedCommand: original.command,
+                          targetDocumentKey,
+                          targetDocumentFence,
+                        },
+                      })
+                      .pipe(Effect.exit);
+                    return yield* Deferred.await(original.result);
+                  }),
+                  terminal: Deferred.await(original.terminal),
+                  nativeRequestId: wireId,
+                };
+              }
+              yield* restore(Deferred.await(original.retired));
+              previous = (yield* Ref.get(actor.requests)).get(wireId);
+            }
+          }
           const bytes =
             Buffer.byteLength(payloadJson) +
             Buffer.byteLength(operationKey) +
@@ -1303,6 +1337,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             reply: yield* Deferred.make<BridgeResponse, BridgeError>(),
             result: yield* Deferred.make<JobAnswer, BridgeError | NoRevitSession>(),
             terminal: yield* Deferred.make<NativeOutcome>(),
+            retired: yield* Deferred.make<void>(),
             state: yield* Ref.make<JobState>("queued"),
             owed: yield* Ref.make<Deferred.Deferred<BridgeResponse, BridgeError> | null>(null),
             depth,
@@ -1315,6 +1350,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             requestId: wireId,
             reply: job.reply,
             terminal: job.terminal,
+            job,
             phase: revokedBeforeQueue.delete(wireId) ? "cancelled" : "queued",
           });
           return yield* Effect.gen(function* () {
@@ -1436,8 +1472,9 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         if ((yield* Ref.get(job.state)) !== "sent")
           yield* Deferred.succeed(job.terminal, "never-dispatched");
         else yield* Deferred.interrupt(job.terminal);
-        yield* forgetBridgeRequest(session.requests, job.requestId);
+        yield* releaseRequest(session, job.requestId);
         yield* Ref.update(session.depth, (n) => n - 1);
+        yield* Deferred.succeed(job.retired, undefined);
       });
 
     /** Claims a job still waiting; false when the worker or another leaver got there first. */
