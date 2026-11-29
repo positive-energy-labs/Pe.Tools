@@ -1,4 +1,5 @@
-import { settle } from "./effect-test.ts";
+import { sessionView, settle } from "./effect-test.ts";
+import { fixtureFence } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Effect, FileSystem, Schema } from "effect";
 import { bridgeDocumentSnapshotSchema } from "@pe/host-contracts/contracts";
@@ -150,6 +151,26 @@ test("the pointer a call reads is its target document's, from the bridge's open-
   // No target, or a document that is not open: no project home, and the listing says so.
   expect(await of()).toEqual({});
   expect(await of("gone")).toEqual({});
+});
+
+test("project settings use the exact row despite a lagging local duplicate", async () => {
+  const documentKey = "project:file:c:/models/admitted.rvt";
+  const documentFence = fixtureFence({ openId: "admitted" });
+  const bridge = {
+    list: Effect.succeed([
+      sessionView({
+        connected: true,
+        sessionId: "attachment",
+        state: {
+          openDocuments: [
+            { key: documentKey, openId: "lagging", projectHome: null },
+            { key: documentKey, openId: "admitted", projectHome: pointer },
+          ],
+        },
+      }),
+    ]),
+  };
+  expect(await settle(targetHomes(bridge, { documentKey, documentFence }))).toEqual({ pointer });
 });
 
 // M2: filing runs under the Pod's content home violates ADR 0037 rule 6.

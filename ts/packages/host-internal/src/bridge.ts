@@ -1,7 +1,7 @@
 import { Context, type Effect, type PubSub } from "effect";
 import type { HttpServerRequest, HttpServerResponse } from "effect/http";
 import type { BridgeStateSnapshot, Lane } from "@pe/host-contracts/contracts";
-import type { DocumentKey } from "@pe/agent-contracts";
+import { sameOpenFence, type DocumentKey, type OpenFence } from "@pe/agent-contracts";
 import type { DocumentActTarget } from "@pe/agent-contracts";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import type {
@@ -36,14 +36,21 @@ export type BridgeSessionView = {
 };
 
 /**
- * The one connected roster row that holds a key, with its session. Undefined when no row or more
- * than one holds it: a duplicate is never settled by first match (ADR 0060).
+ * Find a connected roster row by exact fence, or resolve an unqualified key if it is unique.
  */
-export function rosterRow(sessions: readonly BridgeSessionView[], key: DocumentKey) {
+export function rosterRow(
+  sessions: readonly BridgeSessionView[],
+  key: DocumentKey,
+  fence?: OpenFence,
+) {
   const rows = sessions.flatMap((session) =>
     session.connected && session.sessionId
       ? (session.state?.openDocuments ?? [])
-          .filter((document) => document.key === key)
+          .filter(
+            (document) =>
+              document.key === key &&
+              (!fence || (!!document.fence && sameOpenFence(document.fence, fence))),
+          )
           .map((document) => ({ sessionId: session.sessionId!, document }))
       : [],
   );
