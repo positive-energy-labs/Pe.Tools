@@ -223,6 +223,19 @@ function useLineValue(compact: boolean) {
       const chord = chordOf(event);
       if (!chord && (event.key !== "Escape" || state.picker || (!state.panel && !state.find)))
         return;
+      // An open kit popover (e.g., a ListPopup inside Settings) owns Escape before the panel closes.
+      if (
+        !chord &&
+        event.key === "Escape" &&
+        ((event.target instanceof Element &&
+          event.target.closest(
+            '[data-slot="popover-content"], [data-slot="hover-card-content"], [role="combobox"][aria-expanded="true"]',
+          )) ||
+          document.querySelector(
+            '[data-slot="popover-content"]:not([data-closed]), [data-slot="hover-card-content"]:not([data-closed])',
+          ))
+      )
+        return;
       event.preventDefault();
       event.stopPropagation();
       if (chord === "desk") act({ kind: "desk" });
