@@ -3,7 +3,7 @@ import type { Mention } from "@pe/agent-contracts";
 import type { ChatMessage, ToolCall } from "#/workbench/transcript";
 
 import { EMPTY_CHAT_DRAFT } from "#/workbench/prompt";
-import { referModel, threadAssets } from "./asset-reel";
+import { referModel, threadAssets } from "./capture-strip";
 
 const doc = {
   key: "doc:s/1",
@@ -22,7 +22,7 @@ const call = (images: string[], target?: string): ToolCall => ({
   status: "completed",
 });
 
-test("the reel reads a thread in order: model mentions, attachments, then captures, each under its turn", () => {
+test("the strip reads a thread in order: model mentions, attachments, then captures, each under its turn", () => {
   const messages: ChatMessage[] = [
     {
       id: "u1",

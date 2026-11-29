@@ -1,44 +1,21 @@
-/* The transcript and input share one cell; the rail lives in the lens's lane, over the composer.
-   The transcript and composer share one reading measure, 76 characters plus both gutters. */
+/* The transcript ends above everything the composer draws (box, gauges, status line, strip), at
+   every width and composer height: two rows, never an overlap. The rail lives in the transcript's
+   lane. The transcript and composer share one reading measure, 76 characters plus both gutters. */
 .chat-column {
   --chat-measure: calc(var(--type-prose-size) * 0.6 * 76 + var(--gutter) * 2);
   display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
   position: relative;
 }
 .chat-column > [data-chat-transcript] {
   grid-area: 1 / 1;
 }
-/* The composer overlaps the transcript's cell, so it sits above a focused pane (kit pane.css lifts
-   one to --z-sticky); under it, a click in the transcript buried the composer until window blur. */
+/* The composer sits above a focused pane (kit pane.css lifts one to --z-sticky), so its popups and
+   gauges are never buried under the transcript. */
 .chat-column > [data-chat-composer] {
-  grid-area: 1 / 1;
-  align-self: end;
+  grid-area: 2 / 1;
   min-width: 0;
   z-index: calc(var(--z-sticky) + 1);
-  pointer-events: none;
-}
-.chat-column [data-annotation="chat"] {
-  padding-bottom: calc(var(--chat-composer-height, 0px) + var(--gutter));
-}
-.chat-column [data-annotation="lane"] {
-  bottom: var(--chat-composer-height, 0px);
-}
-/* The context bar: the side column's foot, the composer's height, the lens's width. It fills from
-   the bottom by the share of the context window used. */
-.chat-column > [data-chat-context] {
-  grid-area: 1 / 1;
-  align-self: end;
-  justify-self: end;
-  width: var(--side-lane);
-  height: var(--chat-composer-height, 0px);
-  padding-block: var(--space-unit) var(--gutter);
-  box-sizing: border-box;
-  z-index: calc(var(--z-sticky) + 1);
-  background:
-    linear-gradient(var(--pe-ink-2) 0 0) center bottom / 2px calc(100% * var(--context-share, 0))
-      no-repeat content-box,
-    linear-gradient(var(--pe-line) 0 0) center / 2px 100% no-repeat content-box;
 }
 /* N6: a thread switch keeps the last transcript dimmed (the pane's work sweeps its header) until the
    next body reads. The dim waits a beat so a fast read never flickers. The inert wrapper is
