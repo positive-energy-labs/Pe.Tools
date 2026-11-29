@@ -31,6 +31,7 @@ export type SetupRunConfig = {
   readonly instanceId: string;
   readonly gatewayUrl: string;
   readonly apiKey: string;
+  readonly allowReplaceKey?: boolean;
 };
 
 export type SetupRunOutcome =
@@ -43,6 +44,7 @@ export type SetupRunnerDeps = {
   readonly read: () => Promise<AgentSettingsSnapshot | null | undefined>;
   readonly readModels: () => readonly OfferedModel[] | undefined;
   readonly onSteps: (steps: readonly SetupStepStatus[]) => void;
+  readonly onKeyWriteSettled?: () => void;
   readonly signal: AbortSignal;
   readonly sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   readonly pollIntervalMs?: number;
@@ -120,6 +122,30 @@ function installFact(provider: ProviderReading | undefined): string | null {
   return "not installed";
 }
 
+export function apiKeyVarName(provider: ProviderReading | undefined): string {
+  return provider?.driver === "codex" || provider?.mark === "codex"
+    ? "OPENAI_API_KEY"
+    : "ANTHROPIC_API_KEY";
+}
+
+export function hasSavedApiKey(provider: ProviderReading | undefined): boolean {
+  if (!provider) return false;
+  if (provider.inference?.credential === "personal-key") return true;
+  const keyName = apiKeyVarName(provider);
+  return provider.environment.some(
+    (entry) =>
+      entry.name.toUpperCase() === keyName && (entry.secret || Boolean(entry.value?.trim())),
+  );
+}
+
+function savedKeyFact(provider: ProviderReading | undefined): string {
+  const active = provider?.inference?.credential;
+  if (active === "subscription") return "saved (subscription takes precedence)";
+  if (active === "gateway-key") return "saved (gateway key takes precedence)";
+  if (active === "firm-key") return "saved (firm key takes precedence)";
+  return "saved";
+}
+
 function credentialFact(path: SetupPath, provider: ProviderReading | undefined): string | null {
   if (!provider) return null;
   if (path === "subscription") {
@@ -132,7 +158,7 @@ function credentialFact(path: SetupPath, provider: ProviderReading | undefined):
     return "sign-in needed";
   }
   if (path === "personal-key") {
-    return provider.inference?.credential === "personal-key" ? "saved" : null;
+    return hasSavedApiKey(provider) ? savedKeyFact(provider) : null;
   }
   return null;
 }
@@ -194,7 +220,7 @@ export function buildInitialSteps(
   const hasCred =
     config.path === "subscription"
       ? Boolean(provider?.signedIn || provider?.inference?.credential === "subscription")
-      : Boolean(!config.apiKey.trim() && provider?.inference?.credential === "personal-key");
+      : Boolean(!config.apiKey.trim() && hasSavedApiKey(provider));
 
   return [
     {
@@ -241,8 +267,13 @@ function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-function errorMessage(caught: unknown, fallback: string): string {
-  if (caught instanceof Error && caught.message.trim()) return caught.message;
+function errorMessage(caught: unknown, fallback: string, redactSecret?: string): string {
+  if (caught instanceof Error && caught.message.trim()) {
+    if (redactSecret && caught.message.includes(redactSecret)) {
+      return fallback;
+    }
+    return caught.message;
+  }
   return fallback;
 }
 
@@ -548,14 +579,21 @@ export async function runSetupSteps(
 
       if (config.path === "personal-key") {
         const trimmed = config.apiKey.trim();
-        if (!trimmed && provider.inference?.credential === "personal-key") {
-          updateStep("credential", "receipt", "saved");
+        const alreadySaved = hasSavedApiKey(provider);
+        if (!trimmed && alreadySaved) {
+          updateStep("credential", "receipt", savedKeyFact(provider));
           continue;
         }
         if (!trimmed) {
           return fail("credential", "Enter an API key.");
         }
-        const keyName = provider.mark === "codex" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY";
+        if (alreadySaved && !config.allowReplaceKey) {
+          return fail(
+            "credential",
+            "An API key is already saved. Choose Replace key to overwrite it.",
+          );
+        }
+        const keyName = apiKeyVarName(provider);
         updateStep("credential", "busy", "saving key…");
         try {
           snapshot = await deps.act({
@@ -566,14 +604,16 @@ export async function runSetupSteps(
             secret: true,
           });
         } catch (caught) {
-          return fail("credential", errorMessage(caught, "Could not save API key."));
+          return fail("credential", errorMessage(caught, "Could not save API key.", trimmed));
+        } finally {
+          deps.onKeyWriteSettled?.();
         }
         const waited = await pollUntil(
           routeTimeoutMs,
           (snap) => {
             const current = findProvider(snap, config.instanceId);
             if (!current) return { wait: "applying key…" };
-            if (current.inference?.credential === "personal-key" && !current.inference.pending) {
+            if (hasSavedApiKey(current) && !current.inference?.pending) {
               return "done";
             }
             return { wait: "applying key…" };
@@ -582,7 +622,8 @@ export async function runSetupSteps(
         );
         if ("cancelled" in waited) return { ok: false, cancelled: true };
         if (!waited.ok) return fail("credential", waited.reason);
-        updateStep("credential", "receipt", "saved");
+        provider = findProvider(snapshot, config.instanceId);
+        updateStep("credential", "receipt", savedKeyFact(provider));
         continue;
       }
 

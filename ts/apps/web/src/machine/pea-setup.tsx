@@ -24,10 +24,12 @@ import {
 } from "./provider-model";
 import {
   STEP_RETRY_SHORT,
+  apiKeyVarName,
   buildInitialSteps,
   defaultSetupEngineId,
   engineDisplayName,
   findProvider,
+  hasSavedApiKey,
   runSetupSteps,
   type SetupPath,
   type SetupStepId,
@@ -95,26 +97,45 @@ export function PeaSetupFrame({
   const [gatewayDraft, setGatewayDraft] = useState<string>(
     () => gateway.configured || gateway.applied,
   );
-  const [apiKey, setApiKey] = useState("");
+  const [keyDraft, setKeyDraft] = useState<{
+    readonly instanceId: string;
+    readonly value: string;
+  } | null>(null);
+  const [replacingKey, setReplacingKey] = useState(false);
   const [running, setRunning] = useState(false);
   const [runSteps, setRunSteps] = useState<readonly SetupStepStatus[] | null>(null);
   const [failedStep, setFailedStep] = useState<SetupStepId | null>(null);
   const [footError, setFootError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const keyInputRef = useRef<HTMLInputElement | null>(null);
   const modelsRef = useRef(models);
   modelsRef.current = models;
-
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
-  }, []);
 
   const targetEngineId =
     path === "gateway" ? (providers.find((p) => p.id === "codex")?.id ?? engineId) : engineId;
   const activeProvider = findProvider(snapshot, targetEngineId);
   const activeEngineName = engineDisplayName(snapshot, targetEngineId);
+  const apiKey = keyDraft?.instanceId === targetEngineId ? keyDraft.value : "";
+  const keySaved = hasSavedApiKey(activeProvider);
+
+  const clearKeyDraft = () => {
+    setKeyDraft(null);
+    setReplacingKey(false);
+    if (keyInputRef.current) keyInputRef.current.value = "";
+  };
+
+  useEffect(() => {
+    setKeyDraft(null);
+    setReplacingKey(false);
+  }, [path, targetEngineId]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort();
+      if (keyInputRef.current) keyInputRef.current.value = "";
+    };
+  }, []);
 
   const effectiveGateway = (
     gateway.firm && !gatewayDraft.trim() ? gateway.firm : gatewayDraft
@@ -125,8 +146,9 @@ export function PeaSetupFrame({
       instanceId: targetEngineId,
       gatewayUrl: path === "gateway" ? effectiveGateway : "",
       apiKey,
+      allowReplaceKey: replacingKey,
     }),
-    [path, targetEngineId, effectiveGateway, apiKey],
+    [path, targetEngineId, effectiveGateway, apiKey, replacingKey],
   );
 
   const idleSteps = useMemo(
@@ -139,10 +161,7 @@ export function PeaSetupFrame({
   const gatewayMissing = isGateway && !effectiveGateway;
   const gatewayInvalid =
     isGateway && Boolean(effectiveGateway) && !parseSetupGatewayUrl(effectiveGateway);
-  const keyMissing =
-    path === "personal-key" &&
-    !apiKey.trim() &&
-    activeProvider?.inference?.credential !== "personal-key";
+  const keyMissing = path === "personal-key" && !apiKey.trim() && (!keySaved || replacingKey);
 
   const primaryLabel = failedStep
     ? `Retry ${STEP_RETRY_SHORT[failedStep]}`
@@ -163,6 +182,7 @@ export function PeaSetupFrame({
   const resetRun = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    clearKeyDraft();
     setRunning(false);
     setRunSteps(null);
     setFailedStep(null);
@@ -177,26 +197,30 @@ export function PeaSetupFrame({
     setRunning(true);
     setFailedStep(null);
     setFootError(null);
+    const runConfig = config;
 
     try {
-      const outcome = await runSetupSteps(snapshot, config, {
+      const outcome = await runSetupSteps(snapshot, runConfig, {
         act: apply,
         read: refresh,
         readModels: () => modelsRef.current,
         onSteps: (next) => {
           if (!controller.signal.aborted) setRunSteps(next);
         },
+        onKeyWriteSettled: clearKeyDraft,
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
       if (outcome.ok) {
-        if (path === "personal-key") setApiKey("");
+        if (runConfig.path === "personal-key") clearKeyDraft();
       } else if ("failedStep" in outcome) {
         setFailedStep(outcome.failedStep);
       }
     } catch (caught) {
       if (!controller.signal.aborted) {
-        setFootError(caught instanceof Error ? caught.message : "Setup could not finish.");
+        const raw = caught instanceof Error ? caught.message : "Setup could not finish.";
+        const trimmedKey = runConfig.apiKey.trim();
+        setFootError(trimmedKey && raw.includes(trimmedKey) ? "Setup could not finish." : raw);
       }
     } finally {
       if (abortRef.current === controller) {
@@ -230,22 +254,59 @@ export function PeaSetupFrame({
     />
   );
 
-  const keyField = (
-    <Input
-      type="password"
-      aria-label={`${activeEngineName} API key`}
-      face="mono"
-      autoComplete="off"
-      placeholder={activeProvider?.mark === "codex" ? "OPENAI_API_KEY" : "ANTHROPIC_API_KEY"}
-      value={apiKey}
-      disabled={running}
-      onChange={(event) => {
-        setApiKey(event.target.value);
-        if (failedStep) setFailedStep(null);
-        setRunSteps(null);
-      }}
-    />
-  );
+  const keyField =
+    keySaved && !replacingKey ? (
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <span className="min-w-0 truncate t-small text-ink-2">
+          {`${apiKeyVarName(activeProvider)} saved`}
+        </span>
+        <Button
+          kind="quiet"
+          label="Replace key"
+          refusal={running ? "Setup is running." : undefined}
+          onClick={() => {
+            setReplacingKey(true);
+            setKeyDraft({ instanceId: targetEngineId, value: "" });
+            if (failedStep) setFailedStep(null);
+            setRunSteps(null);
+          }}
+        >
+          Replace key
+        </Button>
+      </div>
+    ) : (
+      <div className="flex min-w-0 items-center gap-1">
+        <Input
+          ref={keyInputRef}
+          type="password"
+          aria-label={`${activeEngineName} API key`}
+          face="mono"
+          autoComplete="off"
+          placeholder={apiKeyVarName(activeProvider)}
+          value={apiKey}
+          disabled={running}
+          onChange={(event) => {
+            setKeyDraft({ instanceId: targetEngineId, value: event.target.value });
+            if (failedStep) setFailedStep(null);
+            setRunSteps(null);
+          }}
+        />
+        {keySaved ? (
+          <Button
+            kind="quiet"
+            label="Keep saved key"
+            refusal={running ? "Setup is running." : undefined}
+            onClick={() => {
+              clearKeyDraft();
+              if (failedStep) setFailedStep(null);
+              setRunSteps(null);
+            }}
+          >
+            Keep saved
+          </Button>
+        ) : null}
+      </div>
+    );
 
   return (
     <div className="pointer-events-auto">

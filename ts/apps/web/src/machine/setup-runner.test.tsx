@@ -759,3 +759,224 @@ describe("gateway route safety (Item 1)", () => {
     }
   });
 });
+
+describe("typed API key safety (Item 2)", () => {
+  test("clears typed key on engine switch, path switch, and failed write without echoing key", async () => {
+    const synthetic = "synthetic-test-secret-001";
+    const snapshot = makeSnapshot([
+      makeProvider({
+        id: "codex",
+        displayName: "Codex",
+        installed: true,
+        status: "Sign-in required",
+      }),
+      makeProvider({
+        id: "pea-claude",
+        driver: "claudeAgent",
+        displayName: "Claude",
+        mark: "claude",
+        installed: true,
+        status: "Sign-in required",
+      }),
+    ]);
+    const apply = vi.fn(async () => {
+      throw new Error(`Rejected ${synthetic}`);
+    });
+    const view = render(
+      <PeaSetupFrame
+        snapshot={snapshot}
+        models={[]}
+        disabled={false}
+        apply={apply}
+        refresh={async () => snapshot}
+      />,
+    );
+
+    // Switch to My key
+    fireEvent.click(view.getByRole("button", { name: "Change setup path" }));
+    fireEvent.click(await view.findByText("My key"));
+
+    const codexInput = view.getByLabelText("Codex API key") as HTMLInputElement;
+    fireEvent.change(codexInput, { target: { value: synthetic } });
+    expect(codexInput.value).toBe(synthetic);
+
+    // Switching engine clears the key so it cannot be saved under Claude.
+    fireEvent.click(view.getByRole("button", { name: "Claude" }));
+    const claudeInput = view.getByLabelText("Claude API key") as HTMLInputElement;
+    expect(claudeInput.value).toBe("");
+
+    // Switching path clears the key too.
+    fireEvent.change(claudeInput, { target: { value: synthetic } });
+    fireEvent.click(view.getByRole("button", { name: "Change setup path" }));
+    fireEvent.click(await view.findByText("My subscription"));
+    fireEvent.click(view.getByRole("button", { name: "Change setup path" }));
+    fireEvent.click(await view.findByText("My key"));
+    expect((view.getByLabelText("Claude API key") as HTMLInputElement).value).toBe("");
+
+    // Failed write settles -> input is cleared and error message never contains the secret.
+    fireEvent.change(view.getByLabelText("Claude API key"), { target: { value: synthetic } });
+    fireEvent.click(view.getByRole("button", { name: "Set up Claude" }));
+    await waitFor(() => expect(apply).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect((view.getByLabelText("Claude API key") as HTMLInputElement).value).toBe(""),
+    );
+    expect(view.container.textContent).not.toContain(synthetic);
+  });
+
+  test("requires explicit Replace key before overwriting a saved key", async () => {
+    const snapshot = makeSnapshot([
+      makeProvider({
+        installed: true,
+        status: "Ready",
+        environment: [{ name: "OPENAI_API_KEY", secret: true }],
+        inference: { credential: "personal-key", gateway: "", pending: false },
+      }),
+    ]);
+    const view = render(
+      <PeaSetupFrame
+        snapshot={snapshot}
+        models={[]}
+        disabled={false}
+        apply={async () => snapshot}
+        refresh={async () => snapshot}
+      />,
+    );
+
+    fireEvent.click(view.getByRole("button", { name: "Change setup path" }));
+    fireEvent.click(await view.findByText("My key"));
+
+    // No raw password field until user explicitly asks to replace.
+    expect(view.queryByLabelText("Codex API key")).toBeNull();
+    const replaceBtn = view.getByRole("button", { name: "Replace key" });
+    fireEvent.click(replaceBtn);
+    expect(view.getByLabelText("Codex API key")).toBeTruthy();
+
+    // Runner also refuses silent overwrite when allowReplaceKey is not set.
+    const calls: AgentSettingsAct[] = [];
+    const outcome = await runSetupSteps(
+      snapshot,
+      {
+        path: "personal-key",
+        instanceId: "codex",
+        gatewayUrl: "",
+        apiKey: "synthetic-test-secret-002",
+      },
+      {
+        act: async (a) => {
+          calls.push(a);
+          return snapshot;
+        },
+        read: async () => snapshot,
+        readModels: () => [],
+        onSteps: () => {},
+        signal: new AbortController().signal,
+        sleep: instantSleep,
+        routeTimeoutMs: 50,
+        checkTimeoutMs: 50,
+      },
+    );
+    expect(calls).toEqual([]);
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok && "failedStep" in outcome) {
+      expect(outcome.failedStep).toBe("credential");
+    }
+  });
+
+  test("tracks saved key apart from active subscription and retry never re-writes saved key", async () => {
+    const calls: AgentSettingsAct[] = [];
+    let settled = false;
+    let state = makeSnapshot([
+      makeProvider({
+        installed: true,
+        status: "Authenticated",
+        signedIn: true,
+        inference: { credential: "subscription", gateway: "", pending: false },
+      }),
+    ]);
+
+    const act = async (action: AgentSettingsAct) => {
+      calls.push(action);
+      if (action.kind === "set-environment") {
+        state = makeSnapshot([
+          makeProvider({
+            installed: true,
+            status: "Authenticated",
+            signedIn: true,
+            environment: [{ name: "OPENAI_API_KEY", secret: true }],
+            // Subscription still takes precedence over personal key!
+            inference: { credential: "subscription", gateway: "", pending: false },
+          }),
+        ]);
+      }
+      return state;
+    };
+
+    let latestSteps: readonly SetupStepStatus[] = [];
+    const first = await runSetupSteps(
+      state,
+      {
+        path: "personal-key",
+        instanceId: "codex",
+        gatewayUrl: "",
+        apiKey: "synthetic-test-secret-003",
+      },
+      {
+        act,
+        read: async () => state,
+        readModels: () => [],
+        onSteps: (steps) => {
+          latestSteps = steps;
+        },
+        onKeyWriteSettled: () => {
+          settled = true;
+        },
+        signal: new AbortController().signal,
+        sleep: instantSleep,
+        routeTimeoutMs: 50,
+        checkTimeoutMs: 0,
+      },
+    );
+
+    expect(settled).toBe(true);
+    // Credential step succeeded even though subscription took precedence; only check failed (no models).
+    expect(first.ok).toBe(false);
+    if (!first.ok && "failedStep" in first) {
+      expect(first.failedStep).toBe("check");
+    }
+    const credStep = latestSteps.find((s) => s.id === "credential");
+    expect(credStep?.state).toBe("receipt");
+    expect(credStep?.fact?.toLowerCase()).toContain("subscription");
+
+    // Retry with cleared apiKey never writes set-environment again.
+    calls.length = 0;
+    const second = await runSetupSteps(
+      state,
+      {
+        path: "personal-key",
+        instanceId: "codex",
+        gatewayUrl: "",
+        apiKey: "",
+      },
+      {
+        act,
+        read: async () => state,
+        readModels: () => [
+          {
+            instanceId: "codex",
+            provider: "Codex",
+            model: "gpt-5.4",
+            label: "GPT-5.4",
+            enabled: true,
+          },
+        ],
+        onSteps: () => {},
+        signal: new AbortController().signal,
+        sleep: instantSleep,
+        routeTimeoutMs: 50,
+        checkTimeoutMs: 50,
+      },
+    );
+    expect(second).toEqual({ ok: true });
+    expect(calls.map((c) => c.kind)).toEqual(["refresh-provider"]);
+  });
+});
