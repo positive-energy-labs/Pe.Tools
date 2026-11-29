@@ -134,10 +134,12 @@ async function deriveFromWork(
   const { work, readWorks } = workAdmissionSchema.parse(
     definition.input.parse(ctx.admission.input),
   );
-  if (ctx.admission.target.kind !== "document") throw refused("Exact document required");
-  const target = ctx.admission.target.key;
-  const observed = await lifetime(bridge, target, false, deps);
-  const act = openAct(observed.session.state?.openDocuments, target);
+  const selected = ctx.admission.target;
+  if (selected.kind !== "document") throw refused("Exact document required");
+  const target = selected.key;
+  const admitted = "fence" in selected ? { key: target, fence: selected.fence } : null;
+  const observed = await lifetime(bridge, admitted ?? target, false, deps);
+  const act = admitted ?? openAct(observed.session.state?.openDocuments, target);
   if (!act) throw refused("The document's open lifetime has no fence yet", "missing");
   // Kernel admission already fenced this Work to the target (action-journal.ts `admitWorkTarget`).
   const spec = specOf(work);

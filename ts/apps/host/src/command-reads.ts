@@ -224,7 +224,20 @@ export function commandResources(
                 ? withinLifecycleCensus(readProcess)
                 : readProcess())
             : dependency.probe.process;
-          if (target.kind === "session") {
+          if (target.kind === "document") {
+            const sockets = await runPods(deps, bridge.list);
+            if (
+              !sockets.some(
+                (socket) =>
+                  socket.connected &&
+                  socket.processId === actual.pid &&
+                  socket.processStartUtcUnixMs === Date.parse(actual.processStartUtc),
+              )
+            )
+              throw Error(
+                "Original process incarnation or document lifetime is no longer available",
+              );
+          } else if (target.kind === "session") {
             const session = await runPods(
               deps,
               SdkSession.resolve(bridge, { session: target.session }),

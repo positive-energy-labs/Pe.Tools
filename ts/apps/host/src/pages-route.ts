@@ -600,8 +600,9 @@ export function createPagesHandler(
       const binding = new PageState("", stateDirectory(stored, slug)).binding();
       if (binding.boundBy.default !== "human" || binding.slots.default.kind !== "pinned")
         return null;
-      const lifetime = lifetimeOf(resolveSlot(binding.slots.default, sessions));
-      return samePin(binding.pinLifetimes.default, lifetime) ? lifetime : null;
+      const pin = binding.pinLifetimes.default;
+      const lifetime = lifetimeOf(resolveSlot(binding.slots.default, sessions, pin));
+      return samePin(pin, lifetime) ? lifetime : null;
     },
   });
 

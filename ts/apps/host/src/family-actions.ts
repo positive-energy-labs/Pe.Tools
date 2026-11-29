@@ -502,8 +502,14 @@ export function familyExecutors(
     return { key: target.key, fence: target.fence };
   };
   const nativeBinding = async (ctx: CommandContext) => {
-    const target = targetOf(ctx),
-      { process } = await lifetime(bridge, target, "project", deps);
+    const selected = ctx.admission.target;
+    const target = targetOf(ctx);
+    const { process } = await lifetime(
+      bridge,
+      selected.kind === "document" && "fence" in selected ? selected : target,
+      "project",
+      deps,
+    );
     return {
       target,
       process,

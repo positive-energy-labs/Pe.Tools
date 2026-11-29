@@ -3,6 +3,7 @@ import { hostState } from "./host-ownership.ts";
 import { createHash } from "node:crypto";
 import { readSettingTiers } from "@pe/host-internal/settings-files";
 import { targetHomes } from "@pe/host-internal/target-homes";
+import { documentScope } from "./document-lifetime.ts";
 import { captureDirectory } from "./packages.ts";
 import { directorySnapshot } from "./command-reads.ts";
 import {
@@ -47,7 +48,6 @@ import {
   nativeProcessSchema,
   type Footprint,
   canonicalRouteInput,
-  sameOpenFence,
 } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
 import { admitScript, consentedRead } from "./control.ts";
@@ -117,23 +117,6 @@ export type GatewayLocal = (
   context?: GatewayLocalContext,
 ) => Effect.Effect<unknown, unknown, AttemptHost>;
 
-async function documentScope(
-  bridge: RevitBridge["Service"],
-  target: Extract<import("@pe/agent-contracts").ExecutionTarget, { kind: "document" }>,
-): Promise<HostSessionScope> {
-  if (!("fence" in target)) return { documentKey: target.key };
-  const sockets = await runSdkBoundary(bridge.list);
-  const session = sockets.find(
-    (socket) =>
-      socket.connected &&
-      socket.state?.openDocuments.some(
-        (row) => row.key === target.key && !!row.fence && sameOpenFence(row.fence, target.fence),
-      ),
-  );
-  if (!session?.sessionId) throw refused("The admitted document row is absent", "stale-fence");
-  return { bridgeSessionId: session.sessionId };
-}
-
 /** Generated native metadata is the fallback contract; public semantic implementations are hidden. */
 export function gatewayExecutor(
   key: string,
@@ -160,7 +143,7 @@ export function gatewayExecutor(
             sdkSession(
               bridge,
               target.kind === "document"
-                ? await documentScope(bridge, target)
+                ? await documentScope(bridge, "fence" in target ? target : target.key)
                 : { bridgeSessionId: target.kind === "session" ? target.session : undefined },
               sdk,
             ),
