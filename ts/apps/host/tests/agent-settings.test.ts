@@ -1,5 +1,6 @@
 import { Deferred, Effect, Fiber, Layer } from "effect";
 import { HttpRouter } from "effect/http";
+import { TestClock } from "effect/testing";
 import { expect, test, vi } from "vite-plus/test";
 import { makeAgentSettingsDoor, type T3SettingsClient } from "../src/engine/agent-settings.ts";
 import type { ProviderRuntime } from "../src/engine/provider-wire.ts";
@@ -9,6 +10,81 @@ import { httpProblems } from "../src/http-problems.ts";
 import { requestIdentityLayer } from "../src/request-identity.ts";
 import { contextHeaders } from "./callers.ts";
 import { effectTest, settle } from "./effect-test.ts";
+
+effectTest("reads gateway model auth per row and refreshes the cached reading", () =>
+  Effect.gen(function* () {
+    const gateway = "https://gateway.test";
+    let firm = "";
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      Response.json({
+        data: [
+          { id: "shared-model", provider: { id: "stored", requires_client_auth: false } },
+          { id: "shared-model", provider: { id: "pass-through", requires_client_auth: true } },
+          { id: "other-model" },
+        ],
+      }),
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => request.mockRestore()));
+    let override = "direct";
+    const wire = { providerInstances: {} };
+    const door = yield* makeAgentSettingsDoor(
+      { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
+      () => ({
+        list: () => Effect.succeed([]),
+        act: () => Effect.void,
+        installation: () => Effect.succeed(undefined),
+        signIn: () => Effect.succeed(undefined),
+        inference: {
+          gateway: () => Effect.succeed({ override, firm }),
+          setGateway: (value) =>
+            Effect.sync(() => {
+              override = value;
+            }),
+          applied: () => undefined,
+          pending: () => false,
+        },
+      }),
+    );
+    expect(yield* door.read()).not.toHaveProperty("gatewayModels");
+    expect(request).not.toHaveBeenCalled();
+    override = "";
+    expect(yield* door.read()).not.toHaveProperty("gatewayModels");
+    expect(request).not.toHaveBeenCalled();
+
+    firm = gateway;
+    const [first, concurrent] = yield* Effect.all([door.read(), door.read()], { concurrency: 2 });
+    expect(concurrent).toEqual(first);
+    expect(first.gatewayModels).toEqual({
+      gateway,
+      models: [
+        { id: "shared-model", providerId: "stored", requiresClientAuth: false },
+        { id: "shared-model", providerId: "pass-through", requiresClientAuth: true },
+        { id: "other-model" },
+      ],
+    });
+    expect(request).toHaveBeenCalledWith(
+      "https://gateway.test/v1/models",
+      expect.objectContaining({ method: "GET", credentials: "omit", redirect: "error" }),
+    );
+    expect(yield* door.read()).toEqual(first);
+    expect(request).toHaveBeenCalledTimes(1);
+
+    yield* TestClock.adjust("1 minute");
+    request.mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(Error("aborted")), { once: true });
+        }),
+    );
+    const timed = yield* Effect.forkChild(door.read());
+    yield* TestClock.adjust("2 seconds");
+    const { gatewayModels: _, ...withoutGatewayModels } = first;
+    expect(yield* Fiber.join(timed)).toEqual(withoutGatewayModels);
+    expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
+    expect(yield* door.read()).toEqual(withoutGatewayModels);
+    expect(request).toHaveBeenCalledTimes(2);
+  }),
+);
 
 effectTest(
   "projects Pe Codex setup through install, retry, and update",
@@ -97,6 +173,10 @@ effectTest(
 effectTest(
   "stores the gateway through Pe policy and redacts a personal provider key",
   Effect.fnUntraced(function* () {
+    const request = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 503 }));
+    yield* Effect.addFinalizer(() => Effect.sync(() => request.mockRestore()));
     let override = "";
     const codex = { driver: "codex", enabled: true };
     const wire = { providerInstances: { codex } };
