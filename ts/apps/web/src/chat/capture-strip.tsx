@@ -69,13 +69,19 @@ export function referModel(draft: ChatDraft, mention: Mention): ChatDraft {
   };
 }
 
-/** The status line's count: captures, then files. */
+const FILTERS = [
+  { word: "captures", test: (asset: ThreadAsset) => asset.kind === "capture" },
+  { word: "files", test: (asset: ThreadAsset) => asset.kind === "image" || asset.kind === "file" },
+  { word: "model", test: (asset: ThreadAsset) => asset.kind === "model" },
+] as const;
+
+/** The status line's count: captures, then files, then model mentions, each apart. */
 export function assetCount(assets: readonly ThreadAsset[]) {
-  const captures = assets.filter(({ kind }) => kind === "capture").length;
-  const files = assets.length - captures;
+  const [captures, files, models] = FILTERS.map(({ test }) => assets.filter(test).length);
   return [
     `${captures} capture${captures === 1 ? "" : "s"}`,
     files ? `${files} file${files === 1 ? "" : "s"}` : undefined,
+    models ? `${models} model${models === 1 ? "" : "s"}` : undefined,
   ]
     .filter(Boolean)
     .join(" ");
@@ -125,11 +131,13 @@ export function CaptureStrip({
   onOpenChange: (open: boolean) => void;
 }) {
   useEffect(() => () => lightMessage(undefined), []);
+  const [filter, setFilter] = useState<string>();
+  const toTurn = (asset: ThreadAsset) =>
+    momentOf(asset.messageId)?.scrollIntoView({ behavior: "smooth", block: "center" });
   const press = (asset: ThreadAsset) =>
-    asset.kind === "model"
-      ? onMention(asset.mention)
-      : momentOf(asset.messageId)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    asset.kind === "model" ? onMention(asset.mention) : toTurn(asset);
   const rows = assets.map((asset, index) => ({ asset, key: keyOf(asset, index) }));
+  const test = FILTERS.find(({ word }) => word === filter)?.test;
   return (
     // The strip keeps its row when empty, so the first capture moves nothing. Newest first, so a
     // narrow pane clips the oldest; the list at the lead holds all of them in transcript order.
@@ -148,17 +156,46 @@ export function CaptureStrip({
         triggerLabel="Show the captures and files"
         title={assets.length ? assetCount(assets) : "No captures or files yet"}
         trigger={<Images aria-hidden />}
-        items={rows}
+        header={
+          <div className="flex gap-1">
+            {FILTERS.map(({ word, test }) => {
+              const count = assets.filter(test).length;
+              return (
+                <Button
+                  key={word}
+                  kind="quiet"
+                  label={`${count} ${word}`}
+                  pressed={filter === word}
+                  onClick={() => setFilter(filter === word ? undefined : word)}
+                >
+                  <span className="face-mono">
+                    {count} {word}
+                  </span>
+                </Button>
+              );
+            })}
+          </div>
+        }
+        items={test ? rows.filter(({ asset }) => test(asset)) : rows}
         keyOf={({ key }) => key}
         labelOf={({ asset }) => asset.name}
         filter="words"
-        empty="Nothing captured or attached in this thread yet"
+        empty={
+          filter ? `No ${filter} in this thread` : "Nothing captured or attached in this thread yet"
+        }
         onPick={({ asset }) => press(asset)}
         row={({ asset }) => ({
           lead: <Glyph asset={asset} />,
           label: asset.name,
-          meta: <span className="face-mono">#{asset.turn}</span>,
-          actions: <CopyAsset asset={asset} />,
+          // A press on a model mentions it, so its source turn is its own action.
+          actions: (
+            <>
+              <Button label={`Go to turn ${asset.turn}`} onClick={() => toTurn(asset)}>
+                <span className="face-mono">#{asset.turn}</span>
+              </Button>
+              <CopyAsset asset={asset} />
+            </>
+          ),
         })}
         detail={({ asset }) => <Preview asset={asset} />}
       />

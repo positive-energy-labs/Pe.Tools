@@ -2,6 +2,7 @@
 // The composer drawn alone over the real draft controller: a seeded draft, a session that may be
 // running, and a catalog. Each test is one review finding (2026-11-29) held shut.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -19,6 +20,7 @@ import { peReadings } from "../host/resource-stream";
 import { createComposer } from "#/workbench/composer-controller";
 import { useComposer } from "#/workbench/use-composer";
 import { CHAT_SEEDS } from "../design-system/chat-examples";
+import { assetCount, CaptureStrip, type ThreadAsset } from "./capture-strip";
 import { ComposerDrawing } from "./composer";
 
 const door = vi.hoisted(() => vi.fn());
@@ -305,4 +307,45 @@ test("/model sonnet opens the model rung searching sonnet; a row is offered as i
   expect(reasoning.getAttribute("aria-disabled")).toBe("true");
   fireEvent.click(reasoning);
   expect(message.value).toBe("/rea");
+});
+
+test("the strip's list filters by kind, and a model mention's source turn is its own action", async () => {
+  const assets: ThreadAsset[] = [
+    { messageId: "m1", turn: 1, kind: "model", name: "Model A", mention: doc },
+    {
+      messageId: "m1",
+      turn: 1,
+      kind: "file",
+      name: "plan.pdf",
+      mimeType: "application/pdf",
+      size: 9,
+    },
+    { messageId: "m2", turn: 2, kind: "capture", name: "Level 1", src: "data:image/png;base64," },
+  ];
+  expect(assetCount(assets)).toBe("1 capture 1 file 1 model");
+  // jsdom has no CSS.escape, which finds the source message.
+  if (!globalThis.CSS?.escape) vi.stubGlobal("CSS", { escape: (value: string) => value });
+  const moment = document.createElement("div");
+  moment.dataset.annotation = "moment";
+  moment.dataset.key = "m1";
+  const scroll = vi.fn();
+  moment.scrollIntoView = scroll;
+  document.body.append(moment);
+  const onMention = vi.fn();
+  function Strip() {
+    const [open, setOpen] = useState(true);
+    return (
+      <CaptureStrip assets={assets} onMention={onMention} open={open} onOpenChange={setOpen} />
+    );
+  }
+  render(<Strip />);
+  const names = () => screen.getAllByRole("option").map((option) => option.textContent);
+  fireEvent.click(await screen.findByRole("button", { name: "1 captures" }));
+  await waitFor(() => expect(names()).toEqual([expect.stringContaining("Level 1")]));
+  fireEvent.click(screen.getByRole("button", { name: "1 model" }));
+  await waitFor(() => expect(names()).toEqual([expect.stringContaining("Model A")]));
+  fireEvent.click(screen.getByRole("button", { name: "Go to turn 1" }));
+  expect(scroll).toHaveBeenCalled();
+  expect(onMention).not.toHaveBeenCalled();
+  moment.remove();
 });
