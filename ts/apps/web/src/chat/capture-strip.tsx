@@ -159,8 +159,6 @@ export function CaptureStrip({
           label: asset.name,
           meta: <span className="face-mono">#{asset.turn}</span>,
           actions: <CopyAsset asset={asset} />,
-          onMouseEnter: () => lightMessage(asset.messageId),
-          onMouseLeave: () => lightMessage(undefined),
         })}
         detail={({ asset }) => <Preview asset={asset} />}
       />

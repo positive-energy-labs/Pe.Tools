@@ -75,6 +75,7 @@ test("the provider label drops the engine word the mark already says, and never 
   expect(modelWord("GPT-5.5", "Codex")).toBe("GPT-5.5");
   expect(modelWord("Claude", "Claude")).toBe("Claude");
   expect(modelWord("Claudette 2", "Claude")).toBe("Claudette 2");
+  expect(modelWord("Claude Haiku 5.5", "Pea Claude", "claude")).toBe("Haiku 5.5");
 });
 
 test("trait rungs: reasoning, then fast, then the rest; fast pairs read fast and not fast", () => {

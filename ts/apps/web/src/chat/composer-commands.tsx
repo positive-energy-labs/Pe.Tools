@@ -2,12 +2,11 @@
 // skills together. A composer command opens the composer's own control at its own mark, and its
 // word is the word that control uses; an engine command or skill is text Pea receives.
 import { ComposerCommands } from "@pe/agent-contracts/pea-session";
-import { filterItems, type Collection } from "@pe/kit/lang/collection";
+import { filterItems, listOf, type Collection } from "@pe/kit/lang/collection";
 import { ListPopup } from "@pe/kit/lang/list-popup";
 import { Schema } from "effect";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { useEnvironmentReading } from "#/host/environment-state";
-import { previousOf } from "#/host/resource-state";
 import { MENTION_KINDS } from "#/workbench/mention-kind";
 
 /** The composer's own commands, in the order of the marks they open: the left cluster, then the
@@ -62,7 +61,6 @@ export function parseCommand(text: string) {
 }
 
 const decode = Schema.decodeUnknownOption(ComposerCommands);
-const empty: ComposerCommands = [];
 const SkillIcon = MENTION_KINDS.skill.icon;
 
 export function useComposerCommands({
@@ -83,9 +81,11 @@ export function useComposerCommands({
   const { reading } = useEnvironmentReading(
     instanceId ? { kind: "agent-composer-commands", instanceId } : null,
   );
-  const decoded = decode(previousOf(reading));
-  const engine = instanceId && decoded._tag === "Some" ? decoded.value : empty;
-  const rows = commandRows(refusals, engine);
+  const engine = listOf(reading, (value) => {
+    const decoded = decode(value);
+    return decoded._tag === "Some" ? decoded.value : [];
+  });
+  const rows = commandRows(refusals, engine.items);
   const [dismissed, setDismissed] = useState(false);
   const collection = useRef<Collection<CommandRow> | null>(null);
   const query = /^\/(\S*)$/.exec(text)?.[1];
@@ -110,7 +110,8 @@ export function useComposerCommands({
     open,
     skillFor: (text: string) => {
       const name = /^\/(\S+)/.exec(text.trimStart())?.[1];
-      return engine.find((command) => command.kind === "skill" && command.name === name)?.name;
+      return engine.items.find((command) => command.kind === "skill" && command.name === name)
+        ?.name;
     },
     reset: () => setDismissed(false),
     onKeyDown(event: KeyboardEvent) {
@@ -146,6 +147,8 @@ export function useComposerCommands({
         }}
         aria-label="Commands"
         items={rows}
+        status={instanceId ? engine.status : undefined}
+        failure={engine.failure}
         keyOf={({ name }) => name}
         labelOf={({ name }) => name}
         groupOf={({ kind }) => GROUP[kind]}

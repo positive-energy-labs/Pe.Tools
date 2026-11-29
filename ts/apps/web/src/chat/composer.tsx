@@ -24,7 +24,7 @@ import { assetCount, CaptureStrip, referModel, threadAssets } from "./capture-st
 import { useComposerCommands, type ComposerCommand } from "./composer-commands";
 import { ContextGauge, contextReading, SubagentGauge, subagentWord } from "./composer-gauges";
 import {
-  laneWords,
+  laneOf,
   PICKER_RUNG,
   ProviderControl,
   traitRungs,
@@ -227,7 +227,7 @@ export function ComposerDrawing({
   };
 
   const provider = providers?.find(({ id }) => id === models.current?.instanceId);
-  const lane = provider?.inference && laneWords(provider.inference, provider.mark);
+  const lane = laneOf(provider);
   const fastTrait = traitRungs(models.selected?.traits)[1]!.trait;
   const words: { name: ComposerCommand; word: string; what: string }[] = [
     { name: "context", word: contextReading(session?.usage).word, what: "Context window" },
@@ -264,7 +264,8 @@ export function ComposerDrawing({
   const Run = RUN[view.primary];
   return (
     <ComposerFrame>
-      <div className="relative">
+      {/* The top margin holds the context gauge's rule inside the composer's row. */}
+      <div className="relative mt-1">
         <ContextGauge
           usage={session?.usage}
           open={openOf("context")}
@@ -488,7 +489,7 @@ export function ComposerDrawing({
         />
       </div>
       <div
-        className="flex h-(--item-h) min-w-0 items-center [--shed-line:var(--item-h)]"
+        className="flex h-(--item-h) min-w-0 items-center [--shed-gap:var(--gutter)] [--shed-line:var(--item-h)]"
         role="group"
         aria-label="Composer status"
       >

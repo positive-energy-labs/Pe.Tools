@@ -9,6 +9,7 @@ import type { ListReading } from "@pe/kit/lang/collection";
 import { machineOf } from "#/machine/model";
 import { useMachine } from "#/machine/use-machine";
 import { PatchBay, useBayReadings } from "#/machine/bay";
+import { OpenControlScope } from "#/machine/context";
 
 type Choice = { key: string; title: string };
 
@@ -79,7 +80,11 @@ export function RevitTarget({
           label="Open a document"
           purpose="workbench"
         >
-          {bay ? <ComposerBay /> : null}
+          {bay ? (
+            <OpenControlScope>
+              <ComposerBay />
+            </OpenControlScope>
+          ) : null}
         </PopupFrame>
       </Popover.Root>
     </span>

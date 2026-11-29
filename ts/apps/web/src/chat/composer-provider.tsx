@@ -113,11 +113,12 @@ export const traitWord = (choice: Chosen, trait: ModelTrait | undefined) =>
   trait ? choicesOf(trait).find(({ id }) => id === valueOf(choice, trait))?.label : undefined;
 
 /** The model's name with the engine's own word dropped, since the mark beside it says the engine:
- *  "Claude Sonnet 5.5" under Claude reads "Sonnet 5.5". A label that is only that word stays. */
-export function modelWord(label: string, engine: string) {
-  const first = label.split(/[\s-]/, 1)[0]!;
+ *  "Claude Sonnet 5.5" under Claude, or under any engine wearing the Claude mark, reads "Sonnet 5.5".
+ *  A label that is only that word stays. */
+export function modelWord(label: string, engine: string, mark?: string) {
+  const first = label.split(/[\s-]/, 1)[0]!.toLowerCase();
   const rest = label.slice(first.length).replace(/^[\s-]+/, "");
-  return rest && first.toLowerCase() === engine.toLowerCase() ? rest : label;
+  return rest && (first === engine.toLowerCase() || first === mark) ? rest : label;
 }
 
 /** The lane in words: which credential, and whether requests go through the firm's gateway. */
@@ -138,6 +139,14 @@ export function laneWords(lane: Lane, mark?: string) {
     long: `${credential}, ${lane.gateway ? `via ${route}` : route}${lane.pending ? "; a change applies when runs finish" : ""}`,
   };
 }
+
+/** The thread's engine's lane, or what the instance says when it keeps its own environment. */
+export const laneOf = (provider: ProviderReading | undefined) =>
+  !provider
+    ? undefined
+    : provider.inference
+      ? laneWords(provider.inference, provider.mark)
+      : { short: "own environment", long: "its own environment variables" };
 
 /** The machine's providers, for each instance's mark and lane. Read once per mount and again on
  *  each picker open: the host offers no reading for agent settings, only a call. */
@@ -196,7 +205,7 @@ export function ProviderControl({
     )?.mark ?? name?.toLowerCase();
   const rungs = traitRungs(selected?.traits);
   const reasoning = traitWord(current, rungs[0]!.trait);
-  const lane = provider?.inference && laneWords(provider.inference, provider.mark);
+  const lane = laneOf(provider);
   const refusal = (row: Row) =>
     status !== "ready"
       ? "Waiting for the model catalog"
@@ -225,7 +234,8 @@ export function ProviderControl({
     },
     {
       label: "Model",
-      crumb: shown === engine && selected ? modelWord(selected.label, engine) : "Model",
+      crumb:
+        shown === engine && selected ? modelWord(selected.label, engine, markOf(engine)) : "Model",
       independent: true,
       note: `No ${shown ?? ""} models offered. Check Agent settings.`,
       items: () =>
@@ -246,7 +256,7 @@ export function ProviderControl({
         crumb: traitWord(current, trait) ?? label,
         independent: true,
         note: selected
-          ? `${modelWord(selected.label, engine ?? "")} has no ${label.toLowerCase()} choice`
+          ? `${modelWord(selected.label, engine ?? "", markOf(engine))} has no ${label.toLowerCase()} choice`
           : "Choose a model first",
         items: () =>
           trait && selected
@@ -275,7 +285,9 @@ export function ProviderControl({
       ]
     : [];
   const words = selected
-    ? [modelWord(selected.label, selected.provider), reasoning].filter(Boolean).join(" ")
+    ? [modelWord(selected.label, selected.provider, markOf(selected.provider)), reasoning]
+        .filter(Boolean)
+        .join(" ")
     : undefined;
   return (
     <ListPopup<Hit>
@@ -305,7 +317,7 @@ export function ProviderControl({
           <ProviderMark harness={markOf(selected?.provider)} aria-hidden />
           {selected ? (
             <ShedWords>
-              {modelWord(selected.label, selected.provider)}
+              {modelWord(selected.label, selected.provider, markOf(selected.provider))}
               {reasoning ? <span className="text-ink-2">{reasoning}</span> : null}
             </ShedWords>
           ) : null}
