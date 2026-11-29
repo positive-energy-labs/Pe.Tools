@@ -18,6 +18,7 @@ import { useOpenRegisterRow } from "./register-rows";
 import { RouteControlsOutlet } from "#/navigation/route-controls";
 import { SettingsHelpTrigger } from "#/machine/navigation";
 import { useSurfaceHost } from "#/navigation/surface-host";
+import { useDeskDoor } from "#/shell/desk";
 import { useShellLine } from "#/shell/line-scope";
 import type { Mark, Slot } from "#/shell/sentence";
 import { FrameCompact, useCaptionOverflow } from "./measure";
@@ -137,7 +138,7 @@ export function ToolSlot({ slot }: { slot: Slot }) {
               kind="quiet"
               icon={X}
               label={"Close " + row.name}
-              onPress={() => line.closePlace(row.tab)}
+              onPress={() => void line.closePlace(row.tab)}
             />
           ) : undefined,
       })}
@@ -186,6 +187,7 @@ export function SubjectSlot({ slot }: { slot: Slot }) {
 
 export function DocumentSlot({ slot }: { slot: Slot }) {
   const line = useLine();
+  const desk = useDeskDoor();
   const picker = usePicker(slot);
   return (
     <span
@@ -216,7 +218,7 @@ export function DocumentSlot({ slot }: { slot: Slot }) {
         })}
         onPick={(row) => line.chooseDocument(row.key)}
         footer={
-          <Button kind="quiet" label="Open a document in Revit" onPress={() => line.desk()}>
+          <Button kind="quiet" label="Open a document in Revit" onPress={() => desk?.reveal()}>
             Open in Revit…
           </Button>
         }
@@ -263,9 +265,7 @@ export function PageSlot({ slot }: { slot: Slot }) {
 
 export function LineMark({ mark }: { mark: Mark }) {
   const line = useLine();
-  const open = useOpenRegisterRow(
-    line.state.panel || line.state.find ? line.closePanel : undefined,
-  );
+  const open = useOpenRegisterRow(line.state.find ? line.closeFind : undefined);
   const [drop] = useState(useContext(Arrived));
   const attributes = {
     "data-line-mark": mark.name,

@@ -4,7 +4,7 @@ import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { PidChip } from "#/components/lang/process";
 import { useLifecycle } from "./lifecycle";
-import { useDesk } from "#/shell/desk-act";
+import { useDeskDoor } from "#/shell/desk";
 import { BootstrapAlignment } from "./bootstrap";
 import {
   custodyOf,
@@ -58,14 +58,14 @@ export function RevitGroup({
   refusal: string | null;
   session?: string;
 }) {
-  const desk = useDesk();
+  const desk = useDeskDoor();
   const sessions = machine.revit.sessions;
   const selected = session ? sessions?.filter((entry) => keyOf(entry) === session) : sessions;
   return (
     <div className="flex flex-col gap-2" aria-label="Revit runtime">
       <BootstrapAlignment machine={machine} refusal={refusal} />
       {desk && (
-        <Button kind="quiet" label="Show the desk" onClick={() => desk(session)}>
+        <Button kind="quiet" label="Show the desk" onClick={() => desk.reveal(session)}>
           Show the desk
         </Button>
       )}

@@ -251,7 +251,6 @@ function useNavigationInput() {
   const location = useRouterState({ select: (state) => state.location });
   const thread = location.search.thread ?? "";
   const route = tabRouteAt(location.pathname);
-  useLayoutEffect(() => root.docked(route !== null), [root, route]);
   const carry = placeCarry(route ?? "chat", `${location.pathname}?${rawQuery(router)}`);
   // The frame reads the document this window works on as a route does: the pin, else the sole one.
   const targeted = useKernelRouteTarget(

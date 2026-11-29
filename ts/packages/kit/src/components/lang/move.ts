@@ -132,7 +132,17 @@ function arriveStill(now: Map<string, HTMLElement>, first: Map<string, Seen>) {
 }
 
 function fly(name: Move, now: Map<string, HTMLElement>, first: Map<string, Seen>) {
-  const duration = durationOf(name);
+  const fromOf = (id: string, el: HTMLElement) =>
+    first.get(id)?.rect ??
+    (el.dataset.pieceHome ? first.get(el.dataset.pieceHome)?.rect : undefined);
+  const longest = Math.max(
+    0,
+    ...[...now].map(([id, el]) => {
+      const from = fromOf(id, el);
+      return from ? travelled(from, rectOf(el)) : 0;
+    }),
+  );
+  const duration = durationOf(name, longest);
   const timing: KeyframeAnimationOptions = {
     id: TAG,
     duration,
@@ -147,7 +157,7 @@ function fly(name: Move, now: Map<string, HTMLElement>, first: Map<string, Seen>
     const travel = travelOf(el);
     const last = rectOf(el);
     const was = first.get(id);
-    const from = was?.rect ?? (el.dataset.pieceHome && first.get(el.dataset.pieceHome)?.rect);
+    const from = fromOf(id, el);
     if (!from || last.w < 1 || last.h < 1) {
       if (was) continue; // Nothing to draw it from: it holds its new box.
       // A piece with no old pose and no home enters from its move's pose.
@@ -226,12 +236,25 @@ function fly(name: Move, now: Map<string, HTMLElement>, first: Map<string, Seen>
   return animations;
 }
 
-/** How long a move takes. ponytail: one token per move; round 4's distance rule replaces this
- *  one function. */
-const durationOf = (name: Move) => {
-  const value = token(`--move-${name}`);
-  return (parseFloat(value) || 240) * (value.endsWith("ms") ? 1 : 1000);
+/** How long a move takes: its token, or for a move with a rate (`--move-<name>-rate`, ms per
+ *  square-root pixel), that token as the floor stretched by the square root of the move's longest
+ *  travel, up to its ceiling. A long travel takes longer without being slow when it is short. */
+const durationOf = (name: Move, travel: number) => {
+  const floor = msOf(token(`--move-${name}`)) || 240;
+  const rate = parseFloat(token(`--move-${name}-rate`));
+  if (!rate) return floor;
+  const ceiling = Math.max(floor, msOf(token(`--move-${name}-ceiling`)));
+  return Math.min(ceiling, Math.max(floor, rate * Math.sqrt(travel)));
 };
+const msOf = (value: string) => (parseFloat(value) || 0) * (value.endsWith("ms") ? 1 : 1000);
+/** The farthest any edge of a piece travels. */
+const travelled = (from: Rect, to: Rect) =>
+  Math.max(
+    Math.abs(from.x - to.x),
+    Math.abs(from.y - to.y),
+    Math.abs(from.x + from.w - to.x - to.w),
+    Math.abs(from.y + from.h - to.y - to.h),
+  );
 
 const TAG = "pe-move";
 const INSET = "inset(0px)";

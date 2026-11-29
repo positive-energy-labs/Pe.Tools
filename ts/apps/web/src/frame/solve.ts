@@ -128,6 +128,20 @@ function fits(input: FrameInput, open: ReadonlySet<string>, room = input.measure
   );
 }
 
+/** Whether a root split's child can draw its floor with every sibling at its rail. ponytail: the
+ *  viewport is the root's extent; a nested split of rails would need its parent's solved extent,
+ *  so it keeps the preference alone. */
+export function holdsBeside(split: Split, index: number, measured: Measured) {
+  const axis = along(split);
+  const child = split.children[index];
+  const id = child && child.kind !== "gate" ? child.id : "";
+  return (
+    Math.max(declaredFloor(split, index), measured.minimums[id]?.[axis] ?? 0) +
+      (measured.rail + measured.gutter) * (split.children.length - 1) <=
+    measured.viewport[axis]
+  );
+}
+
 /** The leaves that never fold, and the order the rest open in. */
 function leafOrder(input: FrameInput) {
   const { focused, expanded } = input.history;
@@ -143,20 +157,30 @@ function leafOrder(input: FrameInput) {
     for (const { id, index } of leaves)
       if (!railable(split, index)) mandatory.add(id);
       else (index === sized ? candidates : flexible).push(id);
-    // A split of rails alone keeps one side open: the one reached for last, else an unsized side.
+    // A split of rails alone keeps one side open: the one the person expanded, else the one
+    // reached for last, else an unsized side, else any; of those, first a side whose floor fits
+    // beside the others' rails, so a narrow window keeps the side it can draw. This departs from
+    // monotone widening (a wider window never folds what a narrower one left open): the narrow
+    // window keeps the side that fits, and the preferred side takes the split back once it can
+    // draw. The boundary that still holds: every other leaf, and every nested split, is monotone.
     if (
       leaves.length === split.children.length &&
       leaves.every(({ index }) => railable(split, index))
-    )
+    ) {
+      // Only the frame's root split is measured against its true extent, the viewport.
+      const holds = ({ index }: { index: number }) =>
+        split !== input.tree || holdsBeside(split, index, input.measured);
+      const preferred = [
+        leaves.find(({ id }) => id === focused && !chosen.has(id)),
+        leaves.find(({ id, index }) => index !== sized && !chosen.has(id)),
+        ...leaves.filter(({ id }) => !chosen.has(id)),
+        ...leaves,
+      ].filter((leaf) => leaf !== undefined);
       mandatory.add(
-        (
-          leaves.find(({ id }) => id === expanded) ??
-          leaves.find(({ id }) => id === focused && !chosen.has(id)) ??
-          leaves.find(({ id, index }) => index !== sized && !chosen.has(id)) ??
-          leaves.find(({ id }) => !chosen.has(id)) ??
-          leaves[0]
-        )?.id ?? "",
+        (leaves.find(({ id }) => id === expanded) ?? preferred.find(holds) ?? preferred[0])?.id ??
+          "",
       );
+    }
   }
   if (input.tree?.kind === "pane") mandatory.add(input.tree.id);
   const order = [...new Set([expanded, focused, ...flexible, ...candidates])].filter(
@@ -290,6 +314,14 @@ export function hardFloor(input: FrameInput): number {
       )
     : 0;
 }
+
+/** The desk's widths beside the tool, as data. ponytail: round 3's tuned numbers (`side` the
+ *  sidebar, `comfort` the least a pushed tool keeps), the owner's to move. */
+export const DESK = { side: 272, comfort: 720 } as const;
+/** The open sidebar pushes the tool while the tool keeps its comfort and its own floor, else it
+ *  lies over the tool. Derived from the solved tools pane, never stored. */
+export const deskRoom = (pane: number, floor = 0): "push" | "over" =>
+  pane - DESK.side >= Math.max(DESK.comfort, floor) ? "push" : "over";
 
 /** The frame's whole arrangement as data: no DOM, no storage, no React. */
 export function solveFrame(input: FrameInput): FrameSolution {

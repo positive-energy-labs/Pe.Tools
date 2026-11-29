@@ -1,0 +1,353 @@
+/* The desk: the tools pane, laid on the desk ground. The sidebar width comes from solve.ts `DESK`
+   as --desk-side; the rail is as wide as the pair of desk controls. Moves are move.ts pieces
+   (the ground slides, the layers fade, Places and names travel), never a CSS transition. */
+
+[data-desk] {
+  --desk-rail: calc(2 * var(--control-h) + 6px);
+  --desk-width: var(--desk-rail);
+  --desk-left: var(--desk-rail);
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  /* Only the left edge clips: the ground slides out from there; the sheet's lift shows. */
+  clip-path: inset(-24px -24px -24px 0);
+}
+[data-desk][data-reach="sidebar"] {
+  --desk-width: var(--desk-side);
+}
+[data-desk][data-reach="sidebar"][data-room="push"] {
+  --desk-left: var(--desk-side);
+}
+[data-desk][data-reach="whole"] {
+  --desk-width: 100%;
+}
+
+/* -- the sheet: the up tool, a gutter from the desk -------------------------------------------- */
+[data-desk-sheet] {
+  position: absolute;
+  inset: 0 0 0 calc(var(--desk-left) + var(--gutter));
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* -- the ground slides; the layers lie on it at their own widths ------------------------------ */
+[data-desk-ground] {
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 2;
+  width: 100%;
+  transform: translateX(calc(var(--desk-width) - 100%));
+  pointer-events: none;
+}
+/* A sidebar with no room to push lies over the tool, and says so with its lift. */
+[data-desk][data-room="over"] > [data-desk-ground] {
+  box-shadow: var(--elevation-2);
+}
+[data-desk-floor] {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+[data-desk-layer] {
+  position: absolute;
+  inset: 0 auto 0 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  pointer-events: auto;
+}
+[data-desk-layer="rail"] {
+  width: var(--desk-rail);
+}
+[data-desk-layer="sidebar"] {
+  width: var(--desk-side);
+}
+[data-desk-layer="whole"] {
+  right: 0;
+}
+[data-desk-layer][data-piece-hidden] {
+  pointer-events: none;
+}
+
+/* -- the pair at the top and the plus at the foot, at one inset in every reach ---------------- */
+[data-desk-top],
+[data-desk-foot] {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 2px;
+}
+[data-desk-top] {
+  border-bottom: 1px solid var(--pe-line);
+}
+[data-desk-foot] {
+  border-top: 1px solid var(--pe-line);
+}
+[data-desk-pair],
+[data-desk-plus] {
+  display: inline-flex;
+  gap: 2px;
+}
+[data-desk-title] {
+  flex: 1;
+  padding-inline: 6px;
+  font-family: var(--font-display);
+}
+
+/* -- the rail: per document, its name on the group's edge, its Places as spines -------------- */
+[data-desk-run] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  padding-block: 6px;
+  overflow: auto;
+  scrollbar-width: none;
+}
+[data-desk-group] {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  padding-inline: 2px;
+}
+[data-desk-edge] {
+  min-height: 0;
+  overflow: hidden;
+  border-left: 2px solid var(--pe-ink);
+}
+[data-desk-spines] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+/* -- a document's name: mono, cut in the middle, the window's own on the selection fill ------- */
+[data-doc-word] {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--type-small-size);
+  white-space: nowrap;
+  color: var(--pe-ink);
+}
+[data-doc-word][data-turned] {
+  max-height: 100%;
+  padding: 2px 0;
+  writing-mode: vertical-rl;
+}
+[data-here] > header > [data-doc-word],
+[data-here] > [data-desk-edge] > [data-doc-word] {
+  background: var(--pe-select);
+}
+
+/* -- a Place: one object at three sizes, its X inside it ------------------------------------- */
+[data-place] {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  background: var(--pe-page);
+  border: 1px solid var(--pe-edge);
+  box-shadow: var(--elevation-1);
+}
+[data-place][data-active] {
+  background: var(--pe-select);
+  border-color: var(--pe-ink);
+}
+[data-place-open] {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 0 4px 8px;
+  text-align: left;
+  cursor: pointer;
+}
+[data-place-open] > b {
+  font-family: var(--font-display);
+}
+[data-place-tell] {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--type-small-size);
+  color: var(--pe-ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-place-x] {
+  display: inline-flex;
+  flex: none;
+  align-self: flex-start;
+}
+/* A spine is one house control thick; its words run down it, its X at its foot. */
+[data-place][data-shape="spine"] {
+  box-sizing: content-box;
+  flex-direction: column;
+  align-items: center;
+  width: var(--control-h);
+}
+[data-place][data-shape="spine"] [data-place-open] {
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  max-height: 11rem;
+  padding: 6px 0 2px;
+  overflow: hidden;
+  writing-mode: vertical-rl;
+  white-space: nowrap;
+}
+[data-place][data-shape="spine"] [data-place-x] {
+  align-self: center;
+}
+[data-place][data-shape="card"] [data-place-open] {
+  gap: 4px;
+  padding: 8px 0 6px 10px;
+}
+[data-place][data-shape="card"] [data-place-open] > b {
+  font-size: var(--type-title-size);
+}
+[data-place] dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 8px;
+  margin: 0;
+  font-size: var(--type-small-size);
+}
+[data-place] dt {
+  font-family: var(--font-mono);
+  color: var(--pe-ink-mute);
+}
+[data-place] dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+[data-place-unwritten] {
+  font-size: var(--type-small-size);
+}
+
+/* -- boards: one per open document, in the sidebar and on the whole desk -------------------- */
+[data-desk-boards] {
+  display: grid;
+  gap: 12px;
+  padding: 8px;
+}
+[data-desk-boards][data-shape="card"] {
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+}
+[data-desk-board] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--pe-ink);
+}
+[data-desk-board] > header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+[data-desk-meta],
+[data-desk-empty] {
+  font-size: var(--type-small-size);
+  color: var(--pe-ink-2);
+}
+[data-desk-cards] {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+[data-shape="card"] > [data-desk-board] > [data-desk-cards] {
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: 8px;
+}
+
+/* -- the whole desk's sections: Revit, Work, the Register, Open in Revit ------------------- */
+[data-desk-whole] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 76rem;
+  padding-bottom: 12px;
+}
+[data-desk-section],
+[data-desk-whole] [data-tt-group] {
+  display: flex;
+  flex-direction: column;
+  padding-inline: 8px;
+}
+[data-desk-section] > h2,
+[data-desk-whole] [data-tt-head] {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-height: 2.25rem;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--type-title-size);
+  font-weight: var(--weight-strong);
+  border-bottom: 1px solid var(--pe-edge);
+}
+[data-desk-revit],
+[data-desk-recent] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 2.25rem;
+  border-bottom: 1px solid var(--pe-line);
+}
+[data-desk-verbs] {
+  display: flex;
+}
+[data-desk-whole] [data-mono] {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-weight: var(--weight-mono);
+  font-size: var(--type-small-size);
+  color: var(--pe-ink-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-desk-work] {
+  flex-direction: column;
+  align-items: flex-start;
+}
+[data-run-row] {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1.2fr) minmax(4rem, 0.4fr) minmax(0, 0.8fr) minmax(0, 2fr);
+  align-items: center;
+  gap: var(--gutter);
+  border-bottom: 1px solid var(--pe-line);
+}
+[data-unread-word] {
+  margin-inline-start: var(--gutter);
+  color: var(--pe-ink-2);
+}
+@container (max-width: 720px) {
+  [data-run-row] {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  [data-run-row] > :nth-child(3) {
+    display: none;
+  }
+  [data-run-row] > :nth-child(4) {
+    grid-column: 1 / -1;
+  }
+}
+[data-desk-layer="whole"] {
+  container-type: inline-size;
+}

@@ -8,18 +8,18 @@ import { useCopy } from "@pe/kit/lib/use-copy";
 import { peClient } from "#/host/pe-client";
 import { currentRegister, isUnseen, markSeen, useShellCut } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
-import { useDesk } from "#/shell/desk-act";
+import { useDeskDoor } from "#/shell/desk";
 import { groupedRuns, runTitle } from "#/shell/register";
 
 export function useOpenRegisterRow(afterOpen?: () => void) {
   const go = useDestination();
-  const desk = useDesk();
+  const desk = useDeskDoor();
   return (row: RegisterRow) => {
     if (row.refusal) return;
     if (row.url && !go(row.url)) return;
     void markSeen(row.key, row.revision).catch(console.error);
     if (row.url) afterOpen?.();
-    else desk?.(row.key);
+    else desk?.reveal(row.key);
   };
 }
 

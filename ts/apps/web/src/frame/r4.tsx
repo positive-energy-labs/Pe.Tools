@@ -1,8 +1,8 @@
-import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { GraduationCap, Settings2 } from "lucide-react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { pane, routeAddress, split } from "@pe/agent-contracts";
-import { GraphLayoutView, type GraphFrameAct } from "@pe/kit";
+import { GraphLayoutView } from "@pe/kit";
 import { EmptyState } from "@pe/kit/lang/empty";
 import { Scroll } from "@pe/kit/lang/scroll";
 import { Button } from "@pe/kit/lang/button";
@@ -15,7 +15,7 @@ import { fixtureName } from "@pe/web-kernel/shell/fixture-name";
 import { TypedShell } from "#/shell/typed-shell";
 import { leasedRoute } from "#/shell/builtin-contributions";
 import { admittedRouterAddress } from "#/shell/typed-address";
-import { RetainedRoutes, useKernelFrame, useShellNavigation } from "#/shell/kernel-root";
+import { RetainedRoutes, useShellNavigation } from "#/shell/kernel-root";
 import { ShellLineScope, useShellLine } from "#/shell/line-scope";
 import { routeRegistry } from "#/route/registry";
 import { publicRoutes } from "#/route/route-discovery";
@@ -29,11 +29,11 @@ import { SHELL_REGIONS } from "#/route/teaching";
 import { HELP_CHORD, TutorialFace } from "#/route/help";
 import { SettingsProjection } from "#/navigation/options";
 import { useScopeKeys } from "@pe/kit/keys";
-import { useFace } from "#/shell/desk";
+import { DeskDoors, useDeskDoor, useFace } from "#/shell/desk";
 import { FrameCompact, useCaptionVariables } from "./measure";
 import { useFrameSolve } from "./pose";
 import { SentenceLine } from "./line-sentence";
-import { ControlPanel } from "./panel";
+import { Desk, DeskStateContext, useDeskState } from "./desk/desk";
 import { RegisterFind } from "./find";
 import { TrayChrome } from "#/navigation/window-chrome";
 import "./frame.css";
@@ -70,6 +70,7 @@ export function R4Frame(props: FrameProps) {
   const root = useFrameSolve(null, "frame:root", host.titlebarArea);
   useCaptionVariables(root.solution.caption, root.viewport, host.overlay);
   const face = useFace();
+  const desk = useDeskState();
   // Alt+/ turns the front surface to its Tutorial and back, from anywhere, the composer included.
   useScopeKeys(
     [
@@ -84,57 +85,57 @@ export function R4Frame(props: FrameProps) {
   );
   return (
     <FrameCompact value={root.solution.compact}>
-      <ShellLineScope compact={root.solution.compact}>
-        <div ref={root.host} className="flex h-dvh min-h-0 min-w-0 flex-col">
-          <TrayChrome />
-          <SentenceLine />
-          <div
-            className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-            data-app-content
-          >
-            {failure && (
-              <div className="px-3 py-1">
-                <p role="alert" className="m-0">
-                  This tool didn’t open.
-                </p>
-                <OutcomeDetails detail={failure} />
+      <DeskStateContext value={desk}>
+        <DeskDoors value={desk}>
+          <ShellLineScope compact={root.solution.compact}>
+            <div ref={root.host} className="flex h-dvh min-h-0 min-w-0 flex-col">
+              <TrayChrome />
+              <SentenceLine />
+              <div
+                className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                data-app-content
+              >
+                {failure && (
+                  <div className="px-3 py-1">
+                    <p role="alert" className="m-0">
+                      This tool didn’t open.
+                    </p>
+                    <OutcomeDetails detail={failure} />
+                  </div>
+                )}
+                <Page {...props} />
+                <RegisterFind />
               </div>
-            )}
-            <Page {...props} />
-            <ControlPanel />
-            <RegisterFind />
-          </div>
-        </div>
-      </ShellLineScope>
+            </div>
+          </ShellLineScope>
+        </DeskDoors>
+      </DeskStateContext>
     </FrameCompact>
   );
 }
 
 function Page(props: FrameProps) {
   const frame = useFrameSolve(SHEETS, "frame:r4");
-  const parts = useDockParts(props, frame.dispatch);
+  const parts = useDockParts(props);
   const place = useShellNavigation()?.active?.id;
   const line = useShellLine();
-  const covered = !line.onTool || !!line.state.panel;
-  const sheet = (content: ReactNode, block: ReactNode, id?: string | null, foot?: ReactNode) =>
-    [
-      <div
-        className="flex min-h-0 min-w-0 flex-1 flex-col"
-        {...(id && piece(`tool:${id}`, { travel: "fade" }))}
-      >
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{content}</div>
-        <div data-r4-block="">
-          <div data-r4-band="">{block}</div>
-          {foot}
-        </div>
-      </div>,
-      { ...paneFrame("fill"), ground: "sheet" as const, head: false },
-    ] as const;
+  const column = (content: ReactNode, block: ReactNode, id?: string | null, foot?: ReactNode) => (
+    <div
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      {...(id && piece(`tool:${id}`, { travel: "fade" }))}
+    >
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">{content}</div>
+      <div data-r4-block="">
+        <div data-r4-band="">{block}</div>
+        {foot}
+      </div>
+    </div>
+  );
   return (
     <div
       data-r4-desk=""
       data-surface="desk"
-      inert={covered || !!line.state.find}
+      inert={!!line.state.find}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
       <div
@@ -148,16 +149,28 @@ function Page(props: FrameProps) {
           active={() => true}
           frame={{ ...frame, ground: "desk", resizeReveal: "interaction" }}
           bodies={{
+            // The tools pane is the desk: it draws the desk ground, and the up tool lies on it as a
+            // sheet beside the rail or sidebar.
             end: (body) =>
               body(
-                ...sheet(
-                  <ToolFaces>{parts.tools}</ToolFaces>,
-                  parts.toolHead,
-                  place,
-                  <FaceDoors />,
-                ),
+                <Desk
+                  sheet={column(
+                    <ToolFaces>{parts.tools}</ToolFaces>,
+                    parts.toolHead,
+                    place,
+                    <FaceDoors />,
+                  )}
+                  pane={frame.solution.splits["route-dock"]?.sizes[0] ?? 0}
+                  floor={frame.minimums.end?.width ?? 0}
+                />,
+                { ...paneFrame("fill"), ground: "desk", head: false },
               ),
-            start: (body) => body(...sheet(parts.pea, parts.peaHead)),
+            start: (body) =>
+              body(column(parts.pea, parts.peaHead), {
+                ...paneFrame("fill"),
+                ground: "sheet",
+                head: false,
+              }),
           }}
         />
       </div>
@@ -165,17 +178,9 @@ function Page(props: FrameProps) {
   );
 }
 
-function useDockParts(
-  { children, renderRoute }: FrameProps,
-  dispatch: (act: GraphFrameAct) => void,
-) {
-  const shell = useKernelFrame();
+function useDockParts({ children, renderRoute }: FrameProps) {
   const tabs = useShellNavigation();
-  if (!shell || !tabs) throw Error("The dock requires the shell root");
-  const docked = shell.snapshot.slots.some(({ body }) => body === "end");
-  useLayoutEffect(() => {
-    dispatch({ kind: docked ? "expand" : "fold", leaf: "end" });
-  }, [docked, dispatch]);
+  if (!tabs) throw Error("The dock requires the shell root");
   const router = useRouter();
   const chatAddress = useMemo(
     () =>
@@ -198,7 +203,8 @@ function useDockParts(
   // A Work pressed on a closed document: its tool says what was kept and how to reconnect, while
   // the source row's remembered Work still finds that document closed. It follows the Place the
   // press opened, whatever conversation is selected.
-  const { desk, allDocuments } = useShellLine();
+  const { allDocuments } = useShellLine();
+  const desk = useDeskDoor();
   const closed = tabs.closedWork;
   const works = useThreadWorks();
   const reconnect =
@@ -238,11 +244,11 @@ function useDockParts(
     peaHead: <div ref={setPeaHead} className="contents" />,
     tools: (
       <>
-        {reconnect && <ClosedWorkBand closed={reconnect} onOpen={() => desk()} />}
+        {reconnect && <ClosedWorkBand closed={reconnect} onOpen={() => desk?.reveal()} />}
         {missingDocument && (
           <div className="grid flex-1 place-content-center justify-items-center gap-2 p-(--gutter) text-center">
             <p className="m-0">Open a Revit document to use this tool.</p>
-            <Button label="Open in Revit" onClick={() => desk()}>
+            <Button label="Open in Revit" onClick={() => desk?.reveal()}>
               Open in Revit
             </Button>
           </div>

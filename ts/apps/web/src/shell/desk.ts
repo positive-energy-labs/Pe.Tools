@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { rawQuery } from "#/route/url";
 import { useShellNavigation } from "./places-navigation";
@@ -31,5 +32,47 @@ export function useFace() {
   return {
     face,
     toggle: (to: Exclude<Face, "tool">) => nav?.write(faced(rawQuery(router), to), "push"),
+  };
+}
+
+/** How much of the tools pane the desk takes: its rail beside the up tool, its sidebar beside
+ *  it, or the whole pane with the tool put down. Derived, never stored. */
+export type Reach = "rail" | "sidebar" | "whole";
+/** `?desk=whole`, a window key: the up Place is put down on the whole desk, and the address
+ *  still names it, so a reload keeps the tool to pick up. */
+const DESK = "desk";
+
+export const isDown = (search: URLSearchParams) => search.get(DESK) === "whole";
+
+/** The address with the up tool put down, or picked back up. */
+export function putDown(search: URLSearchParams, down: boolean) {
+  const next = new URLSearchParams(search);
+  if (down) next.set(DESK, "whole");
+  else next.delete(DESK);
+  return next;
+}
+
+/** No tool up, or the tool put down, is the whole desk; else the person's sidebar choice. */
+export const reachOf = ({ tool, down, wide }: { tool: boolean; down: boolean; wide: boolean }) =>
+  (!tool || down ? "whole" : wide ? "sidebar" : "rail") satisfies Reach;
+
+/** The desk's commands, for surfaces outside it (a Register row, a Revit session, Find): put the
+ *  tool down or pick it up (Ctrl+.), and show the whole desk at one row. Null outside the frame. */
+export type DeskDoor = Readonly<{ toggle(): void; reveal(row?: string): void }>;
+export const DeskDoors = createContext<DeskDoor | null>(null);
+export const useDeskDoor = () => useContext(DeskDoors);
+
+/** Reads the address once for the desk. */
+export function useDeskAddress() {
+  const router = useRouter();
+  const nav = useShellNavigation();
+  const down = useRouterState({
+    select: (state) => isDown(new URLSearchParams(state.location.searchStr)),
+  });
+  return {
+    tool: !!nav?.route,
+    down,
+    /** Put down (true) or pick up (false); a named move in history. */
+    put: (next: boolean) => nav?.write(putDown(rawQuery(router), next), "push"),
   };
 }

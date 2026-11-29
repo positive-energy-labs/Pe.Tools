@@ -10,7 +10,7 @@ import { admittedDestination, locationLabel } from "#/navigation/model";
 import { isUnseen } from "#/navigation/notice-feed";
 import { useDestination } from "#/navigation/state";
 import { settingsDestination } from "#/machine/model";
-import { useFace } from "#/shell/desk";
+import { useDeskDoor, useFace } from "#/shell/desk";
 import { useShellLine, type ShellLine } from "#/shell/line-scope";
 import { usePlaceVerbs } from "#/shell/kernel-scope";
 import { groupedRuns, runTitle } from "#/shell/register";
@@ -63,7 +63,8 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
   }, [request]);
   const go = useDestination();
   const face = useFace();
-  const openRun = useOpenRegisterRow(line.closePanel);
+  const desk = useDeskDoor();
+  const openRun = useOpenRegisterRow(line.closeFind);
   const { sessions, idle, recents } = useDeskReadings();
   const { run, outcome, say } = useRevitLaunch(sessions);
   const here = window.location.href;
@@ -81,7 +82,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
     }
   };
   const opening = (change: () => void) => {
-    line.closePanel();
+    line.closeFind();
     change();
   };
   const documents = line.allDocuments.filter(
@@ -205,7 +206,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
         group: "Desk and session",
         title: `Restart or stop ${revit.title}`,
         sub: "Manage this session on the desk",
-        open: () => line.desk(revit.id),
+        open: () => opening(() => desk?.reveal(revit.id)),
       }),
     ),
     {
@@ -213,7 +214,7 @@ function Find({ request }: { request: NonNullable<ShellLine["state"]["find"]> })
       group: "Desk and session",
       title: "Desk",
       aside: "Ctrl+.",
-      open: () => line.desk(),
+      open: () => opening(() => desk?.toggle()),
     },
     {
       key: "settings",
