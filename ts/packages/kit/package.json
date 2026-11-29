@@ -47,6 +47,7 @@
     "./lang/list-teaching": "./src/components/lang/list-teaching.ts",
     "./lang/use-teach": "./src/components/lang/use-teach.ts",
     "./lang/theme-toggle": "./src/components/lang/theme-toggle.tsx",
+    "./lang/thumb": "./src/components/lang/thumb.tsx",
     "./lang/tooltip": "./src/components/lang/tooltip.tsx",
     "./lang/verdict": "./src/components/lang/verdict.tsx",
     "./lib/token": "./src/lib/token.ts",
