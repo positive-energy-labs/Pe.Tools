@@ -13,16 +13,13 @@ import { ShellLineScope, useShellLine } from "./line-scope";
 
 afterEach(cleanup);
 
-function PanelHarness() {
-  const { state, openPanel } = useShellLine();
+function FindHarness() {
+  const { state } = useShellLine();
   const [picked, setPicked] = useState<string[]>([]);
   return (
     <div>
-      <button type="button" onClick={() => openPanel("settings")}>
-        Open Settings
-      </button>
-      {state.panel?.page === "settings" ? (
-        <section aria-label="Settings panel">
+      {state.find ? (
+        <section aria-label="Find">
           <ListPopup<{ id: string; label: string }>
             anchor="trigger"
             select="multi"
@@ -50,11 +47,11 @@ function PanelHarness() {
   );
 }
 
-test("Escape inside a multi-select ListPopup in Settings closes only the popup, then the next Escape closes Settings", async () => {
+test("Escape inside a multi-select ListPopup in Find closes only the popup, then the next Escape closes Find", async () => {
   const rootRoute = createRootRoute({
     component: () => (
       <ShellLineScope compact={false}>
-        <PanelHarness />
+        <FindHarness />
       </ShellLineScope>
     ),
   });
@@ -65,8 +62,8 @@ test("Escape inside a multi-select ListPopup in Settings closes only the popup, 
   await router.load();
   render(<RouterProvider router={router} />);
 
-  fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
-  expect(screen.getByRole("region", { name: "Settings panel" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true, shiftKey: true });
+  expect(screen.getByRole("region", { name: "Find" })).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Notify for" }));
   const list = await screen.findByRole("listbox", { name: "Notify for" });
@@ -74,27 +71,24 @@ test("Escape inside a multi-select ListPopup in Settings closes only the popup, 
   // Multi-select keeps the popup open after a pick.
   expect(screen.getByRole("listbox", { name: "Notify for" })).toBeTruthy();
 
-  // First Escape closes only the popup; Settings remains open.
+  // First Escape closes only the popup; Find remains open.
   fireEvent.keyDown(list, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("listbox", { name: "Notify for" })).toBeNull());
-  expect(screen.getByRole("region", { name: "Settings panel" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Find" })).toBeTruthy();
 
-  // Second Escape (with no popup open) closes Settings.
+  // Second Escape (with no popup open) closes Find.
   fireEvent.keyDown(window, { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("region", { name: "Settings panel" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Find" })).toBeNull());
 });
 
-test("local Escape handler takes Escape before shell fallback even with no popovers open (Item 10)", async () => {
+test("local Escape handler takes Escape before shell fallback even with no popovers open", async () => {
   let localHandled = 0;
   function LocalOnlyHarness() {
-    const { state, openPanel } = useShellLine();
+    const { state } = useShellLine();
     return (
       <div>
-        <button type="button" onClick={() => openPanel("settings")}>
-          Open Settings
-        </button>
-        {state.panel?.page === "settings" ? (
-          <section aria-label="Settings panel" data-r4-panel="">
+        {state.find ? (
+          <section aria-label="Find">
             <input
               aria-label="Local editor"
               onKeyDown={(event) => {
@@ -124,31 +118,28 @@ test("local Escape handler takes Escape before shell fallback even with no popov
   await router.load();
   render(<RouterProvider router={router} />);
 
-  fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true, shiftKey: true });
   const input = screen.getByLabelText("Local editor");
 
-  // Local handler takes Escape before the shell fallback; Settings stays open.
+  // Local handler takes Escape before the shell fallback; Find stays open.
   fireEvent.keyDown(input, { key: "Escape" });
   expect(localHandled).toBe(1);
-  expect(screen.getByRole("region", { name: "Settings panel" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Find" })).toBeTruthy();
 
-  // Escape outside the local handler closes Settings.
+  // Escape outside the local handler closes Find.
   fireEvent.keyDown(window, { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("region", { name: "Settings panel" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Find" })).toBeNull());
 });
 
-test("hover card outside Settings does not block closing Settings on Escape (Item 10)", async () => {
+test("hover card outside Find does not block closing Find on Escape", async () => {
   function HoverOutsideHarness() {
-    const { state, openPanel } = useShellLine();
+    const { state } = useShellLine();
     return (
       <div>
-        <button type="button" onClick={() => openPanel("settings")}>
-          Open Settings
-        </button>
-        <div data-slot="hover-card-content">Background hover card outside Settings</div>
-        {state.panel?.page === "settings" ? (
-          <section aria-label="Settings panel" data-r4-panel="">
-            <span>Settings content</span>
+        <div data-slot="hover-card-content">Background hover card outside Find</div>
+        {state.find ? (
+          <section aria-label="Find">
+            <span>Find content</span>
           </section>
         ) : null}
       </div>
@@ -169,9 +160,9 @@ test("hover card outside Settings does not block closing Settings on Escape (Ite
   await router.load();
   render(<RouterProvider router={router} />);
 
-  fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
-  expect(screen.getByRole("region", { name: "Settings panel" })).toBeTruthy();
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true, shiftKey: true });
+  expect(screen.getByRole("region", { name: "Find" })).toBeTruthy();
 
   fireEvent.keyDown(window, { key: "Escape" });
-  await waitFor(() => expect(screen.queryByRole("region", { name: "Settings panel" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Find" })).toBeNull());
 });

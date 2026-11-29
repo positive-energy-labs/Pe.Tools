@@ -44,7 +44,10 @@
   flex: 0 1 auto;
   align-items: baseline;
   min-width: 0;
-  overflow: visible;
+  /* The sentence gives way before the doors and never paints over them; the margin keeps the
+     2 px word fills. */
+  overflow: clip;
+  overflow-clip-margin: 4px;
   white-space: pre;
   -webkit-app-region: no-drag;
   app-region: no-drag;

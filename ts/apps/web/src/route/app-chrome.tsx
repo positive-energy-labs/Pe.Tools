@@ -1,12 +1,12 @@
 /**
- * Machine attention, feedback and the help chord exist once around every surface's route outlet.
+ * Machine attention and feedback exist once around every surface's route outlet; the Tutorial is a
+ * face of the front surface (`frame/desk`), not a dialog here.
  * Their doors are projections in the shared topbar, not separate floating controls.
  * The receipt card has its own shell. A web surface with no tray following can raise OS notifications.
  */
 import { useRouterState } from "@tanstack/react-router";
 import { InstallScrim } from "#/machine/install-scrim";
 import { FeedbackPicker } from "#/components/feedback-picker";
-import { HelpOwner } from "#/route/help";
 import { MachineAttention } from "#/machine/attention";
 import { OsNotices } from "#/machine/os-notices";
 import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools";
@@ -19,7 +19,6 @@ function AppChrome() {
       <MachineAttention />
       <OsNotices />
       <FeedbackPicker hideTrigger />
-      <HelpOwner />
     </>
   );
 }

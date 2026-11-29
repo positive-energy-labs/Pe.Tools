@@ -442,7 +442,7 @@ def require_setup_admission(kind: str, wait_minutes: float = 0) -> None:
 def admission_refusal(kind: str) -> str | None:
     try:
         reading = subprocess.run(
-            [sys.executable, str(CHECKOUT / ".agents/skills/slot.execute/machine.py"),
+            [sys.executable, str(CHECKOUT / ".agents/skills/execute/machine.py"),
              "admit", kind, "--json"],
             capture_output=True, text=True, timeout=8,
         )

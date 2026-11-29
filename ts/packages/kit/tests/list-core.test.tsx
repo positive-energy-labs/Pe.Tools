@@ -425,6 +425,46 @@ test("popup multi still toggles on plain pick and ladders still advance", () => 
   expect(ladder.result.current.visible[0]!.key).toBe("10001");
 });
 
+test("a ladder item with nothing below it ends the ladder at its own rung", () => {
+  const picked = vi.fn();
+  const ladder = renderHook(() =>
+    useCollection({
+      keyOf: (item: Item) => item.id,
+      labelOf: (item) => item.name,
+      levels: [
+        { label: "root", items: () => items.slice(0, 2), ends: (item) => item.id === "10000" },
+        { label: "child", items: () => [items[2]!] },
+      ],
+      onPick: picked,
+      target: null,
+    }),
+  );
+  act(() => ladder.result.current.pick("10000"));
+  expect(ladder.result.current.level).toBe(0);
+  expect(picked).toHaveBeenCalledWith(items[0], [], { reading: "ready" });
+  act(() => ladder.result.current.pick("10001"));
+  expect(ladder.result.current.level).toBe(1);
+});
+
+test("a ladder search finds nothing below an item whose rung ends at it", () => {
+  const ladder = renderHook(() =>
+    useCollection({
+      keyOf: (item: Item) => item.id,
+      labelOf: (item) => item.name,
+      levels: [
+        { label: "root", items: () => items.slice(0, 2), ends: (item) => item.id === "10000" },
+        { label: "child", items: () => [items[2]!] },
+      ],
+      target: null,
+    }),
+  );
+  act(() => ladder.result.current.setQuery("System 2"));
+  const below = ladder.result.current.visible.flatMap((row) =>
+    row.kind === "item" && row.level === 1 ? [row.path.map((item) => item.id)] : [],
+  );
+  expect(below).toEqual([["10001"]]);
+});
+
 test("new equality replaces the field in place and candidate counts retain other pills and keywords", () => {
   const { result } = renderHook(() =>
     useList({

@@ -8,19 +8,17 @@ import {
   type ReactNode,
 } from "react";
 import { X } from "lucide-react";
-import { useRouterState } from "@tanstack/react-router";
 import { canonicalRouteInput } from "@pe/agent-contracts";
 import { Button } from "@pe/kit/lang/button";
 import { KeyHint } from "@pe/kit/lang/key-hint";
 import { ListPopup } from "@pe/kit/lang/list-popup";
 import { piece } from "@pe/kit/lang/move";
 import { RecordedSourceChip } from "#/machine/devices";
-import { PanelSettingsButton } from "./panel";
 import { useOpenRegisterRow } from "./register-rows";
-import { RouteControlsOutlet, useRouteControlPresence } from "#/navigation/route-controls";
-import { locationLabel } from "#/navigation/model";
-import { RouteHelpButton } from "#/route/help";
+import { RouteControlsOutlet } from "#/navigation/route-controls";
+import { SettingsHelpTrigger } from "#/machine/navigation";
 import { useSurfaceHost } from "#/navigation/surface-host";
+import { useDeskDoor } from "#/shell/desk";
 import { useShellLine } from "#/shell/line-scope";
 import type { Mark, Slot } from "#/shell/sentence";
 import { FrameCompact, useCaptionOverflow } from "./measure";
@@ -140,7 +138,7 @@ export function ToolSlot({ slot }: { slot: Slot }) {
               kind="quiet"
               icon={X}
               label={"Close " + row.name}
-              onPress={() => line.closePlace(row.tab)}
+              onPress={() => void line.closePlace(row.tab)}
             />
           ) : undefined,
       })}
@@ -189,6 +187,7 @@ export function SubjectSlot({ slot }: { slot: Slot }) {
 
 export function DocumentSlot({ slot }: { slot: Slot }) {
   const line = useLine();
+  const desk = useDeskDoor();
   const picker = usePicker(slot);
   return (
     <span
@@ -219,7 +218,7 @@ export function DocumentSlot({ slot }: { slot: Slot }) {
         })}
         onPick={(row) => line.chooseDocument(row.key)}
         footer={
-          <Button kind="quiet" label="Open a document in Revit" onPress={() => line.desk()}>
+          <Button kind="quiet" label="Open a document in Revit" onPress={() => desk?.reveal()}>
             Open in Revit…
           </Button>
         }
@@ -266,9 +265,7 @@ export function PageSlot({ slot }: { slot: Slot }) {
 
 export function LineMark({ mark }: { mark: Mark }) {
   const line = useLine();
-  const open = useOpenRegisterRow(
-    line.state.panel || line.state.find ? line.closePanel : undefined,
-  );
+  const open = useOpenRegisterRow(line.state.find ? line.closeFind : undefined);
   const [drop] = useState(useContext(Arrived));
   const attributes = {
     "data-line-mark": mark.name,
@@ -319,21 +316,12 @@ export function Dropped({
 }
 
 export function LineActions() {
-  const compact = useContext(FrameCompact);
-  const hasRouteControls = useRouteControlPresence("controls");
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
   return (
     <div data-line-doors="">
       <RouteControlsOutlet />
-      {!hasRouteControls && (
-        <RouteHelpButton
-          name={locationLabel(pathname)}
-          docs="Choose the document, tool, page or subject from its word in the sentence."
-        />
-      )}
       <RecordedSourceChip />
       <span id="pe-feedback-cancel" />
-      <PanelSettingsButton compact={compact} />
+      <SettingsHelpTrigger />
     </div>
   );
 }

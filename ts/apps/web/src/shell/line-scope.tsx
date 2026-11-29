@@ -21,10 +21,9 @@ import { publicRoutes } from "#/route/route-discovery";
 import { rawQuery } from "#/route/url";
 import { useShellNavigation, type Landing } from "./places-navigation";
 import { useKernelFrame } from "./kernel-scope";
-import { chordOf, line, lineMove, LINE_START, type LineEvent, type PanelPage } from "./line";
+import { chordOf, line, lineMove, LINE_START, type LineEvent } from "./line";
 import { sentenceOf, type SlotName } from "./sentence";
 import { stagesOf, tabTitle } from "./places";
-import { DeskAct } from "./desk-act";
 
 const LineContext = createContext<ReturnType<typeof useLineValue> | null>(null);
 export function useShellLine() {
@@ -32,17 +31,10 @@ export function useShellLine() {
   if (!line) throw Error("The sentence requires its line scope");
   return line;
 }
-export function useOptionalShellLine() {
-  return useContext(LineContext);
-}
 
 export function ShellLineScope({ compact, children }: { compact: boolean; children: ReactNode }) {
   const value = useLineValue(compact);
-  return (
-    <LineContext value={value}>
-      <DeskAct value={value.desk}>{children}</DeskAct>
-    </LineContext>
-  );
+  return <LineContext value={value}>{children}</LineContext>;
 }
 
 function useLineValue(compact: boolean) {
@@ -208,10 +200,9 @@ function useLineValue(compact: boolean) {
     });
   const refusal = (slot: SlotName) =>
     slot === "subject" && !subject ? "The subject list is still opening" : null;
-  const onTool = location.pathname !== "/";
   const act = (event: LineEvent) => {
-    const step = lineMove(state, event, onTool);
-    if (step) void move(step.move, () => send(event), { way: step.way });
+    const step = lineMove(state, event);
+    if (step) void move(step.move, () => send(event));
     else send(event);
   };
   const openPicker = (slot: SlotName) => {
@@ -225,11 +216,10 @@ function useLineValue(compact: boolean) {
     const onChord = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       const chord = chordOf(event);
-      if (!chord) return;
+      if (!chord || chord === "desk") return;
       event.preventDefault();
       event.stopPropagation();
-      if (chord === "desk") act({ kind: "desk" });
-      else if (chord === "link") {
+      if (chord === "link") {
         const href = window.location.href;
         void navigator.clipboard?.writeText(href).catch(() => {});
         act({ kind: "find-open", text: href });
@@ -239,17 +229,7 @@ function useLineValue(compact: boolean) {
     };
     const onEscape = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.key !== "Escape") return;
-      if (state.picker || (!state.panel && !state.find)) return;
-      // Yield only to an active overlay in the kit's own overlay stack (never stray DOM nodes).
-      const overlay = activeOverlay();
-      if (overlay) {
-        const isHoverCard = overlay.popup?.getAttribute("data-slot") === "hover-card-content";
-        const panelRoot =
-          event.target instanceof Element ? event.target.closest("[data-r4-panel]") : null;
-        const outsidePanelHover =
-          isHoverCard && panelRoot !== null && !panelRoot.contains(overlay.anchor);
-        if (!outsidePanelHover) return;
-      }
+      if (state.picker || !state.find || activeOverlay()) return;
       event.preventDefault();
       event.stopPropagation();
       act({ kind: "escape" });
@@ -261,9 +241,8 @@ function useLineValue(compact: boolean) {
       window.removeEventListener("keydown", onEscape, false);
     };
   });
-  const openPanel = (page: PanelPage, focus?: string | null) => act({ kind: "panel", page, focus });
   /** Open a Place as one move. It plays in the shell commit that draws the verb's landing, and the
-   *  line's own reset (the desk and the find close) is flushed before that commit paints. */
+   *  line's own reset (the find closes) is flushed before that commit paints. */
   const arrive = (verb: () => Promise<Landing> | undefined) =>
     void move("open", async () => {
       const landing = (await verb()) ?? { kind: "stayed" as const, reason: "refused" as const };
@@ -272,7 +251,6 @@ function useLineValue(compact: boolean) {
     });
   return {
     state,
-    onTool,
     route,
     register,
     works,
@@ -280,10 +258,7 @@ function useLineValue(compact: boolean) {
     allTools,
     document: picked,
     allDocuments: documents.map((doc) => ({ ...doc, here: doc.key === key })),
-    openPanel,
-    closePanel: () => act({ kind: "address" }),
     closeFind: () => act({ kind: "find-close" }),
-    desk: (focus?: string | null) => openPanel("documents", focus),
     sentence,
     places,
     tools,
@@ -331,7 +306,7 @@ function useLineValue(compact: boolean) {
       void nav?.write(search, "push");
     },
     select: (tab: ThreadTab) => arrive(() => nav?.select(tab)),
-    closePlace: (tab: ThreadTab) => void nav?.close(tab),
+    closePlace: (tab: ThreadTab) => nav?.close(tab),
     duplicate: () => void nav?.duplicate(),
     openTool: (route: NonNullable<ReturnType<typeof routeOf>>, target?: string) =>
       arrive(() => nav?.open(route, undefined, target ? { target } : undefined)),

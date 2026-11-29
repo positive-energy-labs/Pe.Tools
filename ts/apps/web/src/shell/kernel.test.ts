@@ -1,4 +1,3 @@
-import { writeFileSync } from "node:fs";
 import {
   documentKeySchema,
   routeViewRoutes,
@@ -6,7 +5,6 @@ import {
   type ShellDomain,
   type ShellFrame,
 } from "@pe/agent-contracts";
-import { setRuntimeTraceSink, type RuntimeTraceEvent } from "@pe/runtime/trace-port";
 import { expect, test, vi } from "vite-plus/test";
 import { createAdmission } from "./admission";
 import { createAdmissionPlaceStore } from "./admission-store";
@@ -45,23 +43,14 @@ function cut(epoch: number, rev: number, failure?: string): ShellCut {
   };
 }
 
-test("a retained frame reads immutable bytes and only the current minted view can dispatch", () => {
+test("a retained frame reads immutable bytes and only a minted view reads", () => {
   const { frame, root } = kernel();
   const before = frame.view();
-  root.docked(true);
+  root.focus("place");
   const current = frame.view();
-  expect(frame.dispatch(current, { kind: "pinned", value: true })).toMatchObject({
-    kind: "applied",
-  });
-  expect(frame.read(frame.view())?.slots.map(({ body }) => body)).toEqual(["start", "end"]);
-  expect(frame.read(before)?.slots.map(({ body }) => body)).toEqual(["start"]);
-  expect(frame.read(frame.view())?.chrome.pinned).toBe(true);
-  expect(frame.read(current)?.chrome.pinned).toBe(false);
+  expect(frame.read(current)?.focus).toBe("place");
+  expect(frame.read(before)?.focus).toBeNull();
   expect(frame.read({ ...current })).toBeUndefined();
-  expect(frame.dispatch({ ...frame.view() }, { kind: "drawer", value: true })).toEqual({
-    kind: "stale",
-  });
-  expect(frame.dispatch(before, { kind: "drawer", value: true })).toEqual({ kind: "stale" });
 });
 
 test("a cut ratchets by domain, preserves failure, and rejects a torn attachment", () => {
@@ -325,21 +314,4 @@ test("a hidden Place cannot publish a drawing and must publish again after revea
   expect(apply).not.toHaveBeenCalled();
   draw("after");
   expect(root.publications.read()[0]?.view.facts).toEqual({ label: "after" });
-});
-
-test("records a real frame admission witness for KernelComposition", () => {
-  const events: RuntimeTraceEvent[] = [];
-  const stop = setRuntimeTraceSink((event) => events.push(event));
-  try {
-    const { frame } = kernel();
-    const opening = frame.view();
-    expect(frame.dispatch(opening, { kind: "drawer", value: true }).kind).toBe("applied");
-    expect(frame.dispatch(opening, { kind: "pinned", value: true }).kind).toBe("stale");
-    expect(frame.dispatch({ ...frame.view() }, { kind: "pinned", value: true }).kind).toBe("stale");
-    expect(frame.dispatch(frame.view(), { kind: "pinned", value: true }).kind).toBe("applied");
-  } finally {
-    stop();
-  }
-  const capture = process.env.PE_KERNEL_CAPTURE;
-  if (capture) writeFileSync(capture, JSON.stringify(events));
 });

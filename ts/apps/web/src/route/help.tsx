@@ -1,28 +1,17 @@
 import { useSelectionPage } from "#/shell/selection-page";
-import { useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
-import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
+import type { ReactNode } from "react";
 import { KeyHint } from "@pe/kit/lang/key-hint";
 import { Button } from "@pe/kit/lang/button";
 import { OutcomeDetails } from "@pe/kit/lang/outcome";
 import { PageMap } from "@pe/kit/lang/page-map";
-import { Deferred } from "@pe/kit/lang/section";
-import {
-  TeachLive,
-  TeachPage,
-  TeachReference,
-  TeachTarget,
-  useTeaching,
-} from "@pe/kit/lang/use-teach";
+import { TeachLive, TeachPage, TeachReference, useTeaching } from "@pe/kit/lang/use-teach";
 import { measureRegions, type Teaching, type TeachKey } from "@pe/kit/lang/teach";
-import { useScopeKeys } from "@pe/kit/keys";
 import { GestureKey } from "@pe/kit/lang/gesture-glyph";
-import { HotkeyCommand } from "#/components/lang/hotkey-command";
 import { startFeedback } from "#/components/feedback-picker";
 import { SettingsHelpTrigger } from "#/machine/navigation";
-import { tutorialProduct } from "./teaching";
+import { referenceTeaching, tutorialProduct } from "./teaching";
 import { TutorialHomes } from "./tutorial-homes";
-type HelpProps = { docs?: ReactNode; name: string; utilities?: boolean };
-const HELP_CHORD = { hotkey: "Alt+/", label: "How this tool works" } as const;
+export const HELP_CHORD = { hotkey: "Alt+/", label: "How this tool works" } as const;
 const keyIdentity = (item: TeachKey, source?: "reference") =>
   JSON.stringify([item.keys, item.pointer, item.label, item.says, item.refusal ?? null, source]);
 function Details({ facts }: { facts: readonly Teaching[] }) {
@@ -300,171 +289,33 @@ export function TutorialWorld({
   );
 }
 
-function HelpBody({
-  docs,
-  name,
-  utilities,
-  chord,
-  close,
-}: HelpProps & { chord: boolean; close: () => void }) {
-  const facts = useTeaching();
-  const page = useContext(TeachPage);
+/** The Tutorial face (`?facing=tutorial`): how the page in front works, its regions and every key
+ *  bound right now, then the doors out. It replaces the tool's body in its own sheet, or the
+ *  desk's at Home; it is never a dialog over the window. */
+export function TutorialFace({ name, pathname }: { name: string; pathname: string }) {
   return (
-    <div className="absolute inset-0 flex flex-col gap-3 overflow-y-auto">
-      <div className="flex items-baseline gap-3 px-8 pt-6">
-        <h1 className="t-title face-display text-ink">{name}</h1>
-        {chord ? <KeyHint>{HELP_CHORD.hotkey}</KeyHint> : null}
-      </div>
-      <TutorialWorld facts={facts} pathname={page} />
-      {docs ? (
-        <div
-          className="px-8 pt-3 pb-8 t-prose"
-          onClick={(e) => {
-            if ((e.target as HTMLElement).closest("a")) close();
-          }}
-        >
-          <Deferred>{docs}</Deferred>
-        </div>
-      ) : null}
-      {utilities ? (
-        <div className="hairline-t flex items-center gap-3 px-8 py-3">
-          <Button
-            kind="quiet"
-            label="Send feedback"
-            onClick={() => {
-              close();
-              startFeedback();
-            }}
-          >
-            Send feedback
-          </Button>
-          <SettingsHelpTrigger onOpen={close} />
-        </div>
-      ) : null}
-    </div>
+    <TeachPage value={pathname}>
+      <TeachReference value={referenceTeaching(pathname)}>
+        <TeachLive value={false}>
+          <div data-tutorial-face="" className="flex flex-col gap-3 pb-4">
+            <div className="flex items-baseline gap-3 px-8 pt-6">
+              <h1 className="t-title face-display text-ink">{name}</h1>
+              <KeyHint>{HELP_CHORD.hotkey}</KeyHint>
+            </div>
+            <Facts pathname={pathname} />
+            <div className="hairline-t mx-8 flex items-center gap-3 pt-3">
+              <Button kind="quiet" label="Send feedback" onClick={() => startFeedback()}>
+                Send feedback
+              </Button>
+              <SettingsHelpTrigger />
+            </div>
+          </div>
+        </TeachLive>
+      </TeachReference>
+    </TeachPage>
   );
 }
-/** One owner renders the one dialog. Pages register their help under the page they teach (TeachPage,
- *  else TeachTarget; "" is the app level); triggers and the chord only ask to open a page. Module
- *  state because the owner (app chrome) is a sibling of the routes, not their provider. */
-const appPage = "";
-type HelpEntry = HelpProps & { reference: readonly Teaching[] };
-/** A stack per page: several triggers can declare one page; an unmount restores the one beneath. */
-const helps = new Map<string, HelpEntry[]>();
-let shown: string | undefined;
-const listeners = new Set<() => void>();
-const publish = () => listeners.forEach((l) => l());
-const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
-const current = () => (shown === undefined ? undefined : helps.get(shown)?.at(-1));
-const showHelp = (page: string) => {
-  if (!helps.get(page)?.length) return false;
-  shown = page;
-  publish();
-  return true;
-};
-/** Mount once: owns the chord and the single Tutorial dialog. */
-export function HelpOwner() {
-  const help = useSyncExternalStore(subscribe, current);
-  const page = shown;
-  useEffect(() => () => (shown = undefined), []);
-  const close = () => {
-    shown = undefined;
-    publish();
-  };
-  useScopeKeys(
-    [
-      {
-        hotkey: HELP_CHORD.hotkey,
-        label: HELP_CHORD.label,
-        callback: () => {
-          // A toggle. The chord teaches the URL's page, then the app; never the focused one: the
-          // composer autofocuses on every route, so focus named Pea where the person meant the tool
-          // (2026-10-26, browser). Another page's trigger (Pea docked) opens its own help by click.
-          if (shown !== undefined) return close();
-          if (!showHelp(window.location.pathname)) showHelp(appPage);
-        },
-        options: { ignoreInputs: false },
-      },
-    ],
-    document.documentElement,
-  );
-  // Focus the page itself, not its first tabbable (a footer button) that would scroll it to the end.
-  const popup = useRef<HTMLDivElement>(null);
-  return (
-    <DialogPrimitive.Root open={!!help} onOpenChange={(next) => next || close()}>
-      <DialogPrimitive.Portal>
-        <DialogPrimitive.Popup
-          ref={popup}
-          initialFocus={popup}
-          className="fixed inset-0 z-modal outline-none"
-        >
-          <div data-surface="page" className="absolute inset-0" onClick={close} />
-          {help ? (
-            <TeachPage value={page || undefined}>
-              <TeachReference value={help.reference}>
-                <TeachLive value={false}>
-                  <HelpBody
-                    docs={help.docs}
-                    name={help.name}
-                    utilities={help.utilities}
-                    chord={page === window.location.pathname || page === appPage}
-                    close={close}
-                  />
-                </TeachLive>
-              </TeachReference>
-            </TeachPage>
-          ) : null}
-        </DialogPrimitive.Popup>
-      </DialogPrimitive.Portal>
-    </DialogPrimitive.Root>
-  );
-}
-/** Registers this page's help with the owner and renders the trigger. The page comes from context, so
- *  a portaled trigger still opens the page that declared it. */
-export function RouteHelpButton({ docs, name, utilities = false }: HelpProps) {
-  const owner = useContext(TeachPage);
-  const target = useContext(TeachTarget);
-  const page = owner ?? target ?? appPage;
-  // The trigger's own reference teaches its page while nothing is measured.
-  const reference = useContext(TeachReference);
-  useEffect(() => {
-    const help = { docs, name, utilities, reference };
-    const stack = [...(helps.get(page) ?? []), help];
-    helps.set(page, stack);
-    publish();
-    return () => {
-      const rest = (helps.get(page) ?? []).filter((entry) => entry !== help);
-      if (rest.length) helps.set(page, rest);
-      else {
-        helps.delete(page);
-        // A page that leaves (Back, a hidden Activity) closes its open Tutorial for good.
-        if (shown === page) shown = undefined;
-      }
-      publish();
-    };
-  }, [page, docs, name, utilities, reference]);
-  // Only the URL's page (or the app fallback, keyed by it) owns the chord, so only it shows the chord.
-  if (page === target || page === appPage)
-    return (
-      <HotkeyCommand
-        bind={false}
-        label={HELP_CHORD.label}
-        word="Tutorial"
-        hotkey={HELP_CHORD.hotkey}
-        reason="how this tool works — its regions and every key bound right now (Alt+/)"
-        invoke={() => void showHelp(page)}
-      />
-    );
-  return (
-    <span className="dl-hotkey-command" data-command-face="responsive">
-      <Button
-        kind="quiet"
-        label={HELP_CHORD.label}
-        reason="how this tool works — its regions and every key bound right now"
-        onClick={() => void showHelp(page)}
-      >
-        <span data-command-word>Tutorial</span>
-      </Button>
-    </span>
-  );
+
+function Facts({ pathname }: { pathname: string }) {
+  return <TutorialWorld facts={useTeaching()} pathname={pathname} />;
 }

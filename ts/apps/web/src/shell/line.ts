@@ -1,34 +1,23 @@
-import type { Move, MoveWay } from "@pe/kit/lang/move";
+import type { Move } from "@pe/kit/lang/move";
 import type { SlotName } from "./sentence";
 
-export const PANEL_PAGES = ["documents", "tutorial", "settings"] as const;
-export type PanelPage = (typeof PANEL_PAGES)[number];
-
 export type LineState = Readonly<{
-  panel: Readonly<{ page: PanelPage; focus: string | null }> | null;
   find: Readonly<{ text: string }> | null;
   picker: SlotName | null;
   refusal: Readonly<{ slot: SlotName; says: string }> | null;
 }>;
-export const LINE_START: LineState = { panel: null, find: null, picker: null, refusal: null };
+export const LINE_START: LineState = { find: null, picker: null, refusal: null };
 
 export type LineEvent =
   | { kind: "slot"; slot: SlotName; refusal: string | null }
   | { kind: "walk"; slot: SlotName }
   | { kind: "close"; slot: SlotName }
   | { kind: "address" }
-  | { kind: "panel"; page: PanelPage; focus?: string | null }
-  | { kind: "desk" | "escape" | "find-close" }
+  | { kind: "escape" | "find-close" }
   | { kind: "find-open"; text?: string };
 
 export function line(state: LineState, event: LineEvent): LineState {
   switch (event.kind) {
-    case "panel":
-      return { ...LINE_START, panel: { page: event.page, focus: event.focus ?? null } };
-    case "desk":
-      return state.panel?.page === "documents"
-        ? LINE_START
-        : line(state, { kind: "panel", page: "documents" });
     case "find-open":
       return { ...state, picker: null, refusal: null, find: { text: event.text ?? "" } };
     case "find-close":
@@ -59,28 +48,9 @@ export function chordOf(
   return key === "." ? "desk" : key === "l" ? "link" : null;
 }
 
-/** The panel opening, changing page or closing is one desk move; its pages fade (`frame/panel.tsx`). */
-function panelMove(
-  from: PanelPage | null,
-  to: PanelPage | null,
-): { move: Move; way: MoveWay } | null {
-  return from === to ? null : { move: "desk", way: to === null ? "back" : "fore" };
-}
-
-/** The page a person sees: the Desk is the first screen at Home. */
-const shownPage = (state: LineState, onTool: boolean): PanelPage | null =>
-  state.panel?.page ?? (onTool ? null : "documents");
-
-/** The move an event makes, whatever sent it (a press, a key, a mark, the find): the panel's
- * axis when the shown page changes, else the find's own move when only the find goes. One rule,
- * so no door changes the panel with no motion. */
-export function lineMove(
-  state: LineState,
-  event: LineEvent,
-  onTool: boolean,
-): { move: Move; way?: MoveWay } | null {
+/** The move an event makes, whatever sent it (a press, a key, a mark): the find's own move when
+ *  the find opens or closes. The desk's moves are the desk's (`frame/desk`). */
+export function lineMove(state: LineState, event: LineEvent): { move: Move } | null {
   const next = line(state, event);
-  const step = panelMove(shownPage(state, onTool), shownPage(next, onTool));
-  if (step) return step;
   return (state.find !== null) !== (next.find !== null) ? { move: "find" } : null;
 }

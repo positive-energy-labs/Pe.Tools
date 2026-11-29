@@ -37,19 +37,6 @@ export type AdmissionTraceMark = {
 
 type RuntimeTraceInput =
   | {
-      readonly kind: "kernel-frame";
-      readonly action: "publish";
-      readonly id: number;
-      readonly version: number;
-    }
-  | {
-      readonly kind: "kernel-frame";
-      readonly action: "dispatch";
-      readonly id: number;
-      readonly version: number;
-      readonly accepted: boolean;
-    }
-  | {
       readonly kind: "shell-commit";
       readonly transfer: ShellTransfer;
       readonly bases: ShellVector;

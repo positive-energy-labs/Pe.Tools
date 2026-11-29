@@ -2,6 +2,7 @@ import path from "node:path";
 import { browserSkillName, renderBrowserGuide } from "@pe/browser/guide";
 import { userRoot } from "@pe/host-contracts/product-paths";
 import { productGuides } from "./guides.generated.ts";
+import { corePeaSkills } from "./core-skills.generated.ts";
 import { renderFamiliesSkill } from "./families-skill.ts";
 
 export interface BundledPeaSkill {
@@ -10,6 +11,7 @@ export interface BundledPeaSkill {
 }
 
 export const bundledPeaSkills: readonly BundledPeaSkill[] = [
+  ...corePeaSkills,
   {
     name: browserSkillName,
     content: renderBrowserGuide("pea browser"),
@@ -28,10 +30,10 @@ This skill makes scratch Pages: drafts under Pages/<slug>/ that only the Page ca
 Bare paths and leading / resolve from the Pod root; ./ and ../ resolve beside the Page's index.html.
 A Page no browser has rendered is reported as untested, with what was and was not checked.
 
-Use pe_do({kind: "page", slug, title, html}) before the final reply when a visual would explain a mechanism, comparison, or calculation. Send a complete self-contained HTML document with inline style and script. The host checks it, captures it, and writes Pages/<slug>/index.html under its product home. Its result includes the canonical Page key, absolute openUrl, and a PNG shown in the conversation. Return its openUrl with a short takeaway; the person already sees the picture. Default to a compact single view for teaching: one diagram or comparison, short labels, and only controls that clarify an assumption. Aim for about 3 KB of HTML for the first visual. Every correction or update resubmits complete HTML through the same Page call with the same slug. Keep that HTML in the turn; never locate, read, or patch a scratch Page's files through a terminal or direct access to the content home. If the call refuses, fix the stated problem and resubmit the HTML.
+Use pe_do({kind: "page", slug, title, html}) before the final reply when a visual would explain a mechanism, geometry, comparison, calculation, or multi-axis decision space. Send a complete self-contained HTML document with inline style and script. The host checks it, captures it, and writes Pages/<slug>/index.html under its product home. Its result includes the canonical Page key, absolute openUrl, and a PNG shown in the conversation. Close chat with a tight 2–4 line caption (openUrl, headline takeaway/what changed, and any open choices)—the person already sees the Page, so never repeat its tables or diagrams in prose. For a one-off visual, keep it compact (~3 KB of HTML). For a multi-turn design, audit, or build, keep ONE living Page on a stable slug and update it in place across turns (evolving geometry, specs, settled decisions, and built state) rather than creating a new slug each turn. Every correction or update resubmits complete HTML through the same Page call with the same slug. Keep that HTML in the turn; never locate, read, or patch a scratch Page's files through a terminal or direct access to the content home. If the call refuses, fix the stated problem and resubmit the HTML.
 
 
-1. For a new explanation, call pe_do with kind page directly. For adapting an existing Page, discover and read its canonical key first. Update a scratch Page by publishing its slug again; the host keeps its shared state and binding.
+1. For a new visual, call pe_do with kind page directly; for an ongoing multi-turn effort, keep updating that effort's single slug in place (the host preserves its shared state and binding). For adapting a prior Page from an earlier session, discover and read its canonical key first.
 2. Inline CSS, JavaScript, and SVG are sufficient. /pages/pe.js and pe.kit are available when the Page needs host state or richer controls. Keep the explanation focused; do not fetch their source for a simple illustration.
 3. For model-backed work, use pe.target(), pe.read(key) and pe.do(key, input, expectedDocument). Capture expectedDocument with pe.documentAct() before a model read or edit preparation. Keep it with the resulting input, and pass it to pe.read(key, input, expectedDocument) when the read must use that exact opening. Keep the host Bind chip. Never choose Revit session/document headers, imitate Pea, or hide a refusal. Binding is required before model reads or actions, not for an assumed-input illustration. The Page must draw without throwing while unbound, or the publish fails. pe.js has five more doors, and this is their whole contract; do not go looking for its source. pe.fetch(url, init) is fetch for a Page's own request to a host API route; the host refuses a browser API request made with plain fetch. pe.find(words, { kind }) answers catalog rows { key, kind, title, description }, ranked as pe_find ranks them. pe.reading(source, run) awaits run() and answers { source, at, rows }: rows is whatever run answered, source is your name for where it came from (the op or script key), at is the time in ms. It saves nothing; fire the reading into the log (step 4) to keep it. pe.picture(elementIds, { expectedDocument }) boxes a 3D view around the elements and answers its image as { url, sha, at, viewId, viewName, registration, marks, notDrawn }; it is a mutation and runs as pe.do does. pe.diff({ script, input, expect, expectedDocument }, parameterNames) runs a script ReadOnly and then for real, and answers what it changed: { elements: [{ id, change, name, category }], rows: [{ id, change, parameter, before, after }] }.
 4. Shared state is one call: const k = await pe.state({ reduce, base, render, describe, local: [] }). The event log is the authority, and every copy of the Page and every agent replays it. The log belongs to this one Page: no pe.js door reads another Page's log, and pe.read, pe.do and pe.script take op and script keys, never a page: key. A Page that shows what another Page shows runs the same op or script by key and keeps its own log. reduce(state, event, meta) gets meta = { origin: "page" | "agent" | "person", seq, at }; render(state) draws; describe(state) returns the markdown an agent reads. k.fire(event) of a shared event returns a Promise: the host keeps the event, then it is reduced with the host's seq and time, so await it or ignore it and never branch on its value. A type listed in local applies at once in this copy only. The events an agent may append are declared once, in the Page's HTML, not in the pe.state call: <script type="application/json" id="pe-agent">{ "<type>": "<one line: what it means and its fields>" }</script>. The host reads that block from the Page file, so you can append before any browser has opened the Page, and an append of any other type is refused with that list. You read a Page with pe_read page:@..., which answers { seq, text, textSeq, agent, events, target }: text is describe's output as of textSeq, and events is the tail (pass after to page back). You append with pe_do page:@... { event }, stamped origin agent.
@@ -49,109 +51,26 @@ pe.state options: { reduce, base, render = () => {}, describe = () => "", local 
     name: "survey-revit-model",
     content: String.raw`---
 name: survey-revit-model
-description: Survey what is open before touching it. Use when the user asks what is in the model, what is open, selected, loaded, visible, or scheduled, asks for an audit or a report, or pastes a Revit problem without an instruction. Reads only; it ends by naming the next move.
+description: Survey what is open or diagnose why something is hidden, missing, or behaving strangely in Revit before touching it. Use when the user asks what is in the model, what is open, selected, loaded, visible, or scheduled, asks for an audit or report, or reports strange Revit behavior. Reads only; ends with evidence and the next move.
 ---
 
 # Survey Revit Model
 
-Writes are off. The product is a map of what is actually there, in the user's words, with the difference between what they believe and what the model says stated first.
+Writes are off. Map what is actually in the live model, in the user's words, leading with any difference between what they expect and what the model shows. For strange behavior, isolate the smallest reproduction (one element, one view) and rule out cheap causes from live state before proposing a fix.
 
 ## Method
 
 1. Restate the question in your own words and name the scope: document, view, level, category, or selection.
 2. Confirm freshness first: which document is active and whether the session is current.
-3. Pace it once wide with the smallest orientation surface (context, catalog, or matrix operations), then zoom into the two or three places that decide the answer.
-4. Every line of the report carries its stake: the operation or script that produced it and the document or view it came from. A plausible count is not a stake.
-5. Broad inventories go to an artifact; the reply carries the findings and the exceptions.
+3. Start wide with the smallest orientation surface (context, catalog, or matrix operations), then zoom into the two or three places that decide the answer.
+4. Anchor every finding to the operation or script that produced it and the document or view it came from. A plausible count is not proof.
+5. Put broad inventories in an artifact; keep the reply focused on findings and exceptions.
 
-A small question gets a one-sentence answer with its stake. A full survey reports scope, evidence used, findings, what was not inspected, artifacts, and the next move: a change to draft, a diagnosis to run, or a decision the user owns.
-`,
-  },
-  {
-    name: "diagnose-revit-behavior",
-    content: String.raw`---
-name: diagnose-revit-behavior
-description: Find the cause of strange Revit behavior before proposing a fix. Use when something is hidden, missing in one view but present in another, different between views, wrong in a linked model, controlled by a template, failing, or slow. Ends with a cause and its evidence; the fix is the user's call.
----
+## Visibility causes to check (cheapest first)
 
-# Diagnose Revit Behavior
+View type and template controls, discipline, detail level and display style, phase and phase filter, design options, worksets, category visibility, view filters and overrides, element hide/isolate, temporary modes, crop/scope/section box, plan view range, plan regions and underlay, link visibility/display mode/linked view/load state, imports and point clouds, graphics settings. View collectors report candidate drawn elements, not pixels on screen—use a view capture when rendered pixels matter.
 
-The model does not lie and cannot be treated. The only product is the cause, from live state, with the evidence that proves it. A fix before the cause is a guess wearing a change.
-
-## Method
-
-1. Build the smallest reproduction: one element, one view, one question the model can answer now.
-2. List the candidate causes and, for each, the inspection that would kill it. Kill the cheap ones first.
-3. Inspect live state before generic Revit advice. Distinguish observed facts from hypotheses in every sentence.
-4. A hang or timeout is a boundary, not a failure: name what it was waiting on.
-
-## Visibility causes to test, cheapest first
-
-View type and template controls, discipline, detail level and display style, phase and phase filter, design options, worksets, category visibility, view filters and overrides, element hide and isolate, temporary modes, crop, scope box, and section box, plan view range, plan regions and underlay, link visibility, display mode, linked view, and load state, imports and point clouds, graphics settings. View collectors report candidate drawn elements, not pixels on screen; use a view capture when the pixels matter.
-
-Report the cause, the evidence that proves it, what would turn it green, and what was not inspected. The user decides the fix. A cause that is one sentence stays one sentence.
-`,
-  },
-  {
-    name: "settle-intent",
-    content: String.raw`---
-name: settle-intent
-description: Interview the user until a change or a Pod is settled enough to act on. Use before any mutation, layout, migration, or Pod build whose targets, standards, or trade-offs the user has not stated, or when the user asks to align, decide, or be pushed back on. Not for facts you can inspect.
----
-
-# Settle Intent
-
-Decisions are the user's; facts are yours. Do not ask a question an inspection could answer, and do not make an engineering choice you could hand to them.
-
-## Method
-
-- Answer their question first if they asked one.
-- Look up the facts in the same round, then ask the whole frontier at once: every open question whose prerequisites are settled, numbered, each with your recommendation, so the user can answer "1. B, 2. yes".
-- Stress the boundary: before it settles, test one scenario that forces it against the current model or project standards, and surface every contradiction.
-- Read back each verdict as you understood it before acting on it.
-- Stop when nothing is left silently assumed and the user confirms. Then name the next move.
-
-Format each question as the title, the question with its choices, and your recommendation on the next line.
-`,
-  },
-  {
-    name: "prove-revit-change",
-    content: String.raw`---
-name: prove-revit-change
-description: Verify a change on the real model before calling it done. Use after any mutation, script, or Pod run, before reporting "done", and whenever the user asks whether something really worked or to be skeptical. Ends with a stamped verdict, never with "should work".
----
-
-# Prove Revit Change
-
-Plausibility is not proof. A successful call proves that the call completed; the model is proven by reading it back.
-
-## Method
-
-1. Write the falsifier first: the read, count, capture, or schedule row that would show the change did not land.
-2. Read it back from the live document, fresh, after the change. A stale snapshot or the request payload is not a readback.
-3. Name the lane: a document readback, a rendered view capture, a schedule value, or a file on disk prove different things. Visual proof is its own lane.
-4. Stamp the verdict: PROVEN with what was read and when, FALSIFIED with what broke, or UNPROVEN with why. Fewer than that is void.
-5. Rank by consequence: one wrong element outranks twenty cosmetic misses.
-
-Report the verdict with its readback. Skipped or failed items and what remains unproven are listed only when there are any.
-`,
-  },
-  {
-    name: "teach-revit-mechanism",
-    content: String.raw`---
-name: teach-revit-mechanism
-description: Teach a Revit or Revit API mechanism the user wants to own. Use when the user asks to learn, understand, or be taught something, or asks the same question a second time. Not for a one-off answer.
----
-
-# Teach Revit Mechanism
-
-The user asked to learn, not to be told. The master corrects the hand and never touches the work.
-
-- Ask one question first if the use is not obvious: what will you do with this? Teach toward that use, in plain words, at their altitude.
-- Hand over one short artifact they keep: the load-bearing fifth, a dense example beside its explanation, the rest linked.
-- Cite primary sources: Revit API docs, observed model behavior, or a script they can rerun. Never teach from lore.
-- Explain by physical shape: document versus view, type versus instance, family versus project, what persists where.
-- Check transfer, not recall: they apply it to their own model before it is done.
+A small question gets a one-sentence answer with its evidence. A full survey or diagnosis reports scope, observed cause/findings, evidence used, what was not inspected, artifacts, and the next move.
 `,
   },
   {
@@ -236,7 +155,7 @@ A built family still owes the checks under Method step 5 before you call it done
 2. Inventory before building, then align on it: every size column is a type; every opening drawn is a connector (supply, return, outside air, each pipe, drain, power); every option is a Yes/No toggle; every clearance zone is a block. A ruling about one axis never removes items on another: "no three-phase" removes electrical variants, not cabinet sizes. Ask.
 3. Parameters: search the parameters service cache for PE_ shared parameters first (PE_G_Dim_*, PE_M_Fan_AirFlow, PE_M_PerfCool_CapacityRated, PE_M_Fan_Filter, PE_E_*). Create a family parameter only when no PE parameter fits, and name it in your report. Sheet dimensions are type parameters.
 4. Clearances: nest the company clearance family (!Mechanical Equipment_Clearance_Rectangular_UH in the PE library, or the one the user names) once per zone, always on. Ask before modeling clearance as plain solids.
-5. Verify after every geometry write: family.look with the family's Yes/No toggles, then read the plan and the connection-side elevation beside the matching page. Check in its census that every inventory connector exists in every type and toggle state. Before calling it done, run family.loadTest and read its warnings, duplicate names, and images. A PROVEN without both is UNPROVEN.
+5. Verify after every geometry write: family.look with the family's Yes/No toggles, then read the plan and the connection-side elevation beside the matching page. Check in its census that every inventory connector exists in every type and toggle state. Before calling it done, run family.loadTest and read its warnings, duplicate names, and images. Do not report the family done until both family.look and family.loadTest pass and you have read their outputs.
 
 ## Gut check first
 
@@ -412,6 +331,10 @@ export const retiredPeaSkillNames: readonly string[] = [
   "author-pe-settings",
   "edit-family",
   "edit-schedule-grid",
+  "settle-intent",
+  "diagnose-revit-behavior",
+  "prove-revit-change",
+  "teach-revit-mechanism",
 ];
 
 /** Codex reads repo skills from `.agents/skills` under its cwd; Claude Code from `.claude/skills`. */

@@ -13,6 +13,8 @@ import {
 } from "@pe/runtime/context";
 import {
   sdkSessionSelectionSchema,
+  routeFacingSchema,
+  type RouteFacing,
   actionControls,
   familiesRouteState,
   routeAddress,
@@ -121,6 +123,7 @@ async function openToolTab(
   route: string,
   read: (instance: unknown) => Promise<Response>,
   target: Target,
+  facing: RouteFacing | undefined,
 ): Promise<
   | { mounted: true; instance: string; mountEpoch: string; revision: number }
   | { mounted: false; outcome: "unmounted"; applied: false; note: string }
@@ -128,7 +131,7 @@ async function openToolTab(
   // The host builds the link from the route's registered identity; this carries only the target.
   const opened = await client.response("view.open", {
     params: { route },
-    body: { thread, ...(target ? { target: target.key } : {}) },
+    body: { thread, ...(target ? { target: target.key } : {}), ...(facing ? { facing } : {}) },
   });
   if (!opened.ok) throw Error(`Could not open ${route}: ${await opened.text()}`);
   const { commandId } = (await opened.json()) as { commandId: string };
@@ -832,16 +835,26 @@ async function dispatch(
         let response: Response;
         if (view[2] === "view") response = await read(payload.instance);
         else {
-          let { instance, mountEpoch, revision, ...rest } = payload;
+          let { instance, mountEpoch, revision, facing: face, ...rest } = payload;
           const supplied = [instance, mountEpoch, revision].filter((value) => value !== undefined);
           if (supplied.length !== 0 && supplied.length !== 3)
             throw Error(
               "Pass instance, mountEpoch, and revision for a mounted view, or omit all three to open the tool.",
             );
+          const facing = face === undefined ? undefined : routeFacingSchema.parse(face);
+          if (facing && instance !== undefined)
+            throw Error("facing opens the tool: omit instance, mountEpoch, and revision.");
           if (instance === undefined) {
             // An explicit open is delivered only to a browser showing this conversation.
             // Acquisition names that command, so an older mounted document cannot satisfy it.
-            const opened = await openToolTab(client, viewThread, route, read, defaultTarget);
+            const opened = await openToolTab(
+              client,
+              viewThread,
+              route,
+              read,
+              defaultTarget,
+              facing,
+            );
             if (!opened.mounted) return { ok: true, target: { session: null }, result: opened };
             ({ instance, mountEpoch, revision } = opened);
           }
@@ -849,7 +862,9 @@ async function dispatch(
           const spec = builtin && routeAddress(builtin).agent;
           let patch = rest as Record<string, string>;
           let refused: string | null = null;
-          if (spec && spec.resolve) {
+          // An open on a face alone sets nothing: the opened view is the answer.
+          const faceOnly = !!facing && !Object.keys(rest).length;
+          if (spec && spec.resolve && !faceOnly) {
             // The view's own facts say which ids exist; a name resolves against them or not at all.
             const lease = (await (await read(instance)).json()) as {
               facts?: Record<string, unknown>;
@@ -860,16 +875,18 @@ async function dispatch(
           }
           response = refused
             ? Response.json({ ok: false, error: refused }, { status: 409 })
-            : await client.response("view.set", {
-                params: { route },
-                body: peRoutes["view.set"].body.parse({
-                  thread: viewThread,
-                  instance,
-                  mountEpoch,
-                  revision,
-                  patch,
-                }),
-              });
+            : faceOnly
+              ? await read(instance)
+              : await client.response("view.set", {
+                  params: { route },
+                  body: peRoutes["view.set"].body.parse({
+                    thread: viewThread,
+                    instance,
+                    mountEpoch,
+                    revision,
+                    patch,
+                  }),
+                });
         }
         const result = (await response.json()) as Record<string, unknown>;
         const context = (result.context ?? {}) as Record<string, unknown>;

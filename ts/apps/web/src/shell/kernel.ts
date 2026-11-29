@@ -23,7 +23,6 @@ import {
 import { applyShellTransfer } from "@pe/runtime/resource-stream";
 import { compareBasis } from "@pe/runtime/basis";
 import { z } from "zod";
-import { emitRuntimeTrace } from "@pe/runtime/trace-port";
 import type { AdmissionPort } from "./admission-port";
 import { createAdmissionPlaceStore } from "./admission-store";
 import { freezePage } from "./freeze-page";
@@ -45,10 +44,6 @@ export type RouteInvocation = Readonly<{ [invocation]: true }>;
 export type PlacePublication = Parameters<typeof useRouteViewBridge>[0] & {
   verbs?: readonly { id: string; label: string; refusal: string | null; open(): void }[];
 };
-type FrameDispatch = Readonly<{ kind: "applied" | "stale" }>;
-
-type ChromeInput = Readonly<{ drawer: boolean; pinned: boolean }>;
-type FrameAct = { kind: "drawer" | "pinned"; value: boolean };
 type NativeBasis = Readonly<{ cut: ShellCut | null; fresh: boolean }>;
 const inventoryKeys = z.object({
   documents: z.array(z.object({ key: documentKeySchema })),
@@ -125,18 +120,7 @@ export function readDraftTarget(pin: string | undefined, machine: Machine | null
   return result.kind === "resolved" ? { kind: "document" as const, key } : null;
 }
 
-/** The kernel only hands out slots: the primary body always, the secondary while a route docks.
- * Their shape, sizes, folds and names are the frame's (`src/frame`). */
-const slotsOf = (hasSecondary: boolean) =>
-  Object.freeze(
-    hasSecondary
-      ? [shellSlot("pane-body", "start" as const), shellSlot("pane-body", "end" as const)]
-      : [shellSlot("pane-body", "start" as const)],
-  );
-
 export type ShellFrame = Readonly<{
-  slots: ReturnType<typeof slotsOf>;
-  chrome: ChromeInput;
   places: readonly ThreadTab[];
   ready: boolean;
   error: string | null;
@@ -154,7 +138,6 @@ export interface FrameHandle {
     pin: string | undefined,
     machine: Machine | null,
   ): DocumentRequest | null;
-  dispatch(view: VersionedFrameView, act: FrameAct): FrameDispatch;
 }
 
 export interface RouteHandle extends AdmissionPort {
@@ -167,7 +150,6 @@ export interface RootHandle {
   offer(cut: ShellCut | null, fresh: boolean): void;
   reach(entry: string): void;
   focus(id: string | null): void;
-  docked(hasSecondary: boolean): void;
   actPlace(act: PlaceAct): Promise<PlaceCommit | Extract<ShellActResult, { kind: "refused" }>>;
   attach(
     key: string,
@@ -185,7 +167,6 @@ export function createShellKernel(options: {
   sendPlace(act: PlaceAct): Promise<ShellActResult>;
   saveFields?(act: Extract<ShellAct, { kind: "write-fields" }>): Promise<ShellActResult>;
 }) {
-  const identity = {};
   const listeners = new Set<() => void>();
   const views = new WeakMap<VersionedFrameView, ShellFrame>();
   const leases = new WeakSet<RouteHandle>();
@@ -203,8 +184,6 @@ export function createShellKernel(options: {
   let focus: string | null = null;
   let ready = false;
   let error: string | null = null;
-  let hasSecondary = false;
-  let chrome: ChromeInput = { drawer: false, pinned: false };
   let current: VersionedFrameView;
   let version = 0;
   let entry: Readonly<{ id: string }> = Object.freeze({ id: "" });
@@ -226,8 +205,6 @@ export function createShellKernel(options: {
     views.set(
       next,
       Object.freeze({
-        slots: slotsOf(hasSecondary),
-        chrome: Object.freeze({ ...chrome }),
         places,
         ready,
         error,
@@ -235,12 +212,6 @@ export function createShellKernel(options: {
         focus,
       }),
     );
-    emitRuntimeTrace(identity, (id) => ({
-      kind: "kernel-frame",
-      action: "publish",
-      id: id(next),
-      version: next.version,
-    }));
     for (const listener of listeners) listener();
     return next;
   }
@@ -260,21 +231,6 @@ export function createShellKernel(options: {
     },
     draftTarget(view, pin, machine) {
       return view === current ? readDraftTarget(pin, machine) : null;
-    },
-    dispatch(view, act) {
-      const accepted = view === current;
-      emitRuntimeTrace(identity, (id) => ({
-        kind: "kernel-frame",
-        action: "dispatch",
-        id: id(view),
-        version: view.version,
-        accepted,
-      }));
-      if (!accepted) return { kind: "stale" };
-      if (chrome[act.kind] === act.value) return { kind: "applied" };
-      chrome = { ...chrome, [act.kind]: act.value };
-      publish();
-      return { kind: "applied" };
     },
   });
 
@@ -355,11 +311,6 @@ export function createShellKernel(options: {
     focus(id) {
       if (focus === id) return;
       focus = id;
-      publish();
-    },
-    docked(next) {
-      if (hasSecondary === next) return;
-      hasSecondary = next;
       publish();
     },
     async actPlace(act) {

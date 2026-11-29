@@ -1,6 +1,13 @@
 import { expect, test } from "vite-plus/test";
 import { pane, split, type LayoutNode } from "@pe/agent-contracts";
-import { COMPACT_WIDTH, hardFloor, solveFrame, type FrameInput } from "./solve";
+import {
+  COMPACT_WIDTH,
+  deskRoom,
+  hardFloor,
+  holdsBeside,
+  solveFrame,
+  type FrameInput,
+} from "./solve";
 
 // ponytail: a seeded loop over a small generator, not fast-check (not installed, and not added).
 function random(seed: number) {
@@ -168,6 +175,21 @@ test("the solve is deterministic and idempotent", () => {
   }
 });
 
+/** The one exception to monotone widening (solve.ts `leafOrder`): a split of rails kept `id` open
+ *  at the narrower width only because a sibling the person would keep could not draw its floor
+ *  there; once it can, it takes the split back. Only the root split is fit-aware. */
+function keptForFit(given: FrameInput, id: string) {
+  const owner = given.tree?.kind === "split" ? given.tree : null;
+  return (
+    !!owner &&
+    owner.children.every((c) => c.kind === "pane") &&
+    owner.children.some((c) => c.kind === "pane" && c.id === id) &&
+    owner.children.some(
+      (c, index) => c.kind === "pane" && c.id !== id && !holdsBeside(owner, index, given.measured),
+    )
+  );
+}
+
 test("widening the viewport never folds a pane that was open", () => {
   for (const seed of seeds) {
     const given = input(seed);
@@ -184,7 +206,7 @@ test("widening the viewport never folds a pane that was open", () => {
     };
     const before = new Set(solveFrame(given).folded);
     for (const id of solveFrame(wider).folded)
-      expect(before.has(id), `seed ${seed} ${id}`).toBe(true);
+      expect(before.has(id) || keptForFit(given, id), `seed ${seed} ${id}`).toBe(true);
   }
 });
 
@@ -379,4 +401,84 @@ test("a press opens the leaf it names, and folds nothing else to do it", () => {
   // stay open.
   expect(solve(896, 809, ["notes"], null)).toEqual(["notes"]);
   expect(solve(896, 809, [], "notes")).toEqual([]);
+});
+
+test("a split of rails keeps a side that fits whenever either side fits", () => {
+  for (let seed = 1; seed <= 400; seed++) {
+    const r = random(seed);
+    const floors = [r.int(80, 900), r.int(80, 900)] as const;
+    const root = split(
+      "root",
+      {
+        axis: "h",
+        sized: r.pick(["start", "end"] as const),
+        size: r.int(100, 600),
+        minSize: floors[1],
+        minOtherSize: floors[0],
+        rails: { start: { title: "a" }, end: { title: "b" } },
+      },
+      pane("a"),
+      pane("b"),
+    );
+    const width = r.int(200, 1200);
+    const solved = solveFrame({
+      tree: root,
+      measured: {
+        viewport: { width, height: 800 },
+        caption: null,
+        minimums: {},
+        rail: 24,
+        gutter: 8,
+      },
+      pose: { sizes: {}, folded: [] },
+      history: { focused: r.chance(0.5) ? r.pick(["a", "b"]) : null, expanded: null },
+    });
+    // The declared floor of each side: `minSize` is the sized side's, `minOtherSize` the other's.
+    const sized = root.kind === "split" && root.sized === "start" ? 0 : 1;
+    const floor = (index: number) => (index === sized ? floors[1] : floors[0]);
+    const fits = (index: number) => floor(index) + 24 + 8 <= width;
+    const kept = ["a", "b"].findIndex((id) => !solved.folded.includes(id));
+    if (fits(0) || fits(1)) expect(fits(kept), `seed ${seed}`).toBe(true);
+  }
+});
+
+test("fit never reopens a side of a rails split that the person folded", () => {
+  for (let seed = 1; seed <= 400; seed++) {
+    const r = random(seed);
+    const root = split(
+      "root",
+      {
+        axis: "h",
+        sized: "end",
+        size: r.int(100, 600),
+        minSize: r.int(80, 900),
+        minOtherSize: r.int(80, 900),
+        rails: { start: { title: "a" }, end: { title: "b" } },
+      },
+      pane("a"),
+      pane("b"),
+    );
+    const folded = r.pick(["a", "b"] as const);
+    const solved = solveFrame({
+      tree: root,
+      measured: {
+        viewport: { width: r.int(200, 1200), height: 800 },
+        caption: null,
+        minimums: {},
+        rail: 24,
+        gutter: 8,
+      },
+      pose: { sizes: {}, folded: [folded] },
+      history: { focused: r.chance(0.5) ? r.pick(["a", "b"]) : null, expanded: null },
+    });
+    expect(solved.folded, `seed ${seed}`).toContain(folded);
+  }
+});
+
+test("the open sidebar pushes only while the tool keeps its comfort and its floor", () => {
+  expect(deskRoom(1036)).toBe("push");
+  expect(deskRoom(992)).toBe("push");
+  expect(deskRoom(991)).toBe("over");
+  expect(deskRoom(696)).toBe("over");
+  expect(deskRoom(1200, 1000)).toBe("over");
 });

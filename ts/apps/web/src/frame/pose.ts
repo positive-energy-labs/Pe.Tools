@@ -53,16 +53,17 @@ function poses() {
   return saved;
 }
 
-function readPose(key: string): Entry {
+/** `initial` is the pose a key declares before the person has chosen one. */
+function readPose(key: string, initial: Pose = NO_POSE): Entry {
   storage();
   let entry = entries.get(key);
-  if (!entry) entries.set(key, (entry = { pose: poses()[key] ?? NO_POSE, history: NO_HISTORY }));
+  if (!entry) entries.set(key, (entry = { pose: poses()[key] ?? initial, history: NO_HISTORY }));
   return entry;
 }
 
 /** Pointer drags, rail presses and focus land here; the solve renders what results. */
-function dispatchPose(key: string, act: GraphFrameAct) {
-  const { pose, history } = readPose(key);
+function dispatchPose(key: string, act: GraphFrameAct, initial?: Pose) {
+  const { pose, history } = readPose(key, initial);
   const folded = new Set(pose.folded);
   if (act.kind === "focus" && history.focused === act.leaf) return;
   if (act.kind === "fold") folded.add(act.leaf);
@@ -111,6 +112,25 @@ function usePose(key: string) {
   return { ...entry, dispatch };
 }
 
+/** One fold the person chose outside any solved tree (the desk's sidebar), with its first-run
+ *  state. Only `set` writes it: no address move and no Pea act does. */
+export function useFold(key: string, leaf: string, initial: boolean) {
+  const start = useMemo<Pose>(
+    () => ({ sizes: {}, folded: initial ? [leaf] : [] }),
+    [leaf, initial],
+  );
+  const { pose } = useSyncExternalStore(
+    subscribe,
+    () => readPose(key, start),
+    () => readPose(key, start),
+  );
+  const set = useCallback(
+    (folded: boolean) => dispatchPose(key, { kind: folded ? "fold" : "expand", leaf }, start),
+    [key, leaf, start],
+  );
+  return { folded: pose.folded.includes(leaf), set };
+}
+
 /** One solved layout host: measure the host, read the pose at `key`, solve the reduced tree. */
 export function useFrameSolve(tree: LayoutNode | null, key: string, caption: Rect | null = null) {
   const host = useRef<HTMLDivElement>(null);
@@ -124,5 +144,12 @@ export function useFrameSolve(tree: LayoutNode | null, key: string, caption: Rec
   // A frame nested in another frame's leaf holds that leaf open only at its own hard floor.
   useReportFloor(useMemo(() => hardFloor(input), [input]));
   useKeepFocus(`${solution.compact}|${solution.folded.join()}`);
-  return { host, solution, dispatch, leaf, viewport: measured.viewport };
+  return {
+    host,
+    solution,
+    dispatch,
+    leaf,
+    viewport: measured.viewport,
+    minimums: measured.minimums,
+  };
 }

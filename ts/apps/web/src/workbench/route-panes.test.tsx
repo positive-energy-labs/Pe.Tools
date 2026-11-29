@@ -7,6 +7,8 @@ import {
   fixtureFence,
 } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { host, seedPlaces, shellTestPorts } from "#/shell/kernel-places.test-support";
+import { OpenOwnerContext } from "#/machine/context";
+import { inertOpenOwner } from "#/machine/open-owner.test-support";
 import { stableFanKey } from "@pe/ducts-web/calc/model";
 import { route as declareRoute, scrollBody } from "@pe/web-kernel/route/typed-route";
 import { module as familiesDeclaration } from "../families/route";
@@ -229,7 +231,9 @@ async function mount(entry = "/pea?thread=T", strict = false, restore = false, v
         {restore && <RestoreShellPage />}
         <ShellNavigation>
           <CommandsProbe />
-          <R4Frame renderRoute={(body) => body}>{null}</R4Frame>
+          <OpenOwnerContext value={inertOpenOwner}>
+            <R4Frame renderRoute={(body) => body}>{null}</R4Frame>
+          </OpenOwnerContext>
         </ShellNavigation>
       </ShellKernelRoot>
     ),
@@ -269,6 +273,8 @@ function pressPlaceId(id: string) {
 }
 
 const tools = () => document.querySelector<HTMLElement>('[data-pane-id="end"]')!;
+/** With no tool up the tools pane is the whole desk, never a folded rail (frame/desk). */
+const deskReach = () => tools().querySelector<HTMLElement>("[data-desk]")?.dataset.reach;
 
 test("the sentence opens the document list, walks to the tool and back, and retargets the Place", async () => {
   const session = "fixture-session";
@@ -323,7 +329,7 @@ test("the dock puts each route control block at the foot of its sheet and draws 
   expect(screen.queryByLabelText("Pea context")).toBeNull();
 });
 
-test("a Place pick expands the tool sheet; a Work press restores its Page without a remount", async () => {
+test("a Place pick puts the tool up off the whole desk; a Work press restores its Page without a remount", async () => {
   await seedPlaces([
     {
       ...ducts,
@@ -334,16 +340,16 @@ test("a Place pick expands the tool sheet; a Work press restores its Page withou
     },
   ]);
   const router = await mount();
-  fireEvent.click(screen.getByRole("button", { name: "Expand tools" }));
+  expect(deskReach()).toBe("whole");
   pressPlaceId(ducts.id);
   await waitFor(() => expect(router.state.location.pathname).toBe("/duct-systems"));
   await waitFor(() => expect(screen.getByText("S1")).toBeTruthy());
-  expect(tools().closest(".hidden")).toBeNull();
+  expect(deskReach()).not.toBe("whole");
   expect(screen.getByRole("button", { name: /^Tool: / })).toBeTruthy();
   expect(mounts).toBe(1);
 
   await act(() => router.navigate({ to: "/pea", search: { thread: "T" } } as never));
-  expect(tools().closest(".hidden")).toBeTruthy();
+  expect(deskReach()).toBe("whole");
   await act(() =>
     shellCommands().work("T", "duct-systems", {
       key: { binding: "workspace", route: "duct-systems", target: null, work: "w1" },
@@ -473,7 +479,7 @@ test("an actual admitted standalone Fans Place enrolls without a chat or native 
   expect(hostEvents.listeners.size).toBe(0);
   const placeId = places()[0]!.id;
   await act(() => router.navigate({ to: "/pea", search: { thread: "T" } } as never));
-  fireEvent.click(screen.getByRole("button", { name: "Expand tools" }));
+  expect(deskReach()).toBe("whole");
   pressPlace("Fans");
   await waitFor(() => expect(router.state.location.pathname).toBe("/fans"));
   expect(router.state.location.search).toMatchObject({ thread: "T", contextRadiusFt: 15 });
@@ -577,7 +583,7 @@ test("an admitted Place keeps its codec bytes through open, switch, bare URL res
   await held();
 });
 
-test("(b)(c) switching conversation lands on /pea collapsed, opens no tool, and leaves Places and their ?target unchanged", async () => {
+test("(b)(c) switching conversation lands on /pea on the whole desk, opens no tool, and leaves Places and their ?target unchanged", async () => {
   const router = await mount("/duct-systems?thread=T&target=C%3A%2FModels%2FOffice.rvt");
   await settle();
   const before = places();
@@ -585,7 +591,7 @@ test("(b)(c) switching conversation lands on /pea collapsed, opens no tool, and 
   await settle();
   expect(router.state.location.pathname).toBe("/pea");
   expect(search(router).target).toBeUndefined();
-  expect(tools().closest(".hidden")).toBeTruthy();
+  expect(deskReach()).toBe("whole");
   expect(places()).toEqual(before);
 });
 
@@ -680,6 +686,56 @@ test("route-view-open: same binding keeps the Page and tags the command; another
   expect(
     (router.state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
   ).toBeUndefined();
+});
+
+test("route-view-open on a face unfolds the tools, shows the Tutorial in front, and the Place's link keeps no face", async () => {
+  const router = await mount("/pea?thread=T");
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Fold tools" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Expand tools" })).toBeTruthy());
+  const base = routeAddress("duct-systems").link(undefined, {
+    target: routeAddress("duct-systems").read(
+      Object.fromEntries(new URL(tabA.link, "http://x").searchParams),
+    ).carry.target,
+  });
+  act(() =>
+    hostEvents.emit({
+      type: "route-view-open",
+      route: "duct-systems",
+      thread: "T",
+      link: base,
+      commandId: "22222222-2222-4222-8222-222222222222",
+      facing: "tutorial",
+    }),
+  );
+  await waitFor(() => expect(shown(router).tab).toBe("aaaaaaaa-0000-4000-8000-00000000000a"));
+  expect(new URLSearchParams(router.state.location.searchStr).get("facing")).toBe("tutorial");
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Expand tools" })).toBeNull());
+  expect(screen.getByRole("button", { name: /^Back to .*\(Alt\+\/\)$/ })).toBeTruthy();
+  expect(places().some((tab) => new URL(tab.link, "http://x").searchParams.has("facing"))).toBe(
+    false,
+  );
+  // A second open of the same Place, then the person folds the tools: Back replays the first
+  // command, which never undoes that fold.
+  act(() =>
+    hostEvents.emit({
+      type: "route-view-open",
+      route: "duct-systems",
+      thread: "T",
+      link: base,
+      commandId: "33333333-3333-4333-8333-333333333333",
+    }),
+  );
+  await waitFor(() =>
+    expect(new URLSearchParams(router.state.location.searchStr).get("facing")).toBeNull(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Fold tools" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Expand tools" })).toBeTruthy());
+  await act(() => router.history.back());
+  await waitFor(() =>
+    expect(new URLSearchParams(router.state.location.searchStr).get("facing")).toBe("tutorial"),
+  );
+  expect(screen.getByRole("button", { name: "Expand tools" })).toBeTruthy();
 });
 
 test("route-view-open with a new binding opens a default Page and borrows no visible target", async () => {
@@ -973,7 +1029,7 @@ test("N-03 typed Fans retains a newly explicit pin when its resolved target is u
     ).searchParams.get("target"),
   ).toBe(pin);
   await act(() => router.navigate({ to: "/$route", params: { route: "pea" } }));
-  fireEvent.click(screen.getByRole("button", { name: "Expand tools" }));
+  expect(deskReach()).toBe("whole");
   pressPlace("Fans");
   await waitFor(() => expect(router.state.location.pathname).toBe("/fans"));
   expect(

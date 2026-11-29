@@ -28,6 +28,7 @@ const config = {
       "apps/host/src/product-executors.generated.ts",
       "apps/web/src/route/tutorial-products.generated.ts",
       "packages/host-contracts/src/generated/native-homes.generated.ts",
+      "packages/mcps/src/pea/core-skills.generated.ts",
       "packages/mcps/src/pea/guides.generated.ts",
       "packages/mcps/src/pea/product-actions.generated.ts",
       "packages/mcps/src/pea/product-catalog.generated.ts",

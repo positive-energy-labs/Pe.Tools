@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   createMemoryHistory,
   createRootRoute,
@@ -13,13 +13,18 @@ import type { BridgeSessionListEntry } from "@pe/host-contracts/operation-types"
 import type { Recents } from "#/machine/open-model";
 import { TooltipProvider } from "@pe/kit/lang/tooltip";
 import { createShellState, type ShellState } from "../../../host/src/shell-state.ts";
-import { OpenOwnerContext, type OpenOwner } from "#/machine/context";
+import { OpenOwnerContext } from "#/machine/context";
+import { inertOpenOwner } from "#/machine/open-owner.test-support";
 import { MACHINE_SEEDS, OBSERVED_ICON } from "#/machine/open-examples";
 import { followNotices } from "#/machine/notice-follow";
+import { DeskDoors } from "#/shell/desk";
 import { ShellLineScope } from "#/shell/line-scope";
+import { SettingsBody } from "#/machine/body";
+import type { GroupKey } from "#/machine/model";
+import { useMachine } from "#/machine/use-machine";
 import { RegisterFind } from "./find";
 import { SentenceLine } from "./line-sentence";
-import { ControlPanel } from "./panel";
+import { Desk, DeskStateContext, useDeskState } from "./desk/desk";
 
 let shell: ShellState;
 let inventory: BridgeSessionListEntry[];
@@ -77,33 +82,12 @@ const row: RegisterRow = {
   delivery: "ask",
 };
 
-const inertOwner: OpenOwner = {
-  subscribe: () => () => {},
-  version: () => 0,
-  busy: () => null,
-  fixture: null,
-  view: {
-    read: () => {
-      throw Error("No open command was used");
-    },
-    setPage: () => {},
-  },
-  readings: {
-    get: () => {
-      throw Error("No open reading was used");
-    },
-    mount: () => () => {},
-  },
-  control: () => {
-    throw Error("No open command was used");
-  },
-};
-
 beforeEach(() => {
   inventory = [];
   recents = {};
   verbs = [];
   machine = MACHINE_SEEDS["no-revit"];
+  vi.stubGlobal("CSS", { escape: (text: string) => text });
   vi.stubGlobal("matchMedia", () => ({
     matches: false,
     addEventListener() {},
@@ -126,18 +110,39 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mount() {
+/** The /settings route's machine section, as that route draws it. */
+function MachineSettings() {
+  const reading = useMachine();
+  const [group, setGroup] = useState<GroupKey | null>();
+  return (
+    <SettingsBody {...reading} shell="web" group={group} onGroup={setGroup} appearance={false} />
+  );
+}
+
+/** The frame's desk with no tool up (navigation is mocked away), so the whole desk is in front. */
+function WholeDesk() {
+  const desk = useDeskState();
+  return (
+    <DeskStateContext value={desk}>
+      <DeskDoors value={desk}>
+        <Desk sheet={null} pane={1000} floor={0} />
+      </DeskDoors>
+    </DeskStateContext>
+  );
+}
+
+function mount(body: ReactNode = <WholeDesk />) {
   const router = createRouter({
     routeTree: createRootRoute(),
     history: createMemoryHistory({ initialEntries: ["/pea"] }),
   });
   return render(
     <RouterContextProvider router={router}>
-      <OpenOwnerContext value={inertOwner}>
+      <OpenOwnerContext value={inertOpenOwner}>
         <TooltipProvider>
           <ShellLineScope compact={false}>
             <SentenceLine />
-            <ControlPanel />
+            {body}
             <RegisterFind />
           </ShellLineScope>
         </TooltipProvider>
@@ -189,8 +194,7 @@ test("Settings counts the running Revit whose documents cannot be picked yet", (
       revit: { ...empty.observation.revit, sessions: [OBSERVED_ICON] },
     },
   };
-  mount();
-  fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+  mount(<MachineSettings />);
   expect(screen.getByText("1 running")).toBeTruthy();
   expect(screen.getByRole("button", { name: /Document: No Revit is connected/ })).toBeTruthy();
 });
@@ -250,7 +254,6 @@ test("the desk keeps one recent row per local document", () => {
     result: { recents: [recent, { ...recent, year: 2026, path: recent.path.toLowerCase() }] },
   };
   mount();
-  chord(".");
   expect(screen.getAllByRole("button", { name: "Open Coordination" })).toHaveLength(1);
 });
 
@@ -264,8 +267,7 @@ test("a delivered tray card remains unread on the Desk until the row is opened",
       shell.project([], { directory: [], rows: [row], delivery: { tray: true, looking: [] } }),
     );
     await waitFor(() => expect(delivered).toHaveBeenCalledExactlyOnceWith(row));
-    chord(".");
-    expect(screen.getByRole("dialog", { name: "Control panel: Desk" })).toBeTruthy();
+    expect(screen.getByRole("complementary", { name: "The desk" })).toBeTruthy();
     expect(screen.getByText("Unread")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: row.what }));
     await waitFor(() => expect(screen.queryByText("Unread")).toBeNull());

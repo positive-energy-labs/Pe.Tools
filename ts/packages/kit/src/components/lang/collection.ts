@@ -103,6 +103,8 @@ export interface Level<T> {
   onPick?: (item: T, context: ReadingContext) => void;
   /** Many picks stay on this rung: the ladder does not advance. */
   multi?: boolean;
+  /** This item has nothing below it: its pick ends the ladder here, as a last-rung pick does. */
+  ends?: (item: T) => boolean;
   /** The items do not depend on the path: a query shows this rung's hits once, not per parent. */
   independent?: boolean;
   /** Present, the rung cannot list yet and says why. */
@@ -332,7 +334,8 @@ export function useCollection<T>(options: CollectionOptions<T>) {
         head: `${rung!.crumb ?? rung!.label} › ${next.label}`,
       });
     else if (levels && query.trim() && level + 1 < levels.length)
-      for (const parent of levelItems)
+      // A parent whose rung ends at it has nothing below it to search.
+      for (const parent of levelItems.filter((item) => !rung?.ends?.(item)))
         pools.push({
           items: levels[level + 1]!.items([...path, parent]),
           path: [...path, parent],
@@ -464,7 +467,7 @@ export function useCollection<T>(options: CollectionOptions<T>) {
     const rung = levels?.[row.level];
     rung?.onPick?.(row.item, { reading: remote });
     if (rung?.multi) return;
-    if (levels && row.level + 1 < levels.length) {
+    if (levels && row.level + 1 < levels.length && !rung?.ends?.(row.item)) {
       // The ladder advances: the pick is a step, not the end.
       setPath([...row.path, row.item]);
       setDepth(row.level + 1);

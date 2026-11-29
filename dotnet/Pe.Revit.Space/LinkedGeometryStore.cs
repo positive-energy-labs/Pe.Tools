@@ -463,9 +463,13 @@ internal sealed class LinkedGeometryStore(string directory, string identity = ""
         this._unavailable = true;
         if (this._pack is not { } pack) return;
         pack.Index.Clear();
-        pack.Stream?.Dispose();
+        // Detach before disposing: a dispose that retries a failed append's flush can throw, and the
+        // pack must already be unregistered so the caller still returns its fresh geometry.
+        var stream = pack.Stream;
         pack.Stream = null;
         if (Open_.TryGetValue(pack.Path, out var open) && open == pack) Open_.Remove(pack.Path);
+        try { stream?.Dispose(); }
+        catch (Exception ex) { Log.Debug(ex, "Linked geometry pack close ignored"); }
     }
 
     /// <summary>A record's key text and worksets, each read by its declared length, unverified. A field past

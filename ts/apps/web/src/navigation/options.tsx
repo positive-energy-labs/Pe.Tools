@@ -83,9 +83,12 @@ function OptionControl({ option }: { option: SettingsOption }) {
 export function SettingsProjection({
   subject,
   quick = false,
+  appearance = true,
 }: {
   subject?: string;
   quick?: boolean;
+  /** A tool's own settings face leaves the app's appearance to the app's settings. */
+  appearance?: boolean;
 }) {
   useThemeMode();
   const host = useSurfaceHost();
@@ -105,7 +108,7 @@ export function SettingsProjection({
   );
   return (
     <div className="flex flex-col gap-3" data-settings-projection={quick ? "quick" : "full"}>
-      {appearanceOptions.filter(eligible).map((option) => (
+      {(appearance ? appearanceOptions : []).filter(eligible).map((option) => (
         <OptionControl key={option.id} option={option} />
       ))}
       {globalSections.map((section) => (
