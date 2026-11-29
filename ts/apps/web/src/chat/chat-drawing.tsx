@@ -21,6 +21,7 @@ import { useEnvironmentAccess } from "#/host/environment-state";
 import { useSurfaceHost } from "#/navigation/surface-host";
 import { RegisterTray } from "#/frame/register-rows";
 import { useThreadPresence } from "#/machine/os-notices";
+import { PeaComposerSlot } from "#/machine/pea-setup";
 import "#/workbench/lens.css";
 import "./chat-shell.css";
 
@@ -180,18 +181,20 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
           ) : null}
         </div>
         <div data-chat-composer="">
-          <ComposerDrawing
-            key={ref ? `session:${ref}` : "local:new"}
-            composer={composer}
-            handle={ctx}
-            session={session}
-            messages={switching ? undefined : messages}
-            remote={remote}
-            draft={!ref}
-            openSession={open}
-            target={typeof target === "string" ? target : undefined}
-            prompt={typeof prompt === "string" ? prompt : undefined}
-          />
+          <PeaComposerSlot remote={remote}>
+            <ComposerDrawing
+              key={ref ? `session:${ref}` : "local:new"}
+              composer={composer}
+              handle={ctx}
+              session={session}
+              messages={switching ? undefined : messages}
+              remote={remote}
+              draft={!ref}
+              openSession={open}
+              target={typeof target === "string" ? target : undefined}
+              prompt={typeof prompt === "string" ? prompt : undefined}
+            />
+          </PeaComposerSlot>
         </div>
       </div>
     </div>

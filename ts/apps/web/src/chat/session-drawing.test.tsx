@@ -187,10 +187,25 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
   door.mockImplementation(async (id: string, { body }) => {
     if (id === "agent-settings.get")
       return {
+        spec: { source: { tag: "fixture", commit: "fixture" }, general: [], drivers: [] },
+        values: {},
+        instances: [],
         providers: [
           {
             id: alternate.instanceId,
+            driver: "codex",
+            label: "Codex",
+            displayName: "Other instance",
             mark: "codex",
+            enabled: true,
+            installed: true,
+            status: "Ready",
+            canSignIn: true,
+            canSignOut: false,
+            canInstall: false,
+            canUpdate: false,
+            values: {},
+            environment: [],
             inference: {
               credential: "firm-key",
               gateway: "https://gw.firm.example",

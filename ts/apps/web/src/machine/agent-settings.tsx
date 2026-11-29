@@ -1,61 +1,216 @@
-import { useEffect, useRef, useState } from "react";
-import type { AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { peClient } from "#/host/pe-client";
+import { peReadings } from "#/host/resource-stream";
 import { ProviderSettings } from "./provider-settings";
-export function MachineAgentSettings({ stale, remote }: { stale: boolean; remote: boolean }) {
-  const [snapshot, setSnapshot] = useState<AgentSettingsSnapshot | null>();
-  const [error, setError] = useState(false);
-  const revision = useRef(0);
-  const saving = useRef(false);
+import { needsAgentSettingsPolling, type OfferedModel } from "./provider-model";
+
+export interface AgentSettingsState {
+  readonly snapshot: AgentSettingsSnapshot | null | undefined;
+  readonly error: boolean;
+}
+
+const POLL_MS = 1500;
+const MODELS_REQUEST = { kind: "agent-models" } as const;
+
+let current: AgentSettingsState = { snapshot: undefined, error: false };
+let revision = 0;
+let saving = false;
+let subscribers = 0;
+let inflight: AbortController | undefined;
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+let unsubscribeModels: (() => void) | undefined;
+let listeningFocus = false;
+const listeners = new Set<() => void>();
+
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+function clearTimer() {
+  if (pollTimer !== undefined) {
+    clearTimeout(pollTimer);
+    pollTimer = undefined;
+  }
+}
+
+function schedulePoll() {
+  clearTimer();
+  if (subscribers === 0) return;
+  if (!needsAgentSettingsPolling(current.snapshot, current.error)) return;
+  pollTimer = setTimeout(() => {
+    pollTimer = undefined;
+    void fetchAgentSettings();
+  }, POLL_MS);
+}
+
+export async function fetchAgentSettings(): Promise<AgentSettingsSnapshot | null | undefined> {
+  if (saving) return current.snapshot;
+  inflight?.abort();
+  const controller = new AbortController();
+  inflight = controller;
+  const observed = revision;
+  try {
+    const next = await peClient.call("agent-settings.get", {}, { signal: controller.signal });
+    if (!controller.signal.aborted && revision === observed) {
+      current = { snapshot: next, error: false };
+      emit();
+    }
+    return current.snapshot;
+  } catch {
+    if (!controller.signal.aborted && revision === observed) {
+      current = { ...current, error: true };
+      emit();
+    }
+    return current.snapshot;
+  } finally {
+    if (inflight === controller) inflight = undefined;
+    schedulePoll();
+  }
+}
+
+export async function applyAgentSettingsAct(
+  body: AgentSettingsAct,
+): Promise<AgentSettingsSnapshot> {
+  saving = true;
+  revision += 1;
+  clearTimer();
+  inflight?.abort();
+  try {
+    const next = await peClient.call("agent-settings.act", { body });
+    current = { snapshot: next, error: false };
+    emit();
+    return next;
+  } finally {
+    saving = false;
+    schedulePoll();
+  }
+}
+
+function onWindowFocus() {
+  if (subscribers > 0 && document.visibilityState !== "hidden") {
+    void fetchAgentSettings();
+  }
+}
+
+function attachSharedTransport() {
+  if (!unsubscribeModels) {
+    let seenFirst = false;
+    unsubscribeModels = peReadings.subscribe(MODELS_REQUEST, (frame) => {
+      if (frame.kind !== "snapshot") return;
+      // The initial mount already issues a direct read; subsequent model stream updates (sidecar
+      // recycle, gateway model changes, provider install completion) trigger an immediate refresh.
+      if (!seenFirst) {
+        seenFirst = true;
+        return;
+      }
+      void fetchAgentSettings();
+    });
+  }
+  if (!listeningFocus && typeof window !== "undefined") {
+    listeningFocus = true;
+    window.addEventListener("focus", onWindowFocus);
+    document.addEventListener("visibilitychange", onWindowFocus);
+  }
+  void fetchAgentSettings();
+}
+
+function detachSharedTransport() {
+  clearTimer();
+  inflight?.abort();
+  inflight = undefined;
+  unsubscribeModels?.();
+  unsubscribeModels = undefined;
+  if (listeningFocus && typeof window !== "undefined") {
+    listeningFocus = false;
+    window.removeEventListener("focus", onWindowFocus);
+    document.removeEventListener("visibilitychange", onWindowFocus);
+  }
+}
+
+function subscribeStore(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+const getStoreSnapshot = () => current;
+
+/** Reset shared state between isolated jsdom tests. */
+export function resetAgentSettingsStoreForTests() {
+  detachSharedTransport();
+  current = { snapshot: undefined, error: false };
+  revision = 0;
+  saving = false;
+  subscribers = 0;
+}
+
+/**
+ * Shared agent-settings reading across Settings header, Settings body, and Chat setup.
+ * Event-driven via the `agent-models` SSE stream plus window focus; polls at 1.5 s only while an
+ * install, sign-in, update, or pending route change is in flight.
+ */
+export function useAgentSettings(remote: boolean) {
+  const state = useSyncExternalStore(subscribeStore, getStoreSnapshot, getStoreSnapshot);
   useEffect(() => {
     if (!remote) return;
-    const request = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const read = async () => {
-      const observed = revision.current;
-      try {
-        if (saving.current) return;
-        const next = await peClient.call("agent-settings.get", {}, { signal: request.signal });
-        if (!request.signal.aborted && revision.current === observed) {
-          setSnapshot(next);
-          setError(false);
-        }
-      } catch {
-        if (!request.signal.aborted && revision.current === observed) setError(true);
-      } finally {
-        if (!request.signal.aborted) timer = setTimeout(() => void read(), 1500);
-      }
-    };
-    void read();
+    subscribers += 1;
+    if (subscribers === 1) attachSharedTransport();
+    else void fetchAgentSettings();
     return () => {
-      request.abort();
-      clearTimeout(timer);
+      subscribers = Math.max(0, subscribers - 1);
+      if (subscribers === 0) detachSharedTransport();
     };
   }, [remote]);
+
+  const apply = useCallback((body: AgentSettingsAct) => applyAgentSettingsAct(body), []);
+
+  const refresh = useCallback(() => fetchAgentSettings(), []);
+
+  return {
+    snapshot: remote ? state.snapshot : undefined,
+    error: remote ? state.error : false,
+    apply,
+    refresh,
+  };
+}
+
+export function MachineAgentSettings({
+  stale,
+  remote,
+  models,
+  initialProviderId,
+}: {
+  stale: boolean;
+  remote: boolean;
+  models?: readonly OfferedModel[];
+  initialProviderId?: string;
+}) {
+  const { snapshot, error, apply } = useAgentSettings(remote);
   if (!remote) return <OutcomeLine kind="refused" label="Agent settings require the host" />;
-  if (!snapshot)
+  if (!snapshot) {
     return error || snapshot === null ? (
       <OutcomeLine kind="error" label="Agent settings unavailable" />
     ) : (
       <OutcomeLine kind="busy" label="Reading agent settings" />
     );
+  }
   return (
-    <>
-      {error ? <OutcomeLine kind="error" label="Waiting for current provider status" /> : null}
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="min-h-(--item-h) flex items-center">
+        {error ? <OutcomeLine kind="error" label="Waiting for current provider status" /> : null}
+      </div>
       <ProviderSettings
         snapshot={snapshot}
         disabled={stale || error}
-        apply={async (body) => {
-          saving.current = true;
-          revision.current += 1;
-          try {
-            setSnapshot(await peClient.call("agent-settings.act", { body }));
-          } finally {
-            saving.current = false;
-          }
+        models={models}
+        initialProviderId={initialProviderId}
+        apply={async (act) => {
+          await apply(act);
         }}
       />
-    </>
+    </div>
   );
 }
