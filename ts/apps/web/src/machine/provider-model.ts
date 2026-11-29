@@ -81,7 +81,7 @@ export function visibleProviders(snapshot: AgentSettingsSnapshot): readonly Prov
   return providers.filter((provider) => !(provider.id === BUILTIN_CLAUDE_ID && !provider.enabled));
 }
 
-export function hasRunnableCredential(provider: ProviderReading): boolean {
+function hasRunnableCredential(provider: ProviderReading): boolean {
   if (provider.inference) {
     return provider.inference.credential !== "none" && !provider.inference.modelUnavailableReason;
   }
@@ -90,10 +90,7 @@ export function hasRunnableCredential(provider: ProviderReading): boolean {
   );
 }
 
-export function hasOfferedModel(
-  provider: ProviderReading,
-  models?: readonly OfferedModel[],
-): boolean {
+function hasOfferedModel(provider: ProviderReading, models?: readonly OfferedModel[]): boolean {
   if (models !== undefined) {
     return models.some((row) => row.instanceId === provider.id && row.enabled);
   }
@@ -164,7 +161,7 @@ export function providerStateBadge(
   return { text: (provider.status ?? "check required").toLowerCase(), tone: "caution" };
 }
 
-export function credentialLabel(provider: ProviderReading): string {
+function credentialLabel(provider: ProviderReading): string {
   if (!provider.inference) return "Own environment";
   switch (provider.inference.credential) {
     case "subscription":
@@ -189,7 +186,7 @@ export function credentialAndRouteSummary(provider: ProviderReading): string {
   return `${cred}, ${route}`;
 }
 
-export function gatewayKeyStatus(
+function gatewayKeyStatus(
   gateway: string,
   reading: AgentSettingsSnapshot["gatewayModels"],
 ): string {

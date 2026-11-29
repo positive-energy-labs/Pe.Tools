@@ -31,7 +31,7 @@ const lockRefusal = (locked: boolean) =>
 const formValue = (event: FormEvent<HTMLFormElement>, name: string) =>
   String(new FormData(event.currentTarget).get(name) ?? "");
 
-export function providerStatusText(provider: ProviderReading) {
+function providerStatusText(provider: ProviderReading) {
   return [provider.status, provider.enabled && provider.account ? provider.account : undefined]
     .filter(Boolean)
     .join(" · ");
@@ -346,7 +346,7 @@ export function ProviderSignInFlow({
   );
 }
 
-export function ProviderEnvironmentRow({
+function ProviderEnvironmentRow({
   provider,
   variable,
   save,

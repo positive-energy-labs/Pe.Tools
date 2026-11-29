@@ -20,7 +20,7 @@ export function useOfferedModels(remote: boolean): readonly OfferedModel[] | und
   return decoded._tag === "Some" ? decoded.value.models : undefined;
 }
 
-export interface AgentSettingsState {
+interface AgentSettingsState {
   readonly snapshot: AgentSettingsSnapshot | null | undefined;
   readonly error: boolean;
 }
@@ -59,7 +59,7 @@ function schedulePoll() {
   }, POLL_MS);
 }
 
-export async function fetchAgentSettings(): Promise<AgentSettingsSnapshot | null | undefined> {
+async function fetchAgentSettings(): Promise<AgentSettingsSnapshot | null | undefined> {
   if (saving) return current.snapshot;
   inflight?.abort();
   const controller = new AbortController();
@@ -84,9 +84,7 @@ export async function fetchAgentSettings(): Promise<AgentSettingsSnapshot | null
   }
 }
 
-export async function applyAgentSettingsAct(
-  body: AgentSettingsAct,
-): Promise<AgentSettingsSnapshot> {
+async function applyAgentSettingsAct(body: AgentSettingsAct): Promise<AgentSettingsSnapshot> {
   saving = true;
   revision += 1;
   clearTimer();

@@ -127,7 +127,7 @@ export function ProviderSettings({
               </FactChip>
             }
           >
-            <div className="hairline-rows" role="list" aria-label="Engines">
+            <div className="hairline-rows" role="group" aria-label="Engines">
               {rows.map((row) => {
                 const badge = providerStateBadge(row, models);
                 const facts = [row.version, row.enabled && row.account ? row.account : null].filter(
@@ -138,7 +138,7 @@ export function ProviderSettings({
                   setError(undefined);
                 };
                 return (
-                  <div key={row.id} role="listitem">
+                  <div key={row.id}>
                     <Row
                       lines={2}
                       role="button"

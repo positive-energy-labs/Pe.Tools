@@ -15,7 +15,7 @@ import {
 
 export type SetupPath = "gateway" | "subscription" | "personal-key";
 export type SetupStepId = "route" | "install" | "credential" | "tools" | "check";
-export type SetupStepState = "queued" | "busy" | "receipt" | "error";
+type SetupStepState = "queued" | "busy" | "receipt" | "error";
 
 export type SetupStepStatus = {
   readonly id: SetupStepId;

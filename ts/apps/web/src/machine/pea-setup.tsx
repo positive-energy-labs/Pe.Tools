@@ -332,7 +332,7 @@ export function PeaSetupFrame({
             </>
           }
         >
-          <div className="hairline-rows" role="list" aria-label="Setup steps">
+          <div className="hairline-rows" role="group" aria-label="Setup steps">
             {steps.map((step) => {
               const field =
                 step.id === "route" && isGateway && !gateway.firm ? (
@@ -356,7 +356,7 @@ export function PeaSetupFrame({
                   />
                 ) : undefined;
               return (
-                <div key={step.id} role="listitem">
+                <div key={step.id}>
                   <Row
                     lead={<StepMark state={step.state} />}
                     label={step.label}

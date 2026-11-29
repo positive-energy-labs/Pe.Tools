@@ -9,6 +9,11 @@ import { Schema } from "effect";
 import generated from "../../../host/src/engine/agent-settings.generated.json";
 import { AgentSettingsForm } from "./settings-fields";
 import { ProviderSettings } from "./provider-settings";
+import {
+  ProviderAccountSection,
+  ProviderEnvironmentSection,
+  ProviderSetupSection,
+} from "./provider-parts";
 
 afterEach(cleanup);
 
@@ -188,4 +193,36 @@ test("compact picker hides raw driver fields at first glance and opens engine de
   fireEvent.click(view.getByRole("button", { name: "All providers" }));
   expect(view.queryByLabelText("API key")).toBeNull();
   expect(view.getByText("Own environment")).toBeTruthy();
+});
+
+test("reusable setup, account, and environment parts work standalone for another surface", async () => {
+  const save = vi.fn(async () => true);
+  const provider = {
+    id: "codex",
+    driver: "codex",
+    label: "Codex",
+    displayName: "Codex",
+    mark: "codex" as const,
+    enabled: true,
+    installed: false,
+    status: "Runtime unavailable",
+    canInstall: true,
+    canUpdate: false,
+    canSignIn: true,
+    canSignOut: false,
+    values: {},
+    environment: [],
+  };
+  const view = render(
+    <div>
+      <ProviderSetupSection provider={provider} save={save} locked={false} />
+      <ProviderAccountSection provider={provider} save={save} locked={false} />
+      <ProviderEnvironmentSection provider={provider} save={save} locked={false} />
+    </div>,
+  );
+  fireEvent.click(view.getByRole("button", { name: "Install runtime" }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ kind: "install", instanceId: "codex" }));
+  fireEvent.click(view.getByRole("button", { name: "Sign in" }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith({ kind: "sign-in", instanceId: "codex" }));
+  expect(view.getByLabelText("Variable name")).toBeTruthy();
 });
