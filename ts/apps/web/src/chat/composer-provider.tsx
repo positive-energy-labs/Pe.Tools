@@ -236,15 +236,17 @@ export function ProviderControl({
       : !row.enabled
         ? "This provider is unavailable"
         : undefined;
+  // A trait is picked against a ready catalog only, and the payload keeps only options the model
+  // still offers: the host refuses a whole change that carries one it no longer knows.
+  const traitRefusal = !selected ? undefined : refusal(selected);
+  const offered = new Set(selected?.traits?.map(({ id }) => id));
+  const kept = (current?.options ?? []).filter(({ id }) => offered.has(id));
   const pickTrait = (trait: ModelTrait, value: string | boolean) => {
-    if (!selected) return;
+    if (!selected || traitRefusal) return;
     onPick({
       instanceId: selected.instanceId,
       model: selected.model,
-      options: [
-        ...(current?.options ?? []).filter(({ id }) => id !== trait.id),
-        { id: trait.id, value },
-      ],
+      options: [...kept.filter(({ id }) => id !== trait.id), { id: trait.id, value }],
     });
   };
   const levels: Level<Hit>[] = [
@@ -373,11 +375,26 @@ export function ProviderControl({
             <ProviderMark harness={markOf(hit.instanceId)} aria-hidden />
           ) : undefined,
         label: hit.label,
-        refusal: hit.rung === "model" ? refusal(hit.row) : undefined,
+        refusal:
+          hit.rung === "model" ? refusal(hit.row) : hit.rung === "trait" ? traitRefusal : undefined,
       })}
       footer={(level) =>
         level >= PICKER_RUNG.reasoning ? (
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-1">
+            <Button
+              label="Use the model's defaults"
+              refusal={
+                !selected
+                  ? "Choose a model first"
+                  : (traitRefusal ??
+                    (current?.options?.length ? undefined : "Already the defaults"))
+              }
+              onClick={() =>
+                selected && onPick({ instanceId: selected.instanceId, model: selected.model })
+              }
+            >
+              Defaults
+            </Button>
             <Button label="Close the picker" onClick={() => onOpenChange(false)}>
               Done
             </Button>

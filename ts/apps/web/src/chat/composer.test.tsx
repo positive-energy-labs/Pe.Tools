@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The composer drawn alone over the real draft controller: a seeded draft, a session that may be
 // running, and a catalog. Each test is one review finding (2026-11-29) held shut.
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { RegistryContext } from "@effect/atom-react";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -53,14 +53,18 @@ function mount({
   catalog = CATALOG,
   engine = [],
   providers = [],
-  model = instance,
+  model = instance as {
+    instanceId: string;
+    model: string;
+    options?: { id: string; value: string }[];
+  },
 }: {
   draft?: MessageDraft;
   busy?: boolean;
   catalog?: AgentModels;
   engine?: ComposerCommands;
   providers?: unknown[];
-  model?: { instanceId: string; model: string };
+  model?: { instanceId: string; model: string; options?: { id: string; value: string }[] };
 } = {}) {
   vi.stubGlobal(
     "ResizeObserver",
@@ -70,9 +74,13 @@ function mount({
       unobserve() {}
     },
   );
+  const catalogs = new Set<(frame: { kind: "stale"; key: string }) => void>();
   vi.spyOn(peReadings, "subscribe").mockImplementation((request, accept) => {
     const at = readingKey(request);
-    if (request.kind === "agent-models") accept({ key: at, kind: "snapshot", value: catalog });
+    if (request.kind === "agent-models") {
+      accept({ key: at, kind: "snapshot", value: catalog });
+      catalogs.add(accept);
+    }
     if (request.kind === "agent-composer-commands")
       accept({ key: at, kind: "snapshot", value: engine });
     return () => {};
@@ -130,7 +138,11 @@ function mount({
     </RegistryContext.Provider>,
   );
   const message = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
-  return { agent, message, editor: () => controller.view(key, false).editor, registry };
+  const staleCatalog = () => {
+    const at = readingKey({ kind: "agent-models" });
+    act(() => catalogs.forEach((accept) => accept({ kind: "stale", key: at })));
+  };
+  return { agent, message, staleCatalog, editor: () => controller.view(key, false).editor };
 }
 
 test("a status prefill never costs the draft: only composer commands are offered over it", async () => {
@@ -210,4 +222,55 @@ test("a running turn's Stop stops it under a status word's prefill", async () =>
   await waitFor(() => expect(message.value).toBe("/context"));
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   await waitFor(() => expect(agent.cancel).toHaveBeenCalled());
+});
+
+test("a trait is picked on a ready catalog only, drops options the model no longer offers, and returns to defaults", async () => {
+  const effort = {
+    kind: "select" as const,
+    id: "effort",
+    label: "Effort",
+    defaultValue: "low",
+    choices: [
+      { id: "low", label: "Low" },
+      { id: "high", label: "High" },
+    ],
+  };
+  const { agent, message, staleCatalog } = mount({
+    catalog: {
+      defaultModel: instance,
+      models: [
+        { ...instance, provider: "First", label: "First model", enabled: true, traits: [effort] },
+      ],
+    },
+    model: {
+      ...instance,
+      options: [
+        { id: "effort", value: "high" },
+        { id: "retired", value: "x" },
+      ],
+    },
+  });
+  fireEvent.change(message, { target: { value: "/reasoning" } });
+  fireEvent.click(await screen.findByRole("option", { name: /^\/reasoning/ }));
+  fireEvent.click(await screen.findByRole("option", { name: "Low" }));
+  await waitFor(() =>
+    expect(agent.setModel).toHaveBeenLastCalledWith(
+      expect.objectContaining({ ...instance, options: [{ id: "effort", value: "low" }] }),
+    ),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Use the model's defaults" }));
+  await waitFor(() =>
+    expect(agent.setModel).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ options: expect.anything() }),
+    ),
+  );
+  const calls = agent.setModel.mock.calls.length;
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  staleCatalog();
+  fireEvent.change(message, { target: { value: "/reasoning" } });
+  fireEvent.click(await screen.findByRole("option", { name: /^\/reasoning/ }));
+  const low = await screen.findByRole("option", { name: "Low" });
+  await waitFor(() => expect(low.getAttribute("aria-disabled")).toBe("true"));
+  fireEvent.click(low);
+  expect(agent.setModel.mock.calls.length).toBe(calls);
 });
