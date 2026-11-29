@@ -4,10 +4,12 @@ import type {
   ProviderReading,
 } from "@pe/agent-contracts/agent-settings";
 import {
+  canonicalGatewayUrl,
   gatewayHost,
   isProviderInstalling,
   isProviderReady,
   isProviderSigningIn,
+  parseSetupGatewayUrl,
   readGatewayState,
   visibleProviders,
   type OfferedModel,
@@ -81,8 +83,27 @@ export function engineDisplayName(snapshot: AgentSettingsSnapshot, instanceId: s
   );
 }
 
-function normalizeUrlInput(raw: string): string {
-  return raw.trim().replace(/\/+$/, "");
+function canonicalOverride(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "direct") return trimmed;
+  return canonicalGatewayUrl(trimmed) ?? trimmed;
+}
+
+function hasGatewayModelsFor(snapshot: AgentSettingsSnapshot, canonicalTarget: string): boolean {
+  const reading = snapshot.gatewayModels;
+  if (!reading || reading.models.length === 0) return false;
+  return canonicalGatewayUrl(reading.gateway) === canonicalTarget;
+}
+
+function isRouteVerified(
+  snapshot: AgentSettingsSnapshot,
+  instanceId: string,
+  canonicalTarget: string,
+): boolean {
+  const provider = findProvider(snapshot, instanceId);
+  if (!provider?.inference?.gateway || provider.inference.pending) return false;
+  if (canonicalGatewayUrl(provider.inference.gateway) !== canonicalTarget) return false;
+  return hasGatewayModelsFor(snapshot, canonicalTarget);
 }
 
 function installFact(provider: ProviderReading | undefined): string | null {
@@ -124,18 +145,20 @@ export function buildInitialSteps(
   const provider = findProvider(snapshot, config.instanceId);
   const name = engineDisplayName(snapshot, config.instanceId);
   const gateway = readGatewayState(snapshot);
-  const targetGateway = normalizeUrlInput(config.gatewayUrl || gateway.configured);
+  const rawGateway = config.gatewayUrl || gateway.configured;
+  const targetGateway = parseSetupGatewayUrl(rawGateway);
   const installed = Boolean(provider?.enabled && provider.installed === true);
   const ready = Boolean(provider && isProviderReady(provider, models));
 
   if (config.path === "gateway") {
     const appliedMatch = Boolean(
+      targetGateway && isRouteVerified(snapshot, config.instanceId, targetGateway),
+    );
+    const hasTools = Boolean(
       targetGateway &&
       provider?.inference?.gateway &&
-      normalizeUrlInput(provider.inference.gateway) === targetGateway &&
-      !provider.inference.pending,
+      canonicalGatewayUrl(provider.inference.gateway) === targetGateway,
     );
-    const hasTools = Boolean(provider?.inference?.gateway);
     return [
       {
         id: "route",
@@ -297,30 +320,77 @@ export async function runSetupSteps(
     return { cancelled: true };
   };
 
-  const gateway = readGatewayState(snapshot);
-  const targetGateway = normalizeUrlInput(config.gatewayUrl || gateway.configured);
+  const initialGateway = readGatewayState(initialSnapshot);
+  const drawnOverride = canonicalOverride(initialGateway.override);
+  const targetGateway = parseSetupGatewayUrl(config.gatewayUrl || initialGateway.configured);
 
   for (const step of steps) {
     if (deps.signal.aborted) return { ok: false, cancelled: true };
 
     if (step.id === "route") {
       if (!targetGateway) {
-        return fail("route", "Enter a gateway URL.");
+        return fail("route", "Enter a full https:// gateway address.");
       }
-      const provider = findProvider(snapshot, config.instanceId);
-      const alreadyApplied =
-        provider?.inference?.gateway &&
-        normalizeUrlInput(provider.inference.gateway) === targetGateway &&
-        !provider.inference.pending;
-      if (alreadyApplied) {
+      if (isRouteVerified(snapshot, config.instanceId, targetGateway)) {
         updateStep("route", "receipt", gatewayHost(targetGateway));
         continue;
       }
 
       updateStep("route", "busy", gatewayHost(targetGateway));
+
+      // Re-read before writing so a stale tab cannot overwrite a newer override from another window.
+      let freshSnapshot: AgentSettingsSnapshot | null | undefined;
+      try {
+        freshSnapshot = await deps.read();
+      } catch (caught) {
+        if (deps.signal.aborted) return { ok: false, cancelled: true };
+        return fail("route", errorMessage(caught, "Could not read current gateway setting."));
+      }
+      if (deps.signal.aborted) return { ok: false, cancelled: true };
+      if (freshSnapshot) snapshot = freshSnapshot;
+
+      const freshGateway = readGatewayState(snapshot);
+      const freshOverride = canonicalOverride(freshGateway.override);
+      if (freshOverride !== drawnOverride) {
+        return fail(
+          "route",
+          "Gateway override changed in another window. Review the current setting and try again.",
+        );
+      }
+
+      if (isRouteVerified(snapshot, config.instanceId, targetGateway)) {
+        updateStep("route", "receipt", gatewayHost(targetGateway));
+        continue;
+      }
+
+      const previousOverride = freshGateway.override;
       const needsWrite =
-        normalizeUrlInput(gateway.configured) !== targetGateway || gateway.override === "direct";
+        canonicalGatewayUrl(freshGateway.configured) !== targetGateway ||
+        freshGateway.override === "direct";
+      let wroteGateway: string | null = null;
+
+      const rollbackGatewayIfUnchanged = async () => {
+        if (wroteGateway === null) return;
+        try {
+          const latest = await deps.read();
+          const currentOverride = latest
+            ? canonicalOverride(readGatewayState(latest).override)
+            : null;
+          if (currentOverride === wroteGateway) {
+            const restored = await deps.act({
+              kind: "field",
+              path: ["inferenceGateway"],
+              value: previousOverride,
+            });
+            snapshot = restored;
+          }
+        } catch {
+          // Best-effort rollback so the original failure or cancel is not masked.
+        }
+      };
+
       if (needsWrite) {
+        wroteGateway = targetGateway;
         try {
           snapshot = await deps.act({
             kind: "field",
@@ -328,6 +398,11 @@ export async function runSetupSteps(
             value: targetGateway,
           });
         } catch (caught) {
+          if (deps.signal.aborted) {
+            await rollbackGatewayIfUnchanged();
+            return { ok: false, cancelled: true };
+          }
+          wroteGateway = null;
           return fail(
             "route",
             errorMessage(caught, "Gateway URL was refused. Use a valid https:// address."),
@@ -340,19 +415,39 @@ export async function runSetupSteps(
         (snap) => {
           const current = findProvider(snap, config.instanceId);
           if (!current) return { wait: "restarting engine…" };
+          if (isRouteVerified(snap, config.instanceId, targetGateway)) return "done";
           if (
             current.inference?.gateway &&
-            normalizeUrlInput(current.inference.gateway) === targetGateway &&
+            canonicalGatewayUrl(current.inference.gateway) === targetGateway &&
             !current.inference.pending
           ) {
-            return "done";
+            return { wait: "checking gateway…" };
           }
           return { wait: "applying route…" };
         },
         "route",
       );
-      if ("cancelled" in waited) return { ok: false, cancelled: true };
-      if (!waited.ok) return fail("route", waited.reason);
+      if ("cancelled" in waited) {
+        await rollbackGatewayIfUnchanged();
+        return { ok: false, cancelled: true };
+      }
+      if (!waited.ok) {
+        const current = findProvider(snapshot, config.instanceId);
+        const reading = snapshot.gatewayModels;
+        const routeFailedReason =
+          current?.inference?.gateway &&
+          canonicalGatewayUrl(current.inference.gateway) === targetGateway &&
+          !current.inference.pending
+            ? reading &&
+              canonicalGatewayUrl(reading.gateway) === targetGateway &&
+              reading.models.length === 0
+              ? "The gateway returned no models."
+              : (current.inference.modelUnavailableReason ??
+                "The gateway did not answer the model-list request.")
+            : waited.reason;
+        await rollbackGatewayIfUnchanged();
+        return fail("route", routeFailedReason);
+      }
       updateStep("route", "receipt", gatewayHost(targetGateway));
       continue;
     }

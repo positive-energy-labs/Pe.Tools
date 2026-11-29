@@ -17,6 +17,7 @@ import {
   canAnyEngineAnswer,
   isProviderInstalling,
   isProviderSigningIn,
+  parseSetupGatewayUrl,
   readGatewayState,
   visibleProviders,
   type OfferedModel,
@@ -136,6 +137,8 @@ export function PeaSetupFrame({
 
   const isGateway = path === "gateway";
   const gatewayMissing = isGateway && !effectiveGateway;
+  const gatewayInvalid =
+    isGateway && Boolean(effectiveGateway) && !parseSetupGatewayUrl(effectiveGateway);
   const keyMissing =
     path === "personal-key" &&
     !apiKey.trim() &&
@@ -151,9 +154,11 @@ export function PeaSetupFrame({
     ? "Host unavailable."
     : gatewayMissing
       ? "Enter a gateway URL to connect through a firm gateway."
-      : keyMissing
-        ? "Enter an API key to continue."
-        : null;
+      : gatewayInvalid
+        ? "Enter a full https:// gateway address."
+        : keyMissing
+          ? "Enter an API key to continue."
+          : null;
 
   const resetRun = () => {
     abortRef.current?.abort();

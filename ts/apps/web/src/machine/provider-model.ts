@@ -30,6 +30,47 @@ export function gatewayHost(url: string): string {
   return URL.parse(url)?.hostname ?? url;
 }
 
+/**
+ * Canonical gateway URL matching host `production.ts` normalization: lowercased host,
+ * default port removed, trailing slashes stripped, no credentials/query/hash.
+ */
+export function canonicalGatewayUrl(raw: string): string | null {
+  const url = URL.parse(raw.trim());
+  if (
+    !url ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.protocol !== "https:" &&
+      !(url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
+  ) {
+    return null;
+  }
+  return url.href.replace(/\/+$/, "");
+}
+
+/**
+ * Strict gateway address validation for Pea setup input: requires a full `https://` address
+ * with a multi-label hostname, rejecting `"direct"`, `http://`, and half-typed hostnames.
+ */
+export function parseSetupGatewayUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === "direct") return null;
+  const canonical = canonicalGatewayUrl(trimmed);
+  if (!canonical) return null;
+  const url = URL.parse(canonical);
+  if (!url || url.protocol !== "https:") return null;
+  const labels = url.hostname.split(".");
+  if (
+    labels.length < 2 ||
+    labels.some((label) => !label || label.startsWith("-") || label.endsWith("-"))
+  ) {
+    return null;
+  }
+  return canonical;
+}
+
 export function readGatewayState(snapshot: AgentSettingsSnapshot): GatewayState {
   const rawOverride = snapshot.values.inferenceGateway;
   const override = typeof rawOverride === "string" ? rawOverride.trim() : "";
@@ -190,9 +231,10 @@ function gatewayKeyStatus(
   gateway: string,
   reading: AgentSettingsSnapshot["gatewayModels"],
 ): string {
-  const modes = new Set(
-    reading?.gateway === gateway ? reading.models.map((row) => row.requiresClientAuth) : [],
-  );
+  const target = canonicalGatewayUrl(gateway) ?? gateway;
+  const matchesReading =
+    reading !== undefined && (canonicalGatewayUrl(reading.gateway) ?? reading.gateway) === target;
+  const modes = new Set(matchesReading ? reading.models.map((row) => row.requiresClientAuth) : []);
   const detail =
     modes.has(true) && modes.has(false)
       ? "Client credential requirements vary by model."

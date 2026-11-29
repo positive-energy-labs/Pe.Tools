@@ -77,7 +77,10 @@ describe("runSetupSteps", () => {
               },
             }),
           ],
-          { values: { inferenceGateway: action.value } },
+          {
+            values: { inferenceGateway: action.value },
+            gatewayModels: { gateway: String(action.value), models: [{ id: "gpt-5.4" }] },
+          },
         );
       } else if (action.kind === "install") {
         state = makeSnapshot(
@@ -101,7 +104,10 @@ describe("runSetupSteps", () => {
               },
             }),
           ],
-          { values: { inferenceGateway: "https://aperture.firm.ts.net" } },
+          {
+            values: { inferenceGateway: "https://aperture.firm.ts.net" },
+            gatewayModels: { gateway: "https://aperture.firm.ts.net", models: [{ id: "gpt-5.4" }] },
+          },
         );
       } else if (action.kind === "refresh-provider") {
         models = [
@@ -144,7 +150,10 @@ describe("runSetupSteps", () => {
               },
             }),
           ],
-          { values: { inferenceGateway: "https://aperture.firm.ts.net" } },
+          {
+            values: { inferenceGateway: "https://aperture.firm.ts.net" },
+            gatewayModels: { gateway: "https://aperture.firm.ts.net", models: [{ id: "gpt-5.4" }] },
+          },
         );
       }
       return state;
@@ -183,7 +192,7 @@ describe("runSetupSteps", () => {
 
   test("skips already-satisfied steps and stops at the first failure with exact host reason", async () => {
     const calls: AgentSettingsAct[] = [];
-    const gateway = "https://bad.invalid";
+    const gateway = "https://aperture.firm.ts.net";
     const initial = makeSnapshot(
       [
         makeProvider({
@@ -194,11 +203,14 @@ describe("runSetupSteps", () => {
             credential: "gateway-key",
             gateway,
             pending: false,
-            modelUnavailableReason: "The gateway did not answer the model-list request.",
+            modelUnavailableReason: "The gateway has locked the model.",
           },
         }),
       ],
-      { values: { inferenceGateway: gateway } },
+      {
+        values: { inferenceGateway: gateway },
+        gatewayModels: { gateway, models: [{ id: "gpt-5.4", locked: true }] },
+      },
     );
 
     let latestSteps: readonly SetupStepStatus[] = [];
@@ -225,19 +237,20 @@ describe("runSetupSteps", () => {
     expect(outcome).toEqual({
       ok: false,
       failedStep: "check",
-      reason: "The gateway did not answer the model-list request.",
+      reason: "The gateway has locked the model.",
     });
     expect(latestSteps.map((s) => [s.id, s.state, s.fact])).toEqual([
-      ["route", "receipt", "bad.invalid"],
+      ["route", "receipt", "aperture.firm.ts.net"],
       ["install", "receipt", "v0.165.0"],
       ["tools", "receipt", "on by default"],
-      ["check", "error", "The gateway did not answer the model-list request."],
+      ["check", "error", "The gateway has locked the model."],
     ]);
   });
 
   test("stops at failed install and retries only from the failed step", async () => {
     const calls: AgentSettingsAct[] = [];
     const gateway = "https://aperture.firm.ts.net";
+    const gatewayModels = { gateway, models: [{ id: "gpt-5.4" }] };
     let failOnce = true;
     let state = makeSnapshot(
       [
@@ -246,7 +259,7 @@ describe("runSetupSteps", () => {
           inference: { credential: "gateway-key", gateway, pending: false },
         }),
       ],
-      { values: { inferenceGateway: gateway } },
+      { values: { inferenceGateway: gateway }, gatewayModels },
     );
     let models: OfferedModel[] = [];
 
@@ -272,7 +285,7 @@ describe("runSetupSteps", () => {
                 inference: { credential: "gateway-key", gateway, pending: false },
               }),
             ],
-            { values: { inferenceGateway: gateway } },
+            { values: { inferenceGateway: gateway }, gatewayModels },
           );
         } else {
           state = makeSnapshot(
@@ -284,7 +297,7 @@ describe("runSetupSteps", () => {
                 inference: { credential: "gateway-key", gateway, pending: false },
               }),
             ],
-            { values: { inferenceGateway: gateway } },
+            { values: { inferenceGateway: gateway }, gatewayModels },
           );
           models = [
             {
@@ -431,5 +444,318 @@ describe("PeaSetupFrame", () => {
     const urlInput = view.getByLabelText("Gateway URL");
     fireEvent.change(urlInput, { target: { value: "https://bad.invalid" } });
     await waitFor(() => expect(connect.getAttribute("aria-disabled")).toBeNull());
+  });
+
+  test("refuses direct, non-https, and half-typed gateway addresses in the frame", async () => {
+    const snapshot = makeSnapshot([makeProvider({ id: "codex", displayName: "Codex" })]);
+    const view = render(
+      <PeaSetupFrame
+        snapshot={snapshot}
+        models={[]}
+        disabled={false}
+        apply={async () => snapshot}
+        refresh={async () => snapshot}
+      />,
+    );
+
+    fireEvent.click(view.getByRole("button", { name: "Change setup path" }));
+    fireEvent.click(await view.findByText("Firm gateway"));
+
+    const connect = view.getByRole("button", { name: "Connect" });
+    const urlInput = view.getByLabelText("Gateway URL");
+
+    for (const bad of [
+      "direct",
+      "http://aperture.firm.ts.net",
+      "https://ap",
+      "https://aperture.",
+      "https://user:pass@aperture.firm.ts.net",
+      "https://aperture.firm.ts.net?foo=1",
+    ]) {
+      fireEvent.change(urlInput, { target: { value: bad } });
+      expect(connect.getAttribute("aria-disabled")).toBe("true");
+    }
+
+    fireEvent.change(urlInput, { target: { value: "https://APERTURE.FIRM.TS.NET:443/" } });
+    await waitFor(() => expect(connect.getAttribute("aria-disabled")).toBeNull());
+  });
+});
+
+describe("gateway route safety (Item 1)", () => {
+  test("compares canonical gateway URLs (lowercase host, default port stripped) and requires gatewayModels rows", async () => {
+    const canonical = "https://aperture.firm.ts.net";
+    const calls: AgentSettingsAct[] = [];
+    let state = makeSnapshot([
+      makeProvider({
+        installed: true,
+        status: "Ready",
+        inference: { credential: "none", gateway: "", pending: false },
+      }),
+    ]);
+    const models: OfferedModel[] = [
+      {
+        instanceId: "codex",
+        provider: "Codex",
+        model: "gpt-5.4",
+        label: "GPT-5.4",
+        enabled: true,
+      },
+    ];
+
+    const outcome = await runSetupSteps(
+      state,
+      {
+        path: "gateway",
+        instanceId: "codex",
+        gatewayUrl: "https://APERTURE.FIRM.TS.NET:443/",
+        apiKey: "",
+      },
+      {
+        act: async (action) => {
+          calls.push(action);
+          if (action.kind === "field" && action.path[0] === "inferenceGateway") {
+            state = makeSnapshot(
+              [
+                makeProvider({
+                  installed: true,
+                  status: "Ready",
+                  inference: { credential: "gateway-key", gateway: canonical, pending: false },
+                }),
+              ],
+              {
+                values: { inferenceGateway: canonical },
+                gatewayModels: { gateway: canonical, models: [{ id: "gpt-5.4" }] },
+              },
+            );
+          }
+          return state;
+        },
+        read: async () => state,
+        readModels: () => models,
+        onSteps: () => {},
+        signal: new AbortController().signal,
+        sleep: instantSleep,
+        routeTimeoutMs: 50,
+        checkTimeoutMs: 50,
+      },
+    );
+
+    expect(outcome).toEqual({ ok: true });
+    expect(calls[0]).toEqual({
+      kind: "field",
+      path: ["inferenceGateway"],
+      value: canonical,
+    });
+  });
+
+  test("fails at set route when gatewayModels has no rows and restores previous override only if unchanged", async () => {
+    const calls: AgentSettingsAct[] = [];
+    const previous = "https://previous.firm.ts.net";
+    let state = makeSnapshot([makeProvider({ installed: true, status: "Ready" })], {
+      values: { inferenceGateway: previous },
+    });
+
+    const outcome = await runSetupSteps(
+      state,
+      {
+        path: "gateway",
+        instanceId: "codex",
+        gatewayUrl: "https://unreachable.invalid",
+        apiKey: "",
+      },
+      {
+        act: async (action) => {
+          calls.push(action);
+          if (action.kind === "field" && action.path[0] === "inferenceGateway") {
+            state = makeSnapshot(
+              [
+                makeProvider({
+                  installed: true,
+                  status: "Ready",
+                  inference: {
+                    credential: "gateway-key",
+                    gateway: String(action.value),
+                    pending: false,
+                  },
+                }),
+              ],
+              { values: { inferenceGateway: action.value } },
+            );
+          }
+          return state;
+        },
+        read: async () => state,
+        readModels: () => [],
+        onSteps: () => {},
+        signal: new AbortController().signal,
+        sleep: instantSleep,
+        routeTimeoutMs: 0,
+        checkTimeoutMs: 0,
+      },
+    );
+
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok && "failedStep" in outcome) {
+      expect(outcome.failedStep).toBe("route");
+    } else {
+      throw new Error("expected route failure");
+    }
+    expect(calls).toEqual([
+      { kind: "field", path: ["inferenceGateway"], value: "https://unreachable.invalid" },
+      { kind: "field", path: ["inferenceGateway"], value: previous },
+    ]);
+
+    // If another window changed the override before rollback, do not clobber it.
+    calls.length = 0;
+    const otherWindow = "https://other-window.firm.ts.net";
+    let raced = makeSnapshot([makeProvider({ installed: true, status: "Ready" })], {
+      values: { inferenceGateway: previous },
+    });
+    let wroteOnce = false;
+    const racedOutcome = await runSetupSteps(
+      raced,
+      {
+        path: "gateway",
+        instanceId: "codex",
+        gatewayUrl: "https://unreachable.invalid",
+        apiKey: "",
+      },
+      {
+        act: async (action) => {
+          calls.push(action);
+          if (action.kind === "field") {
+            wroteOnce = true;
+            raced = makeSnapshot(
+              [
+                makeProvider({
+                  installed: true,
+                  status: "Ready",
+                  inference: {
+                    credential: "gateway-key",
+                    gateway: String(action.value),
+                    pending: false,
+                  },
+                }),
+              ],
+              { values: { inferenceGateway: otherWindow } },
+            );
+          }
+          return raced;
+        },
+        read: async () => {
+          if (!wroteOnce) return raced;
+          return raced;
+        },
+        readModels: () => [],
+        onSteps: () => {},
+        signal: new AbortController().signal,
+        sleep: instantSleep,
+        routeTimeoutMs: 0,
+        checkTimeoutMs: 0,
+      },
+    );
+    expect(racedOutcome.ok).toBe(false);
+    expect(calls).toEqual([
+      { kind: "field", path: ["inferenceGateway"], value: "https://unreachable.invalid" },
+    ]);
+  });
+
+  test("restores previous override on cancel during route verification", async () => {
+    const calls: AgentSettingsAct[] = [];
+    const controller = new AbortController();
+    let state = makeSnapshot([makeProvider({ installed: true, status: "Ready" })], {
+      values: { inferenceGateway: "" },
+    });
+
+    const outcome = await runSetupSteps(
+      state,
+      {
+        path: "gateway",
+        instanceId: "codex",
+        gatewayUrl: "https://slow.invalid",
+        apiKey: "",
+      },
+      {
+        act: async (action) => {
+          calls.push(action);
+          if (action.kind === "field" && action.path[0] === "inferenceGateway") {
+            state = makeSnapshot(
+              [
+                makeProvider({
+                  installed: true,
+                  status: "Ready",
+                  inference: {
+                    credential: "gateway-key",
+                    gateway: String(action.value),
+                    pending: true,
+                  },
+                }),
+              ],
+              { values: { inferenceGateway: action.value } },
+            );
+          }
+          return state;
+        },
+        read: async () => {
+          if (calls.length === 1 && !controller.signal.aborted) {
+            controller.abort();
+          }
+          return state;
+        },
+        readModels: () => [],
+        onSteps: () => {},
+        signal: controller.signal,
+        sleep: instantSleep,
+        routeTimeoutMs: 5000,
+      },
+    );
+
+    expect(outcome).toEqual({ ok: false, cancelled: true });
+    expect(calls).toEqual([
+      { kind: "field", path: ["inferenceGateway"], value: "https://slow.invalid" },
+      { kind: "field", path: ["inferenceGateway"], value: "" },
+    ]);
+  });
+
+  test("refuses to write when override changed since the frame last drew it", async () => {
+    const calls: AgentSettingsAct[] = [];
+    const drawn = makeSnapshot([makeProvider({ installed: true, status: "Ready" })], {
+      values: { inferenceGateway: "" },
+    });
+    const newer = makeSnapshot([makeProvider({ installed: true, status: "Ready" })], {
+      values: { inferenceGateway: "https://newer.firm.ts.net" },
+    });
+
+    const outcome = await runSetupSteps(
+      drawn,
+      {
+        path: "gateway",
+        instanceId: "codex",
+        gatewayUrl: "https://stale.firm.ts.net",
+        apiKey: "",
+      },
+      {
+        act: async (action) => {
+          calls.push(action);
+          return newer;
+        },
+        read: async () => newer,
+        readModels: () => [],
+        onSteps: () => {},
+        signal: new AbortController().signal,
+        sleep: instantSleep,
+        routeTimeoutMs: 0,
+        checkTimeoutMs: 0,
+      },
+    );
+
+    expect(calls).toEqual([]);
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok && "failedStep" in outcome) {
+      expect(outcome.failedStep).toBe("route");
+      expect(outcome.reason.toLowerCase()).toContain("changed");
+    } else {
+      throw new Error("expected stale-tab refusal");
+    }
   });
 });
