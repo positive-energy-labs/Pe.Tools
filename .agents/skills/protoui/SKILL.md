@@ -14,7 +14,8 @@ UI is the cheapest way to discover what a product actually is. Show genuinely di
 - **Build on the real base.** Import real components and real data from the host page; never rebuild proven production code inside a variant. Keep variants explicitly throwaway so nothing discourages throwing losers away.
 - **Verify every variant renders.** Fix broken renders or dead interactions before presenting a round—the user cannot judge a variant they cannot click.
 - **Variants first, knobs second.** Use variants while structure is open (don't jam two architectures into one component behind flags). Introduce knobs once one structure leads and the open questions are tuning choices inside it—each knob tests one concrete question, starts on today's base, and labels stand-in data states clearly.
-- **Iterate lightly and openly.** Present concise comparisons, let the user pick, mix elements across variants, or redirect, and use `grill` inline when a surface exposes a product question. Use `delegate` when building several variants in parallel.
+- **Keep contrast in one head by default.** Have one strong taste model build 3–4 contrasting variants together in one context—it holds the full contrast space against each other and pays context-loading cost once. Never pre-specify variants and fan them out to separate models expecting diversity; only fan out across providers for *blind* divergence (giving two models the same open brief with no pre-assigned specs) when you want to break out of one model's aesthetic habits.
+- **Iterate lightly and openly.** Present concise comparisons, let the user pick, mix elements across variants, or redirect, and use `grill` inline when a surface exposes a product question.
 - **Graduate cleanly.** Rewrite the winning direction to production standard (never ship throwaway prototype code as-is), delete the losers, and use `close` to make the backend real.
 
 ## This repo
