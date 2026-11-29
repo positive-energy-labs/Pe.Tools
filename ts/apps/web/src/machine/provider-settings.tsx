@@ -176,7 +176,7 @@ export function ProviderSettings({
       : []),
     {
       key: "defaults",
-      label: "Agent defaults & gateway",
+      label: "Agent defaults",
       state: gateway.host ? `${gateway.host} · tools on` : "direct",
       body: (
         <div className="flex min-w-0 flex-col gap-2 pt-1">
