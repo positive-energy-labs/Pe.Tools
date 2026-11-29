@@ -1515,6 +1515,32 @@ test("route:duct-systems.set-view with no mounted view opens only through an exp
   });
   expect(sets).toEqual([]);
 
+  // An open on a face carries it to the host and sets nothing; the opened view is the answer.
+  opens.length = 0;
+  reads = 0;
+  expect(
+    await run(peDo, {
+      key: "route:duct-systems.set-view",
+      timeoutSeconds: 30,
+      input: { facing: "tutorial" },
+    }),
+  ).toMatchObject({ ok: true, result: { route: "duct-systems", revision: 3 } });
+  expect(opens).toMatchObject([{ thread: "t1", facing: "tutorial" }]);
+  expect(sets).toEqual([]);
+  expect(
+    await run(peDo, {
+      key: "route:duct-systems.set-view",
+      timeoutSeconds: 30,
+      input: {
+        instance: "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a11",
+        mountEpoch,
+        revision: 3,
+        facing: "tutorial",
+      },
+    }),
+  ).toMatchObject({ ok: false });
+  expect(sets).toEqual([]);
+
   // No browser acquired this explicit command: an old or absent lease cannot claim success.
   opens.length = 0;
   sets.length = 0;

@@ -702,6 +702,32 @@ test("route-view-open: same binding keeps the Page and tags the command; another
   ).toBeUndefined();
 });
 
+test("route-view-open on a face shows the tool's Tutorial in front, and the Place's link keeps no face", async () => {
+  const router = await mount("/pea?thread=T");
+  await settle();
+  const base = routeAddress("duct-systems").link(undefined, {
+    target: routeAddress("duct-systems").read(
+      Object.fromEntries(new URL(tabA.link, "http://x").searchParams),
+    ).carry.target,
+  });
+  act(() =>
+    hostEvents.emit({
+      type: "route-view-open",
+      route: "duct-systems",
+      thread: "T",
+      link: base,
+      commandId: "22222222-2222-4222-8222-222222222222",
+      facing: "tutorial",
+    }),
+  );
+  await waitFor(() => expect(shown(router).tab).toBe("aaaaaaaa-0000-4000-8000-00000000000a"));
+  expect(new URLSearchParams(router.state.location.searchStr).get("facing")).toBe("tutorial");
+  expect(screen.getByRole("button", { name: /^Back to .*\(Alt\+\/\)$/ })).toBeTruthy();
+  expect(places().some((tab) => new URL(tab.link, "http://x").searchParams.has("facing"))).toBe(
+    false,
+  );
+});
+
 test("route-view-open with a new binding opens a default Page and borrows no visible target", async () => {
   await seedPlaces([tabA]);
   const router = await mount(`${tabA.link}&thread=T`);

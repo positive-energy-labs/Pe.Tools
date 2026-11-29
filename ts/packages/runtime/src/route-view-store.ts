@@ -120,7 +120,14 @@ export class ViewDeliveryBroker {
     const commandId = crypto.randomUUID();
     const link = viewOpenLink(view, input.target);
     for (const listener of this.listeners)
-      listener({ type: "route-view-open", route, thread: input.thread, link, commandId });
+      listener({
+        type: "route-view-open",
+        route,
+        thread: input.thread,
+        link,
+        commandId,
+        ...(input.facing ? { facing: input.facing } : {}),
+      });
     return { ok: true as const, commandId };
   }
 

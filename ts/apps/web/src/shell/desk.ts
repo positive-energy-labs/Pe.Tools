@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import { routeFacingSchema, type RouteFacing } from "@pe/agent-contracts";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { rawQuery } from "#/route/url";
 import { useShellNavigation } from "./places-navigation";
@@ -6,16 +7,14 @@ import { useShellNavigation } from "./places-navigation";
 /** What the front surface shows. `tool` is the window key's absence (`?facing=`, one of
  *  agent-contracts `windowKeys`): a face is the window's, never a Place's, so a Place switch or
  *  a pasted link lands on the tool. */
-export type Face = "tool" | "tutorial" | "settings";
+export type Face = "tool" | RouteFacing;
 const FACING = "facing";
 
-export const faceOf = (search: URLSearchParams): Face => {
-  const value = search.get(FACING);
-  return value === "tutorial" || value === "settings" ? value : "tool";
-};
+export const faceOf = (search: URLSearchParams): Face =>
+  routeFacingSchema.safeParse(search.get(FACING)).data ?? "tool";
 
 /** The address with `face` shown; pressing the shown face returns to the tool. */
-export function faced(search: URLSearchParams, face: Exclude<Face, "tool">) {
+export function faced(search: URLSearchParams, face: RouteFacing) {
   const next = new URLSearchParams(search);
   if (faceOf(search) === face) next.delete(FACING);
   else next.set(FACING, face);
@@ -31,7 +30,7 @@ export function useFace() {
   });
   return {
     face,
-    toggle: (to: Exclude<Face, "tool">) => nav?.write(faced(rawQuery(router), to), "push"),
+    toggle: (to: RouteFacing) => nav?.write(faced(rawQuery(router), to), "push"),
   };
 }
 
