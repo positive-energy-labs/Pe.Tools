@@ -1,6 +1,7 @@
 import { ActivityDisclosure } from "@pe/kit/lang/activity";
 import { FactChip } from "@pe/kit/lang/chip";
 import { CoverageBar, coverageBarRecipe } from "@pe/kit/lang/coverage-bar";
+import { EdgeGauge } from "@pe/kit/lang/edge-gauge";
 import { EmptyState, emptyStateRecipe } from "@pe/kit/lang/empty";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
 import {
@@ -57,6 +58,30 @@ export function LangStatusSpecimens() {
           </EmptyState>
         )}
       />
+      <SpecimenFrame name="EdgeGauge" importPath="@pe/kit/lang/edge-gauge">
+        <div className="flex gap-8 p-3">
+          {[0.4, 0.8, 0.95].map((share) => (
+            <div key={share} className="relative h-12 w-48 border border-line">
+              <EdgeGauge
+                edge="top"
+                share={share}
+                label="Context window"
+                hint={`${Math.round(share * 100)}% used`}
+              >
+                <p className="p-1 face-mono t-small">{Math.round(share * 100)}% used</p>
+              </EdgeGauge>
+              <EdgeGauge
+                edge="left"
+                pips={[{ key: "a", tone: "pea" }, { key: "b", tone: "caution" }, { key: "c" }]}
+                label="Subagents"
+                hint="1 running, 1 waiting, 1 done"
+              >
+                <p className="p-1 t-small">1 running, 1 waiting, 1 done</p>
+              </EdgeGauge>
+            </div>
+          ))}
+        </div>
+      </SpecimenFrame>
       <SpecimenFrame name="TooltipHint" importPath="@pe/kit/lang/tooltip">
         <TooltipHint>
           <TooltipHint content="Return to the swatch">

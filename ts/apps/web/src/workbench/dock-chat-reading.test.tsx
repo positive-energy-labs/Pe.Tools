@@ -95,8 +95,8 @@ test.each(["/pumps?fixture=scene", "/pipe-systems?fixture=navigation"])(
       );
       expect(fetch).not.toHaveBeenCalled();
       expect(mount.value().publication?.origin).toMatchObject({ kind: "fixture" });
-      fireEvent.click(await page.findByRole("button", { name: "Choose document context" }));
-      const picker = await page.findByRole("listbox", { name: "Document context" });
+      fireEvent.click(await page.findByRole("button", { name: "Choose the Revit document" }));
+      const picker = await page.findByRole("listbox", { name: "Revit document" });
       expect(within(picker).getByRole("option", { name: "Operations Demo.rvt" })).toBeTruthy();
       fireEvent.keyDown(picker, { key: "Escape" });
       expect(await page.findByText("Is Branch B2 sized right?")).toBeTruthy();

@@ -185,6 +185,20 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     emit({ key, kind: "snapshot", value: encode(next) });
   };
   door.mockImplementation(async (id: string, { body }) => {
+    if (id === "agent-settings.get")
+      return {
+        providers: [
+          {
+            id: alternate.instanceId,
+            mark: "codex",
+            inference: {
+              credential: "firm-key",
+              gateway: "https://gw.firm.example",
+              pending: false,
+            },
+          },
+        ],
+      };
     if (id === "agent-session.set-model" && body.session) {
       const { session, ...choice } = body;
       expect(session).toBe(parent);
@@ -281,19 +295,29 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     );
     const picker = () => screen.getByRole("button", { name: /^Choose a model/ });
     await waitFor(() => expect(picker().textContent).toContain("First model"));
-    expect(screen.queryByRole("listbox", { name: "Lineage" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /^Subagents: \d+ subagents, \d+ running$/ }),
+    ).toBeNull();
+    // The layered picker opens on the engine; each engine is one row, named as the catalog names it.
     fireEvent.click(picker());
-    expect(await screen.findByRole("option", { name: "First model", selected: true })).toBeTruthy();
-    expect(await screen.findByText("Other instance")).toBeTruthy();
-    const disabledModel = screen.getByRole("option", { name: /Disabled model/ });
+    expect(
+      await screen.findByRole("option", { name: "First instance", selected: true }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("option", { name: "Unavailable instance" }));
+    const disabledModel = await screen.findByRole("option", { name: /Disabled model/ });
     expect(disabledModel.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(disabledModel);
-    expect(door).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("option", { name: /Other model/ }));
+    expect(door.mock.calls.filter(([id]) => id !== "agent-settings.get")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Unavailable instance" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Other instance" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Other model/ }));
     expect(door).toHaveBeenCalledWith("agent-session.set-model", {
       body: { session: parent, ...alternate },
     });
     await waitFor(() => expect(picker().textContent).toContain("Other model"));
+    // The thread's engine's lane, read-only in the picker's head.
+    expect(await screen.findByText("firm key, via gw.firm.example")).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
 
     const message = await screen.findByRole("textbox", { name: "Message" });
     fireEvent.change(message, { target: { value: "Inspect the duct layout" } });
@@ -322,9 +346,10 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     await waitFor(() => expect((message as HTMLTextAreaElement).value).toBe(""));
 
     fireEvent.change(message, { target: { value: "Unsent parent draft" } });
-    const lineage = await screen.findByRole("listbox", { name: "Lineage" });
-    expect(lineage.closest("[data-chat-composer]")).toBe(message.closest("[data-chat-composer]"));
-    const childrenList = within(lineage);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Subagents: \d+ subagents, \d+ running$/ }),
+    );
+    const childrenList = within(await screen.findByRole("listbox", { name: "Subagents" }));
     expect(childrenList.getByText("1 running")).toBeTruthy();
     expect(childrenList.getByRole("option", { name: /Sizing.*completed/ })).toBeTruthy();
     fireEvent.click(childrenList.getByRole("option", { name: /Duct study.*running/ }));
@@ -335,7 +360,7 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
       "",
     );
-    fireEvent.click(screen.getByRole("link", { name: "Subagent of Project conversation" }));
+    fireEvent.click(breadcrumb.getByRole("button", { name: "Project conversation" }));
     await waitFor(() => {
       expect(router.state.location.search.thread).toBe(parent);
       expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
@@ -349,12 +374,14 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
     ).toBe(true);
     await act(() => router.navigate({ to: "/", search: { thread: undefined } }));
     await waitFor(() => expect(picker().textContent).toContain("First model"));
+    // One walk down the ladder: engine, model, reasoning, fast.
     fireEvent.click(picker());
+    fireEvent.click(await screen.findByRole("option", { name: "Other instance" }));
     fireEvent.click(await screen.findByRole("option", { name: /Other model/ }));
     await waitFor(() => expect(picker().textContent).toContain("Other model"));
-    fireEvent.click(screen.getByRole("button", { name: /Choose effort, current Low/ }));
-    fireEvent.click(await screen.findByRole("option", { name: "High" }));
-    fireEvent.click(screen.getByRole("button", { name: /current not fast/ }));
+    expect(await screen.findByRole("option", { name: "Low", selected: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("option", { name: "High" }));
+    await waitFor(() => expect(picker().textContent).toContain("High"));
     fireEvent.click(await screen.findByRole("option", { name: "fast" }));
     const newMessage = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
     fireEvent.change(newMessage, { target: { value: "/review" } });
@@ -378,7 +405,7 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
         }),
       }),
     );
-    expect(door.mock.calls.map(([id]) => id)).toEqual([
+    expect(door.mock.calls.map(([id]) => id).filter((id) => id !== "agent-settings.get")).toEqual([
       "agent-session.set-model",
       "agent-session.send",
       "agent-session.send",

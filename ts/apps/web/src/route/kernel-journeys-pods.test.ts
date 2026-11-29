@@ -18,8 +18,8 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createElement, Fragment } from "react";
 import { createPeRoutes } from "../../../host/src/pe-routes";
-import { AssetReel, threadAssets } from "../chat/asset-reel";
-import { ContextBar } from "../chat/chat-drawing";
+import { CaptureStrip, threadAssets } from "../chat/capture-strip";
+import { ContextGauge } from "../chat/composer-gauges";
 import { CHAT_SEEDS } from "../design-system/chat-examples";
 import { sessionMessages } from "../workbench/transcript";
 import { CallRef, ItemRef, SessionRef, SessionView } from "@pe/agent-contracts/pea-session";
@@ -63,20 +63,28 @@ test("JP3 reads session captures in transcript order and replaces corrected usag
     createElement(
       TooltipProvider,
       null,
-      createElement(ContextBar, { usage }),
-      createElement(AssetReel, { assets: threadAssets(transcript), onMention() {} }),
+      createElement(ContextGauge, { usage, open: false, onOpenChange() {} }),
+      createElement(CaptureStrip, {
+        assets: threadAssets(transcript),
+        onMention() {},
+        open: false,
+        onOpenChange() {},
+      }),
     );
   const view = render(drawing());
   try {
     expect(screen.getByRole("meter").getAttribute("aria-valuenow")).toBeNull();
     view.rerender(drawing({ used: 9400, window: 200000 }));
-    expect(screen.getByRole("meter").getAttribute("aria-valuenow")).toBe("9400");
+    expect(screen.getByRole("meter").getAttribute("aria-valuetext")).toBe(
+      "9,400 of 200,000 tokens (5%)",
+    );
     view.rerender(drawing({ used: 10000, window: 200000 }));
-    expect(screen.getByRole("meter").getAttribute("aria-valuenow")).toBe("10000");
-    const reel = within(screen.getByRole("group", { name: "Assets in this thread" }));
-    expect(reel.getAllByRole("img").map((img) => img.getAttribute("alt"))).toEqual([
-      "Panel 1",
+    expect(screen.getByRole("meter").getAttribute("aria-valuenow")).toBe("0.05");
+    // The strip draws newest first, so a narrow pane clips the oldest.
+    const strip = within(screen.getByRole("group", { name: "Captures and files" }));
+    expect(strip.getAllByRole("img").map((img) => img.getAttribute("alt"))).toEqual([
       "Panel 2",
+      "Panel 1",
     ]);
   } finally {
     view.unmount();

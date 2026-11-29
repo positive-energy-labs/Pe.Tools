@@ -48,8 +48,7 @@
   /* No browser scrollbar in the chat lane — the rail IS the position instrument. */
   scrollbar-width: none;
 }
-/* The lane box spans the whole pane and ends at the composer's top, so the rail sits at the pane's
-   right edge. Only the rail and the peek take the pointer; the rest of the box lets it through to
+/* The lane box spans the transcript, so the rail sits at the pane's right edge. Only the rail and the peek take the pointer; the rest of the box lets it through to
    the transcript. */
 [data-annotation="lane"] {
   position: absolute;
@@ -79,7 +78,7 @@
    lane, hugging the right edge, never over the transcript's text. */
 .chat-tail-floater {
   position: absolute;
-  bottom: calc(var(--chat-composer-height, 0px) + var(--gutter));
+  bottom: var(--gutter);
   right: calc(var(--side-lane) / 2);
   transform: translateX(50%);
   z-index: 8;
@@ -340,8 +339,7 @@
   color: var(--pe-pea-ink);
 }
 
-/* chat — near plane, the real scroll. The composer floats over the bottom; pad the tail by its
-   live height (+ the pb-4 gap below it) so the last turn always clears the input box. */
+/* chat — near plane, the real scroll. The composer has its own row under it. */
 [data-annotation="chat"] {
   /* ONE MEASURE, CENTRED IN THE LANE. A transcript that grows to the window runs 150+ characters
      a line on a wide monitor, and at that length paragraph breaks stop registering at all — the
