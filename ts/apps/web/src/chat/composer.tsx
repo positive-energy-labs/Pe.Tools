@@ -61,6 +61,8 @@ export function ComposerDrawing({
   messages,
   remote,
   draft: isNew,
+  noEngine = false,
+  onOpenSetup,
   target,
   prompt,
   openSession,
@@ -71,6 +73,8 @@ export function ComposerDrawing({
   messages?: ChatMessage[];
   remote: boolean;
   draft: boolean;
+  noEngine?: boolean;
+  onOpenSetup?: () => void;
   target?: string;
   prompt?: string;
   openSession: (ref: SessionRef) => void;
@@ -220,7 +224,7 @@ export function ComposerDrawing({
   const submit = (alternate: boolean) => {
     if (command !== undefined)
       return setSaid("A status word's command is never sent; Escape returns your draft");
-    if (!remote || view.disabled) return;
+    if (!remote || view.disabled || (view.primary !== "stop" && noEngine)) return;
     setSaid(undefined);
     if (view.primary !== "stop" && !view.editing) {
       const workLink = navigation?.workLink();
@@ -314,6 +318,16 @@ export function ComposerDrawing({
                 documentKey={workKey.data ?? null}
                 subject={workTarget?.label ?? "document"}
               />
+              {remote && noEngine ? (
+                <div className="flex items-center justify-between gap-2" role="status">
+                  <span className="t-small text-ink-2">No engine can answer right now.</span>
+                  {onOpenSetup ? (
+                    <Button kind="quiet" label="Open setup" onClick={onOpenSetup}>
+                      Open setup
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               {remote && session?.queue.length ? (
                 <section aria-label="Queued messages" className="hairline-rows">
                   {session.queueHeld ? <p role="status">Queue held until the next send</p> : null}
@@ -475,7 +489,14 @@ export function ComposerDrawing({
               kind="commit"
               label={Run.label}
               icon={Run.icon}
-              refusal={remote ? view.refusal : "Fixture: nothing here reaches a host"}
+              refusal={
+                remote
+                  ? view.primary === "stop"
+                    ? undefined
+                    : (view.refusal ??
+                      (noEngine ? "No engine can answer right now. Open setup." : undefined))
+                  : "Fixture: nothing here reaches a host"
+              }
               // Stop stops whatever the box holds, a status word's command included.
               onClick={(event) =>
                 remote && view.primary === "stop"

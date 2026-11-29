@@ -22,6 +22,7 @@ import { useSurfaceHost } from "#/navigation/surface-host";
 import { RegisterTray } from "#/frame/register-rows";
 import { useThreadPresence } from "#/machine/os-notices";
 import { PeaComposerSlot } from "#/machine/pea-setup";
+import { useOptionalShellLine } from "#/shell/line-scope";
 import "#/workbench/lens.css";
 import "./chat-shell.css";
 
@@ -42,6 +43,7 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
   const router = useRouter();
   const compact = useSurfaceHost().shell.mount === "compact";
   const { remote } = useEnvironmentAccess();
+  const line = useOptionalShellLine();
   useThreadPresence(remote ? (ref ?? null) : null);
   const registry = useContext(RegistryContext);
   const [controller] = useState(() =>
@@ -181,19 +183,39 @@ export function ChatDrawing({ ctx }: { ctx: ChatReadingHandle }) {
           ) : null}
         </div>
         <div data-chat-composer="">
-          <PeaComposerSlot remote={remote}>
-            <ComposerDrawing
-              key={ref ? `session:${ref}` : "local:new"}
-              composer={composer}
-              handle={ctx}
-              session={session}
-              messages={switching ? undefined : messages}
-              remote={remote}
-              draft={!ref}
-              openSession={open}
-              target={typeof target === "string" ? target : undefined}
-              prompt={typeof prompt === "string" ? prompt : undefined}
-            />
+          <PeaComposerSlot
+            remote={remote}
+            allowSetup={
+              !ref &&
+              !session &&
+              !shown.current &&
+              !composer.view.pending &&
+              !composer.view.staging &&
+              !composer.view.canStop &&
+              !composer.view.canRecover &&
+              !composer.view.error &&
+              !composer.view.editing
+            }
+          >
+            {({ noEngine }) => (
+              <ComposerDrawing
+                key={ref ? `session:${ref}` : "local:new"}
+                composer={composer}
+                handle={ctx}
+                session={session}
+                messages={switching ? undefined : messages}
+                remote={remote}
+                draft={!ref}
+                noEngine={noEngine}
+                onOpenSetup={() => {
+                  if (line) line.openPanel("settings", "pea");
+                  else open();
+                }}
+                openSession={open}
+                target={typeof target === "string" ? target : undefined}
+                prompt={typeof prompt === "string" ? prompt : undefined}
+              />
+            )}
           </PeaComposerSlot>
         </div>
       </div>

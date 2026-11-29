@@ -47,17 +47,26 @@ function pathLabel(path: SetupPath): string {
 }
 
 /**
- * Takes the composer's slot in Chat when no engine can answer.
- * Once any engine becomes ready (installed, runnable credential, offered model), yields back to
- * the composer in place with no reload.
+ * Takes the composer's slot in Chat only on a fresh draft with no thread when no engine can answer.
+ * Existing threads, running threads, and pending or recoverable sends always keep the composer and
+ * receive `noEngine: true` so the composer's own refusal announces setup is needed.
  */
-export function PeaComposerSlot({ remote, children }: { remote: boolean; children: ReactNode }) {
+export function PeaComposerSlot({
+  remote,
+  allowSetup,
+  children,
+}: {
+  remote: boolean;
+  allowSetup: boolean;
+  children: (state: { readonly noEngine: boolean }) => ReactNode;
+}) {
   const { snapshot, error, apply, refresh } = useAgentSettings(remote);
   const models = useOfferedModels(remote);
 
-  if (!remote) return children;
-  if (!snapshot || !snapshot.providers) return children;
-  if (canAnyEngineAnswer(snapshot, models)) return children;
+  if (!remote) return children({ noEngine: false });
+  if (!snapshot || !snapshot.providers) return children({ noEngine: false });
+  if (canAnyEngineAnswer(snapshot, models)) return children({ noEngine: false });
+  if (!allowSetup) return children({ noEngine: true });
 
   return (
     <PeaSetupFrame

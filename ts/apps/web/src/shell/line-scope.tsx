@@ -31,6 +31,9 @@ export function useShellLine() {
   if (!line) throw Error("The sentence requires its line scope");
   return line;
 }
+export function useOptionalShellLine() {
+  return useContext(LineContext);
+}
 
 export function ShellLineScope({ compact, children }: { compact: boolean; children: ReactNode }) {
   const value = useLineValue(compact);

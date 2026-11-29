@@ -24,6 +24,7 @@ import { peReadings, type Readings } from "../host/resource-stream";
 import { PaneActionSlots, usePaneActionSlot } from "#/shell/contributions";
 import { ChatDrawing, ThreadsDrawing } from "./chat-drawing";
 import { CHAT_SEEDS } from "../design-system/chat-examples";
+import { resetAgentSettingsStoreForTests } from "#/machine/agent-settings";
 
 const door = vi.hoisted(() => vi.fn());
 vi.mock("#/host/pe-client", () => ({ peClient: { call: door } }));
@@ -31,6 +32,7 @@ vi.mock("#/machine/os-notices", () => ({ useThreadPresence() {} }));
 
 afterEach(() => {
   cleanup();
+  resetAgentSettingsStoreForTests();
   sessionStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -427,6 +429,203 @@ test("T3 pane picks models, sends, edits the queue, and reopens the parent's dra
       "agent-session.edit-queued",
       "agent-session.send",
     ]);
+  } finally {
+    act(cleanup);
+    registry.dispose();
+    door.mockReset();
+  }
+});
+
+test("running thread and pending/failed first send keep composer and Stop when no engine can answer (Item 3)", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  const runningThread = SessionRef.make("running-thread");
+  const run = { thread: runningThread, turn: "active-run" };
+  const initialModel = { instanceId: "codex", model: "gpt-5.4" };
+  const offered: AgentModels["models"] = [
+    { ...initialModel, provider: "Codex", label: "GPT-5.4", enabled: true },
+  ];
+  const encode = Schema.encodeSync(SessionView);
+  const session: SessionView = {
+    ref: runningThread,
+    title: "Running thread",
+    lineage: { root: runningThread },
+    model: { provider: "codex", ...initialModel },
+    delivery: { busy: true, steerBlocked: false, run },
+    runs: [{ ref: run, phase: "running" }],
+    items: [],
+    queue: [],
+    queueHeld: false,
+    children: [],
+    background: [],
+  };
+
+  type Accept = Parameters<Readings["subscribe"]>[1];
+  const subscribers = new Map<string, Set<Accept>>();
+  let currentModels: AgentModels["models"] = offered;
+  let gatewayUnreachable = false;
+
+  vi.spyOn(peReadings, "subscribe").mockImplementation((request, accept) => {
+    const key = readingKey(request);
+    const listeners = subscribers.get(key) ?? new Set<Accept>();
+    listeners.add(accept);
+    subscribers.set(key, listeners);
+    if (request.kind === "agent-session" && request.session === runningThread) {
+      accept({ key, kind: "snapshot", value: encode(session) });
+    }
+    if (request.kind === "agent-models") {
+      accept({
+        key,
+        kind: "snapshot",
+        value: { defaultModel: initialModel, models: currentModels },
+      });
+    }
+    if (request.kind === "agent-composer-commands") {
+      accept({ key, kind: "snapshot", value: [] });
+    }
+    return () => {
+      listeners.delete(accept);
+    };
+  });
+
+  const emitModels = (next: AgentModels["models"]) => {
+    currentModels = next;
+    const key = readingKey({ kind: "agent-models" });
+    for (const accept of subscribers.get(key) ?? []) {
+      accept({ key, kind: "snapshot", value: { defaultModel: initialModel, models: next } });
+    }
+  };
+
+  let rejectPendingSend: ((err: Error) => void) | undefined;
+  door.mockImplementation(async (id: string) => {
+    if (id === "agent-settings.get") {
+      return {
+        spec: { source: { tag: "fixture", commit: "fixture" }, general: [], drivers: [] },
+        values: { inferenceGateway: gatewayUnreachable ? "https://bad.invalid" : "" },
+        instances: [],
+        providers: [
+          {
+            id: "codex",
+            driver: "codex",
+            label: "Codex",
+            displayName: "Codex",
+            mark: "codex",
+            enabled: true,
+            installed: true,
+            status: "Ready",
+            canSignIn: true,
+            canSignOut: false,
+            canInstall: false,
+            canUpdate: false,
+            values: {},
+            environment: [],
+            inference: {
+              credential: "gateway-key",
+              gateway: gatewayUnreachable ? "https://bad.invalid" : "https://aperture.firm.ts.net",
+              pending: false,
+              ...(gatewayUnreachable
+                ? { modelUnavailableReason: "The gateway did not answer the model-list request." }
+                : {}),
+            },
+          },
+        ],
+      };
+    }
+    if (id === "agent-session.send") {
+      return await new Promise((_resolve, reject) => {
+        rejectPendingSend = reject;
+      });
+    }
+    if (id === "agent-session.cancel") return { ok: true, value: { cancelled: true } };
+    throw new Error(`unexpected ${id}`);
+  });
+
+  const handle = {
+    value: { state: "ready" as const, value: CHAT_SEEDS.attach.readings },
+    page: {
+      read: () => ({ threadSearch: threadSearchDefault(), threadSort: "" as const }),
+      query() {},
+    },
+  };
+  const rootRoute = createRootRoute({
+    validateSearch: (raw: Record<string, unknown>) => ({
+      thread: typeof raw.thread === "string" ? raw.thread : undefined,
+    }),
+    component: () => (
+      <PaneActionSlots>
+        <ChatDrawing ctx={handle} />
+      </PaneActionSlots>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute,
+    history: createMemoryHistory({ initialEntries: [`/?thread=${runningThread}`] }),
+  });
+  const registry = AtomRegistry.make();
+  try {
+    render(
+      <RegistryContext.Provider value={registry}>
+        <RouterProvider router={router} />
+      </RegistryContext.Provider>,
+    );
+
+    // On a running thread, Stop is visible.
+    const stopButton = await screen.findByRole("button", { name: "Stop" });
+    expect(stopButton).toBeTruthy();
+
+    // Now the last offered model disappears (e.g., unreachable gateway set in Settings).
+    gatewayUnreachable = true;
+    await act(async () => {
+      emitModels([]);
+    });
+
+    // Existing running thread MUST keep its composer and Stop (no Pea setup frame replacing it).
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: "Pea setup" })).toBeNull();
+      expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+      expect(screen.getByText(/no engine can answer/i)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Open setup" })).toBeTruthy();
+    });
+
+    // Now switch to a fresh draft while a working engine exists, start a first send whose reply fails,
+    // and drop models mid-flight: the composer MUST stay visible so the user can retry.
+    gatewayUnreachable = false;
+    await act(async () => {
+      emitModels(offered);
+    });
+    await act(() => router.navigate({ to: "/", search: { thread: undefined } }));
+    const draftBox = (await screen.findByRole("textbox", {
+      name: "Message",
+    })) as HTMLTextAreaElement;
+    fireEvent.change(draftBox, { target: { value: "First send before drop" } });
+    fireEvent.keyDown(draftBox, { key: "Enter" });
+    await waitFor(() => expect(rejectPendingSend).toBeDefined());
+
+    gatewayUnreachable = true;
+    await act(async () => {
+      emitModels([]);
+    });
+    // Still pending -> composer stays, setup frame does NOT replace it.
+    expect(screen.queryByRole("group", { name: "Pea setup" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+
+    // Reply lost (send rejects) -> error/recoverable draft stays in composer, NOT hidden by setup frame.
+    await act(async () => {
+      rejectPendingSend?.(new Error("Connection lost"));
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("group", { name: "Pea setup" })).toBeNull();
+      expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe(
+        "First send before drop",
+      );
+    });
   } finally {
     act(cleanup);
     registry.dispose();
