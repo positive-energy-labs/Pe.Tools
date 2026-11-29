@@ -691,6 +691,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     if (selection && !gateway?.routes.has(selection.instanceId))
       return selection.instanceId === builtInClaude ? undefined : selection;
     if (!gateway) return undefined;
+    if (
+      selection &&
+      models.some(
+        ({ instanceId, model, enabled }) =>
+          enabled && instanceId === selection.instanceId && model === selection.model,
+      )
+    )
+      return selection;
     const first = models.find(
       ({ instanceId, enabled }) =>
         enabled &&

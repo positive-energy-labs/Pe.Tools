@@ -10,7 +10,7 @@ import {
 } from "../src/engine/engine.ts";
 import { makeGatewayModelReader, type GatewayModelRoute } from "../src/engine/gateway-models.ts";
 import * as Rpc from "../src/engine/rpc.ts";
-import type { Projection } from "../src/engine/wire.ts";
+import type { ModelSelection, Projection } from "../src/engine/wire.ts";
 import { effectTest } from "./effect-test.ts";
 
 const workspaceRoot = "fixture-world";
@@ -22,13 +22,16 @@ const threadMissing = Effect.fail({
   cause: { name: "ProjectionStoreThreadNotFoundError" },
 });
 
-const engineFixture = (gatewayCatalog?: EngineOptions["gatewayCatalog"]) =>
+const engineFixture = (
+  gatewayCatalog?: EngineOptions["gatewayCatalog"],
+  saved: typeof ModelSelection.Type = original,
+) =>
   Effect.gen(function* () {
     const project = {
       id: "fixture-project",
       workspaceRoot,
       updatedAt,
-      defaultModelSelection: original,
+      defaultModelSelection: saved,
     };
     const projection: typeof Projection.Type = {
       thread: {
@@ -71,7 +74,24 @@ const engineFixture = (gatewayCatalog?: EngineOptions["gatewayCatalog"]) =>
         {
           instanceId: "codex",
           enabled: true,
-          models: [original, replacement].map(({ model }) => ({ slug: model, name: model })),
+          models: [original, replacement].map(({ model }) => ({
+            slug: model,
+            name: model,
+            ...(saved.options
+              ? {
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "reasoningEffort",
+                        label: "Reasoning effort",
+                        type: "select" as const,
+                        options: [{ id: "high", label: "High" }],
+                      },
+                    ],
+                  },
+                }
+              : {}),
+          })),
         },
       ],
     };
@@ -317,5 +337,33 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
       ok: false,
       refusal: "stale",
     });
+  }),
+);
+
+effectTest("keeps the entire saved eligible gateway choice as the catalog and launch default", () =>
+  Effect.gen(function* () {
+    const saved = { ...replacement, options: [{ id: "reasoningEffort", value: "high" }] };
+    const read = Effect.succeed({
+      gateway,
+      models: [original, replacement].map(({ model }) => ({
+        id: model,
+        endpoints: ["/v1/responses"],
+        requiresClientAuth: false,
+      })),
+    });
+    const { engine, launch } = yield* engineFixture({ routes, read }, saved);
+    const catalog = yield* firstCatalog(engine);
+    expect(catalog.models[0]?.model).toBe(original.model);
+    expect(catalog.defaultModel).toEqual(saved);
+    expect(
+      yield* engine.handle.send({
+        text: "Hello",
+        draftRevision: "saved",
+        attachments: [],
+        context: {},
+        mode: "auto",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: saved }));
   }),
 );
