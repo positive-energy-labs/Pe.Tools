@@ -159,6 +159,8 @@ class GatewayModelsUnavailable extends Schema.TaggedError<GatewayModelsUnavailab
   {},
 ) {}
 
+const gatewayModelListLimit = 1_000_000;
+
 const readGatewayModels = Effect.fn("AgentSettingsDoor.readGatewayModels")(
   function* (gateway: string) {
     const payload = yield* Effect.tryPromise({
@@ -166,14 +168,24 @@ const readGatewayModels = Effect.fn("AgentSettingsDoor.readGatewayModels")(
         const response = await fetch(`${gateway}/v1/models`, {
           method: "GET",
           credentials: "omit",
-          redirect: "error",
+          // A followed redirect could leave the gateway. "error" rejects before the body can be
+          // cancelled and leaves the connection open, so take the 3xx and cancel it below.
+          redirect: "manual",
           signal,
         });
-        if (!response.ok) {
+        if (!response.ok || !response.body) {
           await response.body?.cancel();
           throw new GatewayModelsUnavailable();
         }
-        return response.json();
+        // A model list is kilobytes. Leaving the loop early cancels the stream.
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        for await (const chunk of response.body) {
+          size += chunk.byteLength;
+          if (size > gatewayModelListLimit) throw new GatewayModelsUnavailable();
+          chunks.push(chunk);
+        }
+        return JSON.parse(Buffer.concat(chunks).toString("utf8"));
       },
       catch: () => new GatewayModelsUnavailable(),
     });
@@ -208,8 +220,9 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   // T3 replaces the whole instance. Extra provider writes are refused while one reads and saves.
   const providerWrites = yield* Semaphore.make(1);
   // Settings reads poll. The next read after expiry or a URL change does the lookup.
+  // Room for a gateway change and back, so a pending lookup is not evicted and repeated.
   const gatewayModels = yield* Cache.make({
-    capacity: 1,
+    capacity: 4,
     timeToLive: "1 minute",
     lookup: readGatewayModels,
   });

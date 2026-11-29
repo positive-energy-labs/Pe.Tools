@@ -64,7 +64,7 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     });
     expect(request).toHaveBeenCalledWith(
       "https://gateway.test/v1/models",
-      expect.objectContaining({ method: "GET", credentials: "omit", redirect: "error" }),
+      expect.objectContaining({ method: "GET", credentials: "omit", redirect: "manual" }),
     );
     expect(yield* door.read()).toEqual(first);
     expect(request).toHaveBeenCalledTimes(1);
@@ -83,6 +83,23 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
     expect(yield* door.read()).toEqual(withoutGatewayModels);
     expect(request).toHaveBeenCalledTimes(2);
+
+    // A redirect and an endless body both end with the response body cancelled.
+    const cancelled = vi.fn();
+    const endless = () =>
+      new ReadableStream<Uint8Array>({
+        pull: (controller) => controller.enqueue(new Uint8Array(600_000)),
+        cancel: cancelled,
+      });
+    for (const [status, calls] of [
+      [302, 1],
+      [200, 2],
+    ] as const) {
+      yield* TestClock.adjust("1 minute");
+      request.mockImplementation(async () => new Response(endless(), { status }));
+      expect(yield* door.read()).toEqual(withoutGatewayModels);
+      expect(cancelled).toHaveBeenCalledTimes(calls);
+    }
   }),
 );
 
