@@ -183,8 +183,11 @@ test.each(["current", "moved", "unreadable", "save-as-during-read"] as const)(
       );
       const plan = await execute("plan", "parameter-links.apply.plan");
       if (mode === "save-as-during-read") {
-        expect(plan).toMatchObject({ state: "failed", notDispatched: true });
-        expect(JSON.stringify(plan)).toContain("No attached Revit session is document");
+        expect(plan).toMatchObject({
+          state: "failed",
+          notDispatched: true,
+          refusal: { code: "stale-fence" },
+        });
         return;
       }
       expect(plan, JSON.stringify(plan)).toMatchObject({ state: "succeeded" });
