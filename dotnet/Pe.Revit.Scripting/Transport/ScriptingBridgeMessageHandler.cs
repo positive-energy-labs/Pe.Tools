@@ -1,4 +1,5 @@
 using Autodesk.Revit.UI;
+using Pe.Revit.Loader.Documents;
 using Pe.Revit.Operations;
 using Pe.Revit.Scripting.Bootstrap;
 using Pe.Revit.Scripting.Execution;
@@ -97,11 +98,34 @@ public sealed class ScriptingBridgeMessageHandler : IExternalEventHandler, IDisp
         RevitDocument target,
         ModelWrite scope,
         CancellationToken cancellationToken
-    ) => this.EnqueueAsync(
-        "execute script",
-        () => this.ExecuteOnApiThread(request, target, cancellationToken, scope),
-        cancellationToken
-    );
+    ) {
+        // The bridge has just validated this opening on this turn. Carry that exact row across
+        // ExternalEvent instead of carrying the wrapper, whose key can change in place.
+        if (!PeDocumentIdentity.TryGetOpenId(target.Value, out var openId))
+            throw ScriptTargetRefused("stale-fence");
+        var admitted = PeDocumentIdentity.ReadSnapshot().Documents.SingleOrDefault(row => row.Fence.OpenId == openId)
+            ?? throw ScriptTargetRefused("stale-fence");
+        var act = new DocumentActTarget(admitted.Key, admitted.Fence);
+        return this.EnqueueAsync(
+            "execute script",
+            () => this.ExecuteOnApiThread(request, ResolveQueuedTarget(this.RequireUiApplication(), act, cancellationToken),
+                cancellationToken, scope),
+            cancellationToken
+        );
+    }
+
+    private static RevitDocument ResolveQueuedTarget(UIApplication ui, DocumentActTarget act, CancellationToken cancellationToken) {
+        cancellationToken.ThrowIfCancellationRequested();
+        var (document, refusal) = PeDocumentIdentity.ResolveActTarget(ui, act);
+        return document is not null
+            ? new RevitDocument(document)
+            : throw ScriptTargetRefused(refusal is null or "not-found" or "document-closed" ? "stale-fence" : refusal);
+    }
+
+    private static BridgeOperationException ScriptTargetRefused(string code) {
+        const string message = "The script's admitted document no longer resolves at its execution fence.";
+        return BridgeOperationExceptions.Conflict(message, [BridgeOperationExceptions.Issue("$", code, message, null)]);
+    }
 
     /// <summary>
     ///     Runs one script now on the calling Revit API thread, for a caller that already holds it

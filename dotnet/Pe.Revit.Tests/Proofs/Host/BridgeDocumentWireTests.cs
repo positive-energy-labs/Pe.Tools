@@ -1,9 +1,12 @@
 using NUnit.Framework;
 using Pe.Revit.Global.Services.Host;
 using Pe.Revit.Loader.Documents;
+using Pe.Revit.Loader;
 using Pe.Revit.Operations;
+using Pe.Revit.Scripting.Transport;
 using Pe.Shared.HostContracts.Bridge;
 using Pe.Shared.HostContracts.Operations;
+using Pe.Shared.HostContracts.Scripting;
 using Pe.Shared.RevitData;
 using Pe.Shared.RevitData.Families;
 using System.Reflection;
@@ -59,7 +62,7 @@ public sealed class BridgeDocumentWireTests {
     }
 
     [Test]
-    public void A_read_refuses_duplicate_roster_keys(UIApplication ui) {
+    public void FirstMatchNotUnique(UIApplication ui) {
         var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
         try {
             var key = PeDocumentIdentity.KeyOf(document);
@@ -70,6 +73,130 @@ public sealed class BridgeDocumentWireTests {
             document.Close(false);
         }
     }
+
+    [Test]
+    public void ValidateBeforeReplay(UIApplication ui) => RecordedAttempt(ui, nameof(ValidateBeforeReplay));
+
+    [Test]
+    public void ReplayAfterOpeningEnded(UIApplication ui) => RecordedAttempt(ui, nameof(ReplayAfterOpeningEnded));
+
+    [Test]
+    public void ReplayIgnoresDigest(UIApplication ui) => RecordedAttempt(ui, nameof(ReplayIgnoresDigest));
+
+    [Test]
+    public void RerunPendingOrUnknown(UIApplication ui) => RecordedAttempt(ui, nameof(RerunPendingOrUnknown));
+
+    private static void RecordedAttempt(UIApplication ui, string mutant) {
+        var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
+        var folder = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(BridgeDocumentWireTests));
+        var request = RequestFor(document);
+        try {
+            Assert.That(Begin(request).Disposition, Is.EqualTo(OpAttempt.Disposition.Admitted));
+            if (mutant == "RerunPendingOrUnknown") {
+                Assert.That(Begin(request).Disposition, Is.EqualTo(OpAttempt.Disposition.Pending));
+                Settle(request, BridgeWire.Verdicts.Abandoned);
+                Assert.That(Begin(request).Disposition, Is.EqualTo(OpAttempt.Disposition.Unknown));
+                return;
+            }
+            Settle(request, BridgeWire.Verdicts.Ok);
+            if (mutant == "ReplayIgnoresDigest") {
+                Assert.That(Begin(request with { PayloadJson = """{"changed":true}""" }).Disposition,
+                    Is.EqualTo(OpAttempt.Disposition.Conflict));
+                return;
+            }
+            if (mutant == "ValidateBeforeReplay")
+                document.SaveAs(Path.Combine(folder, "Successor.rvt"));
+            else
+                document.Close(false);
+            var answer = Begin(request);
+            Assert.That(answer.Disposition, Is.EqualTo(mutant == "ValidateBeforeReplay"
+                ? OpAttempt.Disposition.Replay : OpAttempt.Disposition.Ended));
+        } finally {
+            if (document.IsValidObject) document.Close(false);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Test]
+    public void A_recorded_refusal_replays_after_the_opening_ends(UIApplication ui) {
+        var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
+        var request = RequestFor(document);
+        try {
+            Assert.That(Begin(request).Disposition, Is.EqualTo(OpAttempt.Disposition.Admitted));
+            Settle(request, BridgeWire.Verdicts.Refused);
+        } finally {
+            document.Close(false);
+        }
+        Assert.That(Begin(request).Disposition, Is.EqualTo(OpAttempt.Disposition.Replay));
+    }
+
+    [Test]
+    public void BeginAttemptBeforeValidate(UIApplication ui) => StaleAttempt(ui, useWrongOpenId: false);
+
+    [Test]
+    public void IgnoreKeyEpoch(UIApplication ui) => StaleAttempt(ui, useWrongOpenId: false);
+
+    [Test]
+    public void IgnoreOpenId(UIApplication ui) => StaleAttempt(ui, useWrongOpenId: true);
+
+    private static void StaleAttempt(UIApplication ui, bool useWrongOpenId) {
+        var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
+        try {
+            var request = RequestFor(document);
+            var fence = request.TargetDocumentFence!;
+            var wrong = useWrongOpenId ? fence with { OpenId = "another-opening" }
+                : fence with { KeyEpoch = fence.KeyEpoch + 1 };
+            AssertRefusal(() => Begin(request with { TargetDocumentFence = wrong }), "stale-fence");
+            Assert.That(OpAttempt.Observe(request.RequestId), Is.TypeOf<OpAttempt.ObservationAbsent>());
+        } finally {
+            document.Close(false);
+        }
+    }
+
+    [Test]
+    public void TrustHostCheck(UIApplication ui) {
+        var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
+        var request = RequestFor(document);
+        document.Close(false);
+        AssertRefusal(() => Begin(request), "not-found");
+        Assert.That(OpAttempt.Observe(request.RequestId), Is.TypeOf<OpAttempt.ObservationAbsent>());
+    }
+
+    [Test]
+    public void SkipCallbackFenceRecheck(UIApplication ui) {
+        var document = ui.Application.NewProjectDocument(UnitSystem.Imperial);
+        var folder = RevitFamilyFixtureHarness.CreateTemporaryOutputDirectory(nameof(BridgeDocumentWireTests));
+        using var handler = new ScriptingBridgeMessageHandler(() => ui);
+        try {
+            var request = RequestFor(document);
+            Assert.That(Begin(request).Disposition, Is.EqualTo(OpAttempt.Disposition.Admitted));
+            var script = handler.ExecuteAsync(new ExecuteRevitScriptRequest("return null;"),
+                new RevitDocument(document), new ModelWrite(document), CancellationToken.None);
+            Assert.That(script.IsCompleted, Is.False, "The script must wait for its Revit callback.");
+            document.SaveAs(Path.Combine(folder, "Successor.rvt"));
+            handler.Execute(ui);
+            AssertRefusal(() => script.GetAwaiter().GetResult(), "stale-fence");
+            Settle(request, BridgeWire.Verdicts.Refused);
+        } finally {
+            document.Close(false);
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static BridgeRequest RequestFor(Document document) {
+        var key = PeDocumentIdentity.KeyOf(document);
+        var row = PeDocumentIdentity.ReadSnapshot().Documents.Single(doc => doc.Key == key);
+        return new(Guid.NewGuid().ToString(), "family.temporary.acquire", "{}", TargetDocumentKey: row.Key.Value,
+            TargetDocumentFence: BridgeAgent.ProjectFence(row.Fence));
+    }
+
+    private static OpAttempt.Result Begin(BridgeRequest request) {
+        Assert.That(OpRegistry.TryGet(request.OperationKey, out var op), Is.True);
+        return BridgeAgent.BeginAttempt(op, request, true, CancellationToken.None, out _, out _);
+    }
+
+    private static void Settle(BridgeRequest request, string verdict) =>
+        OpAttempt.Complete(request.RequestId, "pe-tools/bridge", null, verdict, "{}");
 
     [Test]
     public void An_exact_read_refuses_a_stale_fence_on_the_Revit_thread(UIApplication ui) {

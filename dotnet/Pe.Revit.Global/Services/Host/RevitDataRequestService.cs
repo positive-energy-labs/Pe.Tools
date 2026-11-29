@@ -1063,7 +1063,7 @@ internal sealed class RevitDataRequestService {
         var expected = request.ExpectedFence;
         if (expected?.Fence is not { } fence)
             throw BridgeAgent.DocumentActRefused("stale-fence");
-        var row = BridgeAgent.ResolveReadTarget(expected.Key, PeDocumentIdentity.ReadSnapshot().Documents);
+        var row = BridgeAgent.ResolveReadTarget(expected.Key, PeDocumentIdentity.ReadSnapshot().Documents, missing: "not-found");
         if (BridgeAgent.ProjectFence(row.Fence) != fence ||
             AcquiredAct(request.AcquisitionId, fence.OpenId) != expected)
             throw BridgeAgent.DocumentActRefused("stale-fence");
