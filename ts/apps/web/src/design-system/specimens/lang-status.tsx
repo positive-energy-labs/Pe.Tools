@@ -3,7 +3,14 @@ import { FactChip } from "@pe/kit/lang/chip";
 import { CoverageBar, coverageBarRecipe } from "@pe/kit/lang/coverage-bar";
 import { EmptyState, emptyStateRecipe } from "@pe/kit/lang/empty";
 import { TooltipHint } from "@pe/kit/lang/tooltip";
-import { OutcomeLine, outcomeLineRecipe, type OutcomeKind } from "@pe/kit/lang/outcome";
+import {
+  OutcomeLine,
+  outcomeLineRecipe,
+  StepMark,
+  stepMarkRecipe,
+  type OutcomeKind,
+  type StepMarkState,
+} from "@pe/kit/lang/outcome";
 import { Provenance, Section, sectionRecipe } from "@pe/kit/lang/section";
 import { Switcher, switcherRecipe } from "@pe/kit/lang/switcher";
 
@@ -68,6 +75,12 @@ export function LangStatusSpecimens() {
             says="fixture result"
           />
         )}
+      />
+      <RecipeGrid
+        name="StepMark"
+        importPath="@pe/kit/lang/outcome"
+        recipe={stepMarkRecipe}
+        render={(props) => <StepMark state={props.state as StepMarkState} />}
       />
       <RecipeGrid
         name="Section · Provenance"
