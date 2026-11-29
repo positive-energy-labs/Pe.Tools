@@ -302,3 +302,80 @@ test("concurrent saves refresh the shared snapshot once both settle instead of l
   );
   expect(getCount).toBeGreaterThanOrEqual(2);
 });
+
+test("marks agent settings stale on stream failure/gap and re-reads on reconnect (Item 9)", async () => {
+  type FrameListener = Parameters<typeof peReadings.subscribe>[1];
+  let modelsListener: FrameListener | undefined;
+  let resyncListener: (() => void) | undefined;
+
+  vi.spyOn(peReadings, "subscribe").mockImplementation((_req, listener) => {
+    modelsListener = listener;
+    return () => {
+      modelsListener = undefined;
+    };
+  });
+  vi.spyOn(peReadings, "onResync").mockImplementation((listener) => {
+    resyncListener = listener;
+    return () => {
+      resyncListener = undefined;
+    };
+  });
+
+  const spec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
+  let getCount = 0;
+  vi.spyOn(peClient, "call").mockImplementation((async (id: string) => {
+    if (id === "agent-settings.get") {
+      getCount += 1;
+      return {
+        spec,
+        values: { inferenceGateway: getCount === 1 ? "https://before.test" : "https://after.test" },
+        instances: [],
+        providers: [],
+      } satisfies AgentSettingsSnapshot;
+    }
+    throw new Error(`unexpected ${id}`);
+  }) as typeof peClient.call);
+
+  let latest: ReturnType<typeof useAgentSettings> | undefined;
+  function Harness() {
+    latest = useAgentSettings(true);
+    return (
+      <div
+        data-stale={String(Boolean((latest as { stale?: boolean }).stale))}
+        data-gw={String(latest.snapshot?.values.inferenceGateway ?? "")}
+      />
+    );
+  }
+
+  const view = render(<Harness />);
+  await waitFor(() =>
+    expect(latest?.snapshot?.values.inferenceGateway).toBe("https://before.test"),
+  );
+  expect(view.container.querySelector("[data-stale]")?.getAttribute("data-stale")).toBe("false");
+
+  // Stream failure marks snapshot stale without waiting for focus change.
+  modelsListener?.({ kind: "failure", key: "agent-models", error: "stream lost" });
+  await waitFor(() =>
+    expect(view.container.querySelector("[data-stale]")?.getAttribute("data-stale")).toBe("true"),
+  );
+
+  // Reconnect triggers immediate re-read and clears stale.
+  resyncListener?.();
+  await waitFor(() => {
+    expect(view.container.querySelector("[data-gw]")?.getAttribute("data-gw")).toBe(
+      "https://after.test",
+    );
+    expect(view.container.querySelector("[data-stale]")?.getAttribute("data-stale")).toBe("false");
+  });
+
+  // Stream gap also marks stale, and the next fresh snapshot re-reads and clears stale.
+  modelsListener?.({ kind: "gap", key: "agent-models", dropped: 1 });
+  await waitFor(() =>
+    expect(view.container.querySelector("[data-stale]")?.getAttribute("data-stale")).toBe("true"),
+  );
+  modelsListener?.({ kind: "snapshot", key: "agent-models", value: { models: [] } });
+  await waitFor(() => {
+    expect(getCount).toBeGreaterThanOrEqual(3);
+    expect(view.container.querySelector("[data-stale]")?.getAttribute("data-stale")).toBe("false");
+  });
+});

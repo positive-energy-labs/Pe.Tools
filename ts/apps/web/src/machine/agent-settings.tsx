@@ -51,13 +51,19 @@ export function useOfferedModels(remote: boolean): readonly OfferedModel[] | und
 interface AgentSettingsState {
   readonly snapshot: AgentSettingsSnapshot | null | undefined;
   readonly error: boolean;
+  readonly stale: boolean;
   readonly hostWorkNotice: string | null;
 }
 
 const POLL_MS = 1500;
 const MODELS_REQUEST = { kind: "agent-models" } as const;
 
-let current: AgentSettingsState = { snapshot: undefined, error: false, hostWorkNotice: null };
+let current: AgentSettingsState = {
+  snapshot: undefined,
+  error: false,
+  stale: false,
+  hostWorkNotice: null,
+};
 let revision = 0;
 let inFlightSaves = 0;
 let hadConcurrentSaves = false;
@@ -65,6 +71,7 @@ let subscribers = 0;
 let inflight: AbortController | undefined;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let unsubscribeModels: (() => void) | undefined;
+let unsubscribeResync: (() => void) | undefined;
 let listeningFocus = false;
 const listeners = new Set<() => void>();
 
@@ -121,14 +128,14 @@ async function fetchAgentSettings(
   try {
     const next = await peClient.call("agent-settings.get", {}, { signal: controller.signal });
     if (!controller.signal.aborted && revision === observed) {
-      current = { ...current, snapshot: next, error: false };
+      current = { ...current, snapshot: next, error: false, stale: false };
       emit();
     }
     return next;
   } catch (caught) {
     if (signal?.aborted) throw caught;
     if (!controller.signal.aborted && revision === observed) {
-      current = { ...current, error: true };
+      current = { ...current, error: true, stale: true };
       emit();
     }
     return current.snapshot;
@@ -158,7 +165,7 @@ async function applyAgentSettingsAct(
       signal ? { signal } : undefined,
     );
     if (!hadConcurrentSaves && revision === myRevision) {
-      current = { ...current, snapshot: next, error: false };
+      current = { ...current, snapshot: next, error: false, stale: false };
       emit();
     }
     return next;
@@ -185,13 +192,32 @@ function attachSharedTransport() {
   if (!unsubscribeModels) {
     let seenFirst = false;
     unsubscribeModels = peReadings.subscribe(MODELS_REQUEST, (frame) => {
+      if (
+        frame.kind === "failure" ||
+        frame.kind === "gap" ||
+        frame.kind === "stale" ||
+        (frame.kind === "snapshot" && frame.stale)
+      ) {
+        if (!current.stale) {
+          current = { ...current, stale: true };
+          emit();
+        }
+        return;
+      }
       if (frame.kind !== "snapshot") return;
       // The initial mount already issues a direct read; subsequent model stream updates (sidecar
-      // recycle, gateway model changes, provider install completion) trigger an immediate refresh.
-      if (!seenFirst) {
+      // recycle, gateway model changes, provider install completion) or recovery after staleness
+      // trigger an immediate refresh.
+      if (!seenFirst && !current.stale) {
         seenFirst = true;
         return;
       }
+      seenFirst = true;
+      void fetchAgentSettings();
+    });
+  }
+  if (!unsubscribeResync) {
+    unsubscribeResync = peReadings.onResync(() => {
       void fetchAgentSettings();
     });
   }
@@ -209,6 +235,8 @@ function detachSharedTransport() {
   inflight = undefined;
   unsubscribeModels?.();
   unsubscribeModels = undefined;
+  unsubscribeResync?.();
+  unsubscribeResync = undefined;
   if (listeningFocus && typeof window !== "undefined") {
     listeningFocus = false;
     window.removeEventListener("focus", onWindowFocus);
@@ -228,7 +256,7 @@ const getStoreSnapshot = () => current;
 /** Reset shared state between isolated jsdom tests. */
 export function resetAgentSettingsStoreForTests() {
   detachSharedTransport();
-  current = { snapshot: undefined, error: false, hostWorkNotice: null };
+  current = { snapshot: undefined, error: false, stale: false, hostWorkNotice: null };
   revision = 0;
   inFlightSaves = 0;
   hadConcurrentSaves = false;
@@ -263,6 +291,7 @@ export function useAgentSettings(remote: boolean) {
   return {
     snapshot: remote ? state.snapshot : undefined,
     error: remote ? state.error : false,
+    stale: remote ? state.stale : false,
     hostWorkNotice: remote ? state.hostWorkNotice : null,
     apply,
     refresh,
@@ -280,7 +309,7 @@ export function MachineAgentSettings({
   models?: readonly OfferedModel[];
   initialProviderId?: string;
 }) {
-  const { snapshot, error, apply } = useAgentSettings(remote);
+  const { snapshot, error, stale: streamStale, apply } = useAgentSettings(remote);
   if (!remote) return <OutcomeLine kind="refused" label="Agent settings require the host" />;
   if (!snapshot) {
     return error || snapshot === null ? (
@@ -292,8 +321,8 @@ export function MachineAgentSettings({
   return (
     <ProviderSettings
       snapshot={snapshot}
-      disabled={stale || error}
-      staleError={error ? "Waiting for current provider status" : undefined}
+      disabled={stale || error || streamStale}
+      staleError={error || streamStale ? "Waiting for current provider status" : undefined}
       models={models}
       initialProviderId={initialProviderId}
       apply={async (act) => {
