@@ -201,9 +201,11 @@ export function ProviderSettings({
                 </div>
                 {provider.inference ? (
                   <p>
-                    {provider.mark === "claude" &&
-                    provider.inference.gateway &&
-                    provider.inference.credential === "gateway-key" ? (
+                    {provider.inference.modelUnavailableReason ? (
+                      provider.inference.modelUnavailableReason
+                    ) : provider.mark === "claude" &&
+                      provider.inference.gateway &&
+                      provider.inference.credential === "gateway-key" ? (
                       gatewayKeyStatus(provider.inference.gateway, snapshot.gatewayModels)
                     ) : (
                       <>
@@ -225,7 +227,7 @@ export function ProviderSettings({
                       </>
                     )}
                     {provider.inference.pending
-                      ? ". Credential changes apply when runs finish."
+                      ? `${provider.inference.modelUnavailableReason ? "" : "."} Credential changes apply when runs finish.`
                       : ""}
                   </p>
                 ) : (

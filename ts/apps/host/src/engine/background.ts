@@ -1,5 +1,6 @@
 import { Cause, Effect, Schema } from "effect";
 import type { SessionEngine } from "./engine.ts";
+import { makeGatewayModelReader } from "./gateway-models.ts";
 import { openHostEngine, type InferencePlan } from "./production.ts";
 
 export type SessionEnginePort = Pick<
@@ -20,6 +21,8 @@ const error = "The session engine is unavailable.";
 const unavailable = Effect.succeed({ ok: false, refusal: "unavailable", detail: error } as const);
 
 export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: string) {
+  const reader = yield* Effect.cached(Effect.suspend(makeGatewayModelReader));
+  const gatewayModels = (gateway: string) => Effect.flatMap(reader, (read) => read(gateway));
   type RunningEngine = Effect.Success<ReturnType<typeof openHostEngine>>;
   let ready: RunningEngine | undefined;
   let ended = false;
@@ -32,7 +35,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
       while (true) {
         plan = yield* Effect.scoped(
           Effect.gen(function* () {
-            const engine = yield* openHostEngine(base, plan);
+            const engine = yield* openHostEngine(base, gatewayModels, plan);
             ready = engine;
             for (const observe of observers) observe(engine);
             while (true) {
@@ -41,12 +44,20 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
               if (!desired || inFlight) continue;
               checking = true;
               const idle = yield* engine.canRecycle();
-              checking = false;
-              if (idle) {
-                ready = undefined;
-                for (const observe of observers) observe(undefined);
-                return desired;
+              if (!idle) {
+                checking = false;
+                continue;
               }
+              if (desired.kind === "models") {
+                // A provider config write replaces the driver. Keep the same idle gate as a route change.
+                yield* desired.apply.pipe(Effect.ignore);
+                checking = false;
+                continue;
+              }
+              checking = false;
+              ready = undefined;
+              for (const observe of observers) observe(undefined);
+              return desired.plan;
             }
           }),
         );
@@ -123,5 +134,10 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
           ready ? ready.readSession(ref) : new EngineUnavailable(),
       ),
   };
-  return { engine, settings: () => ready?.settings, providers: () => ready?.providers };
+  return {
+    engine,
+    gatewayModels,
+    settings: () => ready?.settings,
+    providers: () => ready?.providers,
+  };
 });

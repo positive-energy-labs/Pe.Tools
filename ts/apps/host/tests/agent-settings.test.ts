@@ -14,19 +14,33 @@ import { effectTest, settle } from "./effect-test.ts";
 effectTest("reads gateway model auth per row and refreshes the cached reading", () =>
   Effect.gen(function* () {
     const gateway = "https://gateway.test";
-    let firm = "";
+    let firm = gateway;
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       Response.json({
         data: [
-          { id: "shared-model", provider: { id: "stored", requires_client_auth: false } },
-          { id: "shared-model", provider: { id: "pass-through", requires_client_auth: true } },
-          { id: "other-model" },
+          {
+            id: "shared-model",
+            supported_endpoints: ["/v1/responses"],
+            metadata: { provider: { id: "stored", requires_client_auth: false } },
+          },
+          {
+            id: "shared-model",
+            supported_endpoints: ["/v1/responses"],
+            metadata: {
+              provider: { id: "pass-through", requires_client_auth: true },
+              locked: false,
+            },
+          },
+          { id: "locked-model", metadata: { locked: true } },
+          { id: "malformed-lock", metadata: { locked: null } },
+          { id: "other-model", supported_endpoints: "unknown", metadata: { provider: null } },
         ],
       }),
     );
     yield* Effect.addFinalizer(() => Effect.sync(() => request.mockRestore()));
     let override = "direct";
-    const wire = { providerInstances: {} };
+    const wire = { providerInstances: { "pea-claude": { driver: "claudeAgent" } } };
+    const reason = "The gateway lists no matching model that works without signing in.";
     const door = yield* makeAgentSettingsDoor(
       { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
       () => ({
@@ -40,25 +54,48 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
             Effect.sync(() => {
               override = value;
             }),
-          applied: () => undefined,
+          applied: (id) =>
+            id === "pea-claude" && firm && override !== "direct"
+              ? { gateway: firm, credential: "gateway-key" }
+              : undefined,
           pending: () => false,
+          modelUnavailableReasons: () => Effect.succeed(new Map([["pea-claude", reason]])),
         },
       }),
     );
-    expect(yield* door.read()).not.toHaveProperty("gatewayModels");
+    const direct = yield* door.read();
+    expect(direct).not.toHaveProperty("gatewayModels");
+    expect(direct.providers?.find(({ id }) => id === "pea-claude")).not.toHaveProperty("inference");
     expect(request).not.toHaveBeenCalled();
     override = "";
+    firm = "";
     expect(yield* door.read()).not.toHaveProperty("gatewayModels");
     expect(request).not.toHaveBeenCalled();
 
     firm = gateway;
     const [first, concurrent] = yield* Effect.all([door.read(), door.read()], { concurrency: 2 });
     expect(concurrent).toEqual(first);
+    expect(
+      first.providers?.find(({ id }) => id === "pea-claude")?.inference?.modelUnavailableReason,
+    ).toBe(reason);
     expect(first.gatewayModels).toEqual({
       gateway,
       models: [
-        { id: "shared-model", providerId: "stored", requiresClientAuth: false },
-        { id: "shared-model", providerId: "pass-through", requiresClientAuth: true },
+        {
+          id: "shared-model",
+          providerId: "stored",
+          requiresClientAuth: false,
+          endpoints: ["/v1/responses"],
+        },
+        {
+          id: "shared-model",
+          providerId: "pass-through",
+          requiresClientAuth: true,
+          locked: false,
+          endpoints: ["/v1/responses"],
+        },
+        { id: "locked-model", locked: true },
+        { id: "malformed-lock", locked: "malformed" },
         { id: "other-model" },
       ],
     });
@@ -79,10 +116,13 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     const timed = yield* Effect.forkChild(door.read());
     yield* TestClock.adjust("2 seconds");
     const { gatewayModels: _, ...withoutGatewayModels } = first;
-    expect(yield* Fiber.join(timed)).toEqual(withoutGatewayModels);
+    expect(yield* Fiber.join(timed)).toEqual(first);
     expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
-    expect(yield* door.read()).toEqual(withoutGatewayModels);
+    expect(yield* door.read()).toEqual(first);
     expect(request).toHaveBeenCalledTimes(2);
+    yield* TestClock.adjust("13 seconds");
+    request.mockImplementation(async () => new Response(null, { status: 503 }));
+    expect(yield* door.read()).toEqual(withoutGatewayModels);
 
     // A redirect and an endless body both end with the response body cancelled.
     const cancelled = vi.fn();

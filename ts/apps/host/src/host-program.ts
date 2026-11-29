@@ -488,6 +488,7 @@ export const peRoutesLayer = (
                     starting.settings()?.updateSettings(input) ?? new EngineUnavailable(),
                 },
                 starting.providers,
+                starting.gatewayModels,
               ),
             ),
           )
