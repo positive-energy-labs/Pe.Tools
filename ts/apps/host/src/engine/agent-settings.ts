@@ -9,7 +9,7 @@
 } from "@pe/agent-contracts/agent-settings";
 import { Context, Effect, Option, Schema, Semaphore } from "effect";
 import generated from "./agent-settings.generated.json" with { type: "json" };
-import { makeGatewayModelReader } from "./gateway-models.ts";
+import { makeGatewayModelReader, type GatewayModelReader } from "./gateway-models.ts";
 import { builtInClaude } from "./engine.ts";
 import type { ProviderRuntime } from "./provider-wire.ts";
 
@@ -144,11 +144,12 @@ const gatewayField: AgentSettingsField = {
 export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(function* (
   client: T3SettingsClient,
   runtime?: () => ProviderRuntime | undefined,
+  readGatewayModels?: GatewayModelReader,
 ) {
   const spec = yield* Schema.decodeUnknownEffect(agentSettingsSpecSchema)(generated);
   // T3 replaces the whole instance. Extra provider writes are refused while one reads and saves.
   const providerWrites = yield* Semaphore.make(1);
-  const gatewayModels = yield* makeGatewayModelReader();
+  const gatewayModels = readGatewayModels ?? (yield* makeGatewayModelReader());
   const decodeSettings = Schema.decodeUnknownEffect(serverSettings);
   const settings = Effect.suspend(() => client.getSettings()).pipe(
     Effect.flatMap(decodeSettings),

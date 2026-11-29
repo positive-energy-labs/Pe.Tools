@@ -20,6 +20,7 @@ import { attachRunBinding } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
 import { codexOnPath, resolveCodexBinary, withCodexSetup } from "./codex-setup.ts";
 import { AgentSettingsRefusal } from "./agent-settings.ts";
+import type { GatewayModelReader } from "./gateway-models.ts";
 import { withNativeCodexAuth, type RuntimeProvider } from "./provider-wire.ts";
 
 const providerSettings = Schema.Struct({
@@ -132,6 +133,7 @@ const samePlan = (a: InferencePlan, b: InferencePlan) =>
 
 export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   hostBaseUrl: string,
+  readGatewayModels: GatewayModelReader,
   previous?: InferencePlan,
 ) {
   const machine = hostState();
@@ -268,6 +270,17 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   const engine = yield* openEngine({
     baseDir,
     workspaceRoot: machine.agent,
+    ...(applied.codex.gateway
+      ? {
+          gatewayCatalog: {
+            read: readGatewayModels(applied.codex.gateway),
+            routes: new Map([
+              ["codex", { endpoint: "/v1/responses", credential: applied.codex.credential }],
+              [managedClaude, { endpoint: "/v1/messages", credential: applied.claude.credential }],
+            ]),
+          },
+        }
+      : {}),
     env: {
       CODEX_HOME: codexHome,
       CLAUDE_CONFIG_DIR: claudeHome,

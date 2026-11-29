@@ -29,6 +29,7 @@ import {
   type SessionRow,
   type SessionView,
 } from "@pe/agent-contracts/pea-session";
+import { offerGatewayModels, type AppliedGatewayCatalog } from "./gateway-models.ts";
 import { connectT3 } from "./rpc.ts";
 import { providerRuntime } from "./provider-wire.ts";
 import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
@@ -46,6 +47,7 @@ export interface EngineOptions {
   readonly workspaceRoot: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly model?: typeof Wire.ModelSelection.Type;
+  readonly gatewayCatalog?: AppliedGatewayCatalog;
   readonly recordFrame?: (frame: string) => void;
   readonly bindRuns?: (feed: RunBindingFeed) => Effect.Effect<
     {
@@ -643,7 +645,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
 
   const defaultModel = () => workspaceProject()?.defaultModelSelection ?? options.model;
-  const catalog = (includeHiddenOptions = false) =>
+  const rawCatalog = (includeHiddenOptions = false) =>
     rpc.subscribeServerConfig({ workspaceSnapshotsOnDemand: true }).pipe(
       Stream.filterMap((frame) => {
         const providers =
@@ -656,6 +658,20 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         return Result.succeed(catalogModels(providers, includeHiddenOptions));
       }),
     );
+
+  const gateway = options.gatewayCatalog;
+  const catalog = (includeHiddenOptions = false) => {
+    const raw = rawCatalog(includeHiddenOptions);
+    return gateway
+      ? raw.pipe(
+          Stream.mapEffect((models) =>
+            Effect.map(gateway.read, (reading) =>
+              offerGatewayModels(models, gateway.routes, reading),
+            ),
+          ),
+        )
+      : raw;
+  };
 
   const observeModels = (emit: Observed<AgentModels>) => {
     let models: AgentModels["models"] | undefined;

@@ -1,5 +1,6 @@
 import { Cause, Effect, Schema } from "effect";
 import type { SessionEngine } from "./engine.ts";
+import { makeGatewayModelReader } from "./gateway-models.ts";
 import { openHostEngine, type InferencePlan } from "./production.ts";
 
 export type SessionEnginePort = Pick<
@@ -20,6 +21,7 @@ const error = "The session engine is unavailable.";
 const unavailable = Effect.succeed({ ok: false, refusal: "unavailable", detail: error } as const);
 
 export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: string) {
+  const gatewayModels = yield* makeGatewayModelReader();
   type RunningEngine = Effect.Success<ReturnType<typeof openHostEngine>>;
   let ready: RunningEngine | undefined;
   let ended = false;
@@ -32,7 +34,7 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
       while (true) {
         plan = yield* Effect.scoped(
           Effect.gen(function* () {
-            const engine = yield* openHostEngine(base, plan);
+            const engine = yield* openHostEngine(base, gatewayModels, plan);
             ready = engine;
             for (const observe of observers) observe(engine);
             while (true) {
@@ -123,5 +125,10 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
           ready ? ready.readSession(ref) : new EngineUnavailable(),
       ),
   };
-  return { engine, settings: () => ready?.settings, providers: () => ready?.providers };
+  return {
+    engine,
+    gatewayModels,
+    settings: () => ready?.settings,
+    providers: () => ready?.providers,
+  };
 });
