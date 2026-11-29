@@ -125,14 +125,25 @@ test("exact holdings pages cover every element once, survive observation ticks a
   expect(ids).toEqual([0, 1, 2, 3, 4, 5, 6]);
   const first = readHoldings(f.machine, f.request);
   if (first.state !== "ok") throw Error(first.detail);
-  Object.assign(f.session.holdings![0]!.holdings.elements[0]!, { name: "changed" });
+  const element = f.session.holdings![0]!.holdings.elements[0]!;
+  const { name } = element;
+  Object.assign(element, { name: "changed" });
   expect(readHoldings(f.machine, { ...f.request, cursor: first.nextCursor! })).toMatchObject({
     code: "holdings.stale-cursor",
   });
   expect(readHoldings(f.machine, { ...f.request, key: fixtureDocumentKey("wrong") }).state).toBe(
     "refused",
   );
-  Object.assign(f.session.row, { process: { pid: 2, processStartUtc } });
+  Object.assign(element, { name });
+  const openId = "reopened";
+  Object.assign(f.session.documents![0]!, {
+    openId,
+    fence: fixtureFence({ incarnationId: "successor", openId }),
+  });
+  Object.assign(f.session.holdings![0]!, { openId });
+  Object.assign(f.session.row, {
+    process: { pid: 2, processStartUtc: "2026-10-12T12:02:00.000Z" },
+  });
   expect(readHoldings(f.machine, f.request)).toMatchObject({ state: "ok", process: { pid: 2 } });
   expect(readHoldings(f.machine, { ...f.request, cursor: first.nextCursor! })).toMatchObject({
     code: "holdings.stale-cursor",
