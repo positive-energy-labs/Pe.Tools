@@ -4,10 +4,8 @@
  * hands back only the values that differ from the code, so an agent can paste them into the spec.
  *
  * EXCEPTION to docs/features/design-system/LEDGER.md:715 ("do not add a parallel settings store"):
- * this is not a setting. kaitpw asked for a dev-only tuning floater whose state dies on refresh
- * (2026-10-24). Boundary that still holds: overrides live in module memory only (no localStorage,
- * no URL, no Work cell), are written only by the dev floater, and in a production build `read()`
- * returns the code defaults, so product logic never depends on an override.
+ * the dev URL carries tuning proposals for replay. Overrides live in module memory, outside
+ * localStorage and Work, and production readers always return the code defaults.
  */
 
 export type Cost = "live" | "refetch";
@@ -27,7 +25,11 @@ export type NumberKnob = Base<number> & {
 /** `#rrggbb`, or a word naming where the default comes from (a kit token role, or "theme"). */
 export type ColourKnob = Base<string> & { kind: "colour" };
 export type BooleanKnob = Base<boolean> & { kind: "boolean" };
-type ChoiceKnob<T extends string = string> = Base<T> & { kind: "choice"; options: readonly T[] };
+type ChoiceKnob<T extends string = string> = Base<T> & {
+  kind: "choice";
+  options: readonly T[];
+  standIn?: true;
+};
 /** Several of a set whose options the running page offers (`offer`). */
 export type SetKnob = Base<readonly string[]> & { kind: "set" };
 export type Knob = NumberKnob | ColourKnob | BooleanKnob | ChoiceKnob | SetKnob;
@@ -61,6 +63,11 @@ export const choice = <const T extends string>(
   options: readonly T[],
   cost: Cost = "live",
 ): ChoiceKnob<T> => ({ kind: "choice", label, default: value, options, cost });
+/** The first option reads real data; every other option stands in for it. */
+export const standIn = <const T extends string>(
+  label: string,
+  options: readonly [T, ...T[]],
+): ChoiceKnob<T> => ({ ...choice(label, options[0], options), standIn: true });
 export const set = (label: string, value: readonly string[] = []): SetKnob => ({
   kind: "set",
   label,
@@ -74,6 +81,7 @@ export type KnobModule = { name: string; source: string; spec: Spec };
 const modules = new Map<string, KnobModule>();
 /** `module.group.knob` → value; a value equal to its default is never stored. */
 const overrides = new Map<string, unknown>();
+const pendingReplay = new Map<string, unknown>();
 const offered = new Map<string, readonly string[]>();
 const optionLabels = new Map<string, Readonly<Record<string, string>>>();
 const listeners = new Set<() => void>();
@@ -100,8 +108,13 @@ export const offeredLabel = (path: string, value: string) =>
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const knobAt = (path: string) => {
-  const [module, group, name] = path.split(".");
-  return modules.get(module!)?.spec[group!]?.[name!];
+  const parts = path.split(".");
+  if (parts.length !== 3 || parts.some((part) => !part)) return undefined;
+  const [module, group, name] = parts as [string, string, string];
+  const spec = modules.get(module)?.spec;
+  if (!spec || !Object.hasOwn(spec, group)) return undefined;
+  const knobs = spec[group]!;
+  return Object.hasOwn(knobs, name) ? knobs[name] : undefined;
 };
 
 /** Dynamic controls cross this boundary; typed readers never receive an invalid override. */
@@ -137,6 +150,8 @@ export function setKnob(path: string, value: unknown) {
 }
 /** A knob, group or module back to code defaults; no path resets every module. */
 export function resetKnob(path?: string) {
+  for (const key of pendingReplay.keys())
+    if (!path || key === path || key.startsWith(`${path}.`)) pendingReplay.delete(key);
   const keys = [...overrides.keys()].filter(
     (key) => !path || key === path || key.startsWith(`${path}.`),
   );
@@ -175,6 +190,32 @@ export function diffText(
 }
 export const copyText = () => diffText(knobModules(), overrides);
 export const changedCount = () => overrides.size;
+export const serializeKnobs = () =>
+  overrides.size ? JSON.stringify(Object.fromEntries(overrides)) : undefined;
+
+function applyReplay(name: string) {
+  for (const [path, value] of pendingReplay) {
+    if (!path.startsWith(`${name}.`)) continue;
+    pendingReplay.delete(path);
+    setKnob(path, value);
+  }
+}
+
+/** Load the link once. Modules declared by lazy routes consume their entries on registration. */
+export function replayKnobs(encoded: string | null) {
+  if (!import.meta.env.DEV) return;
+  pendingReplay.clear();
+  if (!encoded) return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(encoded);
+  } catch {
+    return;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+  for (const [path, value] of Object.entries(parsed)) pendingReplay.set(path, value);
+  for (const name of modules.keys()) applyReplay(name);
+}
 
 /** Declare a module's knobs. `read()` is stable between override changes, and the defaults in production. */
 export function defineKnobs<S extends Spec>(name: string, source: string, spec: S) {
@@ -196,6 +237,7 @@ export function defineKnobs<S extends Spec>(name: string, source: string, spec: 
   let current = defaults;
   if (import.meta.env.DEV) {
     modules.set(name, { name, source, spec });
+    applyReplay(name);
     emit();
   }
   return {

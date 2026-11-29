@@ -1,5 +1,5 @@
 /**
- * Dev-only tuning, dynamically imported by the shell. Overrides die on refresh.
+ * Dev-only tuning, dynamically imported by the shell. The URL carries overrides for replay.
  * EXCEPTION to SURFACE-PHILOSOPHY P1: native range/colour controls have no kit primitive.
  * The deliberately separate dev skin remains bounded to this floater; production never loads it.
  */
@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { tokenRef } from "@pe/kit/lib/token";
+import { webBuildStamp } from "@pe/web-kernel/host/build-stamp";
 import {
   changedCount,
   copyText,
@@ -24,7 +25,9 @@ import {
   setKnob,
   subscribe,
   type Knob,
+  type KnobModule,
 } from "@pe/web-kernel/knobs/knobs";
+import { knobReplayUrl } from "./knob-url";
 
 const TOOL: CSSProperties = {
   position: "fixed",
@@ -60,6 +63,32 @@ const INPUT: CSSProperties = {
   padding: "2px 4px",
 };
 const words = (key: string) => key.replace(/([a-z])([A-Z])/g, "$1 $2");
+const isStandIn = (knob: Knob) => knob.kind === "choice" && knob.standIn;
+
+function moduleEdits({ name, spec }: KnobModule) {
+  return Object.entries(spec).flatMap(([group, knobs]) =>
+    Object.entries(knobs).flatMap(([key, knob]) => {
+      const value = overrideOf(`${name}.${group}.${key}`);
+      if (value === undefined) return [];
+      const unique =
+        Object.values(spec).filter((entries) => Object.hasOwn(entries, key)).length === 1;
+      return [{ key: unique ? key : `${group}.${key}`, knob, value }];
+    }),
+  );
+}
+
+function verdictText() {
+  const sha = webBuildStamp.commit.slice(0, 8);
+  const groups = knobModules().flatMap((module) => {
+    const edits = moduleEdits(module).map(({ key, knob, value }) => {
+      const text =
+        typeof value === "string" && /^[\w#.+-]+$/.test(value) ? value : JSON.stringify(value);
+      return `${key}=${text}${isStandIn(knob) ? " [stand-in]" : ""}`;
+    });
+    return edits.length ? [`${module.name}@${sha} ${edits.join(" ")}`] : [];
+  });
+  return [...groups, knobReplayUrl(new URL(window.location.href)).href].join(" · ");
+}
 
 /** Resolve a theme role only when the colour changes, not on every slider event. */
 function hexOf(role: string): string {
@@ -218,6 +247,12 @@ export default function KnobsFloater(): ReactNode {
   const modules = knobModules();
   if (!modules.length) return null;
   const changed = changedCount();
+  const standIns = modules.flatMap((module) =>
+    moduleEdits(module).flatMap(({ knob, value }) =>
+      isStandIn(knob) ? [`${knob.label} (${words(String(value))})`] : [],
+    ),
+  );
+  const standInStatus = standIns.length ? `Stand-ins active · ${standIns.join(", ")}` : "";
   // A fixed badge always covers some pane's corner (Manual D: the ledger's). Collapsed and clean,
   // the floater draws nothing and Ctrl+Alt+K opens it; the badge shows only while overrides are
   // live, because then the page is not the shipped look and must say so.
@@ -226,10 +261,17 @@ export default function KnobsFloater(): ReactNode {
     return (
       <button
         type="button"
-        style={{ ...BUTTON, ...TOOL, padding: "3px 10px" }}
+        style={{
+          ...BUTTON,
+          ...TOOL,
+          maxWidth: "calc(100vw - 16px)",
+          padding: "3px 10px",
+          whiteSpace: "normal",
+        }}
         onClick={() => setOpen(true)}
       >
         knobs · {changed} changed
+        {standInStatus && <span style={{ display: "block" }}>{standInStatus}</span>}
       </button>
     );
   const groups = modules.flatMap(({ name, source, spec }) =>
@@ -244,6 +286,12 @@ export default function KnobsFloater(): ReactNode {
       return entries.length ? [{ name, source, group, entries }] : [];
     }),
   );
+  const copy = (text: string, message: string) => {
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => setSaid(message))
+      .catch((e: unknown) => setSaid(`copy failed: ${String(e)}`));
+  };
   return (
     <div
       data-knobs=""
@@ -273,20 +321,23 @@ export default function KnobsFloater(): ReactNode {
           padding: "8px 0",
         }}
       >
-        <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
           <strong style={{ flex: 1 }}>knobs · {changed} changed</strong>
           <button
             type="button"
             style={BUTTON}
             disabled={!changed}
-            onClick={() => {
-              void navigator.clipboard
-                .writeText(copyText())
-                .then(() => setSaid(`copied ${changed}`))
-                .catch((e: unknown) => setSaid(`copy failed: ${String(e)}`));
-            }}
+            onClick={() => copy(verdictText(), "copied verdict")}
           >
-            Copy
+            Copy verdict
+          </button>
+          <button
+            type="button"
+            style={BUTTON}
+            disabled={!changed}
+            onClick={() => copy(copyText(), `copied ${changed} for defaults`)}
+          >
+            Copy defaults diff
           </button>
           <button type="button" style={BUTTON} disabled={!changed} onClick={() => resetKnob()}>
             Reset all
@@ -318,7 +369,8 @@ export default function KnobsFloater(): ReactNode {
             changed
           </label>
         </div>
-        <div style={{ opacity: 0.6 }}>dev only · refresh clears · orange waits for release</div>
+        {standInStatus && <div>{standInStatus}</div>}
+        <div style={{ opacity: 0.6 }}>dev only · orange waits for release</div>
         <div role="status">{said}</div>
       </div>
       {!groups.length && <div>No matching knobs</div>}
@@ -373,6 +425,7 @@ export default function KnobsFloater(): ReactNode {
                 >
                   {knob.label}
                 </label>
+                {isStandIn(knob) && <span>[stand-in]</span>}
                 <Control path={path} knob={knob} />
                 <button
                   type="button"

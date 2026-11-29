@@ -101,6 +101,8 @@ it("rejects invalid dynamic edits before typed scene and capture readers see the
   expect(setKnob("validated.group.enabled", 1)).toBe(false);
   expect(setKnob("validated.group.ink", "invalid-token")).toBe(false);
   expect(setKnob("validated.group.categories", [3])).toBe(false);
+  expect(setKnob("validated.group.enabled.extra", true)).toBe(false);
+  expect(setKnob("validated.group.__proto__", true)).toBe(false);
   expect(knobs.read()).toBe(first);
   knobs.set("group", "distance", 12);
   knobs.set("group", "mode", "none");
