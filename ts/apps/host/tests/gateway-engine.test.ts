@@ -265,10 +265,11 @@ effectTest("an active model observer sees gateway changes without a T3 catalog f
 
     fetch.mockImplementation(async () => new Response(null, { status: 503 }));
     yield* TestClock.adjust("1 minute");
+    expect(yield* Deferred.isDone(unavailable)).toBe(false);
+    yield* TestClock.adjust("20 seconds");
     expect(yield* Deferred.await(unavailable)).toEqual({ models: [] });
     const reasons = yield* engine.gatewayModelReasons?.() ?? Effect.succeed(undefined);
     expect(reasons?.get("codex")).toBe("The gateway did not answer the model-list request.");
-    expect(fetch).toHaveBeenCalledTimes(3);
   }),
 );
 

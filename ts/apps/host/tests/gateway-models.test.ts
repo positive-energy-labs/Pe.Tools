@@ -1,4 +1,5 @@
 ﻿import { Effect } from "effect";
+import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
 import { catalogModels } from "../src/engine/engine.ts";
 import {
@@ -117,5 +118,36 @@ effectTest("offers exact gateway models on the applied endpoint and credential",
     expect(gatewayModelRefusal(codexRoute, undefined, new Set(["gpt-6.2-sol"]))).toContain(
       "did not answer",
     );
+  }),
+);
+
+effectTest("retries failures in five seconds and bounds reuse of the last good reading", () =>
+  Effect.gen(function* () {
+    const failure = () => new Response(null, { status: 503 });
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => failure());
+    yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
+    const read = yield* makeGatewayModelReader();
+    const reading = read("https://gateway.test");
+    expect(yield* reading).toBeUndefined();
+    fetch.mockImplementation(async () =>
+      Response.json({ data: [wireRow("gpt-first", [codex], false)] }),
+    );
+    yield* TestClock.adjust("4 seconds");
+    expect(yield* reading).toBeUndefined();
+    yield* TestClock.adjust("1 second");
+    const good = yield* reading;
+    expect(good?.models[0]?.id).toBe("gpt-first");
+
+    yield* TestClock.adjust("59 seconds");
+    expect(yield* reading).toBe(good);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fetch.mockImplementation(async () => failure());
+    yield* TestClock.adjust("1 second");
+    expect(yield* reading).toBe(good);
+    yield* TestClock.adjust("5 seconds");
+    expect(yield* reading).toBe(good);
+    expect(fetch).toHaveBeenCalledTimes(4);
+    yield* TestClock.adjust("10 seconds");
+    expect(yield* reading).toBeUndefined();
   }),
 );

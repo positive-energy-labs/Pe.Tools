@@ -116,10 +116,13 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     const timed = yield* Effect.forkChild(door.read());
     yield* TestClock.adjust("2 seconds");
     const { gatewayModels: _, ...withoutGatewayModels } = first;
-    expect(yield* Fiber.join(timed)).toEqual(withoutGatewayModels);
+    expect(yield* Fiber.join(timed)).toEqual(first);
     expect(request.mock.lastCall?.[1]?.signal?.aborted).toBe(true);
-    expect(yield* door.read()).toEqual(withoutGatewayModels);
+    expect(yield* door.read()).toEqual(first);
     expect(request).toHaveBeenCalledTimes(2);
+    yield* TestClock.adjust("13 seconds");
+    request.mockImplementation(async () => new Response(null, { status: 503 }));
+    expect(yield* door.read()).toEqual(withoutGatewayModels);
 
     // A redirect and an endless body both end with the response body cancelled.
     const cancelled = vi.fn();
