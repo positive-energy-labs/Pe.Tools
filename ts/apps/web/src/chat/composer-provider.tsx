@@ -207,6 +207,7 @@ export function ProviderControl({
   open,
   onOpenChange,
   rung,
+  query,
   onPick,
 }: {
   catalog: ReturnType<typeof useComposerModels>;
@@ -216,6 +217,8 @@ export function ProviderControl({
   onOpenChange: (open: boolean) => void;
   /** The rung to open on (a typed command); undefined opens on the engine. */
   rung: number | undefined;
+  /** What was typed after the command ("/model sonnet"): the rung's search, prefilled. */
+  query?: string;
   onPick: (choice: ModelChoice) => void;
 }) {
   const engines = enginesOf(models);
@@ -319,7 +322,7 @@ export function ProviderControl({
   const words = selected ? [wordOf(selected), reasoning].filter(Boolean).join(" ") : undefined;
   return (
     <ListPopup<Hit>
-      key={rung ?? "engine"}
+      key={`${rung ?? "engine"}:${query ?? ""}`}
       anchor="trigger"
       face={selected ? "inline" : "icon"}
       side="top"
@@ -360,6 +363,7 @@ export function ProviderControl({
       }
       levels={levels}
       startLevel={rung ?? 0}
+      initialQuery={query}
       status={status}
       failure={failure}
       keyOf={({ key }) => key}

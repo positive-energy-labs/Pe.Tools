@@ -274,3 +274,35 @@ test("a trait is picked on a ready catalog only, drops options the model no long
   fireEvent.click(low);
   expect(agent.setModel.mock.calls.length).toBe(calls);
 });
+
+test("/model sonnet opens the model rung searching sonnet; a row is offered as its control is", async () => {
+  const { message } = mount({
+    catalog: {
+      defaultModel: instance,
+      models: [
+        { ...instance, provider: "First", label: "First model", enabled: true },
+        {
+          instanceId: "instance-one",
+          model: "sonnet",
+          provider: "First",
+          label: "Sonnet",
+          enabled: true,
+        },
+      ],
+    },
+  });
+  fireEvent.change(message, { target: { value: "/model sonnet" } });
+  fireEvent.keyDown(message, { key: "Enter" });
+  const search = (await screen.findByRole("combobox", { name: /./ })) as HTMLInputElement;
+  await waitFor(() => expect(search.value).toBe("sonnet"));
+  expect(screen.getByRole("option", { name: /Sonnet/ })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /First model/ })).toBeNull();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  // The chosen model has no reasoning choice: its row says so rather than opening nothing.
+  fireEvent.change(message, { target: { value: "/rea" } });
+  const reasoning = await screen.findByRole("option", { name: /^\/reasoning/ });
+  expect(reasoning.getAttribute("aria-disabled")).toBe("true");
+  fireEvent.click(reasoning);
+  expect(message.value).toBe("/rea");
+});

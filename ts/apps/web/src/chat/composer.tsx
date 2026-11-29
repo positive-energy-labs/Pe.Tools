@@ -50,7 +50,7 @@ const RUN = {
 
 /** Which of the composer's controls is open: one at a time, each at its own mark. */
 type Opened =
-  | { kind: "picker"; rung?: number }
+  | { kind: "picker"; rung?: number; query?: string }
   | { kind: "document"; query?: string }
   | { kind: "open" | "context" | "subagents" | "captures" };
 
@@ -155,13 +155,27 @@ export function ComposerDrawing({
     queueMicrotask(() =>
       setOpened(
         name in PICKER_RUNG
-          ? { kind: "picker", rung: PICKER_RUNG[name as keyof typeof PICKER_RUNG] }
+          ? { kind: "picker", rung: PICKER_RUNG[name as keyof typeof PICKER_RUNG], query }
           : name === "document"
             ? { kind: "document", query }
             : { kind: name as "open" | "context" | "subagents" | "captures" },
       ),
     );
   };
+  // A command is offered as the control it opens is: absent or inert, the row says why.
+  const pickerRefusal = !remote
+    ? "Fixture: nothing here reaches a host"
+    : !view.canChooseModel
+      ? "Waiting for the host"
+      : undefined;
+  const [reasoningTrait, fastTrait] = traitRungs(models.selected?.traits).map(({ trait }) => trait);
+  const traitRefusal = (trait: unknown, word: string) =>
+    pickerRefusal ??
+    (!models.selected
+      ? "Choose a model first"
+      : trait
+        ? undefined
+        : `${models.selected.label} has no ${word} choice`);
   const slash = useComposerCommands({
     instanceId: remote ? models.current?.instanceId : undefined,
     text: command ?? draft.text,
@@ -172,6 +186,10 @@ export function ComposerDrawing({
       subagents: children.length ? undefined : "No subagents in this thread",
       captures: assets.length ? undefined : "No captures or files in this thread",
       stop: view.canStop ? undefined : "Nothing is running",
+      engine: pickerRefusal,
+      model: pickerRefusal,
+      reasoning: traitRefusal(reasoningTrait, "reasoning"),
+      fast: traitRefusal(fastTrait, "fast"),
     },
     // Only reached over the draft itself: a prefill offers no engine rows.
     setText: (text, skill) => patchDraft(withText(draft, text), skill),
@@ -232,7 +250,6 @@ export function ComposerDrawing({
 
   const provider = providers?.find(({ id }) => id === models.current?.instanceId);
   const lane = laneOf(provider);
-  const fastTrait = traitRungs(models.selected?.traits)[1]!.trait;
   const words: { name: ComposerCommand; word: string; what: string }[] = [
     { name: "context", word: contextReading(session?.usage).word, what: "Context window" },
     { name: "subagents", word: subagentWord(children), what: "Subagents" },
@@ -438,6 +455,7 @@ export function ComposerDrawing({
                   open={openOf("picker")}
                   onOpenChange={toggle("picker")}
                   rung={opened?.kind === "picker" ? opened.rung : undefined}
+                  query={opened?.kind === "picker" ? opened.query : undefined}
                   onPick={(choice) => dispatch({ kind: "chooseModel", choice })}
                 />
               ) : null}
