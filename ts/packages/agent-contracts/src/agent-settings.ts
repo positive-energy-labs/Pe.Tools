@@ -162,6 +162,18 @@ export const agentSettingsSnapshotSchema = Schema.Struct({
     }),
   ),
   providers: optional(Schema.Array(providerReading)),
+  gatewayModels: optional(
+    Schema.Struct({
+      gateway: Schema.String,
+      models: Schema.Array(
+        Schema.Struct({
+          id: Schema.NonEmptyString,
+          providerId: optional(Schema.String),
+          requiresClientAuth: optional(Schema.Boolean),
+        }),
+      ),
+    }),
+  ),
 });
 export type AgentSettingsSnapshot = typeof agentSettingsSnapshotSchema.Type;
 

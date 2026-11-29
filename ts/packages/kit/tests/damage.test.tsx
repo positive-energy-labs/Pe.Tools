@@ -20,6 +20,7 @@ test("damage stays static at rest, with the same alarm mark for either motion pr
 test("damage is a yielding trailing fact, with a readable title floor", () => {
   const { container } = render(<Row label="Heat pump" damage="unpreviewed" meta="123.4" />);
   expect(container.querySelector(".dl-row-meta .dl-row-damage")?.textContent).toBe("unpreviewed");
-  expect(css).toContain("minmax(min(12ch, 100%), 1fr)");
+  // The title floor gives way to the meta's own floor (--row-meta-min) first.
+  expect(css).toContain("minmax(min(12ch, max(0px, 100% - var(--row-meta-min) - 6px)), 1fr)");
   expect(css).toMatch(/@container list \(max-width: 240px\)\s*\{\s*\.dl-row-damage/);
 });

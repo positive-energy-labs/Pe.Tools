@@ -7,7 +7,7 @@
   type AgentSettingsValue,
   type ProviderReading,
 } from "@pe/agent-contracts/agent-settings";
-import { Context, Effect, Option, Schema, Semaphore } from "effect";
+import { Cache, Context, Effect, Option, Schema, Semaphore } from "effect";
 import generated from "./agent-settings.generated.json" with { type: "json" };
 import type { ProviderRuntime } from "./provider-wire.ts";
 
@@ -139,6 +139,79 @@ const gatewayField: AgentSettingsField = {
   placeholder: "https://aperture.example.ts.net",
 };
 
+const gatewayModelList = Schema.Struct({ data: Schema.Array(Schema.Unknown) });
+const decodeGatewayModel = Schema.decodeUnknownOption(
+  Schema.Struct({
+    id: Schema.NonEmptyString,
+    provider: Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({
+          id: Schema.optionalKey(Schema.String),
+          requires_client_auth: Schema.optionalKey(Schema.Boolean),
+        }),
+      ),
+    ),
+  }),
+);
+
+class GatewayModelsUnavailable extends Schema.TaggedError<GatewayModelsUnavailable>()(
+  "GatewayModelsUnavailable",
+  {},
+) {}
+
+const gatewayModelListLimit = 1_000_000;
+
+const readGatewayModels = Effect.fn("AgentSettingsDoor.readGatewayModels")(
+  function* (gateway: string) {
+    const payload = yield* Effect.tryPromise({
+      try: async (signal): Promise<unknown> => {
+        const response = await fetch(`${gateway}/v1/models`, {
+          method: "GET",
+          credentials: "omit",
+          // A followed redirect could leave the gateway. "error" rejects before the body can be
+          // cancelled and leaves the connection open, so take the 3xx and cancel it below.
+          redirect: "manual",
+          signal,
+        });
+        if (!response.ok || !response.body) {
+          await response.body?.cancel();
+          throw new GatewayModelsUnavailable();
+        }
+        // A model list is kilobytes. Leaving the loop early cancels the stream.
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        for await (const chunk of response.body) {
+          size += chunk.byteLength;
+          if (size > gatewayModelListLimit) throw new GatewayModelsUnavailable();
+          chunks.push(chunk);
+        }
+        return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      },
+      catch: () => new GatewayModelsUnavailable(),
+    });
+    const { data } = yield* Schema.decodeUnknownEffect(gatewayModelList)(payload);
+    return {
+      gateway,
+      models: data.flatMap((value) => {
+        const row = decodeGatewayModel(value);
+        if (Option.isNone(row)) return [];
+        const { id, provider } = row.value;
+        return [
+          {
+            id,
+            ...(provider?.id !== undefined ? { providerId: provider.id } : {}),
+            ...(provider?.requires_client_auth !== undefined
+              ? { requiresClientAuth: provider.requires_client_auth }
+              : {}),
+          },
+        ];
+      }),
+    } satisfies NonNullable<AgentSettingsSnapshot["gatewayModels"]>;
+  },
+  Effect.timeout("2 seconds"),
+  Effect.orElseSucceed(() => undefined),
+);
+
 export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(function* (
   client: T3SettingsClient,
   runtime?: () => ProviderRuntime | undefined,
@@ -146,6 +219,13 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   const spec = yield* Schema.decodeUnknownEffect(agentSettingsSpecSchema)(generated);
   // T3 replaces the whole instance. Extra provider writes are refused while one reads and saves.
   const providerWrites = yield* Semaphore.make(1);
+  // Settings reads poll. The next read after expiry or a URL change does the lookup.
+  // Room for a gateway change and back, so a pending lookup is not evicted and repeated.
+  const gatewayModels = yield* Cache.make({
+    capacity: 4,
+    timeToLive: "1 minute",
+    lookup: readGatewayModels,
+  });
   const decodeSettings = Schema.decodeUnknownEffect(serverSettings);
   const settings = Effect.suspend(() => client.getSettings()).pipe(
     Effect.flatMap(decodeSettings),
@@ -181,9 +261,19 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })),
         ) ?? Effect.succeed(undefined)
     );
-    const providers = yield* port
-      .list()
-      .pipe(Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })));
+    const configuredGateway =
+      gateway?.override === "direct" ? "" : gateway?.override || gateway?.firm;
+    const [providers, gatewayReading] = yield* Effect.all(
+      [
+        port
+          .list()
+          .pipe(
+            Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })),
+          ),
+        configuredGateway ? Cache.get(gatewayModels, configuredGateway) : Effect.succeed(undefined),
+      ],
+      { concurrency: 2 },
+    );
     const rows = new Map(providers.map((row) => [row.instanceId, row.driver]));
     for (const [id, instance] of Object.entries(current.providerInstances))
       rows.set(id, instance.driver);
@@ -308,6 +398,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           }
         : {}),
       providers: projected,
+      ...(gatewayReading ? { gatewayModels: gatewayReading } : {}),
     } satisfies AgentSettingsSnapshot;
   });
 

@@ -97,6 +97,29 @@ function modelTrait(
   };
 }
 
+export function catalogModels(
+  providers: Extract<typeof Wire.ConfigFrame.Type, { type: "snapshot" }>["config"]["providers"],
+  includeHiddenOptions = false,
+): AgentModels["models"] {
+  return providers
+    .filter(({ enabled }) => enabled)
+    .flatMap((provider) =>
+      provider.models.map(({ slug, name, capabilities }) => {
+        const descriptors = capabilities?.optionDescriptors?.filter(
+          ({ id }) => includeHiddenOptions || id.toLowerCase() !== "ultracode",
+        );
+        return {
+          instanceId: provider.instanceId,
+          provider: provider.displayName ?? provider.instanceId,
+          model: slug,
+          label: name,
+          enabled: provider.availability !== "unavailable",
+          ...(descriptors?.length ? { traits: descriptors.map(modelTrait) } : {}),
+        };
+      }),
+    );
+}
+
 class ReloadProjection extends Schema.TaggedError<ReloadProjection>()("ReloadProjection", {}) {}
 class RosterUnavailable extends Schema.TaggedError<RosterUnavailable>()("RosterUnavailable", {
   reason: Schema.Literals(["read", "ended"]),
@@ -612,7 +635,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   };
 
   const defaultModel = () => workspaceProject()?.defaultModelSelection ?? options.model;
-  const catalog = () =>
+  const catalog = (includeHiddenOptions = false) =>
     rpc.subscribeServerConfig({ workspaceSnapshotsOnDemand: true }).pipe(
       Stream.filterMap((frame) => {
         const providers =
@@ -622,22 +645,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
               ? frame.payload.providers
               : undefined;
         if (!providers) return Result.failVoid;
-        return Result.succeed(
-          providers
-            .filter(({ enabled }) => enabled)
-            .flatMap((provider) =>
-              provider.models.map(({ slug, name, capabilities }) => ({
-                instanceId: provider.instanceId,
-                provider: provider.displayName ?? provider.instanceId,
-                model: slug,
-                label: name,
-                enabled: provider.availability !== "unavailable",
-                ...(capabilities?.optionDescriptors?.length
-                  ? { traits: capabilities.optionDescriptors.map(modelTrait) }
-                  : {}),
-              })),
-            ),
-        );
+        return Result.succeed(catalogModels(providers, includeHiddenOptions));
       }),
     );
 
@@ -672,7 +680,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     };
   };
   const availableModel = Effect.fn("T3Engine.availableModel")(function* (choice: ModelChoice) {
-    const models = yield* catalog().pipe(Stream.runHead, Effect.timeout("10 seconds"));
+    // A composer edit can carry forward an option already saved on the thread.
+    const models = yield* catalog(true).pipe(Stream.runHead, Effect.timeout("10 seconds"));
     const selected =
       models._tag === "Some" &&
       models.value.find(

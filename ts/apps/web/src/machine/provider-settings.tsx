@@ -22,6 +22,21 @@ function statusText(provider: ProviderReading) {
     .join(" · ");
 }
 
+function firmGatewayStatus(gateway: string, reading: AgentSettingsSnapshot["gatewayModels"]) {
+  const modes = new Set(
+    reading?.gateway === gateway ? reading.models.map((row) => row.requiresClientAuth) : [],
+  );
+  const detail =
+    modes.has(true) && modes.has(false)
+      ? "Client credential requirements vary by model."
+      : modes.has(true)
+        ? "The gateway lists models that require client credentials."
+        : modes.has(false)
+          ? "The gateway lists models that accept requests without client credentials."
+          : "Client credential requirements are unknown.";
+  return `Firm gateway (${URL.parse(gateway)?.hostname ?? gateway}). ${detail}`;
+}
+
 export function ProviderSettings({
   snapshot,
   disabled,
@@ -189,7 +204,7 @@ export function ProviderSettings({
                     {provider.mark === "claude" &&
                     provider.inference.gateway &&
                     provider.inference.credential === "firm-key" ? (
-                      "Sign in or add a key to use the gateway"
+                      firmGatewayStatus(provider.inference.gateway, snapshot.gatewayModels)
                     ) : (
                       <>
                         {
