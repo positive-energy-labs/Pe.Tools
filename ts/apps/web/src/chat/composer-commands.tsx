@@ -127,6 +127,12 @@ export function useComposerCommands({
       // Plain Enter on a whole typed composer command ("/model sonnet") runs it; the menu is closed
       // once an argument follows the word. Ctrl/Cmd+Enter is the send path: it sends the text.
       const plain = !event.shiftKey && !event.metaKey && !event.ctrlKey;
+      // Open or not, Ctrl/Cmd+Enter leaves the menu to the send: a shadowed engine word ("/context")
+      // reaches the engine this way.
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+        setDismissed(true);
+        return false;
+      }
       if (!open && event.key === "Enter" && plain && typed) {
         event.preventDefault();
         const row = rows.find(({ name }) => name === typed.name)!;

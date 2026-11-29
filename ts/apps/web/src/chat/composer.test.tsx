@@ -216,6 +216,13 @@ test("modified Enter sends what is typed; a command given words it takes none of
   await waitFor(() =>
     expect(agent.send).toHaveBeenCalledWith(expect.objectContaining({ text: "/stop now" })),
   );
+  // With the menu open on a shadowed word, Ctrl+Enter still sends it: the engine's own /context.
+  fireEvent.change(message, { target: { value: "/context" } });
+  await screen.findByRole("option", { name: /^\/context/ });
+  fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
+  await waitFor(() =>
+    expect(agent.send).toHaveBeenLastCalledWith(expect.objectContaining({ text: "/context" })),
+  );
 });
 
 test("a running turn's Stop stops it under a status word's prefill", async () => {
