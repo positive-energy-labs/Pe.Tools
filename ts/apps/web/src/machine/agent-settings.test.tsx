@@ -9,13 +9,20 @@ import { Schema } from "effect";
 import generated from "../../../host/src/engine/agent-settings.generated.json";
 import { AgentSettingsForm } from "./settings-fields";
 import { ProviderSettings } from "./provider-settings";
+import { resetAgentSettingsStoreForTests, useAgentSettings } from "./agent-settings";
+import { peClient } from "#/host/pe-client";
+import { peReadings } from "#/host/resource-stream";
 import {
   ProviderAccountSection,
   ProviderEnvironmentSection,
   ProviderSetupSection,
 } from "./provider-parts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  resetAgentSettingsStoreForTests();
+  vi.restoreAllMocks();
+});
 
 test.each([
   [[], "Client credential requirements are unknown."],
@@ -225,4 +232,73 @@ test("reusable setup, account, and environment parts work standalone for another
   fireEvent.click(view.getByRole("button", { name: "Sign in" }));
   await waitFor(() => expect(save).toHaveBeenCalledWith({ kind: "sign-in", instanceId: "codex" }));
   expect(view.getByLabelText("Variable name")).toBeTruthy();
+});
+
+test("concurrent saves refresh the shared snapshot once both settle instead of letting an older response win (Item 6)", async () => {
+  vi.spyOn(peReadings, "subscribe").mockImplementation(() => () => {});
+  const spec = Schema.decodeUnknownSync(agentSettingsSpecSchema)(generated);
+  const makeSnap = (gw: string): AgentSettingsSnapshot => ({
+    spec,
+    values: { inferenceGateway: gw },
+    instances: [],
+    providers: [],
+  });
+
+  let resolveFirst!: (snap: AgentSettingsSnapshot) => void;
+  let resolveSecond!: (snap: AgentSettingsSnapshot) => void;
+  let getCount = 0;
+  let actCount = 0;
+
+  vi.spyOn(peClient, "call").mockImplementation((async (id: string) => {
+    if (id === "agent-settings.get") {
+      getCount += 1;
+      return makeSnap(getCount === 1 ? "https://initial.test" : "https://authoritative.test");
+    }
+    if (id === "agent-settings.act") {
+      actCount += 1;
+      if (actCount === 1) {
+        return await new Promise<AgentSettingsSnapshot>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      return await new Promise<AgentSettingsSnapshot>((resolve) => {
+        resolveSecond = resolve;
+      });
+    }
+    throw new Error(`unexpected ${id}`);
+  }) as typeof peClient.call);
+
+  let api!: ReturnType<typeof useAgentSettings>;
+  function Harness() {
+    api = useAgentSettings(true);
+    return <div data-gw={String(api.snapshot?.values.inferenceGateway ?? "")} />;
+  }
+
+  const view = render(<Harness />);
+  await waitFor(() => expect(api.snapshot?.values.inferenceGateway).toBe("https://initial.test"));
+
+  // Start two overlapping saves where the second resolves first and the stale first resolves last.
+  const first = api.apply({
+    kind: "field",
+    path: ["inferenceGateway"],
+    value: "https://first.test",
+  });
+  const second = api.apply({
+    kind: "field",
+    path: ["inferenceGateway"],
+    value: "https://second.test",
+  });
+
+  resolveSecond(makeSnap("https://second.test"));
+  await second;
+  resolveFirst(makeSnap("https://first.test"));
+  await first;
+
+  // Store must re-read authoritative host snapshot instead of keeping stale first.test.
+  await waitFor(() =>
+    expect(view.container.querySelector("[data-gw]")?.getAttribute("data-gw")).toBe(
+      "https://authoritative.test",
+    ),
+  );
+  expect(getCount).toBeGreaterThanOrEqual(2);
 });

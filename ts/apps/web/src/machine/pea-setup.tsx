@@ -153,6 +153,7 @@ export function PeaSetupFrame({
   const [footNotice, setFootNotice] = useState<string | null>(initialHostNotice);
 
   const abortRef = useRef<AbortController | null>(null);
+  const runningRef = useRef(false);
   const admittedWorkRef = useRef<AdmittedHostWork | null>(null);
   const onLeftRunningRef = useRef(onHostWorkLeftRunning);
   onLeftRunningRef.current = onHostWorkLeftRunning;
@@ -236,6 +237,7 @@ export function PeaSetupFrame({
     admittedWorkRef.current = null;
     abortRef.current?.abort();
     abortRef.current = null;
+    runningRef.current = false;
     clearKeyDraft();
     setRunning(false);
     setRunSteps(null);
@@ -249,7 +251,8 @@ export function PeaSetupFrame({
   };
 
   const startSetup = async () => {
-    if (running || disabled) return;
+    if (runningRef.current || running || disabled) return;
+    runningRef.current = true;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -291,6 +294,7 @@ export function PeaSetupFrame({
     } finally {
       if (abortRef.current === controller) {
         abortRef.current = null;
+        runningRef.current = false;
         setRunning(false);
       }
     }

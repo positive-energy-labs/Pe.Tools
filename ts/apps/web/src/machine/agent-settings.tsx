@@ -59,7 +59,8 @@ const MODELS_REQUEST = { kind: "agent-models" } as const;
 
 let current: AgentSettingsState = { snapshot: undefined, error: false, hostWorkNotice: null };
 let revision = 0;
-let saving = false;
+let inFlightSaves = 0;
+let hadConcurrentSaves = false;
 let subscribers = 0;
 let inflight: AbortController | undefined;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -111,7 +112,7 @@ async function fetchAgentSettings(
   if (signal?.aborted) {
     throw signal.reason ?? new DOMException("Aborted", "AbortError");
   }
-  if (saving && !signal) return current.snapshot;
+  if (inFlightSaves > 0 && !signal) return current.snapshot;
   if (!signal) inflight?.abort();
   const controller = new AbortController();
   const unlink = linkAbortSignals(controller, signal);
@@ -145,8 +146,9 @@ async function applyAgentSettingsAct(
   if (signal?.aborted) {
     throw signal.reason ?? new DOMException("Aborted", "AbortError");
   }
-  saving = true;
-  revision += 1;
+  inFlightSaves += 1;
+  if (inFlightSaves > 1) hadConcurrentSaves = true;
+  const myRevision = ++revision;
   clearTimer();
   inflight?.abort();
   try {
@@ -155,12 +157,21 @@ async function applyAgentSettingsAct(
       { body },
       signal ? { signal } : undefined,
     );
-    current = { ...current, snapshot: next, error: false };
-    emit();
+    if (!hadConcurrentSaves && revision === myRevision) {
+      current = { ...current, snapshot: next, error: false };
+      emit();
+    }
     return next;
   } finally {
-    saving = false;
-    schedulePoll();
+    inFlightSaves = Math.max(0, inFlightSaves - 1);
+    if (inFlightSaves === 0) {
+      if (hadConcurrentSaves) {
+        hadConcurrentSaves = false;
+        void fetchAgentSettings();
+      } else {
+        schedulePoll();
+      }
+    }
   }
 }
 
@@ -219,7 +230,8 @@ export function resetAgentSettingsStoreForTests() {
   detachSharedTransport();
   current = { snapshot: undefined, error: false, hostWorkNotice: null };
   revision = 0;
-  saving = false;
+  inFlightSaves = 0;
+  hadConcurrentSaves = false;
   subscribers = 0;
 }
 

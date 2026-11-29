@@ -1138,3 +1138,35 @@ describe("bounded waits and host-work notices (Item 4)", () => {
     );
   });
 });
+
+describe("concurrent run and save guards (Item 6)", () => {
+  test("synchronous double-click on Set up only starts one run", async () => {
+    const initial = makeSnapshot([makeProvider({ installed: false })]);
+    let resolveAct: ((snap: AgentSettingsSnapshot) => void) | undefined;
+    const apply = vi.fn(
+      () =>
+        new Promise<AgentSettingsSnapshot>((resolve) => {
+          resolveAct = resolve;
+        }),
+    );
+
+    const view = render(
+      <PeaSetupFrame
+        snapshot={initial}
+        models={[]}
+        disabled={false}
+        apply={apply}
+        refresh={async () => initial}
+      />,
+    );
+
+    const btn = view.getByRole("button", { name: "Set up Codex" });
+    // Two synchronous clicks in one tick before React re-renders with running=true.
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+
+    expect(apply).toHaveBeenCalledTimes(1);
+    resolveAct?.(initial);
+    view.unmount();
+  });
+});
