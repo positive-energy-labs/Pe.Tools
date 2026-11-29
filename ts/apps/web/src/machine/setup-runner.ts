@@ -656,7 +656,7 @@ export async function runSetupSteps(
             kind: "install",
             instanceId: provider.id,
             engineName: provider.displayName,
-            operationId: provider.installation?.operationId,
+            operationId: provider.installation?.operationId ?? undefined,
             startedByThisRun,
           });
         }
@@ -680,7 +680,7 @@ export async function runSetupSteps(
                 kind: "install",
                 instanceId: current.id,
                 engineName: current.displayName,
-                operationId: current.installation?.operationId,
+                operationId: current.installation?.operationId ?? undefined,
                 startedByThisRun,
               });
             }

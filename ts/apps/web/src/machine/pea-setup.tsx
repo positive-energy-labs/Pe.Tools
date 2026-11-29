@@ -83,7 +83,6 @@ export function PeaComposerSlot({
         <ComposerFrame>
           <div
             className="dl-composer-box flex min-h-20 items-center px-3"
-            data-surface="artifact"
             role="status"
             aria-label="Checking Pea engines"
             aria-busy="true"

@@ -1111,8 +1111,6 @@ describe("bounded waits and host-work notices (Item 4)", () => {
         signIn: {
           flowId: "flow-1",
           phase: "waiting",
-          url: "https://auth.example",
-          code: "ABCD",
           message: "Complete sign-in.",
         },
       }),
