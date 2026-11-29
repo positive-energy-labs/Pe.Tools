@@ -1170,3 +1170,114 @@ describe("concurrent run and save guards (Item 6)", () => {
     view.unmount();
   });
 });
+
+describe("final check transient vs settled modelUnavailableReason (Item 7)", () => {
+  test("keeps checking through transient model-list read failure and succeeds once recovered", async () => {
+    const gateway = "https://aperture.firm.ts.net";
+    const gatewayModels = { gateway, models: [{ id: "gpt-5.4" }] };
+    let poll = 0;
+    let models: OfferedModel[] = [];
+    const transient = makeSnapshot(
+      [
+        makeProvider({
+          installed: true,
+          status: "Ready",
+          inference: {
+            credential: "gateway-key",
+            gateway,
+            pending: false,
+            modelUnavailableReason: "The gateway did not answer the model-list request.",
+          },
+        }),
+      ],
+      { values: { inferenceGateway: gateway }, gatewayModels },
+    );
+    const recovered = makeSnapshot(
+      [
+        makeProvider({
+          installed: true,
+          status: "Ready",
+          inference: { credential: "gateway-key", gateway, pending: false },
+        }),
+      ],
+      { values: { inferenceGateway: gateway }, gatewayModels },
+    );
+
+    const outcome = await runSetupSteps(
+      transient,
+      { path: "gateway", instanceId: "codex", gatewayUrl: gateway, apiKey: "" },
+      {
+        act: async () => transient,
+        read: async () => {
+          poll += 1;
+          if (poll >= 2) {
+            models = [
+              {
+                instanceId: "codex",
+                provider: "Codex",
+                model: "gpt-5.4",
+                label: "GPT-5.4",
+                enabled: true,
+              },
+            ];
+            return recovered;
+          }
+          return transient;
+        },
+        readModels: () => models,
+        onSteps: () => {},
+        signal: new AbortController().signal,
+        sleep: instantSleep,
+        checkTimeoutMs: 500,
+      },
+    );
+
+    expect(outcome).toEqual({ ok: true });
+    expect(poll).toBeGreaterThanOrEqual(2);
+  });
+
+  test("fails immediately on a settled refusal like locked model", async () => {
+    const gateway = "https://aperture.firm.ts.net";
+    const gatewayModels = { gateway, models: [{ id: "gpt-5.4", locked: true }] };
+    let reads = 0;
+    const locked = makeSnapshot(
+      [
+        makeProvider({
+          installed: true,
+          status: "Ready",
+          inference: {
+            credential: "gateway-key",
+            gateway,
+            pending: false,
+            modelUnavailableReason: "The gateway has locked the model.",
+          },
+        }),
+      ],
+      { values: { inferenceGateway: gateway }, gatewayModels },
+    );
+
+    const outcome = await runSetupSteps(
+      locked,
+      { path: "gateway", instanceId: "codex", gatewayUrl: gateway, apiKey: "" },
+      {
+        act: async () => locked,
+        read: async () => {
+          reads += 1;
+          return locked;
+        },
+        readModels: () => [],
+        onSteps: () => {},
+        signal: new AbortController().signal,
+        sleep: instantSleep,
+        checkTimeoutMs: 500,
+      },
+    );
+
+    expect(reads).toBe(1);
+    expect(outcome).toEqual({
+      ok: false,
+      failedStep: "check",
+      reason: "The gateway has locked the model.",
+    });
+  });
+});

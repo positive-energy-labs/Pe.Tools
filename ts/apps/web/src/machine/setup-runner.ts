@@ -286,6 +286,15 @@ function errorMessage(caught: unknown, fallback: string, redactSecret?: string):
   return fallback;
 }
 
+function isTransientModelUnavailableReason(reason: string): boolean {
+  const lower = reason.toLowerCase();
+  return (
+    lower.includes("did not answer the model-list request") ||
+    lower.includes("model catalog is unavailable") ||
+    lower.includes("engine runtime is unavailable")
+  );
+}
+
 function readinessFailureReason(
   provider: ProviderReading | undefined,
   models: readonly OfferedModel[] | undefined,
@@ -858,6 +867,9 @@ export async function runSetupSteps(
           }
           if (isProviderReady(current, models)) return "done";
           if (current.inference?.modelUnavailableReason) {
+            if (isTransientModelUnavailableReason(current.inference.modelUnavailableReason)) {
+              return { wait: "retrying model list…" };
+            }
             return { fail: current.inference.modelUnavailableReason };
           }
           if (current.installed !== true) {
