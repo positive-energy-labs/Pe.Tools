@@ -729,6 +729,27 @@ test("route-view-open on a face unfolds the tools, shows the Tutorial in front, 
   expect(places().some((tab) => new URL(tab.link, "http://x").searchParams.has("facing"))).toBe(
     false,
   );
+  // A second open of the same Place, then the person folds the tools: Back replays the first
+  // command, which never undoes that fold.
+  act(() =>
+    hostEvents.emit({
+      type: "route-view-open",
+      route: "duct-systems",
+      thread: "T",
+      link: base,
+      commandId: "33333333-3333-4333-8333-333333333333",
+    }),
+  );
+  await waitFor(() =>
+    expect(new URLSearchParams(router.state.location.searchStr).get("facing")).toBeNull(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Fold tools" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Expand tools" })).toBeTruthy());
+  await act(() => router.history.back());
+  await waitFor(() =>
+    expect(new URLSearchParams(router.state.location.searchStr).get("facing")).toBe("tutorial"),
+  );
+  expect(screen.getByRole("button", { name: "Expand tools" })).toBeTruthy();
 });
 
 test("route-view-open with a new binding opens a default Page and borrows no visible target", async () => {

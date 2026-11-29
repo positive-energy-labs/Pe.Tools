@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { GraduationCap, Settings2 } from "lucide-react";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import { pane, routeAddress, split } from "@pe/agent-contracts";
@@ -126,8 +126,16 @@ function Page(props: FrameProps) {
       (state.location.state as { __peViewOpenCommandId?: string }).__peViewOpenCommandId,
   });
   const { dispatch } = frame;
+  // Once per Place put up and once per open command: Back/Forward replaying a command, a cleared
+  // command, or StrictMode's second run never undoes the person's own fold.
+  const last = useRef<{ place?: string | null; commands: Set<string> }>({ commands: new Set() });
   useLayoutEffect(() => {
-    if (place) dispatch({ kind: "expand", leaf: "end" });
+    const seen = last.current;
+    const fresh = !!opened && !seen.commands.has(opened);
+    if (opened) seen.commands.add(opened);
+    const moved = place !== seen.place;
+    seen.place = place;
+    if (place && (moved || fresh)) dispatch({ kind: "expand", leaf: "end" });
   }, [place, opened, dispatch]);
   const column = (content: ReactNode, block: ReactNode, id?: string | null, foot?: ReactNode) => (
     <div
