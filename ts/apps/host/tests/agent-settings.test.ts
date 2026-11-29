@@ -39,7 +39,8 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     );
     yield* Effect.addFinalizer(() => Effect.sync(() => request.mockRestore()));
     let override = "direct";
-    const wire = { providerInstances: {} };
+    const wire = { providerInstances: { "pea-claude": { driver: "claudeAgent" } } };
+    const reason = "The gateway lists no matching model that works without signing in.";
     const door = yield* makeAgentSettingsDoor(
       { getSettings: () => Effect.succeed(wire), updateSettings: () => Effect.succeed(wire) },
       () => ({
@@ -53,12 +54,18 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
             Effect.sync(() => {
               override = value;
             }),
-          applied: () => undefined,
+          applied: (id) =>
+            id === "pea-claude" && firm && override !== "direct"
+              ? { gateway: firm, credential: "gateway-key" }
+              : undefined,
           pending: () => false,
+          modelUnavailableReasons: () => Effect.succeed(new Map([["pea-claude", reason]])),
         },
       }),
     );
-    expect(yield* door.read()).not.toHaveProperty("gatewayModels");
+    const direct = yield* door.read();
+    expect(direct).not.toHaveProperty("gatewayModels");
+    expect(direct.providers?.find(({ id }) => id === "pea-claude")).not.toHaveProperty("inference");
     expect(request).not.toHaveBeenCalled();
     override = "";
     expect(yield* door.read()).not.toHaveProperty("gatewayModels");
@@ -67,6 +74,9 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     firm = gateway;
     const [first, concurrent] = yield* Effect.all([door.read(), door.read()], { concurrency: 2 });
     expect(concurrent).toEqual(first);
+    expect(
+      first.providers?.find(({ id }) => id === "pea-claude")?.inference?.modelUnavailableReason,
+    ).toBe(reason);
     expect(first.gatewayModels).toEqual({
       gateway,
       models: [

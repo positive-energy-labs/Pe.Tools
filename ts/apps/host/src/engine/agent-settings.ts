@@ -187,7 +187,7 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
     );
     const configuredGateway =
       gateway?.override === "direct" ? "" : gateway?.override || gateway?.firm;
-    const [providers, gatewayReading] = yield* Effect.all(
+    const [providers, gatewayReading, modelUnavailableReasons] = yield* Effect.all(
       [
         port
           .list()
@@ -195,8 +195,9 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             Effect.mapError((cause) => new AgentSettingsUnavailable({ operation: "read", cause })),
           ),
         configuredGateway ? gatewayModels(configuredGateway) : Effect.succeed(undefined),
+        port.inference?.modelUnavailableReasons?.() ?? Effect.succeed(undefined),
       ],
-      { concurrency: 2 },
+      { concurrency: 3 },
     );
     const rows = new Map(providers.map((row) => [row.instanceId, row.driver]));
     for (const [id, instance] of Object.entries(current.providerInstances))
@@ -220,6 +221,9 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
           const nativeCodex = port.nativeCodex === id;
           const codexSetup = id === "codex" ? port.codexSetup?.() : undefined;
           const route = port.inference?.applied(id);
+          const modelUnavailableReason = route?.gateway
+            ? modelUnavailableReasons?.get(id)
+            : undefined;
           const canInstall = codexSetup
             ? codexSetup.source === undefined
             : (nativeClaude && !actual?.installed) || actual?.setup?.canInstall === true;
@@ -280,7 +284,13 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
             ...(actual?.auth.label ? { account: actual.auth.label } : {}),
             signedIn: accountSignedIn,
             ...(route
-              ? { inference: { ...route, pending: port.inference?.pending() ?? false } }
+              ? {
+                  inference: {
+                    ...route,
+                    pending: port.inference?.pending() ?? false,
+                    ...(modelUnavailableReason ? { modelUnavailableReason } : {}),
+                  },
+                }
               : {}),
             ...(actual?.runtimePaths ? { home: actual.runtimePaths.homePath } : {}),
             canInstall,

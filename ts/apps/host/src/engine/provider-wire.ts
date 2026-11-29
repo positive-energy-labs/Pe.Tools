@@ -127,6 +127,7 @@ export interface ProviderRuntime {
     readonly setGateway: (value: string) => Effect.Effect<void, unknown>;
     readonly applied: (id: string) => InferenceRoute | undefined;
     readonly pending: () => boolean;
+    readonly modelUnavailableReasons?: () => Effect.Effect<ReadonlyMap<string, string>>;
   };
   list(): Effect.Effect<readonly RuntimeProvider[], unknown>;
   installation(id: string): Effect.Effect<ProviderInstallation | undefined, unknown>;

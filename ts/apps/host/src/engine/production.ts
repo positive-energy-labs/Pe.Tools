@@ -431,6 +431,9 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         applied: (id: string) =>
           id === "codex" ? applied.codex : id === managedClaude ? applied.claude : undefined,
         pending: () => next !== undefined,
+        ...(engine.gatewayModelReasons
+          ? { modelUnavailableReasons: engine.gatewayModelReasons }
+          : {}),
       },
     },
   };

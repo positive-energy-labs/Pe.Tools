@@ -133,6 +133,7 @@ export const providerReading = Schema.Struct({
       ]),
       gateway: Schema.String,
       pending: Schema.Boolean,
+      modelUnavailableReason: optional(Schema.String),
     }),
   ),
   home: optional(Schema.String),

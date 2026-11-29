@@ -756,6 +756,30 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     return optionsValid === false ? fallback : undefined;
   };
 
+  const gatewayModelReasons = gateway
+    ? Effect.fn("T3Engine.gatewayModelReasons")(function* () {
+        const current = yield* readCatalog().pipe(Effect.orElseSucceed(() => undefined));
+        const reasons = new Map<string, string>();
+        for (const [instanceId, route] of gateway.routes) {
+          if (current?.models.some((model) => model.instanceId === instanceId && model.enabled))
+            continue;
+          const ids = new Set(
+            current?.raw
+              .filter((model) => model.instanceId === instanceId)
+              .map(({ model }) => model),
+          );
+          const reason = !current
+            ? "The model catalog is unavailable."
+            : current.reading && !ids.size
+              ? "This engine has no models in its catalog."
+              : (gatewayModelRefusal(route, current.reading, ids) ??
+                "The engine runtime is unavailable.");
+          reasons.set(instanceId, reason);
+        }
+        return reasons;
+      })
+    : undefined;
+
   const observeCommands = (instanceId: string, emit: Observed<ComposerCommands>) => {
     const scan = Effect.fn("T3Engine.composerCommands")(function* () {
       const { providers } = yield* rpc["server.refreshProviders"]({
@@ -1209,6 +1233,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     observeSession,
     observeModels,
     observeCommands,
+    gatewayModelReasons,
     settings: rpc.settings,
     providers: providerRuntime(rpc),
     pid: sidecar.pid,
