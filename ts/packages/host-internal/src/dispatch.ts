@@ -14,8 +14,8 @@ import type {
   ShellActRefusal,
   ShellDispatchFence,
 } from "@pe/agent-contracts";
-import { documentActTargetSchema, documentKeySchema } from "@pe/agent-contracts";
-import { resolveDocumentAct, resolveDocumentKey } from "@pe/agent-contracts/target";
+import { documentActTargetSchema, documentKeySchema, sameOpenFence } from "@pe/agent-contracts";
+import { resolveDocumentKey } from "@pe/agent-contracts/target";
 import type { QueueHolder } from "@pe/agent-contracts/value";
 import type { nativeDispatchDeclaration } from "./native-declaration.ts";
 import type { BridgeDocument } from "./bridge.ts";
@@ -30,6 +30,9 @@ import type {
   ValidationIssue,
 } from "@pe/host-contracts/contracts";
 
+const matchesAct = (act: DocumentActTarget, row: BridgeStateSnapshot["openDocuments"][number]) =>
+  row.key === act.key && !!row.fence && sameOpenFence(row.fence, act.fence);
+type SentAct = { act: DocumentActTarget; sessionId?: string };
 type DispatchRefusal = { kind: "cancelled" | "refused"; message: string };
 /**
  * Owner ruling 5: who remembers a catalogued read's confirmed open. The journal sets it around an
@@ -135,6 +138,8 @@ type Job = {
   readonly bytes: number;
   readonly targetDocumentKey: DocumentKey | undefined;
   readonly act: DocumentActTarget | null;
+  readonly resend: boolean;
+  readonly rememberSend: boolean;
   readonly shellFence: { owner: ShellDispatchPort; fence: ShellDispatchFence } | undefined;
   readonly requestId: string;
   readonly demand?: ReadingDemand;
@@ -441,6 +446,10 @@ export const makeDispatcher = (ports: DispatchPorts) =>
     const bridgeScope = yield* Effect.scope;
     const processAlive = yield* RevitProcessAlive;
     const sessions = yield* Ref.make(new Map<string, Session>());
+    // Caller-owned IDs can be resubmitted. Keep the original routing evidence even when the
+    // connection or document ends, including sends whose transport reports an uncertain failure.
+    const sentActs = new Map<string, SentAct>();
+    const priorSend = (id: string | undefined) => (id === undefined ? undefined : sentActs.get(id));
     yield* Effect.addFinalizer(() => Ref.set(sessions, new Map()));
     const observeHolder = (id: string, notify: (holder: QueueHolder) => void) => {
       const registry = Ref.getUnsafe(sessions);
@@ -512,6 +521,34 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       if (bridgeSessionId && bridgeSessionId !== session.sessionId)
         return yield* refuse("document-closed: the document is not open in the named session");
       return session;
+    });
+
+    const sessionForAct = Effect.fn("Dispatcher.sessionForAct")(function* (
+      act: DocumentActTarget,
+      named: string | undefined,
+      prior: SentAct | undefined,
+    ) {
+      const live = [...(yield* Ref.get(sessions)).values()].filter((session) =>
+        Ref.getUnsafe(session.connection),
+      );
+      const session =
+        live.find((session) => session.sessionId === prior?.sessionId) ??
+        live.find((session) => session.sessionId === named) ??
+        live.find((session) =>
+          Ref.getUnsafe(session.state).openDocuments.some((row) => matchesAct(act, row)),
+        ) ??
+        (prior &&
+          (live.find((session) =>
+            Ref.getUnsafe(session.state).openDocuments.some(
+              (row) => row.fence?.incarnationId === act.fence.incarnationId,
+            ),
+          ) ??
+            live[0]));
+      if (session) return session;
+      if (!live.length || prior) return yield* new NoRevitSession();
+      return yield* new BridgeError("document-closed: the admitted document row is absent", 409, {
+        notDispatched: true,
+      });
     });
 
     /** Ends a session: its line fails unsent, and its id leaves the registry (if still its own). */
@@ -668,6 +705,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           const state = yield* Ref.get(session.state);
           if (
             job?.targetDocumentKey &&
+            !job.act &&
             !state.openDocuments.some((doc) => doc.key === job.targetDocumentKey)
           )
             return yield* Effect.fail(
@@ -676,7 +714,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               }),
             );
         }
-        if (reserved) {
+        if (reserved && !job?.resend) {
           const invalid = yield* Effect.promise(() => ports.bridgeValidateDispatch(requestId));
           if (invalid)
             return yield* Effect.fail(
@@ -687,9 +725,10 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         }
         // Dispatch is fenced by incarnation (this session object) and connection epoch: the
         // request records the epoch it goes out on, read in the same step that marks it dispatched.
-        const refusal = reserved
-          ? yield* Effect.promise(() => ports.bridgeDispatchRefusal(requestId))
-          : null;
+        const refusal =
+          reserved && !job?.resend
+            ? yield* Effect.promise(() => ports.bridgeDispatchRefusal(requestId))
+            : null;
         const connection = yield* Ref.get(session.connection);
         if (!connection) return yield* Effect.fail(new NoRevitSession());
         const phase = yield* Ref.modify(
@@ -745,32 +784,44 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             (refusedAtSend = new BridgeError(message, 409, { notDispatched: true }));
           if (Ref.getUnsafe(session.connection) !== dispatchedOn)
             return refuse("The Revit connection moved before dispatch");
-          if (job?.targetDocumentKey) {
+          if (job?.act) {
+            if (!job.resend) {
+              const act = job.act;
+              const local = Ref.getUnsafe(session.state).openDocuments;
+              const anotherProcess = [...Ref.getUnsafe(sessions).values()].some(
+                (candidate) =>
+                  candidate !== session &&
+                  Ref.getUnsafe(candidate.connection) &&
+                  Ref.getUnsafe(candidate.state).openDocuments.some((row) => row.key === act.key),
+              );
+              if (anotherProcess && local.some((row) => row.key === act.key))
+                return refuse("ambiguous: another connected Revit holds this document key");
+              if (!local.some((row) => matchesAct(act, row)))
+                return refuse(
+                  local.some((row) => row.key === act.key)
+                    ? "stale-fence: the admitted document row is absent"
+                    : "document-closed: the admitted document row is absent",
+                );
+            }
+            if (job.rememberSend && !job.resend)
+              sentActs.set(requestId, { act: job.act, sessionId: session.sessionId });
+          } else if (job?.targetDocumentKey) {
             // The current connection and roster cuts are read together at the wire send gate.
             const roster = [...Ref.getUnsafe(sessions).values()]
               .filter((candidate) => Ref.getUnsafe(candidate.connection))
               .flatMap((candidate) =>
                 Ref.getUnsafe(candidate.state).openDocuments.map((row) => ({ ...row, candidate })),
               );
-            const resolved = job.act
-              ? resolveDocumentAct(job.act, roster)
-              : resolveDocumentKey(job.targetDocumentKey, roster);
+            const resolved = resolveDocumentKey(job.targetDocumentKey, roster);
             if (resolved.kind === "ambiguous")
               return refuse("ambiguous: more than one open document holds this key");
-            if (
-              job.act &&
-              (resolved.kind !== "resolved" || resolved.document.candidate !== session)
-            )
-              return refuse("stale-fence: the document key or open fence moved before dispatch");
             if (resolved.kind !== "resolved" || resolved.document.candidate !== session)
               return refuse("document-closed: the document is no longer open in the named session");
           }
           if (job?.shellFence) {
+            // Shell inventory contributes trace evidence at the send gate.
             const { owner, fence } = job.shellFence;
-            if (owner !== shellDispatch)
-              return refuse("The shell state owner moved before dispatch");
-            const rejected = owner.refusal(fence);
-            if (rejected) return refuse(`Shell dispatch refused: ${rejected.reason}`);
+            if (owner === shellDispatch) owner.refusal(fence);
           }
         };
         const delivered = yield* Effect.exit(
@@ -1072,13 +1123,14 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               };
       }
       // New work targets only an attached session; a session in reconciliation takes none.
+      const prior = priorSend(requestId);
       if (operationKey === "document.temporary.release") {
         const expected = documentActTargetSchema.safeParse(
           payload && typeof payload === "object" && "expectedFence" in payload
             ? payload.expectedFence
             : undefined,
         );
-        if (!expected.success)
+        if (!expected.success && !prior)
           return yield* new BridgeError(
             "stale-fence: temporary release requires its acquisition act",
             409,
@@ -1086,14 +1138,19 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               notDispatched: true,
             },
           );
-        documentAct = expected.data;
+        if (expected.success) documentAct = expected.data;
       }
-      const session = yield* sessionFor(
-        bridgeSessionId,
-        operationKey === CANCEL_OPERATION_KEY
-          ? undefined
-          : (documentAct?.key ?? (document.kind === "key" ? document.key : undefined)),
-      );
+      if (prior) documentAct = { key: documentAct?.key ?? prior.act.key, fence: prior.act.fence };
+      const session = yield* documentAct && operationKey !== CANCEL_OPERATION_KEY
+        ? sessionForAct(documentAct, bridgeSessionId, prior)
+        : sessionFor(
+            bridgeSessionId,
+            operationKey === CANCEL_OPERATION_KEY
+              ? undefined
+              : document.kind === "key"
+                ? document.key
+                : undefined,
+          );
 
       // An id this host never queued: let Revit answer for it, but still outside the line.
       if (operationKey === CANCEL_OPERATION_KEY) {
@@ -1106,7 +1163,17 @@ export const makeDispatcher = (ports: DispatchPorts) =>
 
       return yield* Effect.uninterruptibleMask((restore) =>
         Effect.flatMap(
-          enqueue(session, operationKey, payload, documentAct, document, requestId),
+          enqueue(
+            session,
+            operationKey,
+            payload,
+            documentAct,
+            document,
+            requestId,
+            undefined,
+            undefined,
+            !!prior,
+          ),
           (handle) => restore(handle.answer),
         ),
       );
@@ -1121,11 +1188,12 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
+      resend = false,
     ) {
       const state = yield* Ref.get(session.state);
       const key = documentAct?.key ?? (selection.kind === "key" ? selection.key : undefined);
       const held = key ? state.openDocuments.filter((row) => row.key === key) : [];
-      if (key && held.length !== 1)
+      if (key && !documentAct && held.length !== 1)
         return yield* Effect.fail(
           new BridgeError(
             held.length
@@ -1153,13 +1221,11 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             },
           ),
         );
-      if (writes && definition && definition.needs !== "nothing" && (!documentAct || !document))
+      if (writes && definition && definition.needs !== "nothing" && !documentAct)
         return yield* Effect.fail(
-          new BridgeError(
-            `'${operationKey}' writes a document but names no ${documentAct ? "resolved open" : "exact act"}`,
-            409,
-            { notDispatched: true },
-          ),
+          new BridgeError(`'${operationKey}' writes a document but names no exact act`, 409, {
+            notDispatched: true,
+          }),
         );
       const targetDocumentFence = documentAct?.fence;
       const owner = shellDispatch;
@@ -1227,6 +1293,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             bytes,
             targetDocumentKey,
             act: target?.data ?? null,
+            resend,
+            rememberSend: writes && requestId !== undefined,
             shellFence,
             requestId: wireId,
             demand,
@@ -1321,21 +1389,25 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         return yield* Effect.fail(
           new BridgeError("Use invoke for out-of-band cancellation", 400, { notDispatched: true }),
         );
-      const session = yield* sessionFor(
-        bridgeSessionId,
-        document.kind === "key" ? document.key : undefined,
-      );
+      const prior = priorSend(requestId);
+      const act = prior
+        ? { key: document.kind === "key" ? document.key : prior.act.key, fence: prior.act.fence }
+        : document.kind === "key" && document.fence
+          ? { key: document.key, fence: document.fence }
+          : null;
+      const session = yield* act
+        ? sessionForAct(act, bridgeSessionId, prior)
+        : sessionFor(bridgeSessionId, document.kind === "key" ? document.key : undefined);
       const handle = yield* enqueue(
         session,
         operationKey,
         payload,
-        document.kind === "key" && document.fence
-          ? { key: document.key, fence: document.fence }
-          : null,
+        act,
         document,
         requestId,
         demand,
         label,
+        !!prior,
       );
       return {
         terminal: handle.terminal,

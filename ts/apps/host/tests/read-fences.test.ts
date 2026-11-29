@@ -157,7 +157,59 @@ effectTest("script dispatch reports ranOn, but a write cannot record it as a rea
 );
 
 for (const operation of ["revit.detail.elements", "scripting.execute"] as const)
-  effectTest(`queued ${operation} refuses a duplicate key that arrives before send`, () =>
+  effectTest(
+    `IgnoreVisibleFleetDuplicate: queued ${operation} defers while a second process holds the key`,
+    () =>
+      Effect.gen(function* () {
+        const context = yield* Layer.build(RevitBridgeLive).pipe(
+          Effect.provideService(RevitProcessAlive, () => true),
+        );
+        const { bridge, incoming, outgoing, target, openDocuments } =
+          yield* connectTestBridge().pipe(Effect.provide(context));
+        const selection = { kind: "key" as const, key: target.key };
+        const first = yield* Effect.forkScoped(
+          bridge.invoke("revit.detail.elements", {}, null, target.session, selection, "blocker"),
+        );
+        yield* Queue.take(outgoing);
+        const next = yield* Effect.forkScoped(
+          bridge.invoke(
+            operation,
+            {},
+            operation === "scripting.execute" ? selectedAct : null,
+            target.session,
+            selection,
+            "duplicate",
+          ),
+        );
+        yield* Effect.yieldNow;
+        yield* connectTestBridge(
+          43,
+          {},
+          {
+            openDocuments: openDocuments.map((row) => ({
+              ...row,
+              fence: { ...row.fence!, incarnationId: "second-process" },
+            })),
+          },
+        ).pipe(Effect.provide(context));
+        yield* Queue.offer(incoming, reply("blocker", target.fence.openId));
+        yield* Fiber.join(first);
+        const answer = yield* Effect.raceFirst(Fiber.await(next), Queue.take(outgoing));
+        if ("kind" in answer) {
+          yield* Queue.offer(incoming, reply("duplicate", target.fence.openId));
+          yield* Fiber.await(next);
+        }
+        expect(answer).not.toHaveProperty("request");
+        expect(JSON.stringify(answer)).toContain("ambiguous");
+      }),
+  );
+
+for (const mutant of [
+  "HostEarlyRefusalPreemptsReplay",
+  "HostEarlyRefusesLaggingAmbiguity",
+  "HostRebindsFenceOnRetry",
+] as const)
+  effectTest(mutant, () =>
     Effect.gen(function* () {
       const context = yield* Layer.build(RevitBridgeLive).pipe(
         Effect.provideService(RevitProcessAlive, () => true),
@@ -166,31 +218,54 @@ for (const operation of ["revit.detail.elements", "scripting.execute"] as const)
         Effect.provide(context),
       );
       const selection = { kind: "key" as const, key: target.key };
-      const first = yield* Effect.forkScoped(
-        bridge.invoke("revit.detail.elements", {}, null, target.session, selection, "blocker"),
-      );
-      yield* Queue.take(outgoing);
-      const next = yield* Effect.forkScoped(
+      const invoke = (act = selectedAct) =>
         bridge.invoke(
-          operation,
-          {},
-          operation === "scripting.execute" ? selectedAct : null,
+          "scripting.execute",
+          { permissionMode: "WriteTransaction" },
+          act,
           target.session,
           selection,
-          "duplicate",
+          mutant,
+        );
+      const observe = (rows: typeof openDocuments) =>
+        Queue.offer(
+          incoming,
+          JSON.stringify({
+            kind: "StateSync",
+            stateSync: { state: { ...state, openDocuments: rows } },
+          }),
+        );
+      const state = (yield* bridge.list).find((row) => row.sessionId === target.session)!.state!;
+      const reopened = { ...selectedAct.fence, openId: "reopened" };
+      const newRow = { ...openDocuments[0]!, openId: reopened.openId, fence: reopened };
+      if (mutant !== "HostEarlyRefusesLaggingAmbiguity") {
+        const first = yield* Effect.forkScoped(invoke());
+        yield* Queue.take(outgoing);
+        yield* Queue.offer(incoming, reply(mutant, target.fence.openId));
+        yield* Fiber.join(first);
+      }
+      const rows =
+        mutant === "HostEarlyRefusesLaggingAmbiguity"
+          ? [...openDocuments, newRow]
+          : [newRow, ...openDocuments.slice(1)];
+      yield* observe(rows);
+      yield* Effect.repeat(
+        Effect.map(bridge.list, (list) =>
+          list.some((socket) =>
+            socket.state?.openDocuments.some((row) => row.openId === reopened.openId),
+          ),
+        ),
+        { until: Boolean },
+      );
+      const pending = yield* Effect.forkScoped(
+        invoke(
+          mutant === "HostRebindsFenceOnRetry" ? { key: target.key, fence: reopened } : selectedAct,
         ),
       );
-      yield* Effect.yieldNow;
-      yield* connectTestBridge(43, {}, { openDocuments }).pipe(Effect.provide(context));
-      yield* Queue.offer(incoming, reply("blocker", target.fence.openId));
-      yield* Fiber.join(first);
-      const answer = yield* Effect.raceFirst(Fiber.await(next), Queue.take(outgoing));
-      if ("kind" in answer) {
-        yield* Queue.offer(incoming, reply("duplicate", target.fence.openId));
-        yield* Fiber.await(next);
-      }
-      expect(answer).not.toHaveProperty("request");
-      expect(JSON.stringify(answer)).toContain("ambiguous");
+      const answer = yield* Effect.raceFirst(Fiber.await(pending), Queue.take(outgoing));
+      expect(answer).toMatchObject({ request: { targetDocumentFence: selectedAct.fence } });
+      yield* Queue.offer(incoming, reply(mutant, target.fence.openId));
+      yield* Fiber.join(pending);
     }),
   );
 

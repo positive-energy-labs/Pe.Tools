@@ -278,18 +278,33 @@ const inventoryOf = (sessions: readonly LiveSession[]): TargetInventory => ({
  * A slot against the live sessions. `none` names nothing: it is `choose`, with one Revit or two,
  * never the active document (K15, ADR 0017 D10).
  */
-function resolveSlot(slot: PageChoice, sessions: readonly LiveSession[]): TargetResolution {
+function resolveSlot(
+  slot: PageChoice,
+  sessions: readonly LiveSession[],
+  act?: DocumentActTarget,
+): TargetResolution {
+  const inventory = inventoryOf(
+    act
+      ? sessions.map((session) => ({
+          ...session,
+          documents:
+            session.documents?.filter(
+              (doc) => doc.key !== act.key || (!!doc.fence && sameOpenFence(doc.fence, act.fence)),
+            ) ?? null,
+        }))
+      : sessions,
+  );
   if (slot.kind === "thread")
     return resolveCallTarget(
       { needs: "document" },
       headRequests(threadHead(slot.thread) ?? emptyThreadHead),
-      inventoryOf(sessions),
+      inventory,
     );
   if (slot.kind === "pinned")
     return resolveCallTarget(
       { needs: "document", target: { kind: "document", key: slot.key } },
       [],
-      inventoryOf(sessions),
+      inventory,
     );
   return { kind: "choose", reason: "missing" };
 }
@@ -923,13 +938,15 @@ export function createPagesHandler(
       const body = actBodySchema.safeParse(raw);
       if (!body.success) return problem(400, "a page act is { key, input? }");
       if (slot.kind === "none") return refused(unboundRefusal(at));
-      const resolution = resolveSlot(slot, await live.sessions());
+      const sessions = await live.sessions();
+      const expected = body.data.expectedDocument;
+      const exact = resolveSlot(slot, sessions, expected);
+      const resolution = exact.kind === "resolved" ? exact : resolveSlot(slot, sessions);
       if (resolution.kind !== "resolved") return unresolved(at, resolution);
       const action = await operationOf(body.data.key, body.data.input, page);
       if ("problem" in action) return problem(400, action.problem);
       // Decided here first, so a refusal names this door; `/actions` decides again under the same slot.
       const ref = lifetimeOf(resolution);
-      const expected = body.data.expectedDocument;
       if ((resolution.target.kind === "document" || expected) && !samePin(expected, ref))
         return stalePageAct(at);
       const target = expected ? { kind: "document" as const, ...expected } : resolution.target;

@@ -66,7 +66,12 @@ test("the HTTP act door refuses a Save As epoch, a same-central sibling fence, a
     };
     await attempt("old-epoch", old, "stale-fence");
     await attempt("sibling-fence", sibling, "stale-fence");
-    await native.connect({ openDocuments: [row] }, 43);
+    await native.connect(
+      {
+        openDocuments: [{ ...row, fence: { ...row.fence, incarnationId: "second-process" } }],
+      },
+      43,
+    );
     await attempt("duplicate-key", current, "ambiguous");
     expect(native.calls).toEqual([]);
   } finally {

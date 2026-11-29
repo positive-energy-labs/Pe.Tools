@@ -193,7 +193,7 @@ for (const stale of s3Cases)
         });
       } else yield* Ref.set(session.state, state({ ...fence, keyEpoch: fence.keyEpoch + 1 }));
       yield* Deferred.succeed(resume, undefined);
-      if (stale === "uningested-sibling-save-as") {
+      if (stale === "basis" || stale === "uningested-sibling-save-as") {
         const { requestId } = (yield* Queue.take(sent)).request!;
         yield* completeBridgeRequest(
           session.requests,
@@ -231,11 +231,11 @@ for (const stale of s3Cases)
               {
                 error: {
                   message:
-                    stale === "basis"
-                      ? "Shell dispatch refused: stale-basis"
-                      : stale === "disconnected"
-                        ? "The Revit connection moved before dispatch"
-                        : "stale-fence: the document key or open fence moved before dispatch",
+                    stale === "disconnected"
+                      ? "The Revit connection moved before dispatch"
+                      : stale === "closed" || stale === "uningested-save-as"
+                        ? "document-closed: the admitted document row is absent"
+                        : "stale-fence: the admitted document row is absent",
                   evidence: { notDispatched: true },
                 },
               },

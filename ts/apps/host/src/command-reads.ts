@@ -14,8 +14,7 @@ import { onePackage, type AdmittedPackage } from "./packages.ts";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import type { ActionReceipt } from "@pe/agent-contracts";
-import { sameOpenFence } from "@pe/agent-contracts/target";
+import { sameOpenFence, type ActionReceipt } from "@pe/agent-contracts";
 import { refused } from "@pe/host-internal/command-executor";
 import { readBootstrapIdle, readBootstrapInstallation } from "./bootstrap.ts";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
@@ -119,23 +118,31 @@ export function commandResources(
         await runPods(deps, SdkSession.resolve(bridge, { session: target.session }));
         return;
       }
-      // ADR 0060: the key is the address. Its one roster row is the document; none is closed,
-      // several are ambiguous, and a named fence must be that row's exact open lifetime.
-      const documents = await runPods(
+      // Only first admission probes this snapshot. An exact act needs its row to be present.
+      // A key-only address still needs one row to resolve.
+      const rosters = await runPods(
         deps,
         Effect.map(bridge.list, (sockets) =>
-          sockets.flatMap((socket) =>
-            socket.connected
-              ? (socket.state?.openDocuments ?? []).filter((doc) => doc.key === target.key)
-              : [],
-          ),
+          sockets
+            .filter((socket) => socket.connected)
+            .map((socket) =>
+              (socket.state?.openDocuments ?? []).filter((doc) => doc.key === target.key),
+            ),
         ),
       );
+      if ("fence" in target) {
+        const receiving = rosters.find((rows) =>
+          rows.some((doc) => doc.fence && sameOpenFence(doc.fence, target.fence)),
+        );
+        if (!receiving) throw refused("The document execution fence is stale", "stale-fence");
+        if (rosters.some((rows) => rows !== receiving && rows.length))
+          throw refused("Another connected Revit holds the document key", "ambiguous");
+        return target.key;
+      }
+      const documents = rosters.flat();
       const [document] = documents;
       if (documents.length > 1) throw refused("The document key is ambiguous", "ambiguous");
       if (!document) throw refused("The document key is closed", "document-closed");
-      if ("fence" in target && !(document.fence && sameOpenFence(target.fence, document.fence)))
-        throw refused("The document execution fence is stale", "stale-fence");
       if (
         (needs === "project-document" && document.isFamilyDocument) ||
         (needs === "family-document" && !document.isFamilyDocument)
@@ -217,25 +224,14 @@ export function commandResources(
                 ? withinLifecycleCensus(readProcess)
                 : readProcess())
             : dependency.probe.process;
-          if (target.kind === "document" || target.kind === "session") {
+          if (target.kind === "session") {
             const session = await runPods(
               deps,
-              SdkSession.resolve(
-                bridge,
-                target.kind === "document"
-                  ? { documentKey: target.key }
-                  : { session: target.session },
-              ),
+              SdkSession.resolve(bridge, { session: target.session }),
             );
             if (
               session.processId !== actual.pid ||
-              session.processStartUtcUnixMs !== Date.parse(actual.processStartUtc) ||
-              (target.kind === "document" &&
-                "fence" in target &&
-                !session.state?.openDocuments.some(
-                  (doc) =>
-                    doc.key === target.key && doc.fence && sameOpenFence(doc.fence, target.fence),
-                ))
+              session.processStartUtcUnixMs !== Date.parse(actual.processStartUtc)
             )
               throw Error(
                 "Original process incarnation or document lifetime is no longer available",
