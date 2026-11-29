@@ -2,7 +2,7 @@ import { fixtureFence } from "../../../packages/agent-contracts/tests/document-f
 import { Context, Effect, Layer } from "effect";
 import { expect, test } from "vite-plus/test";
 import { detachedBridge, sessionView, effectTest } from "./effect-test.ts";
-import { SdkSession, SdkDriver, readSessionScope } from "../src/sdk-session.ts";
+import { SdkSession, SdkDriver, readSessionScope, sdkSession } from "../src/sdk-session.ts";
 import {
   HOST_RPC_SDK_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
@@ -32,6 +32,49 @@ test("the document read header carries the opaque key", () => {
   const header = { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key) };
   expect(readSessionScope(header)).toEqual({ documentKey: key });
 });
+
+effectTest("exact SDK preparation uses the admitted row despite a lagging local duplicate", () =>
+  Effect.gen(function* () {
+    const documentKey = "project:file:c:/models/admitted.rvt";
+    const documentFence = fixtureFence({ openId: "admitted" });
+    const startedAt = 1000;
+    const bridge = {
+      list: Effect.succeed([
+        sessionView({
+          ...hostOwnership,
+          connected: true,
+          sessionId: "attachment",
+          processId: process.pid,
+          processStartUtcUnixMs: startedAt,
+          state: {
+            openDocuments: [
+              { key: documentKey, openId: "lagging" },
+              { key: documentKey, openId: "admitted" },
+            ],
+          },
+        }),
+      ]),
+    };
+    const result = yield* sdkSession(bridge, { documentKey, documentFence }, async () =>
+      replay("doc-list", {
+        result: { documents: [] },
+        resolved: {
+          payload: hostOwnership.lane === "dev" ? "checkout" : "installed",
+          sourceRoot: hostOwnership.sourceRoot,
+          installedRoot: hostOwnership.installedRoot,
+          pid: process.pid,
+          processStartUtc: new Date(startedAt).toISOString(),
+          id: null,
+          how: null,
+          buildStamp: null,
+          observedAtUtc: new Date(startedAt).toISOString(),
+          origin: null,
+        },
+      }),
+    );
+    expect(result.document).toEqual({ key: documentKey, fence: documentFence });
+  }),
+);
 
 effectTest(
   "scoped SDK cache invalidates on bridge changes and never falls back across incarnations or owners",

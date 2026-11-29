@@ -18,7 +18,12 @@ import {
   HOST_RPC_DOCUMENT_KEY_HEADER,
   type HostSessionScope,
 } from "@pe/host-contracts/operation-types";
-import { BridgeError, NoRevitSession, RevitBridge } from "@pe/host-internal/bridge";
+import {
+  BridgeError,
+  NoRevitSession,
+  RevitBridge,
+  type BridgeSessionView,
+} from "@pe/host-internal/bridge";
 import { parsePeRevitEnvelope, peRevitLauncher } from "./pe-revit-launch.ts";
 import { runPeRevitCli } from "./session-route.ts";
 import type { SdkReceiptReader } from "./native-receipts.ts";
@@ -76,6 +81,9 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
   cache: ResolutionCache,
 ) {
   const documentKey = scope.documentKey;
+  const matchesDocument = (doc: NonNullable<BridgeSessionView["state"]>["openDocuments"][number]) =>
+    doc.key === documentKey &&
+    (!scope.documentFence || (!!doc.fence && sameOpenFence(doc.fence, scope.documentFence)));
   const socketsAtAdmission = yield* bridge.list;
   const keyed =
     documentKey === undefined
@@ -83,7 +91,7 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
       : socketsAtAdmission.flatMap((socket) =>
           socket.connected && socket.sessionId && !runtimeOwnerRejection(hostOwnership, socket)
             ? (socket.state?.openDocuments ?? [])
-                .filter((doc) => doc.key === documentKey)
+                .filter(matchesDocument)
                 .map((doc) => ({ sessionId: socket.sessionId, doc }))
             : [],
         );
@@ -225,9 +233,7 @@ const resolveSdkCore = Effect.fn("SdkSession.sdk")(function* (
   )
     return yield* refuse("The exact bridge attachment no longer matches the SDK process", envelope);
   // The lifetime admitted above is still the one the key names in the resolved process.
-  const open = match
-    ? socket.state?.openDocuments.filter((doc) => doc.key === documentKey)
-    : undefined;
+  const open = match ? socket.state?.openDocuments.filter(matchesDocument) : undefined;
   if (match && (open?.length !== 1 || open[0]!.openId !== match.doc.openId))
     return yield* refuse("The exact product document lifetime is no longer open", envelope);
   cache.set(key, { resolved, sessionId: socket.sessionId! });

@@ -40,7 +40,7 @@ export type HostOffer = {
  */
 export type HostOffers = HostOffer & {
   nativeRead?: HostNativeRead["Service"];
-  projectLifetime?: (target: DocumentKey) => Promise<NativeProcess>;
+  projectLifetime?: (target: DocumentKey | DocumentActTarget) => Promise<NativeProcess>;
   runPods?: RunPods;
 };
 /** A declared host file as a read input: its name and schemas come from the declaration. */

@@ -29,7 +29,7 @@ import {
 import type { ActionExecution } from "@pe/host-internal/action-execution";
 import { retainedReadings } from "@pe/host-internal/retained-readings";
 import type { RunPods } from "@pe/host-internal/pod-runner";
-import type { DocumentKey, NativeProcess } from "@pe/agent-contracts";
+import type { DocumentActTarget, DocumentKey, NativeProcess } from "@pe/agent-contracts";
 import type { HomeFiles } from "@pe/host-internal/home-files";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
 
@@ -45,7 +45,7 @@ export type DuctActionDependencies = {
   runPods?: RunPods;
   files: HomeFiles["Service"];
   nativeRead?: HostNativeRead["Service"];
-  projectLifetime?: (target: DocumentKey) => Promise<NativeProcess>;
+  projectLifetime?: (target: DocumentKey | DocumentActTarget) => Promise<NativeProcess>;
 };
 type ReadSnapshot = (selector: Record<string, unknown>) => Promise<DuctSnapshot>;
 type Intent = {
@@ -210,7 +210,8 @@ function ductActionExecutor(
     const runPods = deps.runPods;
     if (!runPods)
       throw refused("Ducts preparation requires the host Pods runtime", "read.unavailable");
-    const process = await deps.projectLifetime(target);
+    const selection = ctx.admission.target;
+    const process = await deps.projectLifetime("fence" in selection ? selection : target);
     const doc = await ctx.selectWork(ductSystems.tool.work, raw, (_doc, cells) => ({
       edits: ductSystems.tool.work.editable,
       facts: [["workingPhase"]],

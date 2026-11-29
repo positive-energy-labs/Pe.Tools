@@ -1,5 +1,5 @@
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
-import { authorSchema, sameOpenFence } from "@pe/agent-contracts";
+import { authorSchema } from "@pe/agent-contracts";
 import { openAct } from "./read-fences.ts";
 import { currentDocument as current, lifetime } from "./document-lifetime.ts";
 import { createHash } from "node:crypto";
@@ -703,15 +703,17 @@ export function familyExecutors(
     p: Plan,
     run: PlanRunner,
   ) {
+    const selected = ctx.admission.target;
+    const target = selected.kind === "document" && "fence" in selected ? selected : targetOf(ctx);
     const calls = run(ctx, p);
     let next = calls.next();
     while (!next.done) {
       const { key, input, process } = next.value;
-      yield* io(() => current(bridge, targetOf(ctx), "project", process));
+      yield* io(() => current(bridge, target, "project", process));
       next = calls.next(
         yield* readBridge(
           bridge,
-          { key: targetOf(ctx) },
+          typeof target === "string" ? { key: target } : target,
           key,
           input,
           `${ctx.admission.id}:prepare:${digest(canonicalRouteInput(input)).slice(0, 16)}`,
@@ -1453,30 +1455,31 @@ const storedProfile = (detail: unknown): ParameterLinkProfile | null =>
  */
 export const projectReader = Effect.fn("Families.projectReader")(function* (
   bridge: RevitBridge["Service"],
-  target: DocumentKey,
+  selection: DocumentKey | DocumentActTarget,
   deps: FamilyActionDependencies,
 ) {
-  const { session: original, process } = yield* io(() => lifetime(bridge, target, "project", deps));
+  const target = typeof selection === "string" ? selection : selection.key;
+  const { session: original, process } = yield* io(() =>
+    lifetime(bridge, selection, "project", deps),
+  );
   // The exact open lifetime this reader started on; every fence below holds the document to it.
-  const opened = openAct(original.state?.openDocuments, target);
+  const opened =
+    typeof selection === "string" ? openAct(original.state?.openDocuments, target) : selection;
   if (!opened) return yield* Effect.fail(refused("The document's open lifetime has no fence yet"));
   const marks = deps.marks!;
   const capturedAt = new Date().toISOString();
   const fence = async () => {
-    const next = await current(bridge, target, "project");
-    if (
-      next.processId !== original.processId ||
-      next.processStartUtcUnixMs !== original.processStartUtcUnixMs
-    )
-      throw refused("Reading process changed");
-    const now = openAct(next.state?.openDocuments, target);
-    if (!now || !sameOpenFence(now.fence, opened.fence))
-      throw refused("The reading document was closed or reopened", "document-closed");
+    await current(bridge, opened, "project", process);
     assertFresh(marks, target, capturedAt);
   };
   const read = Effect.fn("Families.readProject")(function* (key: string, input: unknown) {
     yield* io(fence);
-    const result = yield* readBridge(bridge, { key: target }, key, input);
+    const result = yield* readBridge(
+      bridge,
+      typeof selection === "string" ? { key: target } : selection,
+      key,
+      input,
+    );
     yield* io(fence);
     return result;
   });

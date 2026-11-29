@@ -63,6 +63,7 @@ export function catalogWorkExecutors(
           }),
           bind: async (ctx) => {
             if (ctx.admission.target.kind !== "document") throw refused("Exact document required");
+            const selection = ctx.admission.target;
             const target = ctx.admission.target.key;
             const { doc } = ctx.admission.input as { doc: unknown };
             return {
@@ -78,7 +79,11 @@ export function catalogWorkExecutors(
                   );
                 try {
                   // The owner's declared base, through the one fenced project Read owner (no capture).
-                  const reader = yield* projectReader(bridge, target, deps);
+                  const reader = yield* projectReader(
+                    bridge,
+                    "fence" in selection ? selection : target,
+                    deps,
+                  );
                   const observed = yield* reader.read(work.base.op, work.base.input(doc));
                   const before = work.base.project(observed, doc);
                   const replacement =

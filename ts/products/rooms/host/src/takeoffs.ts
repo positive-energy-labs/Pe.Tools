@@ -86,7 +86,8 @@ const modelTarget = (ctx: CommandContext) => {
 async function bindModel(ctx: CommandContext, deps: Deps) {
   const target = modelTarget(ctx);
   if (!deps.projectLifetime) throw refused("No project lifetime is bound on this host");
-  return { target, process: await deps.projectLifetime(target) };
+  const selection = ctx.admission.target;
+  return { target, process: await deps.projectLifetime("fence" in selection ? selection : target) };
 }
 
 const nativeFor =

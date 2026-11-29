@@ -38,7 +38,7 @@ import {
   PROGRESS_EVENT,
 } from "./action-dispatch.ts";
 import { ActionJournalService } from "./receipt-services.ts";
-import { receiptProducerSchema, type ReceiptProducer } from "@pe/agent-contracts";
+import { receiptProducerSchema, type OpenFence, type ReceiptProducer } from "@pe/agent-contracts";
 import { runtimeOwnerRejection } from "@pe/host-contracts/service-identity";
 import { hostOwnership } from "./host-ownership.ts";
 /** Decode native inventory once: detached PathName values are labels, not file addresses. */
@@ -117,7 +117,7 @@ function changedDocuments(payloadJson: string | null | undefined) {
 /** Read door: native dispatch refuses document writes without an act. */
 export function readBridge<A = unknown>(
   bridge: RevitBridge["Service"],
-  target: { session?: string; key: DocumentKey | null },
+  target: { session?: string; key: DocumentKey | null; fence?: OpenFence },
   key: string,
   input: unknown,
   requestId?: string,
@@ -126,7 +126,7 @@ export function readBridge<A = unknown>(
     .invoke(
       key,
       input,
-      null,
+      target.key && target.fence ? { key: target.key, fence: target.fence } : null,
       target.session,
       target.key ? { kind: "key", key: target.key } : { kind: "none" },
       requestId,

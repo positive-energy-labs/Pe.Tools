@@ -137,6 +137,7 @@ function parameterExecutor(
     seal: (p) => ({ request: p.request, evidence: { before: p.before } }),
     bind: async (ctx) => {
       if (ctx.admission.target.kind !== "document") throw refused("Exact document required");
+      const selection = ctx.admission.target;
       const target = ctx.admission.target.key;
       const { work, doc } = sheetInput.parse(ctx.admission.input);
       const sheet = deps.workspace?.sheet(work.key.route);
@@ -148,7 +149,11 @@ function parameterExecutor(
           const writes = sheetWrites(sheet, doc);
           if (!writes.length)
             throw refused("Nothing to write: stage a parameter cell first", "sheet.empty");
-          const reader = yield* projectReader(bridge, target, deps);
+          const reader = yield* projectReader(
+            bridge,
+            "fence" in selection ? selection : target,
+            deps,
+          );
           const read = (yield* reader.read(PLAN_LEAF, { edits: writes.map(planEdit) })) as PlanData;
           const refusals = read.results.filter((r) => !r.ok);
           if (refusals.length)

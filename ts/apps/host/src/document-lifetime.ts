@@ -13,7 +13,10 @@ type DocumentSelection = DocumentKey | DocumentActTarget;
 export async function documentScope(
   bridge: RevitBridge["Service"],
   target: DocumentSelection,
-): Promise<{ documentKey: DocumentKey } | { bridgeSessionId: string }> {
+): Promise<
+  | { documentKey: DocumentKey }
+  | { documentKey: DocumentKey; documentFence: DocumentActTarget["fence"]; bridgeSessionId: string }
+> {
   if (typeof target === "string") return { documentKey: target };
   const sockets = await runSdkBoundary(bridge.list);
   const session = sockets.find(
@@ -24,7 +27,11 @@ export async function documentScope(
       ),
   );
   if (!session?.sessionId) throw refused("The admitted document row is absent", "stale-fence");
-  return { bridgeSessionId: session.sessionId };
+  return {
+    documentKey: target.key,
+    documentFence: target.fence,
+    bridgeSessionId: session.sessionId,
+  };
 }
 
 /** The session that holds this key, checked against the document kind and the admitted process. */
