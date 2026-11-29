@@ -11,6 +11,7 @@ import {
   credentialAndRouteSummary,
   isProviderReady,
   needsAgentSettingsPolling,
+  peaReadiness,
   providersHeaderState,
   readGatewayState,
   visibleProviders,
@@ -185,6 +186,55 @@ describe("readiness test (isProviderReady / canAnyEngineAnswer)", () => {
     const codex = makeProvider();
     expect(isProviderReady(codex, [])).toBe(false);
     expect(isProviderReady(codex, [{ ...codexModel, enabled: false }])).toBe(false);
+    // Settled "Ready" row without a catalog must not claim readiness.
+    expect(isProviderReady(codex, undefined)).toBe(false);
+  });
+
+  test("unmanaged instance with Check required is ready when an enabled offered model exists (Item 5)", () => {
+    const unmanaged = makeProvider({
+      id: "custom-office",
+      driver: "antigravity",
+      inference: undefined,
+      enabled: true,
+      installed: true,
+      signedIn: false,
+      status: "Check required",
+    });
+    expect(
+      isProviderReady(unmanaged, [
+        {
+          instanceId: "custom-office",
+          provider: "Office",
+          model: "custom-1",
+          label: "Custom 1",
+          enabled: true,
+        },
+      ]),
+    ).toBe(true);
+    expect(isProviderReady(unmanaged, [])).toBe(false);
+  });
+
+  test("peaReadiness distinguishes checking, ready, and setup and drops old models on failed read (Item 5)", () => {
+    const snap = makeSnapshot([makeProvider()]);
+    // Cold load: snapshot or models still loading -> checking (no flash).
+    expect(
+      peaReadiness(undefined, { modelsState: "checking", models: undefined, settingsError: false }),
+    ).toBe("checking");
+    expect(
+      peaReadiness(snap, { modelsState: "checking", models: undefined, settingsError: false }),
+    ).toBe("checking");
+    // Ready only when both snapshot and offered models settle with an answerable engine.
+    expect(
+      peaReadiness(snap, { modelsState: "ready", models: [codexModel], settingsError: false }),
+    ).toBe("ready");
+    // Failed catalog read never counts old models.
+    expect(
+      peaReadiness(snap, { modelsState: "failed", models: [codexModel], settingsError: false }),
+    ).toBe("setup");
+    // Ready catalog with no matching enabled model -> setup.
+    expect(peaReadiness(snap, { modelsState: "ready", models: [], settingsError: false })).toBe(
+      "setup",
+    );
   });
 
   test("accepts subscription, personal-key, firm-key, and custom authenticated instances", () => {

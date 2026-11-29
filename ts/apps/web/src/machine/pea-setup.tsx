@@ -11,13 +11,17 @@ import { Row } from "@pe/kit/lang/row";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { ComposerFrame } from "#/components/lang/conversation";
 import { ProviderMark } from "#/components/lang/provider-mark";
-import { setHostSetupWorkNotice, useAgentSettings, useOfferedModels } from "./agent-settings";
+import {
+  setHostSetupWorkNotice,
+  useAgentSettings,
+  useOfferedModelsReading,
+} from "./agent-settings";
 import { ProviderSignInFlow } from "./provider-parts";
 import {
-  canAnyEngineAnswer,
   isProviderInstalling,
   isProviderSigningIn,
   parseSetupGatewayUrl,
+  peaReadiness,
   readGatewayState,
   visibleProviders,
   type OfferedModel,
@@ -68,12 +72,30 @@ export function PeaComposerSlot({
   children: (state: { readonly noEngine: boolean }) => ReactNode;
 }) {
   const { snapshot, error, hostWorkNotice, apply, refresh } = useAgentSettings(remote);
-  const models = useOfferedModels(remote);
+  const { state: modelsState, models } = useOfferedModelsReading(remote);
 
   if (!remote) return children({ noEngine: false });
-  if (!snapshot || !snapshot.providers) return children({ noEngine: false });
-  if (canAnyEngineAnswer(snapshot, models)) return children({ noEngine: false });
-  if (!allowSetup) return children({ noEngine: true });
+  const readiness = peaReadiness(snapshot, { modelsState, models, settingsError: error });
+  if (!allowSetup) return children({ noEngine: readiness === "setup" });
+  if (readiness === "ready") return children({ noEngine: false });
+  if (readiness === "checking" || !snapshot || !snapshot.providers) {
+    return (
+      <div className="pointer-events-auto">
+        <ComposerFrame>
+          <div
+            className="dl-composer-box flex min-h-20 items-center px-3"
+            data-surface="artifact"
+            role="status"
+            aria-label="Checking Pea engines"
+            aria-busy="true"
+          >
+            <OutcomeLine kind="busy" label="Checking engines…" />
+          </div>
+          <div className="h-(--item-h)" aria-hidden />
+        </ComposerFrame>
+      </div>
+    );
+  }
 
   return (
     <PeaSetupFrame

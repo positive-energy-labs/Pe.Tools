@@ -122,31 +122,25 @@ export function visibleProviders(snapshot: AgentSettingsSnapshot): readonly Prov
   return providers.filter((provider) => !(provider.id === BUILTIN_CLAUDE_ID && !provider.enabled));
 }
 
+export type OfferedModelsState = "checking" | "ready" | "stale" | "failed";
+export type PeaReadiness = "checking" | "ready" | "setup";
+
 function hasRunnableCredential(provider: ProviderReading): boolean {
   if (provider.inference) {
     return provider.inference.credential !== "none" && !provider.inference.modelUnavailableReason;
   }
-  return (
-    provider.signedIn === true || provider.status === "Authenticated" || provider.status === "Ready"
-  );
+  // Never guess an unmanaged instance's sign-in from status text; an enabled offered model is enough.
+  return true;
 }
 
 function hasOfferedModel(provider: ProviderReading, models?: readonly OfferedModel[]): boolean {
-  if (models !== undefined) {
-    return models.some((row) => row.instanceId === provider.id && row.enabled);
-  }
-  if (provider.inference?.modelUnavailableReason) return false;
-  return (
-    provider.status !== "Runtime unavailable" &&
-    provider.status !== "Checking status" &&
-    provider.status !== "Sign-in required" &&
-    provider.status !== "Check required"
-  );
+  if (models === undefined) return false;
+  return models.some((row) => row.instanceId === provider.id && row.enabled);
 }
 
 /**
- * Exact readiness test for one engine: enabled, installed, a credential that can run (with no
- * modelUnavailableReason), and an offered enabled model.
+ * Exact readiness test for one engine: enabled, installed, a runnable credential (for managed
+ * instances), and an offered enabled model in the current catalog.
  */
 export function isProviderReady(
   provider: ProviderReading,
@@ -165,6 +159,35 @@ export function canAnyEngineAnswer(
   models?: readonly OfferedModel[],
 ): boolean {
   return visibleProviders(snapshot).some((provider) => isProviderReady(provider, models));
+}
+
+/**
+ * Three-state readiness for Chat's composer slot:
+ * - "checking": initial settings or model catalog has not settled yet (hold composer's place).
+ * - "ready": at least one enabled, installed engine has a runnable credential and an offered model.
+ * - "setup": settled with no engine able to answer, or catalog read failed (never keep old models).
+ */
+export function peaReadiness(
+  snapshot: AgentSettingsSnapshot | null | undefined,
+  options: {
+    readonly modelsState: OfferedModelsState;
+    readonly models?: readonly OfferedModel[];
+    readonly settingsError: boolean;
+  },
+): PeaReadiness {
+  if (snapshot === undefined) {
+    return options.settingsError ? "setup" : "checking";
+  }
+  if (snapshot === null || !snapshot.providers) {
+    return options.settingsError ? "setup" : "checking";
+  }
+  if (options.modelsState === "checking") {
+    return "checking";
+  }
+  if (options.modelsState === "failed") {
+    return "setup";
+  }
+  return canAnyEngineAnswer(snapshot, options.models) ? "ready" : "setup";
 }
 
 /** True while an async host operation is in flight and Settings/Setup needs live progress reads. */

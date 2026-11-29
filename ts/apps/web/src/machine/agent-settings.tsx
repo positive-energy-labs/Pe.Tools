@@ -5,19 +5,47 @@ import { AgentModels } from "@pe/agent-contracts/pea-session";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { useEnvironmentReading } from "#/host/environment-state";
 import { peClient } from "#/host/pe-client";
-import { previousOf } from "#/host/resource-state";
 import { peReadings } from "#/host/resource-stream";
 import { ProviderSettings } from "./provider-settings";
-import { needsAgentSettingsPolling, type OfferedModel } from "./provider-model";
+import {
+  needsAgentSettingsPolling,
+  type OfferedModel,
+  type OfferedModelsState,
+} from "./provider-model";
 
 const decodeModels = Schema.decodeUnknownOption(AgentModels);
 
-export function useOfferedModels(remote: boolean): readonly OfferedModel[] | undefined {
+export function useOfferedModelsReading(remote: boolean): {
+  readonly state: OfferedModelsState;
+  readonly models: readonly OfferedModel[] | undefined;
+} {
   const { reading } = useEnvironmentReading(remote ? MODELS_REQUEST : null);
-  const observed = previousOf(reading);
-  if (!remote || observed === undefined) return undefined;
-  const decoded = decodeModels(observed);
-  return decoded._tag === "Some" ? decoded.value.models : undefined;
+  if (!remote) return { state: "ready", models: undefined };
+  if (reading.state === "failed") {
+    // Never count a retained model list from before a failed read.
+    return { state: "failed", models: undefined };
+  }
+  if (reading.state === "ready") {
+    const decoded = decodeModels(reading.observation);
+    return decoded._tag === "Some"
+      ? { state: "ready", models: decoded.value.models }
+      : { state: "failed", models: undefined };
+  }
+  if (reading.state === "stale") {
+    const decoded = decodeModels(reading.previous);
+    return decoded._tag === "Some"
+      ? { state: "stale", models: decoded.value.models }
+      : { state: "checking", models: undefined };
+  }
+  if (reading.state === "loading" && reading.previous !== undefined) {
+    const decoded = decodeModels(reading.previous);
+    if (decoded._tag === "Some") return { state: "stale", models: decoded.value.models };
+  }
+  return { state: "checking", models: undefined };
+}
+
+export function useOfferedModels(remote: boolean): readonly OfferedModel[] | undefined {
+  return useOfferedModelsReading(remote).models;
 }
 
 interface AgentSettingsState {
