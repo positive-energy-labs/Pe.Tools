@@ -1283,8 +1283,13 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           const payloadJson = yield* encodePayloadJson(payload);
           for (const actor of (yield* Ref.get(sessions)).values()) {
             let previous = (yield* Ref.get(actor.requests)).get(wireId);
-            while (previous?.job) {
+            while (previous) {
               const original = previous.job;
+              // Only an exact write uses Revit's durable attempt lookup for this wire id.
+              if (!original?.act || !original.rememberSend || !writes)
+                return yield* Effect.fail(
+                  new BridgeError("Duplicate native request id", 409, { notDispatched: true }),
+                );
               const connection = yield* Ref.get(actor.connection);
               if (
                 priorSend(wireId) &&
