@@ -1,10 +1,24 @@
 import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { Schema } from "effect";
 import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
+import { AgentModels } from "@pe/agent-contracts/pea-session";
 import { OutcomeLine } from "@pe/kit/lang/outcome";
+import { useEnvironmentReading } from "#/host/environment-state";
 import { peClient } from "#/host/pe-client";
+import { previousOf } from "#/host/resource-state";
 import { peReadings } from "#/host/resource-stream";
 import { ProviderSettings } from "./provider-settings";
 import { needsAgentSettingsPolling, type OfferedModel } from "./provider-model";
+
+const decodeModels = Schema.decodeUnknownOption(AgentModels);
+
+export function useOfferedModels(remote: boolean): readonly OfferedModel[] | undefined {
+  const { reading } = useEnvironmentReading(remote ? MODELS_REQUEST : null);
+  const observed = previousOf(reading);
+  if (!remote || observed === undefined) return undefined;
+  const decoded = decodeModels(observed);
+  return decoded._tag === "Some" ? decoded.value.models : undefined;
+}
 
 export interface AgentSettingsState {
   readonly snapshot: AgentSettingsSnapshot | null | undefined;

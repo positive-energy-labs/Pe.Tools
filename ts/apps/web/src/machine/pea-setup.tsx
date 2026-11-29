@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Schema } from "effect";
 import { ArrowRight, RefreshCw } from "lucide-react";
 import type { AgentSettingsAct, AgentSettingsSnapshot } from "@pe/agent-contracts/agent-settings";
-import { AgentModels } from "@pe/agent-contracts/pea-session";
 import { ArtifactFrame } from "@pe/kit/lang/artifact-frame";
 import { Button } from "@pe/kit/lang/button";
 import { Tag } from "@pe/kit/lang/chip";
@@ -13,9 +11,7 @@ import { Row } from "@pe/kit/lang/row";
 import { Switcher } from "@pe/kit/lang/switcher";
 import { ComposerFrame } from "#/components/lang/conversation";
 import { ProviderMark } from "#/components/lang/provider-mark";
-import { useEnvironmentReading } from "#/host/environment-state";
-import { previousOf } from "#/host/resource-state";
-import { useAgentSettings } from "./agent-settings";
+import { useAgentSettings, useOfferedModels } from "./agent-settings";
 import { ProviderSignInFlow } from "./provider-parts";
 import {
   canAnyEngineAnswer,
@@ -37,9 +33,6 @@ import {
   type SetupStepStatus,
 } from "./setup-runner";
 
-const MODELS_REQUEST = { kind: "agent-models" } as const;
-const decodeModels = Schema.decodeUnknownOption(AgentModels);
-
 const PATH_OPTIONS: readonly { readonly id: SetupPath; readonly label: string }[] = [
   { id: "gateway", label: "Firm gateway" },
   { id: "subscription", label: "My subscription" },
@@ -48,14 +41,6 @@ const PATH_OPTIONS: readonly { readonly id: SetupPath; readonly label: string }[
 
 function pathLabel(path: SetupPath): string {
   return PATH_OPTIONS.find((item) => item.id === path)?.label ?? "Firm gateway";
-}
-
-function useOfferedModels(remote: boolean): readonly OfferedModel[] | undefined {
-  const { reading } = useEnvironmentReading(remote ? MODELS_REQUEST : null);
-  const observed = previousOf(reading);
-  if (!remote || observed === undefined) return undefined;
-  const decoded = decodeModels(observed);
-  return decoded._tag === "Some" ? decoded.value.models : undefined;
 }
 
 /**

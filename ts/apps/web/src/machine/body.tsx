@@ -16,7 +16,8 @@ import {
 import { RevitGroup } from "./revit";
 import { OpenControlScope } from "./context";
 import { HomesSettings, HostGroup } from "./host";
-import { MachineAgentSettings } from "./agent-settings";
+import { MachineAgentSettings, useAgentSettings, useOfferedModels } from "./agent-settings";
+import { providersHeaderState } from "./provider-model";
 import { SettingsProjection } from "../navigation/options";
 import { SettingsActions } from "../navigation/options-actions";
 import { OsNoticeSettings } from "./os-notices";
@@ -68,6 +69,14 @@ export function SettingsBody({
   onGroup?: (group: GroupKey | null) => void;
 }) {
   const machine = machineOf(reading);
+  const remote = !fixture;
+  const { snapshot: agentSnapshot, error: agentError } = useAgentSettings(remote);
+  const offeredModels = useOfferedModels(remote);
+  const peaHeader = providersHeaderState(agentSnapshot, {
+    remote,
+    error: agentError,
+    models: offeredModels,
+  });
   const gap = reading.state !== "ready";
   const waits = machine ? attention(machine) : [];
   const refusal = fixture
@@ -120,8 +129,9 @@ export function SettingsBody({
         {
           key: "pea",
           label: "Pea providers",
-          state: "",
-          body: <MachineAgentSettings remote={!fixture} stale={gap} />,
+          state: peaHeader.text,
+          tone: peaHeader.tone,
+          body: <MachineAgentSettings remote={remote} stale={gap} models={offeredModels} />,
         },
         {
           key: "host",
