@@ -907,7 +907,19 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           unavailableModel(current, state.modelSelection, "This model is no longer offered"),
         );
     }
-    const message = { messageId, ...(yield* prepareMessage(input, messageId, state)) };
+    const initialThread = input.session
+      ? undefined
+      : SessionRef.make(stableId("session", commandId));
+    // A lost launch reply can leave an accepted first message with no session id at the caller.
+    const recovered =
+      initialThread && gateway
+        ? yield* view(initialThread).pipe(
+            Effect.catchTag("ActUnavailable", (error) =>
+              error.refusal === "missing" ? Effect.succeed(undefined) : Effect.fail(error),
+            ),
+          )
+        : undefined;
+    const message = { messageId, ...(yield* prepareMessage(input, messageId, state ?? recovered)) };
     const findSent = (session: SessionRef, current: ThreadView) => {
       const prior = current.messages.get(messageId);
       if (prior && prior.text !== message.text)
@@ -918,7 +930,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         ? ok({ session, queued: QueuedRef.make(runId) })
         : ok({ session, run: { thread: session, turn: runId } });
     };
-    if (!input.session || !state) {
+    if (initialThread && recovered?.messages.has(messageId)) {
+      const accepted = findSent(initialThread, recovered);
+      if (accepted.ok) watchBinding(initialThread, Boolean(recovered.activeRun));
+      return accepted;
+    }
+    if (initialThread) {
       const project = yield* ensureProject();
       const saved = project.defaultModelSelection ?? options.model;
       const useGatewayDefault =
@@ -952,7 +969,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         );
         if (problem) return refuse("refused", problem);
       }
-      const threadId = SessionRef.make(stableId("session", commandId));
+      const threadId = initialThread;
       const initialMessage = yield* wireJson(message);
       yield* (yield* SetSendTargets)(threadId, true);
       const launched = yield* rpc["orchestration.launchThread"]({
@@ -970,6 +987,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       watchBinding(launched.threadId, true);
       return findSent(launched.threadId, new ThreadView(launched.projection));
     }
+    if (!input.session || !state) return refuse("missing", "The session does not exist");
     const session = input.session;
     if (state.messages.has(messageId)) return findSent(session, state);
     const run = state.activeRun;

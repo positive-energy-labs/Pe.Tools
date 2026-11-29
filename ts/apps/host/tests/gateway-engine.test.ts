@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DateTime, Deferred, Effect, Schema, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
@@ -17,6 +18,9 @@ const session = SessionRef.make("saved-thread");
 const original = { instanceId: "codex", model: "gpt-5.6-sol" };
 const replacement = { instanceId: "codex", model: "gpt-6.2-sol" };
 const updatedAt = DateTime.makeUnsafe(0);
+const threadMissing = Effect.fail({
+  cause: { name: "ProjectionStoreThreadNotFoundError" },
+});
 
 const engineFixture = (gatewayCatalog?: EngineOptions["gatewayCatalog"]) =>
   Effect.gen(function* () {
@@ -54,7 +58,9 @@ const engineFixture = (gatewayCatalog?: EngineOptions["gatewayCatalog"]) =>
     };
     const dispatch = vi.fn(unused);
     const get = vi.fn();
-    get.mockReturnValue(Effect.succeed(projection));
+    get.mockImplementation(({ threadId }: { threadId: string }) =>
+      threadId === session ? Effect.succeed(projection) : threadMissing,
+    );
     const launch = vi.fn();
     launch.mockImplementation((input: unknown) => {
       const { threadId } = Schema.decodeUnknownSync(Schema.Struct({ threadId: SessionRef }))(input);
@@ -109,7 +115,7 @@ const engineFixture = (gatewayCatalog?: EngineOptions["gatewayCatalog"]) =>
       { baseDir: "", workspaceRoot, ...(gatewayCatalog ? { gatewayCatalog } : {}) },
       { origin: "http://127.0.0.1", bearer: "fixture", pid: undefined },
     );
-    return { engine, dispatch, launch };
+    return { engine, dispatch, get, launch, projection };
   });
 
 const gateway = "https://gateway.test";
@@ -243,5 +249,73 @@ effectTest("an active model observer sees gateway changes without a T3 catalog f
     const reasons = yield* engine.gatewayModelReasons?.() ?? Effect.succeed(undefined);
     expect(reasons?.get("codex")).toBe("The gateway did not answer the model-list request.");
     expect(fetch).toHaveBeenCalledTimes(3);
+  }),
+);
+
+effectTest("recovers an accepted first send after a lost reply and a failed gateway reading", () =>
+  Effect.gen(function* () {
+    let reading = {
+      gateway,
+      models: [{ id: replacement.model, endpoints: ["/v1/responses"], requiresClientAuth: false }],
+    } as
+      | {
+          gateway: string;
+          models: { id: string; endpoints: string[]; requiresClientAuth: boolean }[];
+        }
+      | undefined;
+    const read = vi.fn(() => reading);
+    const { engine, get, launch, projection } = yield* engineFixture({
+      routes,
+      read: Effect.sync(read),
+    });
+    const draft = {
+      text: "First prompt",
+      draftRevision: "retry",
+      attachments: [],
+      context: {},
+      mode: "auto",
+    } as const;
+    launch.mockImplementationOnce((input: unknown) => {
+      const { threadId, initialMessage } = Schema.decodeUnknownSync(
+        Schema.Struct({
+          threadId: SessionRef,
+          initialMessage: Schema.Struct({ messageId: Schema.String, text: Schema.String }),
+        }),
+      )(input);
+      get.mockImplementation(({ threadId: requested }: { threadId: string }) =>
+        requested === threadId
+          ? Effect.succeed({
+              ...projection,
+              thread: { ...projection.thread, id: threadId, modelSelection: replacement },
+              messages: [
+                {
+                  id: initialMessage.messageId,
+                  text: initialMessage.text,
+                  runId: "accepted-run",
+                  role: "user",
+                  attachments: [],
+                },
+              ],
+            })
+          : threadMissing,
+      );
+      return Effect.fail({ message: "Connection lost after launch" });
+    });
+    expect(yield* engine.handle.send(draft)).toMatchObject({ ok: false, refusal: "unavailable" });
+    const hash = (...parts: string[]) =>
+      createHash("sha256").update(JSON.stringify(parts)).digest("hex");
+    const thread = hash("session", hash("send", "", draft.draftRevision));
+    reading = undefined;
+    read.mockClear();
+    expect(yield* engine.handle.send(draft)).toEqual({
+      ok: true,
+      value: { session: thread, run: { thread, turn: "accepted-run" } },
+    });
+    expect(read).not.toHaveBeenCalled();
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(yield* engine.handle.send({ ...draft, text: "Other prompt" })).toMatchObject({
+      ok: false,
+      refusal: "stale",
+    });
   }),
 );
