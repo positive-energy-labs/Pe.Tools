@@ -85,6 +85,8 @@ export function ComposerDrawing({
     setOpened(next ? { kind } : opened?.kind === kind ? undefined : opened);
   // A status word prefills its command over the draft, so the draft is never lost to it.
   const [command, setCommand] = useState<string>();
+  // Why the last typed command did not run; it clears on the next keystroke.
+  const [said, setSaid] = useState<string>();
   const files = useFileIntake(editor.attachments.length, (files) =>
     remote ? dispatch({ kind: "stage", files }) : undefined,
   );
@@ -174,6 +176,7 @@ export function ComposerDrawing({
     // Only reached over the draft itself: a prefill offers no engine rows.
     setText: (text, skill) => patchDraft(withText(draft, text), skill),
     run,
+    refuse: setSaid,
   });
   const setDraft: Dispatch<SetStateAction<ChatDraft>> = (update) => {
     const next = typeof update === "function" ? update(draft) : update;
@@ -197,7 +200,9 @@ export function ComposerDrawing({
   }, [prompt]);
 
   const submit = (alternate: boolean) => {
-    if (!remote || view.disabled || command !== undefined) return;
+    if (command !== undefined)
+      return setSaid("A status word's command is never sent; Escape returns your draft");
+    if (!remote || view.disabled) return;
     if (view.primary !== "stop" && !view.editing) {
       const workLink = navigation?.workLink();
       if (targets || workLink)
@@ -399,7 +404,7 @@ export function ComposerDrawing({
               ) : null}
             </>
           }
-          refusal={files.refusal ?? view.error}
+          refusal={said ?? files.refusal ?? view.error}
           attach={
             <>
               <Button
@@ -452,7 +457,12 @@ export function ComposerDrawing({
               label={Run.label}
               icon={Run.icon}
               refusal={remote ? view.refusal : "Fixture: nothing here reaches a host"}
-              onClick={(event) => submit(event.metaKey || event.ctrlKey)}
+              // Stop stops whatever the box holds, a status word's command included.
+              onClick={(event) =>
+                remote && view.primary === "stop"
+                  ? dispatch({ kind: "stop" })
+                  : submit(event.metaKey || event.ctrlKey)
+              }
             />
           }
           onSend={() => submit(false)}
@@ -460,6 +470,7 @@ export function ComposerDrawing({
             if (command !== undefined && event.key === "Escape") {
               event.preventDefault();
               setCommand(undefined);
+              setSaid(undefined);
               return true;
             }
             if (slash.onKeyDown(event)) return true;
@@ -477,6 +488,7 @@ export function ComposerDrawing({
           value={command ?? editor.text}
           onChange={(event) => {
             const value = event.currentTarget.value;
+            setSaid(undefined);
             if (command !== undefined) setCommand(value || undefined);
             else setDraft(withText(draft, value));
             mentions.onCaret(event.currentTarget.selectionStart);

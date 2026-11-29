@@ -190,3 +190,24 @@ test("two instances that share a name stay two engines, told apart, each with it
     ),
   );
 });
+
+test("modified Enter sends what is typed; a command given words it takes none of says so", async () => {
+  const { agent, message } = mount();
+  fireEvent.change(message, { target: { value: "/stop now" } });
+  fireEvent.keyDown(message, { key: "Enter" });
+  expect(await screen.findByText(/\/stop takes nothing after it/)).toBeTruthy();
+  expect(agent.cancel).not.toHaveBeenCalled();
+  expect(message.value).toBe("/stop now");
+  fireEvent.keyDown(message, { key: "Enter", ctrlKey: true });
+  await waitFor(() =>
+    expect(agent.send).toHaveBeenCalledWith(expect.objectContaining({ text: "/stop now" })),
+  );
+});
+
+test("a running turn's Stop stops it under a status word's prefill", async () => {
+  const { agent, message } = mount({ busy: true });
+  fireEvent.click(screen.getByRole("button", { name: /^Context window: .*, type \/context$/ }));
+  await waitFor(() => expect(message.value).toBe("/context"));
+  fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+  await waitFor(() => expect(agent.cancel).toHaveBeenCalled());
+});
