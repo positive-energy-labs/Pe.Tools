@@ -8,6 +8,7 @@ import { OutcomeLine } from "@pe/kit/lang/outcome";
 import { Button } from "@pe/kit/lang/button";
 import { routeTree } from "./routeTree.gen";
 import { searchCodec } from "./route/address-transport";
+import { restoreKnobsFromUrl } from "./knobs/knob-url";
 import { createMemoryEntryHistory, createRouterEntryHistory } from "./shell/router-entry-history";
 const appRouteTree = routeTree;
 function NotFound() {
@@ -36,6 +37,7 @@ function RouteError({ error, reset }: ErrorComponentProps) {
 }
 
 export function getRouter() {
+  if (import.meta.env.DEV && typeof window !== "undefined") restoreKnobsFromUrl();
   const router = createTanStackRouter({
     routeTree: appRouteTree,
     history:
