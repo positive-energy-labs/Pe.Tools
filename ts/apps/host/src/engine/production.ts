@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { delimiter, join } from "node:path";
-import { Effect, FileSystem, Schema, Semaphore } from "effect";
+import { Effect, FileSystem, Option, Schema, Semaphore } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { z } from "zod";
 import { resolveKey } from "@pe/host-contracts/shared-keys";
@@ -20,7 +20,11 @@ import { attachRunBinding } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
 import { codexOnPath, resolveCodexBinary, withCodexSetup } from "./codex-setup.ts";
 import { AgentSettingsRefusal } from "./agent-settings.ts";
-import type { GatewayModelReader } from "./gateway-models.ts";
+import {
+  gatewayModelConfig,
+  type GatewayModelReader,
+  type GatewayModelRoute,
+} from "./gateway-models.ts";
 import { withNativeCodexAuth, type RuntimeProvider } from "./provider-wire.ts";
 
 const providerSettings = Schema.Struct({
@@ -267,20 +271,19 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     sourceRoot: hostOwnership.sourceRoot,
     hostBaseUrl,
   });
+  const gatewayCatalog = applied.codex.gateway
+    ? {
+        read: readGatewayModels(applied.codex.gateway),
+        routes: new Map<string, GatewayModelRoute>([
+          ["codex", { endpoint: "/v1/responses", credential: applied.codex.credential }],
+          [managedClaude, { endpoint: "/v1/messages", credential: applied.claude.credential }],
+        ]),
+      }
+    : undefined;
   const engine = yield* openEngine({
     baseDir,
     workspaceRoot: machine.agent,
-    ...(applied.codex.gateway
-      ? {
-          gatewayCatalog: {
-            read: readGatewayModels(applied.codex.gateway),
-            routes: new Map([
-              ["codex", { endpoint: "/v1/responses", credential: applied.codex.credential }],
-              [managedClaude, { endpoint: "/v1/messages", credential: applied.claude.credential }],
-            ]),
-          },
-        }
-      : {}),
+    ...(gatewayCatalog ? { gatewayCatalog } : {}),
     env: {
       CODEX_HOME: codexHome,
       CLAUDE_CONFIG_DIR: claudeHome,
@@ -318,7 +321,11 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     engine.settings
       .getSettings()
       .pipe(Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)));
+  const instanceConfig = Schema.decodeUnknownOption(Schema.JsonObject);
+  const configOf = (instance: Schema.JsonObject | undefined) =>
+    Option.getOrUndefined(instanceConfig(instance?.config)) ?? {};
   const { providerInstances } = yield* readSettings();
+  const readAppliedModels = gatewayCatalog?.read ?? Effect.succeed(undefined);
   const builtIn = providerInstances[builtInClaude];
   // T3 uses enabled instances for driver-based child delegation, independent of Pea's catalog.
   if (builtIn?.enabled !== false) {
@@ -335,11 +342,16 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     codex: Schema.JsonObject | undefined,
     binaryPath: string | undefined,
   ) {
-    const codexConfig = Schema.decodeUnknownOption(Schema.JsonObject)(codex?.config);
-    const existingConfig = codexConfig._tag === "Some" ? codexConfig.value : {};
+    const existingConfig = configOf(codex);
+    const configured = gatewayModelConfig(
+      existingConfig,
+      gatewayCatalog?.routes.get("codex"),
+      yield* readAppliedModels,
+    );
     if (
       existingConfig.setupMode === applied.codexMode &&
       existingConfig.homePath === codexHome &&
+      configured === existingConfig &&
       (binaryPath === undefined || existingConfig.binaryPath === binaryPath)
     )
       return;
@@ -352,7 +364,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           ...codex,
           driver: "codex",
           config: {
-            ...existingConfig,
+            ...configured,
             setupMode: applied.codexMode,
             homePath: codexHome,
             ...(binaryPath ? { binaryPath } : {}),
@@ -366,13 +378,18 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     applied.codexMode === "existing" ? (initialCodex?.path ?? "codex") : undefined,
   );
   const claude = providerInstances[managedClaude];
-  const claudeConfig = Schema.decodeUnknownOption(Schema.JsonObject)(claude?.config);
-  const existingClaude = claudeConfig._tag === "Some" ? claudeConfig.value : {};
+  const existingClaude = configOf(claude);
+  const configuredClaude = gatewayModelConfig(
+    existingClaude,
+    gatewayCatalog?.routes.get(managedClaude),
+    yield* readAppliedModels,
+  );
   // The native MCP configuration and posture are Pe-owned. Keep them on a dedicated instance and
   // rewrite its launch args when a newer host changes them; other fields stay the person's.
   if (
     claude?.displayName !== "Claude" ||
     existingClaude.homePath !== claudeHome ||
+    configuredClaude !== existingClaude ||
     existingClaude.launchArgs !== providerHomes.claudeLaunchArgs
   ) {
     yield* engine.settings.updateSettings({
@@ -385,7 +402,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
           displayName: "Claude",
           driver: "claudeAgent",
           config: {
-            ...existingClaude,
+            ...configuredClaude,
             homePath: claudeHome,
             launchArgs: providerHomes.claudeLaunchArgs,
           },
@@ -417,7 +434,38 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
     );
     const desired = yield* plan(providerInstances, statuses, Boolean(applied.codex.gateway));
     next = samePlan(applied, desired) ? undefined : desired;
-    return next;
+    if (next) return { kind: "route" as const, plan: next };
+    if (!gatewayCatalog) return;
+
+    const reading = yield* gatewayCatalog.read;
+    const modelChanges = [...gatewayCatalog.routes].filter(([id, route]) => {
+      const config = configOf(providerInstances[id]);
+      return gatewayModelConfig(config, route, reading) !== config;
+    });
+    if (!modelChanges.length) return;
+    return {
+      kind: "models" as const,
+      apply: providerWrites.withPermitsIfAvailable(1)(
+        Effect.gen(function* () {
+          const { providerInstances } = yield* readSettings();
+          for (const [id, route] of modelChanges) {
+            const instance = providerInstances[id];
+            if (typeof instance?.driver !== "string") continue;
+            const config = configOf(instance);
+            const configured = gatewayModelConfig(config, route, reading);
+            if (configured === config) continue;
+            yield* engine.settings.updateSettings({
+              patch: {},
+              providerInstanceMutation: {
+                operation: "upsert",
+                instanceId: id,
+                instance: { ...instance, driver: instance.driver, config: configured },
+              },
+            });
+          }
+        }),
+      ),
+    };
   });
   return {
     ...engine,

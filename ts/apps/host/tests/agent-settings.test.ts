@@ -14,7 +14,7 @@ import { effectTest, settle } from "./effect-test.ts";
 effectTest("reads gateway model auth per row and refreshes the cached reading", () =>
   Effect.gen(function* () {
     const gateway = "https://gateway.test";
-    let firm = "";
+    let firm = gateway;
     const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       Response.json({
         data: [
@@ -68,6 +68,7 @@ effectTest("reads gateway model auth per row and refreshes the cached reading", 
     expect(direct.providers?.find(({ id }) => id === "pea-claude")).not.toHaveProperty("inference");
     expect(request).not.toHaveBeenCalled();
     override = "";
+    firm = "";
     expect(yield* door.read()).not.toHaveProperty("gatewayModels");
     expect(request).not.toHaveBeenCalled();
 

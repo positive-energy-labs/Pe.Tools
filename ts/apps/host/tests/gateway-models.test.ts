@@ -2,6 +2,7 @@
 import { expect, vi } from "vite-plus/test";
 import { catalogModels } from "../src/engine/engine.ts";
 import {
+  gatewayModelConfig,
   gatewayModelRefusal,
   makeGatewayModelReader,
   offerGatewayModels,
@@ -86,6 +87,22 @@ effectTest("offers exact gateway models on the applied endpoint and credential",
       ]);
     }
     const codexRoute = { endpoint: codex, credential: "gateway-key" } as const;
+    const claudeRoute = { endpoint: claude, credential: "gateway-key" } as const;
+    const local = { customModels: [{ slug: "local-model", name: "Local" }], binaryPath: "codex" };
+    const registered = gatewayModelConfig(local, codexRoute, reading);
+    expect(registered).toEqual({
+      ...local,
+      customModels: [...local.customModels, "gpt-6.2-sol"],
+      peaGatewayModelIds: ["gpt-6.2-sol"],
+    });
+    expect(gatewayModelConfig(registered, codexRoute, reading)).toBe(registered);
+    expect(gatewayModelConfig(registered, codexRoute, undefined)).toBe(registered);
+    expect(gatewayModelConfig(registered, undefined, reading)).toEqual(local);
+    expect(gatewayModelConfig(local, claudeRoute, reading)).toBe(local);
+    expect(
+      gatewayModelConfig(local, { ...claudeRoute, credential: "subscription" }, reading)
+        .customModels,
+    ).toEqual([...local.customModels, "claude-sonnet-5-5", "claude-opus-5-5"]);
     for (const [model, reason] of [
       ["gpt-5.6-sol", "does not list"],
       ["locked", "locked"],

@@ -1,4 +1,5 @@
 import { DateTime, Deferred, Effect, Schema, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { expect, vi } from "vite-plus/test";
 import { SessionRef, type AgentModels } from "@pe/agent-contracts/pea-session";
 import {
@@ -202,5 +203,45 @@ effectTest("no applied gateway reproduces the original catalog and send default"
       expect.objectContaining({ modelSelection: original }),
     );
     expect(fetch).not.toHaveBeenCalled();
+  }),
+);
+
+effectTest("an active model observer sees gateway changes without a T3 catalog frame", () =>
+  Effect.gen(function* () {
+    let rows = [replacement.model];
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => storeRows(rows));
+    yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
+    const read = yield* makeGatewayModelReader();
+    const { engine } = yield* engineFixture({ routes, read: read(gateway) });
+    const first = yield* Deferred.make<AgentModels>();
+    const updated = yield* Deferred.make<AgentModels>();
+    const unavailable = yield* Deferred.make<AgentModels>();
+    const release = engine.observeModels((next) => {
+      if ("error" in next) return;
+      if (next.defaultModel?.model === replacement.model)
+        Deferred.doneUnsafe(first, Effect.succeed(next));
+      if (next.defaultModel?.model === original.model)
+        Deferred.doneUnsafe(updated, Effect.succeed(next));
+      if (!next.models.length) Deferred.doneUnsafe(unavailable, Effect.succeed(next));
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(release));
+    expect((yield* Deferred.await(first)).models.map(({ model }) => model)).toEqual([
+      replacement.model,
+    ]);
+    rows = [original.model];
+    yield* TestClock.adjust("55 seconds");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    yield* TestClock.adjust("10 seconds");
+    expect((yield* Deferred.await(updated)).models.map(({ model }) => model)).toEqual([
+      original.model,
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+
+    fetch.mockImplementation(async () => new Response(null, { status: 503 }));
+    yield* TestClock.adjust("1 minute");
+    expect(yield* Deferred.await(unavailable)).toEqual({ models: [] });
+    const reasons = yield* engine.gatewayModelReasons?.() ?? Effect.succeed(undefined);
+    expect(reasons?.get("codex")).toBe("The gateway did not answer the model-list request.");
+    expect(fetch).toHaveBeenCalledTimes(3);
   }),
 );

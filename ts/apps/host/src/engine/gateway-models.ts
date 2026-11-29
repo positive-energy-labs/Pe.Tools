@@ -114,17 +114,17 @@ export const makeGatewayModelReader = Effect.fn("GatewayModels.makeReader")(func
 
 export type GatewayModelReader = Effect.Success<ReturnType<typeof makeGatewayModelReader>>;
 
-export function gatewayModelRefusal(
+function gatewayModelMatch(
   route: GatewayModelRoute,
   reading: GatewayReading | undefined,
-  models: ReadonlySet<string>,
-): string | undefined {
+  models?: ReadonlySet<string>,
+): ReadonlySet<string> | string {
   if (!reading) return "The gateway did not answer the model-list request.";
   const { endpoint, credential } = route;
   if (credential === "none" || credential === "firm-key")
     return "The applied credential cannot be used through the gateway.";
   const requiresClientAuth = credential !== "gateway-key";
-  const listed = reading.models.filter(({ id }) => models.has(id));
+  const listed = models ? reading.models.filter(({ id }) => models.has(id)) : reading.models;
   if (!listed.length) return "The gateway does not list the model.";
   const supported = listed.filter((row) => row.endpoints?.includes(endpoint));
   if (!supported.length)
@@ -141,10 +141,20 @@ export function gatewayModelRefusal(
 
   // The observed gateway emits the flag only for locks (202 true, 0 false, 7 omitted
   // on 2026-11-29). An omitted lock is eligible. Sign-in still requires an explicit value.
-  if (matching.some((row) => row.locked === undefined || row.locked === false)) return undefined;
+  const unlocked = matching.filter((row) => row.locked === undefined || row.locked === false);
+  if (unlocked.length) return new Set(unlocked.map(({ id }) => id));
   return matching.some((row) => row.locked === "malformed")
     ? "The gateway model's lock flag is malformed."
     : "The gateway has locked the model.";
+}
+
+export function gatewayModelRefusal(
+  route: GatewayModelRoute,
+  reading: GatewayReading | undefined,
+  models: ReadonlySet<string>,
+): string | undefined {
+  const match = gatewayModelMatch(route, reading, models);
+  return typeof match === "string" ? match : undefined;
 }
 
 export function offerGatewayModels(
@@ -152,8 +162,55 @@ export function offerGatewayModels(
   routes: AppliedGatewayCatalog["routes"],
   reading: GatewayReading | undefined,
 ): AgentModels["models"] {
-  return models.filter((model) => {
-    const route = routes.get(model.instanceId);
-    return !route || !gatewayModelRefusal(route, reading, new Set([model.model]));
+  const matches = new Map(
+    [...routes].map(([instanceId, route]) => [instanceId, gatewayModelMatch(route, reading)]),
+  );
+  return models.filter(({ instanceId, model }) => {
+    const match = matches.get(instanceId);
+    return match === undefined || (typeof match !== "string" && match.has(model));
   });
+}
+
+// These prefixes identify the engines' own model families. A namespaced gateway id such
+// as openai/gpt-6.2-sol cannot supplement the list, but may be listed explicitly by T3.
+const nativeModelPrefix = { "/v1/responses": "gpt-", "/v1/messages": "claude-" };
+
+const stringArray = Schema.decodeUnknownOption(Schema.Array(Schema.String));
+const jsonArray = Schema.decodeUnknownOption(Schema.Array(Schema.Json));
+const jsonObject = Schema.is(Schema.JsonObject);
+
+/** T3 v0.1.13 projects customModels into its catalog with the driver's own capabilities. */
+export function gatewayModelConfig(
+  config: Schema.JsonObject,
+  route: GatewayModelRoute | undefined,
+  reading: GatewayReading | undefined,
+): Schema.JsonObject {
+  if (route && !reading) return config;
+  const previous = Option.getOrUndefined(stringArray(config.peaGatewayModelIds)) ?? [];
+  const custom = Option.getOrUndefined(jsonArray(config.customModels ?? []));
+  if (!custom) return config;
+  const previousIds = new Set(previous);
+  const retained = custom.filter((entry) => typeof entry !== "string" || !previousIds.has(entry));
+  const retainedIds = new Set(
+    retained.map((entry) =>
+      typeof entry === "string" ? entry : jsonObject(entry) ? entry.slug : undefined,
+    ),
+  );
+  const match = route ? gatewayModelMatch(route, reading) : undefined;
+  const added =
+    route && match && typeof match !== "string"
+      ? [...match].filter(
+          (id) => id.startsWith(nativeModelPrefix[route.endpoint]) && !retainedIds.has(id),
+        )
+      : [];
+  const customIds = new Set(custom);
+  if (
+    previous.length === added.length &&
+    added.every((id, i) => id === previous[i] && customIds.has(id))
+  )
+    return config;
+
+  const { peaGatewayModelIds: _previous, ...rest } = config;
+  const customModels = [...retained, ...added];
+  return { ...rest, customModels, ...(added.length ? { peaGatewayModelIds: added } : {}) };
 }

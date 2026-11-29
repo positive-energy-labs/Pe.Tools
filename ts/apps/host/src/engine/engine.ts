@@ -134,6 +134,7 @@ export function catalogModels(
     );
 }
 
+class ModelCatalogEnded extends Schema.TaggedError<ModelCatalogEnded>()("ModelCatalogEnded", {}) {}
 class ReloadProjection extends Schema.TaggedError<ReloadProjection>()("ReloadProjection", {}) {}
 class RosterUnavailable extends Schema.TaggedError<RosterUnavailable>()("RosterUnavailable", {
   reason: Schema.Literals(["read", "ended"]),
@@ -698,6 +699,20 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     return first ? { instanceId: first.instanceId, model: first.model } : undefined;
   };
 
+  const observeCatalog = () =>
+    gateway
+      ? rawCatalog().pipe(
+          Stream.concat(Stream.fail(new ModelCatalogEnded())),
+          Stream.zipLatestWith(
+            Stream.tick("5 seconds").pipe(
+              Stream.mapEffect(() => gateway.read),
+              Stream.changesWith((previous, current) => previous === current),
+            ),
+            projectCatalog,
+          ),
+        )
+      : catalog();
+
   const observeModels = (emit: Observed<AgentModels>) => {
     let models: AgentModels["models"] | undefined;
     const publish = () => {
@@ -707,7 +722,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     };
     projectObservers.add(publish);
     const fiber = observe(
-      catalog().pipe(
+      observeCatalog().pipe(
         Stream.runForEach((next) =>
           Effect.sync(() => {
             models = next.models;

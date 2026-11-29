@@ -43,12 +43,20 @@ export const startHostEngine = Effect.fn("T3Engine.startHost")(function* (base: 
               if (!desired || inFlight) continue;
               checking = true;
               const idle = yield* engine.canRecycle();
-              checking = false;
-              if (idle) {
-                ready = undefined;
-                for (const observe of observers) observe(undefined);
-                return desired;
+              if (!idle) {
+                checking = false;
+                continue;
               }
+              if (desired.kind === "models") {
+                // A provider config write replaces the driver. Keep the same idle gate as a route change.
+                yield* desired.apply.pipe(Effect.ignore);
+                checking = false;
+                continue;
+              }
+              checking = false;
+              ready = undefined;
+              for (const observe of observers) observe(undefined);
+              return desired.plan;
             }
           }),
         );
