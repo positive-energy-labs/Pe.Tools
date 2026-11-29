@@ -1,6 +1,12 @@
 /** The Rooms bodies the kernel calls outside a command: the HTTP route, the local operations, the host files and the snapshot call. */
 import { Effect } from "effect";
-import { addressSchema, documentRefSchema, sameAddress } from "@pe/agent-contracts";
+import {
+  addressSchema,
+  documentActTargetSchema,
+  documentKeySchema,
+  sameAddress,
+  type DocumentActTarget,
+} from "@pe/agent-contracts";
 import type { z } from "zod";
 import type { HostBodies } from "@pe/agent-contracts/product";
 import { BridgeError } from "@pe/host-internal/bridge";
@@ -47,7 +53,7 @@ async function query(
     }));
 }
 /** What the kernel keeps of one snapshot. The store mints its id. */
-const live = (target: z.output<typeof documentRefSchema>, snapshot: TakeoffSnapshot) => ({
+const live = (target: DocumentActTarget, snapshot: TakeoffSnapshot) => ({
   provenance: { kind: "live" as const, target },
   capturedAt: snapshot.reading.observedAt,
   snapshot: takeoffSnapshotSchema.parse(snapshot),
@@ -72,11 +78,13 @@ export const files: Bodies["files"] = {
     if (!address || !sameAddress(address, addressSchema.parse(body.reading.at)))
       throw Error("Snapshot returned a different document");
     const known = await sessions();
-    const title = known.sessions
-      .find((session) => session.sessionId === target.session)
-      ?.openDocuments?.find((doc) => doc.openId === target.openId)?.title;
-    if (!title) throw Error("Snapshot document is no longer open");
-    return live(target, projectTakeoffSnapshot(body, title, views));
+    // The key's one roster row gives the title and the lifetime this capture is evidence for.
+    const rows = known.sessions.flatMap((session) =>
+      (session.openDocuments ?? []).filter((doc) => doc.key === target),
+    );
+    const lifetime = documentActTargetSchema.safeParse({ key: target, fence: rows[0]?.fence });
+    if (rows.length !== 1 || !lifetime.success) throw Error("Snapshot document is no longer open");
+    return live(lifetime.data, projectTakeoffSnapshot(body, rows[0]!.title, views));
   },
 };
 
@@ -113,23 +121,28 @@ export const emits = {
     );
     if (!sameAddress(snapshot.reading.at, at))
       return yield* new BridgeError("Snapshot returned a different document", 409);
+    // The native reply confirmed the lifetime it read; a capture without one is no evidence.
+    const ranOn = result.actualTarget.openDocumentLifetime;
+    if (!("key" in ranOn) || ranOn.key !== target)
+      return yield* new BridgeError("Snapshot did not confirm the requested document", 409);
     return {
-      capture: live(target, snapshot),
+      capture: live(ranOn, snapshot),
       value: result.value,
       nativeRequestId: result.nativeRequestId,
-      target: { session: target.session, document: document.address, documentRef: target },
+      ranOn,
+      document: document.address,
     };
   }),
 };
 
 export const http: Bodies["http"] = {
-  "takeoffs.observations"({ query: asked, session, openId }, deps) {
+  "takeoffs.observations"({ query: asked, documentKey }, deps) {
     const capture = asked.get("capture") || undefined;
     const saved = asked.has("saved");
     return query(deps, {
       capture,
       saved,
-      target: capture || saved ? undefined : documentRefSchema.parse({ session, openId }),
+      target: capture || saved ? undefined : documentKeySchema.parse(documentKey),
       text: asked.has("text"),
       document: asked.get("document") ?? undefined,
     });

@@ -3,7 +3,7 @@ import { listSearchSchema } from "./list-search.ts";
 import { picturePoseSchemas } from "./slots/picture.ts";
 import { hostRead, type HostRead } from "./host-read.ts";
 import type { ReadHandle } from "./handle.ts";
-import type { DocumentRef } from "./target.ts";
+import type { DocumentKey } from "./document-key.ts";
 import type { Publication } from "./value.ts";
 import { subjectSchema } from "./route-kernel-codecs.ts";
 import { canonicalRouteInput } from "./route-doc.ts";
@@ -57,10 +57,10 @@ type Member<T> = T extends readonly (infer Item)[] ? Item : NonNullable<T>;
 const wholeRoster = () => ({});
 
 /** A model query comes with the document reading that establishes its members. */
-export function targetField<S extends z.ZodType, I extends { target: DocumentRef }, D>(
+export function targetField<S extends z.ZodType, I extends { target: DocumentKey }, D>(
   schema: S,
   initial: z.input<S>,
-  roster: ReadHandle<string, I, D> & ({ target: DocumentRef } extends I ? unknown : never),
+  roster: ReadHandle<string, I, D> & ({ target: DocumentKey } extends I ? unknown : never),
   members: (roster: NoInfer<D>) => Iterable<Member<z.output<S>>>,
   url?: FieldHistory,
 ) {

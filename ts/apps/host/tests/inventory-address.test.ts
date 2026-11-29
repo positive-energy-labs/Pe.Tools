@@ -77,7 +77,7 @@ test.each([
     ),
   ).toEqual({
     kind: "resolved",
-    target: { kind: "document", key, fence, ref: { session: "S", openId: "detached" } },
+    target: { kind: "document", key, fence },
   });
 });
 

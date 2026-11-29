@@ -52,12 +52,7 @@ test("after a reopen the human plan sends its owner feed's handle, which the hos
   const saved = new Map<string, unknown>();
   const address = "C:/Models/Plant.rvt" as never;
   const first: (() => void)[] = [];
-  const before = await createWitness(
-    first,
-    saved,
-    {},
-    { address, open: { session: "s", openId: "first" } },
-  );
+  const before = await createWitness(first, saved, {}, { address });
   await vi.waitFor(() => expect(before.fans.workBasis()).toBeTruthy());
   before.fans.invoke(
     "edit",
@@ -77,12 +72,7 @@ test("after a reopen the human plan sends its owner feed's handle, which the hos
     }),
   );
   first.reverse().forEach((close) => close());
-  const f = await createWitness(
-    closes,
-    saved,
-    {},
-    { address, open: { session: "s", openId: "reopened" } },
-  );
+  const f = await createWitness(closes, saved, {}, { address });
   await vi.waitFor(() => expect(f.fans.workBasis()).toBeTruthy());
   await vi.waitFor(() =>
     expect(f.fans.work()?.value).toMatchObject({

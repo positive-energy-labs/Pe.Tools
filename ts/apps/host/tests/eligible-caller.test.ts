@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { Context, Effect, Layer } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
@@ -26,6 +30,7 @@ import { httpProblems } from "../src/http-problems.ts";
 
 // No shipped native op currently excludes Pea. Keep the real catalog/schema, narrowing only policy.
 test.each(["/call", "/native"])("eligible caller witness at %s", async (door) => {
+  const witness = fixtureDocumentKey("witness-document");
   const key = "settings.schema";
   const input = { schemaUrl: "/schemas/settings/ff/Family.json" };
   const definition = hostOpCatalog.find((row) => row.key === key)!;
@@ -42,7 +47,7 @@ test.each(["/call", "/native"])("eligible caller witness at %s", async (door) =>
     nativeRequestId: "witness",
     actualTarget: {
       processIncarnation: { pid: 42, startedAt: 1000 },
-      openDocumentLifetime: { openId: "open-a" },
+      openDocumentLifetime: { key: witness, fence: fixtureFence({ openId: "open-a" }) },
     },
     freshness: { freshnessGeneration: "witness:0" },
     cost: {},
@@ -55,7 +60,7 @@ test.each(["/call", "/native"])("eligible caller witness at %s", async (door) =>
     sessionId: "bridge-a",
     processId: 42,
     processStartUtcUnixMs: 1000,
-    state: { openDocuments: [{ openId: "open-a", isActive: true }] },
+    state: { openDocuments: [{ openId: "open-a", key: witness, isActive: true }] },
   });
   const bridge = detachedBridge({
     invoke: (op) => Effect.die(new Error(`Unexpected bridge invoke: ${op}`)),
@@ -95,7 +100,7 @@ test.each(["/call", "/native"])("eligible caller witness at %s", async (door) =>
           const result = yield* native.read({
             key,
             input,
-            scope: { bridgeSessionId: "bridge-a", openDocumentId: "open-a" },
+            scope: { bridgeSessionId: "bridge-a", documentKey: witness },
           });
           return HttpServerResponse.jsonUnsafe(result.value);
         }),
@@ -117,7 +122,7 @@ test.each(["/call", "/native"])("eligible caller witness at %s", async (door) =>
       }),
       Context.make(
         RequestIdentity,
-        admittedRequestIdentity(caller, { bridgeSessionId: "bridge-a", openDocumentId: "open-a" }),
+        admittedRequestIdentity(caller, { bridgeSessionId: "bridge-a", documentKey: witness }),
       ),
     );
   try {

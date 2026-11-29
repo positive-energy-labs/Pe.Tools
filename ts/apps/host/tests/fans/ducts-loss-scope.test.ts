@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { settle, testOffer } from "../effect-test.ts";
 import {
   DUCT_UNIT_KINDS,
@@ -72,12 +75,12 @@ test("the real /fans apply asks to retire its own role only, and retires it unde
   const key = {
     binding: "document",
     route: "fans",
-    target: fixtureDocumentKey({ session: "A", openId: "doc" }),
+    target: fixtureDocumentKey("A/doc"),
   };
   const outcomes: RecordedOutcome[] = [];
   const ctx = {
     admission: {
-      target: { kind: "document", ref: { session: "A", openId: "doc" } },
+      target: { kind: "document", key: fixtureDocumentKey("A/doc") },
       input: { work: { key, revision: 1 } },
     },
   };
@@ -146,7 +149,7 @@ test("fan preview survives identical re-pricing but rejects changed model inputs
     key: {
       binding: "document" as const,
       route: "duct-systems",
-      target: fixtureDocumentKey({ session: "A", openId: "doc" }),
+      target: fixtureDocumentKey("A/doc"),
     },
     revision: 1,
   };
@@ -165,7 +168,12 @@ test("fan preview survives identical re-pricing but rejects changed model inputs
       input: work,
       work: handle,
       incarnation: { openId: "doc" },
-      documentMark: { session: "A", openId: "doc", observedSince: null, changedAt: null },
+      documentMark: {
+        key: fixtureDocumentKey("loss-scope"),
+        fence: fixtureFence({ openId: "doc" }),
+        observedSince: null,
+        changedAt: null,
+      },
       consumed: [],
       evidence: ductWriteEvidence(s),
     });

@@ -28,7 +28,7 @@ test("Pea undo falls back to its owner when the Place read returns non-JSON", as
   vi.stubEnv("PE_CONTEXT", "context-t1");
   fakeRuntimeHost("http://127.0.0.1:9");
   const project = "C:\\Models\\projectA.rvt";
-  const ref = { session: "b1", openId: "project-a" };
+  const ref = fixtureDocumentKey(project);
   const key = fixtureDocumentKey(project);
   const fansWork = { binding: "document", route: "fans", target: key };
   const works = [fansWork];
@@ -53,9 +53,9 @@ test("Pea undo falls back to its owner when the Place read returns non-JSON", as
             connected: true,
             openDocuments: [
               {
-                openId: ref.openId,
+                openId: "project-a",
                 key,
-                fence: fixtureFence(ref),
+                fence: fixtureFence({ openId: "project-a" }),
                 address: project,
                 isFamilyDocument: false,
               },

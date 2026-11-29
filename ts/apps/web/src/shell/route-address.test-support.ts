@@ -43,7 +43,7 @@ export function placeInput(
     address,
     fixture: fixtureName(Object.fromEntries(address.read())),
     target,
-    work: { address: null, open: target?.kind === "document" ? target.ref : null },
+    work: { address: null },
     custody: { current: () => true },
     admission: testAdmission,
     ...overrides,

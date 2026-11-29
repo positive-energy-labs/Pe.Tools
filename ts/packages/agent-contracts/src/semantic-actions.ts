@@ -5,7 +5,7 @@ import { instancesActions, instancesReading, instancesSessionSelection } from ".
 import { scheduleReads } from "./schedule-actions.ts";
 import { familyActions, familyReads } from "./family-actions.ts";
 import { z } from "zod";
-import { executionTargetSchema } from "./target.ts";
+import { executionTargetSchema, type DocumentExecutionTarget } from "./target.ts";
 import { workKeySchema } from "./route-state.ts";
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import {
@@ -112,19 +112,22 @@ export const builtinCommands = {
   ...builtinTools.findings.commands,
   ...builtinTools.instances.commands,
 };
+/** The document a caller holds: its address or act, and the session of its one roster row when known. */
+export type CommandDocument = {
+  readonly session?: string;
+  readonly target: DocumentExecutionTarget;
+};
 export function targetForCommand(
   actions: Readonly<Record<string, Command>>,
   key: string,
   input: Record<string, unknown>,
-  document?: import("./target.ts").DocumentRef,
+  document?: CommandDocument,
 ): import("./target.ts").ExecutionTarget {
   const command = Object.hasOwn(actions, key) ? actions[key] : undefined;
   if (command?.target) return command.target(input);
   if (command?.needs === "nothing") return { kind: "host" };
-  if (document)
-    return command?.needs === "session"
-      ? { kind: "session", session: document.session }
-      : { kind: "document", ref: document };
+  if (document && command?.needs !== "session") return document.target;
+  if (document?.session) return { kind: "session", session: document.session };
   throw Error(`Command '${key}' requires an exact target`);
 }
 

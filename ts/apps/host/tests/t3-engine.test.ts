@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1055,7 +1056,12 @@ effectTest(
         const inventory = sessionView({
           sessionId: "fixture-revit",
           connected: true,
-          state: { openDocuments: [{ openId: "A" }, { openId: "B" }] },
+          state: {
+            openDocuments: [
+              { openId: "A", key: fixtureDocumentKey("document-a") },
+              { openId: "B", key: fixtureDocumentKey("document-b") },
+            ],
+          },
         });
         const [a, b] = inventory.state!.openDocuments;
         const key = documentKeySchema.parse(a!.key);
@@ -1096,13 +1102,17 @@ effectTest(
         if (!sent.ok) return yield* Effect.fail(sent);
         const thread = sent.value.session;
         const slot = { kind: "thread", thread } as const;
-        const target = (openId: string) =>
-          ({ kind: "document", ref: { session: "fixture-revit", openId } }) as const;
-        expect(admitPage(slot, target(a!.openId), "/pages/carriage/act")).toMatchObject({
+        const target = (document: NonNullable<typeof a>) =>
+          ({
+            kind: "document",
+            key: documentKeySchema.parse(document.key),
+            fence: document.fence!,
+          }) as const;
+        expect(admitPage(slot, target(a!), "/pages/carriage/act")).toMatchObject({
           kind: "grant",
           thread,
         });
-        expect(() => admitPage(slot, target(b!.openId), "/pages/carriage/act")).toThrow(
+        expect(() => admitPage(slot, target(b!), "/pages/carriage/act")).toThrow(
           expect.objectContaining({ problem: "grant.required" }),
         );
         const view = yield* waitView(engine, thread, (view) =>

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { cleanup, fireEvent, render, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { DuctFinding } from "@pe/duct-systems-contract/ducts-pricing-read";
@@ -229,7 +230,7 @@ it("pin pointer entry paints reach and right click exposes Select and Section Bo
   const view = render(
     <NativeObservationScope
       value={{
-        scope: { document: { session: "s", openId: "o" }, source: "native" },
+        scope: { document: fixtureDocumentKey("annotated"), source: "native" },
         references: [{ elementId: 42, uniqueId: "captured" }],
       }}
     >

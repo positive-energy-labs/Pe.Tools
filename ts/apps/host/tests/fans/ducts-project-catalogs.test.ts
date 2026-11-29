@@ -1,3 +1,4 @@
+import { selectedAct } from "../bridge-fixture.ts";
 import { hostState } from "../../src/host-ownership.ts";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -116,6 +117,7 @@ test("a losses plan on an incomplete fan calc is refused with the claim's reason
       openDocuments: [
         {
           openId: "selected-open",
+          key: selectedAct.key,
           title: "Catalog fixture",
           isActive: true,
           isFamilyDocument: false,
@@ -167,7 +169,7 @@ test("a losses plan on an incomplete fan calc is refused with the claim's reason
     /Nothing is written from a incomplete fan calc \(known [\d.]+ in-wg\): .*pricing \(no return path\).*open-end:100/,
   );
   expect(receipt, JSON.stringify(receipt)).not.toMatchObject({ state: "succeeded" });
-  const catalogs = await readProjectCatalogs(f, f.target.ref);
+  const catalogs = await readProjectCatalogs(f, f.target.key);
   expect(catalogs.tables["project-table"].cells.values[0][0]).toBe(0.73);
   // D8: each table carries the tier of the home it was read from, as the home list gave it.
   expect(catalogs.tables["project-table"].home).toEqual({

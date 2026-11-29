@@ -20,7 +20,7 @@ import { NATIVE_BODY_VERSION_HEADER } from "@pe/agent-contracts";
 import { DUCTS_REFRESH_HEADER } from "@pe/ducts-contract/reading";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 
 // Fixture-host target: vp test --config tests/e2e/jv1-live-flow.config.ts
@@ -79,8 +79,8 @@ test("J-V1: live terminal edit after receipt reprices, shows drift, and writes t
           method: "POST",
           headers: {
             "content-type": "application/json",
-            [HOST_RPC_BRIDGE_SESSION_HEADER]: f.target.ref.session,
-            [HOST_RPC_DOCUMENT_HEADER]: f.target.ref.openId,
+            [HOST_RPC_BRIDGE_SESSION_HEADER]: f.session,
+            [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(f.target.key),
             ...(version ? { [DUCTS_REFRESH_HEADER]: version } : {}),
           },
           body: JSON.stringify({

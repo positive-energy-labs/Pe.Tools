@@ -10,7 +10,8 @@ import { peRouteUrl } from "@pe/agent-contracts/pe-api";
 import { Effect } from "effect";
 import {
   discoveryMachine,
-  documentRefSchema,
+  documentKeySchema,
+  type DocumentKey,
   readingKey,
   actionStatusSchema,
   receiptsForWork,
@@ -29,7 +30,7 @@ import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type { ActionJournal } from "./action-journal.ts";
 import { observeSdkReading } from "./session-route.ts";
 import { sdkSession, SdkSession } from "./sdk-session.ts";
-import type { DocumentMarks, DocumentRef, MarkFrame } from "./document-marks.ts";
+import type { DocumentMarks, MarkFrame } from "./document-marks.ts";
 import type { MachineOwnerPromise } from "./machine.ts";
 import {
   canonicalRetained,
@@ -47,8 +48,11 @@ const HTTP_READ: Record<string, (r: never) => readonly [string, RequestInit?]> =
   capabilities: (r: { doc?: string }) => [
     peRouteUrl("capabilities.find", { query: { doc: r.doc } }),
   ],
-  "ops-catalog": (r: { session?: string }) => [
+  "ops-catalog": (r: { session?: string; document?: string }) => [
     `/ops${r.session ? `?session=${encodeURIComponent(r.session)}` : ""}`,
+    r.document
+      ? { headers: { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(r.document) } }
+      : undefined,
   ],
   "schedule-reading": (r: { subject: string; id?: string; target?: unknown }) => [
     "/schedules/readings",
@@ -72,11 +76,11 @@ const HTTP_READ: Record<string, (r: never) => readonly [string, RequestInit?]> =
 const POLL_MS: Record<string, number> = { "host-status": 5_000 };
 
 /** The document a Reading is bound to, or null when it is not one document's Reading. */
-const documentOf = (request: { kind: string } & Record<string, unknown>): DocumentRef | null =>
+const documentOf = (request: { kind: string } & Record<string, unknown>): DocumentKey | null =>
   request.kind === "schedule-reading" || request.kind === "families-matrix"
-    ? ((request.target as DocumentRef | undefined) ?? null)
+    ? ((request.target as DocumentKey | undefined) ?? null)
     : request.kind === "family-readings"
-      ? (((request.work as { open?: DocumentRef }).open ?? null) as DocumentRef | null)
+      ? ((request.work as { target?: DocumentKey }).target ?? null)
       : null;
 
 /**
@@ -106,12 +110,8 @@ const takenIn = (value: unknown): number | null => {
 };
 
 /** The document a served value says it was read from. */
-const documentIn = (value: unknown): DocumentRef | null => {
-  const target = (value as { target?: { session?: unknown; openId?: unknown } } | null)?.target;
-  return typeof target?.session === "string" && typeof target.openId === "string"
-    ? { session: target.session, openId: target.openId }
-    : null;
-};
+const documentIn = (value: unknown): DocumentKey | null =>
+  documentKeySchema.safeParse((value as { target?: unknown } | null)?.target).data ?? null;
 
 /**
  * A document-bound Reading compares captured marks with its source time before publication.
@@ -122,7 +122,7 @@ export const markReadings =
   (
     marks: DocumentMarks,
     readFrame: (
-      ref: DocumentRef | null,
+      ref: DocumentKey | null,
       key: string,
       at?: number,
       carriage?: WorkCarriage,
@@ -285,16 +285,14 @@ export function hostResourceObserver(
         let release = () => {};
         // effect-edge: island, phase 5
         void Effect.runPromise(
-          SdkSession.resolve(bridge, {
-            id: target.session,
-          }).pipe(
-            Effect.flatMap((session) =>
-              resolveSession(bridge, {
-                bridgeSessionId: session.sessionId,
-                openDocumentId: target.target?.openId,
-              }),
-            ),
-          ),
+          // A retained document reading goes by its key; only a session reading names a session.
+          target.target !== null
+            ? resolveSession(bridge, { documentKey: target.target })
+            : SdkSession.resolve(bridge, { id: target.session }).pipe(
+                Effect.flatMap((session) =>
+                  resolveSession(bridge, { bridgeSessionId: session.sessionId }),
+                ),
+              ),
         ).then(
           (resolved) => {
             if (!live) return;
@@ -377,11 +375,10 @@ export function hostResourceObserver(
             undefined,
             (value, headers) => {
               const { descriptor } = value as { descriptor: { requiredRuntimeMode: string } };
-              const openId = headers?.get("x-pe-resolved-open-id");
-              const observed = documentRefSchema.safeParse({
-                session: headers?.get("x-pe-resolved-session"),
-                openId: openId ? decodeURIComponent(openId) : undefined,
-              });
+              const resolved = headers?.get("x-pe-resolved-document-key");
+              const observed = documentKeySchema.safeParse(
+                resolved ? decodeURIComponent(resolved) : undefined,
+              );
               return descriptor.requiredRuntimeMode === "LiveDocument" && observed.success
                 ? { ...(value as object), target: observed.data }
                 : value;

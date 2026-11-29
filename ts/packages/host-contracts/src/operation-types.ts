@@ -72,7 +72,6 @@ export type ApsLogoutResult = Schema.Schema.Type<typeof apsLogoutResultSchema>;
 export {
   HOST_RPC_SDK_SESSION_HEADER,
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_ORIGIN_HEADER,
 } from "./contracts/bridge-protocol.ts";
@@ -88,9 +87,9 @@ export const hostSessionScopeSchema = Schema.Struct({
       }),
     ]),
   ),
-  // Private exact attachment and product document lifetime, never selector text.
+  // Private exact attachment, never selector text. A document is named by its key alone; the
+  // session is the one roster row that holds the key (ADR 0060).
   bridgeSessionId: Schema.optional(Schema.String),
-  openDocumentId: Schema.optional(Schema.String),
   documentKey: Schema.optional(Schema.NonEmptyString),
   documentFence: Schema.optional(
     Schema.Struct({

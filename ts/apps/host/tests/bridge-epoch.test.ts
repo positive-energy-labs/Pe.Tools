@@ -14,6 +14,8 @@ const response = (requestId: string) =>
   JSON.stringify({
     kind: "Response",
     response: {
+      resolvedDocumentKey: null,
+      resolvedFence: null,
       requestId,
       ok: true,
       statusCode: 200,
@@ -57,9 +59,7 @@ effectTest("a reconnect after a drop never resets or reuses the bridge epoch", (
     const first = yield* socket();
     const call = (key: string) =>
       Effect.forkScoped(
-        first.bridge.invoke(key, {}, null, first.target.session, null, undefined, {
-          kind: "unkeyed",
-        }),
+        first.bridge.invoke(key, {}, null, first.target.session, { kind: "none" }, undefined),
       );
 
     const a = yield* call("test.a");

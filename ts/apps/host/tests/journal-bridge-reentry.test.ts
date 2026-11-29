@@ -19,7 +19,7 @@ test("cold native command admission and its recorded outcome cross the real brid
     const response = await post({
       id: "lens",
       key: "revit.context.lens",
-      target: { kind: "document", ref: socket.target, ...selectedAct },
+      target: { kind: "document", ...selectedAct },
       input,
     });
     expect(response.status, await response.clone().text()).toBeLessThan(400);

@@ -11,7 +11,6 @@ import type { AcceptedResult } from "../../../../packages/agent-contracts/src/wo
 const target = {
   kind: "document",
   key: documentKeySchema.parse("project:file:c:/models/a.rvt"),
-  ref: { session: "session-a", openId: "open-a" },
   fence: { incarnationId: "revit-a", openId: "open-a", keyEpoch: 0 },
 } as const;
 const ports = (value: unknown = {}) => ({
@@ -79,7 +78,7 @@ test("Page binding uses its route and answers without inventing an action receip
       id: "request-a",
       key: "page.bind",
       target,
-      input: { slug: "page a", binding: { target: target.ref } },
+      input: { slug: "page a", binding: { target: target.key } },
     },
     transport,
   );
@@ -88,7 +87,7 @@ test("Page binding uses its route and answers without inventing an action receip
     "/pe/pages/page%20a/binding",
     expect.objectContaining({
       method: "PUT",
-      body: JSON.stringify({ target: target.ref }),
+      body: JSON.stringify({ target: target.key }),
     }),
   );
   expect(result).toEqual({ state: "answered", result: { bound: true } });
@@ -130,8 +129,7 @@ test("native read route sends only the opaque document key", async () => {
   expect(result).toMatchObject({
     state: "answered",
     result: {
-      document: { session: "reopened-session", openId: "reopened-open" },
-      documentKey: target.key,
+      document: target.key,
     },
   });
   expect(transport.submit).not.toHaveBeenCalled();

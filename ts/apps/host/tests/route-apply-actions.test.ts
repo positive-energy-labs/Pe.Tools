@@ -41,8 +41,8 @@ test.each(writes)(
     const boundary = workWriteBoundary(executor, bridge);
     const bind = vi.fn((...args: Parameters<typeof boundary.bind>) => boundary.bind(...args));
     const journal = testJournal();
-    const ref = { session: "A", openId: "A" };
-    const documentKey = fixtureDocumentKey(ref);
+    const ref = fixtureDocumentKey("A/A");
+    const documentKey = ref;
     journal.bindCommands({
       probe: async () => null,
       target: async () => documentKey,
@@ -53,10 +53,10 @@ test.each(writes)(
       {
         id,
         key,
-        target: { kind: "document", ref, key: documentKey, fence: fixtureFence(ref) },
+        target: { kind: "document", key: documentKey, fence: fixtureFence({ openId: "A" }) },
         input: {
           work: {
-            key: bindWork(route, fixtureDocumentKey({ session: "A", openId: "B" })),
+            key: bindWork(route, fixtureDocumentKey("A/B")),
             revision: 1,
           },
         },

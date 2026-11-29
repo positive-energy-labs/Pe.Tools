@@ -13,17 +13,12 @@ import { fixtureNative } from "./fixture-native.ts";
 
 test("INT-RECEIPT original-ID controls retain evidence: read answers and Stop refuses a settled action", async () => {
   const directory = await mkdtemp(join(tmpdir(), "pe-receipt-controls-"));
-  const exact = {
-    kind: "document" as const,
-    ref: {
-      session: "sdk-original",
-      processIncarnation: { pid: 42, startedAt: 1000 },
-      openId: "original-open",
-    },
+  // A retained session incarnation is the one original a restored row cannot act on (ADR 0060).
+  const historical: RetainedOriginalTarget = {
+    kind: "session",
+    session: "original-session",
+    processIncarnation: { pid: 82836, startedAt: 1000 },
   };
-  const historical: RetainedOriginalTarget = executionTargetSchema.safeParse(exact).success
-    ? { kind: "document", ref: { session: "private-original", openId: "original-open" } }
-    : exact;
   const uuid = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
   const lines = [JSON.stringify({ version: 8 })];
   for (const [index, target] of [historical, { kind: "host" as const }].entries()) {

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { test, expect, vi } from "vite-plus/test";
 import { render, cleanup } from "@testing-library/react";
@@ -53,8 +54,8 @@ test.each(["fixture", "unknown", "refused"])("FC-23 coverage reason: %s", async 
     {
       admission: testAdmission,
       fixture: kind === "fixture" ? "scene" : null,
-      target: { kind: "document", ref: { session: "fixture", openId: "clinic" } },
-      work: { address: null, open: { session: "fixture", openId: "clinic" } },
+      target: { kind: "document", key: fixtureDocumentKey("fixture/clinic") },
+      work: { address: null },
       address: withTestHistory({ read: () => params, write() {}, subscribe: () => () => {} }),
       custody: { current: () => true },
     },

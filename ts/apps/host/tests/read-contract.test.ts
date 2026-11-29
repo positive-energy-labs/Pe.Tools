@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { expect, expectTypeOf, test } from "vite-plus/test";
 import { z } from "zod";
 import { ductLossData } from "@pe/ducts-contract/duct-loss-read";
@@ -44,8 +45,8 @@ test("every guide calc read resolves through pe-api and the registered host read
   for (const read of Object.values(GUIDE_CALC_READS)) {
     const args =
       read === GUIDE_CALC_READS.calc
-        ? { target: { session: "s", openId: "d" }, fan: [], calcPath: "" }
-        : { target: { session: "s", openId: "d" }, mode: "fan", unitId: 1, portIndex: 0 };
+        ? { target: "C:/guide.rvt", fan: [], calcPath: "" }
+        : { target: "C:/guide.rvt", mode: "fan", unitId: 1, portIndex: 0 };
     const raw = { read, args, subscription: `guide:${read}`, generation: 0 };
     const request = peRoutes["reads.value"].body.parse(apiInput.parse(raw));
     expect(apiInput.safeParse({ ...raw, args: {} }).success, read).toBe(false);
@@ -72,16 +73,16 @@ const port = (take: InputPort["take"]): InputPort => ({
 });
 
 test("the browser door binds the target in the host contract's shape", () => {
-  // Mutant: always forward ExecutionTarget, including to a contract that takes DocumentRef.
-  const ref = { session: "s", openId: "d" };
+  // Mutant: always forward ExecutionTarget, including to a contract that takes a DocumentKey.
+  const ref = fixtureDocumentKey("s/d");
   const fans = hostRead(fanContracts.calc);
   expect(fans.input.parse({ fan: [], calcPath: "" })).not.toHaveProperty("target");
-  expect(fans.request?.({ fan: [], calcPath: "" }, { kind: "document", ref })).toMatchObject({
+  expect(fans.request?.({ fan: [], calcPath: "" }, { kind: "document", key: ref })).toMatchObject({
     args: { target: ref },
   });
   const bind = hostRead(picker);
-  expect(bind.request?.(bind.input.parse({}), { kind: "document", ref })).toMatchObject({
-    args: { target: { kind: "document", ref } },
+  expect(bind.request?.(bind.input.parse({}), { kind: "document", key: ref })).toMatchObject({
+    args: { target: { kind: "document", key: ref } },
   });
 });
 

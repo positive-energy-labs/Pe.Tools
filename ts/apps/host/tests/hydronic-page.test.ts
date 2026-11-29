@@ -34,12 +34,16 @@ describe("sizing", () => {
     const calls: { key: string; request: Record<string, unknown> }[] = [];
     const events: unknown[] = [];
     const systems = [{ uniqueId: "pipe-system", domain: "piping" }];
+    const act = { key: "fixture", fence: { incarnationId: "s", openId: "d", keyEpoch: 0 } };
     const read = runInNewContext(
       `(${source.slice(source.indexOf("async function read("), source.indexOf("function Worksheet("))})`,
       {
         pe: {
-          target: async () => ({ session: "s", openId: "d" }),
-          read: async (key: string, request: Record<string, unknown>) => {
+          target: async () => ({ key: act.key, title: "Fixture" }),
+          documentAct: async () => act,
+          sameDocumentAct: (a: unknown, b: unknown) => a === b,
+          read: async (key: string, request: Record<string, unknown>, expected: unknown) => {
+            expect(expected).toBe(act);
             calls.push({ key, request });
             if (key === "mep.system.members") {
               expect(request.domain).toBe("piping");
@@ -64,7 +68,7 @@ describe("sizing", () => {
       },
     ]);
     expect(events).toMatchObject([
-      { type: "reading", reading: { system: "pipe-system", systems } },
+      { type: "reading", reading: { system: "pipe-system", systems, act } },
     ]);
   });
   test("candidate is the smallest catalog size within both limits", () => {

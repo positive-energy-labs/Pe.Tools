@@ -27,7 +27,7 @@ afterEach(() => {
 const doc = (openId: string) => ({
   ...CHECKOUT_HOT.documents![0]!,
   openId,
-  key: fixtureDocumentKey({ openId }),
+  key: fixtureDocumentKey(openId),
   title: openId,
 });
 function Probe({
@@ -60,7 +60,7 @@ function Probe({
     resolution: { kind: "none" },
     bindingLost: lost
       ? {
-          ref: { session: "old", openId: "old" },
+          key: fixtureDocumentKey("old/old"),
           title: lost.title,
           sentence: "",
           reason: lost.reason ?? "session-gone",
@@ -96,9 +96,9 @@ test("a person's pick in a tool with a chat selected writes only that tool's ?ta
   render(<Probe docs={["a", "b"]} />);
   const session = ladder!.levels[0]!;
   act(() => session.pick(session.options![0]!.id));
-  act(() => ladder!.levels[1]!.pick(fixtureDocumentKey({ openId: "b" })));
+  act(() => ladder!.levels[1]!.pick(fixtureDocumentKey("b")));
   expect(choose).toHaveBeenCalledTimes(1);
-  expect(choose.mock.calls[0]![0]).toBe(fixtureDocumentKey({ openId: "b" }));
+  expect(choose.mock.calls[0]![0]).toBe(fixtureDocumentKey("b"));
   // Pushed (a named move), and no thread-head or target call reaches the host.
   expect(choose.mock.calls[0]![1]).toBeUndefined();
   expect(call).not.toHaveBeenCalled();

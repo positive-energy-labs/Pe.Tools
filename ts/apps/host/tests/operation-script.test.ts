@@ -94,7 +94,7 @@ it("D38 journals a ReadOnly wrong-model refusal before script dispatch", async (
     {
       id: "wrong-model",
       key: "scripting.execute",
-      target: { kind: "document", ref: { session: "s", openId: "d" }, ...act },
+      target: { kind: "document", ...act },
       input: { scriptContent: "Result(1);", permissionMode: "ReadOnly", sourceBundle },
     },
     { caller: approvedPea("wrong-model"), basis: null },
@@ -118,22 +118,6 @@ it("D38 journals a ReadOnly wrong-model refusal before script dispatch", async (
   expect(calls).toEqual(["revit.detail.elements"]);
 });
 
-it("refuses a script with no exact lifetime before native dispatch", async () => {
-  const invoke = (): never => {
-    throw Error("dispatched without a lifetime");
-  };
-  const result = await settleExit(
-    runPodScript(
-      detachedBridge({ invoke }),
-      { session: "s", act },
-      { scriptContent: "Result(doc.Title);" },
-      "target-proof",
-    ),
-  );
-  expect(result._tag).toBe("Failure");
-  expect(JSON.stringify(result)).toContain("one exact open document target");
-});
-
 it("C3 refuses a Pod script before execution on any missing or mismatched probe, and permits a matching model", async () => {
   const root = await mkdtemp(join(tmpdir(), "pe-pod-model-"));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
@@ -141,10 +125,10 @@ it("C3 refuses a Pod script before execution on any missing or mismatched probe,
     { elementId: 1, elementUniqueId: "one" },
     { elementId: 2, elementUniqueId: "wrong" },
   ];
-  const calls: { key: string; input: unknown; session: unknown; openId: unknown }[] = [];
+  const calls: { key: string; input: unknown; document: unknown }[] = [];
   const bridge = detachedBridge({
-    invoke: (key, input, _act, session, openId) => {
-      calls.push({ key, input, session, openId });
+    invoke: (key, input, _act, session, document) => {
+      calls.push({ key, input, document });
       return Effect.succeed({
         value:
           key === "revit.detail.elements"
@@ -195,7 +179,7 @@ it("C3 refuses a Pod script before execution on any missing or mismatched probe,
       admission: {
         id: "run",
         key: "scripting.execute",
-        target: { kind: "document", ref: { session: "s", openId: "d" }, ...act },
+        target: { kind: "document", ...act },
         input: { sourcePath: "src/Run.cs" },
       },
       basis: null,
@@ -225,8 +209,7 @@ it("C3 refuses a Pod script before execution on any missing or mismatched probe,
     {
       key: "revit.detail.elements",
       input: { query: { kind: "ElementReferences", elementIds: [1, 2] } },
-      session: "s",
-      openId: "d",
+      document: { kind: "key", key: act.key },
     },
   ]);
   calls.length = 0;
@@ -298,13 +281,13 @@ it.each([
       `retained-script-${status}`,
       "retained-host-ops-catalog",
     );
-    const socket = await native.connect();
+    await native.connect();
     if (touched) native.reportTouched("scripting.execute", touched);
     try {
       const response = await native.actions()({
         id: "script",
         key: "scripting.execute",
-        target: { kind: "document", ref: socket.target },
+        target: { kind: "document", ...selectedAct },
         input: { scriptContent: "WriteLine(1);", permissionMode: "ReadOnly" },
       });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -345,9 +328,9 @@ it.each(["Succeeded", "RuntimeFailed"] as const)(
       await native.close();
       await rm(dir, { recursive: true, force: true });
     });
-    const socket = await native.connect();
+    await native.connect();
     const caller = approvedPea(`script-read-${status}`);
-    const target = { kind: "document" as const, ref: socket.target, ...selectedAct };
+    const target = { kind: "document" as const, ...selectedAct };
     native.reportTouched(
       "scripting.execute",
       status === "Succeeded" ? { kind: "none" } : { kind: "rolledBack" },
@@ -356,7 +339,7 @@ it.each(["Succeeded", "RuntimeFailed"] as const)(
       {
         id: "script",
         key: "scripting.execute",
-        target: status === "Succeeded" ? { kind: "document", ref: socket.target } : target,
+        target,
         input: { scriptContent: "WriteLine(1);", permissionMode: "ReadOnly" },
       },
       caller,
@@ -372,28 +355,35 @@ it.each(["Succeeded", "RuntimeFailed"] as const)(
 );
 // UNPROVEN[no recording]: Cancelled and unrecognized script statuses. Former replies were hand-written.
 
-it("the CLI-shaped WriteTransaction target cannot borrow the open's identity", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "pe-script-write-fence-"));
-  const native = await fixtureNative(dir, "retained-script-Succeeded", "retained-host-ops-catalog");
-  onTestFinished(async () => {
-    await native.close();
-    await rm(dir, { recursive: true, force: true });
-  });
-  const socket = await native.connect();
-  const response = await native.actions()({
-    id: "unfenced-script",
-    key: "scripting.execute",
-    target: { kind: "document", ref: socket.target },
-    input: { scriptContent: "WriteLine(1);", permissionMode: "WriteTransaction" },
-  });
-  expect(response.status, await response.clone().text()).toBeLessThan(400);
-  expect(await native.journal.wait("unfenced-script")).toMatchObject({
-    state: "failed",
-    notDispatched: true,
-    refusal: { code: "missing" },
-  });
-  expect(native.calls.map(({ key }) => key)).not.toContain("scripting.execute");
-});
+it.each(["WriteTransaction", "ReadOnly"] as const)(
+  "the CLI-shaped %s target cannot borrow the open's identity",
+  async (permissionMode) => {
+    const dir = await mkdtemp(join(tmpdir(), "pe-script-write-fence-"));
+    const native = await fixtureNative(
+      dir,
+      "retained-script-Succeeded",
+      "retained-host-ops-catalog",
+    );
+    onTestFinished(async () => {
+      await native.close();
+      await rm(dir, { recursive: true, force: true });
+    });
+    const socket = await native.connect();
+    const response = await native.actions()({
+      id: "unfenced-script",
+      key: "scripting.execute",
+      target: { kind: "document", key: socket.target.key },
+      input: { scriptContent: "WriteLine(1);", permissionMode },
+    });
+    expect(response.status, await response.clone().text()).toBeLessThan(400);
+    expect(await native.journal.wait("unfenced-script")).toMatchObject({
+      state: "failed",
+      notDispatched: true,
+      refusal: { code: "missing" },
+    });
+    expect(native.calls.map(({ key }) => key)).not.toContain("scripting.execute");
+  },
+);
 
 it("freezes a supplied snapshot without reading disk and rejects ambiguous or authority bytes", async () => {
   const files = [{ path: "src/Run.cs", bytesBase64: Buffer.from("original").toString("base64") }];
@@ -460,11 +450,7 @@ it("answers the typed 503 at both script doors when Pod discovery outlasts its w
     return work;
   };
 
-  const exit = await outlast(
-    settleExit(
-      runPodScript(detachedBridge(), { session: "s", openId: "o", act }, input, "pending"),
-    ),
-  );
+  const exit = await outlast(settleExit(runPodScript(detachedBridge(), { act }, input, "pending")));
   expect(exit._tag === "Failure" && Cause.squash(exit.cause)).toMatchObject(pending);
 
   const journal = testJournal();

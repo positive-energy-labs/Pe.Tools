@@ -18,7 +18,12 @@ import { OutcomeDetails, OutcomeLine } from "@pe/kit/lang/outcome";
 import { PopoverBoundary } from "@pe/kit/lang/popover";
 import { PreviewAction } from "@pe/kit/lang/write-action";
 import { KeyScopeHost, ScopeKeys, actionScopeKeys } from "@pe/kit/keys";
-import { canonicalRouteInput, type DocumentKey, type LayoutNode } from "@pe/agent-contracts";
+import {
+  canonicalRouteInput,
+  documentActTargetSchema,
+  type DocumentKey,
+  type LayoutNode,
+} from "@pe/agent-contracts";
 import { RouteVisibility } from "@pe/web-kernel/route/activity";
 import { SituationBand, TimelineButtons } from "#/shell/situation-band";
 import { CatalogWorkReviews } from "#/shell/catalog-work-reviews";
@@ -97,7 +102,7 @@ export function TypedChrome({
         }),
         page: mount.page.read(),
         context: {
-          document: currentTarget?.kind === "document" ? currentTarget.ref : null,
+          document: currentTarget?.kind === "document" ? currentTarget.key : null,
           work: mount.work()?.handle.key ?? null,
         },
         facts: {},
@@ -460,14 +465,14 @@ export function TypedPane({
     [bindings?.selected],
   );
   const observed = bindings?.observation ?? { scope: null, references: [] };
-  const ref = observed.scope?.document;
+  // The Place's target is the act; an observation of that same document may act on it.
+  const act = documentActTargetSchema.safeParse({
+    key: document?.key,
+    fence: document && "fence" in document ? document.fence : undefined,
+  }).data;
   const scope =
-    observed.scope &&
-    document?.key &&
-    document.fence &&
-    ref?.session === document.ref.session &&
-    ref.openId === document.ref.openId
-      ? { ...observed.scope, act: { key: document.key, fence: document.fence } }
+    observed.scope && act && observed.scope.document === act.key
+      ? { ...observed.scope, act }
       : observed.scope;
   const observation = { ...observed, scope };
   // The tool reports freshness. A held value still draws, with native observation disabled.

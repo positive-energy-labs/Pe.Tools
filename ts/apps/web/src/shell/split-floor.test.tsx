@@ -30,7 +30,7 @@ test("a route split with no declared floor mounts at the kit floor, not a shell 
       address: withTestHistory(),
       fixture: null,
       target: { kind: "host" },
-      work: { address: null, open: null },
+      work: { address: null },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

@@ -262,7 +262,12 @@ test("JZ Plan route switch: Ducts reads preserve the Fans seal; changed Work sta
                 caller: { kind: "human", via: "local" },
                 requestHash: "sealed",
                 work: { handle: command.input.work },
-                documentMark: { ...ref, observedSince: 1, changedAt: 10 },
+                documentMark: {
+                  key: ref,
+                  fence: fixtureFence({ openId: "model" }),
+                  observedSince: 1,
+                  changedAt: 10,
+                },
                 incarnation: {},
                 dependencies: "exact",
               },
@@ -533,12 +538,11 @@ async function journey(recorded: Parameters<typeof fixture>[1] = {}) {
     admission: testAdmission,
     target: {
       kind: "document" as const,
-      ref,
       key: fixtureDocumentKey(path),
-      fence: fixtureFence(ref),
+      fence: fixtureFence({ openId: "model" }),
     },
     fixture: null,
-    work: { address: path, open: ref },
+    work: { address: path },
     address: withTestHistory({
       read: () => new URLSearchParams(search),
       write: (next: URLSearchParams) => {
@@ -836,9 +840,13 @@ async function compareSystemAnswers() {
     ducts,
     {
       admission: testAdmission,
-      target: { kind: "document", ref, key: fixtureDocumentKey(path), fence: fixtureFence(ref) },
+      target: {
+        kind: "document",
+        key: fixtureDocumentKey(path),
+        fence: fixtureFence({ openId: "model" }),
+      },
       fixture: null,
-      work: { address: path, open: ref },
+      work: { address: path },
       custody: { current: () => true },
       address: testAddress({}),
     },
@@ -957,8 +965,13 @@ async function closeDocumentLifetime() {
   let open = true;
   const host = await fixture(false, {
     document: (requested) =>
-      open && requested.session === ref.session && requested.openId === ref.openId
-        ? Effect.succeed({ ...ref, key: fixtureDocumentKey(path), address: path })
+      open && requested === ref
+        ? Effect.succeed({
+            key: fixtureDocumentKey(path),
+            session: "spike",
+            fence: fixtureFence({ openId: "model" }),
+            address: path,
+          })
         : Effect.fail(
             new InvalidRead({
               message: "Document lifetime is closed or unknown",
@@ -982,11 +995,7 @@ async function closeDocumentLifetime() {
     const calls = host.nativeCalls;
     open = false;
     host.changed();
-    for (const target of [
-      ref,
-      { ...ref, session: "replacement-process" },
-      { ...ref, openId: "unknown" },
-    ]) {
+    for (const target of [ref, fixtureDocumentKey("spike/unknown")]) {
       const response = await read(target);
       const body = await response.json();
       expect(
@@ -1003,8 +1012,7 @@ async function closeDocumentLifetime() {
 
 test("JX4 Families apply readback cannot overwrite a newer manual read or certify an unread family", async () => {
   const dir = await mkdtemp(join(tmpdir(), "jx-families-"));
-  const target = { session: "session-a", openId: "open-a" };
-  const act = { key: fixtureDocumentKey(path), fence: fixtureFence(target) };
+  const act = { key: fixtureDocumentKey(path), fence: fixtureFence({ openId: "open-a" }) };
   const key = bindWork("families", act.key);
   const workspace = new RouteWorkspace({
     publicationActor: () => ({ kind: "human", via: "local" }),
@@ -1049,7 +1057,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
   const bridge = detachedBridge({
     list: Effect.sync(() => [
       sessionView({
-        sessionId: target.session,
+        sessionId: "session-a",
         connected: true,
         processId: 42,
         processStartUtcUnixMs: 1000,
@@ -1059,7 +1067,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
         state: {
           openDocuments: [
             {
-              openId: target.openId,
+              openId: "open-a",
               ...act,
               address: path,
               title: "Families.rvt",
@@ -1165,7 +1173,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
                 : observed;
           }
         } else throw Error(`Unexpected native input ${operation}`);
-        return { target: { session: target.session, document: null }, value };
+        return { target: { session: "session-a", document: null }, value };
       }),
   });
   const journal = journalAt(join(dir, "actions.jsonl"), Date.now);
@@ -1200,7 +1208,7 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
           body: JSON.stringify({
             id,
             key: command,
-            target: { kind: "document", ref: target, ...act },
+            target: { kind: "document", ...act },
             input: { work, ...extra },
           }),
         }),
@@ -1321,9 +1329,9 @@ test("JX4 Families apply readback cannot overwrite a newer manual read or certif
       module,
       {
         admission: testAdmission,
-        target: { kind: "document", ref: target, ...act },
+        target: { kind: "document", ...act },
         fixture: null,
-        work: { address: path, open: target },
+        work: { address: path },
         address: withTestHistory(),
         custody: { current: () => true },
       },

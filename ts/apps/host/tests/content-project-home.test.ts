@@ -6,7 +6,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
+  HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/contracts";
 import { pagesRoute } from "../src/pages-route.ts";
 import { readProjectCatalogs } from "./project-home-fixture.ts";
@@ -70,8 +70,8 @@ test("Pages and the Catalogs reading read the target document's project home", a
     }),
   );
   const headers = {
-    [HOST_RPC_BRIDGE_SESSION_HEADER]: f.target.ref.session,
-    [HOST_RPC_DOCUMENT_HEADER]: f.target.ref.openId,
+    [HOST_RPC_BRIDGE_SESSION_HEADER]: f.session,
+    [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(f.target.key),
     accept: "application/json",
   };
   const pages = await f.request(new Request("http://fixture/pages", { headers }));
@@ -79,7 +79,7 @@ test("Pages and the Catalogs reading read the target document's project home", a
   expect
     .soft(await pages.json())
     .toMatchObject({ pages: [expect.objectContaining({ slug: "project-page" })] });
-  expect(await readProjectCatalogs(f, f.target.ref)).toMatchObject({
+  expect(await readProjectCatalogs(f, f.target.key)).toMatchObject({
     tables: { "project-table": { title: "Project table" } },
     findings: [],
   });

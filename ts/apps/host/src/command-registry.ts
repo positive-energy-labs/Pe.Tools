@@ -6,9 +6,8 @@ import { usesOf } from "@pe/agent-contracts/handle";
 import { bodyOf } from "@pe/host-internal/reads/evaluator";
 import { hostOffer } from "./host-ownership.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
-import { openAct, recordRead } from "./read-fences.ts";
+import { recordRead } from "./read-fences.ts";
 import { readsOnly } from "./control.ts";
-import { sameOpenFence } from "@pe/agent-contracts/target";
 import type { ObservationFiles } from "@pe/host-internal/observation-files";
 import type { ActionJournal } from "./action-journal.ts";
 import type { HostNativeRead } from "@pe/host-internal/native-read";
@@ -310,9 +309,14 @@ export function commandRegistry(
   // sent); the saved Stop still fences the next step, so it is an answer, not a failure.
   const cancel = (requestId: string) =>
     Effect.map(
-      bridge.invoke(CANCEL_OPERATION_KEY, { requestId }, null, undefined, undefined, undefined, {
-        kind: "unkeyed",
-      }),
+      bridge.invoke(
+        CANCEL_OPERATION_KEY,
+        { requestId },
+        null,
+        undefined,
+        { kind: "none" },
+        undefined,
+      ),
       ({ value }) => value,
     );
   const complete = (entry: CommandExecutor, key?: string): CommandExecutor => {
@@ -329,33 +333,15 @@ export function commandRegistry(
         const { target, input } = context.admission;
         const run =
           key && readsOnly(key, input) && target.kind === "document"
-            ? Effect.gen(function* () {
-                const session = yield* bridge.snapshot(target.ref.session);
-                const act = openAct(session.state?.openDocuments, target.ref.openId);
-                if (!session.connected || !act)
-                  return yield* Effect.fail(
-                    refused("The document target lacks an exact key and fence", "missing"),
-                  );
-                if (
-                  (target.key && target.key !== act.key) ||
-                  (target.fence && !sameOpenFence(target.fence, act.fence))
-                )
-                  return yield* Effect.fail(
-                    refused("The document execution fence is stale", "stale-fence"),
-                  );
-                // The receipt retains the submitted intent for resend. Only the native step takes this resolved act.
-                const admitted = new Proxy(context, {
-                  get: (owned, property, receiver) =>
-                    property === "act" ? () => act : Reflect.get(owned, property, receiver),
-                });
-                return yield* entry
-                  .run(admitted, execution)
+            ? "fence" in target
+              ? entry
+                  .run(context, execution)
                   .pipe(
                     Effect.provideService(NativeReadRecorder, (confirmed) =>
                       recordRead(context.caller, confirmed),
                     ),
-                  );
-              })
+                  )
+              : Effect.fail(refused("The document target lacks an exact key and fence", "missing"))
             : entry.run(context, execution);
         return key ? run.pipe(Effect.provideService(CatalogCommand, key)) : run;
       },

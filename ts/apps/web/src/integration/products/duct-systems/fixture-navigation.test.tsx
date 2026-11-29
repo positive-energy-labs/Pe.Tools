@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -50,8 +51,8 @@ async function arrive(href: string) {
     {
       admission: testAdmission,
       fixture: url.searchParams.get("fixture"),
-      target: { kind: "document", ref: { session: "fixture", openId: "clinic" } },
-      work: { address: null, open: { session: "fixture", openId: "clinic" } },
+      target: { kind: "document", key: fixtureDocumentKey("fixture/clinic") },
+      work: { address: null },
       address: withTestHistory({
         read: () => url.searchParams,
         write: (search) => {

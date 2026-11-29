@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { testJournal } from "./effect-test.ts";
 import { expect, test, vi } from "vite-plus/test";
 import { chatValue, discoveryMachine, type ActionReceipt, type Machine } from "@pe/agent-contracts";
@@ -55,6 +59,8 @@ const row: ObservedActive = {
   },
   bridge: { bridge: "answering", sessionDescriptor: null },
 };
+const productKey = fixtureDocumentKey("product-document");
+const productFence = fixtureFence({ openId: "product-id" });
 const attached: AttachmentRead = {
   session: "product-open",
   pid: 42,
@@ -65,7 +71,8 @@ const attached: AttachmentRead = {
       session: "product-open",
       openId: "product-id",
       title: "Tower.rvt",
-      fence: null,
+      key: productKey,
+      fence: productFence,
       address: null,
       isFamilyDocument: false,
       isActive: true,
@@ -345,7 +352,9 @@ function acquiring(process: { pid: number; processStartUtc: string }): ActionRec
     input: { source: "C:/Tower.rvt", into: { start } },
     steps: [
       step("instances.open.start", { session: { process } }),
-      step("instances.open", { document: { openId: "product-id", path: work } }),
+      step("instances.open", {
+        document: { key: productKey, fence: productFence, path: work },
+      }),
     ],
     prepared: { state: "ready", value: { target: null, acquisition: intent } },
     recovery: [],
@@ -683,7 +692,7 @@ test("SDK process read errors fail the real census adapter and restart the full 
 const targetHeld = (): HeldTarget => ({
   thread: "t1",
   title: "Retag level 2",
-  lifetime: { session: "product-open", openId: "product-id" },
+  lifetime: { key: productKey, fence: productFence },
 });
 /** A controlled Revit whose SDK census natively certifies each document's independence. */
 const controlled = (documents: { openId: string; isWorkshared: boolean | null }[]) =>
@@ -717,6 +726,10 @@ const accessesAt = async (
         documents: (acquired.products ?? ["product-id"]).map((openId) => ({
           ...attached.documents![0]!,
           openId,
+          // Another open id is another open lifetime of another document.
+          ...(openId === "product-id"
+            ? {}
+            : { key: fixtureDocumentKey(openId), fence: fixtureFence({ openId }) }),
         })),
       },
     ]);

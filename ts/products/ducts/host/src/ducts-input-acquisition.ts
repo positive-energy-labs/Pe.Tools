@@ -1,4 +1,4 @@
-import { documentRefSchema } from "@pe/agent-contracts";
+import { documentKeySchema } from "@pe/agent-contracts";
 import { ductSlotSourcesSchema } from "@pe/ducts-contract/system-work";
 import { ductsDesign, stagedDucts } from "@pe/duct-systems-contract/ducts";
 import { native } from "@pe/agent-contracts/handle";
@@ -15,7 +15,7 @@ const flowSchema = z.object({
   terminalFlowNote: z.string().optional(),
 });
 export const ductsInputs = read("ducts.inputs", {
-  input: documentRefSchema,
+  input: documentKeySchema,
   output: z.object({
     snapshot: nativeResponseSchema("ducts.snapshot.roster"),
     flow: flowSchema,
@@ -29,7 +29,7 @@ export const ductsInputs = read("ducts.inputs", {
     const input = await acquireSnapshotInputs(saved.settings, async (slots) => {
       const response = await ctx.read(native("ducts.snapshot.roster"), {
         role: "acquire",
-        target: { kind: "document", ref: target },
+        target: { kind: "document", key: target },
         request: {
           ...(Object.keys(slots).length ? { slots } : {}),
           labelParameter,

@@ -24,10 +24,10 @@ import {
   subjectRefCodeSchema,
   uniqueIdSchema,
 } from "@pe/agent-contracts/subject-ref";
-import { documentRefSchema } from "@pe/agent-contracts/target";
+import { documentKeySchema } from "@pe/agent-contracts/target";
 import { workWriteCommands } from "@pe/agent-contracts/write-intent";
 
-const target = documentRefSchema;
+const target = documentKeySchema;
 /** A plan view's `UniqueId`. The native boundary resolves it; a name is display only. */
 const view = z
   .string()

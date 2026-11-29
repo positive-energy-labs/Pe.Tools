@@ -1,4 +1,7 @@
-import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { DispatchLimits } from "@pe/host-internal/dispatch";
 import { bindActionDispatch } from "../src/action-dispatch.ts";
@@ -42,6 +45,8 @@ const response = (requestId: string) =>
   JSON.stringify({
     kind: "Response",
     response: {
+      resolvedDocumentKey: null,
+      resolvedFence: null,
       requestId,
       ok: true,
       statusCode: 200,
@@ -92,9 +97,8 @@ const harness = Effect.gen(function* () {
         payload,
         null,
         first.target.session,
-        key.startsWith("test.") ? null : first.target.openId,
+        key.startsWith("test.") ? { kind: "none" } : { kind: "key", key: first.target.key },
         requestId,
-        { kind: "unkeyed" },
       ),
     );
   return { life, bridgeScope, socket, socketOf, call, ...first };
@@ -127,8 +131,22 @@ for (const change of ["unpin", "same-session repin"] as const)
             {
               session: h.target.session,
               documents: [
-                { openId: h.target.openId, title: "A", isActive: false, isFamilyDocument: false },
-                { openId: "other-open", title: "B", isActive: true, isFamilyDocument: false },
+                {
+                  openId: h.target.fence.openId,
+                  key: h.target.key,
+                  fence: h.target.fence,
+                  title: "A",
+                  isActive: false,
+                  isFamilyDocument: false,
+                },
+                {
+                  openId: "other-open",
+                  key: fixtureDocumentKey("C:/other.rvt"),
+                  fence: fixtureFence({ openId: "other-open" }),
+                  title: "B",
+                  isActive: true,
+                  isFamilyDocument: false,
+                },
               ],
             },
           ],
@@ -150,8 +168,7 @@ for (const change of ["unpin", "same-session repin"] as const)
           }),
         );
       expect(
-        (yield* Effect.promise(() => bind({ kind: "pinned", key: fixtureDocumentKey(h.target) })))
-          .status,
+        (yield* Effect.promise(() => bind({ kind: "pinned", key: h.target.key }))).status,
       ).toBe(200);
       let reads = 0;
       let readEntered!: () => void;
@@ -183,7 +200,7 @@ for (const change of ["unpin", "same-session repin"] as const)
               ? { kind: "none" }
               : {
                   kind: "pinned",
-                  key: fixtureDocumentKey({ ...h.target, openId: "other-open" }),
+                  key: fixtureDocumentKey("C:/other.rvt"),
                 },
           ),
         )).status,
@@ -209,9 +226,14 @@ effectTest("interrupting a waiter never lets the one behind it overtake the runn
     expect(runningA.operationKey).toBe("test.a");
     const other = yield* socketOf({ processId: 43 });
     const independent = yield* Effect.forkScoped(
-      other.bridge.invoke("test.independent", {}, null, other.target.session, null, undefined, {
-        kind: "unkeyed",
-      }),
+      other.bridge.invoke(
+        "test.independent",
+        {},
+        null,
+        other.target.session,
+        { kind: "none" },
+        undefined,
+      ),
     );
     const independentRequest = yield* other.sent;
     yield* other.answer(independentRequest.requestId);
@@ -247,9 +269,8 @@ effectTest(
           { requestId: runningA.requestId },
           null,
           undefined,
+          { kind: "active" },
           undefined,
-          undefined,
-          { kind: "unkeyed" },
         ),
       );
       const cancelFrame = yield* sent;
@@ -397,6 +418,8 @@ const unsettled = (requestId: string, code = "AbandonedStillRunning") =>
   JSON.stringify({
     kind: "Response",
     response: {
+      resolvedDocumentKey: null,
+      resolvedFence: null,
       requestId,
       ok: false,
       statusCode: 423,
@@ -484,9 +507,7 @@ effectTest("retire an empty line, reconnect the same process, and the next op di
     const again = yield* socket; // same pid + start: same broker id, a fresh session
     expect(again.target.session).toBe(target.session);
     const op = yield* Effect.forkScoped(
-      again.bridge.invoke("test.a", {}, null, again.target.session, null, undefined, {
-        kind: "unkeyed",
-      }),
+      again.bridge.invoke("test.a", {}, null, again.target.session, { kind: "none" }, undefined),
     );
     const frame = yield* again.sent;
     expect(frame.operationKey).toBe("test.a");
@@ -575,9 +596,7 @@ for (const mode of [
               run: (_ctx, execution) =>
                 execution.step("native", "test.bridge-unknown", {}, (id) =>
                   bridge
-                    .invoke("test.bridge-unknown", {}, null, target.session, null, id, {
-                      kind: "unkeyed",
-                    })
+                    .invoke("test.bridge-unknown", {}, null, target.session, { kind: "none" }, id)
                     .pipe(Effect.map(({ value }) => value)),
                 ),
             },
@@ -910,9 +929,8 @@ effectTest("duplicate ids and oversized encoded items cannot replace or retain a
         { requestId: "queued-id" },
         null,
         undefined,
+        { kind: "active" },
         undefined,
-        undefined,
-        { kind: "unkeyed" },
       ),
     );
     yield* Fiber.join(cancel);
@@ -931,11 +949,10 @@ effectTest("handle terminal survives an unknown answer and reconnect until nativ
       "test.handle",
       {},
       h.target.session,
-      null,
+      { kind: "none" },
       "handle-a",
       undefined,
       undefined,
-      { kind: "unkeyed" },
     );
     yield* h.sent;
     yield* h.frame(unsettled("handle-a"));
@@ -958,11 +975,10 @@ effectTest("handle terminal reports unknown only when process death fences its d
       "test.death",
       {},
       h.target.session,
-      null,
+      { kind: "none" },
       "handle-death",
       undefined,
       undefined,
-      { kind: "unkeyed" },
     );
     yield* h.sent;
     yield* h.frame(unsettled("handle-death"));
@@ -985,11 +1001,10 @@ effectTest("terminal evidence is latched for late waiters and fenced by process 
       "test.old",
       {},
       h.target.session,
-      null,
+      { kind: "none" },
       "reused-id",
       undefined,
       undefined,
-      { kind: "unkeyed" },
     );
     yield* h.sent;
     yield* h.frame(terminalFrame("reused-id"));
@@ -1002,11 +1017,10 @@ effectTest("terminal evidence is latched for late waiters and fenced by process 
       "test.new",
       {},
       next.target.session,
-      null,
+      { kind: "none" },
       "reused-id",
       undefined,
       undefined,
-      { kind: "unkeyed" },
     );
     yield* next.sent;
     const terminalWait = yield* Effect.forkScoped(current.terminal);
@@ -1033,20 +1047,18 @@ effectTest("a cancelled queued handle settles never-dispatched without an answer
       "test.cancelled",
       {},
       h.target.session,
-      null,
+      { kind: "none" },
       "handle-b",
       undefined,
       undefined,
-      { kind: "unkeyed" },
     );
     yield* h.bridge.invoke(
       CANCEL_OPERATION_KEY,
       { requestId: "handle-b" },
       null,
       undefined,
+      { kind: "active" },
       undefined,
-      undefined,
-      { kind: "unkeyed" },
     );
     expect(yield* b.terminal).toBe("never-dispatched");
     expect(failure(yield* Effect.exit(b.answer))).toMatchObject({

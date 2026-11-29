@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { createMemoryEntryHistory } from "#/shell/router-entry-history";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -125,7 +126,7 @@ async function arrive(product: (typeof products)[number], size: number, choice?:
   const mount = mountTypedRoute(
     route,
     placeInput(address, {
-      target: { kind: "document", ref: { session: "fixture", openId: "clinic" } },
+      target: { kind: "document", key: fixtureDocumentKey("fixture/clinic") },
     }),
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
   );

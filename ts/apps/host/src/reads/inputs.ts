@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
-  documentRefSchema,
+  documentKeySchema,
+  type DocumentKey,
   type executionTargetSchema,
   workKeySchema,
   bindWork,
@@ -33,10 +34,7 @@ import type { ReadingDemand } from "@pe/host-internal/native-read";
 export interface ReadSources {
   inputs?: { consumption: InputConsumption; run: WorkInputRunner; work: WorkReadContext };
   /** The Work of `route` for an open document: the asker names its own route. */
-  workKey: (
-    target: z.output<typeof documentRefSchema>,
-    route: string,
-  ) => Promise<z.output<typeof workKeySchema>>;
+  workKey: (target: DocumentKey, route: string) => Promise<z.output<typeof workKeySchema>>;
   resource: (request: unknown) => Promise<unknown>;
   file: (name: string, args: unknown) => Promise<unknown>;
   call: (
@@ -87,7 +85,7 @@ export function inputPort(options: {
       if (name.startsWith("file:")) return source.file(name.slice(5), raw);
       if (name === "document-mark") {
         await options.marks.settled?.();
-        return options.run(options.marks.snapshot(documentRefSchema.parse(raw)));
+        return options.run(options.marks.snapshot(documentKeySchema.parse(raw)));
       }
       if (name === "work-scope") {
         const request = workBinding.input.parse(raw);
@@ -96,7 +94,7 @@ export function inputPort(options: {
         const target = request.target,
           ref =
             target &&
-            ("kind" in target ? (target.kind === "document" ? target.ref : null) : target);
+            (typeof target === "string" ? target : target.kind === "document" ? target.key : null);
         return ref ? source.workKey(ref, request.route) : bindWork(request.route, null);
       }
       if (name === shellTimelineInput.name) {

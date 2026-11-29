@@ -1,3 +1,7 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { SessionRow, SessionView } from "@pe/agent-contracts/pea-session";
 /**
  * The one notice feed (ADR 0035 rule 7) over the host's own stores: the rows and their words, the
@@ -80,7 +84,10 @@ const none: NoticeSources = { threads: [], receipts: [], works: [], machine: nul
 test.each(["running", "succeeded", "failed"] as const)(
   "a person's pinned Page %s receipt names the Page and pinner in its notice",
   (state) => {
-    const lifetime = { session: "S1", openId: "A" };
+    const lifetime = {
+      key: fixtureDocumentKey("C:/a.rvt"),
+      fence: fixtureFence({ openId: "A" }),
+    };
     const succeeded = receipt("pin", "succeeded").action;
     if (succeeded.state !== "succeeded") throw Error("fixture did not succeed");
     const { result: _result, ...base } = succeeded;
@@ -89,7 +96,7 @@ test.each(["running", "succeeded", "failed"] as const)(
       state,
       caller: { kind: "page", page: "page:@pages/todo" },
       basis: { kind: "person-pin", page: "page:@pages/todo", boundBy: "human", lifetime },
-      target: { kind: "document", ref: lifetime },
+      target: { kind: "document", ...lifetime },
       ...(state === "succeeded" ? { result: null } : {}),
       ...(state === "failed" ? { error: "Write failed", status: 500 } : {}),
     });
@@ -196,7 +203,7 @@ test("a retained guard refusal carries the guard's identity through to its one n
     persistedActionReceiptSchema.parse({
       ...receipt("guard-held", "failed").action,
       key: "instances.restart",
-      target: { kind: "document", ref: { session: "s", openId: "other-document" } },
+      target: { kind: "document", key: fixtureDocumentKey("s/other-document") },
       notDispatched: true,
       refusal: { kind: "held", act: "overwrite-or-discard", message: "Held, not done", identity },
     }),

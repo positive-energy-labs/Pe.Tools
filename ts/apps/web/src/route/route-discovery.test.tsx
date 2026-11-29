@@ -29,7 +29,7 @@ test("every builtin is discoverable once with its typed authority and a hosted m
 });
 test("hosted typed address retains the call's exact Work, target and thread without global URL writes", () => {
   const route = publicRoutes.typed("families")!;
-  const target = fixtureDocumentKey({ session: "original", openId: "one" });
+  const target = fixtureDocumentKey("original/one");
   const address = hostedRouteAddress(route, {
     thread: "caller",
     target,
@@ -53,7 +53,7 @@ test("hosted typed address retains the call's exact Work, target and thread with
       {
         binding: "document",
         route: "families",
-        target: fixtureDocumentKey({ session: "original", openId: "one" }),
+        target: fixtureDocumentKey("original/one"),
       },
       {},
       undefined,

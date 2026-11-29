@@ -1,6 +1,6 @@
+import { documentKeySchema } from "./document-key.ts";
 import { z } from "zod";
 import { callerSchema } from "./caller.ts";
-import { documentRefSchema } from "./target.ts";
 
 /** Immutable causal identity, minted before the harness receives a prompt. */
 export const runRefSchema = z.strictObject({ thread: z.string().min(1), turn: z.string().min(1) });
@@ -13,7 +13,7 @@ export const originSchema = z.strictObject({
 });
 export type Origin = z.infer<typeof originSchema>;
 export const effectSchema = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("document"), ref: documentRefSchema }),
+  z.strictObject({ kind: z.literal("document"), key: documentKeySchema }),
   z.strictObject({ kind: z.literal("session"), session: z.string() }),
   z.strictObject({
     kind: z.literal("member"),

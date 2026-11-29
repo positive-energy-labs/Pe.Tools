@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { VOCABULARY } from "@pe/ducts-domain/calc/scoped-snapshot";
 import "../styles.css";
@@ -53,9 +54,9 @@ const mount = mountTypedRoute(
   ducts,
   {
     admission: testAdmission,
-    target: { kind: "document", ref: { session: "layout", openId: "recorded" } },
+    target: { kind: "document", key: fixtureDocumentKey("layout-recorded") },
     fixture: null,
-    work: { address: null, open: null },
+    work: { address: null },
     custody: { current: () => true },
     address: withTestHistory(),
   },

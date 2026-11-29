@@ -1,5 +1,5 @@
 import { documentKeySchema } from "@pe/agent-contracts";
-import { openAct, recordRead } from "./read-fences.ts";
+import { recordRead } from "./read-fences.ts";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
 import { hostOffer } from "./host-ownership.ts";
 import type { HostOffers } from "@pe/host-internal/product";
@@ -27,13 +27,12 @@ import { receiptsForWork } from "@pe/agent-contracts";
 import { commandTool } from "@pe/mcps/product-actions";
 import type { Caller, DocumentActTarget } from "@pe/agent-contracts";
 import { ADMISSION_RESEND_HEADER, actionAdmissionSchema, workKeySchema } from "@pe/agent-contracts";
-import { addressSchema, documentRefSchema, actionStatusSchema } from "@pe/agent-contracts";
+import { addressSchema, actionStatusSchema } from "@pe/agent-contracts";
 
 import type { HostErrorKind } from "@pe/host-contracts/contracts";
 import { isAnyOperationKey } from "@pe/mcps/product-operations";
 import {
   HOST_RPC_BRIDGE_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
   HOST_RPC_ORIGIN_HEADER,
   type TsOnlyOperationKey,
   type TsOnlyRequest,
@@ -105,7 +104,7 @@ import { recordHostFact } from "./receipt-export.ts";
 import { ReadFreshness } from "./request-services.ts";
 import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { readSchedule } from "./schedule-actions.ts";
-import { sdkSession, SdkSession } from "./sdk-session.ts";
+import { readSessionScope, sdkSession, SdkSession } from "./sdk-session.ts";
 import type { HostSessionInventory } from "./session-inventory.ts";
 import {
   composeMember,
@@ -213,10 +212,10 @@ function callRoutes(
   const owner = () => operations;
   // ADR 0029 read admission resolves implicit targets before sharing. The command
   // gateway still requires an exact id; no unresolved selector reaches dispatch.
-  const admittedOpenId = (session: SdkSession | undefined, explicit: string | null | undefined) => {
+  const admittedKey = (session: SdkSession | undefined, explicit: string | null | undefined) => {
     if (explicit !== undefined) return explicit;
     const active = session?.state?.openDocuments.filter((document) => document.isActive) ?? [];
-    return active.length === 1 ? active[0]!.openId : undefined;
+    return active.length === 1 ? active[0]!.key : undefined;
   };
   const post = operationCallRoute((req) => {
     let captureId: string | undefined;
@@ -278,7 +277,10 @@ function callRoutes(
         scope = { ...scope, bridgeSessionId: canonicalSession.sessionId };
       }
       let bridgeSessionId = scope.bridgeSessionId;
-      let openDocumentId: string | null | undefined = scope.openDocumentId;
+      // The document this call names: its key, null for a host-only op, undefined when unnamed.
+      let documentKey: string | null | undefined = scope.documentKey;
+      // The exact lifetime read admission resolved; a consented read-only script pins it.
+      let admittedAct: DocumentActTarget | undefined;
 
       if (entry.saved) {
         op = { key, tsOnly: true, startedAt: Date.now(), origin, originClass, requestId };
@@ -289,9 +291,7 @@ function callRoutes(
 
       if (entry.reading && composition?.retainedRead) {
         const retained = scope.documentKey ? yield* (yield* SdkSession).resolve(scope) : undefined;
-        const retainedScope = retained
-          ? { bridgeSessionId: retained.sessionId, openDocumentId: retained.openDocumentId }
-          : scope;
+        const retainedScope = retained ? { ...scope, bridgeSessionId: retained.sessionId } : scope;
         const response = yield* composition.retainedRead(
           { key, input: request ?? {}, scope: retainedScope },
           readingBasisHeaders(req.headers),
@@ -302,14 +302,13 @@ function callRoutes(
         );
         return response;
       }
-      if (entry.hostOnly) openDocumentId = null;
+      if (entry.hostOnly) documentKey = null;
       const bridge = yield* RevitBridge;
       const resolvedSession =
         !isTsOnlyOperationKey(key) && !entry.cancel
           ? yield* (yield* SdkSession).resolve(scope)
           : undefined;
       bridgeSessionId = resolvedSession?.sessionId ?? bridgeSessionId;
-      if (scope.documentKey && !entry.hostOnly) openDocumentId = resolvedSession?.openDocumentId;
       op = {
         key,
         tsOnly: isTsOnlyOperationKey(key),
@@ -339,10 +338,7 @@ function callRoutes(
               },
               catch: (error) => error,
             });
-        const ref =
-          resolvedSession && typeof openDocumentId === "string"
-            ? { session: resolvedSession.sessionId, openId: openDocumentId }
-            : undefined;
+        const ref = typeof documentKey === "string" ? resolvedSession?.document : undefined;
         effect = consentedRead(caller, key, request, ref) ? "Read" : definition.effect;
         if (effect !== "Read" && effect !== "TransactRead") {
           return yield* Effect.fail(
@@ -364,13 +360,15 @@ function callRoutes(
                 key,
                 definition.needs,
                 resolvedSession,
-                admittedOpenId(resolvedSession, openDocumentId) ?? undefined,
+                admittedKey(resolvedSession, documentKey) ?? undefined,
               ),
             catch: (error) => error,
           });
-          if (target.kind !== "host")
-            bridgeSessionId = target.kind === "document" ? target.ref.session : target.session;
-          openDocumentId = target.kind === "document" ? target.ref.openId : null;
+          // gatewayTarget answers a document from the resolved session's own roster row.
+          if (target.kind === "session") bridgeSessionId = target.session;
+          documentKey = target.kind === "document" ? target.key : null;
+          if (target.kind === "document" && "fence" in target)
+            admittedAct = { key: target.key, fence: target.fence };
           if (entry.script) {
             // Defence in depth: `scripting.execute` needs a document today, so `gatewayTarget` never answers a
             // session for it. This admission must not depend on that, nor on `runPodScript` refusing later.
@@ -379,7 +377,7 @@ function callRoutes(
                 new BridgeError(scriptNeedsDocument, 409, { notDispatched: true }),
               );
             yield* Effect.try({
-              try: () => admitScript(caller, target.ref, "/call", readsOnly(key, request)),
+              try: () => admitScript(caller, target, "/call", readsOnly(key, request)),
               catch: (error) => error,
             });
           }
@@ -394,7 +392,7 @@ function callRoutes(
             scope: {
               ...scope,
               bridgeSessionId: bridgeSessionId!,
-              openDocumentId: openDocumentId ?? undefined,
+              documentKey: documentKey ?? undefined,
             },
           },
           readingBasisHeaders(req.headers),
@@ -403,13 +401,14 @@ function callRoutes(
             document: (ref) =>
               Effect.suspend(() => {
                 const document = resolvedSession?.state?.openDocuments.find(
-                  (doc) => doc.openId === ref.openId,
+                  (doc) => doc.key === ref,
                 );
-                return document && resolvedSession?.sessionId === ref.session
+                return document && resolvedSession?.sessionId
                   ? Effect.succeed({
-                      ...ref,
+                      key: ref,
+                      session: resolvedSession.sessionId,
+                      fence: document.fence ?? null,
                       address: addressSchema.nullable().parse(document.address ?? null),
-                      key: documentKeySchema.safeParse(document.key).data ?? null,
                     })
                   : Effect.fail(
                       new InvalidRead({
@@ -434,18 +433,11 @@ function callRoutes(
           }
         : entry.snapshot
           ? yield* Effect.gen(function* () {
-              const target = documentRefSchema.parse({
-                session: bridgeSessionId,
-                openId: openDocumentId,
-              });
+              const target = documentKeySchema.parse(documentKey);
               const sessions = yield* SdkSession;
-              const readScope = {
-                ...scope,
-                bridgeSessionId: target.session,
-                openDocumentId: target.openId,
-              };
+              const readScope = { ...scope, bridgeSessionId, documentKey: target };
               const selected = Effect.map(sessions.resolve(readScope), (session) =>
-                session.state?.openDocuments.find((doc) => doc.openId === target.openId),
+                session.state?.openDocuments.find((doc) => doc.key === target),
               );
               const emitter = productEmitters[key];
               if (!emitter)
@@ -483,7 +475,7 @@ function callRoutes(
                 const input = {
                   key,
                   input: request ?? {},
-                  scope: { ...scope, bridgeSessionId, openDocumentId: openDocumentId ?? undefined },
+                  scope: { ...scope, bridgeSessionId, documentKey: documentKey ?? undefined },
                 };
                 const read = readNativeCall(key, input.input, input.scope);
                 const captured = composition?.nativeBody
@@ -500,21 +492,22 @@ function callRoutes(
                     status: 409,
                     problem: "read.target",
                   });
-                const actualOpen =
-                  "openId" in answer.actualTarget.openDocumentLifetime
-                    ? answer.actualTarget.openDocumentLifetime.openId
-                    : undefined;
+                const ranOn =
+                  "key" in answer.actualTarget.openDocumentLifetime
+                    ? answer.actualTarget.openDocumentLifetime
+                    : null;
                 return {
                   value: answer.value,
                   nativeRequestId: answer.nativeRequestId,
                   target: {
                     session: bridgeSessionId,
                     document:
-                      resolvedSession.state?.openDocuments.find((doc) => doc.openId === actualOpen)
-                        ?.address ?? null,
-                    ...(actualOpen
-                      ? { documentRef: { session: bridgeSessionId, openId: actualOpen } }
-                      : {}),
+                      (ranOn &&
+                        resolvedSession.state?.openDocuments.find((doc) => doc.key === ranOn.key)
+                          ?.address) ??
+                      null,
+                    documentKey: ranOn?.key ?? null,
+                    ranOn,
                   },
                 };
               })
@@ -523,11 +516,9 @@ function callRoutes(
                   value: yield* runPodScript(
                     bridge,
                     {
-                      session: bridgeSessionId ?? (yield* new NoRevitSession()),
-                      openId: openDocumentId,
                       // /call admits only consented read-only scripts; the act pins the open it reads.
                       act:
-                        openAct(resolvedSession?.state?.openDocuments, openDocumentId) ??
+                        admittedAct ??
                         (yield* new BridgeError(scriptNeedsDocument, 409, { notDispatched: true })),
                     },
                     yield* Effect.try({
@@ -556,9 +547,8 @@ function callRoutes(
                   // Only intrinsic leaves (`host.ops.catalog`, `op.cancel`) reach here; they act on no document.
                   null,
                   bridgeSessionId,
-                  openDocumentId,
+                  { kind: "none" },
                   requestId,
-                  { kind: "unkeyed" },
                 );
       // A joined Read names the dispatch that actually ran, never this caller's unsent id.
       const nativeRequestId =
@@ -572,9 +562,8 @@ function callRoutes(
       // Every /call response names the target it actually ran against, so a tool card can show
       // what was touched rather than the selector that was typed. Headers, not a payload wrapper.
       // A TS-only op touched no Revit, so it stamps nothing rather than the latest session.
-      const headers = result.target
-        ? resolvedTargetHeaders({ documentKey: null, ...result.target })
-        : {};
+      const headers =
+        "target" in result && result.target ? resolvedTargetHeaders(result.target) : {};
       if (!op.tsOnly && !entry.cancel) headers["x-pe-native-request-id"] = nativeRequestId;
       // One header for both stores: a kept reading's id, or the picture taken by this call.
       if (captureId) headers["x-pe-capture-id"] = captureId;
@@ -675,7 +664,9 @@ function callRoutes(
                   input: route.input.shape.body.parse(body),
                   query: new URL(req.url, "http://host").searchParams,
                   session: req.headers[HOST_RPC_BRIDGE_SESSION_HEADER],
-                  openId: req.headers[HOST_RPC_DOCUMENT_HEADER],
+                  documentKey: documentKeySchema.safeParse(
+                    readSessionScope(req.headers).documentKey,
+                  ).data,
                 },
                 offered(),
               ),
@@ -729,18 +720,12 @@ function callRoutes(
       const row = yield* Effect.tryPromise({
         try: () => {
           const input = actionAdmissionSchema.parse(body);
-          return owner().invoke(input, {
-            caller,
-            parent: requestId,
-            resent: sentAt !== undefined,
-            sentAt,
-            basis: admitCrossing(
-              caller,
-              input.target,
-              "/actions",
-              readsOnly(input.key, input.input),
-            ),
-          });
+          return owner().invoke(
+            input,
+            { caller, parent: requestId, resent: sentAt !== undefined, sentAt, basis: null },
+            () =>
+              admitCrossing(caller, input.target, "/actions", readsOnly(input.key, input.input)),
+          );
         },
         catch: (error) => error,
       });
@@ -786,9 +771,9 @@ function callRoutes(
           if (!visible.length) throw Error("No retained command owns this output");
           return Response.jsonUnsafe(await owner().outputs(query.get("output")!));
         }
-        const session = req.headers[HOST_RPC_BRIDGE_SESSION_HEADER],
-          openId = req.headers[HOST_RPC_DOCUMENT_HEADER];
-        const target = session && openId ? documentRefSchema.parse({ session, openId }) : undefined;
+        // Receipts are matched by document key, so they still answer after a reopen (ADR 0060).
+        const named = readSessionScope(req.headers).documentKey;
+        const target = named ? documentKeySchema.parse(named) : undefined;
         const id = query.get("id") ?? undefined;
         let rows = await owner().readFor(caller, target, id);
         const wait = Number(query.get("wait") ?? 0);
@@ -864,22 +849,10 @@ function callRoutes(
     Effect.gen(function* () {
       if (raw === undefined) return undefined;
       const key = yield* Effect.try(() => documentKeySchema.parse(raw));
-      const session = yield* (yield* SdkSession).resolve({ documentKey: key });
-      return session.openDocumentId
-        ? { key, ref: { session: session.sessionId, openId: session.openDocumentId } }
-        : undefined;
+      // Resolving proves the key names one open document now; the reading then goes by the key.
+      yield* (yield* SdkSession).resolve({ documentKey: key });
+      return key;
     });
-  const captureReader = (
-    bridge: RevitBridge["Service"],
-    target: { key: string } | undefined,
-  ): RevitBridge["Service"] =>
-    target
-      ? {
-          ...bridge,
-          invoke: (operation, input, act, session, open, request) =>
-            bridge.invoke(operation, input, act, session, open, request, target.key),
-        }
-      : bridge;
   const familyDoor = requireHostMount("*", "/family/readings", "Reading");
   const familyReadings = HttpRouter.add(familyDoor.method, familyDoor.path, (req) =>
     RevitBridge.use((bridge) =>
@@ -894,7 +867,7 @@ function callRoutes(
                   await readFamily(
                     { ...body, key: body.key, scope: body.scope, target },
                     observations(),
-                    captureReader(bridge, target),
+                    bridge,
                     actionDeps,
                   ),
                 );
@@ -928,7 +901,7 @@ function callRoutes(
                 await readSchedule(
                   { key: body.key, input: body.input, target },
                   observations(),
-                  captureReader(bridge, target),
+                  bridge,
                   actionDeps,
                 ),
               );
@@ -1088,19 +1061,17 @@ function recordHostOp(
 
 const RESOLVED_SESSION_HEADER = "x-pe-resolved-session";
 
+/** What the call ran on: the session, the document key, and the exact lifetime the reply confirmed. */
 function resolvedTargetHeaders({
   session,
-  documentRef,
   documentKey,
-}: Pick<NativeResult["target"], "session" | "documentRef" | "documentKey">): Record<
-  string,
-  string
-> {
+  ranOn,
+}: Pick<NativeResult["target"], "session" | "documentKey" | "ranOn">): Record<string, string> {
   const headers: Record<string, string> = {};
   headers[RESOLVED_SESSION_HEADER] = session;
-  if (documentKey) headers["x-pe-resolved-document-key"] = encodeURIComponent(documentKey);
-  if (documentRef?.session === session && documentRef.openId)
-    headers["x-pe-resolved-open-id"] = encodeURIComponent(documentRef.openId);
+  const key = ranOn?.key ?? documentKey;
+  if (key) headers["x-pe-resolved-document-key"] = encodeURIComponent(key);
+  if (ranOn) headers["x-pe-resolved-fence"] = encodeURIComponent(JSON.stringify(ranOn.fence));
   return headers;
 }
 
@@ -1245,7 +1216,15 @@ const localEntries = {
   }: LocalCall) {
     const key = "settings.tiers.write";
     const input = yield* decodeRequest(key, request);
+    if (input.tier === "project" && (!scope?.documentKey || !scope.documentFence))
+      return yield* Effect.fail(
+        new StepFailure("Project settings require an exact document act", 409, "refused"),
+      );
     const { pointer } = yield* targetHomes(bridge, scope);
+    if (input.tier === "project" && pointer === undefined)
+      return yield* Effect.fail(
+        new StepFailure("The project document's admitted opening is unavailable", 409, "refused"),
+      );
     const wrote = yield* Effect.try({
       try: () =>
         writeSettingTier(input, {
@@ -1325,7 +1304,7 @@ const podContext = Effect.fnUntraced(function* (
     invokeBridge: (key, payload) =>
       // Pod composition reads only (`pod.member.compose`, `settings.*`): no act.
       bridge
-        .invoke(key, payload, null, session.sessionId, undefined, undefined, { kind: "unkeyed" })
+        .invoke(key, payload, null, session.sessionId, { kind: "none" }, undefined)
         .pipe(Effect.map((result) => result.value)),
   } satisfies PodContext;
 });
@@ -1574,12 +1553,7 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
         // target metadata. A live hit did not consume another inventory row to record for this child.
         const capturedTarget = basis?.recorded?.target;
         const document =
-          !capturedTarget && "openId" in actual
-            ? yield* source.document({
-                session: input.scope.bridgeSessionId!,
-                openId: actual.openId,
-              })
-            : undefined;
+          !capturedTarget && "key" in actual ? yield* source.document(actual.key) : undefined;
         const nativeTakingId = basis ? yield* basis.link(answer) : undefined;
         return {
           value: answer.value,
@@ -1587,11 +1561,11 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
           nativeTakingId,
           ranOn,
           target: capturedTarget ?? {
-            session: input.scope.bridgeSessionId!,
+            // A keyed read names no session; the roster row that holds the key does.
+            session: document?.session ?? input.scope.bridgeSessionId!,
             document: document?.address ?? null,
-            ...(document
-              ? { documentRef: { session: document.session, openId: document.openId } }
-              : {}),
+            documentKey: document?.key ?? null,
+            ranOn: "key" in actual ? actual : null,
           },
         };
       }),
@@ -1626,7 +1600,7 @@ export const retainedNativeRead = Effect.fn("Call.retainedNative")(function* (
   return Response.text(shared.json, {
     headers: {
       "content-type": "application/json",
-      ...resolvedTargetHeaders({ ...shared.target, documentKey: null }),
+      ...resolvedTargetHeaders(shared.target),
       "x-pe-native-request-id": shared.nativeRequestId,
       [NATIVE_BODY_VERSION_HEADER]: shared.version,
       [RETAINED_REUSED_HEADER]: String(shared.reused),

@@ -1,5 +1,9 @@
 /// <reference lib="es2023.array" />
 // @vitest-environment jsdom
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { SessionCard, SessionRow } from "#/components/lang/session";
 import { PHASE_TONE, custodyOf, executionRefusal, phaseOf, pidOf } from "#/machine/session";
 import { discoveryMachine, machineInventory } from "@pe/agent-contracts";
@@ -136,7 +140,9 @@ test("F8: web rows and pe_find preserve the same Machine identities, access and 
         session,
         openId: "exact-open",
         title: "Grant document",
-        fence: null,
+        key: fixtureDocumentKey("grant-document"),
+        // The same document open in two Revits: one key, one fence per incarnation.
+        fence: fixtureFence({ incarnationId: session, openId: "exact-open" }),
         address: null,
         isActive: true,
         isFamilyDocument: false,
@@ -176,7 +182,10 @@ test("F8: web rows and pe_find preserve the same Machine identities, access and 
         ["exact-bridge", "foreign-bridge"].map((session) => ({
           thread: "thread-1",
           title: "Review pipes",
-          lifetime: { session, openId: "exact-open" },
+          lifetime: {
+            key: fixtureDocumentKey("grant-document"),
+            fence: fixtureFence({ incarnationId: session, openId: "exact-open" }),
+          },
         })),
     },
   };

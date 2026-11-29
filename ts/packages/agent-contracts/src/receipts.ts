@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { documentKeySchema } from "./document-key.ts";
 import {
   actionReceiptSchema,
   nativeProcessSchema,
@@ -7,7 +8,6 @@ import {
   persistActionReceipt,
 } from "./action-receipts.ts";
 import { identityRefusalCodes, refusalCodes } from "./caller.ts";
-import { retainedDocumentRefSchema } from "./receipt-evidence.ts";
 
 const uuid = z.uuid();
 const token = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$/);
@@ -73,13 +73,13 @@ export const receiptReasonCodeSchema = z.enum([
 export type ReceiptReasonCode = z.infer<typeof receiptReasonCodeSchema>;
 export const receiptEvidenceRefSchema = z.strictObject({
   path: z.string().min(1),
-  target: retainedDocumentRefSchema.optional(),
+  target: documentKeySchema.optional(),
 });
 export const exactSdkReceiptRefSchema = z.strictObject({
   requestId: uuid,
   key: z.string().min(1),
   process: nativeProcessSchema,
-  target: retainedDocumentRefSchema.optional(),
+  target: documentKeySchema.optional(),
 });
 export const nativeVerdictSchema = z.enum([
   "missing",

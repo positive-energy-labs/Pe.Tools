@@ -74,7 +74,7 @@ test.each([null, unreadableRooms])(
       const response = await post({
         id,
         key: command,
-        target: { kind: "document", ref: socket.target, ...selectedAct },
+        target: { kind: "document", ...selectedAct },
         input: { work: { key, revision } },
       });
       expect([200, 202], await response.clone().text()).toContain(response.status);
@@ -183,7 +183,7 @@ test.each(["adopt", "partition"] as const)(
         const response = await post({
           id,
           key: command,
-          target: { kind: "document", ref: socket.target, ...selectedAct },
+          target: { kind: "document", ...selectedAct },
           input: { work, ...(id === "unplanned" ? {} : { readWorks: {} }) },
         });
         expect([200, 202], await response.clone().text()).toContain(response.status);
@@ -289,7 +289,7 @@ test.each([
         {
           id,
           key: command,
-          target: { kind: "document", ref: socket.target, ...selectedAct },
+          target: { kind: "document", ...selectedAct },
           input: { work: { key, revision } },
         },
         caller,
@@ -574,7 +574,7 @@ test("foreign Rooms Work is refused by real action admission before native prepa
     const response = await native.actions({ workspace, marks: testDocumentMarks(native.bridge) })({
       id: "foreign",
       key: "sheet.plan",
-      target: { kind: "document", ref: socket.target, ...selectedAct },
+      target: { kind: "document", ...selectedAct },
       input: { work: { key, revision: 1 } },
     });
     expect(response.status).toBeLessThan(400);
@@ -648,18 +648,14 @@ test.each(["live", "reopened"] as const)(
         act: typeof selectedAct,
         openId: string,
       ) => {
-        const target = {
-          kind: "document" as const,
-          ref: { session: socket.target.session, openId },
-          ...act,
-        };
+        const target = { kind: "document" as const, ...act };
         await post({ id, key: command, target, input: { work: { key, revision } } }, caller);
         return native.journal.wait(id);
       };
       expect(await submit("plan", "sheet.plan", selectedAct, "selected-open")).toMatchObject({
         state: "succeeded",
       });
-      const planned = { kind: "document" as const, ref: socket.target, ...selectedAct };
+      const planned = { kind: "document" as const, ...selectedAct };
       expect(writeAct(caller, planned, false)).toEqual(selectedAct);
       expect(() => writeAct({ ...caller, thread: `${run.thread}-other` }, planned, false)).toThrow(
         "Read this document before writing it",
@@ -671,9 +667,9 @@ test.each(["live", "reopened"] as const)(
         expect(native.calls.map((call) => call.key)).toEqual(["rooms.write"]);
         return;
       }
-      // The open moved to a new lifetime (open-2 fence) after the plan read; the ref is kept so the
-      // plan still binds (a new openId is refused earlier, preview.stale). The client sends the live fence.
-      // The plan seal also refuses this (it did at a3346240); the recorded read must not admit it.
+      // The open moved to a new lifetime (open-2 fence) after the plan read; the key is kept. The
+      // client sends the live fence. ADR 0060: the fence is part of the act the plan was admitted
+      // on, so the reopened act finds no plan (preview.stale) before the recorded read is asked.
       const reopened = { ...selectedAct, fence: fixtureFence({ openId: "open-2" }) };
       const live = (await settle(native.bridge.snapshot(socket.target.session))).state;
       if (!live) throw Error("Missing open document inventory");
@@ -693,9 +689,13 @@ test.each(["live", "reopened"] as const)(
           ),
         ).toBe(true),
       );
+      const old = await submit("old-read-apply", "sheet.apply", selectedAct, "selected-open");
+      expect(old, JSON.stringify(old)).toMatchObject({ state: "failed", notDispatched: true });
+      expect(JSON.stringify(old)).toContain("stale-fence");
+      expect(native.calls).toEqual([]);
       const stale = await submit("apply", "sheet.apply", reopened, "selected-open");
       expect(stale, JSON.stringify(stale)).toMatchObject({ state: "failed", notDispatched: true });
-      expect(JSON.stringify(stale)).toContain("stale-fence");
+      expect(JSON.stringify(stale)).toContain("Plan the current Work first");
       expect(native.calls).toEqual([]);
     } finally {
       await native.close();
@@ -770,7 +770,7 @@ async function retireAfter(scenario: (typeof recoveryScenarios)[number]) {
       await post({
         id,
         key: command,
-        target: { kind: "document", ref: socket.target, ...selectedAct },
+        target: { kind: "document", ...selectedAct },
         input: { work: { key, revision } },
       });
       return native.journal.wait(id);

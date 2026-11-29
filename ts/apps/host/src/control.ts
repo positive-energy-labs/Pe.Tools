@@ -1,3 +1,4 @@
+import { lastReadAct } from "./read-fences.ts";
 import { Refused } from "@pe/host-internal/refused";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,11 +14,18 @@ import type { T3ContextRequest } from "@pe/mcps/server";
 import { Effect, Schema } from "effect";
 import type { RunRegistry } from "./run-registry.ts";
 import { hostOwnership } from "./host-ownership.ts";
-import { pageKeyOf, parseContributionKey, shellTimelineActor } from "@pe/agent-contracts";
+import {
+  pageKeyOf,
+  parseContributionKey,
+  sameOpenFence,
+  shellTimelineActor,
+} from "@pe/agent-contracts";
 import type {
   Basis,
   Caller,
-  DocumentRef,
+  DocumentActTarget,
+  DocumentKey,
+  OpenFence,
   ExecutionTarget,
   PageChoice,
   Refusal,
@@ -390,12 +398,12 @@ type Sources = {
   heads: ((thread: string) => ThreadHead) | null;
   subscribeHeads?: (notify: () => void) => () => void;
   /** The acquisition that holds this exact lifetime; null (fail closed) when none is proven. */
-  acquired: (lifetime: DocumentRef) => string | null;
+  acquired: (lifetime: DocumentActTarget) => string | null;
   /** The held acquisition that started the Revit behind this bridge session. */
   acquiredSession: (session: string) => string | null;
   deviceThread?: (device: string) => string | null;
   /** The current human pin, resolved against the current document inventory. */
-  pagePin?: (page: string) => Promise<DocumentRef | null>;
+  pagePin?: (page: string) => Promise<DocumentActTarget | null>;
 };
 const sources: Sources = {
   heads: null,
@@ -404,7 +412,7 @@ const sources: Sources = {
 };
 /** Bound at boot: independent device/Page targets, acquisition evidence and the run registry. */
 export const bindControl = (bound: Partial<Sources>) => void Object.assign(sources, bound);
-export const documentAcquisition = (lifetime: DocumentRef) => sources.acquired(lifetime);
+export const documentAcquisition = (lifetime: DocumentActTarget) => sources.acquired(lifetime);
 export const subscribeRunChanges = (listener: () => void) =>
   sources.runs?.subscribe(listener) ?? (() => {});
 export const assertRunAdmission = (origin: Origin) => {
@@ -423,7 +431,11 @@ export const assertRunAdmission = (origin: Origin) => {
   }
 };
 /** Page/device trust is a separate adapter; a bound document never grants host-resource writes. */
-export const validateFootprintCaller = (caller: Caller, footprint: Footprint) => {
+export const validateFootprintCaller = (
+  caller: Caller,
+  footprint: Footprint,
+  target: ExecutionTarget,
+) => {
   if (caller.kind === "human" || caller.kind === "pea") return;
   for (const effect of footprint) {
     if (effect.kind !== "document")
@@ -432,7 +444,13 @@ export const validateFootprintCaller = (caller: Caller, footprint: Footprint) =>
         "/actions",
         `${caller.kind} has no member, file, publication or session effect capability`,
       );
-    admitCrossing(caller, { kind: "document", ref: effect.ref }, "/actions");
+    if (target.kind !== "document" || !("fence" in target) || target.key !== effect.key)
+      throw refuse(
+        "grant.required",
+        "/actions",
+        `The effect on ${effect.key} needs its own admitted document fence.`,
+      );
+    admitCrossing(caller, target, "/actions");
   }
 };
 /** A Pea command already admitted stops when its run is stopped, fails or the host restarts. */
@@ -447,10 +465,10 @@ function acquisitionBasis(
   destination: Extract<ExecutionTarget, { kind: "session" | "document" }>,
 ): Basis | null {
   if (destination.kind === "document") {
-    const id = sources.acquired(destination.ref);
-    return id
-      ? { kind: "acquisition", id, scope: { kind: "document", lifetime: destination.ref } }
-      : null;
+    // An acquisition holds one exact lifetime; a bare key proves none.
+    const lifetime = exact(destination);
+    const id = lifetime && sources.acquired(lifetime);
+    return id ? { kind: "acquisition", id, scope: { kind: "document", lifetime } } : null;
   }
   const id = sources.acquiredSession(destination.session);
   return id
@@ -468,12 +486,16 @@ export const callerThread = (caller: Caller): string | null =>
 export const subscribeHeads = (notify: () => void) =>
   sources.subscribeHeads?.(notify) ?? (() => {});
 
-const sameRef = (a: DocumentRef, b: DocumentRef) =>
-  a.session === b.session && a.openId === b.openId;
-const refText = (ref: DocumentRef) => `${ref.session}/${ref.openId}`;
+/** A document as a caller names it: the key, with the fence when it names one exact open lifetime. */
+type Named = { readonly key: DocumentKey; readonly fence?: OpenFence };
+const exact = (named: Named): DocumentActTarget | null =>
+  named.fence ? { key: named.key, fence: named.fence } : null;
+const sameRef = (held: DocumentActTarget, named: Named) =>
+  held.key === named.key && !!named.fence && sameOpenFence(held.fence, named.fence);
+const refText = (ref: Named) => ref.key;
 
 /** The admission a human gave this exact lifetime among a thread's targets; null when none holds. */
-const admissionOn = (thread: string, lifetime: DocumentRef) =>
+const admissionOn = (thread: string, lifetime: Named) =>
   sources
     .heads?.(thread)
     .targets.find(
@@ -490,14 +512,13 @@ const admissionOn = (thread: string, lifetime: DocumentRef) =>
  */
 export function admitScript(
   caller: Caller,
-  target: DocumentRef,
+  target: Named,
   door: string,
   readOnly: boolean,
 ): Footprint {
   if (readOnly && readConsent(caller, target)) return [];
-  const effect = { kind: "document" as const, ref: target };
-  if (caller.kind !== "human") admitCrossing(caller, effect, door);
-  return [effect];
+  if (caller.kind !== "human") admitCrossing(caller, { kind: "document", ...target }, door);
+  return [{ kind: "document", key: target.key }];
 }
 
 /* ── The crossing ─────────────────────────────────────────────────────────────────────── */
@@ -521,7 +542,7 @@ export const readsOnly = (key: string, input: unknown): boolean => {
 };
 
 /** Who may run a ReadOnly script on `target` without write authority; a person's pin consents only to its own lifetime. */
-const readConsent = (caller: Caller, target?: DocumentRef): boolean => {
+const readConsent = (caller: Caller, target?: Named): boolean => {
   const consent = caller.kind === "page" ? pageDoors.get(caller)?.readConsent : null;
   return (
     caller.kind === "human" ||
@@ -533,7 +554,7 @@ export const consentedRead = (
   caller: Caller,
   key: string,
   input: unknown,
-  target?: DocumentRef,
+  target?: Named,
 ): boolean =>
   // TODO(readonly-script-isolation): docs/features/routes/LEDGER.md#s7-d090a2a7d4 User ruling 2026-10-29: Pea ReadOnly scripts must run without
   // approval. Sibling documents are fenced natively (`admitScript`); revisit filesystem isolation later; do not restore blanket approval.
@@ -568,7 +589,7 @@ export function admitCrossing(
       scriptReads &&
       destination.kind === "document" &&
       admitted.readConsent !== null &&
-      sameRef(admitted.readConsent, destination.ref);
+      sameRef(admitted.readConsent, destination);
     return admitPage(
       admitted.slot,
       destination,
@@ -586,7 +607,11 @@ export function admitCrossing(
         door,
         "This MCP device needs a host-approved thread that targets this exact document.",
       );
-    return { ...admitTarget(thread, destination, door), device: caller.device };
+    const lifetime = "fence" in destination ? destination : lastReadAct(caller, destination.key);
+    return {
+      ...admitTarget(thread, { kind: "document", ...lifetime }, door),
+      device: caller.device,
+    };
   }
   if (caller.kind === "service" || caller.kind === "external-mcp")
     throw refuse(
@@ -622,14 +647,23 @@ function admitTarget(
       door,
       `Refused at ${door}: this would act on your Revit session '${destination.session}', and a thread targets documents, never a session.`,
     );
-  const lifetime = destination.ref;
-  const admission = admissionOn(thread, lifetime);
-  if (admission) return { kind: "grant", thread, headRevision: admission.revision, lifetime };
+  const admission = admissionOn(thread, destination);
+  if (admission)
+    return {
+      kind: "grant",
+      thread,
+      headRevision: admission.revision,
+      lifetime: admission.lifetime,
+    };
+  const lifetime = exact(destination);
   throw refuse(
     "grant.required",
     door,
-    `Refused at ${door}: this Page or device would write document ${refText(lifetime)}, which thread ${thread} does not target. Add it to that thread's documents in the composer or bind a copy.`,
-    { remedy: "Add the document to this thread in the composer.", lifetime },
+    `Refused at ${door}: this Page or device would write document ${refText(destination)}, which thread ${thread} does not target. Add it to that thread's documents in the composer or bind a copy.`,
+    {
+      remedy: "Add the document to this thread in the composer.",
+      ...(lifetime ? { lifetime } : {}),
+    },
   );
 }
 
@@ -646,7 +680,7 @@ export function admitPage(
   destination: ExecutionTarget,
   door: string,
   reads = false,
-  pin?: { page: string; target: DocumentRef },
+  pin?: { page: string; target: DocumentActTarget },
 ): Basis | null {
   if (slot.kind === "none")
     throw refuse(
@@ -660,19 +694,20 @@ export function admitPage(
     slot.kind === "pinned" &&
     pin &&
     destination.kind === "document" &&
-    sameRef(pin.target, destination.ref)
+    sameRef(pin.target, destination)
   )
-    return { kind: "person-pin", page: pin.page, boundBy: "human", lifetime: destination.ref };
+    return { kind: "person-pin", page: pin.page, boundBy: "human", lifetime: pin.target };
   const acquired = pin ? null : acquisitionBasis(destination);
   if (acquired) return acquired;
-  const session = destination.kind === "session" ? destination.session : destination.ref.session;
-  if (slot.kind === "pinned")
+  if (slot.kind === "pinned") {
+    const lifetime = destination.kind === "document" ? exact(destination) : null;
     throw refuse(
       "grant.required",
       door,
-      `Refused at ${door}: a pinned Page writes only documents Pea acquired, and this one in session '${session}' is not one. Bind this Page to a thread that targets it.`,
-      destination.kind === "document" ? { lifetime: destination.ref } : {},
+      `Refused at ${door}: a pinned Page writes only documents Pea acquired, and ${destination.kind === "session" ? `session '${destination.session}'` : `document ${destination.key}`} is not one. Bind this Page to a thread that targets it.`,
+      lifetime ? { lifetime } : {},
     );
+  }
   return admitTarget(slot.thread, destination, door);
 }
 
@@ -683,7 +718,7 @@ export function admitPage(
  */
 const pageDoors = new WeakMap<
   Caller,
-  { slot: PageChoice; door: string; readConsent: DocumentRef | null }
+  { slot: PageChoice; door: string; readConsent: DocumentActTarget | null }
 >();
 
 /** An action owns a distinct weak capability; retiring its request still revokes direct reads. */
@@ -700,7 +735,7 @@ export function mintPageDoor(
   slot: PageChoice,
   door: string,
   humanBound: boolean,
-  target: DocumentRef | null,
+  target: DocumentActTarget | null,
 ) {
   const caller: Caller = { kind: "page", page };
   const token = randomBytes(24).toString("base64url");
@@ -780,7 +815,7 @@ export async function live(basis: Basis | null, door = "step begin"): Promise<Re
 
 /* ── Removal ──────────────────────────────────────────────────────────────────────────── */
 
-type RevokeListener = (thread: string, lifetime: DocumentRef) => void;
+type RevokeListener = (thread: string, lifetime: DocumentActTarget) => void;
 const revokeListeners = new Set<RevokeListener>();
 const pagePinRevokeListeners = new Set<(page: string) => void>();
 export function onPagePinRevoke(listener: (page: string) => void): () => void {
@@ -792,7 +827,7 @@ export function onRevoke(listener: RevokeListener): () => void {
   revokeListeners.add(listener);
   return () => void revokeListeners.delete(listener);
 }
-export function emitRevoke(thread: string, lifetime: DocumentRef) {
+export function emitRevoke(thread: string, lifetime: DocumentActTarget) {
   for (const listener of revokeListeners) listener(thread, lifetime);
 }
 /** A Page binding change fences dispatch synchronously, including an in-flight pin read. */

@@ -17,7 +17,7 @@ import { RequestIdentity } from "@pe/host-internal/request-identity";
 import type { DuctSnapshot } from "@pe/ducts-domain/types";
 import { z } from "zod";
 import { NativeReadRecorder } from "@pe/host-internal/dispatch";
-import type { RevitBridge } from "@pe/host-internal/bridge";
+import { rosterRow, type RevitBridge } from "@pe/host-internal/bridge";
 import {
   command,
   io,
@@ -29,7 +29,7 @@ import {
 import type { ActionExecution } from "@pe/host-internal/action-execution";
 import { retainedReadings } from "@pe/host-internal/retained-readings";
 import type { RunPods } from "@pe/host-internal/pod-runner";
-import type { DocumentRef, NativeProcess } from "@pe/agent-contracts";
+import type { DocumentActTarget, DocumentKey, NativeProcess } from "@pe/agent-contracts";
 import type { HomeFiles } from "@pe/host-internal/home-files";
 import { resolveCriteria } from "@pe/ducts-domain/calc/inputs";
 
@@ -45,7 +45,7 @@ export type DuctActionDependencies = {
   runPods?: RunPods;
   files: HomeFiles["Service"];
   nativeRead?: HostNativeRead["Service"];
-  projectLifetime?: (target: DocumentRef) => Promise<NativeProcess>;
+  projectLifetime?: (target: DocumentKey | DocumentActTarget) => Promise<NativeProcess>;
 };
 type ReadSnapshot = (selector: Record<string, unknown>) => Promise<DuctSnapshot>;
 type Intent = {
@@ -116,7 +116,7 @@ const prepared = z.object({
 });
 const targetOf = (ctx: CommandContext) => {
   if (ctx.admission.target.kind !== "document") throw refused("Exact document target required");
-  return ctx.admission.target.ref;
+  return ctx.admission.target.key;
 };
 type Kind = "losses" | "heal" | "assign-fan";
 /** plan seals (Read), rehearse rolls back (TransactRead, never seal authority), apply commits. */
@@ -210,7 +210,8 @@ function ductActionExecutor(
     const runPods = deps.runPods;
     if (!runPods)
       throw refused("Ducts preparation requires the host Pods runtime", "read.unavailable");
-    const process = await deps.projectLifetime(target);
+    const selection = ctx.admission.target;
+    const process = await deps.projectLifetime("fence" in selection ? selection : target);
     const doc = await ctx.selectWork(ductSystems.tool.work, raw, (_doc, cells) => ({
       edits: ductSystems.tool.work.editable,
       facts: [["workingPhase"]],
@@ -261,7 +262,7 @@ function ductActionExecutor(
           expected: true as const,
         },
       ],
-      effects: phase === "apply" ? [{ kind: "document" as const, ref: target }] : [],
+      effects: phase === "apply" ? [{ kind: "document" as const, key: target }] : [],
       prepare: Effect.fn("Ducts.prepare")(function* () {
         const recorder = yield* NativeReadRecorder;
         const ductsScope = doc.writeIntent.edit?.value;
@@ -274,9 +275,7 @@ function ductActionExecutor(
         };
         // 2b's refusal-aware layer over the owner-keyed firm file (the Pod firm door reads the same file).
         // The plan prices under the same tiers the sheet labels: the target model's project home, then the firm file.
-        const pointer = (yield* bridge.list)
-          .flatMap((session) => session.state?.openDocuments ?? [])
-          .find((open) => open.openId === target.openId)?.projectHome;
+        const pointer = rosterRow(yield* bridge.list, target)?.document.projectHome;
         const settings = readSettingTiers("ducts", pointer);
         const firm = firmLayer(
           resolveFirm(yield* deps.files.firm("ducts"), ductsFirmSchema, {}),
@@ -379,7 +378,7 @@ function ductActionExecutor(
         "native",
         key,
         input,
-        (id) => nativeStep(bridge, { ...target, act: actFor(ctx, key) }, key, input, id),
+        (id) => nativeStep(bridge, { key: target, act: actFor(ctx, key) }, key, input, id),
         { process: p.process as import("@pe/agent-contracts").NativeProcess },
       );
       // Retain the review and its read evidence. A refusal blocks the whole intent at the write boundary;
@@ -404,7 +403,6 @@ function ductActionExecutor(
         value,
         derivedRequest: p.input,
         ...(p.claim ? { claim: p.claim } : {}),
-        target: { session: target.session, document: null },
       };
     });
   return command(ductCommands[key], prepared, {
@@ -438,9 +436,11 @@ export const ductsRefresh: CommandBody = (bridge) =>
       return { effects: [] };
     },
     run: (ctx) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const target = targetOf(ctx);
-        retainedReadings(bridge).refresh(target);
+        // A refresh also retires the session-scoped bodies of the session that holds the document.
+        const session = rosterRow(yield* bridge.list, target)?.sessionId;
+        retainedReadings(bridge).refresh({ key: target, session });
         return { target, refreshed: true };
       }),
   });

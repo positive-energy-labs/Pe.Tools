@@ -69,7 +69,12 @@ test("one codec round-trips every key kind, placement and sub (ADR 0035 rule 2)"
 });
 
 test("every door refuses a document mark, a free-string sub, an unknown kind and a non-canonical spelling", () => {
-  const mark = { session: "s1", openId: "open-7", observedSince: 1, changedAt: 2 };
+  const mark = {
+    key: "project:file:c:/fixtures/f.rvt",
+    fence: { incarnationId: "s1", openId: "open-7", keyEpoch: 0 },
+    observedSince: 1,
+    changedAt: 2,
+  };
   expect(
     encode({ keyKind: "UniqueId", key: unique("aaaa-1"), documentMark: mark } as never),
   ).toMatchObject({ ok: false, code: "document-mark" });

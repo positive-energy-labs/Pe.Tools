@@ -108,8 +108,8 @@ const testScoped = <S, E>(layer: Layer.Layer<S, E>) => {
 type BridgeFixture = RevitBridge["Service"];
 type InvokeFixture = BridgeFixture["invoke"];
 type InvokeResult = Effect.Success<ReturnType<InvokeFixture>>;
-type FixtureTarget = Omit<InvokeResult["target"], "documentKey"> &
-  Partial<Pick<InvokeResult["target"], "documentKey">>;
+type FixtureTarget = Omit<InvokeResult["target"], "documentKey" | "ranOn"> &
+  Partial<Pick<InvokeResult["target"], "documentKey" | "ranOn">>;
 export const detachedBridge = ({
   invoke,
   ...overrides
@@ -131,7 +131,11 @@ export const detachedBridge = ({
                 invoke(...args).pipe(
                   Effect.map(({ value, target }) => ({
                     value,
-                    target: { ...target, documentKey: target.documentKey ?? null },
+                    target: {
+                      ...target,
+                      documentKey: target.documentKey ?? null,
+                      ranOn: target.ranOn ?? null,
+                    },
                   })),
                 ),
             }
@@ -166,7 +170,12 @@ export const sessionView = ({
   ...view
 }: Omit<BridgeSessionView, "state"> & {
   state?: Partial<Omit<BridgeStateSnapshot, "openDocuments">> & {
-    openDocuments: readonly (Partial<DocumentView> & { openId: string })[];
+    // A fixture document names its own stable key (or the address that stands as one); nothing
+    // derives a key from the session or the open lifetime, so a simulated reopen keeps the key.
+    openDocuments: readonly (Partial<DocumentView> & { openId: string } & (
+        | { key: DocumentView["key"] }
+        | { address: string }
+      ))[];
   };
 }): BridgeSessionView => ({
   ...view,
@@ -179,10 +188,10 @@ export const sessionView = ({
       isFamilyDocument: false,
       isActive: false,
       projectHome: null,
-      key: fixtureDocumentKey(
-        document.address ?? { session: view.sessionId ?? undefined, openId: document.openId },
-      ),
-      fence: fixtureFence({ session: view.sessionId ?? undefined, openId: document.openId }),
+      ...("address" in document && document.address
+        ? { key: fixtureDocumentKey(document.address) }
+        : {}),
+      fence: fixtureFence({ openId: document.openId }),
       ...document,
     })),
   },

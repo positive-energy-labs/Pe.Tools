@@ -5,9 +5,9 @@ import { Effect, Schema } from "effect";
 import type { SessionObservation } from "../vendor/generated/pe-revit-contract.ts";
 import type { HostLane } from "../service-identity.ts";
 
-export const HOST_CONTRACT_VERSION = 55 as const;
-// 26: SDK keys, exact act fences and ordered lineage accompany the document roster.
-export const BRIDGE_CONTRACT_VERSION = 26 as const;
+export const HOST_CONTRACT_VERSION = 57 as const;
+// 27: document requests, replies and invalidations carry keys.
+export const BRIDGE_CONTRACT_VERSION = 27 as const;
 /** Snapshot marker: every listed openId is the SDK's id for that open lifetime. Absent = no join. */
 export const DOCUMENT_IDENTITY_AUTHORITY = "sdk-open-v1" as const;
 export type DocumentIdentityAuthority = typeof DOCUMENT_IDENTITY_AUTHORITY;
@@ -16,7 +16,6 @@ export const HOST_RPC_SDK_SESSION_HEADER = "x-pe-sdk-session" as const;
 /** Private exact attachment identity; never an SDK name or selector language. */
 export const HOST_RPC_BRIDGE_SESSION_HEADER = "x-pe-bridge-session-id" as const;
 export const HOST_RPC_DOCUMENT_KEY_HEADER = "x-pe-document-key" as const;
-export const HOST_RPC_DOCUMENT_HEADER = "x-pe-open-document-id" as const;
 
 /** Same process incarnation across bridge reconnects and SDK census observations. */
 export async function computeBridgeSessionId(registration: {
@@ -221,7 +220,6 @@ export type BridgeRegistrationRequest = Schema.Schema.Type<typeof bridgeRegistra
 
 export const bridgeRequestSchema = Schema.Struct({
   derivedCommand: nullableString,
-  openDocumentId: nullableString,
   operationKey: Schema.String,
   payloadJson: Schema.String,
   requestId: Schema.String,
@@ -231,7 +229,8 @@ export const bridgeRequestSchema = Schema.Struct({
 export type BridgeRequest = Schema.Schema.Type<typeof bridgeRequestSchema>;
 
 export const bridgeResponseSchema = Schema.Struct({
-  openDocumentId: nullableString,
+  resolvedDocumentKey: Schema.NullOr(Schema.String),
+  resolvedFence: Schema.NullOr(bridgeOpenFenceSchema),
   errorMessage: nullableString,
   issues: Schema.optional(Schema.NullOr(Schema.Array(validationIssueSchema))),
   metrics: performanceMetricsSchema,

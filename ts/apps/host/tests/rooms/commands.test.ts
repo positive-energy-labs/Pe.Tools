@@ -124,7 +124,7 @@ test("JZ recorded bridge rejects obsolete native DTOs behind actual Adopt admiss
       const response = await post({
         id,
         key: command,
-        target: { kind: "document", ref: socket.target, ...selectedAct },
+        target: { kind: "document", ...selectedAct },
         input,
       });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -208,7 +208,8 @@ test.each([
     native.reportTrackedRooms(recordedRoomWrites.map(({ uniqueId }) => uniqueId));
     const socket = await native.connect();
     const { calls } = native;
-    const ref = socket.target;
+    const ref = socket.target.key;
+    const act = { key: ref, fence: socket.target.fence };
     const path = address("C:/model.rvt");
     const { bridge, journal } = native;
     const runs = testRegistry();
@@ -262,7 +263,7 @@ test.each([
       const response = await post({
         id,
         key,
-        target: { kind: "document", ref, ...selectedAct },
+        target: { kind: "document", ...selectedAct },
         input,
       });
       expect([200, 202], await response.clone().text()).toContain(response.status);
@@ -295,7 +296,7 @@ test.each([
             ref,
             Effect.succeed({
               capture: {
-                provenance: { kind: "live" as const, target: ref },
+                provenance: { kind: "live" as const, target: act },
                 capturedAt: snapshot.reading.observedAt,
                 snapshot,
               },

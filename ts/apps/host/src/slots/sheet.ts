@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { z } from "zod";
-import { nativeProcessSchema } from "@pe/agent-contracts";
+import { documentKeySchema, nativeProcessSchema } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
 import { SHEET_COMMANDS, schemaOfData, type SheetSlotData } from "@pe/agent-contracts/slots";
 import {
@@ -121,7 +121,7 @@ const planEdit = (write: SheetWrite): Edit => ({
 
 const prepared = z.object({
   process: nativeProcessSchema,
-  target: z.object({ session: z.string(), openId: z.string() }),
+  target: documentKeySchema,
   writes: z.array(z.unknown()),
   request: z.unknown(),
   before: z.unknown(),
@@ -137,19 +137,23 @@ function parameterExecutor(
     seal: (p) => ({ request: p.request, evidence: { before: p.before } }),
     bind: async (ctx) => {
       if (ctx.admission.target.kind !== "document") throw refused("Exact document required");
-      const { ref: target, key: documentKey } = ctx.admission.target;
-      if (!documentKey) throw refused("Exact document key required", "missing");
+      const selection = ctx.admission.target;
+      const target = ctx.admission.target.key;
       const { work, doc } = sheetInput.parse(ctx.admission.input);
       const sheet = deps.workspace?.sheet(work.key.route);
       if (!sheet)
         throw refused(`Route ${work.key.route} declares no sheet slot`, "sheet.undeclared");
       return {
-        effects: [{ kind: "document", ref: target }],
+        effects: [{ kind: "document", key: target }],
         prepare: Effect.fn("Sheet.prepare")(function* () {
           const writes = sheetWrites(sheet, doc);
           if (!writes.length)
             throw refused("Nothing to write: stage a parameter cell first", "sheet.empty");
-          const reader = yield* projectReader(bridge, target, deps, documentKey);
+          const reader = yield* projectReader(
+            bridge,
+            "fence" in selection ? selection : target,
+            deps,
+          );
           const read = (yield* reader.read(PLAN_LEAF, { edits: writes.map(planEdit) })) as PlanData;
           const refusals = read.results.filter((r) => !r.ok);
           if (refusals.length)
@@ -189,7 +193,13 @@ function parameterExecutor(
         APPLY_LEAF,
         request,
         (id) =>
-          nativeStep(bridge, { ...target, act: actFor(ctx, APPLY_LEAF) }, APPLY_LEAF, request, id),
+          nativeStep(
+            bridge,
+            { key: target, act: actFor(ctx, APPLY_LEAF) },
+            APPLY_LEAF,
+            request,
+            id,
+          ),
         { process: execution.prepared.process },
       );
     },

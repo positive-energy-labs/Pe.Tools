@@ -2,11 +2,16 @@ import { expect, test } from "vite-plus/test";
 import { createInstruments } from "../../../../examples/pods/snowdon-circuits/pages/tour/instruments.mjs";
 import { initialCircuitState } from "../../../../examples/pods/snowdon-circuits/pages/tour/circuits.mjs";
 
+const target = { key: "chadds-copy", title: "Chadds copy" };
+const expectedDocument = {
+  key: target.key,
+  fence: { incarnationId: "test", openId: "copy", keyEpoch: 0 },
+};
+
 function calcBreakdown(refusal?: string) {
   const slots: any[] = [];
   let cursor = 0;
   const calls: any[] = [];
-  const target = { session: "test", openId: "copy", title: "Chadds copy" };
   const React = {
     createElement: (type: any, props: any, ...children: any[]) => ({
       type,
@@ -37,8 +42,10 @@ function calcBreakdown(refusal?: string) {
       fire: async (event: any) => calls.push(event),
     }),
     target: async () => target,
-    read: async (key: string, input: unknown) => {
-      calls.push({ key, input });
+    documentAct: async () => expectedDocument,
+    sameDocumentAct: (a: unknown, b: unknown) => a === b,
+    read: async (key: string, input: unknown, act: unknown) => {
+      calls.push({ key, input, act });
       if (refusal) throw Error(refusal);
       return { entries: [] };
     },
@@ -73,8 +80,12 @@ test("circuit reads require panel names and send only that scope to the roster",
   expect(page.calls[0]).toEqual({
     key: "revit.catalog.electrical-circuits.roster",
     input: { filter: { panelNames: ["C6P", "C7P"] } },
+    act: expectedDocument,
   });
-  expect(page.calls[1]).toMatchObject({ type: "reading", reading: { panelNames: ["C6P", "C7P"] } });
+  expect(page.calls[1]).toMatchObject({
+    type: "reading",
+    reading: { panelNames: ["C6P", "C7P"], act: expectedDocument },
+  });
 });
 
 test("a circuit read displays the host refusal verbatim and publishes no reading", async () => {

@@ -1,10 +1,10 @@
+import { fixtureFence } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { Context, Effect, Layer } from "effect";
 import { expect, test } from "vite-plus/test";
 import { detachedBridge, sessionView, effectTest } from "./effect-test.ts";
-import { SdkSession, SdkDriver, readSessionScope } from "../src/sdk-session.ts";
+import { SdkSession, SdkDriver, readSessionScope, sdkSession } from "../src/sdk-session.ts";
 import {
   HOST_RPC_SDK_SESSION_HEADER,
-  HOST_RPC_DOCUMENT_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
 } from "@pe/host-contracts/operation-types";
 import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
@@ -17,9 +17,9 @@ test("the public session header decodes exact identity without a private broker 
   expect(
     readSessionScope({
       [HOST_RPC_SDK_SESSION_HEADER]: JSON.stringify(exact),
-      [HOST_RPC_DOCUMENT_HEADER]: "open",
+      [HOST_RPC_DOCUMENT_KEY_HEADER]: "open",
     }),
-  ).toEqual({ session: exact, openDocumentId: "open" });
+  ).toEqual({ session: exact, documentKey: "open" });
   expect(() =>
     readSessionScope({
       [HOST_RPC_SDK_SESSION_HEADER]: JSON.stringify({ ...exact, id: "mixed-selector" }),
@@ -27,12 +27,54 @@ test("the public session header decodes exact identity without a private broker 
   ).toThrow();
 });
 
-test("the document read header carries the opaque key once and excludes a lifetime", () => {
+test("the document read header carries the opaque key", () => {
   const key = "project:file:c:/models/A %2B+#.rvt";
   const header = { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(key) };
   expect(readSessionScope(header)).toEqual({ documentKey: key });
-  expect(() => readSessionScope({ ...header, [HOST_RPC_DOCUMENT_HEADER]: "old" })).toThrow();
 });
+
+effectTest("exact SDK preparation uses the admitted row despite a lagging local duplicate", () =>
+  Effect.gen(function* () {
+    const documentKey = "project:file:c:/models/admitted.rvt";
+    const documentFence = fixtureFence({ openId: "admitted" });
+    const startedAt = 1000;
+    const bridge = {
+      list: Effect.succeed([
+        sessionView({
+          ...hostOwnership,
+          connected: true,
+          sessionId: "attachment",
+          processId: process.pid,
+          processStartUtcUnixMs: startedAt,
+          state: {
+            openDocuments: [
+              { key: documentKey, openId: "lagging" },
+              { key: documentKey, openId: "admitted" },
+            ],
+          },
+        }),
+      ]),
+    };
+    const result = yield* sdkSession(bridge, { documentKey, documentFence }, async () =>
+      replay("doc-list", {
+        result: { documents: [] },
+        resolved: {
+          payload: hostOwnership.lane === "dev" ? "checkout" : "installed",
+          sourceRoot: hostOwnership.sourceRoot,
+          installedRoot: hostOwnership.installedRoot,
+          pid: process.pid,
+          processStartUtc: new Date(startedAt).toISOString(),
+          id: null,
+          how: null,
+          buildStamp: null,
+          observedAtUtc: new Date(startedAt).toISOString(),
+          origin: null,
+        },
+      }),
+    );
+    expect(result.document).toEqual({ key: documentKey, fence: documentFence });
+  }),
+);
 
 effectTest(
   "scoped SDK cache invalidates on bridge changes and never falls back across incarnations or owners",
@@ -110,7 +152,7 @@ effectTest(
         ),
       );
       const sdk = Context.get(services, SdkSession);
-      const scope = { bridgeSessionId: "attachment", openDocumentId: "open" };
+      const scope = { bridgeSessionId: "attachment", documentKey };
       const resolve = sdk
         .resolve(scope)
         .pipe(
@@ -138,7 +180,10 @@ effectTest(
       if (raced._tag === "Failure")
         expect(raced.failure.message).toContain("SDK attachment changed during resolution");
       expect(calls).toBe(6);
-      const closed = { bridgeSessionId: "attachment", openDocumentId: "closed" };
+      const closed = {
+        bridgeSessionId: "attachment",
+        documentKey: "project:file:c:/models/closed.rvt",
+      };
       const closedRead = sdk
         .resolve(closed)
         .pipe(
@@ -161,7 +206,7 @@ effectTest(
           session: "sdk-session",
           processIncarnation: { pid: process.pid, startedAt: 2000 },
         },
-        openDocumentId: "open",
+        documentKey,
       };
       const exactRead = (scope: typeof exact) =>
         sdk
@@ -187,7 +232,9 @@ effectTest(
       expect(calls).toBe(beforeStale);
       duplicate = false;
       expect(
-        (yield* exactRead({ ...exact, openDocumentId: "closed" }).pipe(Effect.result))._tag,
+        (yield* exactRead({ ...exact, documentKey: "project:file:c:/models/closed.rvt" }).pipe(
+          Effect.result,
+        ))._tag,
       ).toBe("Failure");
 
       const keyed = { documentKey };
@@ -199,10 +246,17 @@ effectTest(
             admittedRequestIdentity({ kind: "anonymous" }, keyed),
           ),
         );
-      expect((yield* readByKey).openDocumentLifetime).toEqual({ openId: "open" });
+      // The key outlives the open: the same key resolves the reopened lifetime under a new fence.
+      expect((yield* readByKey).openDocumentLifetime).toEqual({
+        key: documentKey,
+        fence: fixtureFence({ openId: "open" }),
+      });
       lifetime = "reopened";
       changed?.();
-      expect((yield* readByKey).openDocumentLifetime).toEqual({ openId: "reopened" });
+      expect((yield* readByKey).openDocumentLifetime).toEqual({
+        key: documentKey,
+        fence: fixtureFence({ openId: "reopened" }),
+      });
       duplicate = true;
       const ambiguous = yield* readByKey.pipe(Effect.result);
       expect(ambiguous).toMatchObject({ _tag: "Failure", failure: { message: "ambiguous" } });

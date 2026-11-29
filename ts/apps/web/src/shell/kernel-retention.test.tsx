@@ -35,8 +35,8 @@ test("target reads outside the shell wait for frame custody", () => {
 });
 
 test("a hosted Place owns its lease and a fixture router address inherits its lease", async () => {
-  const ref = { session: "primary", openId: "document" };
-  const key = fixtureDocumentKey(ref);
+  const ref = fixtureDocumentKey("primary/document");
+  const key = ref;
   const hosted = hostedRouteAddress(rooms, { thread: "caller", target: key, visible: true });
   const history = createMemoryEntryHistory({ initialEntries: ["/?outside=1"] });
   const outside = admittedRouterAddress(history);
@@ -89,11 +89,10 @@ test("a hosted Place owns its lease and a fixture router address inherits its le
         target: fenced
           ? {
               kind: "document",
-              ref,
               key,
-              fence: { incarnationId: ref.session, openId: ref.openId, keyEpoch: 0 },
+              fence: { incarnationId: "primary", openId: "document", keyEpoch: 0 },
             }
-          : { kind: "document", ref },
+          : { kind: "document", key },
       }),
       {
         live: true,
@@ -126,7 +125,7 @@ test.each(["families", "fans", "duct-systems"])(
       subject: JSON.stringify({ kind: "ids", ids: ["one"] }),
       selected: JSON.stringify([{ kind: "item", id: "one" }]),
       pose: JSON.stringify({ x: 21, y: 34 }),
-      target: fixtureDocumentKey({ session: "primary", openId: "document" }),
+      target: fixtureDocumentKey("primary/document"),
     });
     const path = `/${route}`;
     const tab = {

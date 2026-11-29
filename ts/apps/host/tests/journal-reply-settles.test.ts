@@ -1,3 +1,5 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
 import { selectedAct } from "./bridge-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { readFile, rm, writeFile } from "node:fs/promises";
@@ -257,7 +259,6 @@ test("C: an SDK answer without a recorded retirement decision preserves staged W
 test("P0-15: a restored fenced human write never re-enters, so it is never refused missing", async () => {
   const document = {
     kind: "document",
-    ref: { session: "S", openId: "selected-open" },
     ...selectedAct,
   };
   const acts: unknown[] = [];
@@ -430,6 +431,32 @@ test("G: the recovery adapter applies the live script check: an ok op whose scri
   }
 });
 
+test("reconnect recovers a lost receipt after its document leaves the roster", async () => {
+  const process = {
+    pid: 42,
+    processStartUtc: "2026-11-17T20:00:00.000Z",
+    executable: "C:/Revit.exe",
+  };
+  const f = await journalWith(
+    { ...lost({ process }), target: { kind: "document", ...selectedAct } },
+    (asked) => ({ ...asked, state: "failed", status: 409, error: "Document closed" }),
+  );
+  try {
+    const session = async (processId: number) =>
+      (await computeBridgeSessionId({
+        processId,
+        processStartUtcUnixMs: Date.parse(process.processStartUtc),
+      }))!;
+    await f.journal.reconcile(await session(43));
+    expect(f.recover).not.toHaveBeenCalled();
+    await f.journal.reconcile(await session(process.pid));
+    expect(f.recover).toHaveBeenCalledTimes(1);
+    expect((await f.journal.list(undefined, "a1"))[0]?.steps[0]).toMatchObject({ state: "failed" });
+  } finally {
+    await f.dispose();
+  }
+});
+
 test("H: a lost-reply script answered at boot settles incomplete once; a connect neither re-runs nor re-reads it", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-reply-boot-"));
   const recordings = ["retained-script-Succeeded", "retained-host-ops-catalog"] as const;
@@ -439,7 +466,7 @@ test("H: a lost-reply script answered at boot settles incomplete once; a connect
   const response = await before.actions()({
     id: "script",
     key: "scripting.execute",
-    target: { kind: "document", ref: socket.target, ...selectedAct },
+    target: { kind: "document", ...selectedAct },
     input: { scriptContent: "WriteLine(1);" },
   });
   expect(response.status, await response.clone().text()).toBeLessThan(400);

@@ -110,7 +110,7 @@ test("the no-owner document head reads and steps the same host document scope", 
   const document = {
     binding: "document",
     route: "chat",
-    target: fixtureDocumentKey({ session: "proof", openId: "document" }),
+    target: fixtureDocumentKey("proof/document"),
   } as const;
   const expected = { work: { ...document, route: "pumps" }, revision: 1, label: "Pumps" };
   const response = vi.fn(async (name: string, _input: unknown) =>

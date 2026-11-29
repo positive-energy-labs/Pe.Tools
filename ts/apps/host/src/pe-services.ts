@@ -17,6 +17,7 @@ import type { Receipt } from "@pe/agent-contracts";
 import {
   addressSchema,
   discoveryMachine,
+  documentActTargetSchema,
   documentKeySchema,
   putTargetSchema,
 } from "@pe/agent-contracts";
@@ -141,8 +142,10 @@ function* hostPeRoutes(
               return doc.key === request.key
                 ? [
                     {
-                      ref: { session: sessionId, openId: doc.openId },
                       address,
+                      lifetime:
+                        documentActTargetSchema.safeParse({ key: doc.key, fence: doc.fence })
+                          .data ?? null,
                       key: documentKeySchema.safeParse(doc.key).data ?? null,
                       name: doc.title,
                     },
@@ -240,13 +243,21 @@ function* hostPeRoutes(
       const sessions = await runCallback(bridge.list);
       return sessions.flatMap(({ connected, sessionId, state }) =>
         connected && sessionId
-          ? (state?.openDocuments ?? []).map((document) => ({
-              session: sessionId,
-              openId: document.openId,
-              address: document.address ?? null,
-              key: documentKeySchema.safeParse(document.key).data ?? null,
-              projectHome: document.projectHome ?? null,
-            }))
+          ? (state?.openDocuments ?? []).flatMap((document) => {
+              // A roster row without its key names no document a Work or a read can go by.
+              const key = documentKeySchema.safeParse(document.key).data;
+              return key
+                ? [
+                    {
+                      key,
+                      session: sessionId,
+                      fence: document.fence ?? null,
+                      address: document.address ?? null,
+                      projectHome: document.projectHome ?? null,
+                    },
+                  ]
+                : [];
+            })
           : [],
       );
     },
@@ -555,9 +566,14 @@ function* hostPeRoutes(
       sessions.readTurnElementNames(request, (operation, input, ref) => {
         if (!bridge) return Promise.reject(new Error("No Revit bridge is available"));
         return runCallback(
-          bridge.invoke(operation, input, null, ref.session, ref.openId, undefined, {
-            kind: "unkeyed",
-          }),
+          bridge.invoke(
+            operation,
+            input,
+            null,
+            undefined,
+            { kind: "key", key: ref.key },
+            undefined,
+          ),
         );
       }),
     navigation: navigationSources,

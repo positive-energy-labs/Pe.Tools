@@ -11,6 +11,8 @@ const response = (requestId: string) =>
   JSON.stringify({
     kind: "Response",
     response: {
+      resolvedDocumentKey: null,
+      resolvedFence: null,
       requestId,
       ok: true,
       statusCode: 200,
@@ -36,7 +38,7 @@ const connected = Effect.gen(function* () {
   );
   // One request, sent and answered: the host has read its reply and released it.
   const running = yield* Effect.forkScoped(
-    bridge.invoke("test.write", {}, null, target.session, null, "write-1", { kind: "unkeyed" }),
+    bridge.invoke("test.write", {}, null, target.session, { kind: "none" }, "write-1"),
   );
   const sent: BridgeFrame = yield* Queue.take(outgoing);
   yield* Queue.offer(incoming, response(sent.request!.requestId));
@@ -55,9 +57,8 @@ effectTest(
           { requestId: "write-1" },
           null,
           undefined,
+          { kind: "active" },
           undefined,
-          undefined,
-          { kind: "unkeyed" },
         ),
       );
       expect(Exit.isSuccess(exit) ? undefined : String(Cause.squash(exit.cause))).toBeUndefined();
@@ -80,9 +81,8 @@ effectTest("the same Stop with the bridge gone still says no Revit session is co
         { requestId: "write-1" },
         null,
         undefined,
+        { kind: "active" },
         undefined,
-        undefined,
-        { kind: "unkeyed" },
       ),
     );
     expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toMatch(

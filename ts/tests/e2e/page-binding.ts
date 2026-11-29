@@ -4,14 +4,11 @@ import type { Page } from "./cdp.ts";
 export function documentTarget(raw: string | undefined, session: string | undefined) {
   const target = JSON.parse(raw || "null");
   assert.ok(
-    session &&
-      target?.kind === "document" &&
-      target.ref?.session === session &&
-      typeof target.ref.openId === "string" &&
-      target.ref.openId.length,
-    "PRECONDITION: explicit document target and matching session required",
+    session && target?.kind === "document" && typeof target.key === "string" && target.key.length,
+    "PRECONDITION: explicit document target and session required",
   );
-  return target.ref as { session: string; openId: string };
+  // The target names the document by key; the session is the operator's own claim about where.
+  return { session, key: target.key } as { session: string; key: string };
 }
 
 /** Fixture linkage is opt-in and refuses any real document target. */
@@ -41,7 +38,7 @@ export async function assertPageBinding(
         .filter((e) => [...e.querySelectorAll("[data-list-trigger]")].some(visible))
         .map((e) => ({
           session: e.getAttribute("data-bound-session"),
-          openId: e.getAttribute("data-bound-document"),
+          key: e.getAttribute("data-bound-document"),
         })),
     };
   });
@@ -49,6 +46,6 @@ export async function assertPageBinding(
   assert.deepEqual(
     state.bindings,
     [target],
-    "PRECONDITION: rendered document binding must match target session and openId",
+    "PRECONDITION: rendered document binding must match target session and key",
   );
 }

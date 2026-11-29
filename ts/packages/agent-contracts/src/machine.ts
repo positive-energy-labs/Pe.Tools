@@ -5,7 +5,7 @@ import type { NativeNotice } from "@pe/host-contracts/native-adapter";
 import type { UpdateBlocker, UpdatePlan, UpdateRevit } from "@pe/host-contracts/pe-revit-contract";
 import type { DiscoveryMachine } from "./discovery-machine.ts";
 import { documentKeySchema, documentLineageEventSchema, openFenceSchema } from "./document-key.ts";
-import { addressSchema, documentRefSchema, type TargetInventory } from "./target.ts";
+import { addressSchema, type TargetInventory } from "./target.ts";
 
 /** Last confirmed data lives in the field; a failed attempt changes only this evidence. */
 export const machineLegSchema = z
@@ -63,20 +63,19 @@ export const machineAccessSchema = z
     z.object({ kind: z.literal("target"), thread: z.string(), label: z.string() }),
   ])
   .readonly();
-/** Defer the shared ref schema while target discovery loads the Machine contract. */
+/** One roster row: the session that reported it and the open lifetime it minted. */
 export const machineAttachmentDocumentSchema = z
-  .intersection(
-    z.lazy(() => documentRefSchema),
-    z.object({
-      title: z.string(),
-      key: documentKeySchema.nullable().optional(),
-      fence: openFenceSchema.nullable(),
-      address: z.string().nullable(),
-      isFamilyDocument: z.boolean(),
-      isActive: z.boolean(),
-      access: machineAccessSchema,
-    }),
-  )
+  .object({
+    session: z.string().min(1),
+    openId: z.string().min(1),
+    title: z.string(),
+    key: documentKeySchema.nullable().optional(),
+    fence: openFenceSchema.nullable(),
+    address: z.string().nullable(),
+    isFamilyDocument: z.boolean(),
+    isActive: z.boolean(),
+    access: machineAccessSchema,
+  })
   .readonly();
 /** Product socket evidence, not SDK custody. */
 export const machineAttachmentSchema = z

@@ -16,12 +16,12 @@ export const host = implement(product, {
       request.selector.kind === "roster"
         ? ctx.native("ducts.snapshot.roster", {
             role: "acquire",
-            target: { kind: "document", ref: target },
+            target: { kind: "document", key: target },
             request,
           })
         : ctx.native("ducts.snapshot.walk", {
             role: "acquire",
-            target: { kind: "document", ref: target },
+            target: { kind: "document", key: target },
             request,
           }),
     tables: (ctx, { session, ids }) =>

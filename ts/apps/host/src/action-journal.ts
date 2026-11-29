@@ -199,7 +199,8 @@ import {
   type ActionStep,
   type Basis,
   type Caller,
-  type DocumentRef,
+  type DocumentKey,
+  sameOpenFence,
   type ActionReceipt,
   type ExecutableActionReceipt,
   receiptSchema,
@@ -227,6 +228,7 @@ import {
   readsOnly,
 } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
+import { computeBridgeSessionId } from "@pe/host-contracts/contracts";
 
 /** Who crossed and why it was admitted: host-minted, stamped on the receipt beside the admission. */
 export type Crossing = {
@@ -256,12 +258,21 @@ const undispatched = (steps: readonly ActionStep[]) =>
  */
 const unanswered = (step: ActionStep) =>
   step.state === "unknown" || (step.transport === "bridge" && step.bridgeReply !== "touched");
-const targetSession = (target: ActionReceipt["target"]) =>
-  target.kind === "document"
-    ? target.ref.session
-    : target.kind === "session"
-      ? target.session
-      : undefined;
+/** A connect may recover a receipt even when its document has closed or changed keys. */
+async function targetsSession(row: ActionReceipt, session: string) {
+  if (row.target.kind === "session" && row.target.session === session) return true;
+  for (const { process } of row.steps) {
+    if (
+      process &&
+      (await computeBridgeSessionId({
+        processId: process.pid,
+        processStartUtcUnixMs: Date.parse(process.processStartUtc),
+      })) === session
+    )
+      return true;
+  }
+  return false;
+}
 /** Only native terminal evidence can clear a possible document write. */
 const effected = (step: ActionStep) =>
   step.kind !== "publication" &&
@@ -357,8 +368,13 @@ const pathInside = (root: string, path: string) => {
 const effectsOverlap = (a: ActionReceipt["effects"], b: ActionReceipt["effects"]) =>
   a.some((x) =>
     b.some((y) => {
-      if (x.kind === "document" && y.kind === "session") return x.ref.session === y.session;
-      if (x.kind === "session" && y.kind === "document") return x.session === y.ref.session;
+      // ponytail: a document effect names no session (ADR 0060), so a session act waits behind every
+      // running document act. Join the roster here if two Revits ever need to run them side by side.
+      if (
+        (x.kind === "document" && y.kind === "session") ||
+        (x.kind === "session" && y.kind === "document")
+      )
+        return true;
       if (x.kind === "member" && y.kind === "member" && x.pod === y.pod && x.path === y.path)
         return true;
       const xPath =
@@ -405,7 +421,7 @@ const ownerIdentity = (row: ActionReceipt, parent?: string): RequestIdentityData
   const identity = admittedRequestIdentity(
     row.caller,
     row.target.kind === "document"
-      ? { bridgeSessionId: row.target.ref.session, openDocumentId: row.target.ref.openId }
+      ? { documentKey: row.target.key }
       : row.target.kind === "session"
         ? { bridgeSessionId: row.target.session }
         : {},
@@ -968,7 +984,11 @@ export class ActionJournal implements ReceiptReader {
       return { kind: "cancelled", message: messageOf(error) };
     }
     try {
-      validateFootprintCaller(this.activeCallers.get(row.id) ?? row.caller, row.effects);
+      validateFootprintCaller(
+        this.activeCallers.get(row.id) ?? row.caller,
+        row.effects,
+        row.target,
+      );
     } catch (error) {
       return { kind: "refused", message: messageOf(error) };
     }
@@ -976,7 +996,7 @@ export class ActionJournal implements ReceiptReader {
     return dead ? { kind: "refused", message: dead.message } : null;
   }
 
-  async list(target?: DocumentRef, id?: string): Promise<ActionReceipt[]> {
+  async list(target?: DocumentKey, id?: string): Promise<ActionReceipt[]> {
     await this.loadOnce();
     // Rows enter this map after durable append. Readers need the committed snapshot, not the
     // writer's tail: a binder may read Machine, whose acquisition census reads this journal.
@@ -985,15 +1005,14 @@ export class ActionJournal implements ReceiptReader {
       [...rows].filter(
         (row) =>
           (!target ||
-            (row.target.kind === "document" &&
-              row.target.ref.session === target.session &&
-              row.target.ref.openId === target.openId)) &&
+            // A receipt is matched by key: it still answers after a close, a reopen or a restart.
+            (row.target.kind === "document" && row.target.key === target)) &&
           (!id || row.id === id),
       ),
     );
   }
   observe(
-    target: DocumentRef | undefined,
+    target: DocumentKey | undefined,
     id: string | undefined,
     listener: (value: DemandValue<ActionReceipt[]>) => void,
   ): () => void {
@@ -1175,7 +1194,7 @@ export class ActionJournal implements ReceiptReader {
       );
     return false;
   }
-  async readFor(caller: Caller, target?: DocumentRef, id?: string): Promise<ActionReceipt[]> {
+  async readFor(caller: Caller, target?: DocumentKey, id?: string): Promise<ActionReceipt[]> {
     if (caller.kind === "anonymous" || caller.kind === "service")
       throw new Refused({
         code: "context.missing",
@@ -1227,12 +1246,23 @@ export class ActionJournal implements ReceiptReader {
       act: () => {
         if (admission.target.kind !== "document")
           throw refused("A native document step needs an exact document target", "missing");
-        return (act ??= writeAct(
+        if (act) return act;
+        const candidate = writeAct(
           crossing.caller,
           admission.target,
           readsOnly(admission.key, admission.input),
-          documentKeySchema.safeParse(located.documentKey).data ?? null,
-        ));
+        );
+        const basis = crossing.basis;
+        if (
+          basis?.kind === "grant" &&
+          (candidate.key !== basis.lifetime.key ||
+            !sameOpenFence(candidate.fence, basis.lifetime.fence))
+        )
+          throw refused(
+            "The document read does not match the granted open lifetime",
+            "stale-fence",
+          );
+        return (act = candidate);
       },
       get work() {
         if (!workspace || !owner) throw refused("Work is unavailable", "work.unavailable");
@@ -1343,7 +1373,11 @@ export class ActionJournal implements ReceiptReader {
       throw new CommandRejected({ kind: "trust", code: dead.refusal.code, message: dead.message });
     try {
       // Parsing validates portable receipt data but clones away the Page's weak capability.
-      validateFootprintCaller(this.activeCallers.get(row.id) ?? retained.caller, row.effects);
+      validateFootprintCaller(
+        this.activeCallers.get(row.id) ?? retained.caller,
+        row.effects,
+        row.target,
+      );
     } catch (error) {
       if (!(error instanceof Refused) || moment === "admit") throw error;
       throw new CommandRejected({
@@ -1408,11 +1442,9 @@ export class ActionJournal implements ReceiptReader {
               step.kind === "native" &&
               step.dispatchedAt &&
               row.target.kind === "document" &&
-              canonicalRouteInput(row.target.ref) === canonicalRouteInput(dependency.probe.ref) &&
+              row.target.key === dependency.probe.key &&
               row.effects.some(
-                (effect) =>
-                  effect.kind === "document" &&
-                  canonicalRouteInput(effect.ref) === canonicalRouteInput(dependency.probe.ref),
+                (effect) => effect.kind === "document" && effect.key === dependency.probe.key,
               )) ||
               (dependency.kind === "file" &&
                 step.kind === "file" &&
@@ -1437,7 +1469,11 @@ export class ActionJournal implements ReceiptReader {
     }
   }
 
-  async invoke(raw: unknown, crossing: Crossing): Promise<ActionReceipt> {
+  async invoke(
+    raw: unknown,
+    crossing: Crossing,
+    authorize?: () => Basis | null,
+  ): Promise<ActionReceipt> {
     const request = z.object({ id: z.string().min(1), key: z.string().min(1) }).parse(raw);
     const inputRefusal = this.inputContext?.check({ kind: "command", key: request.key });
     if (inputRefusal) throw inputRefusal;
@@ -1509,7 +1545,7 @@ export class ActionJournal implements ReceiptReader {
     // Receipt callers remain portable data.
     crossing = { ...crossing, caller: retainActionCaller(crossing.caller) };
     const located: { documentKey: string | null } = { documentKey: null };
-    const context = this.context(admission, crossing, [], located);
+    let context!: CommandContext;
     let executor!: CommandExecutor;
     let definition!: Command;
     let binding: CommandBinding | undefined;
@@ -1537,6 +1573,11 @@ export class ActionJournal implements ReceiptReader {
     // the lock against the same committed row.
     let observed: { error: unknown } | undefined;
     try {
+      if (authorize) {
+        crossing = { ...crossing, basis: authorize() };
+        row = { ...row, basis: crossing.basis };
+      }
+      context = this.context(admission, crossing, [], located);
       if (!this.environment) throw Error("Command environment is unavailable");
       executor = this.environment.resolve(admission.key);
       definition =
@@ -1553,11 +1594,12 @@ export class ActionJournal implements ReceiptReader {
       if (
         expectedTarget &&
         (expectedTarget.kind === "document" && admission.target.kind === "document"
-          ? canonicalRouteInput(expectedTarget.ref) !== canonicalRouteInput(admission.target.ref) ||
-            (expectedTarget.key !== undefined && expectedTarget.key !== admission.target.key) ||
-            (expectedTarget.fence !== undefined &&
-              canonicalRouteInput(expectedTarget.fence) !==
-                canonicalRouteInput(admission.target.fence))
+          ? expectedTarget.key !== admission.target.key ||
+            ("fence" in expectedTarget &&
+              !(
+                "fence" in admission.target &&
+                sameOpenFence(expectedTarget.fence, admission.target.fence)
+              ))
           : canonicalRouteInput(expectedTarget) !== canonicalRouteInput(admission.target))
       )
         throw new CommandRejected({
@@ -2065,7 +2107,7 @@ export class ActionJournal implements ReceiptReader {
       );
       return structuredClone(row);
     });
-    return admitted ?? this.invoke(raw, crossing);
+    return admitted ?? this.invoke(raw, crossing, authorize);
   }
   /**
    * Signal the running action's in-flight bridge request. `signal` is given the step id, which IS
@@ -2432,10 +2474,10 @@ export class ActionJournal implements ReceiptReader {
       if (
         session === undefined
           ? row.state === "unknown" || this.interrupted.has(row.id) || this.owesRetirement(row)
-          : targetSession(row.target) === session &&
-            (this.interrupted.has(row.id) ||
+          : (this.interrupted.has(row.id) ||
               this.owesRetirement(row) ||
-              (row.state === "unknown" && row.steps.some(unanswered)))
+              (row.state === "unknown" && row.steps.some(unanswered))) &&
+            (await targetsSession(row, session))
       )
         await this.recover(row.id).catch((error) =>
           console.error(`action-journal: reconcile ${row.id} failed`, error),

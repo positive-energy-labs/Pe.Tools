@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { memoryLanding } from "@pe/runtime";
 import { RouteWorkspace } from "@pe/runtime";
 import { expect, test, vi } from "vite-plus/test";
@@ -25,7 +26,7 @@ test("old read inputs stop observing marks and cannot reuse an evicted basis", (
     },
   });
   const inputs = readInvalidations(workspace, marks, false, new Publications());
-  const ref = { session: "s", openId: "old" };
+  const ref = fixtureDocumentKey("s/old");
   try {
     const original = inputs.revision("document-mark", ref);
     for (let i = 0; i < 4096; i++) inputs.revision("file:settings", { i });

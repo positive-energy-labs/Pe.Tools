@@ -41,7 +41,9 @@ test.skipIf(process.env.PE_DEMO_JET !== "1")(
       const before = await readRhvacFixture(path);
       native = await fixtureNative(join(root, "native"), "fresh-takeoffs.rhvac-links");
       const { bridge, calls, journal } = native;
-      const { target: ref } = await native.connect();
+      const socketTarget = (await native.connect()).target;
+      const ref = socketTarget.key;
+      const act = { key: ref, fence: socketTarget.fence };
       const at = address("C:/model.rvt");
       const key = {
         binding: "document" as const,
@@ -86,7 +88,7 @@ test.skipIf(process.env.PE_DEMO_JET !== "1")(
           ref,
           Effect.succeed({
             capture: {
-              provenance: { kind: "live" as const, target: ref },
+              provenance: { kind: "live" as const, target: act },
               capturedAt: snapshot.reading.observedAt,
               snapshot,
             },
@@ -121,7 +123,7 @@ test.skipIf(process.env.PE_DEMO_JET !== "1")(
       );
       if (!staged.ok) throw Error(JSON.stringify(staged));
       const work = { key, revision: staged.revision };
-      const target = { kind: "document", ref };
+      const target = { kind: "document", key: ref };
       const post = native.actions(
         { workspace, sdk: sdkSessions, marks: testDocumentMarks(bridge) },
         captures,

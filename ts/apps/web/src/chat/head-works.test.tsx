@@ -39,7 +39,7 @@ test("the chat head reads executable graph Work and cell families for addressed 
   reads.doc = roomsWork.schema.parse({
     name: { [key]: { edit: { value: "Pantry", by: "human" } } },
   });
-  const doc = { session: "session-one", openId: "unsaved-one" };
+  const doc = fixtureDocumentKey("session-one/unsaved-one");
   const exits = { open: vi.fn(), planIn: vi.fn() };
   const rendered = renderHook(({ target }) => useHeadWorks(target, "Building", exits), {
     initialProps: {
@@ -61,11 +61,11 @@ test("the chat head reads executable graph Work and cell families for addressed 
   expect(head.cells[key]?.edit?.value).toBe("Pantry");
   head.open?.();
   expect(exits.open).toHaveBeenCalledWith(expect.objectContaining({ route: "rooms", ok: true }));
-  rendered.rerender({ target: fixtureDocumentKey(doc) });
+  rendered.rerender({ target: doc });
   expect(reads.entries.find((entry) => entry.work.route === "rooms")?.key).toEqual({
     binding: "document",
     route: "rooms",
-    target: fixtureDocumentKey(doc),
+    target: doc,
   });
 });
 
@@ -74,11 +74,9 @@ test("admitted Families contributes a head row with its typed focus and exact re
   reads.doc = {
     cells: { 'name:["Family","Type"]#field:Parameter': { edit: { value: "changed" } } },
   };
-  const document = { session: "original-session", openId: "original-open" };
+  const document = fixtureDocumentKey("original-session/original-open");
   const exits = { open: vi.fn(), planIn: vi.fn() };
-  const { result } = renderHook(() =>
-    useHeadWorks(fixtureDocumentKey(document), "Building", exits),
-  );
+  const { result } = renderHook(() => useHeadWorks(document, "Building", exits));
   expect(reads.entries.filter(({ work }) => work.route === "families")).toHaveLength(1);
   const head = result.current.find((row) => row.route === "Families")!;
   expect(head).toBeDefined();
@@ -90,7 +88,7 @@ test("admitted Families contributes a head row with its typed focus and exact re
     expect.objectContaining({
       route: "families",
       page: expect.objectContaining({ focus: 'name:["Family","Type"]#field:Parameter' }),
-      carry: expect.objectContaining({ target: fixtureDocumentKey(document) }),
+      carry: expect.objectContaining({ target: document }),
     }),
   );
 });

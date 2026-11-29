@@ -1,3 +1,4 @@
+import { documentKeySchema } from "./document-key.ts";
 import { authorSchema } from "./author.ts";
 import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { z } from "zod";
@@ -5,7 +6,6 @@ import { familiesReadProgressSchema } from "./families-progress.ts";
 import { workKeySchema } from "./route-state.ts";
 import { type RouteStateSpec } from "./route-state.ts";
 import { showCellValue } from "./schedule-grid-data.ts";
-import { documentRefSchema } from "./target.ts";
 import { writeIntentSchema } from "./write-intent.ts";
 import { decode, subjectCode, type SubjectRefCode } from "./subject-ref.ts";
 export { familiesReadProgressSchema, type FamiliesReadProgress } from "./families-progress.ts";
@@ -411,7 +411,7 @@ export const familiesRouteState = {
 export const familiesObservationSchema = z.object({
   id: z.string(),
   work: workKeySchema,
-  document: documentRefSchema,
+  document: documentKeySchema,
   documentTitle: z.string().optional(),
   filter: appliedScopeSchema,
   capturedAt: z.string(),

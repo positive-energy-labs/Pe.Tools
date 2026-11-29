@@ -8,7 +8,7 @@ const settled: CausalTerminalState = { kind: "settled", requiredDescendants: [],
 const identity = () =>
   admittedRequestIdentity(
     { kind: "human", via: "local" },
-    { bridgeSessionId: "session", openDocumentId: "document" },
+    { bridgeSessionId: "session", documentKey: "document" },
   );
 const setup = (overrides: Partial<ReadOwnershipPorts> = {}) => {
   const ports: ReadOwnershipPorts = {

@@ -1,5 +1,8 @@
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
-import { fixtureFence } from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
+import {
+  fixtureFence,
+  fixtureDocumentKey,
+} from "../../../../../../packages/agent-contracts/tests/document-fixture.ts";
 import { contract } from "@pe/agent-contracts/handle";
 import { native } from "@pe/agent-contracts/handle";
 import * as resources from "../../../host/resource-state";
@@ -217,7 +220,7 @@ test("empty state: a sheet whose read has nothing for it says so and where to go
 
 const action = vi.hoisted(() => vi.fn());
 
-test.each([null, { kind: "document" as const, ref: { session: "session", openId: "open" } }])(
+test.each([null, { kind: "document" as const, key: fixtureDocumentKey("session/open") }])(
   "save at submits the exact tier hash, typed value and target %j through the action door",
   async (target) => {
     action.mockClear();
@@ -481,14 +484,14 @@ test.each(["ready", "stale"] as const)(
         ],
       },
     };
-    const target = { kind: "document" as const, ref: { session: "session", openId: "open" } };
+    const target = { kind: "document" as const, key: fixtureDocumentKey("session/open") };
     const mount = mountTypedRoute(
       declaration,
       {
         admission: testAdmission,
         target,
         fixture: null,
-        work: { address: null, open: target.ref },
+        work: { address: null },
         address: withTestHistory(),
         custody: { current: () => true },
       },
@@ -580,8 +583,7 @@ test("an options domain uses its native handle and retains an unavailable stored
     target: {
       kind: "document",
       key: documentKeySchema.parse("fixture:open"),
-      fence: fixtureFence({ session: "session", openId: "open" }),
-      ref: { session: "session", openId: "open" },
+      fence: fixtureFence({ openId: "open" }),
     },
     cells: {
       doc: {},

@@ -68,7 +68,7 @@ export async function familiesRecorded() {
     post({
       id,
       key: "families.read",
-      target: { kind: "document", ref: socket.target },
+      target: { kind: "document", key: socket.target.key, fence: socket.target.fence },
       input: {
         work: { key, revision: (await workspace.read(key, "families"))!.revision },
         readId: id,

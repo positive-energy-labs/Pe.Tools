@@ -2,7 +2,12 @@ import { RevitTarget } from "@pe/kit/lang/revit-target";
 import { createContext, useContext, type ReactNode } from "react";
 import type { RevitElementReference } from "@pe/kit/lang/revit-target";
 import { type ElementTarget, type RevitObservationScope } from "./element-target.ts";
-import { documentRefSchema, type DocumentKey, type DocumentRef } from "@pe/agent-contracts";
+import {
+  documentActTargetSchema,
+  sameOpenFence,
+  type DocumentActTarget,
+  type DocumentKey,
+} from "@pe/agent-contracts";
 import { createPeClient } from "@pe/agent-contracts/pe-api";
 import { readPeError } from "@pe/host-contracts/pe-api";
 import {
@@ -66,13 +71,13 @@ export function observedElements(
 /** Keep response authority when a native read will feed a later action. */
 export async function readFamilyPlacements(
   request: OpRequestOf<"revit.resolve.family-instances">,
-  documentKey: DocumentKey,
-  document: DocumentRef,
+  /** The displayed observation's exact lifetime; the reply must confirm it ran there. */
+  act: DocumentActTarget,
 ): Promise<
   | {
       kind: "read";
       data: OpResponseOf<"revit.resolve.family-instances">;
-      document: DocumentRef;
+      document: DocumentKey;
       requestId: string;
     }
   | { kind: "refused"; code: string; message: string }
@@ -83,35 +88,32 @@ export async function readFamilyPlacements(
     { body: { key, request } },
     {
       headers: {
-        [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(documentKey),
+        [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(act.key),
         [HOST_RPC_ORIGIN_HEADER]: `web:${window.location.pathname}`,
       },
     },
   );
   if (!response.ok) throw new Error(`${key}: ${(await readPeError(response)).message}`);
   const requestId = response.headers.get("x-pe-native-request-id");
-  let resolved: DocumentRef | null = null;
+  let resolved: DocumentActTarget | null = null;
   try {
-    const openId = response.headers.get("x-pe-resolved-open-id");
-    const parsed = documentRefSchema.safeParse({
-      session: response.headers.get("x-pe-resolved-session"),
-      openId: openId ? decodeURIComponent(openId) : null,
+    const key = response.headers.get("x-pe-resolved-document-key");
+    const fence = response.headers.get("x-pe-resolved-fence");
+    const parsed = documentActTargetSchema.safeParse({
+      key: key ? decodeURIComponent(key) : null,
+      fence: fence ? JSON.parse(decodeURIComponent(fence)) : null,
     });
     if (parsed.success) resolved = parsed.data;
   } catch (error) {
     console.warn("ts/apps/web/src/revit/observation.tsx: fallback after failure", error);
     // Malformed provenance cannot authorize a follow-up native action.
   }
-  if (
-    !requestId?.trim() ||
-    resolved?.session !== document.session ||
-    resolved.openId !== document.openId
-  )
+  if (!requestId?.trim() || resolved?.key !== act.key || !sameOpenFence(resolved.fence, act.fence))
     return {
       kind: "refused",
       code: "NativeReadProvenanceMismatch",
       message:
         "The native response did not confirm the captured document lifetime; nothing was selected or boxed.",
     };
-  return { kind: "read", data: await response.json(), document: resolved, requestId };
+  return { kind: "read", data: await response.json(), document: resolved.key, requestId };
 }

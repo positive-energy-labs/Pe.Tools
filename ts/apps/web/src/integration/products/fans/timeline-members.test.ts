@@ -148,16 +148,16 @@ test("D25: /fans Timeline names Fans, Ducts, Ducts for undo, undo, redo", async 
 
 test("D25: document-bound Pea opens document Timeline without editable owners", () => {
   const open = vi.fn(() => () => {});
-  const ref = { session: "proof", openId: "document" };
-  const key = fixtureDocumentKey(ref);
+  const ref = fixtureDocumentKey("proof/document");
+  const key = ref;
   const mount = mountTypedRoute(
     chat,
     {
       admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
-      target: { kind: "document", ref, key, fence: fixtureFence(ref) },
-      work: { address: null, open: ref },
+      target: { kind: "document", key, fence: fixtureFence({ openId: "document" }) },
+      work: { address: null },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

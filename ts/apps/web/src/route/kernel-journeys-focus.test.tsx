@@ -161,9 +161,13 @@ test("S6 the route publishes its roster while a declared alone image is held", a
     module,
     {
       admission: testAdmission,
-      target: { kind: "document", ref, key: fixtureDocumentKey(path), fence: fixtureFence(ref) },
+      target: {
+        kind: "document",
+        key: fixtureDocumentKey(path),
+        fence: fixtureFence({ openId: "model" }),
+      },
       fixture: null,
-      work: { address: path, open: ref },
+      work: { address: path },
       address: withTestHistory(),
       custody: { current: () => true },
     },
@@ -377,8 +381,12 @@ test("JZ Families History offers published values and marks ambiguous publicatio
         address,
         fixture: null,
         publicationInstance: lifecyclePose.instance,
-        target: { kind: "document", ref, key: fixtureDocumentKey(path), fence: fixtureFence(ref) },
-        work: { address: path, open: ref },
+        target: {
+          kind: "document",
+          key: fixtureDocumentKey(path),
+          fence: fixtureFence({ openId: "model" }),
+        },
+        work: { address: path },
         custody: { current: () => true },
       },
       routeRegistry.families!.fingerprint,
@@ -532,11 +540,10 @@ test("JZ Families History offers published values and marks ambiguous publicatio
           readOnly: true,
           target: {
             kind: "document",
-            ref,
             key: fixtureDocumentKey(path),
-            fence: fixtureFence(ref),
+            fence: fixtureFence({ openId: "model" }),
           },
-          work: { address: path, open: ref },
+          work: { address: path },
           custody: { current: () => true },
           recordedPage: recordedPose.page,
         },
@@ -664,7 +671,7 @@ test("JZ DuctLoss numeric drafts refuse negatives without changing the URL and r
       }),
       fixture: null,
       target: { kind: "host" },
-      work: { address: null, open: null },
+      work: { address: null },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
@@ -867,7 +874,7 @@ test("JZ Fans undo after apply: public write journey leaves an honest toolbar re
       admission: testAdmission,
       target: f.target,
       fixture: null,
-      work: { address: null, open: f.target.ref },
+      work: { address: null },
       address: withTestHistory(),
       custody: { current: () => true },
     },
@@ -1245,8 +1252,8 @@ test("JZ Fans native before: stage, Plan, inspect method and unset pressure; unr
             requestHash: "sealed",
             work: { handle: input.work },
             documentMark: {
-              session: "fixture",
-              openId: "fans",
+              key: fixtureDocumentKey("C:/fixture-fans.rvt"),
+              fence: fixtureFence({ openId: "fans" }),
               observedSince: null,
               changedAt: null,
             },
@@ -1612,8 +1619,8 @@ test.each([
             requestHash: "sealed",
             work: { handle: input.work },
             documentMark: {
-              session: "fixture",
-              openId: "fans",
+              key: fixtureDocumentKey("C:/fixture-fans.rvt"),
+              fence: fixtureFence({ openId: "fans" }),
               observedSince: null,
               changedAt: null,
             },
@@ -1751,8 +1758,8 @@ async function pendingFamiliesChoice() {
         subscribe: () => () => {},
       }),
       fixture: null,
-      target: { kind: "document", ref: { session: "b03-families", openId: "project" } },
-      work: { address: address("C:/Models/B03-Families.rvt"), open: null },
+      target: { kind: "document", key: fixtureDocumentKey("b03-families/project") },
+      work: { address: address("C:/Models/B03-Families.rvt") },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),
@@ -2077,7 +2084,12 @@ test("JZ E8-03 a typed Fans refused Plan explains the atomic Apply hold at the a
         caller: { kind: "human", via: "local" },
         requestHash: "atomic-hold",
         work: { handle: (f.inputs.get("fans:sheet.plan") as { work: unknown }).work },
-        documentMark: { session: "fixture", openId: "fans", observedSince: null, changedAt: null },
+        documentMark: {
+          key: fixtureDocumentKey("C:/fixture-fans.rvt"),
+          fence: fixtureFence({ openId: "fans" }),
+          observedSince: null,
+          changedAt: null,
+        },
         incarnation: null,
         dependencies: "exact",
       },
@@ -2189,7 +2201,7 @@ test.each(["Fans", "Ducts"] as const)(
           admission: testAdmission,
           target: { kind: "host" },
           fixture: "layout",
-          work: { address: null, open: null },
+          work: { address: null },
           address: withTestHistory(),
           custody: { current: () => true },
         },
@@ -2224,11 +2236,8 @@ test.each(["Fans", "Ducts"] as const)(
 );
 
 test("JZ audit named subject choices preserve all none add and toggle without raw ids", async () => {
-  const {
-    fixture,
-    ref,
-    path: documentPath,
-  } = await import("../../../host/tests/host-read-graph.test-support");
+  const { fixture, path: documentPath } =
+    await import("../../../host/tests/host-read-graph.test-support");
   const { typedSubjectDoor } = await import("../shell/typed-mount");
   const host = await fixture(true),
     tasks = new Set<Promise<unknown>>();
@@ -2276,9 +2285,13 @@ test("JZ audit named subject choices preserve all none add and toggle without ra
     module,
     {
       admission: testAdmission,
-      target: { kind: "document", ref, key: fixtureDocumentKey(path), fence: fixtureFence(ref) },
+      target: {
+        kind: "document",
+        key: fixtureDocumentKey(path),
+        fence: fixtureFence({ openId: "model" }),
+      },
       fixture: null,
-      work: { address: documentPath, open: ref },
+      work: { address: documentPath },
       custody: { current: () => true },
       address: withTestHistory({
         read: () => new URLSearchParams(search),
@@ -2356,15 +2369,15 @@ test("JZ audit optional document pins retain exact source authority and retire r
           openDocuments: [
             {
               openId: "project-one",
-              key: fixtureDocumentKey({ openId: "project-one" }),
-              fence: fixtureFence({ session: "bridge-one", openId: "project-one" }),
+              key: fixtureDocumentKey("project-one"),
+              fence: fixtureFence({ openId: "project-one" }),
               title: "Project A",
               isFamilyDocument: false,
             },
             {
               openId: "family-one",
-              key: fixtureDocumentKey({ openId: "family-one" }),
-              fence: fixtureFence({ session: "bridge-one", openId: "family-one" }),
+              key: fixtureDocumentKey("family-one"),
+              fence: fixtureFence({ openId: "family-one" }),
               title: "Family A",
               isFamilyDocument: true,
             },
@@ -2411,7 +2424,7 @@ test("JZ audit optional document pins retain exact source authority and retire r
           scrollBody(
             <p>
               {ctx.target?.kind === "document"
-                ? `Pinned ${ctx.target.ref.session}/${ctx.target.ref.openId}`
+                ? `Pinned ${ctx.target.key}`
                 : ctx.target?.kind === "host"
                   ? "Host browsing"
                   : "No authority"}
@@ -2437,24 +2450,22 @@ test("JZ audit optional document pins retain exact source authority and retire r
     history,
   });
   const view = render(<RouterProvider router={router} />);
-  const pin = (openId: string) => new URLSearchParams({ target: fixtureDocumentKey({ openId }) });
+  const pin = (openId: string) => new URLSearchParams({ target: fixtureDocumentKey(openId) });
   try {
     await screen.findByText("Host browsing");
     await act(async () => address.write(pin("project-one"), "replace"));
-    await screen.findByText("Pinned bridge-one/project-one");
+    await screen.findByText("Pinned project-one");
     const first = created.at(-1)!;
     expect(first.target()).toMatchObject({
       kind: "document",
-      key: fixtureDocumentKey({ openId: "project-one" }),
-      ref: { session: "bridge-one", openId: "project-one" },
+      key: fixtureDocumentKey("project-one"),
     });
     await act(async () => address.write(pin("family-one"), "replace"));
-    await screen.findByText("Pinned bridge-one/family-one");
+    await screen.findByText("Pinned family-one");
     expect(first.available(), "Old exact source custody is retired").toBe(false);
     expect(first.target()).toMatchObject({
       kind: "document",
-      key: fixtureDocumentKey({ openId: "project-one" }),
-      ref: { session: "bridge-one", openId: "project-one" },
+      key: fixtureDocumentKey("project-one"),
     });
     for (const params of [pin("closed"), new URLSearchParams({ target: "{invalid" })]) {
       await act(async () => address.write(params, "replace"));
@@ -2462,7 +2473,7 @@ test("JZ audit optional document pins retain exact source authority and retire r
         screen.queryByText("Host browsing"),
         "An invalid pin never becomes host authority",
       ).toBeNull();
-      expect(screen.queryByText("Pinned bridge-one/family-one")).toBeNull();
+      expect(screen.queryByText("Pinned family-one")).toBeNull();
     }
     await act(async () => address.write(new URLSearchParams(), "replace"));
     await screen.findByText("Host browsing");
@@ -2519,7 +2530,12 @@ test("JZ Plan refusal marker holds a valid sealed ancillary-only review at the t
         caller: { kind: "human", via: "local" },
         requestHash: "marker-only-plan",
         work: { handle: (f.inputs.get("fans:sheet.plan") as { work: unknown }).work },
-        documentMark: { session: "fixture", openId: "fans", observedSince: null, changedAt: null },
+        documentMark: {
+          key: fixtureDocumentKey("C:/fixture-fans.rvt"),
+          fence: fixtureFence({ openId: "fans" }),
+          observedSince: null,
+          changedAt: null,
+        },
         incarnation: null,
         dependencies: "exact",
       },

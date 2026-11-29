@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CALC_READ, CALC_DETAIL_READ, CALC_BREAKDOWN_READ } from "./fan-calc.ts";
 import { uniqueIdSchema } from "@pe/agent-contracts/subject-ref";
-import { documentRefSchema } from "@pe/agent-contracts/target";
+import { documentKeySchema } from "@pe/agent-contracts/target";
 import { DUCT_UNIT_KINDS, FAN_BLOCKER_KINDS } from "@pe/host-contracts/generated";
 import {
   fanClaimSchema,
@@ -28,7 +28,7 @@ const detail = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("worksheet") }),
 ]);
 const common = {
-  target: documentRefSchema,
+  target: documentKeySchema,
   basis: z.string().min(1).optional(),
   detail: detail.optional(),
 };
@@ -44,7 +44,7 @@ export const ductsCalcRequestSchema = z.discriminatedUnion("mode", [
 ]);
 export type DuctsCalcRequest = z.infer<typeof ductsCalcRequestSchema>;
 export const ductsRosterRequestSchema = z.strictObject({
-  target: documentRefSchema,
+  target: documentKeySchema,
   mark: z
     .string()
     .min(1)
@@ -65,7 +65,7 @@ export const FAN_CALC_GUIDE = {
   summary:
     "Read one fan's pressure-drop calc. Each number is a sum along a path; an incomplete known subtotal is never required ESP.",
   walk: [
-    "Read route:reads.value (read fans.roster) with {target: {session, openId}, mark}: it returns only the ports whose mark matches, case-insensitive. Use the row's unitId and portIndex; marks are not unique, so several rows can return, and no row means no fan port carries that mark. Omit mark only when the whole roster is wanted. A family or type name (Fantech MUAS 10, Greenheck ESD-403) identifies a product, not the unit the person named; match the mark. Suggestions remain unconfirmed until the engineer rules.",
+    "Read route:reads.value (read fans.roster) with {target: <document key>, mark}: it returns only the ports whose mark matches, case-insensitive. Use the row's unitId and portIndex; marks are not unique, so several rows can return, and no row means no fan port carries that mark. Omit mark only when the whole roster is wanted. A family or type name (Fantech MUAS 10, Greenheck ESD-403) identifies a product, not the unit the person named; match the mark. Suggestions remain unconfirmed until the engineer rules.",
     `Read route:reads.value (read ${GUIDE_CALC_READS.detail}) with {target, mode: 'fan', unitId, portIndex}. For a named start and end, use mode 'chain', start {elementId, connector?}, end {elementId}, and asserted direction 'supply' or 'return'. A chain makes no fan ESP claim.`,
     "Read the sheet's blockers back to the person with their element and connector, effect on the total, and closer. Report known subtotal, completeness, and required ESP exactly as returned. Never call an incomplete path critical.",
     "The calc read takes no edits and writes nothing; every ruling and input below is staged in document Work through the route's Work verbs, then the calc is read again. Follow Fix in /duct-systems for a returned heal proposal, accepted or rejected there as a join ruling, edits.joins [{pair, verdict}], never a Revit heal. Assumed ESP uses the continued walk; flow and pricing gaps still withhold it. An open end a person rules capped is written as edits.ends [{end: {elementId, connector}, verdict: 'capped'}]; it is then neither an end nor a blocker. Every other input is an edit on Work's own key: edits.flows (a terminal's cfm), edits.terminalDrops, edits.componentDrops, edits.equipmentFlows (a unit's), edits.roles and edits.kinds (rulings), edits.criteria (the project's design criteria over the firm file). A fitting's pricing is in the inputs detail's fittings census (rule, table, matched or chosen): edits.tables {ruleKey: {table}} swaps the table every fitting of that rule reads; a not-priced fitting is closed with edits.assignments {family: {rule}} (one of its candidates; prices every fitting of the family no rule matches), or, on a path through a proposed tee, tap or transition only (a transition replaces a capped end, one straight path), a typed edits.fittingDrops {key: {inWg}} for that one path. The inputs detail returns every resolved value with its source (run, Work, model, firm, default, none), units, version and missing/invalid status. A 'sibling-fan' end is another fan sharing the trunk, priced to the junction and carrying none of this fan's flow.",
@@ -226,7 +226,7 @@ const rankedSide = z.object({
   paths: z.array(pathSummary).max(5),
   rest: z.number().int().nonnegative(),
 });
-const responseBase = { target: documentRefSchema, basis: z.string() };
+const responseBase = { target: documentKeySchema, basis: z.string() };
 const side = z.enum(["supply", "return"]);
 const calcBreakdownSection = z.object({
   id: z.string(),
@@ -361,7 +361,7 @@ export const ductsCalcResponseSchema = z.discriminatedUnion("kind", [
 export type DuctsCalcResponse = z.infer<typeof ductsCalcResponseSchema>;
 export type DuctsCalcOverview = z.infer<typeof ductsCalcOverviewSchema>;
 export const ductsRosterResponseSchema = z.object({
-  target: documentRefSchema,
+  target: documentKeySchema,
   slots: z.array(
     z.object({
       slot: z.string(),

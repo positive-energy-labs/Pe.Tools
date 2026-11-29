@@ -1,6 +1,11 @@
 import { Effect } from "effect";
 import type { z } from "zod";
-import { documentRefSchema, type DocumentRef, type NativeProcess } from "@pe/agent-contracts";
+import {
+  documentKeySchema,
+  type DocumentActTarget,
+  type DocumentKey,
+  type NativeProcess,
+} from "@pe/agent-contracts";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import type {
   FileBody,
@@ -35,7 +40,7 @@ export type HostOffer = {
  */
 export type HostOffers = HostOffer & {
   nativeRead?: HostNativeRead["Service"];
-  projectLifetime?: (target: DocumentRef) => Promise<NativeProcess>;
+  projectLifetime?: (target: DocumentKey | DocumentActTarget) => Promise<NativeProcess>;
   runPods?: RunPods;
 };
 /** A declared host file as a read input: its name and schemas come from the declaration. */
@@ -76,7 +81,7 @@ export const homeLeaf = <P extends Pick<ProductDeclaration, "homes">, T>(
   // The reader is held by the home's key, so a product that renames a used home still finds it.
   const { key } = product.homes[name];
   return {
-    ...leaf(`file:${key}`, documentRefSchema.nullable(), reader.schema),
+    ...leaf(`file:${key}`, documentKeySchema.nullable(), reader.schema),
     from: (files: HomeFiles["Service"], pointer?: string | null) =>
       Effect.map(files.home(key, pointer), (value) => reader.schema.parse(value)),
   };
@@ -96,7 +101,7 @@ export type LocalRun = Effect.Effect<unknown, unknown, AttemptHost>;
  */
 export type EmitCall = {
   call: {
-    readonly target: DocumentRef;
+    readonly target: DocumentKey;
     readonly key: string;
     readonly request: unknown;
     readonly scope: HostSessionScope;
@@ -109,7 +114,9 @@ export type EmitCall = {
   answer: {
     readonly value: unknown;
     readonly nativeRequestId?: string;
-    readonly target: { session: string; document: string | null; documentRef?: DocumentRef };
+    /** The exact lifetime the native reply confirmed. */
+    readonly ranOn: DocumentActTarget;
+    readonly document: string | null;
   };
   needs: HostNativeRead | RequestIdentity;
 };

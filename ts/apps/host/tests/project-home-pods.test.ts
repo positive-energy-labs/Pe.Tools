@@ -1,4 +1,5 @@
-import { settle } from "./effect-test.ts";
+import { sessionView, settle } from "./effect-test.ts";
+import { fixtureFence } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import { Effect, FileSystem, Schema } from "effect";
 import { bridgeDocumentSnapshotSchema } from "@pe/host-contracts/contracts";
@@ -111,7 +112,7 @@ test("a call that targets a document lists and writes its project home's Pods; a
 
 // Mutant, run red once (2026-11-11): `targetHomes` returns no pointer for every scope.
 test("the pointer a call reads is its target document's, from the bridge's open-document snapshot", async () => {
-  const document = (openId: string, projectHome: string | null) => ({ openId, projectHome });
+  const document = (key: string, projectHome: string | null) => ({ openId: key, key, projectHome });
   const bridge = {
     list: Effect.succeed([
       {
@@ -128,13 +129,14 @@ test("the pointer a call reads is its target document's, from the bridge's open-
       { state: null },
     ]),
   } as never;
-  const of = (openDocumentId?: string) => settle(targetHomes(bridge, { openDocumentId }));
+  const of = (documentKey?: string) => settle(targetHomes(bridge, { documentKey }));
   expect(await of("one")).toEqual({ pointer });
   expect(await of("two")).toEqual({ pointer: null });
   expect(await of("shared")).toEqual({});
+  // ADR 0060: a key two sessions hold is ambiguous even with a session in scope.
   expect(
-    await settle(targetHomes(bridge, { bridgeSessionId: "second", openDocumentId: "shared" })),
-  ).toEqual({ pointer: null });
+    await settle(targetHomes(bridge, { bridgeSessionId: "second", documentKey: "shared" })),
+  ).toEqual({});
   expect(await of("offline")).toEqual({});
   const decode = Schema.decodeUnknownSync(bridgeDocumentSnapshotSchema);
   const snapshot = {
@@ -149,6 +151,26 @@ test("the pointer a call reads is its target document's, from the bridge's open-
   // No target, or a document that is not open: no project home, and the listing says so.
   expect(await of()).toEqual({});
   expect(await of("gone")).toEqual({});
+});
+
+test("project settings use the exact row despite a lagging local duplicate", async () => {
+  const documentKey = "project:file:c:/models/admitted.rvt";
+  const documentFence = fixtureFence({ openId: "admitted" });
+  const bridge = {
+    list: Effect.succeed([
+      sessionView({
+        connected: true,
+        sessionId: "attachment",
+        state: {
+          openDocuments: [
+            { key: documentKey, openId: "lagging", projectHome: null },
+            { key: documentKey, openId: "admitted", projectHome: pointer },
+          ],
+        },
+      }),
+    ]),
+  };
+  expect(await settle(targetHomes(bridge, { documentKey, documentFence }))).toEqual({ pointer });
 });
 
 // M2: filing runs under the Pod's content home violates ADR 0037 rule 6.

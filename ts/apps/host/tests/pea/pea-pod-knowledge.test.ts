@@ -76,8 +76,10 @@ test("Page skills carry the source contract, not just door names", async () => {
     if (["kernel", "describe"].includes(door!)) continue; // explicit retired refusals
     expect(taught, `exported pe.${door}`).toContain(`pe.${door}`);
   }
-  const scriptSignature = pe.match(/pe\.script = async (\(keyOrPath, .*?\)) =>/)![1]!;
-  expect(taught).toContain(`pe.script${scriptSignature}`);
+  const scriptParams = plain(
+    pe.match(/pe\.script = async \(\s*(keyOrPath,[\s\S]*?)\) =>/)![1]!,
+  ).replace(/,$/, "");
+  expect(taught).toContain(`pe.script(${scriptParams})`);
   const stateOptions = pe.match(/const (\{ reduce, base, render .*? \}) = options/)![1]!;
   expect(taught).toContain(stateOptions);
   // Mutants: change the documented target shape, refusal, or script result contract.

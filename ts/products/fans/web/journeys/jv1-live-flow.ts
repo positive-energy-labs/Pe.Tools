@@ -5,7 +5,7 @@ import { plan } from "./fans-plan.ts";
 // E2E_TERMINAL (UniqueId SubjectRef). Use a disposable controlled Chadds copy.
 // Before starting, write terminal 200 cfm through /fans and retain its receipt.
 // Each prompt takes a path to an independent native read JSON, never a route receipt:
-// {session, openId, terminal, fan, port, parameter, flowCfm, receiptCfm, requiredEspInWg, readAt}.
+// {session, key, terminal, fan, port, parameter, flowCfm, receiptCfm, requiredEspInWg, readAt}.
 // The driver performs the hand edit and native reads outside this script.
 import { readFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
@@ -35,7 +35,7 @@ try {
       const value = JSON.parse(readFileSync(file.trim(), "utf8"));
       assert.equal(value.session, process.env.E2E_SESSION);
       assert.equal(value.terminal, terminal);
-      assert.equal(value.openId, target.openId);
+      assert.equal(value.key, target.key);
       assert.equal(value.fan, fan);
       assert.equal(value.port, port);
       assert.equal(value.parameter, process.env.E2E_ESP_PARAMETER);

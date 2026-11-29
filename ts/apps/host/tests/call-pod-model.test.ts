@@ -114,12 +114,10 @@ test("/call cannot record the requested open when the script reply omits it", as
   await withCall(async (send) => {
     const response = await send({ scriptContent: "Result(1);", permissionMode: "ReadOnly" });
     expect(response.status).toBe(200);
-    const ref = { session: "bridge-a", openId: "open-a" };
     const target = {
       kind: "document" as const,
-      ref,
-      key: fixtureDocumentKey(ref),
-      fence: fixtureFence(ref),
+      key: podModel,
+      fence: fixtureFence({ openId: "open-a" }),
     };
     expect(() => writeAct(pea(), target, false)).toThrow("Read this document before writing it");
   });
@@ -137,14 +135,13 @@ effectTest("dispatcher records only the open confirmed by the script reply", () 
             { scriptContent: "Result(1);", permissionMode: "ReadOnly" },
             selectedAct,
             target.session,
-            target.openId,
+            { kind: "key", key: target.key },
             undefined,
-            { kind: "unkeyed" },
           )
           .pipe(Effect.provideService(NativeReadRecorder, recorded)),
       );
       const { request } = yield* Queue.take(outgoing);
-      expect(request?.openDocumentId).toBe(target.openId);
+      expect(request?.targetDocumentKey).toBe(target.key);
       yield* Queue.offer(
         incoming,
         JSON.stringify({
@@ -161,18 +158,20 @@ effectTest("dispatcher records only the open confirmed by the script reply", () 
               roundTripMs: 0,
               serializationMs: 0,
             },
-            ...(confirmed ? { openDocumentId: target.openId } : {}),
+            resolvedDocumentKey: confirmed ? target.key : null,
+            resolvedFence: confirmed ? target.fence : null,
           },
         }),
       );
       const answer = yield* Fiber.join(running);
-      expect(answer.target.documentRef).toEqual(confirmed ? target : undefined);
+      expect(answer.target.ranOn).toEqual(confirmed ? selectedAct : null);
       expect(recorded).toHaveBeenCalledTimes(confirmed ? 1 : 0);
     }
     expect(recorded).toHaveBeenCalledWith(selectedAct);
   }).pipe(Effect.provide(RevitBridgeLive)),
 );
 
+const podModel = fixtureDocumentKey("pod-model");
 async function withCall(
   run: (
     send: (input: unknown, scoped?: boolean) => Promise<Response>,
@@ -189,7 +188,7 @@ async function withCall(
     sessionId: "bridge-a",
     processId: 42,
     processStartUtcUnixMs: 1000,
-    state: { openDocuments: [{ openId: "open-a", isActive: true }] },
+    state: { openDocuments: [{ openId: "open-a", key: podModel, isActive: true }] },
   });
   const bridge = detachedBridge({
     list: Effect.succeed([session]),
@@ -227,7 +226,7 @@ async function withCall(
         RequestIdentity,
         admittedRequestIdentity(
           pea(),
-          scoped ? { bridgeSessionId: "bridge-a", openDocumentId: "open-a" } : {},
+          scoped ? { bridgeSessionId: "bridge-a", documentKey: podModel } : {},
         ),
       ),
     );

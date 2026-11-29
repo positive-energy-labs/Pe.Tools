@@ -38,9 +38,14 @@ test.each([
         expect(ack.registrationAck?.accepted).toBe(false);
         expect(yield* bridge.list).toEqual([]);
         const result = yield* Effect.result(
-          bridge.invoke("revit.context.summary", {}, null, target.session, undefined, undefined, {
-            kind: "unkeyed",
-          }),
+          bridge.invoke(
+            "revit.context.summary",
+            {},
+            null,
+            target.session,
+            { kind: "active" },
+            undefined,
+          ),
         );
         expect(result._tag).toBe("Failure");
         expect(yield* Queue.size(outgoing)).toBe(0);

@@ -175,7 +175,7 @@ export class PeaCliCommands {
         "pea find --kind document",
         "pea find --kind recent belmont",
         "pea find riser --json",
-        "pea find --mention doc:<session>/<openId>",
+        "pea find --mention doc:<document key>",
       ].join("\n"),
       run: async (ctx) => {
         // The URL is disclosed BEFORE the fetch (on stderr, so --json stays one object): a bare

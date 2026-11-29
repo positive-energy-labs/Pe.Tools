@@ -53,7 +53,7 @@ afterEach(() => {
   cleanup();
   native.calls.length = 0;
 });
-const doc = fixtureDocumentKey({ session: "capture-proof", openId: "doc" });
+const doc = fixtureDocumentKey("capture-proof/doc");
 const finish = async (index: number, id: string) => {
   await waitFor(() => expect(native.calls[index]).toBeDefined());
   await act(async () => native.calls[index]!.resolve({ id }));

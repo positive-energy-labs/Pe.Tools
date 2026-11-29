@@ -69,12 +69,20 @@ export function useDocumentLadder(
   const { sessions, unloaded } = inventory;
   const name = (attachment: MachineAttachment) =>
     sessions.find((s) => s.session === attachment.session)!.label;
+  const resolvedKey =
+    handle.resolution.kind === "resolved" && handle.resolution.target.kind === "document"
+      ? handle.resolution.target.key
+      : null;
   const bound = binding
     ? binding.bound
-    : handle.resolution.kind === "resolved" &&
-        handle.resolution.target.kind === "document" &&
-        handle.resolution.target.key
-      ? { session: handle.resolution.target.ref.session, key: handle.resolution.target.key }
+    : resolvedKey
+      ? {
+          // The session shown is the one whose roster holds the bound key.
+          session:
+            sessions.find((s) => s.documents?.some((doc) => doc.key === resolvedKey))?.session ??
+            null,
+          key: resolvedKey,
+        }
       : null;
   const [chosenSession, chooseSession] = useState<string | null>(null);
   const lost = binding ? null : handle.bindingLost;

@@ -184,6 +184,7 @@ export type PeApiSchemas = Record<
   | "familyRecordSchema"
   | "captureListSchema"
   | "pageTargetReadingSchema"
+  | "documentActTargetSchema"
   | "parsedDocViewSchema",
   z.ZodType
 >;
@@ -817,7 +818,13 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
     "page.call": route(
       "POST",
       "/pages/:slug/call",
-      z.strictObject({ key: z.string().min(1), request: z.unknown().optional() }),
+      z.strictObject({
+        key: z.string().min(1),
+        request: z.unknown().optional(),
+        expectedDocument: (
+          schemas.documentActTargetSchema as S["documentActTargetSchema"]
+        ).optional(),
+      }),
       z.unknown(),
       "human-or-page",
       "pages",
@@ -826,7 +833,13 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
     "page.act": route(
       "POST",
       "/pages/:slug/act",
-      z.strictObject({ key: z.string().min(1), input: z.unknown().optional() }),
+      z.strictObject({
+        key: z.string().min(1),
+        input: z.unknown().optional(),
+        expectedDocument: (
+          schemas.documentActTargetSchema as S["documentActTargetSchema"]
+        ).optional(),
+      }),
       object,
       "human-or-page",
       "pages",

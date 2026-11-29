@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { fixtureDocumentKey } from "../../../../packages/agent-contracts/tests/document-fixture.ts";
 // Slice 6.1: a pane's busy mark derives from the reading the kernel holds; a route never sets it.
 import { testAdmission, withTestHistory } from "#/shell/route-address.test-support";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
@@ -58,8 +59,8 @@ function held(
       admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
-      target: { kind: "document", ref: { session: "busy", openId: "rooms" } },
-      work: { address: null, open: { session: "busy", openId: "rooms" } },
+      target: { kind: "document", key: fixtureDocumentKey("busy/rooms") },
+      work: { address: null },
       custody: { current: () => custody.current },
     },
     fingerprint,
@@ -112,8 +113,8 @@ test("6.1 a pane whose reading is pending says aria-busy, and clears it when the
       admission: testAdmission,
       address: withTestHistory(),
       fixture: null,
-      target: { kind: "document", ref: { session: "busy", openId: "rooms" } },
-      work: { address: null, open: { session: "busy", openId: "rooms" } },
+      target: { kind: "document", key: fixtureDocumentKey("busy/rooms") },
+      work: { address: null },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

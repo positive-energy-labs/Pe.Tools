@@ -49,9 +49,8 @@ public static class ScriptSaveHold {
             return;
         }
         args.Cancel();
-        var key = PeDocumentIdentity.TryGetOpenId(document, out var openId)
-            && PeDocumentIdentity.TryGetKey(openId, out var documentKey) ? documentKey : null;
-        ScriptRunScope.Current!.RecordHeld(kind, document.Title, key);
+        ScriptRunScope.Current!.RecordHeld(kind, document.Title,
+            PeDocumentIdentity.TryGetKey(document, out var key) ? key.Value : null);
     }
 
     private sealed class Registration(Action remove) : IDisposable {

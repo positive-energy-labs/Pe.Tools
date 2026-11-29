@@ -1,6 +1,6 @@
 import {
   canonicalRouteInput,
-  documentRefSchema,
+  documentKeySchema,
   workKey,
   workKeySchema,
   shellTimelineArgsSchema,
@@ -130,7 +130,7 @@ export function readInvalidations(
     revisions.delete(key);
     revisions.set(key, revision);
     if (name === "document-mark" && !recorded) {
-      const ref = documentRefSchema.parse(args),
+      const ref = documentKeySchema.parse(args),
         key = canonicalRouteInput(ref);
       if (!seenMarks.has(key))
         seenMarks.set(

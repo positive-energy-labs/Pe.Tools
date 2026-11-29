@@ -21,7 +21,7 @@ test("typed panes share declared Values; recorded Fans and Ducts use frozen Work
     closes,
     new Map(),
     { "fans.calc": { kind: "use", open } },
-    { address: document, open: { session: "fixture", openId: "fans" } },
+    { address: document },
   );
   try {
     for (const pane of Object.keys(f.typed.spec.panes)) f.typed.draw(pane);
@@ -319,7 +319,7 @@ test("Timeline undo takes the latest owner step, then the prior owner", async ()
       address: withTestHistory(),
       fixture: null,
       target: { kind: "host" },
-      work: { address: null, open: { session: "undo", openId: "cells" } },
+      work: { address: null },
       custody: { current: () => true },
     },
     workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

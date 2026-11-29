@@ -2,7 +2,11 @@
 import { Effect, Option, Result, Schema } from "effect";
 import { attemptFor, CurrentInputAttempt, CurrentInputConsumption } from "./input-occurrence.ts";
 import { z } from "zod";
-import { canonicalRouteInput as readingKey } from "@pe/agent-contracts";
+import {
+  canonicalRouteInput as readingKey,
+  documentActTargetSchema,
+  documentKeySchema,
+} from "@pe/agent-contracts";
 import { canonicalJson, HostNativeRead, type NativeReadInput } from "./native-read.ts";
 import type { DoorFailure } from "./request-contracts.d.ts";
 import { InvalidRead } from "./read-errors.ts";
@@ -28,7 +32,8 @@ type Answer = Effect.Success<ReturnType<HostNativeRead["Service"]["read"]>>;
 const target = z.strictObject({
   session: z.string(),
   document: z.string().nullable(),
-  documentRef: z.strictObject({ session: z.string(), openId: z.string() }).optional(),
+  documentKey: documentKeySchema.nullable(),
+  ranOn: documentActTargetSchema.nullable(),
 });
 const basisSchema = z.strictObject({
   subject: z.custom<RetainedRequest>((value) => retainedRequest(value) !== undefined),
@@ -158,12 +163,14 @@ export function createRetainedBasis(
               scope: taking.scope,
             }) &&
             basis.nativeRequestId === taking.outcome.nativeRequestId &&
-            basis.target.session === scoped.session &&
+            // A document basis is the exact lifetime the native reply confirmed: the recorded
+            // taking must name the same key and the same full fence.
             (scoped.target
-              ? sameTarget(basis.target.documentRef, scoped.target) &&
-                "openId" in taking.outcome.actualTarget.openDocumentLifetime &&
-                taking.outcome.actualTarget.openDocumentLifetime.openId === scoped.target.openId
-              : !basis.target.documentRef &&
+              ? basis.target.ranOn?.key === scoped.target &&
+                "fence" in taking.outcome.actualTarget.openDocumentLifetime &&
+                same(taking.outcome.actualTarget.openDocumentLifetime, basis.target.ranOn)
+              : basis.target.session === scoped.session &&
+                !basis.target.ranOn &&
                 "kind" in taking.outcome.actualTarget.openDocumentLifetime)
           );
         };

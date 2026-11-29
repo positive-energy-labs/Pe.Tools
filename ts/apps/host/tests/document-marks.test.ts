@@ -1,4 +1,5 @@
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import type { DocumentKey } from "@pe/agent-contracts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 /**
  * Freshness is a per-document change mark, held by the host (design-system ledger, 2026-09-22).
@@ -22,7 +23,7 @@ import { RevitBridge, type HostBridgeEvent } from "@pe/host-internal/bridge";
 import { assertFresh, HostDocumentMarks, STALE_READ } from "../src/document-marks.ts";
 import { hostResourceObserver, markReadings } from "../src/resource-adapters.ts";
 
-const A = { session: "S1", openId: "open-A" };
+const A = fixtureDocumentKey("C:/a.rvt");
 
 test("mark frames await capture, retain comparison time through queued changes and suppress late completion", async () => {
   const frames: ReadingFrame[] = [];
@@ -90,12 +91,12 @@ function fakeBridge() {
       },
       snapshot: (sessionId?: string) => Effect.sync(() => ({ connected: true, sessionId })),
     }),
-    changed: (session: string, ...openIds: string[]) =>
+    changed: (session: string, ...changedDocuments: DocumentKey[]) =>
       emit({
         sessionId: session,
         kind: "event",
         eventName: "document-changed",
-        payloadJson: JSON.stringify({ changedOpenIds: openIds }),
+        changedDocuments,
       }),
     detached: (session: string) => emit({ sessionId: session, kind: "disconnected" }),
     listening: () => listeners.size,
@@ -135,7 +136,7 @@ test("marks stand on the layer's Clock, and closing its scope leaves the bridge"
   const world = fakeBridge();
   const held = await holdMarks(world.bridge, 5_000);
   expect(held.marks.observedSince).toBe(5_000);
-  world.changed("S1", "open-A");
+  world.changed("S1", A);
   await held.marks.settled!();
   expect(held.marks.changedAt(A)).toBe(5_000);
   expect(world.listening()).toBe(1);
@@ -169,19 +170,19 @@ test("the envelope carries the mark: served unchanged, republished changed, with
   ]);
 
   // Another document's change is not this document's mark.
-  world.changed("S1", "open-B");
+  world.changed("S1", fixtureDocumentKey("C:/b.rvt"));
   await settle();
   expect(frames).toHaveLength(1);
 
   // This one's is, and it arrives with no second read of the value.
-  world.changed("S1", "open-A");
+  world.changed("S1", A);
   await settle();
   expect(frames).toHaveLength(2);
   expect(frames[1]).toMatchObject({ kind: "snapshot", value: capture, changed: true });
   release();
 
   // A released Reading is not republished.
-  world.changed("S1", "open-A");
+  world.changed("S1", A);
   await settle();
   expect(frames).toHaveLength(2);
 });
@@ -240,7 +241,7 @@ test("the families matrix Reading streams an envelope, never the body, and wears
   // Measured: 415 bytes here, against a 1.6 MB body that stays on disk.
   expect(bytes).toBeLessThan(1024);
 
-  world.changed("S1", "open-A");
+  world.changed("S1", A);
   await vi.waitFor(() => expect(frames).toHaveLength(3));
   expect(frames[2]).toMatchObject({ value: { bodyVersion: saved.id }, changed: true });
   release();

@@ -1,11 +1,8 @@
 import { z } from "zod";
+import { documentActTargetSchema } from "./document-key.ts";
 import { nativeProcessSchema } from "./action-receipts.ts";
 import { sdkStandardReadingSchema, holdingsReadingSchema } from "./reading.ts";
-import {
-  sdkSessionSelectionSchema,
-  sdkDocumentRefSchema,
-  type SdkSessionSelection,
-} from "./sdk-session.ts";
+import { sdkSessionSelectionSchema, type SdkSessionSelection } from "./sdk-session.ts";
 
 /**
  * A new Revit. `owner: "pea"` starts it in the background (no window brought forward) as an
@@ -34,7 +31,7 @@ export type CloudVersion = z.infer<typeof cloudVersionSchema>;
  * from `into.start.owner` or the target Revit's acquisition receipts, never passed.
  */
 export const instancesLaunchSchema = z.strictObject({
-  /** A local path, a `cld://` identity, `recent:<title>`, or an openId (with `reload`). */
+  /** A local path, a `cld://` identity or `recent:<title>`. Unused with `reload`. */
   source: z.string().trim().min(1),
   /** Pea downloads this immutable version; it never opens the connected cloud model. */
   cloudVersion: cloudVersionSchema.optional(),
@@ -50,12 +47,12 @@ export const instancesLaunchSchema = z.strictObject({
   upgrade: z.boolean().optional(),
   /** A missing linked file: allow (open without it, reported) or refuse the open. Default refuse. */
   links: z.enum(["allow", "refuse"]).optional(),
-  /** `source` is an open document's openId: reload the latest central changes into it. */
-  reload: z.boolean().optional(),
+  /** Reload the latest central changes into this open document lifetime; `source` is its key. */
+  reload: documentActTargetSchema.optional(),
 });
 export type InstancesLaunch = z.infer<typeof instancesLaunchSchema>;
 
-/** A Revit cloud identity. Every other source is a local path, a `recent:` title or an openId. */
+/** A Revit cloud identity. Every other source is a local path or a `recent:` title. */
 export const isCloudSource = (source: string) => /^(cld:\/\/|cloud:)/i.test(source);
 /**
  * The SDK's `--unsynced` answer for one open: a cloud source open has no default and must say,
@@ -155,7 +152,7 @@ export const instancesActions = {
     needs: "document",
     effect: "command",
     input: sessionInput.extend({
-      document: sdkDocumentRefSchema,
+      document: documentActTargetSchema,
       to: saveTo,
       release: release.optional(),
     }),
@@ -178,11 +175,11 @@ export const instancesActions = {
   },
   "instances.close": {
     catalogEffect: "SessionWrite",
-    says: "Close the explicitly supplied document lifetime by its published openId, keeping or discarding unsaved changes as the caller chose. Held for Pea, as the person's act, when a project document has unsaved changes.",
+    says: "Close the explicitly supplied document lifetime (its key and fence), keeping or discarding unsaved changes as the caller chose. Held for Pea, as the person's act, when a project document has unsaved changes.",
     dirties: ["sdk"],
     needs: "document",
     effect: "command",
-    input: sessionInput.extend({ document: sdkDocumentRefSchema, unsaved }),
+    input: sessionInput.extend({ document: documentActTargetSchema, unsaved }),
   },
 } as const;
 export type InstancesActionKey = keyof typeof instancesActions;
@@ -201,7 +198,7 @@ export function instancesSessionSelection(input: unknown): SdkSessionSelection |
 
 export const instancesReading = {
   catalogEffect: "Read",
-  says: "Read SDK sessions, installed years, recents, documents, visible windows (dialogs), session-journal logs, or op receipts including work outside the host journal. Holdings requires exact session, processStartUtc and openId, returns at most 100 elements with a content-bound cursor; null/failed observations refuse. Logs and ops accept tail (1–500, default 100); the SDK owns their lineage and envelopes.",
+  says: "Read SDK sessions, installed years, recents, documents, visible windows (dialogs), session-journal logs, or op receipts including work outside the host journal. Holdings requires exact session, processStartUtc and document key, returns at most 100 elements with a content-bound cursor; null/failed observations refuse. Logs and ops accept tail (1–500, default 100); the SDK owns their lineage and envelopes.",
   dirties: [],
   needs: "nothing",
   effect: "query",

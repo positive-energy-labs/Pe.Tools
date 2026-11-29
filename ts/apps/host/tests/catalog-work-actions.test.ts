@@ -54,7 +54,7 @@ test("the HTTP act door refuses a Save As epoch, a same-central sibling fence, a
       const response = await post({
         id,
         key: "parameter-links.apply",
-        target: { kind: "document", ref: { ...socket.target, openId: fence.openId }, key, fence },
+        target: { kind: "document", key, fence },
         input: { work: { key: bindWork("parameter-links", key), revision: 0 } },
       });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -66,7 +66,12 @@ test("the HTTP act door refuses a Save As epoch, a same-central sibling fence, a
     };
     await attempt("old-epoch", old, "stale-fence");
     await attempt("sibling-fence", sibling, "stale-fence");
-    await native.connect({ openDocuments: [row] }, 43);
+    await native.connect(
+      {
+        openDocuments: [{ ...row, fence: { ...row.fence, incarnationId: "second-process" } }],
+      },
+      43,
+    );
     await attempt("duplicate-key", current, "ambiguous");
     expect(native.calls).toEqual([]);
   } finally {
@@ -136,7 +141,7 @@ test.each(["current", "moved", "unreadable", "save-as-during-read"] as const)(
         const state = (await settle(native.bridge.snapshot(socket.target.session))).state;
         if (!state) throw Error("Expected an open roster");
         const openDocuments = state.openDocuments.map((row) =>
-          row.openId === socket.target.openId
+          row.openId === socket.target.fence.openId
             ? { ...row, key: newKey, fence: { ...selectedAct.fence, keyEpoch: 1 } }
             : row,
         );
@@ -152,7 +157,7 @@ test.each(["current", "moved", "unreadable", "save-as-during-read"] as const)(
         await vi.waitFor(async () => {
           const next = await settle(native.bridge.snapshot(socket.target.session));
           expect(
-            next.state?.openDocuments.find((row) => row.openId === socket.target.openId)?.key,
+            next.state?.openDocuments.find((row) => row.openId === socket.target.fence.openId)?.key,
           ).toBe(newKey);
         });
       });
@@ -161,7 +166,7 @@ test.each(["current", "moved", "unreadable", "save-as-during-read"] as const)(
       const response = await post({
         id,
         key: command,
-        target: { kind: "document", ref: socket.target, ...selectedAct },
+        target: { kind: "document", ...selectedAct },
         input: {
           work: { key, revision: (await workspace.read(key, "parameter-links"))!.revision },
         },
@@ -178,8 +183,11 @@ test.each(["current", "moved", "unreadable", "save-as-during-read"] as const)(
       );
       const plan = await execute("plan", "parameter-links.apply.plan");
       if (mode === "save-as-during-read") {
-        expect(plan).toMatchObject({ state: "failed", notDispatched: true });
-        expect(JSON.stringify(plan)).toContain("The reading document key changed");
+        expect(plan).toMatchObject({
+          state: "failed",
+          notDispatched: true,
+          refusal: { code: "stale-fence" },
+        });
         return;
       }
       expect(plan, JSON.stringify(plan)).toMatchObject({ state: "succeeded" });
@@ -258,7 +266,7 @@ test("data-table governor refuses the real plan before any native request", asyn
     const response = await native.actions({ workspace, marks: testDocumentMarks(native.bridge) })({
       id: "plan",
       key: "data-table.apply.plan",
-      target: { kind: "document", ref: socket.target, ...selectedAct },
+      target: { kind: "document", ...selectedAct },
       input: { work: { key, revision: 1 } },
     });
     expect(response.status).toBeLessThan(400);

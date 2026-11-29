@@ -125,7 +125,7 @@ function mount(open: OpenCalc | null = sheet, layers = ["meshes", "findings"], f
   const pose = vi.fn();
   const select = vi.fn();
   const draw = {
-    target: fans ? { kind: "document", ref: { session: sceneSession, openId: "doc" } } : null,
+    target: fans ? { kind: "document", key: { session: sceneSession, openId: "doc" } } : null,
     value: { state: "ready", value: {}, publication: { evaluation: "roster-1" } },
     page: {
       read: () => ({

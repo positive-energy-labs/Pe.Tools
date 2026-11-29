@@ -23,7 +23,7 @@ test("real native action admission retains one recorded availability catalog and
       const response = await post({
         id,
         key: "scripting.execute",
-        target: { kind: "document", ref: socket.target, ...selectedAct },
+        target: { kind: "document", ...selectedAct },
         input: { scriptContent: "WriteLine(1);" },
       });
       expect(response.status, await response.clone().text()).toBeLessThan(400);
@@ -35,7 +35,7 @@ test("real native action admission retains one recorded availability catalog and
     const response = await post({
       id: "unknown",
       key: "fixture.unknown",
-      target: { kind: "document", ref: socket.target, ...selectedAct },
+      target: { kind: "document", ...selectedAct },
       input: {},
     });
     expect(response.status).toBeLessThan(400);
@@ -51,7 +51,7 @@ test("real native action admission retains one recorded availability catalog and
 });
 // UNPROVEN[no recording]: malformed catalog rows and a late catalog from a replaced socket.
 
-test("dispatch refuses a Pea WriteTransaction script after its last read's document reopens", async () => {
+test("a Pea WriteTransaction script with a new fence refuses when its last read predates the reopen", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-dispatch-read-fence-"));
   const native = await fixtureNative(dir, "retained-host-ops-catalog", "retained-script-Succeeded");
   try {
@@ -66,7 +66,7 @@ test("dispatch refuses a Pea WriteTransaction script after its last read's docum
         headers: {
           "content-type": "application/json",
           "x-pe-bridge-session-id": socket.target.session,
-          "x-pe-open-document-id": socket.target.openId,
+          "x-pe-document-key": encodeURIComponent(socket.target.key),
         },
         body: JSON.stringify({ key, request: { scriptContent, permissionMode: "ReadOnly" } }),
       }),
@@ -85,7 +85,7 @@ test("dispatch refuses a Pea WriteTransaction script after its last read's docum
     };
     const live = await snapshot();
     const openDocuments = live.openDocuments.map((doc) =>
-      doc.openId === socket.target.openId ? { ...doc, ...reopened, openId } : doc,
+      doc.openId === socket.target.fence.openId ? { ...doc, ...reopened, openId } : doc,
     );
     await settle(
       Queue.offer(
@@ -100,7 +100,7 @@ test("dispatch refuses a Pea WriteTransaction script after its last read's docum
       {
         id,
         key,
-        target: { kind: "document", ref: { ...socket.target, openId }, ...reopened },
+        target: { kind: "document", ...reopened },
         input: { scriptContent, permissionMode: "WriteTransaction" },
       },
       caller,
@@ -110,10 +110,8 @@ test("dispatch refuses a Pea WriteTransaction script after its last read's docum
     expect(receipt).toMatchObject({
       state: "failed",
       notDispatched: true,
+      refusal: { kind: "domain", code: "stale-fence" },
     });
-    expect(JSON.stringify(receipt)).toContain(
-      "stale-fence: the document key or open fence moved before dispatch",
-    );
     expect(scriptCalls()).toHaveLength(1);
   } finally {
     await native.close();

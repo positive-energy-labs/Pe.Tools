@@ -17,14 +17,14 @@ import { pea } from "./callers.ts";
 import { detachedBridge, effectTest } from "./effect-test.ts";
 
 // PU-11: a shared NativeReads flight records, per joined caller, the open its reply ran on.
-const ref = { session: "session", openId: "open-a" };
-const ranOn: DocumentActTarget = { key: fixtureDocumentKey(ref), fence: fixtureFence(ref) };
-const target = { kind: "document" as const, ref, ...ranOn };
+const ref = fixtureDocumentKey("session/open-a");
+const ranOn: DocumentActTarget = { key: ref, fence: fixtureFence({ openId: "open-a" }) };
+const target = { kind: "document" as const, ...ranOn };
 const descriptor = {
   operationKey: "read",
   operation: { key: "read", intent: "Read" as const },
   processIncarnation: { pid: 42, startedAt: 1000 },
-  openDocumentLifetime: { openId: ref.openId },
+  openDocumentLifetime: { key: ref, fence: fixtureFence({ openId: "open-a" }) },
   freshnessGeneration: "generation:0",
   representation: "overview" as const,
   responseSchemaVersion: "1",
@@ -46,7 +46,7 @@ const harness = Effect.gen(function* () {
       _key: string,
       _input: unknown,
       _session?: string,
-      _open?: string | null,
+      _document?: unknown,
       id?: string,
       demand?: ReadingDemand,
     ) =>
@@ -74,23 +74,13 @@ const harness = Effect.gen(function* () {
   return { reads: Context.get(services, NativeReads), claims, reply, read };
 });
 
-effectTest("a native read refuses an open without a document key", () =>
-  Effect.gen(function* () {
-    const { reads, reply, read } = yield* harness;
-    yield* reply;
-    const failure = yield* reads
-      .join(read, ref.session, null, admittedRequestIdentity(pea("keyless-open"), {}))
-      .pipe(Effect.flip);
-    expect(failure).toMatchObject({ status: 409, problem: "read.target" });
-  }),
-);
-
+// ADR 0060: a document lifetime always names its key, so a keyless open is no longer expressible.
 effectTest("every caller joined on one shared native flight records the open it ran on", () =>
   Effect.gen(function* () {
     const { reads, reply, read } = yield* harness;
     const callers = [pea("fence-joined-1"), pea("fence-joined-2")];
     const joins = yield* Effect.forEach(callers, (caller) =>
-      reads.join(read, ref.session, ranOn.key, admittedRequestIdentity(caller, {})).pipe(
+      reads.join(read, "session", ranOn.key, admittedRequestIdentity(caller, {})).pipe(
         Effect.provideService(NativeReadRecorder, (act) => recordRead(caller, act)),
         Effect.forkScoped,
       ),
@@ -108,7 +98,7 @@ effectTest("a caller whose join arrived while the flight retired records no open
     const { reads, claims, reply, read } = yield* harness;
     const caller = pea("fence-retiring");
     const join = yield* reads
-      .join(read, ref.session, ranOn.key, admittedRequestIdentity(caller, {}), false, {
+      .join(read, "session", ranOn.key, admittedRequestIdentity(caller, {}), false, {
         current: () => false,
       })
       .pipe(

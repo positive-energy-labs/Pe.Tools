@@ -37,6 +37,8 @@ test("legacy registration bytes have no idle evidence; missing arrays default em
     decode({
       kind: "Response",
       response: {
+        resolvedDocumentKey: null,
+        resolvedFence: null,
         requestId: "old",
         ok: false,
         metrics: {

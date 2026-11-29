@@ -8,7 +8,8 @@ import type {
 import type { AnyReadHandle } from "./handle.ts";
 import type { ProductDeclaration } from "./product.ts";
 import type { SHEET_COMMANDS } from "./slots/sheet.ts";
-import type { Address, DocumentRef } from "./target.ts";
+import type { Address } from "./target.ts";
+import type { DocumentKey } from "./document-key.ts";
 
 type CatalogRow = HostLocalCatalogEntry<string>;
 /**
@@ -64,7 +65,7 @@ export type DeclaredFiles<Files extends HostFiles, Kind> = Files & {
   readonly [K in keyof Files & (typeof platformFiles)[number]]: never;
 } & {
   readonly [K in keyof Files]: Files[K] extends { readonly emits: PropertyKey }
-    ? { readonly emits: Kind; readonly input: z.ZodType<{ target: DocumentRef }> }
+    ? { readonly emits: Kind; readonly input: z.ZodType<{ target: DocumentKey }> }
     : unknown;
 };
 
@@ -82,7 +83,7 @@ export type HttpRequest<I = unknown> = {
   readonly input: I;
   readonly query: URLSearchParams;
   readonly session?: string;
-  readonly openId?: string;
+  readonly documentKey?: DocumentKey;
 };
 type LocalInput<O> = O extends { readonly request: infer S extends Schema.Top }
   ? Schema.Schema.Type<S>
@@ -202,7 +203,7 @@ export type FileBody<Deps, Answer = unknown> = (
   args: unknown,
   host: {
     readonly deps: Deps;
-    readonly document: (target: DocumentRef) => Promise<{ readonly address: Address | null }>;
+    readonly document: (target: DocumentKey) => Promise<{ readonly address: Address | null }>;
     readonly sessions: () => Promise<BridgeSessionsListData>;
   },
 ) => Promise<Answer>;

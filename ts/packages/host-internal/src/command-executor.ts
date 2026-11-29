@@ -72,8 +72,10 @@ export const actFor = (ctx: Pick<CommandContext, "act">, key: string) => {
 export const nativeStep = <A = unknown>(
   bridge: RevitBridge["Service"],
   target: {
-    session: string;
-    openId?: string | null;
+    /** Named for a documentless step; a document step finds its session by key. */
+    session?: string;
+    /** The document a read step runs on; a write names it through `act`. */
+    key?: import("@pe/agent-contracts").DocumentKey | null;
     /** The step's exact act; null only for a read or a target that names no document. */
     act: import("@pe/agent-contracts").DocumentActTarget | null;
   },
@@ -82,9 +84,14 @@ export const nativeStep = <A = unknown>(
   requestId?: string,
 ): Effect.Effect<A, StepFailure> =>
   bridge
-    .invoke(key, input, target.act, target.session, target.openId ?? null, requestId, {
-      kind: "unkeyed",
-    })
+    .invoke(
+      key,
+      input,
+      target.act,
+      target.session,
+      target.key ? { kind: "key", key: target.key } : { kind: "none" },
+      requestId,
+    )
     .pipe(
       Effect.map(({ value }) => value as A),
       Effect.mapError((error) =>

@@ -14,11 +14,11 @@ const answer = (value: unknown) =>
   fetched.host.mockResolvedValue(new Response(JSON.stringify(value)));
 test("native reads keep exact document scope and refuse a payload outside the catalog schema", async () => {
   answer({});
-  const ref = { session: "s", openId: "d" };
-  const key = fixtureDocumentKey(ref);
+  const ref = fixtureDocumentKey("s/d");
+  const key = ref;
   await expect(
     callOp(
-      { signal, target: { kind: "document", ref, key, fence: fixtureFence(ref) } },
+      { signal, target: { kind: "document", key, fence: fixtureFence({ openId: "d" }) } },
       "revit.detail.data-tables",
       {},
     ),

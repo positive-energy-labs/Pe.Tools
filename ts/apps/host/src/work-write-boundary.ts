@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { createHash } from "node:crypto";
-import { type DocumentMarks, type DocumentRef } from "./document-marks.ts";
+import { type DocumentMarks } from "./document-marks.ts";
+import { openAct } from "./read-fences.ts";
 import { lifetime } from "./document-lifetime.ts";
 import type { RevitBridge } from "@pe/host-internal/bridge";
 import type { SdkReceiptReader } from "./native-receipts.ts";
@@ -12,6 +13,7 @@ import {
   writePreviewSchema,
   workAdmissionSchema,
   ANY_ROUTE,
+  type DocumentActTarget,
   type Tool,
   type WorkHandle,
   type WriteSeal,
@@ -35,11 +37,15 @@ const hash = (value: unknown) =>
 const canonicalSet = <T>(values: readonly T[]): T[] =>
   [...new Set(values.map(canonicalRouteInput))].sort().map((value) => JSON.parse(value));
 /** The document mark the plan read, as the seal carries it (ADR 0030 rule 4). */
-const sealedDocumentMark = (marks: DocumentMarks, ref: DocumentRef): WriteSeal["documentMark"] => ({
-  session: ref.session,
-  openId: ref.openId,
+const sealedDocumentMark = (
+  marks: DocumentMarks,
+  act: DocumentActTarget,
+): WriteSeal["documentMark"] => ({
+  // The fence is the exact lifetime the plan read: a reopen between plan and apply changes the seal.
+  key: act.key,
+  fence: act.fence,
   observedSince: marks.observedSince ?? null,
-  changedAt: marks.changedAt(ref),
+  changedAt: marks.changedAt(act.key),
 });
 export interface WriteSealInput {
   caller: WriteSeal["caller"];
@@ -128,9 +134,13 @@ async function deriveFromWork(
   const { work, readWorks } = workAdmissionSchema.parse(
     definition.input.parse(ctx.admission.input),
   );
-  if (ctx.admission.target.kind !== "document") throw refused("Exact document required");
-  const target = ctx.admission.target.ref;
-  const observed = await lifetime(bridge, target, false, deps);
+  const selected = ctx.admission.target;
+  if (selected.kind !== "document") throw refused("Exact document required");
+  const target = selected.key;
+  const admitted = "fence" in selected ? { key: target, fence: selected.fence } : null;
+  const observed = await lifetime(bridge, admitted ?? target, false, deps);
+  const act = admitted ?? openAct(observed.session.state?.openDocuments, target);
+  if (!act) throw refused("The document's open lifetime has no fence yet", "missing");
   // Kernel admission already fenced this Work to the target (action-journal.ts `admitWorkTarget`).
   const spec = specOf(work);
   // Each owner also resolves the native incarnation. The address check uses that same bound dependency below.
@@ -142,7 +152,7 @@ async function deriveFromWork(
     edits: spec.editable,
   }))) as { writeIntent?: Record<string, { edit?: { value: Record<string, unknown> } }> };
   const input = { ...(hooks.derive(doc) as object), work, ...(readWorks ? { readWorks } : {}) };
-  return { work, input, target, observed };
+  return { work, input, target, observed, act };
 }
 const withInput = (ctx: CommandContext, input: Record<string, unknown>): CommandContext => ({
   ...ctx,
@@ -244,7 +254,7 @@ export function workWriteBoundary(
       const marks = deps.marks!;
       // The entry is the mode: seal at the plan, recheck at the ModelWrite.
       const previewOnly = hooks.phase === "preview";
-      const { work, input, target, observed } = await deriveFromWork(
+      const { work, input, target, observed, act } = await deriveFromWork(
         ctx,
         definition,
         hooks,
@@ -298,7 +308,7 @@ export function workWriteBoundary(
           input,
           work,
           incarnation: { target, process: observed.process },
-          documentMark: sealedDocumentMark(marks, target),
+          documentMark: sealedDocumentMark(marks, act),
           consumed: dependencies,
           evidence: projection.evidence,
         });
@@ -338,7 +348,7 @@ export function workWriteBoundary(
                 {
                   kind: "document-mark" as const,
                   probe: {
-                    ref: target,
+                    key: target,
                     sealed: {
                       observedSince: plannedMark.observedSince,
                       changedAt: plannedMark.changedAt,

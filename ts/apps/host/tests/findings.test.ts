@@ -83,7 +83,11 @@ async function doors() {
     registrations: [{ spec: findingsWork }],
   });
   let calls = 0;
-  const document = { kind: "document", ref: socket.target } as const;
+  const document = {
+    kind: "document",
+    key: socket.target.key,
+    fence: socket.target.fence,
+  } as const;
   /** One door call that must succeed; answers its receipt's result. */
   async function call<T>(door: string, body: object, caller: Caller): Promise<T> {
     const id = `${door}-${++calls}`;

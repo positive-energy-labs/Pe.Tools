@@ -41,7 +41,7 @@ public sealed class SpaceCleanHostGeometryProofTests {
             Assert.That(SpaceWorld.HostGeneration(document), Is.EqualTo(generation), "Verb preparation must not alter host generation.");
 
             // Hold generation fixed so this probe isolates the loaded version component of the store identity.
-            var versionGeneration = "host-version-proof-" + Guid.NewGuid().ToString("N");
+            var versionGeneration = generation! with { Epoch = -1 };
             var captures = 0;
             LinkedGeometryStore.Geometry Capture() {
                 captures++;
@@ -90,12 +90,21 @@ public sealed class SpaceCleanHostGeometryProofTests {
             Assert.That(captures, Is.EqualTo(2), "A changed saved version cannot reuse old rows even with the same generation.");
             Assert.That(ReadScene(document, subject.Id), Is.EqualTo(dirty), "Saving cannot restore old cached geometry.");
 
-            var beforeClose = SpaceWorld.HostGeneration(document);
+            var beforeClose = SpaceWorld.HostGeneration(document)!;
+            Assert.That(beforeClose.Lifetime.Key, Is.EqualTo(PeDocumentIdentity.KeyOf(document)), "The generation names the document by its SDK key.");
+            SpaceWorld.Prepare(document);
+            string closedPack;
+            using (var closing = LinkedGeometryStore.ForHost(document, beforeClose)) closedPack = closing!.PackPath;
+            Assert.That(File.Exists(closedPack), Is.True, "Verb preparation wrote this open's host pack.");
             document.Close(false);
             document = null;
+            Assert.That(File.Exists(closedPack), Is.False, "Closing the document deletes that open's host packs.");
             document = uiApplication.Application.OpenDocumentFile(path);
-            Assert.That(SpaceWorld.HostGeneration(document), Is.Not.EqualTo(beforeClose),
-                "Reopening the same descriptive document key must use a new SDK open identity.");
+            var reopened = SpaceWorld.HostGeneration(document)!;
+            Assert.That(reopened.Lifetime.Key, Is.EqualTo(beforeClose.Lifetime.Key), "The SDK key survives the reopen.");
+            Assert.That(reopened.Lifetime.Fence, Is.Not.EqualTo(beforeClose.Lifetime.Fence), "A reopen mints a new fence.");
+            using (var fresh = LinkedGeometryStore.ForHost(document, reopened))
+                Assert.That(fresh!.PackPath, Is.Not.EqualTo(closedPack), "A reopen never reads the old open's pack.");
         } finally {
             document?.Close(false);
             if (Directory.Exists(directory)) Directory.Delete(directory, true);

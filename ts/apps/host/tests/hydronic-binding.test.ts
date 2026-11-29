@@ -4,10 +4,18 @@ import { size, fromRevit } from "../../../../examples/pods/hydronic/pages/sizing
 
 // Execute the shipped Page's actual module and click its Apply handler. The tiny kit records
 // its element tree; this proves handler behavior, not a browser's layout.
+// ADR 0060: a page knows its document by key; a reopen of the same document keeps its binding.
+const oldFence = { incarnationId: "revit", openId: "first", keyEpoch: 0 };
 test.each([
-  { session: "B", openId: "A" },
-  { session: "A", openId: "B" },
-])("saved reading A refuses current binding %j before pe.diff", async (target) => {
+  [
+    { key: "B", title: "Other" },
+    { ...oldFence, openId: "other" },
+  ],
+  [
+    { key: "A", title: "Model" },
+    { ...oldFence, openId: "reopened" },
+  ],
+] as const)("saved reading A refuses current binding %j before pe.diff", async (target, fence) => {
   const html = await readFile(
     new URL("../../../../examples/pods/hydronic/pages/sizing/index.html", import.meta.url),
     "utf8",
@@ -22,7 +30,8 @@ test.each([
     limits: { maxVelocity: 1.5, maxFriction: 400 },
     chosen: { p: 32 },
     reading: {
-      target: { session: "A", openId: "A" },
+      target: { key: "A", title: "Model" },
+      act: { key: "A", fence: oldFence },
       at: "saved",
       system: "s",
       systems: [],
@@ -61,6 +70,9 @@ test.each([
       Code: "code",
     },
     target: async () => target,
+    documentAct: async () => ({ key: target.key, fence }),
+    sameDocumentAct: (first: unknown, second: unknown) =>
+      JSON.stringify(first) === JSON.stringify(second),
     diff: vi.fn(),
     state: async ({ render }: any) => {
       queueMicrotask(() => render(state));

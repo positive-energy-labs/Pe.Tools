@@ -1,3 +1,8 @@
+import {
+  fixtureDocumentKey,
+  fixtureFence,
+} from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import type { DocumentKey } from "@pe/agent-contracts";
 import { mkdtemp } from "../../../tests/isolated-home/storage.ts";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -53,6 +58,7 @@ const indexValue = {
 };
 
 /** Two natives per snapshot fetch. A mock `invokeHandle` is the seam `NativeReads` dispatches through. */
+const model = fixtureDocumentKey("C:/model.rvt");
 async function harness() {
   const root = await mkdtemp(join(tmpdir(), "pe-takeoff-shared-"));
   const dispatches: {
@@ -81,7 +87,14 @@ async function harness() {
           processStartUtcUnixMs: 1000,
           state: {
             openDocuments: [
-              { openId: "open-a", isActive: true, title: "Model", address: "C:/model.rvt" },
+              {
+                openId: "open-a",
+                key: model,
+                fence: fixtureFence({ openId: "open-a" }),
+                isActive: true,
+                title: "Model",
+                address: "C:/model.rvt",
+              },
             ],
           },
         }),
@@ -150,7 +163,7 @@ async function harness() {
           "content-type": "application/json",
           "x-pe-context": token,
           "x-pe-bridge-session-id": "session",
-          "x-pe-open-document-id": "open-a",
+          "x-pe-document-key": encodeURIComponent(model),
         },
         body: JSON.stringify({ key: "takeoffs.snapshot", request: {} }),
       }).catch(() => undefined),
@@ -171,7 +184,10 @@ async function harness() {
       Effect.gen(function* () {
         const attached = {
           processIncarnation: { pid: 42, startedAt: 1000 },
-          openDocumentLifetime: { openId: "open-a" },
+          openDocumentLifetime: {
+            key: model,
+            fence: fixtureFence({ openId: "open-a" }),
+          },
         };
         yield* Deferred.succeed(job.answer, {
           value: job.key === "takeoffs.snapshot" ? snapshotValue : indexValue,
@@ -190,7 +206,10 @@ async function harness() {
     await server.close();
     await rm(root, { recursive: true, force: true });
   };
-  const target = { "x-pe-bridge-session-id": "session", "x-pe-open-document-id": "open-a" };
+  const target = {
+    "x-pe-bridge-session-id": "session",
+    "x-pe-document-key": encodeURIComponent(model),
+  };
   const status = async () =>
     (
       await fetch(`${server.base}/takeoffs/observations`, {
@@ -289,15 +308,15 @@ test("a document the bridge reports changed retires its kept capture, with no pr
     for (const job of h.dispatches) await h.answer(job);
     const captureId = (await a.response)?.headers.get("x-pe-capture-id");
     expect(await h.status()).toMatchObject({ kind: "ready", captureId });
-    const changed = (changedOpenIds: string[]): HostBridgeEvent => ({
+    const changed = (...changedDocuments: DocumentKey[]): HostBridgeEvent => ({
       sessionId: "session",
       kind: "event",
       eventName: "document-changed",
-      payloadJson: JSON.stringify({ changedOpenIds }),
+      changedDocuments,
     });
-    h.emit(changed(["open-b"]));
+    h.emit(changed(fixtureDocumentKey("C:/other.rvt")));
     expect(await h.status()).toMatchObject({ kind: "ready", captureId });
-    h.emit(changed(["open-a"]));
+    h.emit(changed(model));
     expect(await h.status()).toMatchObject({ kind: "failed", previousId: captureId });
   } finally {
     await h.close();

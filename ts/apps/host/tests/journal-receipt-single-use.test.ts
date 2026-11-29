@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,13 +19,13 @@ import { settle } from "./effect-test.ts";
 // ended as, so a NEW action id applying the same preview is refused even when the document mark did
 // not move. The K1a field shapes (a write after an incomplete script, a start after an unknown
 // launch) stay admitted: journal-open-means-running.test.ts A and B.
-const document = { kind: "document" as const, ref: { session: "S", openId: "D" } };
+const document = { kind: "document" as const, key: fixtureDocumentKey("S/D") };
 const human = { kind: "human" as const, via: "cli" as const };
 const plan = (id: string): Claim => ({ kind: "receipt", id });
 // The mark the preview sealed; the probe answers `true`, so it has not moved since.
 const unmovedMark = {
   kind: "document-mark",
-  probe: { ref: document.ref, sealed: { observedSince: 1, changedAt: null } },
+  probe: { key: document.key, sealed: { observedSince: 1, changedAt: null } },
   expected: true,
 };
 const dispatched = {

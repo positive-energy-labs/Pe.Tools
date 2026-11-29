@@ -3,10 +3,14 @@ import { basename, extname, isAbsolute, join, win32 } from "node:path";
 import { z } from "zod";
 import {
   cloudVersionSchema,
+  documentActTargetSchema,
+  sameOpenFence,
+  type DocumentActTarget,
   isCloudSource,
   type ActionReceipt,
   type InstancesLaunch,
 } from "@pe/agent-contracts";
+import { sdkDocumentActSchema } from "./sdk-document-identity.ts";
 import type { SessionDocument } from "@pe/host-contracts/pe-revit-contract";
 
 /** Intent is frozen before allocation; the journal fold is the sole acquisition authority (ADR 0017 D6). */
@@ -65,7 +69,7 @@ export const acquisitionSchema = z.strictObject({
   /** Reconciling includes unknown handover/cleanup steps; held is not a liveness claim. */
   state: z.enum(["planned", "reconciling", "held", "released"]),
   process: processSchema.nullable(),
-  document: z.strictObject({ process: processSchema, sdkOpenId: z.string() }).nullable(),
+  document: z.strictObject({ process: processSchema, act: documentActTargetSchema }).nullable(),
   /** Cleanup touches only the paths recorded by file steps. */
   files: z.array(z.string()).readonly(),
   baseline: artifactSchema.nullable(),
@@ -151,7 +155,7 @@ export function planAcquisition(
 
 const preparedSchema = z.object({ acquisition: acquisitionIntentSchema.nullable() });
 const startedSchema = z.object({ session: z.object({ process: processSchema }) });
-const openedDoc = z.object({ openId: z.string().min(1), path: z.string().nullable() });
+const openedDoc = z.object({ path: z.string().nullable() }).and(sdkDocumentActSchema);
 // A live open records the CLI's DocOpResult; recovery records the op response, whose `result` is
 // the bridge's document itself (`{requestId,key,verdict,result:{openId,path,…}}`, acceptance R4d).
 const openedSchema = z.union([
@@ -201,7 +205,7 @@ export function foldAcquisitions(receipts: readonly ActionReceipt[]): Acquisitio
       (!origin ||
         !("work" in origin) ||
         (opened.path !== null && samePath(opened.path, origin.work)))
-        ? { process: docProcess, sdkOpenId: opened.openId }
+        ? { process: docProcess, act: { key: opened.key, fence: opened.fence } }
         : null;
     const files = row.steps.flatMap((step) =>
       step.kind === "file" ? [fileStepInput.parse(step.input).to] : [],
@@ -216,6 +220,41 @@ export function foldAcquisitions(receipts: readonly ActionReceipt[]): Acquisitio
     const handed = handovers.find((each) => each.state === "succeeded");
     const handover =
       handed?.state === "succeeded" ? (handedSchema.safeParse(handed.result).data ?? null) : null;
+    // Only a dispatched Save As with an attested successor fence can move this authority.
+    let act = document?.act;
+    const saves = receipts.flatMap((entry) => {
+      const handover = handovers.includes(entry);
+      const saveAs =
+        entry.key === "instances.save" &&
+        entry.prepared.state === "ready" &&
+        z.object({ artifactOf: z.literal(row.id) }).safeParse(entry.prepared.value).success;
+      return handover || saveAs
+        ? entry.steps.filter(
+            (step) => step.key === (handover ? "instances.handover.save" : "instances.save"),
+          )
+        : [];
+    });
+    saves.sort((a, b) => (a.dispatchedAt ?? "").localeCompare(b.dispatchedAt ?? ""));
+    for (const step of saves) {
+      if (
+        !act ||
+        step.state !== "succeeded" ||
+        !step.process ||
+        !docProcess ||
+        !sameProcess(docProcess, step.process)
+      )
+        continue;
+      const input = z.object({ document: documentActTargetSchema }).safeParse(step.input).data;
+      if (!input || !sameDocumentAct(act, input.document)) continue;
+      const reply = openedSchema.safeParse(step.result).data;
+      if (
+        reply &&
+        reply.fence.incarnationId === act.fence.incarnationId &&
+        reply.fence.openId === act.fence.openId &&
+        reply.fence.keyEpoch > act.fence.keyEpoch
+      )
+        act = { key: reply.key, fence: reply.fence };
+    }
     const effects = row.steps.some((step) => step.state !== "failed" && step.state !== "cancelled");
     const state: Acquisition["state"] = cleanups.some((each) => each.state === "succeeded")
       ? "released"
@@ -245,7 +284,7 @@ export function foldAcquisitions(receipts: readonly ActionReceipt[]): Acquisitio
         intent,
         state,
         process: created,
-        document,
+        document: document && act ? { ...document, act } : null,
         files,
         baseline,
         handover,
@@ -285,24 +324,33 @@ export function unindependent(doc: NativeFacts): string | null {
   return "it is workshared and not detached; central and cloud acquisition are not supported";
 }
 
+export const sameDocumentAct = (
+  act: DocumentActTarget,
+  row: { key?: string | null; fence?: DocumentActTarget["fence"] | null },
+) => row.key === act.key && !!row.fence && sameOpenFence(act.fence, row.fence);
+
 /** Writes require a held lifetime, native independence, and exactly one executor-attested product join. */
-export function acquiredOpenIds(
+export function acquiredDocuments(
   acquisitions: readonly Acquisition[],
   process: AcquiredProcess,
   sdkDocuments: readonly ({ openId: string | null } & NativeFacts)[] | null,
-  productOpenIds: readonly string[],
+  productDocuments: readonly {
+    key?: string | null;
+    fence?: DocumentActTarget["fence"] | null;
+  }[],
 ): Map<string, string> {
   const owned = new Map<string, string>();
   for (const each of acquisitions) {
     const document = each.document;
     if (each.state !== "held" || !document || !sameProcess(document.process, process)) continue;
-    const sdk = sdkDocuments?.filter((doc) => doc.openId === document.sdkOpenId) ?? [];
+    const sdk = sdkDocuments?.filter((doc) => doc.openId === document.act.fence.openId) ?? [];
     const independent =
       sdk.length === 1 &&
       unindependent(sdk[0]!) === null &&
       (each.intent.document?.origin.kind !== "version-copy" || sdk[0]!.isCloud === false);
-    const product = productOpenIds.filter((openId) => openId === document.sdkOpenId);
-    if (independent && product.length === 1) owned.set(product[0]!, each.id);
+    const product = productDocuments.filter((row) => row.key === document.act.key);
+    if (independent && product.length === 1 && sameDocumentAct(document.act, product[0]!))
+      owned.set(document.act.key, each.id);
   }
   return owned;
 }

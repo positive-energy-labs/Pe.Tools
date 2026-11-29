@@ -77,9 +77,9 @@ async function journey() {
   };
   const input = {
     admission: testAdmission,
-    target: { kind: "document" as const, ref },
+    target: { kind: "document" as const, key: ref },
     fixture: null,
-    work: { address: path, open: ref },
+    work: { address: path },
     address,
     custody: { current: () => true },
   };
@@ -354,7 +354,7 @@ test("J5 open a document read then attempt host and malformed targets without wi
   try {
     await j.ready();
     const calls = j.host.nativeCalls;
-    for (const target of [{ kind: "host" }, { kind: "document", ref: { session: ref.session } }]) {
+    for (const target of [{ kind: "host" }, { kind: "document", key: { session: "spike" } }]) {
       const response = await j.host.probe({
         read: "fans.calc",
         subscription: "bad-target",

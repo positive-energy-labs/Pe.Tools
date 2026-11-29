@@ -6,7 +6,7 @@ import {
 } from "../command-registry.ts";
 import { productReads } from "../product-executors.generated.ts";
 import { routeRegistry } from "../routes.generated.ts";
-import { valueReadRequest, type DocumentRef, type HostRouteModule } from "@pe/agent-contracts";
+import { valueReadRequest, type DocumentKey, type HostRouteModule } from "@pe/agent-contracts";
 import {
   evaluate,
   fingerprint,
@@ -126,7 +126,7 @@ export function graphRoute(
   raw: unknown,
   registry: HostReadRegistry = registeredReads,
   by: WorkAuthor | null = null,
-  document?: DocumentRef,
+  document?: DocumentKey,
 ) {
   if (!graphRouteIds.includes(id)) throw Error(`Unknown read door: ${id}`);
   const request = valueReadRequest.parse(raw),
@@ -137,7 +137,7 @@ export function graphRoute(
   const fields = z.record(z.string(), z.unknown()).parse(args);
   const withExecutionTarget = definition.input.safeParse({
     ...fields,
-    target: { kind: "document", ref: document },
+    target: { kind: "document", key: document },
   });
   return bind(
     definition,

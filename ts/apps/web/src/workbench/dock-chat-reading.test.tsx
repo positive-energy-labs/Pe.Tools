@@ -58,7 +58,7 @@ test.each(["/pumps?fixture=scene", "/pipe-systems?fixture=navigation"])(
         address,
         fixture: address.read().get("fixture"),
         target: { kind: "host" },
-        work: { address: null, open: null },
+        work: { address: null },
         custody: { current: () => true },
       },
       workFingerprintSchema.parse(`builtin-closure:${"a".repeat(64)}`),

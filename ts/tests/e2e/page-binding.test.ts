@@ -1,3 +1,4 @@
+import { fixtureDocumentKey } from "../../packages/agent-contracts/tests/document-fixture.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { assertPageBinding, documentTarget } from "./page-binding.ts";
@@ -6,7 +7,7 @@ test("document mutations fail closed on rendered binding, independently of URL",
   const old = { ...process.env };
   process.env.E2E_TARGET = JSON.stringify({
     kind: "document",
-    ref: { session: "s", openId: "copy" },
+    key: fixtureDocumentKey("copy"),
   });
   process.env.E2E_SESSION = "s";
   process.env.E2E_WEB = "http://fixture/pumps";
@@ -46,7 +47,7 @@ test("document mutations fail closed on rendered binding, independently of URL",
     await assert.rejects(assertPageBinding(page([])), /rendered document/);
     await assert.rejects(assertPageBinding(page(["copy"], true)), /chooser/);
     await assert.rejects(assertPageBinding(page(["copy"]), "fixture-linkage"), /real target/);
-    assert.throws(() => documentTarget(process.env.E2E_TARGET, "wrong"), /matching session/);
+    assert.throws(() => documentTarget(process.env.E2E_TARGET, undefined), /session required/);
     assert.throws(
       () => documentTarget('{"kind":"open","ref":{"session":"s","openId":"copy"}}', "s"),
       /explicit document/,

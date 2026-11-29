@@ -4,19 +4,13 @@
   ],
   "snapshot": {
     "kind": "ready",
-    "target": {
-      "session": "demo",
-      "openId": "demo"
-    },
+    "target": "demo",
     "capture": {
       "id": "0000000000000000000000000000000000000000000000000000000000000000",
       "capturedAt": "2026-08-17T00:20:00.000Z",
       "provenance": {
         "kind": "live",
-        "target": {
-          "session": "demo",
-          "openId": "demo"
-        }
+        "target": { "key": "demo", "fence": { "incarnationId": "test-revit", "openId": "demo", "keyEpoch": 0 } }
       },
       "snapshot": {
         "reading": {
