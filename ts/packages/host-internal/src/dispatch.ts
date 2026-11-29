@@ -452,6 +452,15 @@ export const makeDispatcher = (ports: DispatchPorts) =>
     // connection or document ends, including sends whose transport reports an uncertain failure.
     const sentActs = new Map<string, SentAct>();
     const priorSend = (id: string | undefined) => (id === undefined ? undefined : sentActs.get(id));
+    const fleetDeferred = new BridgeError("Fleet duplicate deferred dispatch", 409, {
+      notDispatched: true,
+    });
+    let fleetChanged = Deferred.makeUnsafe<void>();
+    const notifyFleetChange = Effect.sync(() => {
+      const previous = fleetChanged;
+      fleetChanged = Deferred.makeUnsafe<void>();
+      Deferred.doneUnsafe(previous, Effect.void);
+    });
     yield* Effect.addFinalizer(() => Ref.set(sessions, new Map()));
     const observeHolder = (id: string, notify: (holder: QueueHolder) => void) => {
       const registry = Ref.getUnsafe(sessions);
@@ -631,6 +640,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         "The Revit process incarnation ended before this request reached it.",
       );
       yield* Deferred.succeed(session.ended, undefined);
+      yield* notifyFleetChange;
     });
 
     /**
@@ -699,7 +709,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       // Checking that fence and changing the request phase are one atomic decision.
       while (true) {
         const fence = revocation;
-        if (reserved) yield* fence;
+        if (reserved && !job?.resend) yield* fence;
         if (reserved) {
           const live = (yield* Ref.get(sessions)).get(session.sessionId);
           if (live !== session || !(yield* Ref.get(session.connection)))
@@ -741,9 +751,10 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             "cancelled" | "waiting" | "dispatched" | { refusal: DispatchRefusal },
             ReadonlyMap<string, BridgeRequest>,
           ] => {
-            if (requests.get(requestId)?.phase === "cancelled")
+            if (!job?.resend && requests.get(requestId)?.phase === "cancelled")
               return ["cancelled", requests] as const;
-            if (reserved && fence !== revocation) return ["waiting", requests] as const;
+            if (reserved && !job?.resend && fence !== revocation)
+              return ["waiting", requests] as const;
             if (refusal) return [{ refusal }, requests] as const;
             if (job?.demand && !job.demand.current()) return ["cancelled", requests] as const;
             const next = new Map(requests);
@@ -782,6 +793,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         // From here a Request frame may be on the wire: a stopped worker reports `unknown`.
         if (job) yield* Ref.set(job.state, "sent");
         let refusedAtSend: BridgeError | undefined;
+        let waitForFleet: Deferred.Deferred<void> | undefined;
         const beforeWrite = () => {
           const refuse = (message: string) =>
             (refusedAtSend = new BridgeError(message, 409, { notDispatched: true }));
@@ -797,8 +809,10 @@ export const makeDispatcher = (ports: DispatchPorts) =>
                   Ref.getUnsafe(candidate.connection) &&
                   Ref.getUnsafe(candidate.state).openDocuments.some((row) => row.key === act.key),
               );
-              if (anotherProcess && local.some((row) => row.key === act.key))
-                return refuse("ambiguous: another connected Revit holds this document key");
+              if (anotherProcess && local.some((row) => row.key === act.key)) {
+                waitForFleet = fleetChanged;
+                return (refusedAtSend = fleetDeferred);
+              }
               if (!local.some((row) => matchesAct(act, row)))
                 return refuse(
                   local.some((row) => row.key === act.key)
@@ -845,6 +859,16 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         );
         if (refusedAtSend) {
           if (job) yield* Ref.set(job.state, "running");
+          if (waitForFleet) {
+            // Hold the FIFO slot without claiming a dispatch. Stop can still cancel this job.
+            yield* Ref.update(session.requests, (requests) => {
+              const request = requests.get(requestId);
+              return request?.phase === "dispatched"
+                ? new Map(requests).set(requestId, { ...request, phase: "queued" })
+                : requests;
+            });
+            yield* Deferred.await(waitForFleet);
+          }
           return yield* Effect.fail(refusedAtSend);
         }
         if (Exit.isFailure(delivered)) {
@@ -860,7 +884,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           );
         }
         if (owed) yield* Ref.set(owed, reply);
-        if (reserved)
+        if (reserved && !job?.resend)
           yield* Effect.tryPromise({
             // The stamp follows the send, so its absence alone never proves no send: the effect cannot exit before the
             // stamp commits or fails (a failed stamp is an uncertain StepFailure), and a crash here settles unknown on restart.
@@ -1013,6 +1037,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
           return [true, next] as const;
         });
         if (cancelled) {
+          yield* notifyFleetChange;
           const jobs = yield* Effect.sync(() => {
             const all: Job[] = [];
             for (let n = Queue.sizeUnsafe(session.line); n > 0; n--) {
@@ -1169,7 +1194,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             requestId,
             undefined,
             undefined,
-            !!prior,
+            restore,
           ),
           (handle) => restore(handle.answer),
         ),
@@ -1185,7 +1210,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       requestId?: string,
       demand?: ReadingDemand,
       label?: string,
-      resend = false,
+      restoreCaller?: typeof Effect.interruptible,
     ) {
       const state = yield* Ref.get(session.state);
       const key = documentAct?.key ?? (selection.kind === "key" ? selection.key : undefined);
@@ -1254,6 +1279,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       const wireId = requestId ?? randomUUID();
       const handle = yield* Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
+          const wait = restoreCaller ?? restore;
           const payloadJson = yield* encodePayloadJson(payload);
           for (const actor of (yield* Ref.get(sessions)).values()) {
             let previous = (yield* Ref.get(actor.requests)).get(wireId);
@@ -1261,42 +1287,46 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               const original = previous.job;
               const connection = yield* Ref.get(actor.connection);
               if (
-                resend &&
+                priorSend(wireId) &&
                 actor === session &&
                 connection &&
                 previous.phase === "dispatched" &&
                 original.operationKey === operationKey &&
                 original.payloadJson === payloadJson &&
-                original.targetDocumentKey === targetDocumentKey &&
-                !(yield* Deferred.isDone(original.result))
+                original.targetDocumentKey === targetDocumentKey
               ) {
                 // Identical frames share their native answer. A different intent waits for the
                 // mailbox to retire before Revit can answer its conflict on the same wire id.
-                return {
-                  answer: Effect.gen(function* () {
-                    yield* connection
-                      .send({
-                        kind: "Request",
-                        request: {
-                          requestId: wireId,
-                          operationKey,
-                          payloadJson,
-                          derivedCommand: original.command,
-                          targetDocumentKey,
-                          targetDocumentFence,
-                        },
-                      })
-                      .pipe(Effect.exit);
-                    return yield* Deferred.await(original.result);
-                  }),
-                  terminal: Deferred.await(original.terminal),
-                  nativeRequestId: wireId,
-                };
+                const send = connection
+                  .send({
+                    kind: "Request",
+                    request: {
+                      requestId: wireId,
+                      operationKey,
+                      payloadJson,
+                      derivedCommand: original.command,
+                      targetDocumentKey,
+                      targetDocumentFence: original.act?.fence,
+                    },
+                  })
+                  .pipe(Effect.exit);
+                if (!(yield* Deferred.isDone(original.result)))
+                  return {
+                    answer: send.pipe(Effect.andThen(Deferred.await(original.result))),
+                    terminal: Deferred.await(original.terminal),
+                    nativeRequestId: wireId,
+                  };
+                // A lost answer can leave the mailbox reconciling. Let Revit settle it before
+                // the new waiter asks for the durable reply on a fresh mailbox.
+                if (yield* Ref.get(original.owed)) yield* wait(send);
               }
-              yield* restore(Deferred.await(original.retired));
+              yield* wait(Deferred.await(original.retired));
               previous = (yield* Ref.get(actor.requests)).get(wireId);
             }
           }
+          // A retry may have arrived while the original was still queued.
+          const sent = priorSend(wireId);
+          const act = target?.data ?? null;
           const bytes =
             Buffer.byteLength(payloadJson) +
             Buffer.byteLength(operationKey) +
@@ -1326,8 +1356,8 @@ export const makeDispatcher = (ports: DispatchPorts) =>
             payloadJson,
             bytes,
             targetDocumentKey,
-            act: target?.data ?? null,
-            resend,
+            act: sent && act ? { key: act.key, fence: sent.act.fence } : act,
+            resend: !!sent,
             rememberSend: writes && requestId !== undefined,
             shellFence,
             requestId: wireId,
@@ -1443,7 +1473,6 @@ export const makeDispatcher = (ports: DispatchPorts) =>
         requestId,
         demand,
         label,
-        !!prior,
       );
       return {
         terminal: handle.terminal,
@@ -1467,7 +1496,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
     });
 
     /** Gives back a job's place: its request id and its depth. Called once, by whoever retires it. */
-    const retire = (session: Session, job: Job) =>
+    const retire = (session: Session, job: Job): Effect.Effect<void> =>
       Effect.gen(function* () {
         if ((yield* Ref.get(job.state)) !== "sent")
           yield* Deferred.succeed(job.terminal, "never-dispatched");
@@ -1563,7 +1592,14 @@ export const makeDispatcher = (ports: DispatchPorts) =>
               `Revit queue started op=${job.operationKey} session=${session.sessionId} depth=${job.depth} wait_ms=${startedAt - job.queuedAt}`,
             );
             const exit = yield* Effect.exit(
-              invokeSession(session, job.operationKey, undefined, job.command, job.requestId, job),
+              invokeSession(
+                session,
+                job.operationKey,
+                undefined,
+                job.command,
+                job.requestId,
+                job,
+              ).pipe(Effect.retry({ while: (error) => error === fleetDeferred })),
             );
             yield* Deferred.done(job.result, exit);
             // The caller has its answer; an unsettled dispatch still holds this worker (rule 11).
@@ -1701,6 +1737,7 @@ export const makeDispatcher = (ports: DispatchPorts) =>
       observeHolder,
       documentAddress,
       cancelQueued,
+      notifyFleetChange,
       register,
     };
   });

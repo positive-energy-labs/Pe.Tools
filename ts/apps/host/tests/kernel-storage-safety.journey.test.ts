@@ -54,8 +54,10 @@ test("a same-device action resend returns its receipt after the thread grant is 
     const retry = await actions(admission, caller);
     expect(retry.ok, await retry.clone().text()).toBe(true);
     expect(await retry.json()).toMatchObject({ id: admission.id, state: "succeeded" });
+    const fresh = await actions({ ...admission, id: "first-send-after-grant" }, caller);
+    expect(await fresh.json()).toMatchObject({ error: { code: "grant.required" } });
   } finally {
-    bindControl({ heads: () => undefined, deviceThread: () => null });
+    bindControl({ heads: null, deviceThread: undefined });
     await native.close();
     await rm(dir, { recursive: true, force: true });
   }

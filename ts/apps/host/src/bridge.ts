@@ -302,6 +302,7 @@ export const RevitBridgeLive = Layer.effect(
         current === connection ? ([true, null] as const) : ([false, current] as const),
       );
       if (!lost) return;
+      yield* dispatcher.notifyFleetChange;
       for (const request of (yield* Ref.get(session.requests)).values())
         if (request.phase === "dispatched" && !(yield* Deferred.isDone(request.reply)))
           yield* Effect.promise(() => recordNativeUncertainty(request.requestId, "lost-response"));
@@ -425,6 +426,7 @@ export const RevitBridgeLive = Layer.effect(
               session = registered;
             }
             connection = attachment;
+            yield* dispatcher.notifyFleetChange;
             yield* Ref.set(lastRegistrationRefusal, null);
             yield* send({
               kind: "RegistrationAck",
@@ -476,6 +478,7 @@ export const RevitBridgeLive = Layer.effect(
               const prevState = yield* Ref.get(session.state);
               const nextState = decodeInventoryState(frame.stateSync.state);
               yield* Ref.set(session.state, nextState);
+              yield* dispatcher.notifyFleetChange;
               yield* emit({
                 sessionId: session.sessionId,
                 kind: "state-sync",

@@ -1475,8 +1475,6 @@ export class ActionJournal implements ReceiptReader {
     authorize?: () => Basis | null,
   ): Promise<ActionReceipt> {
     const request = z.object({ id: z.string().min(1), key: z.string().min(1) }).parse(raw);
-    const inputRefusal = this.inputContext?.check({ kind: "command", key: request.key });
-    if (inputRefusal) throw inputRefusal;
     await this.loadOnce();
     const retained = this.rows.get(request.id);
     if (retained?.target.kind === "unavailable-original") {
@@ -1573,6 +1571,8 @@ export class ActionJournal implements ReceiptReader {
     // the lock against the same committed row.
     let observed: { error: unknown } | undefined;
     try {
+      const inputRefusal = this.inputContext?.check({ kind: "command", key: request.key });
+      if (inputRefusal) throw inputRefusal;
       if (authorize) {
         crossing = { ...crossing, basis: authorize() };
         row = { ...row, basis: crossing.basis };

@@ -720,18 +720,12 @@ function callRoutes(
       const row = yield* Effect.tryPromise({
         try: () => {
           const input = actionAdmissionSchema.parse(body);
-          return owner().invoke(input, {
-            caller,
-            parent: requestId,
-            resent: sentAt !== undefined,
-            sentAt,
-            basis: admitCrossing(
-              caller,
-              input.target,
-              "/actions",
-              readsOnly(input.key, input.input),
-            ),
-          });
+          return owner().invoke(
+            input,
+            { caller, parent: requestId, resent: sentAt !== undefined, sentAt, basis: null },
+            () =>
+              admitCrossing(caller, input.target, "/actions", readsOnly(input.key, input.input)),
+          );
         },
         catch: (error) => error,
       });
