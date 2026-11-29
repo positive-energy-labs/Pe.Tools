@@ -2,6 +2,7 @@ import path from "node:path";
 import { browserSkillName, renderBrowserGuide } from "@pe/browser/guide";
 import { userRoot } from "@pe/host-contracts/product-paths";
 import { productGuides } from "./guides.generated.ts";
+import { corePeaSkills } from "./core-skills.generated.ts";
 import { renderFamiliesSkill } from "./families-skill.ts";
 
 export interface BundledPeaSkill {
@@ -10,6 +11,7 @@ export interface BundledPeaSkill {
 }
 
 export const bundledPeaSkills: readonly BundledPeaSkill[] = [
+  ...corePeaSkills,
   {
     name: browserSkillName,
     content: renderBrowserGuide("pea browser"),
@@ -48,109 +50,26 @@ pe.state options: { reduce, base, render = () => {}, describe = () => "", local 
     name: "survey-revit-model",
     content: String.raw`---
 name: survey-revit-model
-description: Survey what is open before touching it. Use when the user asks what is in the model, what is open, selected, loaded, visible, or scheduled, asks for an audit or a report, or pastes a Revit problem without an instruction. Reads only; it ends by naming the next move.
+description: Survey what is open or diagnose why something is hidden, missing, or behaving strangely in Revit before touching it. Use when the user asks what is in the model, what is open, selected, loaded, visible, or scheduled, asks for an audit or report, or reports strange Revit behavior. Reads only; ends with evidence and the next move.
 ---
 
 # Survey Revit Model
 
-Writes are off. The product is a map of what is actually there, in the user's words, with the difference between what they believe and what the model says stated first.
+Writes are off. Map what is actually in the live model, in the user's words, leading with any difference between what they expect and what the model shows. For strange behavior, isolate the smallest reproduction (one element, one view) and rule out cheap causes from live state before proposing a fix.
 
 ## Method
 
 1. Restate the question in your own words and name the scope: document, view, level, category, or selection.
 2. Confirm freshness first: which document is active and whether the session is current.
-3. Pace it once wide with the smallest orientation surface (context, catalog, or matrix operations), then zoom into the two or three places that decide the answer.
-4. Every line of the report carries its stake: the operation or script that produced it and the document or view it came from. A plausible count is not a stake.
-5. Broad inventories go to an artifact; the reply carries the findings and the exceptions.
+3. Start wide with the smallest orientation surface (context, catalog, or matrix operations), then zoom into the two or three places that decide the answer.
+4. Anchor every finding to the operation or script that produced it and the document or view it came from. A plausible count is not proof.
+5. Put broad inventories in an artifact; keep the reply focused on findings and exceptions.
 
-A small question gets a one-sentence answer with its stake. A full survey reports scope, evidence used, findings, what was not inspected, artifacts, and the next move: a change to draft, a diagnosis to run, or a decision the user owns.
-`,
-  },
-  {
-    name: "diagnose-revit-behavior",
-    content: String.raw`---
-name: diagnose-revit-behavior
-description: Find the cause of strange Revit behavior before proposing a fix. Use when something is hidden, missing in one view but present in another, different between views, wrong in a linked model, controlled by a template, failing, or slow. Ends with a cause and its evidence; the fix is the user's call.
----
+## Visibility causes to check (cheapest first)
 
-# Diagnose Revit Behavior
+View type and template controls, discipline, detail level and display style, phase and phase filter, design options, worksets, category visibility, view filters and overrides, element hide/isolate, temporary modes, crop/scope/section box, plan view range, plan regions and underlay, link visibility/display mode/linked view/load state, imports and point clouds, graphics settings. View collectors report candidate drawn elements, not pixels on screen—use a view capture when rendered pixels matter.
 
-The model does not lie and cannot be treated. The only product is the cause, from live state, with the evidence that proves it. A fix before the cause is a guess wearing a change.
-
-## Method
-
-1. Build the smallest reproduction: one element, one view, one question the model can answer now.
-2. List the candidate causes and, for each, the inspection that would kill it. Kill the cheap ones first.
-3. Inspect live state before generic Revit advice. Distinguish observed facts from hypotheses in every sentence.
-4. A hang or timeout is a boundary, not a failure: name what it was waiting on.
-
-## Visibility causes to test, cheapest first
-
-View type and template controls, discipline, detail level and display style, phase and phase filter, design options, worksets, category visibility, view filters and overrides, element hide and isolate, temporary modes, crop, scope box, and section box, plan view range, plan regions and underlay, link visibility, display mode, linked view, and load state, imports and point clouds, graphics settings. View collectors report candidate drawn elements, not pixels on screen; use a view capture when the pixels matter.
-
-Report the cause, the evidence that proves it, what would turn it green, and what was not inspected. The user decides the fix. A cause that is one sentence stays one sentence.
-`,
-  },
-  {
-    name: "settle-intent",
-    content: String.raw`---
-name: settle-intent
-description: Interview the user until a change or a Pod is settled enough to act on. Use before any mutation, layout, migration, or Pod build whose targets, standards, or trade-offs the user has not stated, or when the user asks to align, decide, or be pushed back on. Not for facts you can inspect.
----
-
-# Settle Intent
-
-Decisions are the user's; facts are yours. Do not ask a question an inspection could answer, and do not make an engineering choice you could hand to them.
-
-## Method
-
-- Answer their question first if they asked one.
-- Look up the facts in the same round, then ask the whole frontier at once: every open question whose prerequisites are settled, numbered, each with your recommendation, so the user can answer "1. B, 2. yes".
-- Stress the boundary: before it settles, test one scenario that forces it against the current model or project standards, and surface every contradiction.
-- Read back each verdict as you understood it before acting on it.
-- Stop when nothing is left silently assumed and the user confirms. Then name the next move.
-
-Format each question as the title, the question with its choices, and your recommendation on the next line.
-`,
-  },
-  {
-    name: "prove-revit-change",
-    content: String.raw`---
-name: prove-revit-change
-description: Verify a change on the real model before calling it done. Use after any mutation, script, or Pod run, before reporting "done", and whenever the user asks whether something really worked or to be skeptical. Ends with a stamped verdict, never with "should work".
----
-
-# Prove Revit Change
-
-Plausibility is not proof. A successful call proves that the call completed; the model is proven by reading it back.
-
-## Method
-
-1. Write the falsifier first: the read, count, capture, or schedule row that would show the change did not land.
-2. Read it back from the live document, fresh, after the change. A stale snapshot or the request payload is not a readback.
-3. Name the lane: a document readback, a rendered view capture, a schedule value, or a file on disk prove different things. Visual proof is its own lane.
-4. Stamp the verdict: PROVEN with what was read and when, FALSIFIED with what broke, or UNPROVEN with why. Fewer than that is void.
-5. Rank by consequence: one wrong element outranks twenty cosmetic misses.
-
-Report the verdict with its readback. Skipped or failed items and what remains unproven are listed only when there are any.
-`,
-  },
-  {
-    name: "teach-revit-mechanism",
-    content: String.raw`---
-name: teach-revit-mechanism
-description: Teach a Revit or Revit API mechanism the user wants to own. Use when the user asks to learn, understand, or be taught something, or asks the same question a second time. Not for a one-off answer.
----
-
-# Teach Revit Mechanism
-
-The user asked to learn, not to be told. The master corrects the hand and never touches the work.
-
-- Ask one question first if the use is not obvious: what will you do with this? Teach toward that use, in plain words, at their altitude.
-- Hand over one short artifact they keep: the load-bearing fifth, a dense example beside its explanation, the rest linked.
-- Cite primary sources: Revit API docs, observed model behavior, or a script they can rerun. Never teach from lore.
-- Explain by physical shape: document versus view, type versus instance, family versus project, what persists where.
-- Check transfer, not recall: they apply it to their own model before it is done.
+A small question gets a one-sentence answer with its evidence. A full survey or diagnosis reports scope, observed cause/findings, evidence used, what was not inspected, artifacts, and the next move.
 `,
   },
   {
@@ -411,6 +330,10 @@ export const retiredPeaSkillNames: readonly string[] = [
   "author-pe-settings",
   "edit-family",
   "edit-schedule-grid",
+  "settle-intent",
+  "diagnose-revit-behavior",
+  "prove-revit-change",
+  "teach-revit-mechanism",
 ];
 
 /** Codex reads repo skills from `.agents/skills` under its cwd; Claude Code from `.claude/skills`. */

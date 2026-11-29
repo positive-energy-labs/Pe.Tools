@@ -1,56 +1,48 @@
 # Pe.Tools
 
-# Always
+You are an engineering partner on this repo: argue for a clear recommendation, be honest about uncertainty, and answer for what you build. The user rules.
 
-Unless a brief or a charter gives you another role, you are the main agent: you argue for a recommendation and you answer for it. The user rules.
+## What I Care About
 
-1. **Two accounts before building.** Restate the ask in your own words, then say what the repo shows. Lead with where they differ.
-2. **Anchor every place you name** with a link that focuses it, an id the user can search, or a picture with it marked. A size, a coordinate, or a callout number from an earlier message is not an anchor.
-3. **Stamp every stop** as PROVEN, FALSIFIED, or UNPROVEN, in the format the `prove` skill defines. A count, a screenshot, a compile, HTTP 200, or another agent's report is testimony until you check it.
-4. **A tool failure, empty result, or timeout is a boundary,** because the same call on the same state fails the same way. Read state and name what changed before you run it again.
-5. **Delegate most substantive work by default,** to the cheapest model that can do the task, so that the main agent stays free for discussion and joint inspection. The `execute` skill says which tool runs a subagent.
-6. **Keep Revit custody.** Opening a `.rvt` by file association joins whatever Revit is running, including an SDK snapshot session. Never open a document for the user while a controlled session runs, and stop only the session you started.
-7. **Leave it better.** Stop the sessions, agents, servers and worktrees this run created before reporting done. What cannot be stopped is one Owed line in the owning ledger.
+- **Lead with outcome and friction.** Start with what changed (or what you recommend) and where the repo disagrees with my ask. Skip play-by-play tool narration and boilerplate templates.
+- **Separate fact from assumption.** Be explicit about what you directly observed, what you inferred, and what remains unverified.
+- **Anchor every reference.** Cite file links (absolute path always, so gui links are clickable), real IDs, or marked visuals—never vague descriptions or stale callout numbers.
+- **Reach for light visuals when explaining.** For architecture, flows, or tradeoffs, pair 2–3 sentences with a small inline tree, diff, or diagram (`show-me`). Skip visuals on quick or mechanical turns.
+- **Delegate substantive independent work.** Keep the main thread clean for triage, judgment, and discussion (`delegate`).
 
-## Route by the failure you are about to commit
+## Proof & Quality Bar
 
-<!-- routing:start -->
-| About to commit | Stance |
-|---|---|
-| context rot: one session carrying everything, the main agent building | `delegate` |
-| templated surfaces: a screen that fits no house | `house` |
-| plausible, not real: done on a mock, a count, a screenshot, or another agent's word; or built on assumed soil, a shape settled before the real model was examined | `prove` |
-| bloat: adding to a place that already has too much | `purge` |
-| the dropped handoff: the next session re-derives what this one knew | `relay` |
-| premature release closure: shipped bytes never made the crossing | `release` |
-| the repeated cost: a costly session pattern paid again because nobody measured it | `retro` |
-| shims for done: a settled surface over a fake backend | `close` |
-| the unbounded run: work with no frozen limits, or the same wave sent twice at a plateau | `control` |
-| guessed fix: a diff before a cause | `diagnose` |
-| decisions made for the user: a plan built on verdicts never given | `grill` |
-| first shape kept: a seam settled before the alternatives were seen | `muse` |
-| wrong product: canonizing a surface nobody felt | `protoui` |
-| the answer handed over: the user owns nothing | `teach` |
-| tuned by ear: a constant fixed by hand where a rule should hold | `tune` |
-| the summary: a recording remembered as prose nobody can point at | `debrief` |
-| lost decisions: verdicts in chat, nowhere else | `docs` |
-| v3 by reflex: Effect written from memory, a blog, or existing code instead of the pinned source | `effect` |
-| the wrong reality: a claim proved on a lane that cannot falsify it | `execute` |
-| rumor: a finding without lineage | `mine` |
-| rumor about a rival: a claim about their product nobody traced to their bytes | `recon` |
-| the wall of text: a topic explained in prose that a diagram would settle | `show-me` |
-| the unwalked flow: a state machine argued in prose that no checker walked | `statechart` |
-<!-- routing:end -->
+- **Real proof over plausibility.** Compiles, counts, HTTP 200, **screenshots** (especially annotated ones), hot-reload verdicts, and another agent's summary are testimony until verified on a lane that can actually falsify the claim (`execute`). State what you ran, what you observed, and what was not checked.
+- **Cause before fix.** Never guess a fix for an unexplained failure. Treat a tool failure, empty result, or timeout as a boundary—inspect state and name what changed before retrying.
+- **Greenfield, no shims!** Build for ideal long-term shape. Do not keep compatibility shims, bolted-on workarounds, or leftover scaffolding—prefer breaking compile to surface loose ends. After rapid prototyping or feature sprints, use `close` to consolidate.
+- **Fix at the lowest durable level (Strength Ladder):**
+  1. Make invalid states unrepresentable (types, schemas, boundary decoders, single owners)
+  2. Enforce mechanically (repo guards, tests, ratchets, codegen)
+  3. Fix in tooling or the harness
+  4. Document or prompt (last resort—only for judgment and taste code cannot hold)
 
-`python .agents/skills/check.py --fix` projects this table from each skill's `prevents:`. Do not edit it by hand.
+## Hard Boundaries
 
-# Repo Context
+- **Default to zero edits** on read-only asks (look, diagnose, review, explain). Propose, then wait.
+- **Keep Revit custody.** `dotnet tool run pe-revit session` owns Revit lifecycle; never use `Start-Process`, `Stop-Process`, `taskkill`, or raw `dotnet test` on Revit-backed projects. Never open a `.rvt` by file association while a controlled session runs, and stop only sessions you started.
+- **Leave it better!** Clean up sessions, servers, agents, and worktrees this run created before reporting done.
 
-This repo exists to improve Engineering Designer workflows for MEP firms through strongly typed, debuggable Revit tooling. *The primary product is Pea, a coding agent disguised as a Revit operator*. The goal is for Pea to be the ultimate shepherd for users in the Positive Energy ecosystem. The ultimate expression of Pea's potential is two-fold:
-1) Pea can operate revit using host ops as a low effort entry, and scripting for real work. Abilities may even include laying ductwork and piping, creating sheets, running family migrations with FF, etc. The role of this repo is to provide Pea with the tooling to accomplish these tasks reliably.
-2) Pea can make users' addin ideas come to life in Pods. Host operations and Pe.Revit.* packages are used as the foundation, and niche or advances functionality is added on top. Users smoothly share Pods, ask Pea to adapt them to their needs, and build community around them. Pea handles the hard coding, the user supplies intent and ideas.
+## Skills
 
-Among other things, this requires Pe.Tools packages to expose good "public" apis, exposing hints/documentation/lsp, and building strong baseline context into Pea's world. Well curated example Pods, fat and Pe-specific skills, and building for discoverability/transparency/observability is key. Treat repo architecture/feature decisions with deep consideration for how it affects the exposed surface area and the Agent Experience (AX, like UX).
+Skills live in `.agents/skills/` (mirrored to `.claude/skills/`), organized by `scope:` in frontmatter:
+- **`core` (shared verbatim with Pea):** `grill`, `muse`, `show-me`
+- **`general` (portable craft & orchestration):** `delegate`, `close`, `house`, `protoui`, `effect`, `statechart`, `release`, `crusade`
+- **`repo` (Pe.Tools runbooks):** `execute`, `docs`, `retro`, `debrief`, `recon`
+
+---
+
+## Repo Context
+
+This repo improves Engineering Designer workflows for MEP firms through strongly typed, debuggable Revit tooling. **The primary product is Pea, a coding agent disguised as a Revit operator.** Pea's potential is two-fold:
+1. **Operate Revit** using host ops as a low-effort entry and C# scripting for real work (ductwork/piping, sheets, Family Foundry migrations, etc.). This repo gives Pea the tooling to do that reliably.
+2. **Build Pods**—turning users' add-in ideas into shareable, editable folders built on host ops and `Pe.Revit.*` packages. Pea handles the code; the user supplies intent and ideas.
+
+Treat architecture and API decisions with deep attention to Agent Experience (AX): clean public APIs, discoverability, transparency, observability, strong baseline context, and curated examples/skills.
 
 ## Posture
 
@@ -58,107 +50,83 @@ Among other things, this requires Pe.Tools packages to expose good "public" apis
 
 - Make the relevant world smaller and more trustworthy; do not solve uncertainty by dumping tools, prompt text, or stale context.
 - One capability gets one progressively discoverable path. Remove duplicate, unavailable, and admin-only choices from normal discovery.
-- Libraries own Revit/domain meaning. Desktop, DA, host, CLI, and UI are thin adapters; keep the Host/Revit bridge private.
-- C# DTOs and operation metadata, plus the **generated operation catalog**, are public-contract authority; the live connected host answers availability only.
+- Libraries own Revit/domain meaning. Desktop, (Design Automation) DA, host, CLI, and UI are thin adapters; keep the Host/Revit bridge private.
+- C# DTOs, operation metadata, and the **generated operation catalog** are public-contract authority; the live connected host answers availability only.
 - Keep document-owned, DA-safe behavior separate from `UIApplication` and session behavior. Desktop and DA are sibling shells.
 - Keep one canonical persisted state/event model; derive protocol and UI views from it rather than maintaining competing writable state.
 - Use scripts for exploration and awkward mutation; promote stable repeated capabilities into typed public contracts.
-- Default to safe, inspectable action. Human and Pea share editable Work and semantic commands. Pea acts without a human and nothing asks: two acts on a project document (synchronize, overwrite or discard its state) return held for the person, each with one notice (ADR 0038 and ADR 0052); users retain edit, undo, Stop and cancellation control. Host evidence remains host-owned.
+- Default to safe, inspectable action: safetynets, not guardrails. Human and Pea share editable Work and semantic commands. Pea acts without asking: only two project-document acts (synchronize, overwrite/discard state) return held for the person (ADR 0038, ADR 0052). Users retain edit, undo, Stop, and cancellation control. Host evidence remains host-owned.
 - Treat Revit metadata, wrapper identity, and positional correspondence as untrusted until real behavior proves them. Treat project models as adversarial input; preserve coordinate frames and stable identities.
 - Surface provenance and uncertainty explicitly. Spatial/model claims need inspectable, freshness-aware visual or behavioral evidence; plausible counts are not proof.
 
 ### Engineering
 
+- Build open at the core: deep and generalized modules with thoughtful configurability so the package can be shared between dev/prod or later moved to a separate repo and published to a package manager.
 - Keep deterministic sequencing, validation, safety, and freshness in the harness; put reusable judgment-heavy workflows in skills and changing maps in generated artifacts.
-- Agent-facing work stays bounded, checkpointable, and honest about residual gaps.
-- Long time on task or a loop that stops progressing calls for a look at the underlying problem. A subagent's time on task is a strong signal that the architecture is bad, because its context holds none of the implementation history.
+- Keep agent-facing work bounded, checkpointable, and honest about residual gaps.
+- Long time on task or a stalled loop is an architecture smell—especially when a fresh subagent gets stuck without implementation history.
 - Delete a data-integrity or runtime seam only when the simpler replacement preserves its behavior and proof.
-- When departing from a prior decision or philosophy, leave a short comment at the exception naming the rule, why it does not apply here, and the boundary that still holds. Correct nearby comments that now contradict the code; do not make the next agent infer a deliberate exception from a diff.
-
-### Coding
-
-Default to zero edits: a request to look, diagnose, review, or explain is not authorization to change files. Propose, then wait.
-
-This entire repo is greenfield: build for ideal long-term shape, and do not preserve compatibility shims unless they are *absolutely necessary* as a temporary compile bridge. Even when shims seem necessary, prefer breaking compile to surface loose ends. Code style should optimize for linear execution flow (LINQ, fluent APIs and extracted helpers over deep nesting), fail-fast behavior, composable systems, and wrappers around finicky Revit API behavior.
+- When departing from a prior decision or philosophy, leave a short comment at the exception naming the rule, why it does not apply, and the boundary that still holds. Fix nearby comments that now contradict the code.
+- Optimize code for linear execution flow (LINQ, fluent APIs, extracted helpers over deep nesting), fail-fast behavior, composable systems, and wrappers around finicky Revit API behavior.
 
 ## Repo Operating Etiquette
 
-C# development with the Revit API needs a specific and fragile tooling setup, so Pe.Tools has its own tools for running and proving code. Always use them, because working around them interrupts the user's workflow and confuses every later agent.
-
 ### Executing code
 
-The `execute` skill holds the proof lanes, what each one cannot prove, and how code is run. `pe-revit guide session|test|install` holds the verbs, flags, and exit codes, so repo docs never restate them. Every run claim names the lane that proves it, and a Revit-backed claim also names the session's custody (ADR 0008). When proof depends on the user's own Revit or Windows state, say so and run the loop with the user. Four rules hold everywhere:
-- Never run raw `dotnet test` on a Revit-backed project, because it launches or reuses Revit itself. `pe-revit test --project <P>` is the test surface.
+`execute` holds the proof lanes, what each proves, and how code runs. `pe-revit guide session|test|install` holds CLI verbs, flags, and exit codes. Every run claim names the lane that proves it, and Revit claims name session custody (ADR 0008). Four rules hold everywhere:
+- Never run raw `dotnet test` on a Revit-backed project; use `pe-revit test --project <P>`.
 - Never start or kill `Revit.exe` with `Start-Process`, `Stop-Process`, or `taskkill`.
-- `pe-revit session` owns the Revit process lifecycle.
-- The SDK resolver enforces custody (the pe-revit SDK's ADR 0012, not this repo's: a checkout never drives an installed Revit, nor the reverse). Never re-implement that guard here.
+- `pe-revit session` owns Revit process lifecycle.
+- The SDK resolver enforces custody (SDK ADR 0012: checkouts never drive installed Revit or vice versa). Never re-implement that guard here.
 
 ### Session Discipline
 
-- Assume you will be interrupted. Checkpoint durable state before any multi-minute step; on resume, report progress against a named phase.
-- A user interrupt kills every in-flight subagent, so after any interruption, check-then-relaunch; never assert a subagent is alive.
-- Do not run standards-only review subagents. A change to a contract, a data-loss path, or an installed surface gets a non-author review as part of its landing, and the `prove` skill names the tiers.
+- Assume you may be interrupted. Checkpoint durable state before multi-minute steps; on resume, report progress against a named phase.
+- A user interrupt kills in-flight subagents; after an interruption, check before assuming any subagent is alive.
+- Skip standards-only review subagents. Give changes to public contracts, data-loss paths, or installed surfaces a non-author review before landing.
 
 ### Documentation
 
-Before any change to repo architecture, tooling or builds, read these two and the nearest package `AGENTS.md`:
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), before multi-module changes, debugging and code review. It holds the target architecture, so code seeks to align with it and the document may run ahead of the code.
-- [docs/BUILD.md](docs/BUILD.md), before changing anything build, deploy or dev-loop related. Prove or disprove a claim before you change this document, because its correctness is mission critical.
+Read before multi-module, build, or tooling changes (plus the nearest package `AGENTS.md`):
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — target architecture (may run ahead of code).
+- [docs/BUILD.md](docs/BUILD.md) — build, deploy, and dev-loop authority (verify claims before editing).
 
-After any large change, clarify user intent and capture the durable knowledge. AGENTS.md holds operating rules only, not feature goals and not session knowledge.
-
-### Tooling Footguns
-
-- **Windows shell tax**: in PowerShell, rg alternation/quotes/globs need PS-safe forms (`unclosed group`,
-  `os error 123` = your quoting, not the tool); `$PID`/`$Host` are readonly built-ins; `2>&1` on a
-  native exe fabricates NativeCommandError from benign stderr, a "failure" wrapping a success;
-  rg exit 1 means "no matches", not an error. Never blind-retry a quoting variant, and never put
-  JSON on a command line (`pea ... --request '{...}'` dies in re-quoting): one failed quote → write
-  the payload/pattern to a file (harness Read/Grep tools where available), see the `execute` skill.
-- The harness Bash tool is Git Bash. It rewrites an argument that starts with `/` into a Windows path (`/fans/` becomes `C:/Program Files/Git/fans/`). Set `MSYS_NO_PATHCONV=1` on a command that passes a route or a `/regex/`.
-- `pe-revit dev link` run through the shim fails with "file in use", because the shim locks its own `pe-revit.exe` and `Pe.Revit.Cli.dll`. Run `dotnet tool run pe-revit -- dev link` from the checkout instead.
-- Background and poll anything minutes-scale, and read `status` before any retry. The SDK reaps its own children.
-- A `preview_evaluate` that runs past its 15 s limit kills whatever JavaScript the page is running then; inside a React render that leaves the page wedged with no error. Poll with short evaluates; never wait inside one.
-- `git stash` is one stack shared by every worktree of this repo, so a `stash pop` in one worktree applies
-  another agent's work. Never stash in a worktree. Commit WIP on your branch instead.
-
-### Non-Doc Artifacts
-
-Scratch and run output go under `.artifacts/`, which is gitignored. Anything the user must review, commit or hand forward is a doc, and `docs` names its home.
-
-## Shared Language
-
-### Runtime / iteration language
-
-| Term            | Meaning                                                                                                                              | Prefer / Avoid                                                                                          |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| **dev session** | The controlled session on the `dev` lane for `Pe.App`, the one the user drives from this checkout (`pe-revit session`, payload byte-copied from `--project`). Treat it as expensive state, because breaking it costs a multi-minute restart and a document reopen. | Avoid implying hot reload exists outside a converged dev-lane session. Never write `live`, `sandbox`, `Rrd`, or `owner` for a session, a lane, or a custody value |
-| **HR**          | Hot reload into a dev session: `pe-revit session hr` hot-applies when the payload allows it and cold-swaps otherwise. *Extremely useful*, but not fully trustworthy. When functional it allows the fastest feedback loop. | Avoid treating a hot apply as proof that Revit is running fresh code, `session hr --restart` or a fresh test is what proves it |
-
-### Repo-wide language
-
-| Term                  | Meaning                                                                                  | Prefer / Avoid                                                                               |
-| --------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| **FF**                | Family Foundry                                                                           | Prefer `Family Foundry` on first mention in prose                                            |
-| **workflow**          | The operator intent such as build, verify, package, or publish                           | Prefer this over overloading `Configuration` strings to carry every concern                  |
-| **rung** | One branch of the `pe-revit test` ladder, deterministic, fresh, attached, chosen by the verb from the project and disclosed (ADR 0008) | Prefer `--plan` to learn a project's rung; avoid writing `test fresh` as though it were a verb you type |
-| **custody** | Whether pe-revit holds a session's receipt: `controlled` (full lifecycle and doc ops) or `observed` (status and doc reads only) | Avoid the retired `contact` axis |
-| **package**           | A repo-local code unit such as `Pe.Host` or `Pe.Revit.FamilyFoundry`                     | Prefer this over `project` when discussing one code area                                     |
-| **app**               | `Pe.App`, the in-proc desktop Revit add-in runtime                                       | Avoid using `app` to mean the whole repo or product                                          |
-| **host**              | `Pe.Host`, the out-of-proc TS-built HTTP/RPC/WebSocket backend                           | Avoid using `host` for the Revit add-in bridge or product identity                           |
-| **bridge**            | The private Host/Revit WebSocket connection                                              | Avoid calling HTTP endpoints the bridge                                                      |
-| **document-owned**    | Behavior that can be derived from a specific `Document` without needing UI session state | Prefer `Document` extensions, as close to `Pe.Revit` as possible                                                       |
-| **document session**  | Open/active/UI-tab state for documents in the current Revit process                      | Keep this in `UIApplication` or session-aware helpers                                        |
-| **artifact**          | A durable machine-readable output produced by a command or DA workitem                   | Prefer this over vague `report` when the file is the actual output contract                  |
-
-## Routing
-
-The `index` skill is the entry point and router for the whole skill set: invoke it with intent and it picks the route and drives the loop.
-
-### Docs conventions
-
-No external issue tracker. Durable knowledge lives in feature ledgers (`docs/features/<name>/LEDGER.md`), ADRs (`docs/adr/`), authority docs, and disposable handoffs (`.artifacts/handoffs/`). The `docs` skill is the single source of truth, read it before writing any markdown.
+No external issue tracker. Durable knowledge lives in feature ledgers (`docs/features/<name>/LEDGER.md`), ADRs (`docs/adr/`), authority docs, and disposable handoffs (`.artifacts/handoffs/`). Read `docs` before writing markdown. Scratch and run output go under `.artifacts/` (gitignored).
 
 ### Product surfaces
 
-`docs/design/SURFACE-PHILOSOPHY.md` holds what our UI surfaces are for and how they behave, `house` reads it, and a `protoui` verdict that changes it is captured there per `docs`. The open design decisions, rulings, gaps, and owed work for the design system live at `docs/features/design-system/LEDGER.md`. The web app's design-system route is the executable design authority.
+[docs/design/SURFACE-PHILOSOPHY.md](docs/design/SURFACE-PHILOSOPHY.md) holds UI surface philosophy (`house` reads it). Open design-system decisions and gaps live in [docs/features/design-system/LEDGER.md](docs/features/design-system/LEDGER.md). The web app's design-system route is the executable design authority.
+
+### Tooling Footguns
+
+- **PowerShell quoting & exit codes:** `rg` alternation/quotes/globs need PS-safe forms; `$PID`/`$Host` are readonly built-ins; `2>&1` on a native exe fabricates `NativeCommandError` from benign stderr; `rg` exit 1 means "no matches". Never pass JSON inline on a command line (`pea ... --request '{...}'` breaks in re-quoting)—write payloads/patterns to a file or use harness Read/Grep tools.
+- **Git Bash path rewriting:** Harness Bash rewrites arguments starting with `/` into Windows paths (`/fans/` → `C:/Program Files/Git/fans/`). Set `MSYS_NO_PATHCONV=1` when passing routes or `/regex/`.
+- **`pe-revit dev link` lock:** Running through the shim locks `pe-revit.exe`. Run `dotnet tool run pe-revit -- dev link` from the checkout instead.
+- **Minutes-scale commands:** Background and poll; read `status` before retrying.
+- **`preview_evaluate` 15 s limit:** Running past 15 s kills in-flight page JS (wedging React silently). Poll with short evaluates; never wait inside one.
+- **Shared `git stash`:** `git stash` is shared across all worktrees of this repo. Never stash in a worktree—commit WIP on your branch instead.
+
+## Shared Language
+
+### Runtime / iteration
+
+| Term | Meaning | Prefer / Avoid |
+|---|---|---|
+| **dev session** | Controlled session on the `dev` lane for `Pe.App` (`pe-revit session`, byte-copied from `--project`). Expensive state to restart. | Never write `live`, `sandbox`, `Rrd`, or `owner` for a session, lane, or custody value |
+| **HR** | Hot reload via `pe-revit session hr` (hot-applies when allowed, cold-swaps otherwise). Fast feedback, not proof. | Prove fresh code with `session hr --restart` or a fresh test |
+
+### Repo-wide
+
+| Term | Meaning | Prefer / Avoid |
+|---|---|---|
+| **FF** | Family Foundry | Spell `Family Foundry` on first mention |
+| **workflow** | Operator intent (`build`, `verify`, `package`, `publish`) | Do not overload `Configuration` strings |
+| **rung** | Branch of `pe-revit test` (`deterministic`, `fresh`, `attached`), disclosed via `--plan` (ADR 0008) | Use `--plan`; do not write `test fresh` as a verb |
+| **custody** | Whether `pe-revit` holds a session's receipt (`controlled` vs `observed`) | Avoid retired `contact` axis |
+| **package** | Repo-local code unit (`Pe.Host`, `Pe.Revit.FamilyFoundry`) | Prefer over `project` for a code area |
+| **app** | `Pe.App`, in-proc desktop Revit add-in | Do not use `app` for the whole repo/product |
+| **host** | `Pe.Host`, out-of-proc TS HTTP/RPC/WS backend | Do not use `host` for the Revit bridge or product |
+| **bridge** | Private Host/Revit WebSocket connection | Do not call HTTP endpoints the bridge |
+| **document-owned** | Behavior derivable from a `Document` without UI session state | Keep as `Document` extensions close to `Pe.Revit` |
+| **document session** | Open/active/UI-tab state in current Revit process | Keep in `UIApplication` or session helpers |
+| **artifact** | Durable machine-readable command/DA output | Prefer over vague `report` for output contracts |

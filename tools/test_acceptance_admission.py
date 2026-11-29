@@ -57,7 +57,7 @@ class AdmissionTests(unittest.TestCase):
                         a.setup("guard", args)
                     self.assertEqual(command.call_count, 1)
                     self.assertEqual(command.call_args.args[0], [sys.executable,
-                        str(a.CHECKOUT / ".agents/skills/slot.execute/machine.py"), "admit", "revit-drive", "--json"])
+                        str(a.CHECKOUT / ".agents/skills/execute/machine.py"), "admit", "revit-drive", "--json"])
 
     def test_wait_admission_rereads_until_admit_or_deadline(self):
         with ExitStack() as stack:
@@ -155,10 +155,10 @@ class AdmissionTests(unittest.TestCase):
         import time
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            machine = root / ".agents/skills/slot.execute/machine.py"
+            machine = root / ".agents/skills/execute/machine.py"
             machine.parent.mkdir(parents=True)
             pidfile = root / "child.pid"
-            source = a.CHECKOUT / ".agents/skills/slot.execute/machine.py"
+            source = a.CHECKOUT / ".agents/skills/execute/machine.py"
             child = "import os,time,pathlib; pathlib.Path(" + repr(str(pidfile)) + ").write_text(str(os.getpid())); time.sleep(30)"
             machine.write_text(
                 "import sys,subprocess,importlib.util\n"

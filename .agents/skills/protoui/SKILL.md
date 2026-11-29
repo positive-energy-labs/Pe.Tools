@@ -1,0 +1,25 @@
+---
+name: protoui
+description: Discover the shape of a product surface by building comparable interactive variants. Trigger on "protoui", "parallax", "find the product", "variants", "find UI", "refine UI", "UI feels wrong", "which layout", "prototype", or when circling what a product surface should be. Not for backend or API shape; that is `muse` or `close`.
+argument-hint: "What surface, what is unsettled, and any precedents?"
+scope: general
+---
+# protoui
+
+UI is the cheapest way to discover what a product actually is. Show genuinely different structural concepts under the same light so the user can react to real surfaces instead of arguing abstractly—and optimize for creative range, not rubric completion.
+
+## How to run it
+
+- **Make variants structurally different.** Vary layout, hierarchy, and primary affordance—not just color or spacing. Include at least one bold or boundary-pushing variant in round 1; let the user cut ideas rather than self-censoring early. If drafts converge, impose a creative constraint ("no card grid", "single keyboard-driven view") and try again.
+- **Build on the real base.** Import real components and real data from the host page; never rebuild proven production code inside a variant. Keep variants explicitly throwaway so nothing discourages throwing losers away.
+- **Verify every variant renders.** Fix broken renders or dead interactions before presenting a round—the user cannot judge a variant they cannot click.
+- **Variants first, knobs second.** Use variants while structure is open (don't jam two architectures into one component behind flags). Introduce knobs once one structure leads and the open questions are tuning choices inside it—each knob tests one concrete question, starts on today's base, and labels stand-in data states clearly.
+- **Iterate lightly and openly.** Present concise comparisons, let the user pick, mix elements across variants, or redirect, and use `grill` inline when a surface exposes a product question. Use `delegate` when building several variants in parallel.
+- **Graduate cleanly.** Rewrite the winning direction to production standard (never ship throwaway prototype code as-is), delete the losers, and use `close` to make the backend real.
+
+## This repo
+
+- **Mounting:** Prefer an existing host page gated by `?variant=`, keeping real data fetching, params, and auth while swapping only the rendered subtree (a shared `<Header>` is fine; a shared `<Layout>` defeats comparison). Use a throwaway `prototype-*` route only as a last resort.
+- **Switcher bar:** Use a fixed, bottom-center pill (`←  B — Sidebar layout  →`) synced to `?variant=` with arrow-key cycling (disabled while typing in inputs). Style it deliberately foreign to the page and gate it out of production builds.
+- **Knobs floater:** Declare round knobs with `defineKnobs` from `@pe/web-kernel/knobs` (`ts/packages/web-kernel/src/knobs/knobs.ts`) in a single round module so they appear in the house floater (`Ctrl+Alt+K`), support `?knobs=` replay, and flag stand-in states.
+- **Cleanup:** Remove losers, the switcher, the round's knobs module, and throwaway routes before landing on `main`. Record settled rules in `docs` (`docs/design/SURFACE-PHILOSOPHY.md` or the feature ledger).
