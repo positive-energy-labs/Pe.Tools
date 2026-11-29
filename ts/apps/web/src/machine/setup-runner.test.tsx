@@ -242,7 +242,7 @@ describe("runSetupSteps", () => {
     expect(latestSteps.map((s) => [s.id, s.state, s.fact])).toEqual([
       ["route", "receipt", "aperture.firm.ts.net"],
       ["install", "receipt", "v0.165.0"],
-      ["tools", "receipt", "on by default"],
+      ["tools", "receipt", "configured"],
       ["check", "error", "The gateway has locked the model."],
     ]);
   });
@@ -1279,5 +1279,113 @@ describe("final check transient vs settled modelUnavailableReason (Item 7)", () 
       failedStep: "check",
       reason: "The gateway has locked the model.",
     });
+  });
+});
+
+describe("naming, honest cancel, and gateway tools wording (Item 8)", () => {
+  test("names enabling a disabled provider in the install step and labels gateway tools as configured", () => {
+    const gateway = "https://aperture.firm.ts.net";
+    const disabledNotInstalled = makeSnapshot(
+      [makeProvider({ enabled: false, installed: false })],
+      { values: { inferenceGateway: gateway } },
+    );
+    const view = render(
+      <PeaSetupFrame
+        snapshot={disabledNotInstalled}
+        models={[]}
+        disabled={false}
+        apply={async () => disabledNotInstalled}
+        refresh={async () => disabledNotInstalled}
+      />,
+    );
+
+    expect(view.getByText("enable & install Codex")).toBeTruthy();
+    expect(view.getByText("configured")).toBeTruthy();
+    expect(view.queryByText(/on by default/i)).toBeNull();
+  });
+
+  test("does not offer Cancel for an install started by another window, and awaits cancel-install and surfaces refusal for own install", async () => {
+    // 1. Install already running before this run starts -> no Cancel button offered.
+    const alreadyInstalling = makeSnapshot([
+      makeProvider({
+        installed: false,
+        installation: {
+          phase: "downloading",
+          operationId: "op-other-window",
+          downloadedBytes: 20,
+          totalBytes: 100,
+          version: null,
+          installedVersion: null,
+          canRemove: false,
+          message: "Downloading Codex.",
+        },
+      }),
+    ]);
+    const otherView = render(
+      <PeaSetupFrame
+        snapshot={alreadyInstalling}
+        models={[]}
+        disabled={false}
+        apply={async () => alreadyInstalling}
+        refresh={async () => alreadyInstalling}
+      />,
+    );
+    fireEvent.click(otherView.getByRole("button", { name: "Set up Codex" }));
+    await waitFor(() => expect(otherView.getByText(/downloading 20%/i)).toBeTruthy());
+    expect(otherView.queryByRole("button", { name: "Cancel installation" })).toBeNull();
+    otherView.unmount();
+
+    // 2. Install started by THIS run -> Cancel is offered, awaits host reply, and surfaces refusal.
+    const initial = makeSnapshot([makeProvider({ installed: false })]);
+    const startedInstalling = makeSnapshot([
+      makeProvider({
+        installed: false,
+        installation: {
+          phase: "downloading",
+          operationId: "op-own",
+          downloadedBytes: 15,
+          totalBytes: 100,
+          version: null,
+          installedVersion: null,
+          canRemove: false,
+          message: "Downloading Codex.",
+        },
+      }),
+    ]);
+    let rejectCancel: ((err: Error) => void) | undefined;
+    const apply = vi.fn(async (act: AgentSettingsAct) => {
+      if (act.kind === "install") return startedInstalling;
+      if (act.kind === "cancel-install") {
+        return await new Promise<AgentSettingsSnapshot>((_resolve, reject) => {
+          rejectCancel = reject;
+        });
+      }
+      return startedInstalling;
+    });
+    const ownView = render(
+      <PeaSetupFrame
+        snapshot={initial}
+        models={[]}
+        disabled={false}
+        apply={apply}
+        refresh={async () => startedInstalling}
+      />,
+    );
+    fireEvent.click(ownView.getByRole("button", { name: "Set up Codex" }));
+    const cancelBtn = await ownView.findByRole("button", { name: "Cancel installation" });
+    fireEvent.click(cancelBtn);
+
+    // Must await cancel-install before resetting the frame.
+    await waitFor(() => expect(rejectCancel).toBeDefined());
+    expect(ownView.getByRole("button", { name: /^Set up Codex/ }).getAttribute("aria-busy")).toBe(
+      "true",
+    );
+
+    // When host refuses cancel-install, surface refusal instead of silently resetting.
+    rejectCancel?.(new Error("Install cannot be cancelled during extract."));
+    await waitFor(() =>
+      expect(ownView.getByText("Install cannot be cancelled during extract.")).toBeTruthy(),
+    );
+    ownView.unmount();
   });
 });

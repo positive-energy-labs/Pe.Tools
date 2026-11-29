@@ -177,13 +177,13 @@ export function ProviderSettings({
     {
       key: "defaults",
       label: "Agent defaults",
-      state: gateway.host ? `${gateway.host} · tools on` : "direct",
+      state: gateway.host ? `${gateway.host} · tools configured` : "direct",
       body: (
         <div className="flex min-w-0 flex-col gap-2 pt-1">
           {activeGateway ? (
             <OutcomeLine
               kind="advisory"
-              label="Gateway tools on by default"
+              label="Gateway tools configured"
               says={`${activeGateway}/v1/mcp`}
             />
           ) : null}
@@ -244,8 +244,8 @@ export function ProviderSettings({
               onPick={({ driver }) => setAdding(driver)}
             />
             {activeGateway ? (
-              <FactChip title={`Gateway tools registered at ${activeGateway}/v1/mcp`}>
-                gateway tools on
+              <FactChip title={`Gateway tools configured at ${activeGateway}/v1/mcp`}>
+                gateway tools configured
               </FactChip>
             ) : null}
           </div>

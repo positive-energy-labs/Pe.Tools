@@ -44,6 +44,7 @@ export type AdmittedHostWork = {
   readonly instanceId: string;
   readonly engineName: string;
   readonly operationId?: string;
+  readonly startedByThisRun?: boolean;
 };
 
 export type SetupRunnerDeps = {
@@ -117,8 +118,16 @@ function isRouteVerified(
   return hasGatewayModelsFor(snapshot, canonicalTarget);
 }
 
+function installStepLabel(provider: ProviderReading | undefined, name: string): string {
+  if (provider && !provider.enabled) {
+    return provider.installed === true ? `enable ${name}` : `enable & install ${name}`;
+  }
+  return `install ${name}`;
+}
+
 function installFact(provider: ProviderReading | undefined): string | null {
   if (!provider) return null;
+  if (!provider.enabled && provider.installed === true) return "disabled";
   if (provider.installed) return provider.version ? `v${provider.version}` : "installed";
   if (isProviderInstalling(provider)) {
     const inst = provider.installation!;
@@ -128,7 +137,7 @@ function installFact(provider: ProviderReading | undefined): string | null {
     }
     return inst.message ?? inst.phase;
   }
-  return "not installed";
+  return !provider.enabled ? "disabled · not installed" : "not installed";
 }
 
 export function apiKeyVarName(provider: ProviderReading | undefined): string {
@@ -203,7 +212,7 @@ export function buildInitialSteps(
       },
       {
         id: "install",
-        label: `install ${name}`,
+        label: installStepLabel(provider, name),
         state: installed
           ? "receipt"
           : isProviderInstalling(provider ?? ({} as ProviderReading))
@@ -215,7 +224,7 @@ export function buildInitialSteps(
         id: "tools",
         label: "gateway tools",
         state: hasTools ? "receipt" : "queued",
-        fact: "on by default",
+        fact: "configured",
       },
       {
         id: "check",
@@ -234,7 +243,7 @@ export function buildInitialSteps(
   return [
     {
       id: "install",
-      label: `install ${name}`,
+      label: installStepLabel(provider, name),
       state: installed
         ? "receipt"
         : isProviderInstalling(provider ?? ({} as ProviderReading))
@@ -620,6 +629,7 @@ export async function runSetupSteps(
       }
 
       if (provider && provider.installed !== true) {
+        let startedByThisRun = false;
         if (!isProviderInstalling(provider)) {
           if (!provider.canInstall) {
             return fail(
@@ -633,6 +643,7 @@ export async function runSetupSteps(
               Math.min(actTimeoutMs, installRemaining()),
             );
             provider = findProvider(snapshot, config.instanceId);
+            startedByThisRun = true;
           } catch (caught) {
             if (caught instanceof RunCancelledError || deps.signal.aborted) {
               return { ok: false, cancelled: true };
@@ -646,6 +657,7 @@ export async function runSetupSteps(
             instanceId: provider.id,
             engineName: provider.displayName,
             operationId: provider.installation?.operationId,
+            startedByThisRun,
           });
         }
 
@@ -669,6 +681,7 @@ export async function runSetupSteps(
                 instanceId: current.id,
                 engineName: current.displayName,
                 operationId: current.installation?.operationId,
+                startedByThisRun,
               });
             }
             return { wait: installFact(current) ?? "installing…" };
@@ -711,7 +724,7 @@ export async function runSetupSteps(
       if (!provider?.inference?.gateway) {
         return fail("tools", "No gateway route applied.");
       }
-      updateStep("tools", "receipt", "on by default");
+      updateStep("tools", "receipt", "configured");
       continue;
     }
 

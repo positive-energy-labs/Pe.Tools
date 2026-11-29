@@ -18,7 +18,6 @@ import {
 } from "./agent-settings";
 import { ProviderSignInFlow } from "./provider-parts";
 import {
-  isProviderInstalling,
   isProviderSigningIn,
   parseSetupGatewayUrl,
   peaReadiness,
@@ -151,6 +150,11 @@ export function PeaSetupFrame({
   const [failedStep, setFailedStep] = useState<SetupStepId | null>(null);
   const [footError, setFootError] = useState<string | null>(null);
   const [footNotice, setFootNotice] = useState<string | null>(initialHostNotice);
+  const [ownInstall, setOwnInstall] = useState<{
+    readonly instanceId: string;
+    readonly operationId: string;
+  } | null>(null);
+  const [cancellingInstall, setCancellingInstall] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const runningRef = useRef(false);
@@ -240,6 +244,8 @@ export function PeaSetupFrame({
     runningRef.current = false;
     clearKeyDraft();
     setRunning(false);
+    setOwnInstall(null);
+    setCancellingInstall(false);
     setRunSteps(null);
     setFailedStep(null);
     setFootError(null);
@@ -247,6 +253,23 @@ export function PeaSetupFrame({
       const notice = hostWorkStillRunningMessage(leftWork);
       setFootNotice(notice);
       onLeftRunningRef.current?.(notice);
+    }
+  };
+
+  const cancelOwnInstall = async () => {
+    if (!ownInstall || cancellingInstall) return;
+    setCancellingInstall(true);
+    setFootError(null);
+    try {
+      await apply({
+        kind: "cancel-install",
+        instanceId: ownInstall.instanceId,
+        operationId: ownInstall.operationId,
+      });
+      resetRun();
+    } catch (caught) {
+      setCancellingInstall(false);
+      setFootError(caught instanceof Error ? caught.message : "Could not cancel installation.");
     }
   };
 
@@ -258,6 +281,8 @@ export function PeaSetupFrame({
     abortRef.current = controller;
     admittedWorkRef.current = null;
     setRunning(true);
+    setOwnInstall(null);
+    setCancellingInstall(false);
     setFailedStep(null);
     setFootError(null);
     setFootNotice(null);
@@ -273,12 +298,19 @@ export function PeaSetupFrame({
         },
         onKeyWriteSettled: clearKeyDraft,
         onHostWork: (work) => {
-          if (!controller.signal.aborted) admittedWorkRef.current = work;
+          if (controller.signal.aborted) return;
+          admittedWorkRef.current = work;
+          if (work?.kind === "install" && work.startedByThisRun && work.operationId) {
+            setOwnInstall({ instanceId: work.instanceId, operationId: work.operationId });
+          } else {
+            setOwnInstall(null);
+          }
         },
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
       admittedWorkRef.current = null;
+      setOwnInstall(null);
       if (outcome.ok) {
         if (runConfig.path === "personal-key") clearKeyDraft();
       } else if ("failedStep" in outcome) {
@@ -287,6 +319,7 @@ export function PeaSetupFrame({
     } catch (caught) {
       if (!controller.signal.aborted) {
         admittedWorkRef.current = null;
+        setOwnInstall(null);
         const raw = caught instanceof Error ? caught.message : "Setup could not finish.";
         const trimmedKey = runConfig.apiKey.trim();
         setFootError(trimmedKey && raw.includes(trimmedKey) ? "Setup could not finish." : raw);
@@ -295,15 +328,13 @@ export function PeaSetupFrame({
       if (abortRef.current === controller) {
         abortRef.current = null;
         runningRef.current = false;
+        setOwnInstall(null);
+        setCancellingInstall(false);
         setRunning(false);
       }
     }
   };
 
-  const activeInstall =
-    activeProvider && isProviderInstalling(activeProvider)
-      ? activeProvider.installation
-      : undefined;
   const activeSignIn =
     path === "subscription" && activeProvider && isProviderSigningIn(activeProvider)
       ? activeProvider.signIn
@@ -445,22 +476,17 @@ export function PeaSetupFrame({
                 {primaryLabel}
               </Button>
               <span className="flex min-h-(--control-h) min-w-0 flex-1 items-center gap-1">
-                {running && activeInstall?.operationId && activeProvider ? (
+                {running && ownInstall ? (
                   <Button
                     kind="quiet"
                     label="Cancel installation"
-                    onClick={() => {
-                      resetRun();
-                      void apply({
-                        kind: "cancel-install",
-                        instanceId: activeProvider.id,
-                        operationId: activeInstall.operationId!,
-                      });
-                    }}
+                    busy={cancellingInstall}
+                    onClick={() => void cancelOwnInstall()}
                   >
                     Cancel
                   </Button>
-                ) : footError ? (
+                ) : null}
+                {footError ? (
                   <OutcomeLine kind="error" label="Setup refused" says={footError} />
                 ) : footNotice ? (
                   <OutcomeLine kind="advisory" label={footNotice} />
