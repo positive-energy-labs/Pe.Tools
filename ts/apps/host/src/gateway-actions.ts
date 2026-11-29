@@ -47,6 +47,7 @@ import {
   nativeProcessSchema,
   type Footprint,
   canonicalRouteInput,
+  sameOpenFence,
 } from "@pe/agent-contracts";
 import { commands } from "@pe/mcps/product-actions";
 import { admitScript, consentedRead } from "./control.ts";
@@ -116,6 +117,23 @@ export type GatewayLocal = (
   context?: GatewayLocalContext,
 ) => Effect.Effect<unknown, unknown, AttemptHost>;
 
+async function documentScope(
+  bridge: RevitBridge["Service"],
+  target: Extract<import("@pe/agent-contracts").ExecutionTarget, { kind: "document" }>,
+): Promise<HostSessionScope> {
+  if (!("fence" in target)) return { documentKey: target.key };
+  const sockets = await runSdkBoundary(bridge.list);
+  const session = sockets.find(
+    (socket) =>
+      socket.connected &&
+      socket.state?.openDocuments.some(
+        (row) => row.key === target.key && !!row.fence && sameOpenFence(row.fence, target.fence),
+      ),
+  );
+  if (!session?.sessionId) throw refused("The admitted document row is absent", "stale-fence");
+  return { bridgeSessionId: session.sessionId };
+}
+
 /** Generated native metadata is the fallback contract; public semantic implementations are hidden. */
 export function gatewayExecutor(
   key: string,
@@ -134,15 +152,16 @@ export function gatewayExecutor(
       throw refused("This native implementation is owned by its public command");
     if (admission.target.kind === "sdk-session")
       throw refused("Native operations require an exact attachment");
+    const target = admission.target;
     const session =
       admission.target.kind === "host" || isTsOnlyOperationKey(key)
         ? undefined
         : await runSdkBoundary(
             sdkSession(
               bridge,
-              admission.target.kind === "document"
-                ? { documentKey: admission.target.key }
-                : { bridgeSessionId: admission.target.session },
+              target.kind === "document"
+                ? await documentScope(bridge, target)
+                : { bridgeSessionId: target.kind === "session" ? target.session : undefined },
               sdk,
             ),
           );
@@ -198,7 +217,8 @@ export function gatewayExecutor(
       )
         throw refused("Only catalogued commands enter action admission");
       const expected =
-        key === "settings.tiers.write" && target
+        target &&
+        (key === "settings.tiers.write" || ("fence" in target && metadata.needs !== "nothing"))
           ? { kind: "document" as const, key: target.key }
           : gatewayTarget(key, metadata.needs, session, target?.key);
       const actual = admission.target;
@@ -249,8 +269,9 @@ export function gatewayExecutor(
         switch (key) {
           case "settings.tiers.write": {
             // Host-owned settings use the document pointer, without dispatching a native operation.
+            const act = authored.tier === "project" ? ctx.act() : undefined;
             const { pointer } = await runSdkBoundary(
-              targetHomes(bridge, { documentKey: target?.key }),
+              targetHomes(bridge, { documentKey: target?.key, documentFence: act?.fence }),
             );
             const tier = readSettingTiers(String(authored.owner), pointer).find(
               (tier) => tier.tier === authored.tier,
@@ -462,7 +483,12 @@ export function gatewayExecutor(
                   key,
                   input,
                   admission.target.kind === "document"
-                    ? { documentKey: admission.target.key }
+                    ? {
+                        documentKey: admission.target.key,
+                        ...(key === "settings.tiers.write" && input.tier === "project"
+                          ? { documentFence: ctx.act().fence }
+                          : {}),
+                      }
                     : undefined,
                   { receiptId: admission.id, settingPath: prepared.settingPath, caller },
                 );

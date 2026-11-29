@@ -1222,7 +1222,15 @@ const localEntries = {
   }: LocalCall) {
     const key = "settings.tiers.write";
     const input = yield* decodeRequest(key, request);
+    if (input.tier === "project" && (!scope?.documentKey || !scope.documentFence))
+      return yield* Effect.fail(
+        new StepFailure("Project settings require an exact document act", 409, "refused"),
+      );
     const { pointer } = yield* targetHomes(bridge, scope);
+    if (input.tier === "project" && pointer === undefined)
+      return yield* Effect.fail(
+        new StepFailure("The project document's admitted opening is unavailable", 409, "refused"),
+      );
     const wrote = yield* Effect.try({
       try: () =>
         writeSettingTier(input, {
