@@ -57,6 +57,15 @@ type Overlay = {
  */
 const overlays: Overlay[] = [];
 const persistentOverlays = new WeakSet<Overlay>();
+
+/** The topmost open kit overlay, or `null` when no overlay is active. */
+export function activeOverlay(): {
+  readonly popup: Element | null;
+  readonly anchor: Element | null;
+} | null {
+  const top = overlays.at(-1);
+  return top ? { popup: top.popup.current, anchor: top.anchor.current } : null;
+}
 const Own = createContext<Pick<Overlay, "popup" | "anchor"> | null>(null);
 const descendantHolds = (own: Overlay, node: unknown) =>
   node instanceof Node &&

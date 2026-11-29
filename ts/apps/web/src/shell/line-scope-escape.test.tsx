@@ -83,3 +83,95 @@ test("Escape inside a multi-select ListPopup in Settings closes only the popup, 
   fireEvent.keyDown(window, { key: "Escape" });
   await waitFor(() => expect(screen.queryByRole("region", { name: "Settings panel" })).toBeNull());
 });
+
+test("local Escape handler takes Escape before shell fallback even with no popovers open (Item 10)", async () => {
+  let localHandled = 0;
+  function LocalOnlyHarness() {
+    const { state, openPanel } = useShellLine();
+    return (
+      <div>
+        <button type="button" onClick={() => openPanel("settings")}>
+          Open Settings
+        </button>
+        {state.panel?.page === "settings" ? (
+          <section aria-label="Settings panel" data-r4-panel="">
+            <input
+              aria-label="Local editor"
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  localHandled += 1;
+                  event.preventDefault();
+                }
+              }}
+            />
+          </section>
+        ) : null}
+      </div>
+    );
+  }
+
+  const rootRoute = createRootRoute({
+    component: () => (
+      <ShellLineScope compact={false}>
+        <LocalOnlyHarness />
+      </ShellLineScope>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  await router.load();
+  render(<RouterProvider router={router} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+  const input = screen.getByLabelText("Local editor");
+
+  // Local handler takes Escape before the shell fallback; Settings stays open.
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(localHandled).toBe(1);
+  expect(screen.getByRole("region", { name: "Settings panel" })).toBeTruthy();
+
+  // Escape outside the local handler closes Settings.
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Settings panel" })).toBeNull());
+});
+
+test("hover card outside Settings does not block closing Settings on Escape (Item 10)", async () => {
+  function HoverOutsideHarness() {
+    const { state, openPanel } = useShellLine();
+    return (
+      <div>
+        <button type="button" onClick={() => openPanel("settings")}>
+          Open Settings
+        </button>
+        <div data-slot="hover-card-content">Background hover card outside Settings</div>
+        {state.panel?.page === "settings" ? (
+          <section aria-label="Settings panel" data-r4-panel="">
+            <span>Settings content</span>
+          </section>
+        ) : null}
+      </div>
+    );
+  }
+
+  const rootRoute = createRootRoute({
+    component: () => (
+      <ShellLineScope compact={false}>
+        <HoverOutsideHarness />
+      </ShellLineScope>
+    ),
+  });
+  const router = createRouter({
+    routeTree: rootRoute,
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  await router.load();
+  render(<RouterProvider router={router} />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Open Settings" }));
+  expect(screen.getByRole("region", { name: "Settings panel" })).toBeTruthy();
+
+  fireEvent.keyDown(window, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Settings panel" })).toBeNull());
+});

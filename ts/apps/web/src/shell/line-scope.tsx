@@ -10,6 +10,7 @@ import {
   type ThreadTab,
 } from "@pe/agent-contracts";
 import { move } from "@pe/kit/lang/move";
+import { activeOverlay } from "@pe/kit/lang/popover";
 import { subjectPicker, subjectState, useSubjects } from "@pe/web-kernel/shell/subject";
 import { inventoryOf, previousOf, useInventory } from "#/host/resource-state";
 import { useEnvironmentAccess } from "#/host/environment-state";
@@ -221,24 +222,10 @@ function useLineValue(compact: boolean) {
     (part) => part.kind === "slot" && part.slot.name === "subject",
   );
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
+    const onChord = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       const chord = chordOf(event);
-      if (!chord && (event.key !== "Escape" || state.picker || (!state.panel && !state.find)))
-        return;
-      // An open kit popover (e.g., a ListPopup inside Settings) owns Escape before the panel closes.
-      if (
-        !chord &&
-        event.key === "Escape" &&
-        ((event.target instanceof Element &&
-          event.target.closest(
-            '[data-slot="popover-content"], [data-slot="hover-card-content"], [role="combobox"][aria-expanded="true"]',
-          )) ||
-          document.querySelector(
-            '[data-slot="popover-content"]:not([data-closed]), [data-slot="hover-card-content"]:not([data-closed])',
-          ))
-      )
-        return;
+      if (!chord) return;
       event.preventDefault();
       event.stopPropagation();
       if (chord === "desk") act({ kind: "desk" });
@@ -249,10 +236,30 @@ function useLineValue(compact: boolean) {
       } else if (chord === "find") act({ kind: state.find ? "find-close" : "find-open" });
       else if (chord === "subject" && hasSubject) openPicker("subject");
       else if (chord === "subject") act({ kind: "find-open" });
-      else act({ kind: "escape" });
     };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.key !== "Escape") return;
+      if (state.picker || (!state.panel && !state.find)) return;
+      // Yield only to an active overlay in the kit's own overlay stack (never stray DOM nodes).
+      const overlay = activeOverlay();
+      if (overlay) {
+        const isHoverCard = overlay.popup?.getAttribute("data-slot") === "hover-card-content";
+        const panelRoot =
+          event.target instanceof Element ? event.target.closest("[data-r4-panel]") : null;
+        const outsidePanelHover =
+          isHoverCard && panelRoot !== null && !panelRoot.contains(overlay.anchor);
+        if (!outsidePanelHover) return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      act({ kind: "escape" });
+    };
+    window.addEventListener("keydown", onChord, true);
+    window.addEventListener("keydown", onEscape, false);
+    return () => {
+      window.removeEventListener("keydown", onChord, true);
+      window.removeEventListener("keydown", onEscape, false);
+    };
   });
   const openPanel = (page: PanelPage, focus?: string | null) => act({ kind: "panel", page, focus });
   /** Open a Place as one move. It plays in the shell commit that draws the verb's landing, and the
