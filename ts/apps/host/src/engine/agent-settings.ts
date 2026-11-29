@@ -9,6 +9,7 @@
 } from "@pe/agent-contracts/agent-settings";
 import { Cache, Context, Effect, Option, Schema, Semaphore } from "effect";
 import generated from "./agent-settings.generated.json" with { type: "json" };
+import { builtInClaude } from "./engine.ts";
 import type { ProviderRuntime } from "./provider-wire.ts";
 
 const instance = Schema.StructWithRest(
@@ -413,6 +414,14 @@ export const makeAgentSettingsDoor = Effect.fn("AgentSettingsDoor.make")(functio
   });
 
   const mutate = Effect.fn("AgentSettingsDoor.mutate")(function* (act: AgentSettingsAct) {
+    if (
+      "instanceId" in act &&
+      act.instanceId === builtInClaude &&
+      (act.kind === "remove-instance" ||
+        act.kind === "create-instance" ||
+        (act.kind === "enable-provider" && act.enabled))
+    )
+      return yield* new AgentSettingsRefusal({ problem: "invalid-field" });
     if (act.kind === "create-instance") {
       if (!spec.drivers.some((driver) => driver.driver === act.driver))
         return yield* new AgentSettingsRefusal({ problem: "unknown-driver" });

@@ -15,14 +15,13 @@ import {
   registerT3ProviderHomes,
   type InferenceRoute,
 } from "../t3-provider-homes.ts";
-import { openEngine } from "./engine.ts";
+import { builtInClaude, managedClaude, openEngine } from "./engine.ts";
 import { attachRunBinding } from "./run-binding.ts";
 import { nativeClaudeBin, withClaudeSetup } from "./claude-setup.ts";
 import { codexOnPath, resolveCodexBinary, withCodexSetup } from "./codex-setup.ts";
 import { AgentSettingsRefusal } from "./agent-settings.ts";
 import { withNativeCodexAuth, type RuntimeProvider } from "./provider-wire.ts";
 
-const managedClaude = "pea-claude";
 const providerSettings = Schema.Struct({
   providerInstances: Schema.Record(Schema.String, Schema.JsonObject),
 });
@@ -307,6 +306,18 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
       .getSettings()
       .pipe(Effect.flatMap(Schema.decodeUnknownEffect(providerSettings)));
   const { providerInstances } = yield* readSettings();
+  const builtIn = providerInstances[builtInClaude];
+  // T3 uses enabled instances for driver-based child delegation, independent of Pea's catalog.
+  if (builtIn?.enabled !== false) {
+    yield* engine.settings.updateSettings({
+      patch: {},
+      providerInstanceMutation: {
+        operation: "upsert",
+        instanceId: builtInClaude,
+        instance: { ...builtIn, driver: builtInClaude, enabled: false },
+      },
+    });
+  }
   const configureCodex = Effect.fn("InferencePolicy.configureCodex")(function* (
     codex: Schema.JsonObject | undefined,
     binaryPath: string | undefined,
@@ -347,6 +358,7 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
   // The native MCP configuration and posture are Pe-owned. Keep them on a dedicated instance and
   // rewrite its launch args when a newer host changes them; other fields stay the person's.
   if (
+    claude?.displayName !== "Claude" ||
     existingClaude.homePath !== claudeHome ||
     existingClaude.launchArgs !== providerHomes.claudeLaunchArgs
   ) {
@@ -356,8 +368,8 @@ export const openHostEngine = Effect.fn("T3Engine.openHost")(function* (
         operation: "upsert",
         instanceId: managedClaude,
         instance: {
-          displayName: "Pea Claude",
           ...claude,
+          displayName: "Claude",
           driver: "claudeAgent",
           config: {
             ...existingClaude,

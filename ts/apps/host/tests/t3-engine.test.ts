@@ -85,6 +85,24 @@ effectTest("the model catalog omits ultracode and keeps other traits", () =>
   }),
 );
 
+effectTest("the catalog publishes managed Claude and keeps unrelated drivers", () =>
+  Effect.sync(() => {
+    const models = [{ slug: "test-model", name: "Test model" }];
+    expect(
+      Engine.catalogModels([
+        { instanceId: "claudeAgent", enabled: true, models },
+        { instanceId: "pea-claude", displayName: "Pea Claude", enabled: true, models },
+        { instanceId: "codex", enabled: true, models },
+        { instanceId: "gemini", displayName: "Gemini", enabled: true, models },
+      ]).map(({ instanceId, provider }) => [instanceId, provider]),
+    ).toEqual([
+      ["pea-claude", "Claude"],
+      ["codex", "Codex"],
+      ["gemini", "Gemini"],
+    ]);
+  }),
+);
+
 // The published binary emitted these frames. The fixture model name is normalized.
 const chunk = Schema.Struct({
   _tag: Schema.Literal("Chunk"),
@@ -143,7 +161,7 @@ effectTest("a snoozed shelf wakes on new requests, child approvals and fresh fai
   }),
 );
 
-effectTest("only a matching Stop fences active or children-only work", () =>
+effectTest("a stale Stop and a send on retired Claude both preserve the thread", () =>
   Effect.gen(function* () {
     const text = yield* Effect.tryPromise(() =>
       readFile(new URL("./fixtures/t3-engine/v0.1.13.ndjson", import.meta.url), "utf8"),
@@ -261,6 +279,33 @@ effectTest("only a matching Stop fences active or children-only work", () =>
     expect(dispatch).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ threadId: session, runId: run.id, type: "run.interrupt" }),
     );
+
+    dispatch.mockClear();
+    get.mockReturnValueOnce(
+      Effect.succeed({
+        ...idle,
+        thread: {
+          ...idle.thread,
+          modelSelection: { instanceId: "claudeAgent", model: "sonnet" },
+        },
+      }),
+    );
+    expect(
+      yield* engine.handle.send({
+        session,
+        draftRevision: "after-claude-retirement",
+        text: "Continue here",
+        attachments: [],
+        mode: "auto",
+        context: {},
+      }),
+    ).toEqual({
+      ok: false,
+      refusal: "refused",
+      detail:
+        "This session uses the retired Claude instance. Choose Claude in the model picker to continue.",
+    });
+    expect(dispatch).not.toHaveBeenCalled();
   }),
 );
 

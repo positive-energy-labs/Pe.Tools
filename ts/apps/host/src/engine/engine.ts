@@ -38,6 +38,9 @@ import { InvalidRead } from "@pe/host-internal/read-errors";
 import { sessionRows, ThreadView, type ViewChange } from "./view.ts";
 import * as Wire from "./wire.ts";
 
+export const builtInClaude = "claudeAgent";
+export const managedClaude = "pea-claude";
+
 export interface EngineOptions {
   readonly baseDir: string;
   readonly workspaceRoot: string;
@@ -102,7 +105,7 @@ export function catalogModels(
   includeHiddenOptions = false,
 ): AgentModels["models"] {
   return providers
-    .filter(({ enabled }) => enabled)
+    .filter(({ enabled, instanceId }) => enabled && instanceId !== builtInClaude)
     .flatMap((provider) =>
       provider.models.map(({ slug, name, capabilities }) => {
         const descriptors = capabilities?.optionDescriptors?.filter(
@@ -110,7 +113,12 @@ export function catalogModels(
         );
         return {
           instanceId: provider.instanceId,
-          provider: provider.displayName ?? provider.instanceId,
+          provider:
+            provider.instanceId === managedClaude
+              ? "Claude"
+              : provider.instanceId === "codex"
+                ? "Codex"
+                : (provider.displayName ?? provider.instanceId),
           model: slug,
           label: name,
           enabled: provider.availability !== "unavailable",
@@ -653,7 +661,13 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     let models: AgentModels["models"] | undefined;
     const publish = () => {
       const selection = defaultModel();
-      if (models) emit({ models, ...(selection ? { defaultModel: selection } : {}) });
+      if (models)
+        emit({
+          models,
+          ...(selection && selection.instanceId !== builtInClaude
+            ? { defaultModel: selection }
+            : {}),
+        });
     };
     projectObservers.add(publish);
     const fiber = observe(
@@ -793,6 +807,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       yield* Deferred.await(newerStop);
       state = yield* view(input.session);
     }
+    if (state?.archived) return refuse("closed", "The session is archived");
+    if (state?.modelSelection.instanceId === builtInClaude && !state.messages.has(messageId))
+      return refuse(
+        "refused",
+        "This session uses the retired Claude instance. Choose Claude in the model picker to continue.",
+      );
     const message = { messageId, ...(yield* prepareMessage(input, messageId, state)) };
     const findSent = (session: SessionRef, current: ThreadView) => {
       const prior = current.messages.get(messageId);
@@ -809,6 +829,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       const modelSelection = input.model ?? project.defaultModelSelection ?? options.model;
       if (!modelSelection)
         return refuse("refused", "Choose a model in the composer before starting a session.");
+      if (modelSelection.instanceId === builtInClaude)
+        return refuse(
+          "refused",
+          "The default Claude instance has been retired. Choose Claude in the model picker.",
+        );
       if (input.model && !(yield* availableModel(input.model)))
         return refuse("refused", "This model or its options are no longer offered");
       const threadId = SessionRef.make(stableId("session", commandId));
@@ -830,7 +855,6 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       return findSent(launched.threadId, new ThreadView(launched.projection));
     }
     const session = input.session;
-    if (state.archived) return refuse("closed", "The session is archived");
     if (state.messages.has(messageId)) return findSent(session, state);
     const run = state.activeRun;
     const delivery = state.delivery;
