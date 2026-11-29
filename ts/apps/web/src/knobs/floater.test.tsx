@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import KnobsFloater from "./floater";
 import { bool, choice, defineKnobs, num, resetKnob, standIn } from "@pe/web-kernel/knobs/knobs";
 import { webBuildStamp } from "@pe/web-kernel/host/build-stamp";
-import { createRouterEntryHistory, routerEntryToken } from "../shell/router-entry-history";
+import { restoreKnobsFromUrl } from "./knob-url";
 
 afterEach(() => {
   cleanup();
@@ -51,7 +50,7 @@ it("copies one chat verdict with the build, module edits and a replay link, and 
   );
 });
 
-it("replays an entry, carries edits through router navigation and restores them on reload", async () => {
+it("replays and strips the link at startup, then restores session edits without a link", async () => {
   const knobs = defineKnobs("replay-test", "replay.ts", {
     view: { on: bool("Replay flag", false), count: num("Replay count", 2, [0, 5, 1]) },
   });
@@ -64,64 +63,57 @@ it("replays an entry, carries edits through router navigation and restores them 
       "lazy-replay.view.open": true,
     }),
   });
-  window.history.replaceState(null, "", `/round?target=%20desk%20&${query}#sample`);
-  const history = createRouterEntryHistory();
-  const readUrl = () => new URL(window.location.href);
-  const root = createRootRoute({
-    validateSearch: (search) => ({
-      target: typeof search.target === "string" ? search.target : undefined,
-    }),
+  const original = "/round?target=%20desk%20#sample";
+  window.sessionStorage.setItem("pe.dev.knobs", '{"replay-test.view.count":5}');
+  window.history.replaceState({ marker: true }, "", `/round?target=%20desk%20&${query}#sample`);
+  const length = window.history.length;
+  restoreKnobsFromUrl();
+  expect(knobs.read().view).toEqual({ on: true, count: 2 });
+  expect(window.location.pathname + window.location.search + window.location.hash).toBe(original);
+  expect(window.history.length).toBe(length);
+  expect(window.history.state).toEqual({ marker: true });
+  knobs.set("view", "count", 4);
+  expect(window.location.search).toBe("?target=%20desk%20");
+  expect(JSON.parse(window.sessionStorage.getItem("pe.dev.knobs")!)).toEqual({
+    "replay-test.view.on": true,
+    "replay-test.view.count": 4,
+    "lazy-replay.view.open": true,
   });
-  const router = createRouter({
-    routeTree: root.addChildren([
-      createRoute({ getParentRoute: () => root, path: "/round" }),
-      createRoute({ getParentRoute: () => root, path: "/other" }),
-    ]),
-    history,
+  vi.resetModules();
+  const { restoreKnobsFromUrl: reload } = await import("./knob-url");
+  const { defineKnobs: declare, resetKnob: reset } = await import("@pe/web-kernel/knobs/knobs");
+  const reloaded = declare("replay-test", "replay.ts", {
+    view: { on: bool("Replay flag", false), count: num("Replay count", 2, [0, 5, 1]) },
+  });
+  expect(reloaded.read().view).toEqual({ on: false, count: 2 });
+  reload();
+  expect(reloaded.read().view).toEqual({ on: true, count: 4 });
+  const lazy = declare("lazy-replay", "lazy.ts", { view: { open: bool("Open", false) } });
+  expect(lazy.read().view.open).toBe(true);
+  reset();
+  expect(window.sessionStorage.getItem("pe.dev.knobs")).toBeNull();
+});
+
+it("keeps replay and edits usable when session storage is unavailable", () => {
+  const storage = vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+    throw new DOMException("Storage blocked", "SecurityError");
   });
   try {
-    await router.load();
-    expect(knobs.read().view).toEqual({ on: true, count: 2 });
-    const lazy = defineKnobs("lazy-replay", "lazy.ts", { view: { open: bool("Open", false) } });
-    expect(lazy.read().view.open).toBe(true);
-    expect(history.location.href).toBe("/round?target=%20desk%20#sample");
-    expect(router.state.location.search).toEqual({ target: " desk " });
-
-    const length = history.length;
-    const token = routerEntryToken(history.location.state);
-    knobs.set("view", "count", 3);
-    expect(history.length).toBe(length);
-    expect(routerEntryToken(history.location.state)).toBe(token);
-    expect(readUrl().search).toMatch(/^\?target=%20desk%20&knobs=/);
-    expect(readUrl().hash).toBe("#sample");
-
-    await router.navigate({ href: "/other?target=other" });
-    expect(router.state.location.search).toEqual({ target: "other" });
-    expect(readUrl().pathname).toBe("/other");
-    expect(JSON.parse(readUrl().searchParams.get("knobs")!)).toEqual({
-      "replay-test.view.on": true,
-      "lazy-replay.view.open": true,
-      "replay-test.view.count": 3,
-    });
-
-    knobs.set("view", "count", 4);
-    history.back();
-    await waitFor(() => expect(history.location.pathname).toBe("/round"));
-    expect(JSON.parse(readUrl().searchParams.get("knobs")!)["replay-test.view.count"]).toBe(4);
-    history.forward();
-    await waitFor(() => expect(history.location.pathname).toBe("/other"));
+    const knobs = defineKnobs("blocked-storage", "blocked.ts", { view: { on: bool("On", false) } });
+    restoreKnobsFromUrl();
+    window.history.replaceState(
+      null,
+      "",
+      "/?knobs=" + encodeURIComponent('{"blocked-storage.view.on":true}'),
+    );
+    restoreKnobsFromUrl();
+    expect(window.location.search).toBe("");
+    expect(knobs.read().view.on).toBe(true);
+    knobs.set("view", "on", false);
+    expect(knobs.read().view.on).toBe(false);
+    expect(() => resetKnob()).not.toThrow();
   } finally {
-    history.destroy();
-  }
-
-  resetKnob();
-  const reloaded = createRouterEntryHistory();
-  try {
-    expect(knobs.read().view).toEqual({ on: true, count: 4 });
-    resetKnob();
-    expect(readUrl().search).toBe("?target=other");
-  } finally {
-    reloaded.destroy();
+    storage.mockRestore();
   }
 });
 

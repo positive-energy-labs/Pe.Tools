@@ -1,5 +1,6 @@
 /**
- * Dev-only tuning, dynamically imported by the shell. The URL carries overrides for replay.
+ * Dev-only tuning, dynamically imported by the shell. Edits live in this tab and replay links
+ * load a verdict into another tab.
  * EXCEPTION to SURFACE-PHILOSOPHY P1: native range/colour controls have no kit primitive.
  * The deliberately separate dev skin remains bounded to this floater; production never loads it.
  */
@@ -370,7 +371,9 @@ export default function KnobsFloater(): ReactNode {
           </label>
         </div>
         {standInStatus && <div>{standInStatus}</div>}
-        <div style={{ opacity: 0.6 }}>dev only · orange waits for release</div>
+        <div style={{ opacity: 0.6 }}>
+          dev only · edits survive reload in this tab · orange waits for release
+        </div>
         <div role="status">{said}</div>
       </div>
       {!groups.length && <div>No matching knobs</div>}

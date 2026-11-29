@@ -4,8 +4,9 @@
  * hands back only the values that differ from the code, so an agent can paste them into the spec.
  *
  * EXCEPTION to docs/features/design-system/LEDGER.md:715 ("do not add a parallel settings store"):
- * the dev URL carries tuning proposals for replay. Overrides live in module memory, outside
- * localStorage and Work, and production readers always return the code defaults.
+ * kaitpw superseded the 2026-10-24 refresh-clears rule on 2026-11-28 so prototype rounds
+ * survive reloads and share a replay link. Overrides stay dev-only in tab sessionStorage.
+ * Production read() returns code defaults. No localStorage, Work cell, or route state is used.
  */
 
 export type Cost = "live" | "refetch";
@@ -82,6 +83,7 @@ const modules = new Map<string, KnobModule>();
 /** `module.group.knob` → value; a value equal to its default is never stored. */
 const overrides = new Map<string, unknown>();
 const pendingReplay = new Map<string, unknown>();
+const storageKey = "pe.dev.knobs";
 const offered = new Map<string, readonly string[]>();
 const optionLabels = new Map<string, Readonly<Record<string, string>>>();
 const listeners = new Set<() => void>();
@@ -138,28 +140,50 @@ const accepts = (knob: Knob, value: unknown): boolean => {
   }
 };
 
-export function setKnob(path: string, value: unknown) {
+function persistKnobs() {
+  if (!import.meta.env.DEV || typeof window === "undefined") return;
+  try {
+    // Keep a lazy module's replay entries across reloads until its declaration can validate them.
+    if (pendingReplay.size || overrides.size) {
+      const encoded = JSON.stringify(Object.fromEntries([...pendingReplay, ...overrides]));
+      window.sessionStorage.setItem(storageKey, encoded);
+    } else window.sessionStorage.removeItem(storageKey);
+  } catch {
+    // The floater still works in memory when browser storage is unavailable.
+  }
+}
+
+function updateKnob(path: string, value: unknown) {
   const knob = knobAt(path);
   if (!import.meta.env.DEV || !knob || !accepts(knob, value)) return false;
-  if (same(value, overrides.get(path) ?? knob.default)) return true;
+  if (same(value, overrides.get(path) ?? knob.default)) return "unchanged";
   if (same(value, knob.default)) overrides.delete(path);
   else overrides.set(path, Array.isArray(value) ? Object.freeze([...new Set(value)]) : value);
   revise(path.split(".")[0]!);
-  emit();
-  return true;
+  return "updated";
+}
+
+export function setKnob(path: string, value: unknown) {
+  const result = updateKnob(path, value);
+  if (result === "updated") {
+    persistKnobs();
+    emit();
+  }
+  return result !== false;
 }
 /** A knob, group or module back to code defaults; no path resets every module. */
 export function resetKnob(path?: string) {
+  if (!import.meta.env.DEV) return;
   for (const key of pendingReplay.keys())
     if (!path || key === path || key.startsWith(`${path}.`)) pendingReplay.delete(key);
   const keys = [...overrides.keys()].filter(
     (key) => !path || key === path || key.startsWith(`${path}.`),
   );
   const names = new Set(keys.map((key) => key.split(".")[0]!));
-  if (!names.size) return;
   keys.forEach((key) => overrides.delete(key));
   names.forEach(revise);
-  emit();
+  persistKnobs();
+  if (names.size) emit();
 }
 
 const show = (value: unknown) =>
@@ -194,27 +218,34 @@ export const serializeKnobs = () =>
   overrides.size ? JSON.stringify(Object.fromEntries(overrides)) : undefined;
 
 function applyReplay(name: string) {
+  let consumed = false;
   for (const [path, value] of pendingReplay) {
     if (!path.startsWith(`${name}.`)) continue;
     pendingReplay.delete(path);
-    setKnob(path, value);
+    updateKnob(path, value);
+    consumed = true;
   }
+  return consumed;
 }
 
-/** Load the link once. Modules declared by lazy routes consume their entries on registration. */
+/** Load a link at startup, or resume this tab's overrides when there is no link. */
 export function replayKnobs(encoded: string | null) {
   if (!import.meta.env.DEV) return;
   pendingReplay.clear();
-  if (!encoded) return;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(encoded);
+    const text =
+      encoded ?? (typeof window === "undefined" ? null : window.sessionStorage.getItem(storageKey));
+    parsed = text ? JSON.parse(text) : null;
   } catch {
-    return;
+    parsed = null;
   }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
-  for (const [path, value] of Object.entries(parsed)) pendingReplay.set(path, value);
-  for (const name of modules.keys()) applyReplay(name);
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    for (const [path, value] of Object.entries(parsed)) pendingReplay.set(path, value);
+    for (const name of modules.keys()) applyReplay(name);
+  }
+  persistKnobs();
+  emit();
 }
 
 /** Declare a module's knobs. `read()` is stable between override changes, and the defaults in production. */
@@ -237,7 +268,7 @@ export function defineKnobs<S extends Spec>(name: string, source: string, spec: 
   let current = defaults;
   if (import.meta.env.DEV) {
     modules.set(name, { name, source, spec });
-    applyReplay(name);
+    if (applyReplay(name)) persistKnobs();
     emit();
   }
   return {

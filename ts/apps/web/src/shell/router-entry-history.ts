@@ -1,6 +1,4 @@
 import type { AdmissionEntry } from "./admission";
-import { knobParam, knobReplayUrl, withKnobSearch } from "#/knobs/knob-url";
-import { replayKnobs, subscribe } from "@pe/web-kernel/knobs/knobs";
 import {
   createBrowserHistory,
   createHistory,
@@ -63,21 +61,10 @@ export function createRouterEntryHistory(
 ): EntryHistory {
   const native = win.history;
   const readNativeState = (): EntryState | null => native.state;
-  // Dev knobs travel with the browser URL. Route validation and admission see only route fields.
-  const locationAt = (href: string, state: EntryState): HistoryLocation => {
-    const url = new URL(href, win.location.href);
-    const { pathname, search, hash } = import.meta.env.DEV ? withKnobSearch(url) : url;
-    return { href: pathname + search + hash, pathname, search, hash, state };
-  };
-  const browserHref = (href: string) =>
-    import.meta.env.DEV ? knobReplayUrl(new URL(href, win.location.href)).href : href;
-  if (import.meta.env.DEV) replayKnobs(new URL(win.location.href).searchParams.get(knobParam));
   const previousState = readNativeState();
   // Use TanStack's bootstrap for its scroll-restoration metadata.
   const bootstrap = createBrowserHistory({ window: win });
-  let current = import.meta.env.DEV
-    ? locationAt(bootstrap.location.href, bootstrap.location.state)
-    : bootstrap.location;
+  let current = bootstrap.location;
   bootstrap.destroy();
   Object.assign(current.state, { ...previousState, ...current.state });
   const nativeIndex = () => win.navigation?.currentEntry?.index;
@@ -86,15 +73,7 @@ export function createRouterEntryHistory(
     ...location.state,
     peRouterEntry: token,
   });
-  const initialState = nativeState(current, claim(current));
-  if (import.meta.env.DEV) native.replaceState(initialState, "", browserHref(current.href));
-  else native.replaceState(initialState, "");
-  const unsubscribeKnobs = import.meta.env.DEV
-    ? subscribe(() => {
-        const href = browserHref(win.location.href);
-        if (href !== win.location.href) native.replaceState(readNativeState(), "", href);
-      })
-    : undefined;
+  native.replaceState(nativeState(current, claim(current)), "");
 
   type Blocker = Parameters<RouterHistory["block"]>[0];
   let blockers: Blocker[] = [];
@@ -109,6 +88,10 @@ export function createRouterEntryHistory(
       token: routerEntryToken(current.state),
       rejectedTraversal,
     });
+  const locationAt = (href: string, state: EntryState): HistoryLocation => {
+    const { pathname, search, hash } = new URL(href, win.location.href);
+    return { href: pathname + search + hash, pathname, search, hash, state };
+  };
   const move = (delta: number, skip: boolean, go = false) => {
     if (!delta) return;
     expected = { index: index() + delta, skip, go };
@@ -117,8 +100,8 @@ export function createRouterEntryHistory(
   const write = (href: string, state: EntryState, push: boolean) => {
     const next = locationAt(href, { ...state, __TSR_index: index() + Number(push) });
     const token = publish(next, push ? mint() : routerEntryToken(current.state));
-    if (push) native.pushState(nativeState(next, token), "", browserHref(href));
-    else native.replaceState(nativeState(next, token), "", browserHref(href));
+    if (push) native.pushState(nativeState(next, token), "", href);
+    else native.replaceState(nativeState(next, token), "", href);
     current = next;
     emit(push ? "PUSH" : "REPLACE");
   };
@@ -138,7 +121,6 @@ export function createRouterEntryHistory(
     },
     onBlocked: () => emit("reject"),
     destroy() {
-      unsubscribeKnobs?.();
       win.removeEventListener("popstate", pop);
       win.removeEventListener("beforeunload", beforeUnload);
     },
@@ -176,11 +158,7 @@ export function createRouterEntryHistory(
     const nextState: EntryState = next.state;
     const unstamped = !nextState.peRouterEntry;
     const token = claim(next);
-    if (import.meta.env.DEV) {
-      const href = browserHref(next.href);
-      if (unstamped || href !== win.location.href)
-        native.replaceState(nativeState(next, token), "", href);
-    } else if (unstamped) native.replaceState(nativeState(next, token), "");
+    if (unstamped) native.replaceState(nativeState(next, token), "");
     current = next;
     emit(type);
     history.notify(type === "GO" ? { type, index: delta } : { type });

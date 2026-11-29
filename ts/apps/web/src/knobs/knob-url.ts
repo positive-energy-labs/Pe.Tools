@@ -1,8 +1,8 @@
-import { serializeKnobs } from "@pe/web-kernel/knobs/knobs";
+import { replayKnobs, serializeKnobs } from "@pe/web-kernel/knobs/knobs";
 
-export const knobParam = "knobs";
+const knobParam = "knobs";
 
-export function withKnobSearch(url: URL, encoded?: string): URL {
+function withKnobSearch(url: URL, encoded?: string): URL {
   // Editing URLSearchParams would re-encode the route's independently authored query.
   if (url.searchParams.has(knobParam)) {
     url.search = url.search
@@ -19,3 +19,10 @@ export function withKnobSearch(url: URL, encoded?: string): URL {
 }
 
 export const knobReplayUrl = (url: URL) => withKnobSearch(url, serializeKnobs());
+
+export function restoreKnobsFromUrl() {
+  const url = new URL(window.location.href);
+  const encoded = url.searchParams.get(knobParam);
+  replayKnobs(encoded);
+  if (encoded !== null) window.history.replaceState(window.history.state, "", withKnobSearch(url));
+}

@@ -14,8 +14,8 @@ import {
 } from "@pe/web-kernel/knobs/knobs";
 
 afterEach(() => {
-  resetKnob();
   vi.unstubAllEnvs();
+  resetKnob();
 });
 
 it("offers readable labels while storing stable category IDs", () => {
