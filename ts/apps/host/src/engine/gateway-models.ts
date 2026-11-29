@@ -211,12 +211,15 @@ export function gatewayModelConfig(
     ),
   );
   const match = route ? gatewayModelMatch(route, reading) : undefined;
-  const added =
+  const eligible = new Set(
     route && match && typeof match !== "string"
       ? [...match].filter(
           (id) => id.startsWith(nativeModelPrefix[route.endpoint]) && !retainedIds.has(id),
         )
-      : [];
+      : [],
+  );
+  const surviving = previous.filter((id) => eligible.delete(id));
+  const added = [...surviving, ...[...eligible].sort()];
   const customIds = new Set(custom);
   if (
     previous.length === added.length &&
