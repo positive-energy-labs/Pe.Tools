@@ -1,10 +1,8 @@
 using Pe.App.Host;
 using Pe.Revit.Ui.Core;
 using Serilog;
-using System.IO;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace Pe.App.Commands.Palette.CommandPalette;
 
@@ -16,12 +14,24 @@ internal sealed class CapabilityPaletteItem(
     internal CapabilityCatalogRow Row { get; } = row;
     internal string Key => this.Row.Key;
     internal string Kind => this.Row.Kind;
+    internal CancellationToken Scope => ct;
     internal string? Refusal =>
         !this.Row.Principal.Contains("human") ? "Unavailable to this caller."
-        : this.Row.Availability?.State == "unavailable" ? this.Row.Availability.Reason ?? "Unavailable in this Revit session."
+        // Revit checks postability on the live act. Discovery only sampled it in an earlier API callback.
+        : this.Kind != "revit" && this.Row.Availability?.State == "unavailable"
+            ? this.Row.Availability.Reason ?? "Unavailable in this Revit session."
         : target.DocumentKey is null && this.Row.Needs is "document" or "project-document" or "family-document"
             ? "Open a Revit document to run this action."
             : null;
+
+    internal bool Matches(CapabilityCatalogRow other) =>
+        (this.Row with {
+            Availability = this.Kind == "revit" ? other.Availability : this.Row.Availability,
+            Principal = other.Principal,
+            Finds = other.Finds
+        }) == other &&
+        this.Row.Principal.SequenceEqual(other.Principal) &&
+        (this.Row.Finds ?? []).SequenceEqual(other.Finds ?? []);
 
     public string TextPrimary => this.Row.Title;
     public string TextSecondary => this.Refusal is { } reason ? $"{reason}  {this.Row.Description}" : this.Row.Description;
@@ -78,10 +88,9 @@ internal sealed class CapabilityPaletteItem(
         try {
             await IconDownloads.WaitAsync(ct);
             try {
-                var bytes = await CapabilityCatalogClient.ReadIconAsync(this.Row, target, ct);
-                if (bytes is null || ct.IsCancellationRequested) return;
-                using var stream = new MemoryStream(bytes);
-                var image = BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                var asset = await CapabilityCatalogClient.ReadIconAsync(this.Row, target, ct);
+                if (asset is not { } icon || ct.IsCancellationRequested) return;
+                var image = CapabilityIconDecoder.Decode(icon.Bytes, icon.IsSvg);
                 drawing.Children[1] = new ImageDrawing(image, new Rect(0, 0, 24, 24));
             } finally {
                 IconDownloads.Release();

@@ -66,13 +66,15 @@ internal static class CapabilityCatalogClient {
     };
 
     internal static async Task<IReadOnlyList<CapabilityCatalogRow>> FindAsync(
-        CapabilityTarget target, CancellationToken ct, string? kind = null, string? key = null) {
+        CapabilityTarget target, CancellationToken ct, string? kind = null, string? key = null,
+        bool revalidate = false) {
         var query = $"session={Uri.EscapeDataString(target.RequireSession())}";
         if (target.DocumentKey is { } doc) query += $"&target={Uri.EscapeDataString(doc)}";
         if (kind is not null) query += $"&kind={Uri.EscapeDataString(kind)}";
         if (key is not null) query += $"&key={Uri.EscapeDataString(key)}";
         var host = await ResolveHostAsync(ct).ConfigureAwait(false);
         using var request = Request(HttpMethod.Get, new(host, $"/pe/capabilities?{query}"), target);
+        if (revalidate) request.Headers.CacheControl = new() { NoCache = true };
         var result = await SendAsync(request, ct).ConfigureAwait(false);
         var rows = result["capabilities"]?.ToObject<List<CapabilityCatalogRow>>()
                    ?? throw new InvalidDataException("The host did not return a capability catalog.");
@@ -99,11 +101,29 @@ internal static class CapabilityCatalogClient {
         }
     }
 
-    internal static async Task<byte[]?> ReadIconAsync(CapabilityCatalogRow row, CapabilityTarget target, CancellationToken ct) {
+    internal static async Task<(byte[] Bytes, bool IsSvg)?> ReadIconAsync(
+        CapabilityCatalogRow row, CapabilityTarget target, CancellationToken ct) {
+        const int maxBytes = 1024 * 1024;
         if (SameOrigin(row.Host, row.Icon.Image) is not { } uri) return null;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
         using var request = Request(HttpMethod.Get, uri, target);
-        using var response = await Http.SendAsync(request, ct).ConfigureAwait(false);
-        return response.IsSuccessStatusCode ? await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false) : null;
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token)
+            .ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > maxBytes) return null;
+        var mediaType = response.Content.Headers.ContentType?.MediaType;
+        if (mediaType?.StartsWith("image/", StringComparison.OrdinalIgnoreCase) != true) return null;
+        using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var bytes = new MemoryStream();
+        var buffer = new byte[8192];
+        int read;
+        while ((read = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) > 0) {
+            if (bytes.Length + read > maxBytes) return null;
+            bytes.Write(buffer, 0, read);
+        }
+
+        return (bytes.ToArray(), string.Equals(mediaType, "image/svg+xml", StringComparison.OrdinalIgnoreCase));
     }
 
     internal static Uri? SameOrigin(Uri host, string? path) =>

@@ -36,6 +36,7 @@ public class CmdPltCommands : IExternalCommand {
         private CapabilityPaletteItem[] _rows = [];
         private CapabilityTarget? _target;
         private CancellationTokenSource? _scope;
+        private CancellationTokenSource? _catalog;
         private PaletteControl _palette = null!;
         private PaletteViewModel<CapabilityPaletteItem> _viewModel = null!;
         private bool _busy;
@@ -86,7 +87,7 @@ public class CmdPltCommands : IExternalCommand {
         }
 
         private void OnViewActivated(TrackedDocument document, ElementId view) =>
-            this.ObserveTarget(CapabilityTarget.Capture(uiapp));
+            this.ObserveTarget(CapabilityTarget.Capture(uiapp), viewActivated: true);
 
         private async void OnProbe(object? sender, EventArgs args) {
             if (this._probing) return;
@@ -104,23 +105,37 @@ public class CmdPltCommands : IExternalCommand {
             }
         }
 
-        private void ObserveTarget(CapabilityTarget target) {
-            if (target == this._target && (this._retryAt == 0 || Environment.TickCount64 < this._retryAt)) return;
-            this.ClearScope();
-            this._target = target;
+        private void ObserveTarget(CapabilityTarget target, bool viewActivated = false) {
+            var sameTarget = target == this._target;
+            if (sameTarget && !viewActivated &&
+                (this._retryAt == 0 || Environment.TickCount64 < this._retryAt)) return;
+            if (!sameTarget) {
+                this.ClearScope();
+                this._target = target;
+            }
             if (target.Session is null) {
                 this._viewModel.StatusText = "Waiting for the host to connect and identify this Revit target…";
                 return;
             }
 
-            this._viewModel.StatusText = "Loading actions…";
-            this._scope = new();
-            var ct = this._scope.Token;
+            this.CancelCatalog();
+            this._retryAt = 0;
+            if (this._rows.Length == 0 && !this._busy) this._viewModel.StatusText = "Loading actions…";
+            var scope = (this._scope ??= new()).Token;
+            this._catalog = new();
+            var ct = this._catalog.Token;
             // HTTP must start after the Revit callback returns. The host can call back into that queue.
-            _ = this._palette.Dispatcher.InvokeAsync(() => this.LoadAsync(target, ct));
+            _ = this._palette.Dispatcher.InvokeAsync(() => this.LoadAsync(target, scope, ct, sameTarget));
+        }
+
+        private void CancelCatalog() {
+            this._catalog?.Cancel();
+            this._catalog?.Dispose();
+            this._catalog = null;
         }
 
         private void ClearScope() {
+            this.CancelCatalog();
             this._scope?.Cancel();
             this._scope?.Dispose();
             this._scope = null;
@@ -130,18 +145,27 @@ public class CmdPltCommands : IExternalCommand {
             this._viewModel.RefreshItems();
         }
 
-        private async Task LoadAsync(CapabilityTarget target, CancellationToken ct) {
+        private async Task LoadAsync(CapabilityTarget target, CancellationToken scope, CancellationToken ct,
+            bool revalidate) {
             try {
                 if (ct.IsCancellationRequested) return;
-                var catalog = await CapabilityCatalogClient.FindAsync(target, ct);
-                if (!await this.IsCurrentAsync(target, ct)) return;
-                this._rows = catalog.Where(row => row.Kind is "op" or "script" or "page" or "tool" or "revit")
-                    .Select(row => new CapabilityPaletteItem(row, target, ct)).ToArray();
-                this._viewModel.RefreshItems();
-                this._viewModel.StatusText = this._rows.Length == 0 ? "No actions for this target." : string.Empty;
+                var catalog = await CapabilityCatalogClient.FindAsync(target, ct, revalidate: revalidate);
+                if (!await this.IsCurrentAsync(target, ct) || ct.IsCancellationRequested) return;
+                var previous = this._rows.ToDictionary(item => item.Key, StringComparer.Ordinal);
+                var rows = catalog.Where(row => row.Kind is "op" or "script" or "page" or "tool" or "revit")
+                    .DistinctBy(row => row.Key, StringComparer.Ordinal)
+                    .Select(row => previous.TryGetValue(row.Key, out var item) && item.Matches(row)
+                        ? item : new CapabilityPaletteItem(row, target, scope)).ToArray();
+                if (!rows.SequenceEqual(this._rows)) {
+                    this._rows = rows;
+                    this._viewModel.RefreshItems();
+                }
+                if (this._viewModel.StatusText == "Loading actions…")
+                    this._viewModel.StatusText = rows.Length == 0 ? "No actions for this target." : string.Empty;
             } catch (Exception ex) {
                 if (ct.IsCancellationRequested) return;
-                this._viewModel.StatusText = $"Could not load actions. {ex.Message}";
+                if (this._viewModel.StatusText == "Loading actions…")
+                    this._viewModel.StatusText = $"Could not load actions. {ex.Message}";
                 this._retryAt = Environment.TickCount64 + 5_000;
                 Log.Warning(ex, "Do palette catalog read failed.");
             }
@@ -149,14 +173,16 @@ public class CmdPltCommands : IExternalCommand {
 
         private async Task ActAsync(CapabilityPaletteItem item, string? mode) {
             if (this._busy || this._scope is not { } scope || this._target is not { } target ||
-                item.Refusal is not null || !this._rows.Contains(item)) return;
+                item.Scope != scope.Token ||
+                this._rows.FirstOrDefault(row => row.Key == item.Key) is not { Refusal: null } current) return;
+            item = current;
             this._busy = true;
             var ct = scope.Token;
             this._viewModel.StatusText = $"Running {item.TextPrimary}…";
             try {
                 if (!await this.IsCurrentAsync(target, ct)) return;
                 var outcome = await CapabilityCatalogClient.ActAsync(item.Key, target, ct, mode);
-                if (!await this.IsCurrentAsync(target, ct)) return;
+                if (!await this.IsCurrentAsync(target, ct) || ct.IsCancellationRequested) return;
                 this._viewModel.StatusText = Describe(item, outcome);
                 if (item.Kind == "revit")
                     RevitReceipts.PaletteAction(ReceiptPaletteTab.Commands, outcome.Kind == "posted");

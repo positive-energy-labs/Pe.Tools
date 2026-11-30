@@ -100,7 +100,7 @@ const NATIVE_CATALOG_BUDGET_MS = 60_000;
 
 export interface CapabilityCatalogSource {
   /** The catalog for an SDK selection or an exact private attachment. */
-  read(scope?: HostSessionScope): Promise<CapabilityCatalog>;
+  read(scope?: HostSessionScope, revalidateRevit?: boolean): Promise<CapabilityCatalog>;
   /** Drop every cached catalog; the host calls this when a Revit session connects or leaves. */
   invalidate(): void;
 }
@@ -124,6 +124,7 @@ export function createCapabilityCatalogSource(options: {
   pages?: (scope: HostSessionScope) => Promise<readonly Capability[]>;
   revitCommands?: (
     scope: HostSessionScope,
+    revalidate: boolean,
   ) => Promise<{ rows: readonly Capability[]; status: string }>;
   admittedRoutes?: CapabilitySources["admittedRoutes"];
 }): CapabilityCatalogSource {
@@ -134,7 +135,7 @@ export function createCapabilityCatalogSource(options: {
   return {
     invalidate: () => cache.clear(),
     // Recents are the machine's, not the scope's: one source, its own cache and budget.
-    read: async (scope = {}) => {
+    read: async (scope = {}, revalidateRevit = false) => {
       const [scoped, recent, machine, pages, revit] = await Promise.all([
         readScoped(scope),
         recents(),
@@ -143,7 +144,9 @@ export function createCapabilityCatalogSource(options: {
           console.error("capabilities: asynchronous operation failed", error);
           return undefined;
         }),
-        options.revitCommands?.(scope).catch((error) => ({ rows: [], status: message(error) })),
+        options
+          .revitCommands?.(scope, revalidateRevit)
+          .catch((error) => ({ rows: [], status: message(error) })),
       ]);
       const catalog = pages
         ? {

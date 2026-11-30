@@ -189,6 +189,7 @@ test("the live HTTP catalog serves Page, Pod script and Revit command icons", as
     state: { openDocuments: [{ openId: "ribbon", key, isActive: true }] },
   });
   let sessions = [session];
+  let canPost = false;
   const read = vi.fn((operation: string) =>
     operation === "revit.read.commands.list"
       ? Effect.succeed({
@@ -197,7 +198,7 @@ test("the live HTTP catalog serves Page, Pod script and Revit command icons", as
               {
                 id: "ID_LINE",
                 title: "Line",
-                canPost: false,
+                canPost,
                 iconPngBase64: png.toString("base64"),
               },
             ],
@@ -249,6 +250,16 @@ test("the live HTTP catalog serves Page, Pod script and Revit command icons", as
     }
     const lineRead = read.mock.calls.find(([key]) => key === "revit.read.commands.list");
     expect(lineRead).toBeDefined();
+    const availability = async (init?: RequestInit) => {
+      const reply = await fetch(`${host.base}/pe/capabilities?${query}`, {
+        headers: { "x-pe-context": host.terminal, ...init?.headers },
+      });
+      const { capabilities }: { capabilities: Capability[] } = await reply.json();
+      return capabilities.find(({ key }) => key === "revit:ID_LINE")?.availability?.state;
+    };
+    canPost = true;
+    expect(await availability()).toBe("unavailable");
+    expect(await availability({ headers: { "cache-control": "no-cache" } })).toBe("available");
     const hash = createHash("sha256").update(svg).digest("hex");
     expect((await get(`/pe/pod-icons/icons/${hash}/unused.svg`)).status).toBe(404);
     expect((await get(`/pe/revit-command-icons/${"a".repeat(64)}.png`)).status).toBe(404);

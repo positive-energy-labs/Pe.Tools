@@ -97,3 +97,17 @@ test("an invalidated read or disconnected source cannot publish rows or poison a
   });
   expect(await loadRevitCommandRows(cache, target("b"), read)).toMatchObject({ kind: "ready" });
 });
+
+test("a same-opening refresh supersedes an unfinished command read", async () => {
+  const cache = createRevitCommandCache();
+  const opening = target("a");
+  const old = Promise.withResolvers<ListData>();
+  const first = loadRevitCommandRows(cache, opening, () => old.promise);
+  await Promise.resolve();
+  const refresh = loadRevitCommandRows(cache, opening, async () => list(wall), true);
+  expect(refresh).not.toBe(first);
+  expect((await refresh).rows[0]?.availability).toEqual({ state: "available" });
+  old.resolve(list({ ...wall, canPost: false }));
+  expect(await first).toMatchObject({ kind: "unavailable", rows: [] });
+  expect(loadRevitCommandRows(cache, opening, () => old.promise)).toBe(refresh);
+});
