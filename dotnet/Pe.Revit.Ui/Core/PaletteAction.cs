@@ -28,6 +28,9 @@ public record PaletteAction<TItem> where TItem : IPaletteListItem {
     /// </summary>
     public Action<TItem> Execute { get; init; } = _ => { };
 
+    /// <summary>Asynchronous UI action that presents its result in the open palette.</summary>
+    public Func<TItem, Task>? ExecuteOnUiAsync { get; init; }
+
     /// <summary>
     ///     Controls where the action runs.
     ///     Default: Revit, since most palette actions touch the Revit API.

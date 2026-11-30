@@ -61,6 +61,11 @@ public class ActionBinding<TItem> : ActionBinding where TItem : class, IPaletteL
     ///     Throws if no Execute method is defined.
     /// </summary>
     public async Task ExecuteAsync(PaletteAction<TItem> action, TItem item) {
+        if (action.ExecuteOnUiAsync is { } executeOnUiAsync) {
+            await executeOnUiAsync(item);
+            return;
+        }
+
         if (action.Execute == null)
             throw new InvalidOperationException($"Action '{action.Name}' has no Execute method defined");
 

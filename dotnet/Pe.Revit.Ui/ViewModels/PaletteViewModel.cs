@@ -60,6 +60,8 @@ public partial class PaletteViewModel<TItem> : ObservableObject, IPaletteViewMod
     /// <summary> Current search text </summary>
     [ObservableProperty] private string _searchText = string.Empty;
 
+    [ObservableProperty] private string _statusText = string.Empty;
+
     private string _selectedFilterValue = string.Empty;
 
     /// <summary> Currently selected index in the filtered list </summary>
