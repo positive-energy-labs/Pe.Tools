@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { routeAddress } from "@pe/agent-contracts";
+import { oneName } from "@pe/web-kernel/route/typed-route";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import {
   createMemoryHistory,
@@ -7,13 +11,61 @@ import {
   createRoute,
   createRouter,
   Outlet,
+  RouterContextProvider,
   RouterProvider,
 } from "@tanstack/react-router";
-import { SurfaceHostProvider } from "./surface-host";
+import { SurfaceHostProvider, useSurfaceHost } from "./surface-host";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+test.each(["revit-strip", "revit-pane"])("scoped Bind hydrates as %s", async (surface) => {
+  function Shell() {
+    return <output>{useSurfaceHost().surface}</output>;
+  }
+  const root = createRootRoute();
+  const bind = createRoute({ getParentRoute: () => root, path: "bind" });
+  const href = routeAddress("bind").link({
+    page: oneName("toolbar-journey--mine"),
+    view: true,
+    query: { target: "project:mine", session: "session-mine" },
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([bind]),
+    history: createMemoryHistory({ initialEntries: [href] }),
+  });
+  await router.load();
+  const page = (
+    <RouterContextProvider router={router}>
+      <SurfaceHostProvider>
+        <Shell />
+      </SurfaceHostProvider>
+    </RouterContextProvider>
+  );
+  const container = document.createElement("div");
+  vi.stubGlobal("window", undefined);
+  try {
+    container.innerHTML = renderToString(page);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(container.textContent).toBe("web");
+  vi.stubGlobal("__PE_SURFACE__", surface);
+  vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
+  vi.stubGlobal("chrome", { webview: Object.assign(new EventTarget(), { postMessage: vi.fn() }) });
+  const recoverable = vi.fn();
+  let hydrated: ReturnType<typeof hydrateRoot> | undefined;
+  try {
+    await act(async () => {
+      hydrated = hydrateRoot(container, page, { onRecoverableError: recoverable });
+    });
+    expect(recoverable).not.toHaveBeenCalled();
+    expect(container.textContent).toBe(surface);
+  } finally {
+    await act(async () => hydrated?.unmount());
+  }
 });
 
 test("the tray adapter keeps Pea local and hands router, ordinary-anchor and native navigation to Families off without replacing the tray", async () => {
