@@ -9,7 +9,6 @@
     "./base.css": "./src/base.css",
     "./design-lang.css": "./src/design-lang.css",
     "./keys": "./src/keys.tsx",
-    "./lucide-svg": "./src/lucide-svg.ts",
     "./lang/artifact-frame": "./src/components/lang/artifact-frame.tsx",
     "./lang/button": "./src/components/lang/button.tsx",
     "./lang/cell": "./src/components/lang/cell.tsx",
@@ -101,7 +100,6 @@
   "dependencies": {
     "@base-ui/react": "catalog:",
     "@effect/atom-react": "4.0.2",
-    "@lucide/icons": "catalog:",
     "@pe/agent-contracts": "workspace:*",
     "@tanstack/highlight": "catalog:",
     "@tanstack/react-hotkeys": "catalog:",

@@ -61,7 +61,7 @@ import {
   type TargetResolution,
 } from "@pe/agent-contracts";
 import { z } from "zod";
-import { lucideSvg } from "@pe/kit/lucide-svg";
+import { lucideSvg } from "./lucide-svg.ts";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { resourceSnapshot, type DemandValue, type ResourceObserver } from "@pe/runtime";
 import { RevitBridge } from "@pe/host-internal/bridge";
