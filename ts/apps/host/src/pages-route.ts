@@ -248,7 +248,7 @@ export type PageLive = {
   subscribeInventory?(notify: () => void): () => void;
   /** Forward a Page read or a Do request with the minted Page context. */
   forward(
-    path: "/call" | "/pe/do",
+    path: "/call" | typeof capabilityActPath,
     headers: Record<string, string>,
     body: unknown,
   ): Promise<Response>;
@@ -271,6 +271,7 @@ const lifetimeOf = (resolution: TargetResolution | null): DocumentActTarget | nu
 
 const callBodySchema = peRoutes["page.call"].body;
 const actBodySchema = peRoutes["page.act"].body;
+const capabilityActPath = httpRoutes["capabilities.act"].path;
 
 const inventoryOf = (sessions: readonly LiveSession[]): TargetInventory => ({
   kind: "ready",
@@ -865,7 +866,7 @@ export function createPagesHandler(
     humanBound: boolean,
     target: DocumentActTarget | null,
     door: string,
-    path: "/call" | "/pe/do",
+    path: "/call" | typeof capabilityActPath,
     headers: Record<string, string>,
     body: unknown,
     boundScriptRead = false,
@@ -967,7 +968,7 @@ export function createPagesHandler(
           false,
           null,
           at,
-          "/pe/do",
+          capabilityActPath,
           {},
           { key, input, surface, id, target },
         );
@@ -1000,7 +1001,7 @@ export function createPagesHandler(
         humanBound(ref),
         ref,
         at,
-        "/pe/do",
+        capabilityActPath,
         {},
         sent.data,
         kind === "script",

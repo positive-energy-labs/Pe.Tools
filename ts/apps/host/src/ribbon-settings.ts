@@ -31,10 +31,10 @@ export async function resolveRibbonPage(
   pointer?: string | null,
   scratch = () => scratchPageDescriptors(productPagesRoots(pointer)),
 ) {
-  const parsed = pageKeySchema.safeParse(value);
-  if (!parsed.success) throw new RibbonRefusal("Choose a canonical Page key for the ribbon.");
-  const key = parsed.data;
-  const ref = parseContributionKey(key)!;
+  const key = typeof value === "string" ? value : null;
+  const ref = key === null ? null : parseContributionKey(key);
+  if (key === null || ref?.kind !== "page")
+    throw new RibbonRefusal("Choose a canonical Page key for the ribbon.");
   await contentRootsReady(pointer);
   let page: PageDescriptor | undefined;
   let home: SettingTier | undefined;
@@ -77,7 +77,8 @@ export async function readRibbonTier(
   scratch?: () => Promise<PageDescriptor[]>,
 ) {
   const read = readTier(tier, "toolbar", pointer);
-  const key = (read.json as { ribbon?: unknown } | undefined)?.ribbon ?? null;
+  const { json } = read;
+  const key = json && typeof json === "object" && "ribbon" in json ? (json.ribbon ?? null) : null;
   if (read.error)
     return { ...read, key, page: null, refusal: "The toolbar setting could not be read." };
   if (key === null) return { ...read, key, page: null, refusal: null };

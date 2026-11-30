@@ -22,6 +22,7 @@ import {
 } from "../../../packages/agent-contracts/tests/document-fixture.ts";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { peDo } from "../../../packages/mcps/src/pea/capability-tools.ts";
+import type { AdmissionContext } from "../../../packages/mcps/src/shared/admission.ts";
 import { fakeRuntimeHost } from "../../../packages/mcps/tests/runtime-host-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { createPeRoutes } from "../src/pe-routes.ts";
@@ -69,7 +70,7 @@ const keys = {
   script: "script:@demo/Run.cs",
   page: "page:@pages/todo",
   projectPage: "page:@project-pod/pages/report",
-  tool: "route:fans.open",
+  tool: "route:settings.open",
   revit: "revit:ID_LINE",
 } as const;
 const key = fixtureDocumentKey("opening");
@@ -179,7 +180,7 @@ test("the five HTTP keys resolve once and an open with no surface refuses", asyn
   });
   expect(await act({ key: keys.tool, surface: "revit-palette" })).toMatchObject({
     kind: "opened",
-    destination: { kind: "tool", href: "/fans" },
+    destination: { kind: "tool", href: "/settings" },
   });
   expect(await act({ key: keys.revit, target })).toEqual({ kind: "posted", commandId: "ID_LINE" });
   expect(await act({ key: keys.tool })).toMatchObject({
@@ -188,6 +189,27 @@ test("the five HTTP keys resolve once and an open with no surface refuses", asyn
   });
   expect(dispatch).toHaveBeenCalledTimes(2);
   expect(dispatch.mock.calls[0]?.[2]).toMatchObject({ documentKey: key, documentFence: fence });
+});
+
+test("an operation read projects its call response or typed refusal", async () => {
+  const { post } = host();
+  const call = (reply: unknown) =>
+    dispatch.mockImplementationOnce(async (_operation, _input, context: AdmissionContext) => {
+      await context.resolveTarget?.({ door: "call", needs: "document", mutates: false });
+      return reply;
+    });
+  call({ ok: true, response: { title: "Model" } });
+  expect(await (await post({ key: keys.op, target })).json()).toEqual({
+    kind: "executed",
+    result: { kind: "immediate", data: { title: "Model" } },
+  });
+  call({ ok: false, message: "The opening is unavailable." });
+  expect(await (await post({ key: keys.op, target })).json()).toEqual({
+    kind: "refused",
+    refused: true,
+    code: "capability.call-refused",
+    reason: "The opening is unavailable.",
+  });
 });
 
 test("a canonical Revit key dispatches with a cold or stale catalog and reports the live refusal", async () => {
@@ -442,7 +464,7 @@ test("Pea sends the same five keys and its opens settle only on the matching con
     expect(opened).toEqual([
       "/pages/todo/",
       `/pages/project-pod--report/?${new URLSearchParams({ target: key, session: "S1" })}`,
-      "/fans",
+      "/settings",
     ]);
   } finally {
     stop();
@@ -529,7 +551,7 @@ test("the Page door forwards all five keys with its minted identity and exact pi
       keys.projectPage,
       `/pages/project-pod--report/?${new URLSearchParams({ target: key, session: "S1" })}`,
     ],
-    [keys.tool, `/fans?target=${encodeURIComponent(key)}`],
+    [keys.tool, `/settings?target=${encodeURIComponent(key)}`],
   ]) {
     expect(await (await pagePost("/pages/todo/act", "POST", { key: actKey })).json()).toMatchObject(
       { kind: "opened", destination: { href } },

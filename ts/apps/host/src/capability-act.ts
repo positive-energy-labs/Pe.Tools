@@ -23,7 +23,6 @@ import {
   resolveDocumentScope,
   runCapability,
 } from "../../../packages/mcps/src/shared/admission.ts";
-import type { HostOperationCallResult } from "../../../packages/mcps/src/shared/host-rpc-caller.ts";
 import { recoverAction } from "../../../packages/mcps/src/shared/action-client.ts";
 import { Refused } from "@pe/host-internal/refused";
 import { commandLeafRefusal } from "./bridge.ts";
@@ -150,18 +149,24 @@ export async function actCapability(
         target?.kind === "document" ? `?target=${encodeURIComponent(target.key)}` : "";
       let destination: CapabilityDestination;
       if (kind === "tool") {
-        const { route } = parseRouteKey(key)!;
+        const parsed = parseRouteKey(key);
+        if (!parsed) return actRefusal("capability.not-actionable", `'${key}' is not a Do key.`);
+        const { route } = parsed;
         const registered = ports.tool(route);
         if (!registered)
           return actRefusal("capability.unavailable", `Tool '${route}' is unavailable.`);
         destination = { kind, route, href: registered.address + documentQuery };
       } else {
-        if (!(await ports.pages(scope)).some((row) => row.key === key && row.kind === kind))
+        const href = pageOpenUrl(key);
+        if (
+          !href ||
+          !(await ports.pages(scope)).some((row) => row.key === key && row.kind === kind)
+        )
           return actRefusal("capability.unavailable", `Page '${key}' is unavailable.`);
         destination = {
           kind,
           key,
-          href: scopedPageUrl(pageOpenUrl(key)!, scope),
+          href: scopedPageUrl(href, scope),
         };
       }
       return (await ports.open(destination, request, caller))
@@ -189,6 +194,8 @@ export async function actCapability(
       if (recovered) return executionOutcome(key, recovered, recovered);
     }
     if (kind === "script") {
+      const ref = parseContributionKey(key);
+      if (!ref) return actRefusal("capability.not-actionable", `'${key}' is not a Do key.`);
       const source = await ports
         .script(key, scope, caller.kind === "page" ? caller.page : undefined)
         .catch((error: unknown) => {
@@ -201,7 +208,7 @@ export async function actCapability(
       if ("problem" in source) return actRefusal("capability.unavailable", source.problem);
       operation = "scripting.execute";
       payload = {
-        sourcePath: parseContributionKey(key)!.path,
+        sourcePath: ref.path,
         sourceBundle: source.sourceBundle,
         permissionMode: request.mode === "full" ? (source.mode ?? "WriteTransaction") : "ReadOnly",
         ...scriptInput,
@@ -246,9 +253,12 @@ export async function actCapability(
           : Promise.resolve(scope);
       },
     });
-    const call = door === "call" ? (raw as HostOperationCallResult) : undefined;
-    if (call?.ok === false) return actRefusal("capability.call-refused", call.message);
-    return executionOutcome(key, raw, call?.ok ? call.response : raw);
+    if (door === "call" && raw !== null && typeof raw === "object" && "ok" in raw) {
+      if (raw.ok === false && "message" in raw && typeof raw.message === "string")
+        return actRefusal("capability.call-refused", raw.message);
+      if (raw.ok === true && "response" in raw) return executionOutcome(key, raw, raw.response);
+    }
+    return executionOutcome(key, raw, raw);
   } catch (error) {
     if (error instanceof Refused) return actRefusal(error.refusal.code, error.refusal.reason);
     if (
