@@ -66,8 +66,13 @@ export const module = route({
   },
 });
 
-/** RouteDock retains this ordinary route at /pea, holds Pea at the composer's floor, and opens it
- * wide enough for Threads at its width beside the chat at its floor. */
+/** Folded Threads beside the chat: its lip (`--control-h`) and the seam (`--gutter`). ponytail: the
+ * kit's default tokens; the compact density's 20 px lip only leaves 4 px spare. */
+const THREADS_LIP = 24 + 8;
+
+/** RouteDock retains this ordinary route at /pea. Its floor is the chat at the composer's floor
+ * beside folded Threads, so Chat is the pane that shows whenever only one fits, and the tracks
+ * never outgrow the dock. It opens wide enough for Threads at its width beside the chat. */
 export const router = {
-  dock: { floor: COMPOSER_PANE_FLOOR, size: THREADS_WIDTH + COMPOSER_PANE_FLOOR },
+  dock: { floor: COMPOSER_PANE_FLOOR + THREADS_LIP, size: THREADS_WIDTH + COMPOSER_PANE_FLOOR },
 } as const;
