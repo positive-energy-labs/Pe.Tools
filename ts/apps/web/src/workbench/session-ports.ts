@@ -7,6 +7,7 @@ import {
   OrganizeOutcome,
   QueueOutcome,
   SendOutcome,
+  SessionItemsPage,
   SetModelOutcome,
   StageAssetOutcome,
   type SessionRef,
@@ -18,6 +19,7 @@ type Ports = Pick<Parameters<typeof createComposer>[0], "agent" | "assets">;
 const decodeSend = Schema.decodeUnknownSync(SendOutcome);
 const decodeModel = Schema.decodeUnknownSync(SetModelOutcome);
 const decodeCancel = Schema.decodeUnknownSync(CancelOutcome);
+const decodeItemsPage = Schema.decodeUnknownSync(SessionItemsPage);
 const decodeFork = Schema.decodeUnknownSync(ForkOutcome);
 const decodeQueue = Schema.decodeUnknownSync(QueueOutcome);
 const decodeAsset = Schema.decodeUnknownSync(StageAssetOutcome);
@@ -46,6 +48,11 @@ const encodeOrganize = Schema.encodeSync(OrganizeInput);
 const decodeOrganize = Schema.decodeUnknownSync(OrganizeOutcome);
 export const organizeSession = async (input: typeof OrganizeInput.Type) =>
   decodeOrganize(await peClient.call("agent-session.organize", { body: encodeOrganize(input) }));
+
+export const loadSessionItems = async (session: SessionRef, before?: string) =>
+  decodeItemsPage(
+    await peClient.call("thread.items", { params: { id: session }, query: { before } }),
+  );
 
 export async function exportSession(session: SessionRef) {
   const response = await peClient.response("thread.export", { params: { id: session } });

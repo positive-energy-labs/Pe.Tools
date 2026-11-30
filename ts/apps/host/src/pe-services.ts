@@ -54,7 +54,7 @@ import { UpdateReader } from "./update-reader.ts";
 import { makeInstalledUpdateReader } from "./update-route.ts";
 import { createContributionContent, createPeRoutes, type HostWork } from "./pe-routes.ts";
 import type { SessionEnginePort } from "./engine/background.ts";
-import { observeEngine } from "./engine/host.ts";
+import { observeEngine, readSessionItems } from "./engine/host.ts";
 import { activeSession, sessionMetadataOwner } from "./session-metadata.ts";
 import { threadHistory } from "./thread-history.ts";
 import { exportThread } from "./thread-export.ts";
@@ -204,6 +204,10 @@ function* hostPeRoutes(
     const caller = currentCaller();
     const id = named === "self" ? callerThread(caller) : named;
     if (!id) return Response.json({ error: "A session is required" }, { status: 404 });
+    if (route?.id === "thread.items")
+      return Response.json(
+        readSessionItems(await readSession(decodeSession(id)), url.searchParams.get("before")),
+      );
     if (route?.id === "thread.export")
       return exportThread(await readSession(decodeSession(id)), telemetry.journal);
     if (route?.id === "scope.get")

@@ -229,7 +229,7 @@ const LOG = "\u0000log";
 
 /**
  * One bounded connection mailbox. Producers only offer; they never await the socket. Snapshot keys
- * keep their latest frame; `world` and `work-acks` keep a bounded tail per key with gap frames; host log frames (those
+ * keep their latest frame; ordered readings keep a bounded tail per key with gap frames; host log frames (those
  * carrying an `id`) share one lane in id order, and a reader that falls `logFrames` behind loses
  * the connection: it reconnects from its cursor and the durable log replays what it missed.
  */
@@ -275,11 +275,13 @@ export function resourceResponse(
     const kind = requested.get(key)?.kind;
     return kind === "shell"
       ? 32
-      : kind === "world"
-        ? limits.worldEvents
-        : kind === "work-acks"
-          ? limits.workAckEvents
-          : 0;
+      : kind === "agent-session"
+        ? 16
+        : kind === "world"
+          ? limits.worldEvents
+          : kind === "work-acks"
+            ? limits.workAckEvents
+            : 0;
   };
   const lane: Uint8Array[] = [];
   let closed = false;
@@ -384,13 +386,19 @@ export function resourceResponse(
         tails.set(frame.key, tail);
         if (frame.kind === "gap") {
           tail.gap = true;
+          if (requested.get(frame.key)?.kind === "agent-session") tail.frames.length = 0;
           tail.dropped = frame.dropped;
         } else {
           if (tail.frames.length === tailLimit(frame.key)) {
             if (requested.get(frame.key)?.kind === "shell") return abort();
-            tail.frames.shift();
+            if (requested.get(frame.key)?.kind === "agent-session") {
+              tail.dropped = (tail.dropped ?? 0) + tail.frames.length;
+              tail.frames.length = 0;
+            } else {
+              tail.frames.shift();
+              tail.dropped = (tail.dropped ?? 0) + 1;
+            }
             tail.gap = true;
-            tail.dropped = (tail.dropped ?? 0) + 1;
           }
           tail.frames.push(bytes);
         }

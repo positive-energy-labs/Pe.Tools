@@ -505,6 +505,7 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "human",
     ),
+    "thread.items": route("GET", "/pe/threads/:id/items", none, object, "read", "threads", "read"),
     "thread.export": route(
       "GET",
       "/pe/threads/:id/export",

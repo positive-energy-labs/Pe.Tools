@@ -374,6 +374,7 @@ function hostRouteAxes(
     "plugins.list": axes("None", "One", ["Metadata"], "Read", "Cheap", []),
     "plugin.update": axes("None", "One", ["Metadata"], "SessionWrite", "Mutation", []),
     "threads.history": axes("Session", "One", ["Metadata"], "Read", "Bounded", []),
+    "thread.items": axes("Session", "One", ["Metadata"], "Read", "Bounded", []),
     "thread.export": axes("Session", "One", ["Metadata"], "SessionWrite", "Bounded", []),
     "agent-session.send": axes(
       "Session",

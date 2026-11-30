@@ -1,5 +1,6 @@
 import {
   readingKey,
+  READING_MAX_FRAME_BYTES,
   StageAssetJson,
   type ReadingFrame,
   type ReadingRequest,
@@ -15,12 +16,14 @@ import {
   EditQueuedInput,
   ForkInput,
   ForkOutcome,
+  Item,
   OrganizeInput,
   OrganizeOutcome,
   PromoteQueuedInput,
   QueueOutcome,
   SendInput,
   SendOutcome,
+  SessionItemsPage,
   SessionItemUpdate,
   SessionRow,
   SessionView,
@@ -33,6 +36,38 @@ import type { SessionEnginePort } from "./background.ts";
 const encodeRoster = Schema.encodeSync(Schema.Array(SessionRow));
 const encodeView = Schema.encodeSync(SessionView);
 const encodeItem = Schema.encodeSync(SessionItemUpdate);
+const encodeTranscriptItem = Schema.encodeSync(Item);
+const encodeItemsPage = Schema.encodeSync(SessionItemsPage);
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
+function recentItems(items: SessionView["items"], end: number, budget: number, allowLarge = false) {
+  let start = end;
+  while (start > 0) {
+    budget -= jsonBytes(encodeTranscriptItem(items[start - 1]!)) + 1;
+    if (budget < 0 && (start !== end || !allowLarge)) break;
+    start--;
+  }
+  return { items: items.slice(start, end), olderItems: start };
+}
+
+export function readSessionItems(view: SessionView, before: string | null) {
+  const end =
+    before === null ? view.items.length : view.items.findIndex(({ ref }) => ref === before);
+  if (end < 0)
+    throw new InvalidRead({
+      problem: "session.cursor",
+      status: 409,
+      message: "The transcript changed. Reopen it to load earlier messages.",
+    });
+  return encodeItemsPage(recentItems(view.items, end, READING_MAX_FRAME_BYTES - 1024, true));
+}
+
+function sessionSnapshot(key: string, snapshot: SessionView) {
+  const latestTargets = snapshot.items.findLast((item) => item.kind === "user")?.context.targets;
+  const value = encodeView({ ...snapshot, items: [], ...(latestTargets && { latestTargets }) });
+  const budget = READING_MAX_FRAME_BYTES - jsonBytes({ kind: "snapshot", key, value }) - 256;
+  return { ...value, ...recentItems(snapshot.items, snapshot.items.length, budget) };
+}
 const encodeModels = Schema.encodeSync(AgentModels);
 const encodeCommands = Schema.encodeSync(ComposerCommands);
 
@@ -80,8 +115,11 @@ export function observeEngine(
   return engine.observeSession(request.session, (result) => {
     if ("error" in result) return publish({ key, kind: "failure", error: result.error });
     if ("snapshot" in result)
-      return publish({ key, kind: "snapshot", value: encodeView(result.snapshot) });
-    return publish({ key, kind: "event", value: encodeItem(result) });
+      return publish({ key, kind: "snapshot", value: sessionSnapshot(key, result.snapshot) });
+    const frame = { key, kind: "event", value: encodeItem(result) } as const;
+    return publish(
+      jsonBytes(frame) + 16 <= READING_MAX_FRAME_BYTES ? frame : { key, kind: "gap", dropped: 1 },
+    );
   });
 }
 

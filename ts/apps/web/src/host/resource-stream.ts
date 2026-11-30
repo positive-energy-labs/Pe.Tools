@@ -534,6 +534,10 @@ export class PeReadings {
           this.dirty(shellRequest, "subject");
           return;
         }
+        if (entry.request.kind === "agent-session" && frames.length >= 16) {
+          this.dirty(entry.request, "subject");
+          return;
+        }
         // Keep log/gap order; consecutive state snapshots need only publish their final value.
         if (
           frame.kind === "snapshot" &&

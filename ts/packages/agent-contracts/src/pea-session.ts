@@ -185,6 +185,11 @@ export const ComposerCommands = Schema.Array(
 );
 export type ComposerCommands = typeof ComposerCommands.Type;
 
+export const SessionItemsPage = Schema.Struct({
+  items: Schema.Array(Item),
+  olderItems: Schema.Int,
+});
+
 export const SessionView = Schema.Struct({
   ref: SessionRef,
   title: Schema.String,
@@ -215,6 +220,8 @@ export const SessionView = Schema.Struct({
   queueHeld: Schema.Boolean,
   queue: Schema.Array(QueueEntry),
   items: Schema.Array(Item),
+  olderItems: optional(Schema.Int),
+  latestTargets: PeContext.fields.targets,
   children: Schema.Array(
     Schema.Struct({
       ref: SessionRef,

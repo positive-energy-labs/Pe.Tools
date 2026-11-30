@@ -19,6 +19,7 @@ const decodeItem = Schema.decodeUnknownOption(SessionItemUpdate);
 
 /** A reply keeps the document context the person last sent in this session. */
 export const sessionTargets = (session?: SessionView) =>
+  session?.latestTargets ??
   session?.items.findLast((item) => item.kind === "user")?.context.targets;
 
 export function useSessionRoster() {
@@ -64,7 +65,25 @@ const family = Atom.family((session: SessionRef) =>
             publish({ state: "stale", previous: decoded.value, reason: "disconnected" });
           } else {
             clearTimeout(timeout);
-            publish({ state: "ready", observation: decoded.value });
+            const snapshot = decoded.value;
+            const previous = previousOf(reading);
+            const first = snapshot.items[0];
+            const overlap = first ? previous?.items.findIndex(({ ref }) => ref === first.ref) : -1;
+            const prefix = Math.min(snapshot.olderItems ?? 0, overlap ?? 0);
+            publish({
+              state: "ready",
+              observation:
+                prefix > 0
+                  ? {
+                      ...snapshot,
+                      olderItems: (snapshot.olderItems ?? 0) - prefix,
+                      items: [
+                        ...previous!.items.slice(overlap! - prefix, overlap),
+                        ...snapshot.items,
+                      ],
+                    }
+                  : snapshot,
+            });
           }
           return;
         }
@@ -79,8 +98,17 @@ const family = Atom.family((session: SessionRef) =>
           const items = [...reading.observation.items];
           const at = items.findIndex(({ ref }) => ref === item.ref);
           if (at >= 0) items[at] = item;
-          else items.splice(Math.max(0, ordinal), 0, item);
-          publish({ state: "ready", observation: { ...reading.observation, items } });
+          else items.splice(Math.max(0, ordinal - (reading.observation.olderItems ?? 0)), 0, item);
+          const lastUser =
+            item.kind === "user" && items.findLast(({ kind }) => kind === "user") === item;
+          publish({
+            state: "ready",
+            observation: {
+              ...reading.observation,
+              items,
+              ...(lastUser ? { latestTargets: item.context.targets } : {}),
+            },
+          });
           return;
         }
         case "failure":
