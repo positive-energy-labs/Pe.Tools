@@ -56,6 +56,7 @@ function mount({
   engine = [],
   providers = [],
   isNew = false,
+  localKeys = ["new"],
   model = instance as {
     instanceId: string;
     model: string;
@@ -68,6 +69,7 @@ function mount({
   engine?: ComposerCommands;
   providers?: unknown[];
   isNew?: boolean;
+  localKeys?: string[];
   model?: { instanceId: string; model: string; options?: { id: string; value: string }[] };
 } = {}) {
   vi.stubGlobal(
@@ -78,7 +80,9 @@ function mount({
       unobserve() {}
     },
   );
-  const catalogs = new Set<(frame: { kind: "stale"; key: string }) => void>();
+  const catalogs = new Set<
+    (frame: Parameters<Parameters<typeof peReadings.subscribe>[1]>[0]) => void
+  >();
   vi.spyOn(peReadings, "subscribe").mockImplementation((request, accept) => {
     const at = readingKey(request);
     if (request.kind === "agent-models") {
@@ -118,10 +122,10 @@ function mount({
     onCreated() {},
   });
   const handle = { value: { state: "ready" as const, value: CHAT_SEEDS.attach.readings } };
-  function Box() {
+  function Box({ local }: { local: string }) {
     return (
       <ComposerDrawing
-        composer={useComposer(controller, isNew ? { local: "new" } : key)}
+        composer={useComposer(controller, isNew ? { local } : key)}
         handle={handle}
         {...(isNew ? {} : { session })}
         messages={[]}
@@ -134,16 +138,68 @@ function mount({
   const registry = AtomRegistry.make();
   render(
     <RegistryContext.Provider value={registry}>
-      <Box />
+      {localKeys.map((local) => (
+        <Box key={local} local={local} />
+      ))}
     </RegistryContext.Provider>,
   );
-  const message = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+  const messages = screen.getAllByRole<HTMLTextAreaElement>("textbox", { name: "Message" });
+  const message = messages[0]!;
   const staleCatalog = () => {
     const at = readingKey({ kind: "agent-models" });
     act(() => catalogs.forEach((accept) => accept({ kind: "stale", key: at })));
   };
-  return { agent, message, staleCatalog, editor: () => controller.view(key).editor };
+  const publishDefault = (defaultModel: AgentModels["defaultModel"]) =>
+    act(() =>
+      catalogs.forEach((accept) =>
+        accept({
+          kind: "snapshot",
+          key: readingKey({ kind: "agent-models" }),
+          value: { ...catalog, defaultModel },
+        }),
+      ),
+    );
+  return {
+    agent,
+    message,
+    messages,
+    publishDefault,
+    staleCatalog,
+    editor: () => controller.view(key).editor,
+  };
 }
+
+test("two open unsent drafts show and send the same newly saved default", async () => {
+  const saved = { ...instance, model: "second-model" };
+  const { agent, messages, publishDefault } = mount({
+    isNew: true,
+    localKeys: ["one", "two"],
+    catalog: {
+      ...CATALOG,
+      models: [
+        ...CATALOG.models,
+        { ...saved, provider: "First", label: "Second model", enabled: true },
+      ],
+    },
+  });
+  expect(await screen.findAllByRole("button", { name: /current First model/ })).toHaveLength(2);
+  publishDefault(saved);
+  expect(await screen.findAllByRole("button", { name: /current Second model/ })).toHaveLength(2);
+  for (const [i, message] of messages.entries()) {
+    fireEvent.change(message, { target: { value: `Draft ${i}` } });
+    fireEvent.keyDown(message, { key: "Enter" });
+  }
+  await waitFor(() => expect(agent.send).toHaveBeenCalledTimes(2));
+  expect(agent.send).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({ text: "Draft 0", model: saved }),
+  );
+  expect(agent.send).toHaveBeenNthCalledWith(
+    2,
+    expect.objectContaining({ text: "Draft 1", model: saved }),
+  );
+  for (const [input] of agent.send.mock.calls) expect(input).not.toHaveProperty("session");
+});
 
 test("a status prefill never costs the draft: only composer commands are offered over it", async () => {
   const draft = {

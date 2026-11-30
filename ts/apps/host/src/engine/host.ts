@@ -146,7 +146,7 @@ export const sessionDoor = Effect.fn("T3Engine.sessionDoor")(function* (
     });
   switch (id) {
     case "agent-session.send": {
-      const input = yield* decodeBody(SendInput);
+      const input = yield* decodeBody(SendInput, { onExcessProperty: "error" });
       const outcome = yield* engine.handle.send(input);
       return HttpServerResponse.jsonUnsafe(
         yield* Schema.encodeEffect(SendOutcome)(outcome).pipe(Effect.orDie),

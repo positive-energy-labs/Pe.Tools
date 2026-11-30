@@ -211,14 +211,15 @@ export function createComposer(deps: {
         const { text, attachments, context, revision: draftRevision } = normal;
         const input = { text: text.trim(), attachments, context, draftRevision };
         return run(slot, "pending", async () => {
-          if ("local" in key && !intent.model && !slot.draft.submission)
-            throw Error("Choose a model before starting a thread.");
-          const submission: typeof SendInput.Type = slot.draft.submission ?? {
-            ...input,
-            context: { ...context, ...intent.context },
-            ...(session ? { session: session.ref } : {}),
-            ...("local" in key && intent.model ? { model: intent.model } : {}),
-          };
+          const fields = { ...input, context: { ...context, ...intent.context } };
+          const submission: typeof SendInput.Type | undefined =
+            slot.draft.submission ??
+            ("session" in key
+              ? { ...fields, session: key.session }
+              : intent.model
+                ? { ...fields, model: intent.model }
+                : undefined);
+          if (!submission) throw Error("Choose a model before starting a thread.");
           if (!slot.draft.submission) write(key, slot, { ...slot.draft, submission });
           const response = await deps.agent.send(submission);
           if (

@@ -201,14 +201,14 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
     expect(dispatch).not.toHaveBeenCalled();
     expect(launch).not.toHaveBeenCalled();
 
-    expect(yield* engine.handle.send(draft)).toMatchObject({ ok: true });
+    expect(yield* engine.handle.send({ ...draft, model: replacement })).toMatchObject({ ok: true });
     expect(launch).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ modelSelection: replacement }),
     );
   }),
 );
 
-effectTest("no applied gateway reproduces the original catalog and send default", () =>
+effectTest("no applied gateway publishes the saved choice and launches the requested model", () =>
   Effect.gen(function* () {
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
       throw new Error("Unexpected network request");
@@ -231,6 +231,7 @@ effectTest("no applied gateway reproduces the original catalog and send default"
       yield* engine.handle.send({
         text: "Hello",
         draftRevision: "direct",
+        model: original,
         attachments: [],
         context: {},
       }),
@@ -351,31 +352,34 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
   }),
 );
 
-effectTest("keeps the entire saved eligible gateway choice as the catalog and launch default", () =>
-  Effect.gen(function* () {
-    const saved = { ...replacement, options: [{ id: "reasoningEffort", value: "high" }] };
-    const read = Effect.succeed({
-      gateway,
-      models: [original, replacement].map(({ model }) => ({
-        id: model,
-        endpoints: ["/v1/responses"],
-        requiresClientAuth: false,
-      })),
-    });
-    const { engine, launch } = yield* engineFixture({ routes, read }, saved);
-    const catalog = yield* firstCatalog(engine);
-    expect(catalog.models[0]?.model).toBe(original.model);
-    expect(catalog.defaultModel).toEqual(saved);
-    expect(
-      yield* engine.handle.send({
-        text: "Hello",
-        draftRevision: "saved",
-        attachments: [],
-        context: {},
-      }),
-    ).toMatchObject({ ok: true });
-    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: saved }));
-  }),
+effectTest(
+  "publishes the entire saved gateway choice including options and launches it when requested",
+  () =>
+    Effect.gen(function* () {
+      const saved = { ...replacement, options: [{ id: "reasoningEffort", value: "high" }] };
+      const read = Effect.succeed({
+        gateway,
+        models: [original, replacement].map(({ model }) => ({
+          id: model,
+          endpoints: ["/v1/responses"],
+          requiresClientAuth: false,
+        })),
+      });
+      const { engine, launch } = yield* engineFixture({ routes, read }, saved);
+      const catalog = yield* firstCatalog(engine);
+      expect(catalog.models[0]?.model).toBe(original.model);
+      expect(catalog.defaultModel).toEqual(saved);
+      expect(
+        yield* engine.handle.send({
+          text: "Hello",
+          draftRevision: "saved",
+          model: saved,
+          attachments: [],
+          context: {},
+        }),
+      ).toMatchObject({ ok: true });
+      expect(launch).toHaveBeenCalledWith(expect.objectContaining({ modelSelection: saved }));
+    }),
 );
 
 effectTest("direct startup creates no gateway cache and writes only to remove managed ids", () =>

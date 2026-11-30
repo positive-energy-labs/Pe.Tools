@@ -351,7 +351,7 @@ export function ProviderControl({
       }
       trigger={
         <>
-          <ProviderMark harness={markOf(selected?.instanceId)} aria-hidden />
+          {providers && <ProviderMark harness={markOf(selected?.instanceId)} aria-hidden />}
           {selected ? (
             <ShedWords>
               {wordOf(selected)}

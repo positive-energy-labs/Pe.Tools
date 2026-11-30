@@ -48,8 +48,9 @@ Item =
   | { kind: "notice";    ref: ItemRef; run?: RunRef; text: string }
 
 AgentHandle {  // host acts; each returns one typed outcome, never throws across the wire
-  send(input: { session?: SessionRef; model?: ModelChoice; draftRevision: string; text: string; attachments: ReadonlyArray<AssetRef>;
-                context: PeContext }): Outcome<{ session: SessionRef; run?: RunRef }>
+  send(input: ({ session: SessionRef; model?: never } | { model: ModelChoice; session?: never })
+              & { draftRevision: string; text: string; attachments: ReadonlyArray<AssetRef>;
+                  context: PeContext }): Outcome<{ session: SessionRef; run?: RunRef }>
   cancel(input: { session: SessionRef; run?: RunRef }): Outcome<{ stopped: ReadonlyArray<RunRef> }>  // stops the run and its subtree
   fork(input: { session: SessionRef; at?: MessageRef }): Outcome<{ session: SessionRef }>
   setModel(input: { session: SessionRef; model: string; options?: ModelChoice["options"] }
@@ -69,7 +70,7 @@ AgentModels = { defaultModel?: ModelChoice; models: ReadonlyArray<{ instanceId: 
 Outcome<A> = { ok: true; value: A } | { ok: false; refusal: "stale" | "missing" | "closed" | "unavailable" | "refused"; detail: string }
 ```
 
-- `send` with no `session` creates the thread and sends its first message as one act.
+- A new-thread `send` requires the full `model` choice and creates the thread with its first message as one act. A follow-up names the existing `session` and uses its saved model. Retrying an accepted draft revision recovers its original receipt.
 - The host supplies the parent title from its thread shell feed when available. Delegated and subagent sessions with a parent open from Lineage by the composer and link back to the parent. The sidebar and its search list forks as threads.
 - The `agent-models` reading projects T3's provider catalog, per-model traits, and the workspace's saved default. Disabled instances are omitted. The composer groups choices by instance and reads an existing thread's selection from `SessionView.model`.
 - `setModel` with an instance id writes the T3 project's default. With a session ref, the host takes the engine instance from the thread and writes its model and traits. The thread shape accepts a session ref, model and optional traits.
