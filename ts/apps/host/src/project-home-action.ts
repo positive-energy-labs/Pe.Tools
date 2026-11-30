@@ -12,7 +12,7 @@ type ProjectFolder = z.infer<typeof projectFolderSchema>;
 
 /**
  * Resolve the actual project directory before sealing its pointer into an action. The pointer
- * alone makes it a project home (ADR 0062); nothing is written into the folder.
+ * alone makes it a project home (ADR 0063); nothing is written into the folder.
  */
 export async function bindProjectFolder(path: string): Promise<ProjectFolder> {
   await contentRootsReady();

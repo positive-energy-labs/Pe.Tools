@@ -200,7 +200,7 @@ const stableProjectSegment = (segment: string) =>
  * The project home a model's pointer names: `<shared drive root>\<pointer>\Pe.Tools`, accepted
  * only when the project folder `<shared drive root>\<pointer>` exists and is really there: its real
  * path is the pointer under the shared drive root's real path, so no link along the way leads out.
- * The pointer is the only source of truth (ADR 0062: no marker file is read). It is model data, so
+ * The pointer is the only source of truth (ADR 0063: no marker file is read). It is model data, so
  * it is untrusted: anything else is unbound, never a throw. `Pe.Tools` itself need not exist yet
  * (the first write into the home creates it); when it exists, its real path must be
  * `<pointer>/Pe.Tools` under the same root, so the home folder is no link out either.

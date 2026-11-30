@@ -1,7 +1,7 @@
 /**
  * Homes slice 9 falsifier (ADR 0037 rule 6, JOURNEYS J2, end-gate targets 5 and 13): a parse is
  * stored once in the project home and a second person finds it by hash. The project home is the
- * one the caller's explicit `documentKey` points at (ADR 0062); a file's location never decides.
+ * one the caller's explicit `documentKey` points at (ADR 0063); a file's location never decides.
  *
  * Mutant that turns the first test red: in `src/shared/read-document.ts` replace
  * `readDerivedJson(store, key, parsedPagesSchema)` with `null` (person B then parses again, and a

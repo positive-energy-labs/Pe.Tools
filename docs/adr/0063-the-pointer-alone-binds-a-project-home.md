@@ -1,4 +1,4 @@
-# 0062: The pointer alone binds a project home
+# 0063: The pointer alone binds a project home
 
 Date: 2026-11-30. Status: accepted. Source: kaitpw's ruling in the toolbar crusade, "id say go ahead and delete the marker". Supersedes the project marker of [ADR 0037](0037-three-content-homes-one-write-door.md) rule 1 (its 2026-11-17 amendment had already removed the firm marker). See the [homes ledger](../features/homes/LEDGER.md).
 

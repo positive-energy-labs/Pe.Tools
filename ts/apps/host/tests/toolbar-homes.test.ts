@@ -288,7 +288,7 @@ test("the pointer alone binds the project home: the act writes no file and ignor
   const f = await fixture();
   const { session, target } = projectTarget();
   const home = join(f.project, "Pe.Tools");
-  // A folder from before ADR 0062 may still hold a marker of any tier: it is left alone and unread.
+  // A folder from before ADR 0063 may still hold a marker of any tier: it is left alone and unread.
   await mkdir(home);
   const stray = join(home, "pe-home.json");
   const prior = '{ "tier": "firm" }\n';
