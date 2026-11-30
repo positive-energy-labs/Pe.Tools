@@ -173,6 +173,8 @@ internal sealed class ToolbarPageView : WebView2 {
         (!this.IsStrip || source?.Query == this._destination?.Query);
 
     internal event Action<bool>? NavigationSettled;
+    // A navigation to a new document was accepted (a reload included), before that document can use this view.
+    internal event Action? NavigationAccepted;
 
     // Same-document SPA moves change Core.Source without settling another navigation.
     internal bool IsReadyFor(Uri destination) =>
@@ -227,6 +229,7 @@ internal sealed class ToolbarPageView : WebView2 {
         this._redirected = false;
         this._ready = false;
         this._navigating = true;
+        this.NavigationAccepted?.Invoke();
         try {
             if (!this._configured) return;
             this.CoreWebView2.Navigate(destination.AbsoluteUri);
@@ -335,6 +338,7 @@ internal sealed class ToolbarPageView : WebView2 {
         this._navigationId = args.NavigationId;
         this._ready = false;
         this._navigating = true;
+        this.NavigationAccepted?.Invoke();
     }
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args) {

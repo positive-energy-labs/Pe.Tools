@@ -88,6 +88,23 @@ internal sealed class StripPopover {
         return false;
     }
 
+    // Whether the strip slot is on screen: its own window and every ancestor shown. The ribbon hides the slot window with
+    // its tab and when the panel scrolls it out of view, while a lifted Page's own view stays visible in this window.
+    internal static bool SlotShown(nint stripWindow) => stripWindow != 0 && IsWindowVisible(stripWindow);
+
+    // The ribbon moved, resized or hid the strip slot. A shown slot is followed now. A hidden one is dropped later, on
+    // the dispatcher, outside the ribbon's window message: by then the slot may be shown again and the Page lifted to a
+    // newer extent, so the deferred drop applies only while this lift is still `current()` and its slot still hidden.
+    // The deferred work, or null when there is none.
+    internal Action? SlotMoved(Func<StripPopover?> current, Action drop) {
+        if (!SlotShown(this._strip))
+            return () => {
+                if (current() == this && !SlotShown(this._strip)) drop();
+            };
+        this.Follow();
+        return null;
+    }
+
     // Re-anchor to the strip slot's current screen origin and width, in the frame's client coordinates.
     internal void Follow() {
         if (!GetWindowRect(this._strip, out var rect)) return;
@@ -131,6 +148,10 @@ internal sealed class StripPopover {
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(nint window);
 
 
     [DllImport("user32.dll")]

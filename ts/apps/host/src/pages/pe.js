@@ -990,20 +990,23 @@
         attributeChangedCallback() {
           if (this.button && this.isConnected) void this.resolve();
         }
-        #show(state, text) {
-          if (state === "running") this.setAttribute("aria-busy", "true");
+        // Busy is its own attribute: a running act never hides why the row cannot run now.
+        #show(state, text, busy = false) {
+          if (busy) this.setAttribute("aria-busy", "true");
           else this.removeAttribute("aria-busy");
           this.dataset.state = state;
           this.status.textContent = text;
+          this.status.title = text; // a clipped reason reads in full on hover
         }
         #ready() {
           const { row, id } = this.#row;
           const busy = pendingPresses.has(id);
           const off = row.availability?.state === "unavailable";
           this.#disable(busy || off);
-          // Availability is the current row's, every time; a receipt shows only while the row can run again.
-          if (busy) this.#show("running", "Running…");
-          else if (off) this.#show("refused", row.availability.reason ?? "Unavailable");
+          // Availability is the current row's, every time, ahead of a run in flight; a receipt shows only while the
+          // row can run again.
+          if (off) this.#show("refused", row.availability.reason ?? "Unavailable", busy);
+          else if (busy) this.#show("running", "Running…", busy);
           else if (this.#receipt) this.#show(this.#receipt.state, this.#receipt.text);
           else this.#show("ready", "");
         }

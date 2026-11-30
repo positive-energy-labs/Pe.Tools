@@ -136,6 +136,17 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             this._focus?.Cancel();
     }
 
+    // A new document (a reload included) never inherits the old one's lift: its messages are not the current Page's
+    // until it settles, so the old Page could no longer close it. The slot takes the WebView back first; no focus moves.
+    // Raised inside WebView2's navigation callbacks, so nothing may escape it.
+    private void OnNavigationAccepted() {
+        try {
+            this.Drop();
+        } catch (Exception error) {
+            Log.Warning(error, "Could not return the toolbar Page to its ribbon slot");
+        }
+    }
+
     private void OnPageVisibilityChanged(object sender, DependencyPropertyChangedEventArgs args) =>
         this.ObserveFocusReadiness();
 
@@ -185,6 +196,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             this._page = new ToolbarPageView(this._owner, this._tier);
             this._page.WebMessageReceived += this.OnWebMessageReceived;
             this._page.NavigationSettled += this.OnNavigationSettled;
+            this._page.NavigationAccepted += this.OnNavigationAccepted;
             this._page.IsVisibleChanged += this.OnPageVisibilityChanged;
             layout.Children.Add(this._page);
         }
@@ -198,7 +210,9 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         JObject message;
         try { message = JObject.Parse(args.WebMessageAsJson); }
         catch (JsonReaderException) { return; }
-        var window = this._tab is { IsActive: true } && this._panel.IsVisible && page.IsVisible ? this._window : null;
+        // The slot's own window, not the Page's view: a lifted view stays visible after the ribbon hides its slot.
+        var window = this._tab is { IsActive: true } && this._panel.IsVisible && this._window is { } strip &&
+            StripPopover.SlotShown(strip.Handle) ? strip : null;
         if (message["kind"] is JValue { Value: "pe.strip-extent" }) {
             var height = message["height"] is JValue { Type: JTokenType.Integer or JTokenType.Float } reach ? (double)reach : 0;
             // Level-triggered, no reply: this latest height applies only while the strip is on screen and the Page
@@ -292,20 +306,10 @@ internal sealed class RibbonStripHost : RibbonHwnd {
 
     // The ribbon moves the strip on a panel scroll or resize and hides it with its tab; the lifted Page follows.
     private nint FollowStrip(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled) {
-        const int WindowPosChanged = 0x0047, HideWindow = 0x0080;
-        if (msg != WindowPosChanged || this._popover is not { } popover) return 0;
-        if ((Marshal.PtrToStructure<WindowPos>(lParam).Flags & HideWindow) != 0)
-            _ = this._owner.Dispatcher.BeginInvoke(() => this.Drop());
-        else
-            popover.Follow();
+        const int WindowPosChanged = 0x0047;
+        if (msg == WindowPosChanged && this._popover?.SlotMoved(() => this._popover, () => this.Drop()) is { } later)
+            _ = this._owner.Dispatcher.BeginInvoke(later);
         return 0;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WindowPos {
-        public nint Window, InsertAfter;
-        public int X, Y, Width, Height;
-        public uint Flags;
     }
 
     private void ReleasePage() {
@@ -314,6 +318,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
         this._page = null;
         page.WebMessageReceived -= this.OnWebMessageReceived;
         page.NavigationSettled -= this.OnNavigationSettled;
+        page.NavigationAccepted -= this.OnNavigationAccepted;
         page.IsVisibleChanged -= this.OnPageVisibilityChanged;
         this._layout!.Children.Remove(page);
         this._layout.LastChildFill = false;

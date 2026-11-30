@@ -1,7 +1,9 @@
 using NUnit.Framework;
 using Pe.App.Toolbar;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 
 namespace Pe.Shared.Tests;
 
@@ -66,4 +68,67 @@ public sealed class StripPopoverTests {
         Assert.That(StripPopover.Apply(240, true, () => true, _ => false, () => log.Add("drop")), Is.False);
         Assert.That(log, Is.EqualTo(new[] { "drop" }));
     }
+
+    // review-popover-5 #2: a slot hide is handled on the dispatcher after the ribbon's window message. If the slot is
+    // shown again and the Page sends a newer extent before then, the stale hide leaves the current lift alone; a hide
+    // still in force drops it, and a hide that outlived its lift drops nothing.
+    [Test]
+    public void A_deferred_slot_hide_drops_only_the_lift_it_saw_while_its_slot_is_still_hidden() {
+        // An off-screen frame that never activates, with the strip slot as its child window, as in Revit's ribbon.
+        using var frame = new HwndSource(new HwndSourceParameters("Pe.Tests.Frame") {
+            WindowStyle = unchecked((int)0x80000000), // WS_POPUP
+            ExtendedWindowStyle = 0x08000080, // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            PositionX = -20000, PositionY = -20000, Width = 400, Height = 400
+        });
+        Assert.That(SetWindowPos(frame.Handle, 0, -20000, -20000, 400, 400, NoActivate | ShowWindow), Is.True);
+        using var strip = new HwndSource(new HwndSourceParameters("Pe.Tests.Strip") {
+            ParentWindow = frame.Handle, WindowStyle = 0x50000000, Width = 340, Height = StripPopover.StripHeight
+        });
+        var page = new Border();
+        var slot = new DockPanel { Children = { page } };
+        var log = new List<string>();
+        var lifted = StripPopover.Lift(strip.Handle, 0, slot, page, null, 240);
+        StripPopover? current = lifted;
+        try {
+            StripPopover? Current() => current; // the host's current lift
+            void Drop() => log.Add("drop");
+            Assert.That(lifted.SlotMoved(Current, Drop), Is.Null, "a shown slot is followed at once");
+
+            SetWindowPos(strip.Handle, 0, 0, 0, 0, 0, NoActivate | NoMove | NoSize | HideWindow);
+            var stale = lifted.SlotMoved(Current, Drop);
+            Assert.That(stale, Is.Not.Null);
+            Assert.That(StripPopover.SlotShown(strip.Handle), Is.False);
+            Assert.That(StripPopover.Apply(300, StripPopover.SlotShown(strip.Handle), () => true, lifted.Show, Drop),
+                Is.False, "a hidden slot accepts no extent");
+            log.Clear();
+
+            // Shown again and a newer extent, all before the queued hide runs.
+            SetWindowPos(strip.Handle, 0, 0, 0, 0, 0, NoActivate | NoMove | NoSize | ShowWindow);
+            Assert.That(StripPopover.Apply(300, StripPopover.SlotShown(strip.Handle), () => true, lifted.Show, Drop),
+                Is.True);
+            stale!();
+            Assert.That(log, Is.Empty);
+
+            SetWindowPos(strip.Handle, 0, 0, 0, 0, 0, NoActivate | NoMove | NoSize | HideWindow);
+            var hidden = lifted.SlotMoved(Current, Drop)!;
+            hidden();
+            Assert.That(log, Is.EqualTo(new[] { "drop" }));
+
+            // A hide queued for a lift that has since been replaced drops nothing.
+            log.Clear();
+            var seen = lifted.SlotMoved(Current, Drop)!;
+            current = null;
+            seen();
+            Assert.That(log, Is.Empty);
+        } finally {
+            lifted.Drop(slot);
+        }
+        Assert.That(page.Parent, Is.SameAs(slot));
+    }
+
+    private const uint NoSize = 0x0001, NoMove = 0x0002, NoActivate = 0x0010, ShowWindow = 0x0040, HideWindow = 0x0080;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 }

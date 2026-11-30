@@ -147,7 +147,7 @@ function quickCommand() {
       options()
         .filter((el) => el.getAttribute("aria-selected") === "true")
         .map((el) => el.getAttribute("key")),
-    open: () => shown.has(list),
+    open: () => shown.has(document.querySelector("#drop")!),
     ran: () => acts.map((act) => act.key),
     focusReturns: () => native.sent.filter((m) => m.kind === "pe.focus-return").length,
   };
@@ -393,5 +393,92 @@ it("D2 freshness: a plain <pe-do> reads the catalog whenever it is mounted; foun
   page.document.body.append(plain);
   await until(() => plain.dataset.state === "refused");
   expect(page.lookups()).toBe(2);
+  page.window.close();
+});
+
+it("review-popover-5 #1: a caret key drops a held Enter without being blocked, and IME composition never runs a command", async () => {
+  const page = quickCommand();
+  const press = (init: KeyboardEventInit) => {
+    const event = new page.window.KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    page.input.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  page.only("wa", "ID_WALL");
+  page.only("win", "ID_WINDOW");
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.titles().join() === "Wall");
+  // Enter waits for the newer words; moving the caret drops it, and the caret still moves.
+  const caret = page.gate("win");
+  page.type("win");
+  page.key("Enter");
+  expect(press({ key: "ArrowLeft" })).toBe(false);
+  caret.resolve();
+  await until(() => page.titles().join() === "Window");
+  await settle();
+  expect(page.acts).toHaveLength(0);
+  // Enter that commits an IME composition is the IME's, not a command press.
+  expect(press({ key: "Enter", isComposing: true })).toBe(false);
+  expect(press({ key: "Process", keyCode: 229 })).toBe(false);
+  await settle();
+  expect(page.acts).toHaveLength(0);
+  // Composing also drops an Enter held for newer words.
+  const composing = page.gate("wind");
+  page.type("wind");
+  page.key("Enter");
+  press({ key: "Process", keyCode: 229 });
+  composing.resolve();
+  await until(() => !page.list.hasAttribute("aria-busy"));
+  await settle();
+  expect(page.acts).toHaveLength(0);
+  page.window.close();
+});
+
+it("review-popover-5 #4: a running row that becomes unavailable shows its reason at once, busy apart, and the highlight shows it in full", async () => {
+  const page = quickCommand();
+  const reason =
+    "Requires a plan view: open a floor plan or a reflected ceiling plan to place this";
+  const detail = () => page.document.getElementById("detail")?.textContent;
+  page.input.focus();
+  page.type("wa");
+  await until(() => page.options().length === 2);
+  const reply = page.holdActs();
+  page.key("Enter");
+  await until(() => page.acts.length === 1);
+  const wall = page.option("ID_WALL");
+  expect([page.status("ID_WALL"), wall.getAttribute("aria-busy"), detail() ?? ""]).toEqual([
+    "Running…",
+    "true",
+    "",
+  ]);
+  page.rows[0].availability = { state: "unavailable", reason };
+  page.type("wal");
+  await until(() => page.status("ID_WALL") === reason);
+  expect(page.selected()).toEqual(["revit:ID_WALL"]);
+  expect([
+    wall.dataset.state,
+    wall.getAttribute("aria-busy"),
+    wall.getAttribute("aria-disabled"),
+  ]).toEqual(["refused", "true", "true"]);
+  expect(page.document.getElementById(wall.getAttribute("aria-describedby")!)?.textContent).toBe(
+    reason,
+  );
+  // The strip clips the row's reason; the highlighted row's whole reason shows under the list and on hover.
+  expect(detail()).toBe(reason);
+  expect(wall.querySelector<HTMLElement>(".pe-do-status")!.title).toBe(reason);
+  reply.resolve();
+  await until(() => !wall.hasAttribute("aria-busy"));
+  expect([page.status("ID_WALL"), page.input.value, page.focusReturns()]).toEqual([
+    reason,
+    "wal",
+    0,
+  ]);
+  // Highlighting an available row clears the detail.
+  page.key("ArrowDown");
+  expect(detail()).toBe("");
   page.window.close();
 });
