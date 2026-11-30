@@ -1,0 +1,46 @@
+// @vitest-environment jsdom
+// The Page frame (ADR 0062): an iframe of the Page's address, sandboxed, reloaded on a new target,
+// and the one place a framed Page's refusal reaches the person.
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, expect, test } from "vite-plus/test";
+import { PageFrame, type PageFrameMessage } from "./mount";
+
+afterEach(cleanup);
+
+const refusal: PageFrameMessage = {
+  pe: "page",
+  kind: "refusal",
+  code: "stale-fence",
+  door: "act",
+  reason: "Chadds was reopened since this Page read it.",
+  remedy: "Read it again.",
+};
+const post = (source: Window | null, data: unknown) =>
+  act(() => {
+    window.dispatchEvent(new MessageEvent("message", { data, source }));
+  });
+
+test("a Page frames its address sandboxed and reloads on a new target", () => {
+  const props = { slug: "report", query: { scope: "all" }, fragment: "airflow" };
+  const { rerender } = render(<PageFrame {...props} target="chadds" />);
+  const first = screen.getByTitle("Page report") as HTMLIFrameElement;
+  expect(first.getAttribute("src")).toBe("/pages/report/?scope=all&target=chadds#airflow");
+  expect(first.getAttribute("sandbox")).not.toContain("allow-same-origin");
+  rerender(<PageFrame {...props} target="snowdon" />);
+  const second = screen.getByTitle("Page report") as HTMLIFrameElement;
+  // A new element, not a new src on the old one: the Page never changes document while it runs.
+  expect(second).not.toBe(first);
+  expect(second.getAttribute("src")).toContain("target=snowdon");
+});
+
+test("a framed Page's refusal shows as an alert; another window's message does not", () => {
+  render(<PageFrame slug="report" target="chadds" query={{}} fragment="" />);
+  const frame = screen.getByTitle("Page report") as HTMLIFrameElement;
+  post(window, refusal);
+  post(frame.contentWindow, { ...refusal, pe: "other" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  post(frame.contentWindow, refusal);
+  const alert = screen.getByRole("alert");
+  expect(alert.textContent).toBe("Chadds was reopened since this Page read it. Read it again.");
+  expect(alert.dataset.refusalCode).toBe("stale-fence");
+});
