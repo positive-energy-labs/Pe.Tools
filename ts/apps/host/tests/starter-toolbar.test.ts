@@ -32,6 +32,13 @@ const until = async (check: () => boolean) => {
 
 it("J7 deterministic: the starter command line filters, chooses and posts through the shared <pe-do>", async () => {
   const slow = Promise.withResolvers<void>();
+  const slowStarted = Promise.withResolvers<void>();
+  const catalog = (capabilities: typeof rows) =>
+    Response.json({
+      capabilities,
+      sources: { "Revit commands": { state: "ready" } },
+      diagnostics: [],
+    });
   const unresolved = Promise.withResolvers<void>();
   let pauseExactLookup = false;
   const acts: unknown[] = [];
@@ -47,15 +54,19 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
     if (url.pathname.endsWith("/target"))
       return Response.json({ resolution: { kind: "resolved", target } });
     if (url.pathname === "/pe/capabilities") {
+      expect(url.searchParams.get("actions")).toBe("true");
       const key = url.searchParams.get("key");
       if (key) {
         if (pauseExactLookup) await unresolved.promise;
-        return Response.json({ capabilities: rows.filter((r) => r.key === key) });
+        return catalog(rows.filter((r) => r.key === key));
       }
-      expect(url.searchParams.get("kind")).toBe("revit");
       // The first, slower reply must never replace the newer words' matches.
-      if (url.searchParams.get("query") === "wa") await slow.promise;
-      return Response.json({ capabilities: rows });
+      if (url.searchParams.get("query") === "wa") {
+        slowStarted.resolve();
+        await slow.promise;
+        return catalog(rows.slice(0, 1));
+      }
+      return catalog(rows);
     }
     if (url.pathname.endsWith("/act")) {
       acts.push(JSON.parse(String(init.body)));
@@ -78,10 +89,12 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   };
   const key = (name: string) =>
     input.dispatchEvent(new window.KeyboardEvent("keydown", { key: name, bubbles: true }));
-  const titles = () =>
-    [...document.querySelectorAll<HTMLElement>("#matches pe-do")].map((el) => el.textContent);
+  const list = document.querySelector("#matches")!;
+  const command = (index: number) => list.children[index]?.querySelector("pe-do");
+  const titles = () => [...list.querySelectorAll("pe-do")].map((el) => el.textContent);
   input.focus();
   type("wa");
+  await slowStarted.promise;
   type("win");
   await until(() => document.querySelectorAll('#matches pe-do[data-state="ready"]').length === 2);
   const shown = document.querySelector("#matches pe-do");
@@ -93,12 +106,13 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
     "/pe/revit-icons/ID_WALL.png",
   );
 
+  type("");
   pauseExactLookup = true;
   type("wal");
   key("Enter");
   expect(titles()).toEqual([]);
   expect(acts).toEqual([]);
-  await until(() => !!document.querySelector('#match-0 pe-do[data-state="resolving"]'));
+  await until(() => command(0)?.getAttribute("data-state") === "resolving");
   key("Enter");
   expect(document.activeElement).toBe(input);
   expect(acts).toEqual([]);
@@ -107,10 +121,10 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   await until(() => document.querySelectorAll('#matches pe-do[data-state="ready"]').length === 2);
 
   key("ArrowDown");
-  expect(input.getAttribute("aria-activedescendant")).toBe("match-1");
+  expect(input.getAttribute("aria-activedescendant")).toBe(list.children[1]?.id);
   expect(acts).toEqual([]);
-  const first = document.querySelector("#match-0 pe-do");
-  const chosen = document.querySelector<HTMLElement>("#match-1 pe-do")!;
+  const first = command(0);
+  const chosen = command(1)!;
   const click = vi.spyOn(chosen.querySelector("button")!, "click");
   const settled = Promise.withResolvers<CustomEvent>();
   chosen.addEventListener("pe-do", (event) => settled.resolve(event as CustomEvent), {
@@ -123,8 +137,8 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
     state: "succeeded",
     receipt: { result: { kind: "posted", commandId: "ID_WINDOW" } },
   });
-  expect(document.querySelector("#match-1 pe-do")).toBe(chosen);
-  expect(document.querySelector("#match-0 pe-do")).toBe(first);
+  expect(command(1)).toBe(chosen);
+  expect(command(0)).toBe(first);
   expect(click).not.toHaveBeenCalled();
   expect(chosen.querySelector('[role="status"]')?.textContent).toBe("Done");
   expect(input.value).toBe("wal");
@@ -134,10 +148,11 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   expect(native).toEqual([{ kind: "pe.focus-return" }]);
 
   input.focus();
-  type("wa");
+  type("win");
   await until(() => titles().length === 2);
   key("Escape");
   expect([input.value, titles()]).toEqual(["", []]);
   expect(native).toEqual([{ kind: "pe.focus-return" }, { kind: "pe.focus-return" }]);
   expect(acts).toHaveLength(1);
+  window.close();
 });

@@ -27,6 +27,7 @@ import { makeHttpLive } from "../src/app.ts";
 import { createContributionContent, createPeRoutes } from "../src/pe-routes.ts";
 import { contentRootsRefreshMs } from "../src/content-roots.ts";
 import { listPackages } from "../src/packages.ts";
+import { packagePageDescriptors } from "../src/page-libraries.ts";
 import { buildCapabilities, createCapabilityCatalogSource } from "@pe/mcps";
 import { findCapabilities, type CapabilityCatalog } from "@pe/agent-contracts";
 import { hostOwnership } from "../src/host-ownership.ts";
@@ -458,6 +459,74 @@ test("a held catalog withdraws a deleted Pod while Page publication is pending, 
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test.each([
+  ["unreadable folder", null],
+  ["failed Pod", null],
+  ["unreadable folder", "Projects/Example"],
+  ["failed Pod", "Projects/Example"],
+] as const)(
+  "a Page catalog keeps healthy rows and reports %s in scope %s until recovery",
+  async (failure, pointer) => {
+    const home = mkdtempSync(join(tmpdir(), "pe-scoped-page-status-"));
+    const pods = join(home, "Pods");
+    for (const id of ["healthy", "recovering"]) {
+      const folder = join(pods, id);
+      mkdirSync(join(folder, "pages", "report"), { recursive: true });
+      writeFileSync(join(folder, "pod.json"), JSON.stringify({ id }));
+      writeFileSync(join(folder, "pages", "report", "index.html"), `<title>${id}</title>`);
+    }
+    const reason = "Pod manifest access denied";
+    const recovery = Promise.withResolvers<void>();
+    let failed = true;
+    const owner = createContributionContent({
+      worldRoot: stateFixture(home),
+      homeRoot: home,
+      packages: async ({ packageId } = {}) => {
+        const listing = await listPackages({ podsRoots: pods, packageId });
+        if (!failed) return listing;
+        return {
+          packages: listing.packages.flatMap((pod) => {
+            if (pod.id !== "recovering") return [pod];
+            return failure === "failed Pod" ? [{ ...pod, discoveryFailure: reason }] : [];
+          }),
+          unreadable:
+            failure === "unreadable folder" ? [{ folder: "recovering", message: reason }] : [],
+        };
+      },
+      pages: async (pods) => {
+        if (!failed) await recovery.promise;
+        return packagePageDescriptors(pods);
+      },
+    });
+    try {
+      await owner.lifecycle.ready;
+      const expectPages = async (recover: boolean) => {
+        const result = await owner.pages(pointer);
+        expect(result.rows.map(({ key }) => key)).toEqual(
+          recover
+            ? ["page:@healthy/pages/report", "page:@recovering/pages/report"]
+            : ["page:@healthy/pages/report"],
+        );
+        expect(result.status).toEqual(
+          recover
+            ? { state: "ready" }
+            : { state: "unknown", reason: expect.stringContaining(reason) },
+        );
+      };
+      await expectPages(false);
+      failed = false;
+      await owner.lifecycle.refresh();
+      if (!pointer) await expectPages(false);
+      recovery.resolve();
+      await owner.settled();
+      await expectPages(true);
+    } finally {
+      recovery.resolve();
+      await owner.close();
+    }
+  },
+);
 
 test("the inventory cadence detects a same-size personal skill edit with its original write time", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });

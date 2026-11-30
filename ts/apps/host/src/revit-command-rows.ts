@@ -42,11 +42,22 @@ const unavailable = (reason: string): Catalog => ({
   status: { state: "unknown", reason },
 });
 const pending = Promise.resolve(unavailable("Reading Revit commands."));
+const targetChanged = () =>
+  unavailable("The active Revit target changed while reading ribbon commands.");
 
 /** Own one cache per host. Invalidate on disconnect, reconnect, or active-window change. */
 export function createRevitCommandCache(changed: (session: string) => void = () => {}) {
-  const entries = new Map<string, Entry>();
-  return { entries, changed, invalidate: (session: string) => entries.delete(session) };
+  const idle = new Map<string, Entry>();
+  const flights = new Map<string, Entry>();
+  return {
+    idle,
+    flights,
+    changed,
+    invalidate: (session: string) => {
+      idle.delete(session);
+      flights.delete(session);
+    },
+  };
 }
 type CommandCache = ReturnType<typeof createRevitCommandCache>;
 
@@ -59,7 +70,7 @@ export function loadRevitCommandRows(
 ): Promise<Catalog> {
   if (!target) return Promise.resolve(unavailable("No active Revit document is available."));
   const { session, key, fence } = target;
-  const previous = cache.entries.get(session);
+  const previous = cache.flights.get(session) ?? cache.idle.get(session);
   const sameTarget = previous?.target.key === key && sameOpenFence(previous.target.fence, fence);
   if (!revalidate && sameTarget && previous.expires > Date.now())
     return previous.value
@@ -75,48 +86,44 @@ export function loadRevitCommandRows(
     expires: Infinity,
     icons: sameTarget ? previous.icons : new Map(),
     ...(served ? { stale: served } : {}),
-    catalog: Promise.resolve()
-      .then(async () => {
-        const displaced = () => cache.entries.get(session) !== entry;
-        const stale = () =>
-          unavailable("The active Revit target changed while reading ribbon commands.");
-        try {
-          if (displaced()) return stale();
-          const data = await read("revit.read.commands.list", {}, target);
-          if (displaced()) return stale();
-          const icons = new Map<string, Buffer>();
-          const catalog = projectRows(data, session, icons);
-          entry.icons = icons;
-          return catalog;
-        } catch (error) {
-          entry.icons = new Map();
-          return unavailable(
-            error instanceof Error && error.message
-              ? error.message
-              : "Revit ribbon commands are unavailable.",
-          );
-        } finally {
-          entry.expires = Date.now() + REFRESH_MS;
-        }
-      })
-      .then((catalog) => {
-        entry.value = catalog;
-        if (
-          cache.entries.get(session) === entry &&
-          (!sameTarget ||
-            !previous.value ||
-            JSON.stringify(previous.value) !== JSON.stringify(catalog))
-        )
-          cache.changed(session);
-        return catalog;
-      }),
+    catalog: Promise.resolve().then(async () => {
+      const displaced = () => cache.flights.get(session) !== entry;
+      if (displaced()) return targetChanged();
+
+      const icons = new Map<string, Buffer>();
+      let catalog: Catalog;
+      try {
+        const data = await read("revit.read.commands.list", {}, target);
+        if (displaced()) return targetChanged();
+        catalog = projectRows(data, session, icons);
+      } catch (error) {
+        if (displaced()) return targetChanged();
+        icons.clear();
+        catalog = unavailable(
+          error instanceof Error && error.message
+            ? error.message
+            : "Revit ribbon commands are unavailable.",
+        );
+      }
+
+      entry.icons = icons;
+      entry.value = catalog;
+      entry.expires = Date.now() + REFRESH_MS;
+      delete entry.stale;
+      cache.flights.delete(session);
+      cache.idle.set(session, entry);
+      if (cache.idle.size > MAX_SESSIONS) cache.idle.delete(cache.idle.keys().next().value!);
+      if (
+        !sameTarget ||
+        !previous.value ||
+        JSON.stringify(previous.value) !== JSON.stringify(catalog)
+      )
+        cache.changed(session);
+      return catalog;
+    }),
   };
-  cache.entries.delete(session);
-  cache.entries.set(session, entry);
-  for (const oldest of cache.entries.keys()) {
-    if (cache.entries.size <= MAX_SESSIONS) break;
-    cache.entries.delete(oldest);
-  }
+  cache.idle.delete(session);
+  cache.flights.set(session, entry);
   return served ?? (waitForFirst ? entry.catalog : pending);
 }
 
@@ -183,9 +190,11 @@ function decodeIcon(base64: string | null | undefined): Buffer | null {
 
 /** The route serves these bytes as image/png under /pe/revit-command-icons/:hash.png. */
 export function getRevitCommandIconPng(cache: CommandCache, hash: string): Buffer | null {
-  for (const entry of cache.entries.values()) {
-    const png = entry.icons.get(hash);
-    if (png) return png;
+  for (const entries of [cache.flights, cache.idle]) {
+    for (const entry of entries.values()) {
+      const png = entry.icons.get(hash);
+      if (png) return png;
+    }
   }
   return null;
 }

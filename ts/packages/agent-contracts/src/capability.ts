@@ -276,7 +276,7 @@ export const capabilityFindQuerySchema = z.object({
   sdk: z.string().optional(),
 });
 
-/** Rank rows for a query. Pure and deterministic; ties break on rank, then key. */
+/** Rank action matches by relevance and readiness, with deterministic row ordering. */
 export function findCapabilities(
   rows: readonly Capability[],
   query: CapabilityQuery,
@@ -297,28 +297,39 @@ export function findCapabilities(
       (query.mutates === undefined || row.mutates === query.mutates),
   );
   const scored = filtered
-    .map((row) => ({ row, score: scoreCapability(row, terms) }))
+    .map((row) => ({ row, ...scoreCapability(row, terms) }))
     .filter((entry) => terms.length === 0 || entry.score > 0)
     .sort(
-      (a, b) => b.score - a.score || b.row.rank - a.row.rank || a.row.key.localeCompare(b.row.key),
+      (a, b) =>
+        (query.actions ? b.quality - a.quality || actionReady(b.row) - actionReady(a.row) : 0) ||
+        b.score - a.score ||
+        b.row.rank - a.row.rank ||
+        a.row.key.localeCompare(b.row.key),
     );
   return scored.slice(0, query.limit ?? 8).map((entry) => entry.row);
 }
 
-function scoreCapability(row: Capability, terms: readonly string[]): number {
-  if (terms.length === 0) return 0;
+const actionReady = (row: Capability) =>
+  Number(!row.availability || row.availability.state === "available");
+
+function scoreCapability(row: Capability, terms: readonly string[]) {
+  if (terms.length === 0) return { score: 0, quality: 0 };
   const key = row.key.toLowerCase();
   const finds = row.finds?.map((find) => find.toLowerCase()) ?? [];
   const title = row.title.toLowerCase();
   const description = row.description.toLowerCase();
   let score = 0;
+  let quality = 0;
   for (const term of terms) {
-    if (key.includes(term)) score += 4;
-    if (finds.some((find) => find.includes(term))) score += 4;
-    if (title.includes(term)) score += 3;
-    if (description.includes(term)) score += 1;
+    const keyMatch = key.includes(term) ? 4 : 0;
+    const aliasMatch = finds.some((find) => find.includes(term)) ? 4 : 0;
+    const titleMatch = title.includes(term) ? 3 : 0;
+    const descriptionMatch = description.includes(term) ? 1 : 0;
+    score += keyMatch + aliasMatch + titleMatch + descriptionMatch;
+    // Repeating a term across fields refines ordering within one readiness group.
+    quality += Math.max(keyMatch, aliasMatch, titleMatch, descriptionMatch);
   }
-  return score;
+  return { score, quality };
 }
 
 /** The compressed map: counts per kind and a few rows per kind. Map before territory. */

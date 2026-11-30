@@ -65,7 +65,7 @@ import { settleOnce } from "@pe/runtime/obligation";
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
 import { unwatchFile, watchFile } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import type { CapabilityContent } from "../../../packages/mcps/src/pea/capabilities.ts";
 import {
@@ -101,15 +101,17 @@ import { readThreadWork, resumeWork, type NavigationSources } from "./navigation
 import type { ActionJournal } from "./action-journal.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import type { TimelineReceipts } from "@pe/runtime";
-import { activePackages, createPackageLifecycle, projectPodIds } from "./package-lifecycle.ts";
+import { activePackages, createPackageLifecycle } from "./package-lifecycle.ts";
 import {
   captureDirectory,
   capturePackage,
   listPackages,
   podIconResponse,
   productPodsRoots,
+  projectPodsRoot,
   scriptCapabilityIcon,
   type AdmittedPackage,
+  type PackageListing,
 } from "./packages.ts";
 import {
   pageCapabilityRows,
@@ -972,6 +974,7 @@ export function createContributionContent(options: {
   let stale = true;
   let closed = false;
   let bootstrapProblem: string | undefined;
+  let pageReadErrors: string[] = [];
   let admitted: readonly AdmittedPackage[] = [];
   // One rebuild at a time; a signal during it runs one more, and only the last one's members are
   // kept. Readers keep the last snapshot, and `changed` tells the catalog a new one landed
@@ -1017,7 +1020,7 @@ export function createContributionContent(options: {
     stale = true;
     latest.clear();
     if (!snapshot) return;
-    const { pods, ...inventory } = projectInventory();
+    const { pods, podProblems, ...inventory } = projectInventory();
     const keys = new Set(["product", "skills", "pages", ...pods.map((pod) => pod.id)]);
     // Inventory settles independently, even if a prior Page or skill rebuild is still reading.
     publish({
@@ -1025,7 +1028,11 @@ export function createContributionContent(options: {
       ...inventory,
       skills: snapshot.skills.filter((row) => keys.has(row.package.id)),
       pages: snapshot.pages?.filter((row) => !row.package || keys.has(row.package.id)),
-      sources: { ...snapshot.sources, ...inventory.sources },
+      sources: {
+        ...snapshot.sources,
+        ...inventory.sources,
+        ...(podProblems.length ? { pages: pageStatus(podProblems, pageReadErrors) } : {}),
+      },
     });
     void refresh();
   };
@@ -1082,17 +1089,31 @@ export function createContributionContent(options: {
       if (page.pod === null && page.key && page.openUrl)
         remember(page.key, { bytes: page.entry.bytes, sha256: page.entry.sha256 });
   };
-  const scopedPackages = async (pointer?: string | null) => {
+  const globalPodProblems = () => {
+    const outcome = lifecycle.listingOutcome();
+    return [
+      ...(outcome.state === "unknown" ? [outcome.reason] : []),
+      ...(bootstrapProblem ? [bootstrapProblem] : []),
+      ...packageReadProblems(lifecycle.listing()),
+    ];
+  };
+  const scopedInventory = async (pointer?: string | null) => {
     await contentRootsReady(pointer);
     await lifecycle.ready;
-    if (!pointer) return lifecycle.packages();
+    if (!pointer) return { pods: lifecycle.packages(), errors: globalPodProblems() };
     const roots = productPodsRoots(pointer);
-    return activePackages(
-      (await (options.packages ?? listPackages)({ podsRoots: roots })).packages,
-      roots,
-      await projectPodIds(pointer),
-      lifecycle,
-    );
+    const project = projectPodsRoot(pointer);
+    const listing = await (options.packages ?? listPackages)({ podsRoots: roots });
+    const healthy = listing.packages.filter((pod) => !pod.discoveryFailure);
+    const projectIds = project
+      ? healthy
+          .filter((pod) => resolve(dirname(pod.directory)) === resolve(project))
+          .map((pod) => pod.id)
+      : [];
+    return {
+      pods: await activePackages(healthy, roots, projectIds, lifecycle),
+      errors: packageReadProblems(listing),
+    };
   };
   async function collectPages(pods: readonly AdmittedPackage[], roots: readonly string[]) {
     if (!options.pages) return readPages(pods, roots);
@@ -1129,12 +1150,9 @@ export function createContributionContent(options: {
         })),
       }),
     );
-    const listingOutcome = lifecycle.listingOutcome();
-    const listingProblem = listingOutcome.state === "unknown" ? listingOutcome.reason : undefined;
+    const podProblems = globalPodProblems();
     const packageNotices = [
-      ...(listingProblem ? [listingProblem] : []),
-      ...(bootstrapProblem ? [bootstrapProblem] : []),
-      ...listing.unreadable.map((d) => `${d.folder}: ${d.message}`),
+      ...podProblems,
       ...listing.packages.flatMap((p) =>
         p.diagnostics.map((d) => `${p.id}/${d.path}: ${d.message}`),
       ),
@@ -1143,15 +1161,7 @@ export function createContributionContent(options: {
         .filter((p) => p.status !== "active")
         .map((p) => `${p.id}: ${p.status}${p.error ? `: ${p.error}` : ""}`),
     ];
-    const packageStatus = sourceStatus(
-      packageNotices,
-      Boolean(
-        listingProblem ||
-        bootstrapProblem ||
-        listing.unreadable.length ||
-        listing.packages.some((pod) => pod.discoveryFailure),
-      ),
-    );
+    const packageStatus = sourceStatus(packageNotices, podProblems.length > 0);
     const scriptIcons = new Map(
       admitted.flatMap((pod) =>
         pod.contributions
@@ -1159,11 +1169,17 @@ export function createContributionContent(options: {
           .map((row) => [row.key, scriptCapabilityIcon(pod, row)] as const),
       ),
     );
-    return { pods: admitted, packages, scriptIcons, sources: { packages: packageStatus } };
+    return {
+      pods: admitted,
+      podProblems,
+      packages,
+      scriptIcons,
+      sources: { packages: packageStatus },
+    };
   }
   async function build() {
     const userHome = homeRoot();
-    const { pods, ...inventory } = projectInventory();
+    const { pods, podProblems, ...inventory } = projectInventory();
     const stage = ({ sources, ...part }: Partial<CapabilityContent>) => {
       if (snapshot && !stale && !closed)
         publish({ ...snapshot, ...part, sources: { ...snapshot.sources, ...sources } });
@@ -1171,10 +1187,11 @@ export function createContributionContent(options: {
     const [pages, skills] = await Promise.all([
       collectPages(pods, pagesRoots()).then(({ rows, errors }) => {
         const { descriptors, diagnostics } = projectPages(rows);
+        if (!stale && !closed) pageReadErrors = errors;
         const part = {
           pages: pageCapabilityRows(descriptors),
           diagnostics,
-          sources: { pages: sourceStatus(errors, errors.length > 0) },
+          sources: { pages: pageStatus(podProblems, errors) },
         };
         stage(part);
         return { ...part, descriptors };
@@ -1289,20 +1306,18 @@ export function createContributionContent(options: {
         const current = snapshot ?? (await refresh());
         return { rows: current.pages ?? [], status: current.sources?.pages ?? sourceStatus([]) };
       }
-      const errors: string[] = [];
-      const pods = await scopedPackages(pointer).catch((error) => {
-        errors.push(message(error));
-        return [];
-      });
+      const { pods, errors } = await scopedInventory(pointer).catch((error) => ({
+        pods: [],
+        errors: [message(error)],
+      }));
       const result = await collectPages(pods, pointer ? productPagesRoots(pointer) : pagesRoots());
-      errors.push(...result.errors);
       rememberScratchPages(result.rows);
       return {
         rows: pageCapabilityRows(result.rows),
-        status: sourceStatus(errors, errors.length > 0),
+        status: pageStatus(errors, result.errors),
       };
     },
-    scopedPackages,
+    scopedPackages: async (pointer?: string | null) => (await scopedInventory(pointer)).pods,
     member: async (key: string, sha256?: string) => {
       const ref = parseContributionKey(key);
       // The catalog serves its last snapshot. A named Pod read validates its own bytes and every
@@ -1363,6 +1378,21 @@ const sourceStatus = (notices: string[], unknown = false) =>
   unknown
     ? { state: "unknown" as const, reason: notices.join("; ") }
     : { state: "ready" as const, ...(notices.length ? { reason: notices.join("; ") } : {}) };
+
+const pageStatus = (podErrors: string[], pageErrors: string[]) =>
+  sourceStatus([...podErrors, ...pageErrors], podErrors.length + pageErrors.length > 0);
+
+function packageReadProblems(listing: PackageListing): string[] {
+  return [
+    ...listing.unreadable.map(({ folder, message }) => `${folder}: ${message}`),
+    ...listing.packages.flatMap((pod) =>
+      pod.discoveryFailure ? [`${pod.folder}: ${pod.discoveryFailure}`] : [],
+    ),
+    ...(listing.unknownHomes ?? [])
+      .filter((home) => !listing.unreadable.some(({ folder }) => folder === home))
+      .map((home) => `${home}: Pod discovery unavailable`),
+  ];
+}
 
 const signature = (read: () => Promise<unknown>) =>
   Promise.resolve()

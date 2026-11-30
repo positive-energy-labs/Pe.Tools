@@ -513,8 +513,7 @@ it("cached Revit matches and their buttons render within the final keystroke bud
     { html: body },
   );
   try {
-    // An all-actions request starts the slow catalog read on the same scope. The popover
-    // drives the Page's search in Revit-only mode while that independent read is pending.
+    // Start the slow read on the same scope the shipped Page uses for all-actions search.
     const url = new URL("http://catalog.test/pe/capabilities");
     url.search = new URLSearchParams({
       target: key,
@@ -527,10 +526,6 @@ it("cached Revit matches and their buttons render within the final keystroke bud
       .fetch(new Request(url))
       .then((reply) => reply.json())
       .then((value) => (broad = value));
-    window.eval(`{
-      const find = pe.find;
-      pe.find = (words, filters) => find(words, { ...filters, kind: "revit" });
-    }`);
     window.eval(document.querySelector("script:not([src])")!.textContent!);
     const input = document.querySelector<HTMLInputElement>("#cmd")!;
     for (const query of ["wa", "wal", "wall"]) {
@@ -550,6 +545,7 @@ it("cached Revit matches and their buttons render within the final keystroke bud
         }),
       ).toBe(false);
       expect(button?.textContent).toBe("Wall");
+      expect(document.querySelector("#matches pe-do")?.getAttribute("key")).toBe("revit:ID_WALL");
       expect(Date.now() - askedAt).toBeLessThanOrEqual(150);
       await vi.advanceTimersByTimeAsync(250);
     }

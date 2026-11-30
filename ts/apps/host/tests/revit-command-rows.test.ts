@@ -52,6 +52,27 @@ test("shares one read per live target, expires it, and refreshes after reopening
   }
 });
 
+test("eight other attachments cannot evict a cold ribbon read", async () => {
+  const cache = createRevitCommandCache();
+  const gate = Promise.withResolvers<ListData>();
+  const read = vi.fn(() => gate.promise);
+  const held = target("held");
+  const first = loadRevitCommandRows(cache, held, read);
+  await Promise.resolve();
+  expect(read).toHaveBeenCalledTimes(1);
+  const others = Array.from({ length: 8 }, (_, index) =>
+    loadRevitCommandRows(cache, target(String(index)), read),
+  );
+  await Promise.resolve();
+  expect(read).toHaveBeenCalledTimes(9);
+  const repeated = loadRevitCommandRows(cache, held, read);
+  gate.resolve(list(wall));
+  const [result] = await Promise.all([first, repeated, ...others]);
+  expect(result.status).toEqual({ state: "ready" });
+  expect(repeated).toBe(first);
+  expect(read).toHaveBeenCalledTimes(9);
+});
+
 test("projects a searchable ribbon row and serves only the matching bounded icon", async () => {
   const cache = createRevitCommandCache();
   const read = async () =>
@@ -127,7 +148,7 @@ test("an expired list for the same opening answers at once while one refresh run
     expect(await loadRevitCommandRows(cache, target("a"), read)).toBe(first);
     expect(read).toHaveBeenCalledTimes(2);
     next.resolve(list({ ...wall, canPost: false }));
-    await cache.entries.get("a")!.catalog;
+    await cache.flights.get("a")!.catalog;
     const refreshed = await loadRevitCommandRows(cache, target("a"), read);
     expect(refreshed.rows[0]?.availability).not.toEqual({ state: "available" });
     expect(read).toHaveBeenCalledTimes(2);
@@ -154,7 +175,7 @@ test("a failed warm command refresh notifies the observer and serves unknown unt
     vi.advanceTimersByTime(5001);
     expect(await loadRevitCommandRows(cache, opening, read)).toBe(first);
     gate.reject(Error("Command source unreachable"));
-    await cache.entries.get("a")!.catalog;
+    await cache.flights.get("a")!.catalog;
     expect(changed).toHaveBeenCalledExactlyOnceWith("a");
     expect(await loadRevitCommandRows(cache, opening, read)).toMatchObject({
       status: { state: "unknown", reason: "Command source unreachable" },
@@ -163,7 +184,7 @@ test("a failed warm command refresh notifies the observer and serves unknown unt
     expect(read).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(5001);
     await loadRevitCommandRows(cache, opening, read);
-    await cache.entries.get("a")!.catalog;
+    await cache.flights.get("a")!.catalog;
     expect(changed).toHaveBeenCalledTimes(2);
     expect((await loadRevitCommandRows(cache, opening, read)).rows[0]?.title).toBe("Updated wall");
   } finally {
