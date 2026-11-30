@@ -576,7 +576,7 @@ public sealed partial class Palette : ICloseRequestable, ITitleable {
                 "Palette host not set. Use PaletteFactory.Create or call SetParentWindow.");
         }
 
-        if (!this._host.IsEphemeral)
+        if (!this._host.IsEphemeral || action.ExecuteOnUiAsync is not null)
             return actionBinding.ExecuteAsync(action, item);
 
         this.ExecuteDeferred(() => actionBinding.ExecuteAsync(action, item));

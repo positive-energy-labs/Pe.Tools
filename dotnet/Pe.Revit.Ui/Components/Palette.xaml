@@ -4,6 +4,7 @@
                              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
                              xmlns:local="clr-namespace:Pe.Revit.Ui.Components"
                              xmlns:controls="clr-namespace:Pe.Revit.Ui.Controls"
+                             xmlns:converters="clr-namespace:Pe.Revit.Ui.Core.Converters"
                              xmlns:core="clr-namespace:Pe.Revit.Ui.Core"
                              VerticalAlignment="Top">
     <UserControl.Resources>
@@ -199,6 +200,10 @@
                         Grid.Row="4"
                         Background="{ui:ThemeResource CardBackgroundFillColorSecondaryBrush}">
                     <Grid x:Name="StatusBarGrid">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
@@ -247,6 +252,16 @@
                                    ToolTip="Show/Hide Options">
                             <ui:SymbolIcon x:Name="TrayToggleIcon" Symbol="ChevronDown20" FontSize="12" />
                         </ui:Button>
+
+                        <ui:TextBlock Grid.Row="1"
+                                      Grid.ColumnSpan="4"
+                                      Text="{Binding StatusText}"
+                                      ToolTip="{Binding StatusText}"
+                                      AutomationProperties.LiveSetting="Polite"
+                                      Visibility="{Binding StatusText, Converter={x:Static converters:VisibilityConverter.Instance}}"
+                                      TextTrimming="CharacterEllipsis"
+                                      FontSize="11"
+                                      Foreground="{ui:ThemeResource TextFillColorSecondaryBrush}" />
                     </Grid>
                 </Border>
 
