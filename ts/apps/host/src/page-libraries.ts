@@ -15,6 +15,7 @@ import {
 } from "@pe/agent-contracts";
 import { imageMediaType, isPackageMember, type AdmittedPackage } from "./packages.ts";
 import { productPathNames } from "@pe/host-contracts/contracts";
+import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { contentHomes, contentRootsReady, ContentHomeUnavailable } from "./content-roots.ts";
 import { sha256Hex as sha } from "./page-artifacts.ts";
 
@@ -38,6 +39,15 @@ export type PageDescriptor = {
   /** The local folder; host-internal, never a key. */
   directory: string;
 };
+
+/** Links that leave the RPC scope carry enough selection to read the same content homes. */
+export function scopedPageUrl(path: string, scope: HostSessionScope): string {
+  if (!scope.documentKey) return path;
+  const url = new URL(path, "http://page.invalid");
+  url.searchParams.set("target", scope.documentKey);
+  if (scope.bridgeSessionId) url.searchParams.set("session", scope.bridgeSessionId);
+  return url.pathname + url.search + url.hash;
+}
 
 const titleOf = (html: string, slug: string) =>
   /<title>([^<]*)<\/title>/i.exec(html)?.[1]?.trim() || slug;

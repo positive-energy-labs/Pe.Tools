@@ -31,7 +31,7 @@ internal sealed class WebViewPaneHost(ToolbarWebViews owner) : IDockablePaneProv
         this._root.Dispatcher.VerifyAccess();
         ObjectDisposedException.ThrowIf(this._disposed, this);
         if (this._page is null) {
-            this._page = new ToolbarPageView(owner);
+            this._page = new ToolbarPageView(owner, "revit-pane");
             this._root.Children.Add(this._page);
         }
         this._page.Navigate(destination);

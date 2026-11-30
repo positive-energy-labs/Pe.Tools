@@ -120,7 +120,7 @@ export function dynamicCapabilityProvider(sources: CapabilitySources): Capabilit
           rank: 1,
         }),
       ),
-    ...sources.packages.flatMap(packageRows),
+    ...sources.packages.flatMap((pod) => packageRows(pod, sources.scriptIcons)),
     ...sources.skills.map(skillRow),
     ...(sources.pages ?? []),
   ];
@@ -280,7 +280,10 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
   return [read, edit, history];
 }
 
-function packageRows(pod: PackageProjection): Capability[] {
+function packageRows(
+  pod: PackageProjection,
+  icons: CapabilitySources["scriptIcons"],
+): Capability[] {
   if (pod.diagnostics.some((d) => d.severity === "error")) return [];
   return pod.contributions
     .filter((c) => {
@@ -295,7 +298,7 @@ function packageRows(pod: PackageProjection): Capability[] {
       return {
         key: entry.key,
         kind: reference.kind,
-        icon: defaultCapabilityIcon(reference.kind),
+        icon: icons?.get(entry.key) ?? defaultCapabilityIcon(reference.kind),
         title: entry.title,
         description:
           entry.description ||

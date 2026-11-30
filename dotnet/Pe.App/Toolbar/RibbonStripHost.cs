@@ -90,7 +90,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             return;
         }
         if (this._page is null) {
-            this._page = new ToolbarPageView(this._owner);
+            this._page = new ToolbarPageView(this._owner, "revit-strip");
             this._page.WebMessageReceived += this.OnWebMessageReceived;
             layout.Children.Add(this._page);
         }

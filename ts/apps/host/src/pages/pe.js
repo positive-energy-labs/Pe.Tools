@@ -366,10 +366,10 @@
 
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
   const act = async (key, input, expectedDocument, mode) => {
-    const surface = window.chrome?.webview
-      ? window.top === window
-        ? "revit-pane"
-        : "revit-strip"
+    // Native WebViews set the window signal before Page scripts run. Shells can pass ?surface=.
+    const declared = window.__PE_SURFACE__ ?? new URLSearchParams(location.search).get("surface");
+    const surface = ["revit-strip", "revit-pane", "web", "pwa", "tray"].includes(declared)
+      ? declared
       : "web";
     const outcome = await json(
       await sendAct(() =>

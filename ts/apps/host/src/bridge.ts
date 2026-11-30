@@ -58,7 +58,7 @@ import {
   type Lane,
 } from "@pe/host-contracts/contracts";
 
-/** Provenance grants only the Internal leaves the command declares in the catalog. */
+/** Provenance grants only the Internal leaves its owner declares in the catalog. */
 export function commandLeafRefusal(
   operationKey: string,
   command: string | undefined,
@@ -73,7 +73,9 @@ export function commandLeafRefusal(
     )
   )
     return null;
-  const owner = command && linkedCatalog().entries.get(`command:${command}`);
+  const owner =
+    command &&
+    linkedCatalog().entries.get(command.startsWith("route:") ? command : `command:${command}`);
   return owner &&
     owner.uses.some((use) => (typeof use === "string" ? use : use.key) === operationKey)
     ? null

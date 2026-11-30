@@ -83,7 +83,7 @@ import {
   packageDiscoveryTimeoutMs,
   requirePackageAvailable,
 } from "./pod-capture.ts";
-import { activePackages } from "./package-lifecycle.ts";
+import { activePackages, projectPodIds } from "./package-lifecycle.ts";
 import {
   pageDescriptors,
   productPagesRoots,
@@ -502,6 +502,7 @@ export function createPagesHandler(
   journal?: ActionJournal,
   /** Where Page state lives: one folder per slug under the machine state root, never in a home. */
   stored: StateDirectory = stateScope(hostState(), hostState().pages),
+  projectPointer?: string | null,
 ) {
   /** One budget covers listing and lifecycle; a late listing must not start another wait. */
   const pagePackages = async (
@@ -527,6 +528,7 @@ export function createPagesHandler(
       return activePackages(
         listing.packages.filter((pod) => id === undefined || pod.id === id),
         pods,
+        projectPointer ? await projectPodIds(projectPointer) : [],
       );
     };
     try {
@@ -924,8 +926,20 @@ export function createPagesHandler(
       const key = body.data.key.includes(":") ? body.data.key : `op:${body.data.key}`;
       const kind = doCapabilityKindOf(key);
       if (!kind) return problem(400, "Expected a canonical Do key");
-      if ((kind === "tool" || kind === "page") && !expected)
-        return cross(page, slot, false, null, at, "/pe/do", {}, { key, input, surface, id });
+      if ((kind === "tool" || kind === "page") && !expected) {
+        const resolved = slot.kind === "none" ? null : resolveSlot(slot, await live.sessions());
+        const target = resolved?.kind === "resolved" ? resolved.target : undefined;
+        return cross(
+          page,
+          slot,
+          false,
+          null,
+          at,
+          "/pe/do",
+          {},
+          { key, input, surface, id, target },
+        );
+      }
       if (slot.kind === "none") return refused(unboundRefusal(at));
       const sessions = await live.sessions();
       const exact = resolveSlot(slot, sessions, expected);
@@ -1352,7 +1366,30 @@ export const pagesRoute = (
         });
         const resolvePage = async () => {
           const scope = readSessionScope(Object.fromEntries(request.headers));
-          const { pointer } = bridge ? await runSdkBoundary(targetHomes(bridge, scope)) : {};
+          const url = new URL(request.url);
+          // A browser follows the document-scoped Page URL without RPC headers. Its own assets
+          // and Page doors inherit that content scope from the same Page's referrer.
+          const referrer = URL.parse(request.headers.get("referer") ?? "");
+          const pagePath = /^\/pages\/[^/]+/.exec(url.pathname)?.[0];
+          const samePage =
+            referrer?.origin === url.origin &&
+            pagePath &&
+            referrer.pathname.startsWith(`${pagePath}/`);
+          const query = url.searchParams.has("target")
+            ? url.searchParams
+            : samePage
+              ? referrer.searchParams
+              : null;
+          const documentKey = documentKeySchema.safeParse(query?.get("target")).data;
+          const selected =
+            scope.documentKey || !documentKey
+              ? scope
+              : {
+                  ...scope,
+                  documentKey,
+                  bridgeSessionId: scope.bridgeSessionId ?? query?.get("session") ?? undefined,
+                };
+          const { pointer } = bridge ? await runSdkBoundary(targetHomes(bridge, selected)) : {};
           if (root === productPagesRoots || pods === productPodsRoots) {
             await contentRootsReady(pointer);
             if (!contentHomes().some((home) => home.tier === "user")) {
@@ -1369,7 +1406,7 @@ export const pagesRoute = (
           const key = JSON.stringify([roots, podRoots]);
           let pages = handlers.get(key);
           if (!pages) {
-            pages = createPagesHandler(roots, podRoots, live, journal);
+            pages = createPagesHandler(roots, podRoots, live, journal, undefined, pointer);
             handlers.set(key, pages);
           }
           served = pages.observeTarget;

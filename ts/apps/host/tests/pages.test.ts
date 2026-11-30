@@ -1246,6 +1246,7 @@ describe("pages", () => {
       declaration?: string,
       /** The page's `setTimeout`: a test that owns it decides when a wait ends. */
       sleep: typeof setTimeout = setTimeout,
+      embedding?: { signal?: string; search?: string; framed?: boolean },
     ) {
       const { fetch } = await pagesRoot();
       const source = await (await fetch("/pages/pe.js")).text();
@@ -1262,7 +1263,13 @@ describe("pages", () => {
           textContent: declaration,
         });
       const location = new URL("http://127.0.0.1:5180/pages/todo/");
+      location.search = embedding?.search ?? "";
       const window: Record<string, unknown> = { addEventListener: () => {} };
+      if (embedding) {
+        window.chrome = { webview: {} };
+        window.top = embedding.framed ? {} : window;
+        window.__PE_SURFACE__ = embedding.signal;
+      }
       const streams: {
         onmessage?: (message: { data: string }) => void;
         listeners: Map<string, (message: { data: string }) => void>;
@@ -1352,6 +1359,26 @@ describe("pages", () => {
         body,
       };
     }
+    it.each([
+      [{ signal: "revit-strip", framed: false }, "revit-strip"],
+      [{ signal: "revit-pane", framed: true }, "revit-pane"],
+      [{ search: "?surface=revit-pane", framed: false }, "revit-pane"],
+      [{ signal: "revit-palette", framed: true }, "web"],
+      [{ framed: false }, "web"],
+    ])("sends the declared Page surface %j as %s", async (embedding, surface) => {
+      const { pe, sent } = await page(
+        (url) =>
+          url.pathname.endsWith("/act")
+            ? Response.json({ kind: "posted", commandId: "ID_LINE" })
+            : undefined,
+        undefined,
+        undefined,
+        undefined,
+        embedding,
+      );
+      await pe.do!("revit:ID_LINE");
+      expect(sent.find(({ url }) => url.endsWith("/act"))?.body).toMatchObject({ surface });
+    });
     it.each(["MepBoundExceeded", "MepSystemsEmpty"])(
       "W50: native %s words reach the Page banner without HTTP noise",
       async (code) => {

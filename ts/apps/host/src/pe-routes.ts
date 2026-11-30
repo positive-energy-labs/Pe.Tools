@@ -22,13 +22,10 @@ import {
   readingKey,
   recentRows,
   contributionKey,
-  capabilityIconSchema,
-  contributionSourcePath,
   isCanonicalSlug,
   parseContributionKey,
   packageProjectionSchema,
   capabilityFindQuerySchema,
-  defaultCapabilityIcon,
   findCapabilities,
   hostAuthoredRefusal,
   type Capability,
@@ -45,6 +42,7 @@ import { hostDescriptor } from "@pe/host-contracts/host-descriptor";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import { normalizePeError } from "@pe/host-contracts/pe-api";
 import type { RequestIdentity as RequestIdentityKey } from "@pe/host-internal/request-contracts";
+import { RequestIdentity } from "@pe/host-internal/request-identity";
 import { publishPeaSkills } from "@pe/mcps";
 import {
   Demand,
@@ -103,10 +101,13 @@ import {
   captureDirectory,
   capturePackage,
   listPackages,
+  podIconResponse,
   productPodsRoots,
+  scriptCapabilityIcon,
   type AdmittedPackage,
 } from "./packages.ts";
 import {
+  pageCapabilityRows,
   pageDescriptors,
   pageFolderCollisions,
   productPagesRoots,
@@ -114,7 +115,12 @@ import {
 } from "./page-libraries.ts";
 import { PackageDiscoveryExceeded, requirePackageAvailable } from "./pod-capture.ts";
 import { userRoot } from "@pe/host-contracts/product-paths";
-import { graphRouteIds, peMountKind, requirePeMount } from "./command-registry.ts";
+import {
+  graphRouteIds,
+  peMountKind,
+  requireHostMount,
+  requirePeMount,
+} from "./command-registry.ts";
 import { type AgentReportContext, type ReceiptExporter } from "./receipt-export.ts";
 import { AgentSettingsRefusal, type AgentSettingsDoor } from "./engine/agent-settings.ts";
 import { readSessionScope } from "./sdk-session.ts";
@@ -145,7 +151,9 @@ export interface PeRoutesOptions {
   navigation?: NavigationSources;
   turnElementNames?: (request: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
   capabilityCatalog?: { read(scope?: HostSessionScope): Promise<CapabilityCatalog> };
-  capabilityAct?: Pick<CapabilityActPorts, "hostBaseUrl" | "script" | "pages">;
+  capabilityAct?: Pick<CapabilityActPorts, "hostBaseUrl" | "script" | "pages" | "postRevit">;
+  podIconPackages?: (scope: HostSessionScope) => Promise<readonly AdmittedPackage[]>;
+  revitCommandIcon?: (hash: string) => Buffer | null;
   contributionRead?: (key: string, sha256?: string) => unknown;
   observeHostResource?: ResourceObserver;
   /** Wraps every served Reading, Work included, e.g. with the host's document change mark. */
@@ -157,6 +165,7 @@ export interface PeRoutesOptions {
   readGraph?: (request: unknown) => Promise<unknown>;
 }
 export interface PeRouteInvocation {
+  readonly requestId?: string;
   readonly readGraph?: (request: unknown) => Promise<unknown>;
   readonly document?: (key: DocumentKey) => Promise<DocumentRow>;
   readonly observe?: ResourceObserver;
@@ -330,6 +339,26 @@ export function createPeRoutes(options: PeRoutesOptions) {
     const caller = currentCaller();
     const url = new URL(request.url);
     const method = request.method;
+    if (method === "GET" && url.pathname.startsWith("/pe/pod-icons/"))
+      return options.podIconPackages
+        ? podIconResponse(
+            url.pathname,
+            await options.podIconPackages(readSessionScope(Object.fromEntries(request.headers))),
+          )
+        : new Response(null, { status: 404 });
+    if (method === "GET" && url.pathname.startsWith("/pe/revit-command-icons/")) {
+      const hash = /^\/pe\/revit-command-icons\/([a-f0-9]{64})\.png$/.exec(url.pathname)?.[1];
+      const png = hash && options.revitCommandIcon?.(hash);
+      return png
+        ? new Response(Uint8Array.from(png), {
+            headers: {
+              "content-type": "image/png",
+              "cache-control": "private, no-cache",
+              "x-content-type-options": "nosniff",
+            },
+          })
+        : new Response(null, { status: 404 });
+    }
     const declared = matchPeRoute(method, url.pathname);
     if (!declared || declared.route.owner !== "pe") return json({ error: "Unknown Pe route" }, 404);
     const denied = historicalPeRefusal(options.inputs, method, declared.id);
@@ -487,8 +516,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
       return json({ ok });
     }
     if (declared.id === "capabilities.act") {
-      const { capabilityAct, capabilityCatalog } = options;
-      if (!capabilityAct || !capabilityCatalog)
+      const { capabilityAct } = options;
+      if (!capabilityAct)
         return json(actRefusal("capability.unavailable", "The act resolver is unavailable."));
       const parsed = peRoutes["capabilities.act"].body.safeParse(await body());
       if (!parsed.success)
@@ -496,7 +525,8 @@ export function createPeRoutes(options: PeRoutesOptions) {
       return json(
         await actCapability(parsed.data, caller, {
           ...capabilityAct,
-          rows: async (scope) => (await capabilityCatalog.read(scope)).capabilities,
+          postRevit: (id, target, commandId, caller) =>
+            capabilityAct.postRevit(id, target, commandId, caller, invocation.requestId),
           tool: (route) => {
             const builtin = appRouteByKey(route);
             return builtin
@@ -940,33 +970,23 @@ export function createContributionContent(options: {
     bytesBase64: Buffer.from(bytes).toString("base64"),
     sha256,
   });
-  /** A served Page has one row, from its admitted descriptor. */
-  function pageRows(descriptors: readonly PageDescriptor[]): Capability[] {
-    return descriptors
-      .filter((p) => p.key !== null && p.openUrl !== null)
-      .map((p) => {
-        const ref = parseContributionKey(p.key!)!;
-        if (p.pod === null) remember(p.key!, memberValue(p.entry.bytes, p.entry.sha256));
-        return {
-          key: p.key!,
-          kind: "page",
-          icon:
-            capabilityIconSchema.safeParse((p as PageDescriptor & { icon?: unknown }).icon).data ??
-            defaultCapabilityIcon("page"),
-          title: p.title,
-          description: "Page shared state and binding.",
-          needs: "nothing",
-          effect: "query",
-          mutates: false,
-          principal: ["human", "pea", "page", "external-mcp"],
-          input: {},
-          source: "pages",
-          rank: 1,
-          package: { id: ref.packageId, path: contributionSourcePath(ref), sha256: p.entry.sha256 },
-          projection: { pane: "page" },
-        };
-      });
-  }
+  const rememberScratchPages = (pages: readonly PageDescriptor[]) => {
+    for (const page of pages)
+      if (page.pod === null && page.key && page.openUrl)
+        remember(page.key, memberValue(page.entry.bytes, page.entry.sha256));
+  };
+  const scopedPackages = async (pointer?: string | null) => {
+    await contentRootsReady(pointer);
+    await lifecycle.ready;
+    if (!pointer) return lifecycle.packages();
+    const roots = productPodsRoots(pointer);
+    return activePackages(
+      (await (options.packages ?? listPackages)({ podsRoots: roots })).packages,
+      roots,
+      await projectPodIds(pointer),
+      lifecycle,
+    );
+  };
   async function build(): Promise<CapabilityContent> {
     const userHome = homeRoot();
     if (!userHome) throw new ContentHomeUnavailable();
@@ -1080,11 +1100,19 @@ export function createContributionContent(options: {
         sha256: entry.sha256,
       });
     }
-    const pages = pageRows(descriptors);
+    rememberScratchPages(descriptors);
+    const scriptIcons = new Map(
+      admitted.flatMap((pod) =>
+        pod.contributions
+          .filter((row) => row.kind === "script" && row.icon)
+          .map((row) => [row.key, scriptCapabilityIcon(pod, row)] as const),
+      ),
+    );
     return {
       packages,
       skills: publication.skills,
-      pages,
+      pages: pageCapabilityRows(descriptors),
+      scriptIcons,
       diagnostics,
       // Pod problems answer for `packages`; only the skill publication's own notices answer for `skills`.
       sourceDiagnostics: {
@@ -1128,22 +1156,14 @@ export function createContributionContent(options: {
     },
     /** Fresh Page descriptors use exactly the homes visible from the selected target. */
     pages: async (pointer?: string | null) => {
-      await contentRootsReady(pointer);
-      await lifecycle.ready;
-      const scoped = pointer ? productPodsRoots(pointer) : null;
-      const pods = scoped
-        ? await activePackages(
-            (await (options.packages ?? listPackages)({ podsRoots: scoped })).packages,
-            scoped,
-            await projectPodIds(pointer),
-            lifecycle,
-          )
-        : lifecycle.packages();
+      const pods = await scopedPackages(pointer);
       const descriptors = options.pages
         ? await options.pages(pods)
         : await pageDescriptors(pods, pointer ? productPagesRoots(pointer) : pagesRoots());
-      return pageRows(descriptors);
+      rememberScratchPages(descriptors);
+      return pageCapabilityRows(descriptors);
     },
+    scopedPackages,
     member: async (key: string, sha256?: string) => {
       const ref = parseContributionKey(key);
       // The catalog is a 30 s projection. A named Pod read validates its own bytes and every
@@ -1320,7 +1340,12 @@ export const peOwnerHandler =
     const ports = await invocation?.(context, request, routes.observe);
     let result: { response: Response } | { error: unknown };
     try {
-      result = { response: await routes.fetch(request, ports) };
+      result = {
+        response: await routes.fetch(request, {
+          ...ports,
+          requestId: Context.get(context, RequestIdentity).requestId,
+        }),
+      };
     } catch (error) {
       result = { error };
     }
@@ -1328,6 +1353,21 @@ export const peOwnerHandler =
     if ("error" in result) throw result.error;
     return result.response;
   };
+
+export const addCapabilityIconRoutes = (
+  router: HttpRouter.HttpRouter,
+  routes: ReturnType<typeof createPeRoutes>,
+) =>
+  Effect.gen(function* () {
+    for (const path of ["/pe/pod-icons/*", "/pe/revit-command-icons/:asset"] as const) {
+      const mount = requireHostMount("GET", path, "File");
+      yield* router.add(
+        mount.method,
+        mount.path,
+        HttpEffect.fromWebHandler((request) => routes.fetch(request)),
+      );
+    }
+  });
 
 export const peCoreRoutes = (
   routes: ReturnType<typeof createPeRoutes>,

@@ -116,6 +116,8 @@ function localMounts() {
     { method: "*", path: "/pages/*", kind: "File" },
     { method: "GET", path: "/captures/*", kind: "File" },
     { method: "GET", path: "/captures/:asset", kind: "File" },
+    { method: "GET", path: "/pe/pod-icons/*", kind: "File" },
+    { method: "GET", path: "/pe/revit-command-icons/:asset", kind: "File" },
     { method: "GET", path: "/instances/readings", kind: "Reading" },
     { method: "GET", path: BRIDGE_PATH, kind: "Act" },
     { method: "GET", path: "/schemas/settings/*", kind: "Reading" },
@@ -406,7 +408,7 @@ export function commandRegistry(
     if (!isAnyOperationKey(key)) throw Error(`Undeclared host command '${key}'`);
     return (implementations[key] = complete(
       gatewayExecutor(key, bridge, local, deps.pictures!, deps.sdk),
-      key,
+      key === "revit.apply.command.execute" ? "route:capabilities.act" : key,
     ));
   };
 }
