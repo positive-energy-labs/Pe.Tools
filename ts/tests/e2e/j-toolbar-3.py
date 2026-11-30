@@ -2,7 +2,7 @@
 
 import json
 from pathlib import Path
-from toolbar_journey import accept, main, press_renderer, renderer_controls, require, until
+from toolbar_journey import accept, main, require, until
 
 
 def fixture(j):
@@ -35,28 +35,38 @@ def live(j):
             "Host PE_TOOLS_SHARED_ROOT must be two folders beneath the isolated acceptance run")
     assert [p.relative_to(fixture_root).as_posix() for p in folders] == j.config["portablePaths"]
     probe = j.browser("probe")
-    require(j.config["probe"].get("webview", False) is False
-            and j.config["project"].get("webview", False) is True,
-            "Folder acts must use the controlled Revit strip; bind the probe in the owned browser")
+    require(not j.config["probe"].get("webview", False),
+            "Bind the independent model readback Page in the owned browser")
     prior = read_pointer(probe)
     assert prior is None, prior
-    chooser = j.config["chooser"]
-    gear = j.config["gear"]
+    chooser = "Choose this project's folder"
+    gear = "Project toolbar settings"
+    with native.foreground():
+        native.press("PE TOOLS", kind="ControlType.TabItem")
     for i, folder in enumerate(folders):
-        page = j.browser("project")
-        if i:
-            press_renderer(native, page, gear)
-        press_renderer(native, page, chooser)
-        # Folder choice is an enabled visible control. Folder locations are seeded before setup.
-        press_renderer(native, page, j.config["folderChoices"][i])
-        until(lambda: renderer_controls(native, page, gear)
-              and not renderer_controls(native, page, chooser), "chooser to collapse to the gear")
-        marker = json.loads((folder / "Pe.Tools" / "pe-home.json").read_text(encoding="utf-8-sig"))
+        with native.foreground():
+            if i:
+                native.press(gear, kind="ControlType.Button", renderer=True)
+                native.press("Change project folder", kind="ControlType.MenuItem", renderer=True)
+            else:
+                native.press(chooser, kind="ControlType.Button", renderer=True)
+            dialog = until(lambda: native.window(j.config["folderDialog"]), "Revit folder dialog")
+            assert native.owned() == dialog
+            native.press(j.config["folderInput"], dialog, "ControlType.Edit")
+            native.keys(["Control+A"])
+            native.type_text(str(folder))
+            native.press(j.config["folderAccept"], dialog, "ControlType.Button")
+            until(lambda: not native.window(j.config["folderDialog"]), "folder dialog closes")
+        until(lambda: native.controls(gear) and not native.controls(chooser),
+              "chooser collapses to the Project gear")
+        marker_file = folder / "Pe.Tools" / "pe-home.json"
+        until(marker_file.exists, "project marker file")
+        marker = json.loads(marker_file.read_text(encoding="utf-8-sig"))
         assert marker == {"tier": "project"}, marker
         pointer = read_pointer(probe)
         expected = j.config["portablePaths"][i]
         assert pointer == expected and folder.as_posix().endswith("/" + expected), pointer
-        j.save(f"project-{i + 1}", {"pointer": pointer, "marker": str(folder / "Pe.Tools" / "pe-home.json")})
+        j.save(f"project-{i + 1}", {"pointer": pointer, "marker": str(marker_file)})
 
 
 if __name__ == "__main__":

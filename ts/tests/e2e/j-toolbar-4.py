@@ -139,15 +139,20 @@ def native_post(j, native, matches, readback):
         observed = search(j, native, palette, title, j.config["paletteQueries"]["revit"])
         j.save("palette-revit", observed)
         refused = f'prefix:{view_check["refusal"]}'
-        until(lambda: native.controls(refused, palette), "initial unavailable Revit action")
+        assert not native.controls(refused, palette), "A prior command refusal is still visible"
+        assert not native.window(j.config["postedDialog"])
+        native.press(title, palette)
+        native.keys(["Enter"])
+        refusal = until(lambda: native.controls(refused, palette), "live refusal from native Do")
+        assert not native.window(j.config["postedDialog"]), "Unavailable command still opened"
+        j.save("native-post-refusal", refusal)
         native.press(view_check["toTab"], kind="ControlType.TabItem")
         assert native.window(j.config["paletteWindow"]) == palette, "Palette closed during view switch"
         after = read_model(readback)
         assert after["opening"] == before["opening"] and after["view"] == view_check["toView"], after
         native.activate(palette)
         assert native.owned() == palette
-        until(lambda: native.controls(title, palette) and not native.controls(refused, palette),
-              "same palette refreshes Revit command availability")
+        until(lambda: native.controls(title, palette), "command remains in the same palette")
         j.save("same-opening-view-switch", {"before": before, "after": after, "palette": palette})
         native.press(title, palette)
         native.keys(["Enter"])
