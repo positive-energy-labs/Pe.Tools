@@ -174,6 +174,9 @@ export function writeTerminalContext(serviceName: string) {
   };
 }
 
+/** What a sandboxed document's requests carry as `Origin`: a Page's, since every Page is sandboxed. */
+export const OPAQUE_ORIGIN = "null";
+
 /** The write door of a page key: the inverse of `pageKeyOf`. */
 export const pageActDoor = (page: string) => {
   const ref = parseContributionKey(page);
@@ -186,7 +189,9 @@ export const pageActDoor = (page: string) => {
 /**
  * Mint the caller from the transport. A token wins and must be one this host minted; a browser
  * may never present one. A browser needs a host-minted, transport-bound HttpOnly cookie.
- * Page Referers still act as Pages; a missing Referer is anonymous.
+ * Page Referers still act as Pages; a missing Referer is anonymous. A request from an opaque
+ * origin is never the person (ADR 0062): every Page document is served sandboxed, so that is
+ * what a Page's request carries, whatever Referer it names.
  */
 export function callerOf(
   principal: RequestPrincipal,
@@ -227,6 +232,7 @@ export function callerOf(
     const page = slug ? pageKeyOf(decodeURIComponent(slug)) : null;
     return page ? { caller: { kind: "page", page } } : anonymous;
   }
+  if (headers.origin === OPAQUE_ORIGIN) return anonymous;
   const cookie = browserCookiePair(headers)?.slice(BROWSER_CONTEXT_COOKIE.length + 1);
   const minted = cookie ? browserContexts.get(cookie) : undefined;
   return minted?.transport === transportKey(principal) ? { caller: minted.caller } : anonymous;

@@ -174,8 +174,27 @@
     note.textContent = message;
     note.hidden = !message;
   };
-  /** The host's refusal, word for word; one banner, the latest refusal. */
-  const banner = (message) => line("pe-refusal", "alert", "#7f1d1d", message);
+  /**
+   * The host's refusal, word for word; the latest one. Framed in the app (ADR 0062, the Page frame
+   * contract), the Page posts it to the app, which shows it beside the Page's document; standing
+   * alone, it draws one banner across the top. The Page has an opaque origin, so the post names none.
+   */
+  const framed = typeof window !== "undefined" && !!window.parent && window.parent !== window;
+  const banner = (message, refusal) => {
+    if (!framed) return line("pe-refusal", "alert", "#7f1d1d", message);
+    if (!message) return;
+    window.parent.postMessage(
+      {
+        pe: "page",
+        kind: "refusal",
+        code: refusal?.code ?? "page.refused",
+        door: refusal?.door ?? location.pathname,
+        reason: message,
+        ...(refusal?.remedy ? { remedy: refusal.remedy } : {}),
+      },
+      "*",
+    );
+  };
   /**
    * Reads retry transport failures and Pod discovery that outlasts its budget (503 with the code
    * `pod.discovery.exceeded`). A lost connection is not a final reading.
@@ -269,7 +288,7 @@
         refusal: j.refusal || null,
         resolution: j.resolution || null,
       });
-      banner(m);
+      banner(m, j.refusal || null);
     }
     throw error;
   };

@@ -429,6 +429,19 @@ export class PageState {
   }
 }
 
+/**
+ * Every Page file is served sandboxed (ADR 0062): a Page document gets an opaque origin wherever it
+ * loads, so the browser never sends it the person's cookie and it cannot script the app. Its
+ * requests to the host are then cross-origin, so they keep their full Referer for the host to name
+ * the Page. Same-origin Pages were not a boundary (ADR 0017 rule 7); with held acts the only gate
+ * left, a Page that could pass as the person could release one, so now they are.
+ */
+const PAGE_ISOLATION = {
+  "content-security-policy":
+    "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads; frame-ancestors 'self'",
+  "referrer-policy": "no-referrer-when-downgrade",
+} as const;
+
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const problem = (status: number, message: string) => json({ error: message, message }, status);
 /** A door refusal, the shape `/actions` answers: 403, named, never dispatched. */
@@ -600,6 +613,7 @@ export function createPagesHandler(
         headers: {
           "content-type": PAGE_MEDIA[extname(path).toLowerCase()] ?? "application/octet-stream",
           "cache-control": "no-cache",
+          ...PAGE_ISOLATION,
         },
       });
     } catch (error) {

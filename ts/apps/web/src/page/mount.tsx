@@ -67,6 +67,9 @@ export function PageFrame({
         ref={frame}
         className="size-full flex-1 border-0"
         title={`Page ${slug}`}
+        // The host serves the Page sandboxed; the frame keeps it so across the Page's own
+        // navigations (ADR 0062). No allow-same-origin: a Page is never the person.
+        sandbox="allow-scripts allow-forms allow-popups allow-modals allow-downloads"
         src={src}
       />
     </>

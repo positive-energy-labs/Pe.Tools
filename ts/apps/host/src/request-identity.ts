@@ -33,6 +33,7 @@ import {
   browserContextHeaders,
   exchangeT3Context,
   mintBrowserContext,
+  OPAQUE_ORIGIN,
   REFUSAL_HEADER,
   type RoutePermission,
 } from "./control.ts";
@@ -66,6 +67,22 @@ export interface IdentityOptions {
     read(): Promise<MachineShare>;
     observe(result: IdentityResult, path: string, from: string): void;
   };
+}
+
+/**
+ * A sandboxed Page of this host (ADR 0062): an opaque origin whose Referer is a Page on one of this
+ * host's own origins. Any other opaque origin is another site's sandbox. Its caller is the Page
+ * or anonymous, never the person (`callerOf`).
+ */
+function ownPage(
+  headers: Readonly<Record<string, string | undefined>>,
+  origins: readonly string[],
+) {
+  if (headers.origin !== OPAQUE_ORIGIN || !headers.referer) return false;
+  const referer = URL.parse(headers.referer);
+  return (
+    !!referer && origins.includes(referer.origin) && /^\/pages\/[^/]+\//.test(referer.pathname)
+  );
 }
 
 /** Only URL authority normalization is allowed; no credentials, path, or forwarded-host fallback. */
@@ -165,7 +182,13 @@ export async function readRequestIdentity(
       ? refuse("identity.forged-proxy", "Proxy identity is not accepted on the local authority.")
       : origin !== undefined &&
           origin !== `http://127.0.0.1:${options.port()}` &&
-          origin !== options.frontendOrigin
+          origin !== options.frontendOrigin &&
+          !ownPage(
+            headers,
+            [`http://127.0.0.1:${options.port()}`, options.frontendOrigin].filter(
+              (one): one is string => one !== undefined,
+            ),
+          )
         ? refuse("identity.origin", "Origin is not this host or its recorded checkout frontend.")
         : { principal: { kind: "local" }, headers: origin ? { origin } : {}, caller: anonymous };
   } else {
@@ -179,7 +202,7 @@ export async function readRequestIdentity(
             "identity.host",
             "Host is neither canonical loopback nor the verified sharing authority.",
           )
-        : origin !== undefined && origin !== shared.origin
+        : origin !== undefined && origin !== shared.origin && !ownPage(headers, [shared.origin])
           ? refuse("identity.origin", "Origin is not the verified sharing origin.")
           : !login
             ? refuse(
@@ -289,6 +312,7 @@ export async function readRequestIdentity(
         : callerOf(result.principal, headers);
     if (
       device?.audience === "browser" &&
+      headers.origin !== OPAQUE_ORIGIN &&
       "caller" in minted &&
       (minted.caller.kind === "anonymous" || minted.caller.kind === "human")
     )
@@ -392,6 +416,13 @@ function countRefusal(telemetry: ReceiptExporter | undefined, code: string) {
   else recordHostFact(fact);
 }
 
+/** What a sandboxed Page may read across its opaque origin: never with credentials. */
+const pageCors = {
+  "access-control-allow-origin": OPAQUE_ORIGIN,
+  "access-control-expose-headers": "*",
+  vary: "origin",
+} as const;
+
 /** A global router middleware also covers unmatched/static requests and WebSocket upgrades. */
 export type IdentityLayerOptions = Omit<IdentityOptions, "frontendOrigin"> & {
   /** Read on each request's fiber: the dev frontend's URL settles after the layer is built. */
@@ -405,6 +436,23 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
     (handler) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
+        // A sandboxed Page's request is cross-origin (ADR 0062). Its preflight grants nothing: the
+        // request itself is admitted below, and only as the Page or anonymous. No credentials are
+        // allowed, so the wildcards hold.
+        if (
+          request.method === "OPTIONS" &&
+          request.headers.origin === OPAQUE_ORIGIN &&
+          request.headers["access-control-request-method"]
+        )
+          return HttpServerResponse.empty({
+            status: 204,
+            headers: {
+              ...pageCors,
+              "access-control-allow-methods": "*",
+              "access-control-allow-headers": "*",
+              "access-control-max-age": "600",
+            },
+          });
         let serviceAuthorized = false;
         if (
           request.method === "POST" &&
@@ -535,9 +583,14 @@ export const requestIdentityLayer = (options: IdentityLayerOptions) =>
               "content-security-policy",
               "frame-ancestors 'self'",
             );
+        // An admitted opaque origin is one of this host's Pages: it may read the answer it was given.
+        const shared =
+          request.headers.origin === OPAQUE_ORIGIN
+            ? HttpServerResponse.setHeaders(framed, pageCors)
+            : framed;
         return identity.setCookie
-          ? HttpServerResponse.setHeader(framed, "set-cookie", identity.setCookie)
-          : framed;
+          ? HttpServerResponse.setHeader(shared, "set-cookie", identity.setCookie)
+          : shared;
       }).pipe(
         // Node socket closure must interrupt the handler or its Promise adapter.
         Effect.interruptible,
