@@ -6,12 +6,13 @@ import {
   nativePrincipals,
   admittedRouteEntries,
   routeAddress,
-  routeFacingSchema,
   settingsRouteState,
   viewRoutes,
   ROUTE_DIRECTORY,
   agentFields,
   parseContributionKey,
+  routeOpenKey,
+  isDoToolRoute,
   type Capability,
   type RouteStateSpec,
   type PackageProjection,
@@ -50,28 +51,58 @@ export function podCapabilities(): Capability[] {
 
 /** The runtime provider for packages, skills, Pages, route Work docs and leased views. */
 export function dynamicCapabilityProvider(sources: CapabilitySources): Capability[] {
+  const admitted = sources.admittedRoutes?.() ?? [];
   return [
     ...podCapabilities(),
     // V3: every admitted route's Work is a Pea door, builtin or Pod; a builtin registration already listed is not repeated.
     ...[
       ...sources.routes,
-      ...(sources.admittedRoutes?.() ?? []).flatMap((view) =>
+      ...admitted.flatMap((view) =>
         view.work && !sources.routes.some((spec) => spec.route === view.work!.route)
           ? [view.work]
           : [],
       ),
     ].flatMap(routeRows),
-    ...viewRoutes(sources.admittedRoutes?.() ?? []).flatMap(routeViewRows),
-    ...[
-      ...new Set([
-        ...ROUTE_DIRECTORY.map((row) => row.key),
-        ...(sources.admittedRoutes?.() ?? []).map((row) => row.key),
-      ]),
-    ]
+    ...viewRoutes(admitted).flatMap(routeViewRows),
+    ...ROUTE_DIRECTORY.filter(isDoToolRoute).map(
+      (route): Capability => ({
+        key: routeOpenKey(route.key),
+        kind: "tool",
+        icon: { glyph: route.iconKey },
+        title: route.title,
+        description: route.description,
+        needs: "nothing",
+        effect: "command",
+        mutates: false,
+        principal: ["human", "pea", "page"],
+        input: {},
+        source: "route directory",
+        rank: 1,
+      }),
+    ),
+    ...admitted
+      .filter((route) => !ROUTE_DIRECTORY.some((builtin) => builtin.key === route.key))
+      .map(
+        (route): Capability => ({
+          key: routeOpenKey(route.key),
+          kind: "tool",
+          icon: defaultCapabilityIcon("tool"),
+          title: route.title,
+          description: `Open ${route.title}.`,
+          needs: "nothing",
+          effect: "command",
+          mutates: false,
+          principal: ["human", "pea", "page"],
+          input: {},
+          source: "route registration",
+          rank: 1,
+        }),
+      ),
+    ...[...new Set([...ROUTE_DIRECTORY.map((row) => row.key), ...admitted.map((row) => row.key)])]
       .filter(
         (key) =>
           !sources.routes.some((route) => route.route === key) &&
-          !(sources.admittedRoutes?.() ?? []).some((row) => row.work?.route === key),
+          !admitted.some((row) => row.work?.route === key),
       )
       .map(
         (key): Capability => ({
@@ -153,7 +184,7 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
       kind: "route-command",
       icon: defaultCapabilityIcon("route-command"),
       title: `${title} visible view`,
-      description: `Read the ${title} page associated with this conversation in the person's browser: its keys (${keys.join(", ")}; settable: ${sets.join(", ")}) with their current values, the identity of what is shown, and the facts it derives. ${policy} Returns instance, mountEpoch, and revision for ${`route:${route}.set-view`}. If two panes are open, pass an instance from the ambiguity result. No Revit read.`,
+      description: `Read the ${title} page associated with this conversation in the person's browser: its keys (${keys.join(", ")}; settable: ${sets.join(", ")}) with their current values, the identity of what is shown, and the facts it derives. ${policy} Returns instance, mountEpoch, and revision for ${`route:${route}.view.edit`}. If two panes are open, pass an instance from the ambiguity result. No Revit read.`,
       finds: [lower, "visible", "page", ...finds],
       needs: "nothing",
       effect: "query",
@@ -164,35 +195,24 @@ function routeViewRows({ key: route, title, fields: admitted, builtin }: ViewRou
       rank: 2,
     },
     {
-      key: `route:${route}.set-view`,
+      key: `route:${route}.view.edit`,
       kind: "route-command",
       icon: defaultCapabilityIcon("route-command"),
       title: `Set ${title} visible view`,
-      description: `${policy} For a mounted view, read route:${route}.view first, then pass its instance, mountEpoch, and revision. To explicitly open this tool in the browser showing this conversation, omit all three; the call waits for that command's rendered view and uses its revision, or returns applied: false if none mounts. With facing (tutorial or settings) the open shows the tool's Tutorial or its settings in front of it; facing alone sets nothing and returns the opened view. Browser Places and saved Work remain independent of the conversation. Pass a nonempty subset of ${sets.join(", ")}${words ? ` or ${Object.keys(words.shape).join(", ")}` : ""}. The browser acknowledges an applied render before this returns.`,
+      description: `${policy} Read route:${route}.view first and pass its instance, mountEpoch, and revision. Pass a nonempty subset of ${sets.join(", ")}${words ? ` or ${Object.keys(words.shape).join(", ")}` : ""}. The browser acknowledges the edited view.`,
       finds: [lower, "filter", "visible", "page", ...finds],
       needs: "nothing",
       effect: "command",
       mutates: true,
       principal: capabilityPrincipals(true),
       input: z.toJSONSchema(
-        z.union([
-          z.object({
-            instance: z.uuid(),
-            mountEpoch: z.uuid(),
-            revision: z.number().int().nonnegative(),
-            facing: z.never().optional(),
-            ...fields.partial().shape,
-            ...words?.partial().shape,
-          }),
-          z.object({
-            instance: z.never().optional(),
-            mountEpoch: z.never().optional(),
-            revision: z.never().optional(),
-            facing: routeFacingSchema.optional(),
-            ...fields.partial().shape,
-            ...words?.partial().shape,
-          }),
-        ]),
+        z.object({
+          instance: z.uuid(),
+          mountEpoch: z.uuid(),
+          revision: z.number().int().nonnegative(),
+          ...fields.partial().shape,
+          ...words?.partial().shape,
+        }),
       ) as Record<string, unknown>,
       source: "browser Page",
       rank: 2,
@@ -263,7 +283,10 @@ function routeRows(spec: RouteStateSpec<z.ZodType>): Capability[] {
 function packageRows(pod: PackageProjection): Capability[] {
   if (pod.diagnostics.some((d) => d.severity === "error")) return [];
   return pod.contributions
-    .filter((c) => parseContributionKey(c.key)?.kind !== "skill")
+    .filter((c) => {
+      const kind = parseContributionKey(c.key)?.kind;
+      return kind === "script" || kind === "member";
+    })
     .map((entry) => {
       const reference = parseContributionKey(entry.key)!;
       const member = pod.members.find((m) => m.path === entry.sourcePath)!;
@@ -308,10 +331,6 @@ const podInputSchema = z.toJSONSchema(
       .record(z.string(), z.unknown())
       .optional()
       .describe('What the script reads with Arg<T>("name"): one JSON object, at most 256 KiB.'),
-    permissionMode: z
-      .enum(["ReadOnly", "WriteTransaction", "NoTransaction"])
-      .optional()
-      .describe("Defaults to the row's mode when pod.json declares one, else ReadOnly."),
     timeoutSeconds: z.number().int().min(1).max(3600).optional(),
   }),
 ) as Record<string, unknown>;

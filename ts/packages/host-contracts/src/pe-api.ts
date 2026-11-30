@@ -543,6 +543,15 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       "pe",
       "caller",
     ),
+    "capabilities.opened": route(
+      "POST",
+      "/pe/do/opened",
+      z.strictObject({ commandId: z.uuid(), thread: z.string().min(1) }),
+      ok,
+      "human",
+      "pe",
+      "human",
+    ),
     "contributions.read": route("GET", "/pe/contributions", none, object, "read", "pe", "read"),
     "family.spec": route(
       "GET",
@@ -801,6 +810,11 @@ export function peRouteTable<S extends PeApiSchemas>(schemas: S) {
       z.strictObject({
         key: z.string().min(1),
         input: z.unknown().optional(),
+        mode: z.enum(["safe", "full"]).optional(),
+        surface: z
+          .enum(["web", "pwa", "tray", "revit-strip", "revit-pane", "revit-palette"])
+          .optional(),
+        id: z.uuid().optional(),
         expectedDocument: (
           schemas.documentActTargetSchema as S["documentActTargetSchema"]
         ).optional(),

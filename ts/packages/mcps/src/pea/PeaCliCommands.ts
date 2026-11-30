@@ -1,17 +1,14 @@
 import { contextFetch } from "@pe/runtime/context";
 import { isPeRouteId, createPeClient } from "./product-catalog.generated.ts";
-import {
-  readCapabilityIntent,
-  resolveDocumentScope,
-  runCapability,
-  type AdmissionContext,
-} from "../shared/admission.ts";
+import { resolveDocumentScope, type AdmissionContext } from "../shared/admission.ts";
 import { define } from "gunshi";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { HostLogTarget, type HostOpResponse } from "@pe/host-contracts/operation-types";
 import {
   capabilityKindSchema,
+  capabilityActRequestSchema,
+  doCapabilityKindOf,
   capabilityNeedsSchema,
   findCapabilities,
   mentionOf,
@@ -236,15 +233,11 @@ export class PeaCliCommands {
           type: "string",
           description: "Path to a JSON request object. Cannot be combined with --request.",
         },
-        verbosity: {
-          type: "string",
-          description: "Output size: compact, hints, or full.",
-          default: "compact",
-        },
+        mode: { type: "string", description: "Script mode: safe or full." },
       },
       toKebab: true,
       run: async (ctx) => {
-        const key = firstNonBlank(ctx.values.key)?.replace(/^op:/, "");
+        const key = firstNonBlank(ctx.values.key);
         if (!key) throw new Error("Provide --key <operation.key>.");
         const request = parseOptionalJson(ctx.values.request, ctx.values.requestFile);
         const context: AdmissionContext = {
@@ -262,33 +255,21 @@ export class PeaCliCommands {
           } else console.log(JSON.stringify(result, null, 2));
           return;
         }
-        if (context.actionId) {
-          console.log(
-            JSON.stringify(
-              await runCapability(key, (request ?? {}) as Record<string, unknown>, context),
-              null,
-              2,
-            ),
-          );
-          return;
-        }
-        const intent = await readCapabilityIntent(key, context);
-        if (intent.door === "call" && !intent.mutates) {
-          // Operation reads keep `/call`'s enriched result, so --verbosity still means something.
-          const result = await new HostRpcCaller({
-            hostBaseUrl: context.hostBaseUrl,
-            documentKey: context.documentKey,
-            bridgeSessionId:
-              context.bridgeSessionId ?? (context.documentKey ? undefined : intent.session),
-          }).callOperation(key, request, parseOperationVerbosity(ctx.values.verbosity));
-          console.log(JSON.stringify(result, null, 2));
-          return;
-        }
-        const result = await runCapability(
-          key,
-          (request ?? {}) as Record<string, unknown>,
-          context,
-          intent,
+        const doKey = doCapabilityKindOf(key) ? key : `op:${key}`;
+        const body = capabilityActRequestSchema.parse({
+          key: doKey,
+          input: request,
+          mode: ctx.values.mode,
+          id: context.actionId,
+          target: context.documentKey
+            ? { kind: "document", key: context.documentKey, session: context.bridgeSessionId }
+            : context.bridgeSessionId
+              ? { kind: "session", session: context.bridgeSessionId }
+              : undefined,
+        });
+        const result = await createPeClient(context.hostBaseUrl, contextFetch).call(
+          "capabilities.act",
+          { body },
         );
         console.log(JSON.stringify(result, null, 2));
       },
@@ -646,19 +627,6 @@ function writeScriptPodList(result: PodList) {
       console.error(`  ${diagnostic.severity} ${diagnostic.path}: ${diagnostic.message}`);
   }
   if (!result.pods.length) console.log("(no pods found — run `pea script bootstrap`)");
-}
-
-function parseOperationVerbosity(value: unknown): "compact" | "hints" | "full" {
-  switch (asOptionalString(value) ?? "compact") {
-    case "compact":
-      return "compact";
-    case "hints":
-      return "hints";
-    case "full":
-      return "full";
-    default:
-      throw new Error("Unknown verbosity. Expected compact, hints, or full.");
-  }
 }
 
 function parseLogTarget(target: unknown): HostLogTarget {

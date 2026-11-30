@@ -22,6 +22,8 @@ import {
   readingKey,
   recentRows,
   contributionKey,
+  capabilityIconSchema,
+  contributionSourcePath,
   isCanonicalSlug,
   parseContributionKey,
   packageProjectionSchema,
@@ -60,6 +62,8 @@ import { Context, Effect, Layer, Schema } from "effect";
 import { agentSettingsActSchema } from "@pe/agent-contracts/agent-settings";
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import { settleOnce } from "@pe/runtime/obligation";
 import { scriptSourceRevision } from "@pe/host-contracts/script-revision";
 import { unwatchFile, watchFile } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -75,6 +79,14 @@ import {
   workAuthorOf,
   workActorOf,
 } from "./control.ts";
+import { actCapability, actRefusal, type CapabilityActPorts } from "./capability-act.ts";
+import {
+  appRouteByKey,
+  builtinViewRoute,
+  isDoToolRoute,
+  routeAddress,
+  routeFacingSchema,
+} from "@pe/agent-contracts";
 import { familySpecAsset } from "./family-spec.ts";
 import { resolveHostVersion } from "./host-lifecycle.ts";
 import { hostOwnership, hostState } from "./host-ownership.ts";
@@ -86,18 +98,18 @@ import { readThreadWork, resumeWork, type NavigationSources } from "./navigation
 import type { ActionJournal } from "./action-journal.ts";
 import { hostTimeline, timelineReceipts } from "./reads/work-timeline.ts";
 import type { TimelineReceipts } from "@pe/runtime";
-import { activePackages, createPackageLifecycle } from "./package-lifecycle.ts";
+import { activePackages, createPackageLifecycle, projectPodIds } from "./package-lifecycle.ts";
 import {
   captureDirectory,
   capturePackage,
   listPackages,
+  productPodsRoots,
   type AdmittedPackage,
 } from "./packages.ts";
 import {
   pageDescriptors,
   pageFolderCollisions,
   productPagesRoots,
-  scratchPageDescriptors,
   type PageDescriptor,
 } from "./page-libraries.ts";
 import { PackageDiscoveryExceeded, requirePackageAvailable } from "./pod-capture.ts";
@@ -133,6 +145,7 @@ export interface PeRoutesOptions {
   navigation?: NavigationSources;
   turnElementNames?: (request: TurnElementNamesRequest) => Promise<TurnElementNamesObservation>;
   capabilityCatalog?: { read(scope?: HostSessionScope): Promise<CapabilityCatalog> };
+  capabilityAct?: Pick<CapabilityActPorts, "hostBaseUrl" | "script" | "pages">;
   contributionRead?: (key: string, sha256?: string) => unknown;
   observeHostResource?: ResourceObserver;
   /** Wraps every served Reading, Work included, e.g. with the host's document change mark. */
@@ -211,6 +224,7 @@ export function createPeRoutes(options: PeRoutesOptions) {
       publicationActor: () => workActorOf(currentCaller()),
     });
   const views = new ViewDeliveryBroker(() => work.admittedRoutes());
+  const pendingOpens = new Map<string, { thread: string; acknowledge: () => void }>();
   const workReads = new Demand();
   const resources = observeResources(work, (request, publish, after) => {
     if (request.kind === "shell" && shell)
@@ -463,6 +477,95 @@ export function createPeRoutes(options: PeRoutesOptions) {
           error instanceof z.ZodError || error instanceof SyntaxError ? 400 : 409,
         );
       }
+    }
+    if (declared.id === "capabilities.opened") {
+      const parsed = peRoutes["capabilities.opened"].body.safeParse(await body());
+      if (!parsed.success || caller.kind !== "human") return json({ ok: false }, 403);
+      const pending = pendingOpens.get(parsed.data.commandId);
+      const ok = pending?.thread === parsed.data.thread;
+      if (ok) pending.acknowledge();
+      return json({ ok });
+    }
+    if (declared.id === "capabilities.act") {
+      const { capabilityAct, capabilityCatalog } = options;
+      if (!capabilityAct || !capabilityCatalog)
+        return json(actRefusal("capability.unavailable", "The act resolver is unavailable."));
+      const parsed = peRoutes["capabilities.act"].body.safeParse(await body());
+      if (!parsed.success)
+        return json({ error: "Invalid Do request", diagnostics: parsed.error.issues }, 400);
+      return json(
+        await actCapability(parsed.data, caller, {
+          ...capabilityAct,
+          rows: async (scope) => (await capabilityCatalog.read(scope)).capabilities,
+          tool: (route) => {
+            const builtin = appRouteByKey(route);
+            return builtin
+              ? builtin.key === route && isDoToolRoute(builtin)
+                ? { address: builtin.path }
+                : undefined
+              : work.admittedRoutes().find((entry) => entry.key === route);
+          },
+          open: async (destination, sent, principal) => {
+            if (principal.kind !== "pea")
+              return (
+                (principal.kind === "human" || principal.kind === "page") &&
+                sent.surface !== undefined
+              );
+            const { facing: requestedFacing, ...fields } = sent.input ?? {};
+            const facing = routeFacingSchema.optional().parse(requestedFacing);
+            if (
+              Object.keys(fields).length &&
+              (destination.kind !== "tool" || !views.leasesView(destination.route))
+            )
+              throw Error("This destination does not accept initial view fields.");
+            const commandId = randomUUID();
+            const { promise, resolve } = Promise.withResolvers<void>();
+            pendingOpens.set(commandId, { thread: principal.thread, acknowledge: resolve });
+            try {
+              const attempt = settleOnce(() => {
+                views.broadcastOpen({
+                  type: "route-view-open",
+                  thread: principal.thread,
+                  route: destination.kind === "tool" ? destination.route : destination.key,
+                  link: destination.href,
+                  commandId,
+                  facing,
+                  acknowledge: true,
+                });
+                return promise;
+              }, 8000);
+              if ((await attempt.result).kind !== "resolve") return false;
+              if (destination.kind !== "tool" || !Object.keys(fields).length) return true;
+              const route = destination.route;
+              const deadline = Date.now() + 2000;
+              let mount = views.mounts.opened(principal.thread, route, commandId);
+              while (!mount && Date.now() < deadline) {
+                await new Promise((resolve) => setTimeout(resolve, 50));
+                mount = views.mounts.opened(principal.thread, route, commandId);
+              }
+              if (!mount)
+                throw Error("The opened tool did not publish a view for its initial fields.");
+              const builtin = builtinViewRoute(route);
+              const spec = builtin && routeAddress(builtin).agent;
+              const resolved = spec && spec.resolve ? spec.resolve(fields, mount.facts) : undefined;
+              if (resolved && !resolved.ok) throw Error(resolved.error);
+              const patch = resolved?.patch ?? z.record(z.string(), z.string()).parse(fields);
+              const applied = await views.set(route, {
+                instance: mount.instance,
+                mountEpoch: mount.mountEpoch,
+                thread: principal.thread,
+                revision: mount.revision,
+                patch,
+              });
+              if (!applied.ok)
+                throw Error(String(applied.error ?? "The tool refused its initial view fields."));
+              return true;
+            } finally {
+              pendingOpens.delete(commandId);
+            }
+          },
+        }),
+      );
     }
     if (method === "GET" && declared.id === "capabilities.find") {
       if (!options.capabilityCatalog) return json({ error: "no capability catalog" }, 503);
@@ -837,18 +940,19 @@ export function createContributionContent(options: {
     bytesBase64: Buffer.from(bytes).toString("base64"),
     sha256,
   });
-  /** Scratch Page rows with their content remembered for member reads. */
+  /** A served Page has one row, from its admitted descriptor. */
   function pageRows(descriptors: readonly PageDescriptor[]): Capability[] {
     return descriptors
       .filter((p) => p.key !== null && p.openUrl !== null)
-      .filter((p) => parseContributionKey(p.key!)?.packageId === "pages")
       .map((p) => {
         const ref = parseContributionKey(p.key!)!;
-        remember(p.key!, memberValue(p.entry.bytes, p.entry.sha256));
+        if (p.pod === null) remember(p.key!, memberValue(p.entry.bytes, p.entry.sha256));
         return {
           key: p.key!,
           kind: "page",
-          icon: defaultCapabilityIcon("page"),
+          icon:
+            capabilityIconSchema.safeParse((p as PageDescriptor & { icon?: unknown }).icon).data ??
+            defaultCapabilityIcon("page"),
           title: p.title,
           description: "Page shared state and binding.",
           needs: "nothing",
@@ -858,7 +962,7 @@ export function createContributionContent(options: {
           input: {},
           source: "pages",
           rank: 1,
-          package: { id: "pages", path: `${ref.path}/index.html`, sha256: p.entry.sha256 },
+          package: { id: ref.packageId, path: contributionSourcePath(ref), sha256: p.entry.sha256 },
           projection: { pane: "page" },
         };
       });
@@ -901,7 +1005,6 @@ export function createContributionContent(options: {
           };
         }),
     ];
-    const pageProjections = new Map(descriptors.map((p) => [p.key, { pane: "page" }]));
     const packages = admitted.map((pod) =>
       packageProjectionSchema.parse({
         id: pod.id,
@@ -922,7 +1025,6 @@ export function createContributionContent(options: {
           sourcePath: c.memberPath,
           title: `${pod.name}: ${c.name}`,
           description: c.description ?? "",
-          projection: pageProjections.get(c.key),
           ...(c.mode ? { mode: c.mode } : {}),
         })),
       }),
@@ -1024,12 +1126,22 @@ export function createContributionContent(options: {
       }
       return snapshot;
     },
-    /** Scratch Pages are files an agent writes at any moment; they are never served from the 30 s snapshot. */
+    /** Fresh Page descriptors use exactly the homes visible from the selected target. */
     pages: async (pointer?: string | null) => {
       await contentRootsReady(pointer);
+      await lifecycle.ready;
+      const scoped = pointer ? productPodsRoots(pointer) : null;
+      const pods = scoped
+        ? await activePackages(
+            (await (options.packages ?? listPackages)({ podsRoots: scoped })).packages,
+            scoped,
+            await projectPodIds(pointer),
+            lifecycle,
+          )
+        : lifecycle.packages();
       const descriptors = options.pages
-        ? await options.pages(admitted)
-        : await scratchPageDescriptors(pointer ? productPagesRoots(pointer) : pagesRoots());
+        ? await options.pages(pods)
+        : await pageDescriptors(pods, pointer ? productPagesRoots(pointer) : pagesRoots());
       return pageRows(descriptors);
     },
     member: async (key: string, sha256?: string) => {

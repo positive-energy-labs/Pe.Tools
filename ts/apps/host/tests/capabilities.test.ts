@@ -115,13 +115,13 @@ test("the host-owned /pe surface answers without Revit", async () => {
     expect(keys).toContain("op:instances.start");
     // Root ruling: Ops is person-only and exposes no Pea Page lease.
     expect(keys).not.toContain("route:ops.view");
-    expect(keys).not.toContain("route:ops.set-view");
+    expect(keys).not.toContain("route:ops.open");
     expect(keys).not.toContain("route:ops.edit");
     // The member Work route is named for the pods its members live in.
     expect(keys).toContain("route:pods.edit");
     expect(keys).not.toContain("route:pods.propose");
     expect(keys).toContain("op:pod.list");
-    expect(keys).not.toContain("route:pods.open");
+    expect(keys).toContain("route:pods.open");
     expect(keys).toContain("skill:@product/skills/build-pod");
     expect(keys).toContain("op:revit.catalog.loaded-families");
 
@@ -222,6 +222,7 @@ test("one admitted content snapshot publishes exact skill bytes and retains froz
     });
     const script = catalog.capabilities.find((c) => c.key === "script:@shelf-test/src/Census.cs")!;
     const page = catalog.capabilities.find((c) => c.key === "page:@shelf-test/pages/tour")!;
+    expect(catalog.capabilities.filter((row) => row.key === page.key)).toHaveLength(1);
     expect(page.projection).toEqual({ pane: "page" });
     expect(catalog.diagnostics).toEqual(
       expect.arrayContaining([

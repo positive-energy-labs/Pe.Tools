@@ -117,6 +117,7 @@ export function createCapabilityCatalogSource(options: {
   content?: () => Promise<CapabilityContent>;
   /** Scratch Pages read fresh on every catalog read, whatever the cached snapshot holds. */
   pages?: (scope: HostSessionScope) => Promise<readonly Capability[]>;
+  revitCommands?: (scope: HostSessionScope) => Promise<readonly Capability[]>;
   admittedRoutes?: CapabilitySources["admittedRoutes"];
 }): CapabilityCatalogSource {
   const base = options.hostBaseUrl.replace(/\/$/, "");
@@ -127,7 +128,7 @@ export function createCapabilityCatalogSource(options: {
     invalidate: () => cache.clear(),
     // Recents are the machine's, not the scope's: one source, its own cache and budget.
     read: async (scope = {}) => {
-      const [scoped, recent, machine, pages] = await Promise.all([
+      const [scoped, recent, machine, pages, revit] = await Promise.all([
         readScoped(scope),
         recents(),
         options.machine(),
@@ -135,16 +136,15 @@ export function createCapabilityCatalogSource(options: {
           console.error("capabilities: asynchronous operation failed", error);
           return undefined;
         }),
+        options.revitCommands?.(scope).then(
+          (rows) => ({ rows, status: "ok" }),
+          (error) => ({ rows: [], status: message(error) }),
+        ),
       ]);
       const catalog = pages
         ? {
             ...scoped,
-            capabilities: [
-              ...scoped.capabilities.filter(
-                (row) => !(row.kind === "page" && row.package?.id === "pages"),
-              ),
-              ...pages,
-            ],
+            capabilities: [...scoped.capabilities.filter((row) => row.kind !== "page"), ...pages],
           }
         : scoped;
       return {
@@ -154,10 +154,15 @@ export function createCapabilityCatalogSource(options: {
             (row) => !podCapabilities().some((pod) => pod.key === row.key),
           ),
           ...podCapabilities(),
+          ...(revit?.rows ?? []),
         ],
         machine: discoveryMachine(machine),
         recents: recent.recents,
-        sources: { ...catalog.sources, recents: recent.status },
+        sources: {
+          ...catalog.sources,
+          recents: recent.status,
+          ...(revit ? { "Revit commands": revit.status } : {}),
+        },
       };
     },
   };

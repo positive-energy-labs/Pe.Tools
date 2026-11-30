@@ -33,8 +33,8 @@ import {
   addressSchema,
   pageBindingSchema,
   parseContributionKey,
-  declaredScriptRun,
-  message,
+  capabilityActRequestSchema,
+  doCapabilityKindOf,
   pageKeyOf,
   pageChoiceSchema,
   resolveCallTarget,
@@ -55,7 +55,6 @@ import {
   type Refusal,
   type TargetInventory,
   type TargetResolution,
-  type ActionAdmission,
 } from "@pe/agent-contracts";
 import { z } from "zod";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
@@ -68,14 +67,12 @@ import {
   currentCaller,
   mintPageDoor,
   pageActDoor,
-  readsOnly,
   refusalHeaders,
   documentAcquisition,
   emitPagePinRevoke,
 } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
 import {
-  capturePackage,
   listPackages,
   productPodsRoots,
   type AdmittedPackage,
@@ -86,7 +83,7 @@ import {
   packageDiscoveryTimeoutMs,
   requirePackageAvailable,
 } from "./pod-capture.ts";
-import { activePackages, requirePackageEnabled } from "./package-lifecycle.ts";
+import { activePackages } from "./package-lifecycle.ts";
 import {
   pageDescriptors,
   productPagesRoots,
@@ -224,9 +221,9 @@ export type LiveSession = { session: string; documents: readonly LiveDocument[] 
 export type PageLive = {
   sessions(): Promise<readonly LiveSession[]>;
   subscribeInventory?(notify: () => void): () => void;
-  /** One POST into this host's own `/call` or `/actions`, carrying the minted page-door context. */
+  /** Forward a Page read or a Do request with the minted Page context. */
   forward(
-    path: "/call" | "/actions",
+    path: "/call" | "/pe/do",
     headers: Record<string, string>,
     body: unknown,
   ): Promise<Response>;
@@ -835,7 +832,7 @@ export function createPagesHandler(
     humanBound: boolean,
     target: DocumentActTarget | null,
     door: string,
-    path: "/call" | "/actions",
+    path: "/call" | "/pe/do",
     headers: Record<string, string>,
     body: unknown,
   ) {
@@ -922,91 +919,31 @@ export function createPagesHandler(
         return response;
       }
       const body = actBodySchema.safeParse(raw);
-      if (!body.success) return problem(400, "a page act is { key, input? }");
+      if (!body.success) return problem(400, "a page act is { key, input?, mode? }");
+      const { input, mode, surface = "web", id, expectedDocument: expected } = body.data;
+      const key = body.data.key.includes(":") ? body.data.key : `op:${body.data.key}`;
+      const kind = doCapabilityKindOf(key);
+      if (!kind) return problem(400, "Expected a canonical Do key");
+      if ((kind === "tool" || kind === "page") && !expected)
+        return cross(page, slot, false, null, at, "/pe/do", {}, { key, input, surface, id });
       if (slot.kind === "none") return refused(unboundRefusal(at));
       const sessions = await live.sessions();
-      const expected = body.data.expectedDocument;
       const exact = resolveSlot(slot, sessions, expected);
       const resolution = exact.kind === "resolved" ? exact : resolveSlot(slot, sessions);
       if (resolution.kind !== "resolved") return unresolved(at, resolution);
-      const action = await operationOf(body.data.key, body.data.input, page);
-      if ("problem" in action) return problem(400, action.problem);
-      // Decided here first, so a refusal names this door; `/actions` decides again under the same slot.
       const ref = lifetimeOf(resolution);
       if ((resolution.target.kind === "document" || expected) && !samePin(expected, ref))
         return stalePageAct(at);
-      const target = expected ? { kind: "document" as const, ...expected } : resolution.target;
-      admitPage(
-        slot,
-        target,
-        at,
-        humanBound(ref) && readsOnly(action.key, action.input),
-        humanBound(ref) && ref ? { page, target: ref } : undefined,
-      );
-      return await cross(page, slot, humanBound(ref), ref, at, "/actions", {}, {
-        id: randomUUID(),
-        target,
-        ...action,
-      } satisfies ActionAdmission);
+      const target = expected
+        ? { ...resolution.target, kind: "document" as const, ...expected }
+        : resolution.target;
+      const sent = capabilityActRequestSchema.safeParse({ key, input, surface, target, mode, id });
+      if (!sent.success) return problem(400, "Invalid Do request");
+      return await cross(page, slot, humanBound(ref), ref, at, "/pe/do", {}, sent.data);
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);
       throw error;
     }
-  }
-
-  /**
-   * The operation a page's act names. A host op runs as sent, whole. A contribution key runs only
-   * as a declared script of an admitted package: `scripting.execute` over that package's captured
-   * bytes. The target is the binding's, so for a key a page-sent selector, bundle or source path
-   * is dropped; the script's `input`, the run's mode and its timeout pass (pods map, contract C1).
-   * A declared mode is the default, and a write mode asked of a `ReadOnly` entrypoint is refused.
-   */
-  async function operationOf(
-    key: string,
-    input: unknown,
-    page: string,
-  ): Promise<{ key: string; input: Record<string, unknown> } | { problem: string }> {
-    const ref = parseContributionKey(key);
-    const sent = (input ?? {}) as Record<string, unknown>;
-    if (!ref) return { key: bareOp(key), input: sent };
-    if (ref.kind !== "script")
-      return { problem: `${key} is a ${ref.kind}: it reads and mentions, it never runs.` };
-    await requirePackageEnabled(ref.packageId, pods);
-    const pod = pods
-      ? (await listPackages({ podsRoots: pods, packageId: ref.packageId })).packages.find(
-          (one) => one.id === ref.packageId,
-        )
-      : undefined;
-    if (pod) requirePackageAvailable(pod);
-    const row = pod?.contributions.find((row) => row.kind === "script" && row.key === key);
-    if (!pod || !row) {
-      // D41: a path read from the other base names an existing declaration, not a missing entrypoint.
-      const pageRef = parseContributionKey(page);
-      const prefix =
-        pageRef?.kind === "page" && pageRef.packageId === ref.packageId ? `${pageRef.path}/` : null;
-      const alternate = prefix
-        ? ref.path.startsWith(prefix)
-          ? ref.path.slice(prefix.length)
-          : `${prefix}${ref.path}`
-        : null;
-      const declared = pod?.contributions.some(
-        (one) => one.kind === "script" && one.key === `script:@${ref.packageId}/${alternate}`,
-      );
-      const hint = declared
-        ? `did you mean /${alternate}?`
-        : `declare ${ref.path} in pod.json entrypoints.`;
-      return {
-        problem: `${key} is no declared script of an admitted package; ${hint}`,
-      };
-    }
-    let run: Record<string, unknown>;
-    try {
-      run = declaredScriptRun(row, sent);
-    } catch (error) {
-      return { problem: message(error) };
-    }
-    const { sourceBundle } = await capturePackage(pod);
-    return { key: "scripting.execute", input: { ...run, sourcePath: ref.path, sourceBundle } };
   }
 
   /**

@@ -510,7 +510,7 @@ export const readsOnly = (key: string, input: unknown): boolean => {
   const run = (input ?? {}) as { permissionMode?: unknown; sourcePath?: unknown };
   // A Pod entrypoint run that names no mode takes the mode pod.json declares (native
   // `PodManifest.ModeFor`), which may write, so it is a read only when it says ReadOnly. The Page
-  // door and Pea door always name the mode (`declaredScriptRun`). Inline source defaults to ReadOnly.
+  // Do resolver always names the mode. Inline source defaults to ReadOnly.
   return run.sourcePath == null
     ? (run.permissionMode ?? "ReadOnly") === "ReadOnly"
     : run.permissionMode === "ReadOnly";

@@ -61,7 +61,7 @@ await journey("J-V7", async (page, step, dir) => {
       ? result.body
       : null;
   }, "accepted fans lease");
-  step(`ask set-view for ${missing}`);
+  step(`ask view-edit for ${missing}`);
   const request = {
     thread,
     instance: lease.instance,
@@ -71,8 +71,8 @@ await journey("J-V7", async (page, step, dir) => {
   };
   await assertPageBinding(page);
   const reply = await call("/set", request);
-  writeFileSync(join(dir, "set-view.json"), JSON.stringify({ request, reply }, null, 2));
-  step(`set-view acknowledgement: ${JSON.stringify(reply)}`);
+  writeFileSync(join(dir, "view-edit.json"), JSON.stringify({ request, reply }, null, 2));
+  step(`view-edit acknowledgement: ${JSON.stringify(reply)}`);
   await page.dump(dir, "ack");
   const ack = reply.body.error?.details ?? reply.body;
   if (ack.outcome !== "refused" || !JSON.stringify(ack.refusal).includes(missing))
