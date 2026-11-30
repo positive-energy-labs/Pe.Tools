@@ -33,6 +33,7 @@ const until = async (check: () => boolean) => {
 it("J7 deterministic: the starter command line filters, chooses and posts through the shared <pe-do>", async () => {
   const slow = Promise.withResolvers<void>();
   const pending = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
   let exactLookups = 0;
   const acts: unknown[] = [];
   const native: unknown[] = [];
@@ -56,6 +57,7 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
       // The first, slower reply must never replace the newer words' matches.
       if (url.searchParams.get("query") === "wa") await slow.promise;
       if (url.searchParams.get("query") === "wal") await pending.promise;
+      if (url.searchParams.get("query") === "wi") await held.promise;
       return Response.json({ capabilities: rows });
     }
     if (url.pathname.endsWith("/act")) {
@@ -168,6 +170,15 @@ it("J7 deterministic: the starter command line filters, chooses and posts throug
   input.blur();
   input.focus();
   await until(() => titles().length === 2 && dropdown());
+  // A held Enter is dropped when the keyboard leaves before the answer (a tab switch or a canvas click).
+  type("wi");
+  key("Enter");
+  input.blur();
+  held.resolve();
+  await until(() => titles().length === 2);
+  await new Promise((ok) => setTimeout(ok, 20));
+  expect(acts).toHaveLength(2);
+  input.focus();
 
   key("Escape");
   expect([input.value, titles(), dropdown()]).toEqual(["", [], false]);

@@ -193,14 +193,19 @@ internal sealed class RibbonStripHost : RibbonHwnd {
     }
 
     private async void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs args) {
-        if (this._tab is not { IsActive: true } || !this._panel.IsVisible ||
-            this._page is not { IsVisible: true } page || this._window is not { } window ||
-            page.CoreWebView2 is not { } core || !page.IsCurrentPage(args.Source) ||
+        if (this._page is not { } page || page.CoreWebView2 is not { } core || !page.IsCurrentPage(args.Source) ||
             !page.IsCurrentPage(core.Source)) return;
         JObject message;
         try { message = JObject.Parse(args.WebMessageAsJson); }
         catch (JsonReaderException) { return; }
+        var window = this._tab is { IsActive: true } && this._panel.IsVisible && page.IsVisible ? this._window : null;
         if (message["kind"] is JValue { Value: "pe.strip-extent" }) {
+            // A strip off screen (another ribbon tab) cannot lift, but must still answer: a popover the Page opened
+            // there, say when a search answer lands after the tab switch, would otherwise stay open clipped and unseen.
+            if (window is null) {
+                Collapsed(page);
+                return;
+            }
             var height = message["height"] is JValue { Type: JTokenType.Integer or JTokenType.Float } reach ? (double)reach : 0;
             // This handler is async void: nothing may escape it, and a failed lift always ends with the Page in its slot.
             try {
@@ -216,6 +221,7 @@ internal sealed class RibbonStripHost : RibbonHwnd {
             }
             return;
         }
+        if (window is null) return;
         if (message["kind"] is JValue { Value: "pe.focus-return" }) {
             // The WebView's own window, not the strip's: a lifted Page lives in the popover window.
             this._owner.Focus.OnWebMessageReceived(page, page.Handle, args);

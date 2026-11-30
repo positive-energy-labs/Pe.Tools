@@ -90,6 +90,8 @@
     list.replaceChildren();
     select(0);
   });
+  // An Enter held for an answer is dropped when the keyboard leaves: it never runs on matches nobody is watching.
+  input.addEventListener("blur", () => (armed = 0));
   input.addEventListener("focus", () => {
     if (input.value.trim().length >= 2 && !list.children.length) input.dispatchEvent(new Event("input"));
   });
