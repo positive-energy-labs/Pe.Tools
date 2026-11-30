@@ -251,10 +251,14 @@ export const SendInput = Schema.Struct({
 });
 export const CancelInput = Schema.Struct({ session: SessionRef, run: optional(RunRef) });
 export const ForkInput = Schema.Struct({ session: SessionRef, at: optional(MessageRef) });
-export const SetModelInput = Schema.Struct({
-  session: optional(SessionRef),
-  ...ModelChoice.fields,
-});
+export const SetModelInput = Schema.Union([
+  Schema.Struct({
+    session: SessionRef,
+    model: ModelChoice.fields.model,
+    options: ModelChoice.fields.options,
+  }),
+  ModelChoice,
+]);
 export const SetModelOutcome = Outcome(ModelChoice);
 export const SendOutcome = Outcome(
   Schema.Struct({
@@ -309,7 +313,11 @@ export interface AgentHandle {
   send(input: typeof SendInput.Type): Effect.Effect<typeof SendOutcome.Type>;
   cancel(input: typeof CancelInput.Type): Effect.Effect<typeof CancelOutcome.Type>;
   fork(input: typeof ForkInput.Type): Effect.Effect<typeof ForkOutcome.Type>;
-  setModel(input: typeof SetModelInput.Type): Effect.Effect<typeof SetModelOutcome.Type>;
+  setModel(
+    input:
+      | (Extract<typeof SetModelInput.Type, { session: SessionRef }> & { instanceId?: never })
+      | (ModelChoice & { session?: never }),
+  ): Effect.Effect<typeof SetModelOutcome.Type>;
   organize(input: typeof OrganizeInput.Type): Effect.Effect<typeof OrganizeOutcome.Type>;
 }
 

@@ -18,33 +18,36 @@ import { ProviderMark } from "#/components/lang/provider-mark";
 import { useEnvironmentReading } from "#/host/environment-state";
 import { mapReading, previousOf } from "#/host/resource-state";
 import { peClient } from "#/host/pe-client";
+import { settingsDestination } from "#/machine/model";
+import { useDestination } from "#/navigation/state";
 
 const request = { kind: "agent-models" } as const;
 const decode = Schema.decodeUnknownOption(AgentModels);
 type Row = AgentModels["models"][number];
 export type Lane = NonNullable<ProviderReading["inference"]>;
 
-export function useComposerModels(
-  session: SessionView | undefined,
-  isNew: boolean,
-  draft: ModelChoice | undefined,
-) {
+export function useComposerModels(session: SessionView | undefined, isNew: boolean) {
   const { reading } = useEnvironmentReading(request);
   const catalogs = mapReading(reading, (value) => {
     const decoded = decode(value);
     return decoded._tag === "Some" ? decoded.value : undefined;
   });
   const catalog = previousOf(catalogs);
-  const current = isNew ? (draft ?? catalog?.defaultModel) : session?.model;
+  const choice = isNew ? catalog?.defaultModel : session?.model;
   const failure = "The model catalog could not be read";
   const { items: models, status } = listOf(
     reading.state === "ready" && !catalog ? { state: "failed", message: failure } : catalogs,
     (value) => value?.models ?? [],
   );
   const selected = models.find(
-    (row) => row.instanceId === current?.instanceId && row.model === current?.model,
+    (row) =>
+      row.instanceId === choice?.instanceId &&
+      row.model === choice?.model &&
+      (!isNew || row.enabled),
   );
-  return { current, selected, models, status, failure };
+  const defaultModel = isNew && selected ? catalog?.defaultModel : undefined;
+  const current = isNew ? defaultModel : session?.model;
+  return { current, defaultModel, selected, models, status, failure };
 }
 
 /** Engines in catalog order, one per instance, with its models once each. Two instances may share
@@ -202,6 +205,7 @@ export const PICKER_RUNG = { engine: 0, model: 1, reasoning: 2, fast: 3 } as con
 
 export function ProviderControl({
   catalog: { current, selected, models, status, failure },
+  isNew,
   providers,
   disabled,
   open,
@@ -211,23 +215,25 @@ export function ProviderControl({
   onPick,
 }: {
   catalog: ReturnType<typeof useComposerModels>;
+  isNew: boolean;
   providers: readonly ProviderReading[] | undefined;
   disabled: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The rung to open on (a typed command); undefined opens on the engine. */
+  /** The rung to open on (a typed command). */
   rung: number | undefined;
   /** What was typed after the command ("/model sonnet"): the rung's search, prefilled. */
   query?: string;
   onPick: (choice: ModelChoice) => void;
 }) {
+  const go = useDestination();
   const engines = enginesOf(models);
   const markOf = (instanceId: string | undefined) =>
     providers?.find(({ id }) => id === instanceId)?.mark;
   const labels = engineLabels(engines, (id) => laneOf(providers?.find((p) => p.id === id))?.short);
-  const engine = selected?.instanceId ?? current?.instanceId ?? engines[0]?.instanceId;
+  const engine = current?.instanceId ?? (isNew ? engines[0]?.instanceId : undefined);
   const [browsing, setBrowsing] = useState<string>();
-  const shown = browsing ?? engine;
+  const shown = (isNew ? browsing : undefined) ?? engine;
   const provider = providers?.find(({ id }) => id === engine);
   const wordOf = (row: Row) => modelWord(row.label, row.provider, markOf(row.instanceId));
   const rungs = traitRungs(selected?.traits);
@@ -272,7 +278,7 @@ export function ProviderControl({
       label: "Model",
       crumb: shown === engine && selected ? wordOf(selected) : "Model",
       independent: true,
-      note: `No ${(shown && labels.get(shown)) ?? ""} models offered. Check Agent settings.`,
+      note: "No models offered. Open Pea settings to manage engines.",
       items: () =>
         (engines.find(({ instanceId }) => instanceId === shown)?.rows ?? []).map((row) => ({
           rung: "model",
@@ -332,7 +338,7 @@ export function ProviderControl({
         if (!next) setBrowsing(undefined);
       }}
       disabled={disabled}
-      aria-label="Engine, model, reasoning and fast"
+      aria-label={isNew ? "Engine, model, reasoning and fast" : "Model, reasoning and fast"}
       triggerLabel={
         words
           ? `Choose a model, current ${selected!.label}${reasoning ? `, ${reasoning}` : ""}`
@@ -355,24 +361,30 @@ export function ProviderControl({
         </>
       }
       header={
-        lane ? (
+        lane || !isNew ? (
           <p className="m-0 px-1 t-small text-ink-2">
-            {labels.get(engine ?? "")} lane: <span className="face-mono">{lane.long}</span>
+            {labels.get(engine ?? "") ?? provider?.displayName ?? engine ?? "Engine unavailable"}
+            {lane ? (
+              <>
+                {" "}
+                · <span className="face-mono">{lane.long}</span>
+              </>
+            ) : null}
           </p>
         ) : null
       }
-      levels={levels}
-      startLevel={rung ?? 0}
-      initialQuery={query}
+      levels={isNew ? levels : levels.slice(1)}
+      startLevel={isNew ? (rung ?? 0) : Math.max(0, (rung ?? 0) - 1)}
+      initialQuery={!isNew && rung === PICKER_RUNG.engine ? undefined : query}
       status={status}
       failure={failure}
       keyOf={({ key }) => key}
       labelOf={({ label }) => label}
       filter="substring"
-      searchPlaceholder="Find an engine, model or choice"
+      searchPlaceholder={isNew ? "Find an engine, model or choice" : "Find a model or choice"}
       select="single"
       selected={chosen}
-      empty="No models offered. Check Agent settings."
+      empty="No models offered. Open Pea settings to manage engines."
       row={(hit) => ({
         lead:
           hit.rung === "engine" ? (
@@ -382,29 +394,41 @@ export function ProviderControl({
         refusal:
           hit.rung === "model" ? refusal(hit.row) : hit.rung === "trait" ? traitRefusal : undefined,
       })}
-      footer={(level) =>
-        level >= PICKER_RUNG.reasoning ? (
-          <div className="flex justify-end gap-1">
-            <Button
-              label="Use the model's defaults"
-              refusal={
-                !selected
-                  ? "Choose a model first"
-                  : (traitRefusal ??
-                    (current?.options?.length ? undefined : "Already the defaults"))
-              }
-              onClick={() =>
-                selected && onPick({ instanceId: selected.instanceId, model: selected.model })
-              }
-            >
-              Defaults
-            </Button>
-            <Button label="Close the picker" onClick={() => onOpenChange(false)}>
-              Done
-            </Button>
-          </div>
-        ) : null
-      }
+      footer={(level) => (
+        <div className="flex justify-between gap-1">
+          <Button
+            kind="quiet"
+            label="Open Pea settings"
+            onClick={() => {
+              onOpenChange(false);
+              go(settingsDestination("pea"));
+            }}
+          >
+            Pea settings
+          </Button>
+          {level + (isNew ? 0 : 1) >= PICKER_RUNG.reasoning ? (
+            <div className="flex gap-1">
+              <Button
+                label="Use the model's defaults"
+                refusal={
+                  !selected
+                    ? "Choose a model first"
+                    : (traitRefusal ??
+                      (current?.options?.length ? undefined : "Already the defaults"))
+                }
+                onClick={() =>
+                  selected && onPick({ instanceId: selected.instanceId, model: selected.model })
+                }
+              >
+                Defaults
+              </Button>
+              <Button label="Close the picker" onClick={() => onOpenChange(false)}>
+                Done
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      )}
     />
   );
 }

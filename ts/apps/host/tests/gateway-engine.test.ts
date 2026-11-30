@@ -33,7 +33,7 @@ const threadMissing = Effect.fail({
 
 const engineFixture = (
   gatewayCatalog?: EngineOptions["gatewayCatalog"],
-  saved: typeof ModelSelection.Type = original,
+  saved: typeof ModelSelection.Type | null = original,
 ) =>
   Effect.gen(function* () {
     const project = {
@@ -86,7 +86,7 @@ const engineFixture = (
           models: [original, replacement].map(({ model }) => ({
             slug: model,
             name: model,
-            ...(saved.options
+            ...(saved?.options
               ? {
                   capabilities: {
                     optionDescriptors: [
@@ -179,7 +179,10 @@ effectTest("publishes and sends the first gateway model and refuses a stale stor
       .mockImplementation(async () => storeRows([replacement.model]));
     yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
     const read = yield* makeGatewayModelReader();
-    const { engine, dispatch, launch } = yield* engineFixture({ routes, read: read(gateway) });
+    const applied = { routes, read: read(gateway) };
+    const stale = yield* engineFixture(applied);
+    expect((yield* firstCatalog(stale.engine)).defaultModel).toBeUndefined();
+    const { engine, dispatch, launch } = yield* engineFixture(applied, null);
     expect(yield* firstCatalog(engine)).toEqual({
       defaultModel: replacement,
       models: [{ ...replacement, provider: "Codex", label: replacement.model, enabled: true }],
@@ -245,7 +248,7 @@ effectTest("an active model observer sees gateway changes without a T3 catalog f
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => storeRows(rows));
     yield* Effect.addFinalizer(() => Effect.sync(() => fetch.mockRestore()));
     const read = yield* makeGatewayModelReader();
-    const { engine } = yield* engineFixture({ routes, read: read(gateway) });
+    const { engine } = yield* engineFixture({ routes, read: read(gateway) }, null);
     const first = yield* Deferred.make<AgentModels>();
     const updated = yield* Deferred.make<AgentModels>();
     const unavailable = yield* Deferred.make<AgentModels>();
@@ -299,6 +302,7 @@ effectTest("recovers an accepted first send after a lost reply and a failed gate
     const draft = {
       text: "First prompt",
       draftRevision: "retry",
+      model: replacement,
       attachments: [],
       context: {},
     } as const;

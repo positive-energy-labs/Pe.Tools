@@ -686,21 +686,15 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     models: AgentModels["models"],
     selection: typeof Wire.ModelSelection.Type | undefined,
   ) => {
-    if (selection && !gateway?.routes.has(selection.instanceId))
-      return selection.instanceId === builtInClaude ? undefined : selection;
-    if (!gateway) return undefined;
-    if (
-      selection &&
-      models.some(
+    if (selection)
+      return models.some(
         ({ instanceId, model, enabled }) =>
           enabled && instanceId === selection.instanceId && model === selection.model,
       )
-    )
-      return selection;
+        ? selection
+        : undefined;
     const first = models.find(
-      ({ instanceId, enabled }) =>
-        enabled &&
-        (selection ? instanceId === selection.instanceId : gateway.routes.has(instanceId)),
+      ({ instanceId, enabled }) => enabled && gateway?.routes.has(instanceId),
     );
     return first ? { instanceId: first.instanceId, model: first.model } : undefined;
   };
@@ -855,12 +849,20 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     return project;
   });
 
-  const setModel = Effect.fn("T3Engine.setModel")(function* ({
-    session,
-    ...choice
-  }: Parameters<AgentHandle["setModel"]>[0]) {
-    if (session && (yield* view(session)).archived)
-      return refuse("closed", "The session is archived");
+  const setModel = Effect.fn("T3Engine.setModel")(function* (
+    input: Parameters<AgentHandle["setModel"]>[0],
+  ) {
+    const { session } = input;
+    let choice: ModelChoice;
+    if (session !== undefined) {
+      const thread = yield* view(session);
+      if (thread.archived) return refuse("closed", "The session is archived");
+      choice = {
+        instanceId: thread.modelSelection.instanceId,
+        model: input.model,
+        ...(input.options === undefined ? {} : { options: input.options }),
+      };
+    } else choice = input;
     const problem = checkModel(yield* readCatalog(), choice, "This model is no longer offered");
     if (problem) return refuse("refused", problem);
     if (session) {
@@ -934,7 +936,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     if (current?.modelSelection.instanceId === builtInClaude)
       return refuse(
         "refused",
-        "This session uses the retired Claude instance. Choose Claude in the model picker to continue.",
+        "This session uses the retired Claude instance. Start a new thread to use Claude.",
       );
     if (current && gateway?.routes.has(current.modelSelection.instanceId)) {
       const catalog = yield* readCatalog();

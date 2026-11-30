@@ -54,6 +54,13 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
   const models: AgentModels["models"] = [
     { ...original, provider: "First instance", label: "First model", enabled: true },
     {
+      ...original,
+      model: "same-engine",
+      provider: "First instance",
+      label: "Same engine model",
+      enabled: true,
+    },
+    {
       ...alternate,
       provider: "Other instance",
       label: "Other model",
@@ -89,7 +96,7 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       enabled: false,
     },
   ];
-  const defaultModel = original;
+  let defaultModel = original;
   const children = [
     { ref: child, title: "Duct study", phase: "running", kind: "subagent" },
     { ref: SessionRef.make("sizing"), title: "Sizing", phase: "completed", kind: "delegated" },
@@ -212,10 +219,19 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
           },
         ],
       };
-    if (id === "agent-session.set-model" && body.session) {
-      const { session, ...choice } = body;
-      expect(session).toBe(parent);
-      publish({ model: { provider: "fixture", ...choice } });
+    if (id === "agent-session.set-model") {
+      const { session, ...selection } = body;
+      const choice = session ? { instanceId: original.instanceId, ...selection } : selection;
+      if (session) {
+        expect(session).toBe(parent);
+        expect(selection).not.toHaveProperty("instanceId");
+        publish({ model: { provider: "fixture", ...choice } });
+      } else {
+        defaultModel = choice;
+        const catalogKey = readingKey({ kind: "agent-models" });
+        for (const accept of subscribers.get(catalogKey) ?? [])
+          accept({ key: catalogKey, kind: "snapshot", value: { defaultModel, models } });
+      }
       return { ok: true, value: choice };
     }
     if (id === "agent-session.send") {
@@ -302,25 +318,16 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
     expect(
       screen.queryByRole("button", { name: /^Subagents: \d+ subagents, \d+ running$/ }),
     ).toBeNull();
-    // The layered picker opens on the engine; each engine is one row, named as the catalog names it.
+    // An existing thread opens directly on its own models.
     fireEvent.click(picker());
-    expect(
-      await screen.findByRole("option", { name: "First instance", selected: true }),
-    ).toBeTruthy();
-    fireEvent.click(screen.getByRole("option", { name: "Unavailable instance" }));
-    const disabledModel = await screen.findByRole("option", { name: /Disabled model/ });
-    expect(disabledModel.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(disabledModel);
-    expect(door.mock.calls.filter(([id]) => id !== "agent-settings.get")).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "Unavailable instance" }));
-    fireEvent.click(await screen.findByRole("option", { name: "Other instance" }));
-    fireEvent.click(await screen.findByRole("option", { name: /Other model/ }));
+    expect(await screen.findByRole("option", { name: "First model", selected: true })).toBeTruthy();
+    expect(screen.getByText("First instance")).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Other|Unavailable/ })).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: "Same engine model" }));
     expect(door).toHaveBeenCalledWith("agent-session.set-model", {
-      body: { session: parent, ...alternate },
+      body: { session: parent, model: "same-engine" },
     });
-    await waitFor(() => expect(picker().textContent).toContain("Other model"));
-    // The thread's engine's lane, read-only in the picker's head.
-    expect(await screen.findByText("firm key, via gw.firm.example")).toBeTruthy();
+    await waitFor(() => expect(picker().textContent).toContain("Same engine model"));
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
 
     const message = await screen.findByRole("textbox", { name: "Message" });
@@ -405,6 +412,9 @@ test("T3 pane picks models, stops busy work, and reopens the parent's draft", as
       "agent-session.set-model",
       "agent-session.send",
       "agent-session.cancel",
+      "agent-session.set-model",
+      "agent-session.set-model",
+      "agent-session.set-model",
       "agent-session.send",
     ]);
   } finally {

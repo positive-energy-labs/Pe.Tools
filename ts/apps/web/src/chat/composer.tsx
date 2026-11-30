@@ -114,7 +114,7 @@ export function ComposerDrawing({
       },
     });
   };
-  const models = useComposerModels(session, isNew, view.model);
+  const models = useComposerModels(session, isNew);
   const providers = useProviders(remote, openOf("picker"));
   const children = session?.children ?? [];
   const attachRefusal = !remote
@@ -210,6 +210,7 @@ export function ComposerDrawing({
     const workLink = navigation?.workLink();
     dispatch({
       kind: "submit",
+      model: models.defaultModel,
       context: {
         viewer: {
           path: pathname,
@@ -347,6 +348,7 @@ export function ComposerDrawing({
               {remote ? (
                 <ProviderControl
                   catalog={models}
+                  isNew={isNew}
                   providers={providers}
                   disabled={!view.canChooseModel}
                   open={openOf("picker")}

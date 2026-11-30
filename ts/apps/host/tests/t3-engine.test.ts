@@ -303,8 +303,7 @@ effectTest("a stale Stop and a send on retired Claude both preserve the thread",
     ).toEqual({
       ok: false,
       refusal: "refused",
-      detail:
-        "This session uses the retired Claude instance. Choose Claude in the model picker to continue.",
+      detail: "This session uses the retired Claude instance. Start a new thread to use Claude.",
     });
     expect(dispatch).not.toHaveBeenCalled();
   }),
@@ -950,9 +949,22 @@ effectTest(
                 { id: "serviceTier", value: "fast" },
               ],
             };
+            const engineChange = yield* Effect.flip(
+              act(engine, "agent-session.set-model", {
+                session,
+                instanceId: "another-instance",
+                model: threadChoice.model,
+              }),
+            );
+            expect(engineChange).toMatchObject({ status: 400 });
+            expect((yield* engine.readSession(session)).model).toMatchObject(choice);
             expect(
               decodeOutcome(
-                yield* act(engine, "agent-session.set-model", { session, ...threadChoice }),
+                yield* act(engine, "agent-session.set-model", {
+                  session,
+                  model: threadChoice.model,
+                  options: threadChoice.options,
+                }),
               ),
             ).toEqual({ ok: true, value: threadChoice });
             yield* waitView(
@@ -965,7 +977,7 @@ effectTest(
             );
             expect(
               decodeOutcome(
-                yield* act(engine, "agent-session.set-model", { session, ...alternate }),
+                yield* act(engine, "agent-session.set-model", { session, model: alternate.model }),
               ),
             ).toEqual({ ok: true, value: alternate });
             yield* waitView(engine, session, (view) => view.model.model === alternate.model);
