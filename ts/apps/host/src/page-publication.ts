@@ -26,11 +26,12 @@ export const escapeHtml = (text: string) =>
   );
 
 /** Serving and preview use the same host-minted identity without changing authored bytes. */
-export function withPageKey(html: string, page: string) {
+export function withPageKey(html: string, page: string, stripProof?: string) {
   const icon = /<link\b[^>]*\brel=["'][^"']*\bicon\b/i.test(html)
     ? ""
     : '<link rel="icon" href="data:,">';
-  const meta = `<meta name="pe-page" content="${escapeHtml(page)}">${icon}`;
+  const view = stripProof ? `<meta name="pe-strip-view" content="${escapeHtml(stripProof)}">` : "";
+  const meta = `<meta name="pe-page" content="${escapeHtml(page)}">${view}${icon}`;
   const head = /<head[^>]*>/i.exec(html) ?? /^\s*<!doctype[^>]*>/i.exec(html);
   if (!head) return `${meta}${html}`;
   const end = head.index + head[0].length;

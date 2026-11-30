@@ -22,6 +22,7 @@ import { Context, Effect, Layer, Option } from "effect";
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http";
 import {
   HOST_CONTEXT_HEADER,
+  HOST_RPC_BRIDGE_SESSION_HEADER,
   HOST_RPC_DOCUMENT_KEY_HEADER,
   HOST_RPC_ORIGIN_HEADER,
   HOST_RUNTIME_SERVICE_HEADER,
@@ -110,6 +111,12 @@ import {
   type StateDirectory,
 } from "@pe/host-contracts/kinds";
 import { stateDirectory } from "@pe/host-contracts/service-identity";
+import {
+  stripViewHeader,
+  stripViewProofs,
+  stripViewQuery,
+  type StripView,
+} from "./page-strip-view.ts";
 
 /**
  * Each library file beside its source on the dev lane, so an edit is live on the next request;
@@ -182,6 +189,8 @@ const servedPe = () => {
         header: HOST_RUNTIME_SERVICE_HEADER,
         query: HOST_RUNTIME_SERVICE_QUERY,
         service: hostOwnership.serviceName,
+        stripViewHeader,
+        stripViewQuery,
       }),
     );
   const unfilled = rendered.match(/\/\*pe:[^*]+\*\/\s*null\b/);
@@ -287,8 +296,10 @@ type LiveDocument = {
 type PageContentScope = {
   opening: DocumentActTarget;
   session: string;
-  pointer: string | null | undefined;
+  pointer: string | null;
+  strip?: true;
 };
+type StripRequest = { view?: StripView; proof?: string };
 /** A connected Revit; `documents` is null while its state has not arrived. */
 export type LiveSession = { session: string; documents: readonly LiveDocument[] | null };
 /** What the page doors need from the running host; tests hand in their own. */
@@ -317,6 +328,26 @@ const lifetimeOf = (resolution: TargetResolution | null): DocumentActTarget | nu
   "fence" in resolution.target
     ? { key: resolution.target.key, fence: resolution.target.fence }
     : null;
+
+function resolveContent(
+  scope: PageContentScope,
+  sessions: readonly LiveSession[],
+): TargetResolution {
+  const session = sessions.find((live) => live.session === scope.session);
+  if (!session) return { kind: "choose", reason: "session-gone" };
+  const documents = session.documents?.filter((doc) => (doc.projectHome ?? null) === scope.pointer);
+  return resolveSlot(
+    { kind: "pinned", key: scope.opening.key },
+    [{ ...session, documents: documents ?? null }],
+    scope.opening,
+  );
+}
+
+function permissionSlot(slot: PageChoice, view?: PageContentScope): PageChoice {
+  return view?.strip && (slot.kind !== "pinned" || slot.key !== view.opening.key)
+    ? { kind: "none" }
+    : slot;
+}
 
 const callBodySchema = peRoutes["page.call"].body;
 const actBodySchema = peRoutes["page.act"].body;
@@ -557,14 +588,18 @@ const refused = (refusal: Refusal) =>
     { status: 403, headers: refusalHeaders(refusal.code) },
   );
 /** A slot that names no one document (or not yet): 409 with the resolver's own words. */
-const unresolved = (door: string, resolution: Exclude<TargetResolution, { kind: "resolved" }>) => {
+const unresolved = (
+  door: string,
+  resolution: Exclude<TargetResolution, { kind: "resolved" }>,
+  guidance = "Bind it from the chip.",
+) => {
   const why =
     resolution.kind === "choose"
       ? `choose: ${resolution.reason}`
       : resolution.kind === "failed"
         ? `failed: ${resolution.message}`
         : "checking";
-  const message = `Refused at ${door}: the binding names no one document (${why}). Bind it from the chip.`;
+  const message = `Refused at ${door}: the Page names no document (${why}). ${guidance}`;
   return json({ error: message, message, resolution, notDispatched: true }, 409);
 };
 
@@ -716,7 +751,13 @@ export function createPagesHandler(
     );
   }
 
-  async function file(slug: string, dir: string, page: string, segments: string[]) {
+  async function file(
+    slug: string,
+    dir: string,
+    page: string,
+    segments: string[],
+    stripProof?: string,
+  ) {
     if (!segments.every((s) => SEGMENT.test(s)))
       return problem(400, "that is not a page file path");
     const path = join(dir, ...segments);
@@ -730,7 +771,7 @@ export function createPagesHandler(
       const raw = await readFile(actual);
       const bytes =
         segments.length === 1 && segments[0] === "index.html"
-          ? withPageKey(raw.toString("utf8"), page)
+          ? withPageKey(raw.toString("utf8"), page, stripProof)
           : raw;
       return new Response(bytes, {
         headers: {
@@ -818,29 +859,23 @@ export function createPagesHandler(
   ): Promise<PageTargetReading> {
     const actDoor = pageActDoor(page);
     const binding = state.binding();
-    const slot = binding.slots.default;
+    const slot = permissionSlot(binding.slots.default, content);
     const sessions = await live.sessions();
-    if (
-      content &&
-      !sessions
-        .find((s) => s.session === content.session)
-        ?.documents?.some(
-          (doc) =>
-            doc.key === content.opening.key &&
-            doc.fence &&
-            sameOpenFence(doc.fence, content.opening.fence) &&
-            doc.projectHome === content.pointer,
-        )
-    )
+    const scoped = content ? resolveContent(content, sessions) : null;
+    if (scoped && !content?.strip && scoped.kind !== "resolved")
       throw Error("The Page's project scope changed. Reopen the Page.");
-    let resolution: PageTargetReading["resolution"] = resolveSlot(slot, sessions);
+    let resolution: PageTargetReading["resolution"] =
+      content?.strip && scoped ? scoped : resolveSlot(slot, sessions);
     const documentKey =
       resolution.kind === "resolved" && resolution.target.kind === "document"
         ? resolution.target.key
         : undefined;
     const ref = lifetimeOf(resolution);
     const title = documentKey
-      ? (sessions.flatMap((s) => s.documents ?? []).find((d) => d.key === documentKey)?.title ?? "")
+      ? (sessions
+          .filter((session) => !content?.strip || session.session === content.session)
+          .flatMap((session) => session.documents ?? [])
+          .find((doc) => doc.key === documentKey)?.title ?? "")
       : "";
     const podId = parseContributionKey(page)?.packageId;
     const model =
@@ -860,6 +895,7 @@ export function createPagesHandler(
         {
           [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(documentKey),
           [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(ref.fence)),
+          ...(content?.strip && { [HOST_RPC_BRIDGE_SESSION_HEADER]: content.session }),
         },
         {
           key: "revit.detail.elements",
@@ -899,7 +935,7 @@ export function createPagesHandler(
     return {
       page,
       slot: "default",
-      binding: slot,
+      binding: binding.slots.default,
       resolution,
       document: documentKey ? { key: documentKey, title } : null,
       write,
@@ -936,8 +972,9 @@ export function createPagesHandler(
     headers: Record<string, string>,
     body: unknown,
     boundScriptRead = false,
+    stripRead: DocumentActTarget | null = null,
   ) {
-    const minted = mintPageDoor(page, slot, door, humanBound, target, boundScriptRead);
+    const minted = mintPageDoor(page, slot, door, humanBound, target, boundScriptRead, stripRead);
     try {
       return await live.forward(
         path,
@@ -963,6 +1000,7 @@ export function createPagesHandler(
     page: string,
     request: Request,
     caller: Caller,
+    view?: StripView,
   ) {
     const at = `/pages/${slug}/${verb}`;
     const who = doorRefusal(at, caller);
@@ -972,20 +1010,24 @@ export function createPagesHandler(
       return undefined;
     });
     const binding = state.binding();
-    const slot = binding.slots.default;
+    const slot = permissionSlot(binding.slots.default, view);
     // A person's pin consents to its resolved document (ADR 0043).
     const humanBound = (ref: DocumentActTarget | null) =>
       samePin(binding.pinLifetimes.default, ref);
     try {
+      const scoped = view ? resolveContent(view, await live.sessions()) : null;
+      if (scoped && scoped.kind !== "resolved")
+        return unresolved(at, scoped, "Reopen the strip Page.");
       if (verb === "call") {
         const body = callBodySchema.safeParse(raw);
         if (!body.success) return problem(400, "a page call is { key, request? }");
-        const resolution = resolveSlot(slot, await live.sessions());
+        const resolution = scoped ?? resolveSlot(slot, await live.sessions());
         if (resolution.kind !== "resolved") return unresolved(at, resolution);
         const target = resolution.target.kind === "document" ? resolution.target : null;
         const ref = lifetimeOf(resolution);
         const expected = body.data.expectedDocument;
         if (expected && !samePin(expected, ref)) return stalePageAct(at);
+        const fence = expected?.fence ?? view?.opening.fence;
         const response = await cross(
           page,
           slot,
@@ -995,9 +1037,10 @@ export function createPagesHandler(
           "/call",
           {
             ...(target?.key && { [HOST_RPC_DOCUMENT_KEY_HEADER]: encodeURIComponent(target.key) }),
-            ...(expected && {
-              [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(expected.fence)),
+            ...(fence && {
+              [HOST_RPC_DOCUMENT_FENCE_HEADER]: encodeURIComponent(JSON.stringify(fence)),
             }),
+            ...(view && { [HOST_RPC_BRIDGE_SESSION_HEADER]: view.session }),
           },
           {
             key: bareOp(body.data.key),
@@ -1026,7 +1069,8 @@ export function createPagesHandler(
       const kind = doCapabilityKindOf(key);
       if (!kind) return problem(400, "Expected a canonical Do key");
       if ((kind === "tool" || kind === "page") && !expected) {
-        const resolved = slot.kind === "none" ? null : resolveSlot(slot, await live.sessions());
+        const resolved =
+          scoped ?? (slot.kind === "none" ? null : resolveSlot(slot, await live.sessions()));
         const target = resolved?.kind === "resolved" ? resolved.target : undefined;
         return cross(
           page,
@@ -1039,9 +1083,9 @@ export function createPagesHandler(
           { key, input, surface, id, target },
         );
       }
-      if (slot.kind === "none") return refused(unboundRefusal(at));
-      const sessions = await live.sessions();
-      const exact = resolveSlot(slot, sessions, expected);
+      if (slot.kind === "none" && !scoped) return refused(unboundRefusal(at));
+      const sessions = scoped ? [] : await live.sessions();
+      const exact = scoped ?? resolveSlot(slot, sessions, expected);
       const resolution = exact.kind === "resolved" ? exact : resolveSlot(slot, sessions);
       if (resolution.kind !== "resolved") return unresolved(at, resolution);
       const ref = lifetimeOf(resolution);
@@ -1071,6 +1115,7 @@ export function createPagesHandler(
         {},
         sent.data,
         kind === "script",
+        kind === "script" ? (view?.opening ?? null) : null,
       );
     } catch (error) {
       if (error instanceof Refused) return refused(error.refusal);
@@ -1157,8 +1202,8 @@ export function createPagesHandler(
   };
 
   return Object.assign(
-    (request: Request, requestWait?: DiscoveryWait) =>
-      handle(request, requestWait).catch((error: unknown) => {
+    (request: Request, requestWait?: DiscoveryWait, strip?: StripRequest) =>
+      handle(request, requestWait, strip).catch((error: unknown) => {
         if (!(error instanceof PackageDiscoveryExceeded)) throw error;
         // A browser opening the Page itself (a tab, or the app's frame) has no pe.js yet to ask again, so
         // the answer is a document that says the host's words and asks again by itself.
@@ -1184,7 +1229,11 @@ export function createPagesHandler(
         followPageTarget(() => targetReader(slug), publish),
     },
   );
-  async function handle(request: Request, requestWait?: DiscoveryWait): Promise<Response> {
+  async function handle(
+    request: Request,
+    requestWait?: DiscoveryWait,
+    strip?: StripRequest,
+  ): Promise<Response> {
     const caller = currentCaller();
     const url = new URL(request.url);
     if (url.pathname === peRoutes["page.publish"].path && request.method === "POST") {
@@ -1341,9 +1390,10 @@ export function createPagesHandler(
       }
       return json(await state.append(event, originOf(caller)), 201);
     }
-    if (verb === "target" && request.method === "GET") return json(await target(where.key, state));
+    if (verb === "target" && request.method === "GET")
+      return json(await target(where.key, state, strip?.view));
     if ((verb === "call" || verb === "act") && request.method === "POST")
-      return door(verb, slug, state, where.key, request, caller);
+      return door(verb, slug, state, where.key, request, caller, strip?.view);
     if (verb === "events" && request.method === "GET") {
       const after = Number(
         url.searchParams.get("after") ?? request.headers.get("last-event-id") ?? 0,
@@ -1370,7 +1420,7 @@ export function createPagesHandler(
           ),
         },
       });
-    return file(slug, where.dir, where.key, rest.length ? rest : ["index.html"]);
+    return file(slug, where.dir, where.key, rest.length ? rest : ["index.html"], strip?.proof);
   }
 }
 
@@ -1423,6 +1473,34 @@ const pageDoors = (
       const rootsOwner = acquireContentRoots();
       yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
       const handlers = new Map<string, ReturnType<typeof createPagesHandler>>();
+      const proofs = stripViewProofs();
+      const pageReferrer = (web: Request) => {
+        const source = URL.parse(web.headers.get("referer") ?? "");
+        return source?.origin === new URL(web.url).origin ||
+          web.headers.get("sec-fetch-site") === "same-origin"
+          ? source
+          : null;
+      };
+      const admitStripView = (
+        proof: string,
+        slug: string | undefined,
+        caller: Caller,
+        source: URL | null,
+      ) => {
+        if (
+          caller.kind !== "page" ||
+          !slug ||
+          caller.page !== pageKeyOf(slug) ||
+          source?.pathname !== `/pages/${slug}/`
+        )
+          return;
+        const view = proofs.read(proof);
+        return view?.page === caller.page &&
+          view.session === source.searchParams.get("session") &&
+          view.opening.key === documentKeySchema.safeParse(source.searchParams.get("target")).data
+          ? view
+          : undefined;
+      };
       const findOpening = (scope: ReturnType<typeof readSessionScope>) =>
         bridge ? runSdkBoundary(targetHomeDocument(bridge, scope)) : undefined;
       const ready = async (pointer: string | null | undefined) => {
@@ -1462,6 +1540,18 @@ const pageDoors = (
         const resolvePage = async () => {
           const scope = readSessionScope(Object.fromEntries(request.headers));
           const url = new URL(request.url);
+          const route = matchPeRoute(request.method, url.pathname);
+          const proof = request.headers.get(stripViewHeader);
+          const view =
+            proof !== null && route && ["page.target", "page.call", "page.act"].includes(route.id)
+              ? admitStripView(proof, route.params.slug, currentCaller(), pageReferrer(request))
+              : undefined;
+          if (proof !== null && !view)
+            return refused({
+              code: "page.binding-not-yours",
+              door: url.pathname,
+              reason: "This strip view could not be verified. Reopen its Page.",
+            });
           // A browser follows the document-scoped Page URL without RPC headers. Its own assets
           // and Page doors inherit that content scope from the same Page's referrer.
           const referrer = URL.parse(request.headers.get("referer") ?? "");
@@ -1484,7 +1574,8 @@ const pageDoors = (
                   documentKey,
                   bridgeSessionId: scope.bridgeSessionId ?? query?.get("session") ?? undefined,
                 };
-          const pointer = (await findOpening(selected))?.document.projectHome;
+          const opened = view ? undefined : await findOpening(selected);
+          const pointer = view ? view.pointer : opened?.document.projectHome;
           try {
             await ready(pointer);
           } catch (error) {
@@ -1497,10 +1588,28 @@ const pageDoors = (
           if (expired) return timeout;
           podRoots = pods(pointer);
           const pageHandler = pagesFor(pointer, podRoots);
-          const answer = (input: Request) => pageHandler(input, discoveryWait);
-          return matchPeRoute(request.method, new URL(request.url).pathname)
-            ? servePeRoute(request, answer)
-            : answer(request);
+          const slug = /^\/pages\/([^/]+)\/$/.exec(url.pathname)?.[1];
+          const page = slug && pageKeyOf(slug);
+          const renderProof =
+            page &&
+            request.method === "GET" &&
+            request.headers.get("sec-fetch-dest") === "document" &&
+            request.headers.get("x-pe-surface") === "revit-strip" &&
+            documentKey &&
+            documentKey === opened?.document.key &&
+            opened.document.fence &&
+            url.searchParams.get("session") === opened.sessionId
+              ? proofs.issue({
+                  page,
+                  session: opened.sessionId,
+                  opening: { key: documentKey, fence: opened.document.fence },
+                  pointer: opened.document.projectHome ?? null,
+                  strip: true,
+                })
+              : undefined;
+          const answer = (input: Request) =>
+            pageHandler(input, discoveryWait, { view, proof: renderProof });
+          return route ? servePeRoute(request, answer) : answer(request);
         };
         try {
           return await Promise.race([resolvePage(), timeout]);
@@ -1510,16 +1619,17 @@ const pageDoors = (
       };
       const observe = (web: Request, fallback: ResourceObserver): ResourceObserver => {
         const caller = currentCaller();
-        const source = URL.parse(web.headers.get("referer") ?? "");
-        const referrer =
-          source?.origin === new URL(web.url).origin ||
-          web.headers.get("sec-fetch-site") === "same-origin"
-            ? source
-            : null;
+        const proof = new URL(web.url).searchParams.get(stripViewQuery);
+        const referrer = pageReferrer(web);
         return (request, publish, after) => {
           if (request.kind !== "page-target") return fallback(request, publish, after);
           const { slug } = request;
           const admitted = (async (): Promise<PageContentScope | undefined> => {
+            if (proof !== null) {
+              const view = admitStripView(proof, slug, caller, referrer);
+              if (!view) throw Error("This strip view could not be verified. Reopen its Page.");
+              return view;
+            }
             const bind = routeAddress("bind");
             const binding =
               caller.kind === "human" && referrer?.pathname === bind.path
@@ -1543,7 +1653,7 @@ const pageDoors = (
             return {
               opening: { key, fence: match.document.fence },
               session: match.sessionId,
-              pointer: match.document.projectHome,
+              pointer: match.document.projectHome ?? null,
             };
           })();
           return followPageTarget(
