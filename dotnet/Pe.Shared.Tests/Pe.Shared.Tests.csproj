@@ -34,6 +34,7 @@
         <!-- Portable receipt producer uses the owning build configuration, without a runtime compiler. -->
         <Compile Include="..\Pe.App\Analytics\ReceiptEventIds.cs" Link="Operations\ReceiptEventIds.cs" />
         <Compile Include="..\Pe.App\Toolbar\ToolbarPageNavigation.cs" Link="Product\ToolbarPageNavigation.cs" />
+        <Compile Include="..\Pe.App\Host\PeRoutes.generated.cs" Link="Product\PeRoutes.generated.cs" />
         <Compile Include="..\Pe.App\Toolbar\ToolbarOpening.cs" Link="Product\ToolbarOpening.cs" />
         <Compile Include="..\Pe.App\Commands\Palette\CommandPalette\CapabilityIconDecoder.cs" Link="Product\CapabilityIconDecoder.cs" />
     </ItemGroup>
