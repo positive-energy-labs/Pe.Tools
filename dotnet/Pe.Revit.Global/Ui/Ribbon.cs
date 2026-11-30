@@ -1,6 +1,11 @@
 using Autodesk.Windows;
+using Pe.Revit.Global.Lib;
+using Pe.Shared.RevitData;
 using System.ComponentModel;
+using System.IO;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using RibbonItem = Autodesk.Windows.RibbonItem;
 
 namespace Pe.Revit.Global.Ui;
 
@@ -33,99 +38,141 @@ public class Ribbon {
             })
             .ToList();
 
-    public static IEnumerable<DiscoveredPanel> GetAllPanels() =>
-        GetAllTabs()
-            .SelectMany(tab => (tab.Panels ?? [])
-                .Where(panel => panel.IsVisible && panel.IsEnabled)
+    public static IEnumerable<DiscoveredPanel> GetAllPanels() => GetAllPanels(includeDisabled: false);
+
+    private static IEnumerable<DiscoveredPanel> GetAllPanels(bool includeDisabled) =>
+        ComponentManager.Ribbon.Tabs
+            .Where(tab => tab.IsVisible && (includeDisabled || tab.IsEnabled))
+            .SelectMany(tab => tab.Panels
+                .Where(panel => panel.IsVisible && (includeDisabled || panel.IsEnabled))
                 .Select(panel => new DiscoveredPanel {
-                    Tab = panel.Tab, Cookie = panel.Cookie, Source = panel.Source, RibbonControl = panel.RibbonControl
+                    Tab = tab, Cookie = panel.Cookie, Source = panel.Source, RibbonControl = panel.RibbonControl,
+                    Enabled = tab.IsEnabled && panel.IsEnabled
                 }))
             .ToList();
 
     /// <summary>
     ///     Retrieves all commands from the ribbon with specialized handling for each item type.
     /// </summary>
-    public static IEnumerable<DiscoveredCommand> GetAllCommands() {
-        var panels = GetAllPanels();
+    public static IEnumerable<DiscoveredCommand> GetAllCommands() => GetAllCommands(includeDisabled: false);
+
+    internal static RibbonCommandListData ListCommands(UIApplication uiApp, int maxRows) {
+        var commands = GetAllCommands(includeDisabled: true)
+            .Where(command => Commands.TryGetBuiltinRibbonCommand(command.Id, out var held) && !held)
+            .ToArray();
+        var shortcuts = ShortcutsService.Instance;
+        var shortcutMetadata = shortcuts.GetAllShortcuts();
+        var iconBudget = 2 * 1024 * 1024; // Bound base64 characters across the bridge response.
+        var rows = new List<RibbonCommandRow>();
+
+        foreach (var command in commands.Take(maxRows)) {
+            shortcutMetadata.TryGetValue(command.Id, out var info);
+            var path = info is { Paths.Count: > 0 }
+                ? string.Join("; ", info.Paths)
+                : $"{command.Tab} > {command.Panel.Split('_').Last()}";
+            var title = string.IsNullOrWhiteSpace(command.Text) ? info?.CommandName ?? command.Name : command.Text;
+            if (string.IsNullOrWhiteSpace(title)) title = command.Id;
+            var icon = iconBudget > 0 ? EncodeIcon(command.Image) : null;
+            if (icon is not null) {
+                if (icon.Length <= iconBudget) iconBudget -= icon.Length;
+                else icon = null;
+            }
+            rows.Add(new RibbonCommandRow(command.Id, title, path,
+                shortcuts.GetLiveShortcuts(command.Id).FirstOrDefault(),
+                command.Enabled && Commands.IsAvailable(uiApp, command.Id), icon));
+        }
+
+        return new RibbonCommandListData(rows,
+            new RevitDataResultPage(commands.Length, rows.Count, rows.Count < commands.Length));
+    }
+
+    internal static Result<RevitCommandId> ResolvePostableCommand(UIApplication uiApp, string id) {
+        if (string.IsNullOrWhiteSpace(id) || !Commands.TryGetBuiltinRibbonCommand(id, out var held))
+            return new InvalidOperationException("Only supported built-in ribbon commands can be posted.");
+        if (held)
+            return new InvalidOperationException("This command is held for the person to run in Revit.");
+
+        if (!GetAllCommands(includeDisabled: false, includeImages: false).Any(command => command.Id == id))
+            return new InvalidOperationException("The ribbon command is unavailable in the active Revit window.");
+
+        return ((CommandRef)id).GetPostableCommandId(uiApp);
+    }
+
+    private static IEnumerable<DiscoveredCommand> GetAllCommands(bool includeDisabled, bool includeImages = true) {
         var commandList = new List<DiscoveredCommand>();
 
-        foreach (var panel in panels) {
+        foreach (var panel in GetAllPanels(includeDisabled)) {
             var items = panel.Source?.Items;
             if (items == null)
                 continue;
 
-            foreach (var item in items) {
-                if (!item.IsVisible || !item.IsEnabled) continue;
-                var command = ProcessRibbonItem(item, panel, commandList);
-                if (command != null) commandList.Add(command);
-            }
+            foreach (var item in items)
+                ProcessRibbonItem(item, panel, commandList, panel.Enabled, includeDisabled, includeImages);
         }
 
-        // Deduplicate by ID, keeping the first occurrence of each unique ID
-        var uniqueCommands = commandList
+        return commandList
             .GroupBy(c => c.Id)
-            .Select(g => g.First())
+            .Select(g => g.FirstOrDefault(command => command.Enabled) ?? g.First())
             .ToList();
-
-        return uniqueCommands;
     }
 
     /// <summary>
     ///     Processes individual ribbon items based on their type with specialized handling.
     /// </summary>
-    private static DiscoveredCommand? ProcessRibbonItem(dynamic item,
+    private static void ProcessRibbonItem(RibbonItem item,
         DiscoveredPanel panel,
-        List<DiscoveredCommand> commandList
+        List<DiscoveredCommand> commandList,
+        bool parentEnabled,
+        bool includeDisabled,
+        bool includeImages
     ) {
-        // Note: IsVisible and IsEnabled are checked by caller for top-level items,
-        // but we still need to check for recursively processed child items
-        if (!item.IsEnabled || !item.IsVisible) return null;
+        var enabled = parentEnabled && item.IsEnabled;
+        if (!item.IsVisible || (!includeDisabled && !enabled)) return;
 
-        // Check if this is a leaf node (no children) - either not a container type, 
-        // or a container with null/empty Items collection
-        var isContainer = IsContainerType(item);
-        var hasItems = isContainer && item.Items != null && item.Items.Count > 0;
-
-        if (!hasItems) {
-            // Extract image from ribbon item
-            ImageSource? imageSource = null;
-            try {
-                // TODO: the problem doesn't seem to be here, however the Command Palette is not showing images
-                // for commands that are nested in a stack button or sommething (ie. has a name like "<StackButtonName>: <CommandName>" in the palette)
-                imageSource = item.LargeImage;
-            } catch {
-                // Ignore errors accessing Image property
+        var itemType = item.GetType().Name;
+        if (ContainerTypes.Contains(itemType) && ((dynamic)item).Items is System.Collections.IEnumerable children) {
+            var hasChildren = false;
+            foreach (var child in children.OfType<RibbonItem>()) {
+                hasChildren = true;
+                ProcessRibbonItem(child, panel, commandList, enabled, includeDisabled, includeImages);
             }
-
-            return new DiscoveredCommand {
-                Id = item.Id?.ToString() ?? "",
-                Name = item.Name?.ToString() ?? "",
-                Text = item.Text?.ToString() ?? "",
-                ToolTip = item.ToolTip,
-                Description = item.Description?.ToString() ?? "",
-                ToolTipResolver = item.ToolTipResolver,
-                Tab = panel.Tab?.Title ?? string.Empty,
-                Panel = panel.Cookie,
-                ItemType = item.GetType().Name,
-                Image = imageSource
-            };
+            if (hasChildren) return;
         }
 
-        // Recursively process child items for container types
-        // Safe to iterate now since we verified item.Items is not null above
-        foreach (var childItem in item.Items) {
-            var childCommand = ProcessRibbonItem(childItem, panel, commandList);
-            if (childCommand != null) commandList.Add(childCommand);
-        }
-
-        return null;
+        commandList.Add(new DiscoveredCommand {
+            Id = item.Id ?? "",
+            Name = item.Name ?? "",
+            Text = item.Text ?? "",
+            ToolTip = item.ToolTip,
+            Description = item.Description ?? "",
+            ToolTipResolver = item.ToolTipResolver,
+            Tab = panel.Tab?.Title ?? string.Empty,
+            Panel = panel.Cookie,
+            ItemType = itemType,
+            Enabled = enabled,
+            Image = includeImages ? ReadImage(item) : null
+        });
     }
 
-    /// <summary> Determines if a ribbon item type supports having child items. </summary>
-    private static bool IsContainerType(dynamic item) {
-        // Cast to object first to avoid dynamic dispatch issues with extension methods
-        var itemType = ((object)item).GetType().Name;
-        return ContainerTypes.Contains(itemType);
+    private static ImageSource? ReadImage(RibbonItem item) {
+        try { return item.LargeImage ?? item.Image; }
+        catch (Exception) { return null; } // A ribbon image can depend on unavailable theme resources.
+    }
+
+    private static string? EncodeIcon(ImageSource? image) {
+        try {
+            if (image is not BitmapSource bitmap || bitmap.PixelWidth is <= 0 or > 256 ||
+                bitmap.PixelHeight is <= 0 or > 256) return null;
+            var scale = 32d / Math.Max(bitmap.PixelWidth, bitmap.PixelHeight);
+            if (scale < 1) bitmap = new TransformedBitmap(bitmap, new ScaleTransform(scale, scale));
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(bitmap));
+            using var output = new MemoryStream();
+            encoder.Save(output);
+            return output.Length <= 8192
+                ? Convert.ToBase64String(output.GetBuffer(), 0, (int)output.Length)
+                : null;
+        } catch (Exception) { return null; } // An unusable image leaves the command row available.
     }
 }
 
@@ -155,6 +202,7 @@ public class DiscoveredPanel {
 
     /// <summary> Can access Panel items via RibbonPanelSource.Items</summary>
     public RibbonPanelSource? Source { get; set; }
+    internal bool Enabled { get; set; } = true;
 
     /// <summary> TBD: Not sure what this is, but possibly useful</summary>
     public RibbonControl? RibbonControl { get; set; }
@@ -187,6 +235,7 @@ public class DiscoveredCommand {
 
     /// <summary> The image/icon of the command from the ribbon </summary>
     public ImageSource? Image { get; set; }
+    internal bool Enabled { get; set; }
 
     /// <summary> A standin for tooltip? seems to be non-empty more often than Tooltip is.</summary>
     public string Description { get; set; } = string.Empty;

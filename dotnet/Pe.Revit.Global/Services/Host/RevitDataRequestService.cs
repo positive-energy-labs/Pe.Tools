@@ -293,66 +293,24 @@ internal sealed class RevitDataRequestService {
         ? Task.FromCanceled<ParametersServiceCacheData>(cancellationToken)
         : ParametersServiceCache.RefreshAsync();
 
-    [Op("revit.apply.command.execute", OpSubject.Document, OpTouches.Metadata, Internal = true, Does = "Search Revit ribbon/postable commands by name and execute one by command id — the same discovery and PostCommand machinery as the command palette. Call with searchText to list candidates without executing, then commandId to post.", Title = "Execute Ribbon Command", Finds = ["command", "execute", "postable", "ribbon", "palette", "post", "trigger"], Actor = OpActor.Any, Cost = OpCost.Mutation, Example = "{ \"searchText\": \"sheet\" }", Thread = OpThread.Revit)]
-    private static RibbonCommandExecuteData ExecuteRibbonCommandCore(RibbonCommandExecuteRequest request, RevitDocument activeDocument, ModelWrite scope) {
-        // Ribbon commands act on the active window, so even discovery (CanExecute) reads it.
+    [Op("revit.read.commands.list", OpSubject.Document, OpTouches.Metadata, IsPublic = false, Internal = true, Does = "List supported built-in ribbon commands in the active Revit window, with current postability, shortcuts and bounded PNG icons.", Title = "List Ribbon Commands", Finds = ["revit", "ribbon", "commands"], Cost = OpCost.Bounded, Thread = OpThread.Revit)]
+    private static RibbonCommandListData ListRibbonCommands(RibbonCommandListRequest request, RevitDocument activeDocument) =>
+        Ui.Ribbon.ListCommands(RequireUi(activeDocument.Value, "window for ribbon commands").Application, request.MaxRows);
+
+    [Op("revit.apply.command.execute", OpSubject.Document, OpTouches.Metadata, Internal = true, Does = "Queue one supported built-in ribbon command by exact ID in the active Revit window. A receipt confirms that Revit accepted the post.", Title = "Post Ribbon Command", Finds = ["revit", "ribbon", "command", "post"], Actor = OpActor.Any, Cost = OpCost.Mutation, Thread = OpThread.Revit)]
+    private static RibbonCommandPostData PostRibbonCommand(RibbonCommandPostRequest request, RevitDocument activeDocument, ModelWrite scope) {
         var uiApp = RequireUi(activeDocument.Value, "window for ribbon commands").Application;
+        var (id, refusal) = Ui.Ribbon.ResolvePostableCommand(uiApp, request.CommandId);
+        if (id is null) throw RibbonCommandUnavailable(refusal?.Message ?? "This ribbon command is unavailable.");
 
-        if (!string.IsNullOrWhiteSpace(request.CommandId)) {
-            var (posted, error) = scope.Post(() => Lib.Commands.Execute(uiApp, request.CommandId!));
-            return new RibbonCommandExecuteData(
-                Posted: posted,
-                Executed: new RibbonCommandInfo(request.CommandId!, request.CommandId!, null, null, posted),
-                Matches: [],
-                Message: error?.Message
-            );
-        }
-
-        // Discovery: same ribbon walk + shortcuts-XML naming as the command palette.
-        var shortcuts = Ui.ShortcutsService.Instance;
-        var search = request.SearchText ?? string.Empty;
-        var maxMatches = Math.Max(1, request.MaxMatches);
-        var matches = new List<RibbonCommandInfo>();
-
-        foreach (var command in Ui.Ribbon.GetAllCommands()) {
-            var (info, _) = shortcuts.GetShortcutInfo(command.Id);
-            string name;
-            string? paths;
-            if (info is not null) {
-                name = info.CommandName;
-                paths = string.Join("; ", info.Paths);
-            } else if (command.ItemType == "RibbonButton" && !command.Panel.Contains("_shr_")) {
-                name = command.Text;
-                paths = $"{command.Tab} > {command.Panel.Split('_').Last()}";
-            } else
-                continue;
-
-            if (string.IsNullOrWhiteSpace(name)) continue;
-            if (search.Length > 0 &&
-                name.IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0 &&
-                command.Id.IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0)
-                continue;
-
-            var liveShortcuts = shortcuts.GetLiveShortcuts(command.Id);
-            matches.Add(new RibbonCommandInfo(
-                command.Id,
-                name,
-                paths,
-                liveShortcuts.Count > 0 ? liveShortcuts[0] : null,
-                Lib.Commands.IsAvailable(uiApp, command.Id)
-            ));
-            if (matches.Count >= maxMatches) break;
-        }
-
-        return new RibbonCommandExecuteData(
-            Posted: false,
-            Executed: null,
-            Matches: matches,
-            Message: matches.Count == 0
-                ? "No matching commands. Broaden searchText or omit it to list the first page."
-                : null
-        );
+        var (posted, error) = scope.Post(() => Lib.Commands.Post(uiApp, id));
+        if (!posted) throw RibbonCommandUnavailable(error?.Message ?? "Revit could not post that command.");
+        return new RibbonCommandPostData(request.CommandId);
     }
+
+    private static BridgeOperationException RibbonCommandUnavailable(string message) =>
+        BridgeOperationExceptions.Conflict(message,
+            [BridgeOperationExceptions.Issue("$.commandId", "RibbonCommandUnavailable", message, null)]);
 
     private static T RunTakeoff<T>(DbDocument document, Func<DbDocument, T> run, string? transactionName = null,
         bool opensOwnTransaction = false) {
