@@ -225,7 +225,7 @@ An entrypoint is { "sourcePath", "name"?, "description"?, "mode"? }. sourcePath 
 The key is script:@<id>/<sourcePath>, and three doors run it with the same input and the same answer:
 
 - A Page: const rows = await pe.script("src/Compare.cs", { input: { a, b }, expectedDocument }). Bare paths and leading / resolve from the Pod root; ./ and ../ resolve beside the Page's index.html. pe.do("script:@<id>/src/Compare.cs", { input }, expectedDocument) is the same call. Keep the opening captured with pe.documentAct() when preparing the input. It answers the Result value and throws with the compiler's or runtime's own words; the full run record is on the error and on pe.lastRun.
-- You: pe_read script:@<id>/<path> { input } for a ReadOnly entrypoint, pe_do script:@<id>/<path> { input, permissionMode, timeoutSeconds } for the rest. The catalog row carries the declared mode.
+- Use pe_read for a ReadOnly entrypoint. For pe_do, send its script key and mode "safe" or "full", with script arguments under input.input. Safe rolls back writes. Full uses the declared mode, or WriteTransaction when omitted.
 - A person: the palette button described below.
 
 Declare every script a Page runs. An undeclared path that matches a declaration under the other base is refused with "did you mean /<declared path>?"; only a path with no such match is refused with "declare <path> in pod.json entrypoints". Inline source (pe.script with a multi-line string) is for scratch Pages and probes only: it has no key, so you could not run the check the Page shows, and the person and you would be reading different things.

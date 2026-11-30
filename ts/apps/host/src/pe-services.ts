@@ -14,7 +14,13 @@ import type { AdmittedRoutes } from "./shell-place-intent.ts";
 import type { ShellVector } from "../../../packages/agent-contracts/src/shell-state.ts";
 import { settleOnce } from "@pe/runtime/obligation";
 import type { Receipt } from "@pe/agent-contracts";
-import { readingKey, routeAddress, discoveryMachine, documentKeySchema } from "@pe/agent-contracts";
+import {
+  readingKey,
+  routeAddress,
+  discoveryMachine,
+  documentKeySchema,
+  parseContributionKey,
+} from "@pe/agent-contracts";
 
 import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe-api";
 import { matchPeRoute } from "@pe/mcps/product-catalog";
@@ -36,8 +42,14 @@ import { hostMachineFace, machineForRead, type MachineOptions, machineSources } 
 import { readWorkCensus, type NavigationSources } from "./navigation.ts";
 import { buildRuns, type NoticeSources } from "./runs.ts";
 import { observePageTarget } from "./pages-route.ts";
-import { bindPackageLifecycle } from "./package-lifecycle.ts";
-import { bindPackageScanLogger, packageScanLog } from "./packages.ts";
+import { bindPackageLifecycle, projectPodIds, requirePackageEnabled } from "./package-lifecycle.ts";
+import {
+  bindPackageScanLogger,
+  capturePackage,
+  listPackages,
+  packageScanLog,
+  productPodsRoots,
+} from "./packages.ts";
 import { productPagesRoots } from "./page-libraries.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { stopPackageDiscovery } from "./pod-capture.ts";
@@ -81,6 +93,7 @@ function* hostPeRoutes(
   captures?: ObservationFiles,
   telemetry: ReceiptExporter = missingTelemetry(),
   engine?: SessionEnginePort,
+  revitCommands?: Parameters<typeof createCapabilityCatalogSource>[0]["revitCommands"],
 ) {
   const runtime = yield* Effect.context<never>();
   // Promise-shaped route callbacks share the route scope, including in-flight bridge reads.
@@ -481,17 +494,20 @@ function* hostPeRoutes(
     } satisfies MachineOptions,
   };
   const registrations = hostWork?.registrations ?? registrationsFactory({ hostBaseUrl });
+  const scopedPages = async (
+    scope: import("@pe/host-contracts/operation-types").HostSessionScope,
+  ) => content.pages(bridge ? (await runPods({}, targetHomes(bridge, scope))).pointer : undefined);
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl,
     registrations,
+    revitCommands,
     // A catalog read used to start a census pass of its own (`session list --all` plus holdings per
     // session: 1 to 3 s here, far more with a big cloud model) although the poll already ran one.
     machine: () => machineForRead(hostMachineFace.current(), () => hostMachineFace.refresh()),
     content: async () => {
       return content.read();
     },
-    pages: async (scope) =>
-      content.pages(bridge ? (await runPods({}, targetHomes(bridge, scope))).pointer : undefined),
+    pages: scopedPages,
     admittedRoutes: () => hostWork?.workspace.admittedRoutes() ?? [],
   });
   invalidateCatalog = () => catalog.invalidate();
@@ -528,6 +544,35 @@ function* hostPeRoutes(
       }),
     navigation: navigationSources,
     capabilityCatalog: catalog,
+    capabilityAct: {
+      hostBaseUrl,
+      pages: scopedPages,
+      script: async (key, scope) => {
+        const reference = parseContributionKey(key);
+        if (reference?.kind !== "script") return undefined;
+        const pointer = bridge
+          ? (await runPods({}, targetHomes(bridge, scope))).pointer
+          : undefined;
+        const podsRoots = productPodsRoots(pointer);
+        const listing = await listPackages({ podsRoots, packageId: reference.packageId });
+        const [pod, ...duplicates] = listing.packages.filter(
+          (entry) => entry.id === reference.packageId,
+        );
+        if (
+          !pod ||
+          duplicates.length ||
+          pod.diagnostics.some((issue) => issue.severity === "error")
+        )
+          return undefined;
+        const script = pod.contributions.find(
+          (entry) => entry.key === key && entry.kind === "script",
+        );
+        if (!script) return undefined;
+        await requirePackageEnabled(pod.id, podsRoots, await projectPodIds(pointer));
+        const { sourceBundle } = await capturePackage(pod);
+        return { sourceBundle, mode: script.mode };
+      },
+    },
     contributionRead: async (key, hash) => {
       await content.read();
       return content.member(key, hash);

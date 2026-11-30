@@ -346,7 +346,7 @@ test.each([
         () =>
           peDo.execute!(
             {
-              key: `route:${key}.set-view`,
+              key: `route:${key}.view.edit`,
               input: {
                 instance: lease.instance,
                 mountEpoch: lease.mountEpoch,

@@ -5,6 +5,9 @@ import {
   routeAt,
   routeOf,
   routeViewOpenedSchema,
+  pageOpenUrl,
+  pageSlugOf,
+  oneName,
   type RouteFacing,
   THREAD_TABS_MAX,
   withoutWindowKeys,
@@ -542,6 +545,47 @@ function useNavigationInput() {
       )
         return;
       if (event.thread !== router.state.location.search.thread) return;
+      const acknowledge = async (move: ReturnType<typeof navigate>, pageKey?: string) => {
+        const landing = await move.landing;
+        if (!event.acknowledge || (landing.kind === "stayed" && landing.reason !== "unchanged"))
+          return;
+        await move.rendered;
+        const current = () => {
+          const at = router.state.location;
+          return (
+            at.search.thread === event.thread &&
+            historyOf(at.state).__peViewOpenCommandId === event.commandId
+          );
+        };
+        if (pageKey) {
+          const until = Date.now() + 5000;
+          const drawn = () =>
+            Array.from(document.querySelectorAll("iframe")).some(
+              ({ contentDocument: doc }) =>
+                doc?.readyState === "complete" &&
+                doc.querySelector('meta[name="pe-page"]')?.getAttribute("content") === pageKey,
+            );
+          while (current() && Date.now() < until && !drawn())
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          if (!drawn()) return;
+        }
+        if (!current()) return;
+        await peClient.call("capabilities.opened", {
+          body: { commandId: event.commandId, thread: event.thread },
+        });
+      };
+      const page = pageOpenUrl(event.route);
+      if (page) {
+        if (page !== event.link) return;
+        const link = routeAddress("bind").link({
+          page: oneName(pageSlugOf(event.route)!),
+          view: true,
+        });
+        void acknowledge(navigate(link, null, { command: event.commandId }), event.route).catch(
+          fail,
+        );
+        return;
+      }
       const checked = canonical(event.route, event.link);
       if (!checked.ok) return;
       const wanted = bindingOf(event.route, checked.link);
@@ -552,8 +596,11 @@ function useNavigationInput() {
       );
       void (async () => {
         const saved = existing ?? (await put(event.route, checked.link)).place;
-        await navigate(saved.link, saved.id, { command: event.commandId, facing: event.facing })
-          .landing;
+        const move = navigate(saved.link, saved.id, {
+          command: event.commandId,
+          facing: event.facing,
+        });
+        await acknowledge(move);
       })().catch(fail);
     },
     [router, thread, remote, surface],

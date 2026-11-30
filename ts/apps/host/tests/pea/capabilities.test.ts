@@ -983,7 +983,7 @@ test("a linked catalog route dispatches through its declared transport whatever 
     called.push(`${init?.method ?? "GET"} ${url.pathname}`);
     return Response.json({ rows: [] });
   });
-  const done = (await run(peDo, {
+  const done = (await run(peRead, {
     key: "route:reads.value",
     input: {
       read: "fans.roster",
@@ -1361,144 +1361,6 @@ test("Pea dispatches roster and sheet through the registered read door without a
   });
 });
 
-test("route:duct-systems.set-view with no mounted view opens only through an explicit command and ignores an older lease", async () => {
-  fakeRuntimeHost("http://127.0.0.1:9");
-  const opens: unknown[] = [];
-  const sets: unknown[] = [];
-  let mounted = false;
-  let visible = true;
-  let reads = 0;
-  const commandId = "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a22";
-  const mountEpoch = "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a33";
-  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(input instanceof Request ? input.url : String(input));
-    const method = init?.method ?? "GET";
-    if (url.pathname === "/pe/capabilities") return Response.json(catalog());
-    if (url.pathname === "/pe/route-view/duct-systems/open") {
-      opens.push(JSON.parse(init!.body as string));
-      mounted = visible;
-      return Response.json({ ok: true, commandId });
-    }
-    if (url.pathname === "/pe/route-view/duct-systems" && method === "GET")
-      return mounted
-        ? Response.json({
-            instance: "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a11",
-            revision: 3,
-            mountEpoch,
-            openCommandId: reads++ ? commandId : "an-older-command",
-            route: "duct-systems",
-            thread: "t1",
-            page: { system: "" },
-            facts: { systems: [{ name: "SA 19" }], levels: [] },
-          })
-        : Response.json(
-            { ok: false, error: "no mounted ducts view", instances: [] },
-            { status: 409 },
-          );
-    if (url.pathname === "/pe/route-view/duct-systems/set") {
-      sets.push(JSON.parse(init!.body as string));
-      return Response.json({ ok: true, context: {} });
-    }
-    throw Error(`unexpected ${method} ${url.pathname}`);
-  });
-  const result = await run(peDo, {
-    key: "route:duct-systems.set-view",
-    input: { system: "sa 19" },
-    timeoutSeconds: 30,
-  });
-  // The host builds the link from the registered identity; MCP carries only thread and target.
-  expect(opens).toMatchObject([{ thread: "t1" }]);
-  expect(opens[0]).not.toHaveProperty("link");
-  expect(reads).toBeGreaterThanOrEqual(2);
-  // Transport-only fixture: MCP preserves casing and uses the acquired lease revision.
-  // pea-casing.test.tsx drives name resolution through the actual mounted typed owner and its ack.
-  expect(sets).toMatchObject([
-    {
-      thread: "t1",
-      instance: "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a11",
-      revision: 3,
-      mountEpoch,
-      patch: { system: "sa 19" },
-    },
-  ]);
-  expect(result).toMatchObject({ ok: true });
-
-  sets.length = 0;
-  expect(
-    await run(peDo, {
-      key: "route:duct-systems.set-view",
-      timeoutSeconds: 30,
-      input: {
-        instance: "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a11",
-        mountEpoch,
-        revision: 1,
-        system: "SA 19",
-      },
-    }),
-  ).toMatchObject({ ok: true });
-  expect(sets).toMatchObject([{ revision: 1 }]); // The host fences the caller's revision, never a refreshed one.
-  sets.length = 0;
-  expect(
-    await run(peDo, {
-      key: "route:duct-systems.set-view",
-      timeoutSeconds: 30,
-      input: { revision: 1, system: "SA 19" },
-    }),
-  ).toMatchObject({
-    ok: false,
-    content: expect.stringContaining("instance, mountEpoch, and revision"),
-  });
-  expect(sets).toEqual([]);
-
-  // An open on a face carries it to the host and sets nothing; the opened view is the answer.
-  opens.length = 0;
-  reads = 0;
-  expect(
-    await run(peDo, {
-      key: "route:duct-systems.set-view",
-      timeoutSeconds: 30,
-      input: { facing: "tutorial" },
-    }),
-  ).toMatchObject({ ok: true, result: { route: "duct-systems", revision: 3 } });
-  expect(opens).toMatchObject([{ thread: "t1", facing: "tutorial" }]);
-  expect(sets).toEqual([]);
-  expect(
-    await run(peDo, {
-      key: "route:duct-systems.set-view",
-      timeoutSeconds: 30,
-      input: {
-        instance: "6f1c2a9e-4b7d-4c3e-9a1f-2d8e5b7c0a11",
-        mountEpoch,
-        revision: 3,
-        facing: "tutorial",
-      },
-    }),
-  ).toMatchObject({ ok: false });
-  expect(sets).toEqual([]);
-
-  // No browser acquired this explicit command: an old or absent lease cannot claim success.
-  opens.length = 0;
-  sets.length = 0;
-  mounted = false;
-  visible = false;
-  vi.useFakeTimers({ toFake: ["setTimeout"] });
-  try {
-    const pending = run(peDo, {
-      key: "route:duct-systems.set-view",
-      input: { system: "SA 19" },
-      timeoutSeconds: 30,
-    });
-    await vi.runAllTimersAsync();
-    expect(await pending).toMatchObject({
-      result: { mounted: false, outcome: "unmounted", applied: false },
-    });
-  } finally {
-    vi.useRealTimers();
-  }
-  expect(opens).toHaveLength(1);
-  expect(sets).toEqual([]);
-});
-
 test("person-only admin routes expose no Page fields in builtin or admitted capability discovery", () => {
   for (const admitted of [
     [],
@@ -1518,7 +1380,7 @@ test("person-only admin routes expose no Page fields in builtin or admitted capa
     for (const key of ["bind", "ops"]) {
       expect(rows.filter((row) => row.key.startsWith(`route:${key}.`))).toEqual([]);
     }
-    expect(rows.some((row) => row.key === "route:duct-systems.set-view")).toBe(true);
+    expect(rows.some((row) => row.key === "route:duct-systems.view.edit")).toBe(true);
   }
 });
 
@@ -1537,9 +1399,9 @@ test("an admitted route's view rows project keys from its agent policy, never th
   });
   const view = rows.find((row) => row.key === "route:fans.view")!;
   expect(view.description).toContain("its keys (fan, viewport; settable: fan)");
-  const set = rows.find((row) => row.key === "route:fans.set-view")!;
+  const set = rows.find((row) => row.key === "route:fans.view.edit")!;
   expect(set.input).toMatchObject({
-    anyOf: [{ properties: { fan: { type: "string", description: "Encoded page field" } } }, {}],
+    properties: { fan: { type: "string", description: "Encoded page field" } },
   });
   expect(JSON.stringify(set.input)).not.toContain('"viewport"');
   // A legacy route keeps its own lease projection.

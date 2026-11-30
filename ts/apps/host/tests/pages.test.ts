@@ -1836,12 +1836,12 @@ describe("pages", () => {
       }
     });
 
-    it.each(["target", "state", "text", "read", "do"])(
+    it.each(["target", "state", "text", "read"])(
       "D43: %s retries transport reads on 1/2/5/10 seconds and clears its waiting line",
       async (door) => {
         const { sleep, pass, waits } = owned();
         let attempts = 0;
-        const path = door === "read" || door === "do" ? "call" : door;
+        const path = door === "read" ? "call" : door;
         const { pe, body } = await page(
           (url) => {
             if (url.pathname.endsWith(`/${path}`) && ++attempts <= 5)
@@ -1855,8 +1855,8 @@ describe("pages", () => {
         const result =
           door === "target"
             ? pe.target!()
-            : door === "read" || door === "do"
-              ? pe[door]!("revit.context.summary")
+            : door === "read"
+              ? pe.read!("revit.context.summary")
               : pe.state!({ base: 0, reduce: (s: unknown) => s });
         // Observe rejection immediately so the red mutant leaves no unhandled rejection.
         const outcome = result.then(
@@ -1953,9 +1953,11 @@ describe("pages", () => {
       let polls = 0;
       const { pe, sent } = await page(
         (url) => {
-          if (url.pathname.endsWith("/call"))
-            return Response.json({ notDispatched: true }, { status: 409 });
-          if (url.pathname.endsWith("/act")) return Response.json({ id: "a1", state: "running" });
+          if (url.pathname.endsWith("/act"))
+            return Response.json({
+              kind: "executed",
+              result: { kind: "receipt", receipt: { id: "a1", state: "running" } },
+            });
           if (url.pathname.endsWith("/actions")) {
             if (++polls === 1) throw new TypeError("Failed to fetch");
             return Response.json([{ id: "a1", state: "succeeded", result: { kept: true } }]);
@@ -1975,6 +1977,22 @@ describe("pages", () => {
       expect(await result).toEqual({ value: { kept: true } });
       expect(sent.filter((r) => r.url.endsWith("/act"))).toHaveLength(1);
       expect(polls).toBe(2);
+    });
+
+    it("a named script through pe.do returns its data from the shared act receipt", async () => {
+      const { pe, sent } = await page((url) =>
+        url.pathname.endsWith("/act")
+          ? Response.json({
+              kind: "executed",
+              result: {
+                kind: "receipt",
+                receipt: { state: "succeeded", result: { status: "Succeeded", data: 42 } },
+              },
+            })
+          : undefined,
+      );
+      expect(await pe.do!("script:@kit/src/Copy.cs")).toBe(42);
+      expect(sent.filter((request) => request.url.endsWith("/act"))).toHaveLength(1);
     });
 
     /** The Pages handler's own discovery expiry, through the route envelope the browser receives. */

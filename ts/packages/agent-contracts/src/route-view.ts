@@ -120,6 +120,7 @@ export type RouteViewOpenIntent = z.infer<typeof routeViewOpenedSchema> & {
   type: "route-view-open";
   route: RouteView["route"];
   commandId: string;
+  acknowledge?: true;
 };
 
 export const routeViewSetSchema = z.strictObject({

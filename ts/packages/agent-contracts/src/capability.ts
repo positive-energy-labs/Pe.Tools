@@ -57,6 +57,10 @@ export type CapabilityKind = z.infer<typeof capabilityKindSchema>;
 export const revitCommandKey = (commandId: string) => `revit:${commandId}` as const;
 export const routeOpenKey = (tool: string) => `route:${tool}.open` as const;
 
+/** The Ops console is person-only. Pea invokes catalog operations directly. */
+export const isDoToolRoute = (route: { key: string; directory: boolean }) =>
+  route.directory && route.key !== "ops";
+
 /** Ribbon command IDs are opaque and case-sensitive. Only the prefix belongs to the key codec. */
 export function doCapabilityKindOf(key: string): DoCapabilityKind | null {
   const reference = parseContributionKey(key);

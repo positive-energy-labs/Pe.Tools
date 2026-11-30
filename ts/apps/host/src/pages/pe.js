@@ -365,10 +365,39 @@
     );
 
   /** One act as this page (`/pages/<slug>/act`), waited until its receipt settles; answers the settled row. */
-  const act = async (key, input, expectedDocument) => {
-    let row = await json(
-      await sendAct(() => client.response("page.act", pageInput({ key, input, expectedDocument }))),
+  const act = async (key, input, expectedDocument, mode) => {
+    const surface = window.chrome?.webview
+      ? window.top === window
+        ? "revit-pane"
+        : "revit-strip"
+      : "web";
+    const outcome = await json(
+      await sendAct(() =>
+        client.response(
+          "page.act",
+          pageInput({
+            key,
+            input,
+            expectedDocument,
+            mode,
+            surface,
+            id: crypto.randomUUID(),
+          }),
+        ),
+      ),
     );
+    if (outcome.kind === "refused")
+      throw Object.assign(new Error(outcome.reason), { refusal: outcome });
+    if (outcome.kind === "opened") {
+      if (surface === "revit-strip" && outcome.destination.kind === "tool")
+        window.open(outcome.destination.href, "_blank", "noopener");
+      else (surface === "web" ? window.top : window).location.assign(outcome.destination.href);
+      return { state: "succeeded", result: outcome };
+    }
+    if (outcome.kind === "posted") return { state: "succeeded", result: outcome };
+    if (outcome.result.kind === "immediate")
+      return { state: "succeeded", result: outcome.result.data };
+    let row = outcome.result.receipt;
     const id = row.id;
     while (row.state === "running") {
       await new Promise((ok) => setTimeout(ok, 250));
@@ -380,28 +409,13 @@
     return row;
   };
 
-  /**
-   * Run any op. A read answers at once on the bound document; a mutation runs as this page through
-   * `/pages/<slug>/act`, under the binding (a person's pin or an acquired document), and this
-   * waits until its receipt settles. The answer is the op's response either way. A script key
-   * (`script:@sample-pod/src/Census.cs`) is `pe.script(key, input)`: the same call, the same answer.
-   */
+  /** Run a catalog act as this Page. A document act carries the opening captured by pe.documentAct(). */
   pe.do = async (key, input = {}, expectedDocument) => {
     if (key.startsWith("script:"))
       return pe.script(key, {
         ...input,
         expectedDocument: expectedDocument ?? input.expectedDocument,
       });
-    // `/call` never dispatches a mutation, so asking it again is safe; `act` below is sent once.
-    const r = await whenDiscovered(() =>
-      client.response("page.call", pageInput({ key, request: input, expectedDocument })),
-    );
-    if (r.ok) return json(r);
-    const wire = await r.json().catch(() => null);
-    const answer = wire?.error?.details ?? wire;
-    // Only "this is a mutation" moves on to act; a binding that names no one document stops here.
-    if (!(r.status === 409 && answer && answer.notDispatched && !answer.resolution))
-      return fail(r, answer ?? "");
     const row = await act(key, input, expectedDocument);
     if (row.state !== "succeeded")
       throw new Error(`${key} ${row.state}: ${row.message || row.error || ""}`.trim());
@@ -427,9 +441,9 @@
    * beside index.html, `src/Census.cs` or `/src/Census.cs` from the Pod root). The Pod declares it in pod.json `entrypoints`; a path it
    * does not declare is refused. A string with a newline is C# source and runs inline (Execute-body statements with
    * `doc`, `uidoc`, `app`, `selection` in scope), for a scratch Page or a probe; nobody else can run that by name.
-   * `input` is one JSON object the script reads with `Arg<T>("name")`. `mode` is ReadOnly (every change rolls back),
-   * WriteTransaction (one host-owned transaction) or NoTransaction (the script owns its transactions); a declared
-   * entrypoint runs in the mode pod.json gives it, and inline source runs ReadOnly, unless you say otherwise.
+   * `input` is the JSON object the script reads with `Arg<T>("name")`. For a declared script, `mode: "safe"`
+   * rolls back changes and `mode: "full"` uses the Pod declaration or WriteTransaction. Inline source
+   * uses `permissionMode`, which defaults to ReadOnly.
    * Answers what the script gave `Result(...)`. Throws with the compiler's or the runtime's own words when the script
    * did not succeed; the whole run record (status, diagnostics, output, artifacts) is `error.run` and `pe.lastRun`.
    */
@@ -451,9 +465,18 @@
     const run = { input, permissionMode: mode ?? permissionMode, timeoutSeconds };
     const row =
       scriptContent === undefined
-        ? await act(key, run, expectedDocument)
+        ? await act(
+            key,
+            { input, timeoutSeconds },
+            expectedDocument,
+            mode === "safe" || mode === "full"
+              ? mode
+              : run.permissionMode && run.permissionMode !== "ReadOnly"
+                ? "full"
+                : "safe",
+          )
         : await act(
-            "scripting.execute",
+            "op:scripting.execute",
             {
               ...run,
               scriptContent,

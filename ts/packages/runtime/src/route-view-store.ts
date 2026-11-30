@@ -29,6 +29,15 @@ class MountIndex {
     return mount && Date.now() - mount.seen < MAX_AGE_MS ? mount.snapshot : null;
   }
 
+  opened(thread: string, route: string, commandId: string) {
+    return [...this.records.keys()]
+      .map((key) => this.get(key))
+      .find(
+        (view) =>
+          view?.thread === thread && view.route === route && view.openCommandId === commandId,
+      );
+  }
+
   select(thread: string, route: string, instance?: string) {
     if (instance) {
       const view = this.get(instance);
@@ -44,7 +53,7 @@ class MountIndex {
           ok: false,
           error: views.length
             ? `ambiguous mounted ${route} views`
-            : `no mounted ${route} view; route:${route}.set-view asks the browser showing this conversation to open it`,
+            : `no mounted ${route} view; use route:${route}.open in this conversation`,
           instances: views.map((view) => view.instance),
         };
   }
@@ -119,16 +128,19 @@ export class ViewDeliveryBroker {
     if (!view) return { ok: false as const, error: `${route} is not a registered view` };
     const commandId = crypto.randomUUID();
     const link = viewOpenLink(view, input.target);
-    for (const listener of this.listeners)
-      listener({
-        type: "route-view-open",
-        route,
-        thread: input.thread,
-        link,
-        commandId,
-        ...(input.facing ? { facing: input.facing } : {}),
-      });
+    this.broadcastOpen({
+      type: "route-view-open",
+      route,
+      thread: input.thread,
+      link,
+      commandId,
+      ...(input.facing ? { facing: input.facing } : {}),
+    });
     return { ok: true as const, commandId };
+  }
+
+  broadcastOpen(intent: RouteViewOpenIntent) {
+    for (const listener of this.listeners) listener(intent);
   }
 
   subscribe(listener: (intent: Intent | RouteViewOpenIntent) => void) {
