@@ -46,7 +46,7 @@ test("under a test run no content home may resolve outside the temp directory", 
     delete process.env[homeVariable];
     expect(() => userRoot()).toThrow("Test isolation"); // the unset override is the real Documents home
     process.env[productPathNames.sharedRootVariable] = "S:\Pe.Tools";
-    expect(() => firmHome({ exists: () => true })).toThrow("Test isolation");
+    expect(() => firmHome({ exists: () => true, real: (path) => path })).toThrow("Test isolation");
   } finally {
     delete process.env[productPathNames.sharedRootVariable];
     if (original === undefined) delete process.env[homeVariable];
@@ -66,7 +66,7 @@ test("firm resolution uses Settings, else the literal default folder", async () 
   const prior = homesConfigPath();
   const chosen = join(root, "firm");
   let present = new Set([defaultFirmHome]);
-  const facts = { exists: (path: string) => present.has(path) };
+  const facts = { exists: (path: string) => present.has(path), real: (path: string) => path };
   try {
     useHomesConfig(file);
     expect(firmHome(facts).root).toBe(defaultFirmHome);
@@ -97,7 +97,10 @@ test("homes.json names the user home; a homes.json that does not validate is rep
   const file = join(mkdtempSync(join(tmpdir(), "pe-homes-file-")), "homes.json");
   const chosenUser = mkdtempSync(join(tmpdir(), "pe-chosen-user-"));
   const prior = homesConfigPath();
-  const facts = { exists: (path: string) => path === defaultFirmHome };
+  const facts = {
+    exists: (path: string) => path === defaultFirmHome,
+    real: (path: string) => path,
+  };
   try {
     useHomesConfig(file);
     writeFileSync(file, JSON.stringify({ user: chosenUser }));

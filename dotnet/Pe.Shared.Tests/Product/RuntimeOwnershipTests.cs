@@ -78,10 +78,12 @@ namespace Pe.Revit.Tests {
             string? Text(string name) => row.GetProperty(name).GetString()?.Replace("%DOCUMENTS%", documents);
             string[] Texts(JsonElement list) => list.EnumerateArray().Select(item => item.GetString()!.Replace("%DOCUMENTS%", documents)).ToArray();
             var existing = Texts(row.GetProperty("existing"));
+            var links = row.GetProperty("links").EnumerateObject().Select(link => link.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             var homes = ProductPathing.Homes(
                 row.GetProperty("productHome").GetString(), row.GetProperty("sharedRoot").GetString(),
                 directory => existing.Contains(directory),
+                links.Contains,
                 row.GetProperty("pointer").GetString());
 
             Assert.Multiple(() => {

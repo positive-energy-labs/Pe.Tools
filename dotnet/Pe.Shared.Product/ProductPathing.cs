@@ -96,28 +96,38 @@ public static class ProductPathing {
     public static ProductHomes Homes(string? pointer = null) => Homes(
         ToldHome(ProductPathNames.ProductHomeVariable, ChosenHomes().User),
         ToldHome(ProductPathNames.SharedRootVariable, ChosenHomes().Firm),
-        Directory.Exists, pointer);
+        Directory.Exists, IsLink, pointer);
 
     /// <summary>
     ///     Settings, else the literal default when present. The project home is bound by the pointer alone and only
-    ///     when its project folder (the home's parent) exists; no file in it is read.
+    ///     when its project folder (the home's parent) exists and no folder on the way down from the shared drive
+    ///     root is a link (junction or symlink), so the home cannot lead out of the root; no file in it is read.
+    ///     The TS twin compares real paths instead; both refuse a pointer through a link.
     /// </summary>
     public static ProductHomes Homes(string? productHome, string? sharedRoot,
-        Func<string, bool> exists, string? pointer) {
+        Func<string, bool> exists, Func<string, bool> isLink, string? pointer) {
         var user = string.IsNullOrWhiteSpace(productHome) ? DocumentsUserRoot : Path.GetFullPath(productHome!.Trim());
         var candidate = string.IsNullOrWhiteSpace(sharedRoot) ? ProductPathNames.DefaultFirmHome : Path.GetFullPath(sharedRoot!.Trim());
         if (!exists(candidate)) return new ProductHomes(user, null, null, null);
         var sharedDriveRoot = Path.GetDirectoryName(Path.GetDirectoryName(candidate) ?? string.Empty);
         var project = ProjectHome(sharedDriveRoot, pointer);
-        return new ProductHomes(user, project is not null && exists(Path.GetDirectoryName(project)!) ? project : null,
-            candidate, sharedDriveRoot);
+        var segments = pointer?.Split('/') ?? Array.Empty<string>();
+        var bound = project is not null && exists(Path.GetDirectoryName(project)!) && !Enumerable.Range(1, segments.Length)
+            .Any(depth => isLink(Path.Combine(new[] { sharedDriveRoot! }.Concat(segments.Take(depth)).ToArray())));
+        return new ProductHomes(user, bound ? project : null, candidate, sharedDriveRoot);
+    }
+
+    private static bool IsLink(string folder) {
+        try { return (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0; }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return true; }
     }
 
     // The stored pointer is a forward-slash path relative to the shared drive root, with no drive letter (freeze shape 4).
     private static string? ProjectHome(string? sharedDriveRoot, string? pointer) {
         if (string.IsNullOrEmpty(sharedDriveRoot) || string.IsNullOrWhiteSpace(pointer)) return null;
         var segments = pointer!.Split('/');
-        return segments.Any(segment => segment.Trim().Length == 0 || segment is "." or ".."
+        // The TS twin's rule (stableProjectSegment): no blank, padded or dot-ended segment, no invalid name character.
+        return segments.Any(segment => segment.Length == 0 || segment != segment.Trim() || segment.EndsWith(".")
                 || segment.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
             ? null
             : Path.Combine(new[] { sharedDriveRoot! }.Concat(segments).Concat(new[] { ProductIdentity.ProductName }).ToArray());

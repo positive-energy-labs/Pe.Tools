@@ -35,17 +35,27 @@ const captureView = createCaptureViewTool(async (documentKey, session) => {
   return new HostRpcCaller({ hostBaseUrl, ...scope });
 });
 
-// ponytail: the host's tiers read is the one door that resolves a target document's homes; the
-// owner names a settings file this caller never reads. A dedicated homes read replaces it if a
-// second caller needs one.
-const readDocument = createReadDocumentTool(async (documentKey) => {
-  const hostBaseUrl = peaHostBaseUrl();
+/**
+ * The project home of an open document, as the host resolves it from the document's pointer.
+ * SHIM: borrows the host's settings-tiers read (the owner accepted the reuse, 2026-11-30) for its
+ * project-tier `home`. No setting owner exists for document parses, and borrowing a real owner
+ * (`toolbar`, `ducts`) would read files this caller does not need, so it names `read-document`, a
+ * settings file that never exists: the read costs one missing-file probe per home. Replace it
+ * with a host homes read (`targetHomes` behind a local op) when a second caller needs a document's
+ * homes, or when those probes show up on a slow shared drive.
+ */
+export async function documentProjectHome(
+  documentKey: string,
+  hostBaseUrl = peaHostBaseUrl(),
+): Promise<string | null> {
   const scope = await resolveDocumentScope(documentKey, { hostBaseUrl });
   const { tiers } = await new HostRpcCaller({ hostBaseUrl, ...scope }).call("settings.tiers.read", {
-    owner: "read_document",
+    owner: "read-document",
   });
   return tiers.find((tier) => tier.tier === "project")?.home ?? null;
-});
+}
+
+const readDocument = createReadDocumentTool((documentKey) => documentProjectHome(documentKey));
 
 /**
  * Pea's product surface: three capability doors over ONE catalog (`pe_find` ranks it, `pe_read`

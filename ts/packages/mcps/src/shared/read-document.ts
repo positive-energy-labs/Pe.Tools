@@ -54,7 +54,7 @@ const inputSchema = z.object({
   documentKey: documentKeySchema
     .optional()
     .describe(
-      "The open model (key from pe_find) whose project home keeps this parse, so everyone on that project reuses it. Omit for a file that belongs to no open model: the parse is kept on this machine only.",
+      "The open model (key from pe_find) this file belongs to. When the file sits inside that model's project folder, the parse is kept in the project home so everyone on the project reuses it; otherwise, or when omitted, it is kept on this machine only.",
     ),
   parser: z
     .enum(["liteparse", "llamaparse"])
@@ -119,6 +119,16 @@ function cropPng(
 /** A document's project home, from its pointer; null when the model names none. */
 export type ProjectHomeOf = (documentKey: DocumentKey) => Promise<string | null>;
 
+/** A parse is shared only within its own project: the file's real path is inside the project folder's. */
+async function inside(file: string, folder: string): Promise<boolean> {
+  const [real, root] = await Promise.all([
+    fs.realpath(file),
+    fs.realpath(folder).catch(() => null),
+  ]);
+  const away = root && path.relative(root, real);
+  return !!away && !away.startsWith("..") && !path.isAbsolute(away);
+}
+
 const noHost: ProjectHomeOf = () =>
   Promise.reject(Error("read_document: no host is bound to resolve the document's project home."));
 
@@ -165,7 +175,8 @@ ${full.slice(0, MAX_TEXT_CHARS)}`,
   const hosted = input.parser === "llamaparse";
   if (hosted && input.crop)
     throw new Error("read_document: crop is not available with parser: llamaparse.");
-  const store = parseStore(input.documentKey ? await projectHomeOf(input.documentKey) : null);
+  const home = input.documentKey ? await projectHomeOf(input.documentKey) : null;
+  const store = parseStore(home && (await inside(file, path.dirname(home))) ? home : null);
   const key = derivedKey(
     bytes,
     hosted

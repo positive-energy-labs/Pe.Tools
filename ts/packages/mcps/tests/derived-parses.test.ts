@@ -214,6 +214,20 @@ test("a file inside a project folder read with no documentKey derives only into 
   expect(readdirSync(join(runtimeRoot(), "state", "Derived"))).toHaveLength(1);
 });
 
+// D2: keying the store by documentKey alone would publish any file into that model's project home.
+test("a file outside the keyed project's folder derives only into machine state", async () => {
+  become("a");
+  mkdirSync(join(dir, "Downloads"));
+  const elsewhere = join(dir, "Downloads", "personal.pdf");
+  writeFileSync(elsewhere, onePagePdf("PERSONAL SHEET"));
+  expect((await read({ path: elsewhere, pages: "1", documentKey })).text).toContain(
+    "PERSONAL SHEET",
+  );
+  expect(resolved).toEqual([documentKey]);
+  expect(existsSync(derived)).toBe(false);
+  expect(readdirSync(join(runtimeRoot(), "state", "Derived"))).toHaveLength(1);
+});
+
 // M9: omitting pages from the key would return page one's text twice.
 test("page selections of the same PDF keep distinct text and derived files", async () => {
   become("a");

@@ -37,13 +37,12 @@ const fixture = JSON.parse(
     stateRoot?: string;
     error?: string;
   }[];
-  markers: { name: string; text: string; tier: HomeTier | null }[];
   homes: {
     name: string;
     productHome: string | null;
     sharedRoot: string | null;
     existing: string[];
-    markerFiles: Record<string, string>;
+    links: Record<string, string>;
     pointer: string | null;
     user: string;
     project: string | null;
@@ -92,6 +91,13 @@ test.each(fixture.stateRoots)("state root: $name", (row) => {
 
 const factsOf = (row: (typeof fixture.homes)[number]): HomeFacts => ({
   exists: (folder) => row.existing.includes(folder),
+  // A folder's real path replaces a link prefix with its target; the C# twin refuses the link.
+  real: (folder) =>
+    Object.entries(row.links).reduce(
+      (path, [link, target]) =>
+        path === link || path.startsWith(`${link}\\`) ? target + path.slice(link.length) : path,
+      folder,
+    ),
 });
 
 test.each(fixture.homes)("homes: $name", (row) => {

@@ -340,14 +340,36 @@ test("the pointer alone binds the project home: the act writes no file and ignor
 });
 
 test("a pointer naming no existing project folder stays unbound", async () => {
-  const f = await fixture();
+  await fixture();
   await contentRootsReady("Projects/Missing");
   expect(contentHomes("Projects/Missing").some((home) => home.tier === "project")).toBe(false);
   await contentRootsReady("../Test");
   expect(contentHomes("../Test").some((home) => home.tier === "project")).toBe(false);
+});
+
+test("a pointer to an existing folder without a marker binds", async () => {
+  const f = await fixture();
   await contentRootsReady(f.pointer);
   expect(contentHomes(f.pointer)).toContainEqual({
     tier: "project",
     root: join(f.project, "Pe.Tools"),
   });
+});
+
+// D1: a lexical pointer check plus `stat` follows the link, so this bound a home outside the root.
+test("a pointer through a junction stays unbound", async () => {
+  const f = await fixture();
+  const outside = join(f.root, "outside");
+  await mkdir(join(outside, "One"), { recursive: true });
+  await symlink(outside, join(f.shared, "linked"), "junction");
+  const paths = await import("@pe/host-contracts/product-paths");
+  expect(paths.projectHome("linked/One")).toBeNull();
+  expect(await paths.resolveProjectHome("linked/One", f.firm)).toBeNull();
+  expect(
+    (await paths.resolveHomes(["linked/One"]))
+      .get("linked/One")!
+      .some((home) => home.tier === "project"),
+  ).toBe(false);
+  await contentRootsReady("linked/One");
+  expect(contentHomes("linked/One").some((home) => home.tier === "project")).toBe(false);
 });
