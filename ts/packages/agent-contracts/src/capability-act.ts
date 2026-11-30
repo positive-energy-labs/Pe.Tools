@@ -54,6 +54,7 @@ export const capabilityActOutcomeSchema = z.discriminatedUnion("kind", [
     refused: z.literal(true),
     reason: z.string().min(1),
     code: z.string().min(1),
+    actionId: z.uuid().optional(),
   }),
 ]);
 export type CapabilityActOutcome = z.infer<typeof capabilityActOutcomeSchema>;
