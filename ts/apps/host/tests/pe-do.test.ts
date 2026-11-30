@@ -5,7 +5,7 @@ import { createCapabilityCatalogSource } from "@pe/mcps";
 import { memoryLanding } from "@pe/runtime";
 import { machineFixture } from "../../../packages/agent-contracts/tests/machine-fixture.ts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
-import { createRevitCommandCache, loadRevitCommandRows } from "../src/revit-command-rows.ts";
+import { projectRevitCommandRows } from "../src/revit-command-rows.ts";
 import { createPeRoutes } from "../src/pe-routes.ts";
 import { pageLibrary } from "../src/pages-route.ts";
 
@@ -467,12 +467,10 @@ it("cached Revit matches and their buttons render within the final keystroke bud
     session: "fixture",
     fence: { incarnationId: "i", openId: "a", keyEpoch: 0 },
   };
-  const cache = createRevitCommandCache();
   const read = vi.fn(async () => ({
     rows: [{ id: "ID_WALL", title: "Wall", canPost: true }],
     page: { totalCount: 1, returnedCount: 1, isTruncated: false },
   }));
-  await loadRevitCommandRows(cache, target, read);
   const ops = vi.fn(async () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
     return Response.json({ operations: [] });
@@ -488,9 +486,9 @@ it("cached Revit matches and their buttons render within the final keystroke bud
     hostBaseUrl: "http://catalog.test",
     registrations: [],
     machine,
-    revitCommands: (_scope, revalidate, wait) =>
-      loadRevitCommandRows(cache, target, read, revalidate, wait),
+    revitCommands: async () => projectRevitCommandRows(await read(), target.session),
   });
+  await source.search({ documentKey: key, bridgeSessionId: target.session }, "revit", true);
   const routes = createPeRoutes({
     registrations: [],
     store: {

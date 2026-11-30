@@ -262,7 +262,7 @@ test("capabilities HTTP version ignores refreshes and embedded-machine samples, 
   }
 }, 60_000);
 
-test("a landed catalog refresh that changes the list republishes a held capabilities Reading; one that changes nothing stays quiet", async () => {
+test("a held capabilities Reading republishes after each settled catalog refresh", async () => {
   let live = false,
     reads = 0;
   const native = nativeRow();
@@ -310,7 +310,7 @@ test("a landed catalog refresh that changes the list republishes a held capabili
     expect(availabilityOf(published[0]!.value, native.key)).toBe("unavailable");
     for (let i = 0; i < 10; i++) await catalog.read({ ...scope, bridgeSessionId: `idle-${i}` });
     live = true;
-    const refresh = catalog.invalidate();
+    const refresh = catalog.invalidate("native");
     await started.promise;
     let served: string | undefined;
     void catalog.read(scope).then((value) => {
@@ -323,11 +323,11 @@ test("a landed catalog refresh that changes the list republishes a held capabili
     await vi.waitFor(() => expect(published).toHaveLength(2));
     expect(published[1]).toMatchObject({ kind: "snapshot" });
     expect(availabilityOf(published[1]!.value, native.key)).toBe("available");
-    await catalog.invalidate();
-    // A refresh that lands with the same list notifies nobody, so the Reading is not read again.
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(reads).toBe(2);
-    expect(published).toHaveLength(2);
+    const readsBeforeRepeat = reads;
+    await catalog.invalidate("native");
+    await vi.waitFor(() => expect(published).toHaveLength(3));
+    expect(reads).toBe(readsBeforeRepeat + 1);
+    expect(availabilityOf(published[2]!.value, native.key)).toBe("available");
   } finally {
     landed.resolve();
     stop();

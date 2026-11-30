@@ -110,9 +110,9 @@ export interface CapabilityCatalogSource {
     mode: "revit" | "actions",
     revalidate?: boolean,
   ): Promise<CapabilitySearch>;
-  invalidate(part?: "content" | "native", departed?: string): Promise<void>;
+  invalidate(part?: "content" | "native" | "revit", session?: string): Promise<void>;
   observe(listener: () => void, scope?: HostSessionScope): () => void;
-  commandsChanged(session: string): void;
+  revitCommandIcon(hash: string): Buffer | null;
 }
 
 export type CapabilityContent = Pick<
@@ -124,108 +124,148 @@ export type CapabilityContent = Pick<
 };
 
 type ListedRows = { rows: readonly Capability[]; status: CapabilitySourceStatus };
+type RevitCommandListing = ListedRows & { icons?: ReadonlyMap<string, Buffer> };
 type NativeRows = {
   operations?: OpsCatalogEntry[];
   bridgeSessionId?: string;
   bridgeCatalogError?: string;
 };
 type ScopedPages = ListedRows & { pointer: string };
-type Parts = { native: NativeRows; content: CapabilityContent; pages: ScopedPages | undefined };
-type Part = keyof Parts;
+type Sample<T> = { value: T; at: number };
+type Source<T> = {
+  wanted: number;
+  settled: number;
+  sample?: Sample<T>;
+  flight?: Promise<void>;
+};
+
+type Parts = {
+  native: Source<NativeRows>;
+  content: Source<CapabilityContent>;
+  pages: Source<ScopedPages | undefined>;
+  revit: Source<RevitCommandListing>;
+};
 type Entry = {
-  projection?: { parts: Partial<Parts>; routes: string; rows: Capability[] };
-  routeRevision?: string;
-  searchServed?: true;
   scope: HostSessionScope;
-  parts: Partial<Parts>;
-  readers: Set<() => void>;
-  tasks: Map<Part, Promise<void>>;
-  dirty: Set<Part>;
-  refreshedAt: Map<Part, number>;
+  parts: Parts;
+  readers: Map<object, () => void>;
+  uses: number;
+  routeRevision?: string;
+  projection?: {
+    native: NativeRows | undefined;
+    content: CapabilityContent;
+    pages: readonly Capability[] | undefined;
+    routes: string;
+    rows: Capability[];
+  };
   timer?: ReturnType<typeof setInterval>;
 };
+const source = <T>(): Source<T> => ({ wanted: 0, settled: -1 });
 const ready = { state: "ready" } as const;
 const unknown = (reason: string) => ({ state: "unknown", reason }) as const;
 const emptyContent: CapabilityContent = { packages: [], skills: [], diagnostics: [] };
+const noRibbon = (reason: string): RevitCommandListing => ({ rows: [], status: unknown(reason) });
 const targetRequired = "Select a Revit session and document to discover document capabilities.";
 const hasCatalogTarget = (scope: HostSessionScope) =>
   Boolean(scope.documentKey && (scope.bridgeSessionId || scope.session));
 const scopeKey = (scope: HostSessionScope) =>
   JSON.stringify([scope.bridgeSessionId, scope.documentKey, scope.documentFence, scope.session]);
 
-/** Cache idle snapshots separately from the lifetime of a flight or a held Reading. */
+/** The scope owns every source sample, flight, subscription and ribbon icon. */
 export function createCapabilityCatalogSource(options: {
   hostBaseUrl: string;
   registrations: readonly RouteRegistration[];
   machine: () => Promise<Machine>;
   content?: () => Promise<CapabilityContent>;
+  /** Null means the resolved opening has no project. Undefined means it could not be resolved. */
   pageScope?: (scope: HostSessionScope) => Promise<string | null | undefined>;
   pages?: (scope: HostSessionScope, pointer: string) => Promise<ListedRows>;
-  revitCommands?: (
-    scope: HostSessionScope,
-    revalidate: boolean,
-    waitForFirst: boolean,
-  ) => Promise<ListedRows>;
+  revitCommands?: (scope: HostSessionScope) => Promise<RevitCommandListing>;
   admittedRoutes?: CapabilitySources["admittedRoutes"];
 }): CapabilityCatalogSource {
   const base = options.hostBaseUrl.replace(/\/$/, "");
   const routes = options.registrations.map((registration) => registration.spec);
-  const idle = new Map<string, Entry>();
-  const held = new Map<string, Entry>();
-  const flights = new Map<string, Entry>();
+  const entries = new Map<string, Entry>();
   const recents = recentsSource(base);
   const routeRevision = (admitted = options.admittedRoutes?.() ?? []) =>
     JSON.stringify(admitted.map(({ work: _work, ...view }) => view));
 
-  function remember(key: string, entry: Entry) {
-    idle.delete(key);
-    idle.set(key, entry);
-    if (idle.size > CATALOG_SCOPES) idle.delete(idle.keys().next().value!);
+  function trim() {
+    const idle = [...entries].filter(
+      ([, entry]) =>
+        !entry.uses &&
+        !entry.readers.size &&
+        !Object.values(entry.parts).some((part) => part.flight),
+    );
+    for (const [key] of idle.slice(0, Math.max(0, idle.length - CATALOG_SCOPES)))
+      entries.delete(key);
   }
 
   function entryFor(scope: HostSessionScope): Entry {
     const key = scopeKey(scope);
-    const active = held.get(key);
-    if (active) return active;
-    const entry: Entry = flights.get(key) ??
-      idle.get(key) ?? {
-        scope,
-        parts: {},
-        readers: new Set(),
-        tasks: new Map(),
-        dirty: new Set(),
-        refreshedAt: new Map(),
-      };
-    remember(key, entry);
+    const entry = entries.get(key) ?? {
+      scope,
+      parts: {
+        native: source<NativeRows>(),
+        content: source<CapabilityContent>(),
+        pages: source<ScopedPages | undefined>(),
+        revit: source<RevitCommandListing>(),
+      },
+      readers: new Map(),
+      uses: 0,
+    };
+    entries.delete(key);
+    entries.set(key, entry);
     return entry;
   }
 
+  async function use<T>(scope: HostSessionScope, read: (entry: Entry) => Promise<T>): Promise<T> {
+    const entry = entryFor(scope);
+    entry.uses++;
+    try {
+      return await read(entry);
+    } finally {
+      entry.uses--;
+      trim();
+    }
+  }
+
   const notify = (entry: Entry) => {
-    for (const listener of entry.readers) listener();
+    for (const [token, listener] of [...entry.readers]) {
+      if (!entry.readers.has(token)) continue;
+      try {
+        listener();
+      } catch (error) {
+        console.error("Capability catalog observer failed", error);
+      }
+    }
   };
 
-  // Re-check project-home admission on every read. A cached project Page must not cross into
-  // an ambiguous or departed opening while the slower Page read catches up.
-  const pageScope = (scope: HostSessionScope) =>
-    hasCatalogTarget(scope) ? options.pageScope?.(scope).catch(() => undefined) : undefined;
+  // Re-check project-home admission before displaying any cached Page for the opening.
+  const pageScope = async (scope: HostSessionScope) => {
+    if (!hasCatalogTarget(scope) || !options.pageScope) return null;
+    try {
+      return await options.pageScope(scope);
+    } catch {
+      return undefined;
+    }
+  };
 
   const reads = {
-    native: async (scope: HostSessionScope) => {
+    native: async (scope: HostSessionScope): Promise<NativeRows> => {
       if (!hasCatalogTarget(scope)) return { bridgeCatalogError: targetRequired };
       return fetchOps(base, scope).catch((error) => ({
         bridgeCatalogError: `did not answer: ${message(error)}`,
       }));
     },
-    content: () =>
-      Promise.resolve()
-        .then(() => options.content?.() ?? emptyContent)
-        .catch((error) => {
-          const problem = unknown(message(error));
-          return {
-            ...emptyContent,
-            sources: { packages: problem, skills: problem, pages: problem },
-          };
-        }),
+    content: async (): Promise<CapabilityContent> => {
+      try {
+        return await (options.content?.() ?? emptyContent);
+      } catch (error) {
+        const problem = unknown(message(error));
+        return { ...emptyContent, sources: { packages: problem, skills: problem, pages: problem } };
+      }
+    },
     pages: async (scope: HostSessionScope): Promise<ScopedPages | undefined> => {
       const pointer = await pageScope(scope);
       if (!pointer || !options.pages) return;
@@ -235,77 +275,96 @@ export function createCapabilityCatalogSource(options: {
         return { pointer, rows: [], status: unknown(message(error)) };
       }
     },
+    revit: async (scope: HostSessionScope): Promise<RevitCommandListing> => {
+      if (!hasCatalogTarget(scope)) return noRibbon(targetRequired);
+      try {
+        return await (options.revitCommands?.(scope) ??
+          noRibbon("The Revit command source is unavailable."));
+      } catch (error) {
+        return noRibbon(message(error));
+      }
+    },
   };
 
-  function refresh<K extends Part>(part: K, entry: Entry): Promise<void> {
-    const existing = entry.tasks.get(part);
-    if (existing) return existing;
-    const key = scopeKey(entry.scope);
-    const task = Promise.resolve()
-      .then(async () => {
-        do {
-          entry.dirty.delete(part);
-          const next = (await reads[part](entry.scope)) as Parts[K];
-          if (entry.dirty.has(part)) continue;
-          const previous = entry.parts[part];
-          if (
-            !Object.hasOwn(entry.parts, part) ||
-            JSON.stringify(previous) !== JSON.stringify(next)
-          ) {
-            const hadAnswer = Object.hasOwn(entry.parts, part);
-            entry.parts[part] = next;
-            if (hadAnswer || entry.searchServed) notify(entry);
-          }
-        } while (entry.dirty.has(part));
-      })
-      .finally(() => {
-        entry.refreshedAt.set(part, Date.now());
-        entry.tasks.delete(part);
-        if (!entry.tasks.size && flights.get(key) === entry) flights.delete(key);
-      });
-    flights.set(key, entry);
-    entry.tasks.set(part, task);
+  function refresh<T>(
+    entry: Entry,
+    part: Source<T>,
+    read: (scope: HostSessionScope) => Promise<T>,
+  ): Promise<void> {
+    return (part.flight ??= Promise.resolve().then(async () => {
+      for (;;) {
+        const revision = part.wanted;
+        const value = await read(entry.scope);
+        if (revision !== part.wanted) continue;
+        part.sample = { value, at: Date.now() };
+        part.settled = revision;
+        notify(entry);
+        // Retire in the same continuation as the last revision check. A synchronous
+        // observer can invalidate here. A later observer must see an empty flight.
+        if (part.settled !== part.wanted) continue;
+        part.flight = undefined;
+        trim();
+        return;
+      }
+    }));
+  }
+
+  function invalidateSource<T>(
+    entry: Entry,
+    part: Source<T>,
+    read: (scope: HostSessionScope) => Promise<T>,
+    withdraw?: T,
+  ) {
+    part.wanted++;
+    if (withdraw !== undefined) part.sample = { value: withdraw, at: Date.now() };
+    const task = refresh(entry, part, read);
+    if (withdraw !== undefined) notify(entry);
     return task;
   }
 
-  function update(part: Part, entry: Entry) {
-    entry.dirty.add(part);
-    return refresh(part, entry);
-  }
+  const due = <T>(part: Source<T>) =>
+    !part.sample || Date.now() - part.sample.at >= HELD_REFRESH_MS;
+  const seen = <T>(part: Source<T>) => part.sample !== undefined || part.flight !== undefined;
 
-  async function commands(
-    scope: HostSessionScope,
-    revalidate = false,
-    waitForFirst = true,
-  ): Promise<ListedRows | undefined> {
-    if (!options.revitCommands) return;
-    if (!hasCatalogTarget(scope)) return { rows: [], status: unknown(targetRequired) };
-    try {
-      return await options.revitCommands(scope, revalidate, waitForFirst);
-    } catch (error) {
-      return { rows: [], status: unknown(message(error)) };
+  async function commands(entry: Entry, revalidate = false, waitForFirst = true) {
+    if (!options.revitCommands || !hasCatalogTarget(entry.scope)) return;
+    const part = entry.parts.revit;
+    if (revalidate) await invalidateSource(entry, part, reads.revit);
+    else if (due(part)) {
+      const task = refresh(entry, part, reads.revit);
+      if (!part.sample && waitForFirst) await task;
     }
   }
 
+  const ribbonRows = (entry: Entry) =>
+    options.revitCommands
+      ? (entry.parts.revit.sample?.value ??
+        noRibbon(hasCatalogTarget(entry.scope) ? "Reading Revit commands." : targetRequired))
+      : undefined;
+
   function readParts(entry: Entry) {
-    const cold = (["native", "content", "pages"] as const).flatMap((part) => {
-      if (!Object.hasOwn(entry.parts, part)) return [refresh(part, entry)];
-      const retry =
-        hasCatalogTarget(entry.scope) &&
-        (part === "pages" || (part === "native" && entry.parts.native?.bridgeCatalogError));
-      if (retry && Date.now() - (entry.refreshedAt.get(part) ?? 0) >= HELD_REFRESH_MS)
-        void refresh(part, entry);
-      return [];
-    });
-    return cold.length ? Promise.all(cold) : undefined;
+    const { native, content, pages } = entry.parts;
+    const cold: Promise<void>[] = [];
+    if (!native.sample) cold.push(refresh(entry, native, reads.native));
+    else if (hasCatalogTarget(entry.scope) && native.sample.value.bridgeCatalogError && due(native))
+      void refresh(entry, native, reads.native);
+    if (!content.sample) cold.push(refresh(entry, content, reads.content));
+    if (hasCatalogTarget(entry.scope) && options.pages) {
+      if (!pages.sample) cold.push(refresh(entry, pages, reads.pages));
+      else if (due(pages)) void refresh(entry, pages, reads.pages);
+    }
+    return Promise.all(cold);
   }
 
   function scopedRows(entry: Entry, pointer: string | null | undefined, revit?: ListedRows) {
     const { scope } = entry;
-    const { native, content = emptyContent } = entry.parts;
-    const contentStatus = entry.parts.content ? ready : unknown("Reading contributions.");
-    const pages = pointer && entry.parts.pages?.pointer === pointer ? entry.parts.pages : undefined;
-    if (pointer && !pages) void refresh("pages", entry);
+    const native = entry.parts.native.sample?.value;
+    const content = entry.parts.content.sample?.value ?? emptyContent;
+    const contentStatus = entry.parts.content.sample ? ready : unknown("Reading contributions.");
+    const previousPages = entry.parts.pages.sample?.value;
+    const pages = pointer && previousPages?.pointer === pointer ? previousPages : undefined;
+    if (pointer && !pages && options.pages) void refresh(entry, entry.parts.pages, reads.pages);
+    const pageRows = pointer === null ? content.pages : pages?.rows;
     const availabilityKnown = native !== undefined && !native.bridgeCatalogError;
     const admitted = options.admittedRoutes?.() ?? [];
     const routeKey = routeRevision(admitted);
@@ -313,17 +372,19 @@ export function createCapabilityCatalogSource(options: {
     const previous = entry.projection;
     if (
       !previous ||
-      previous.parts.native !== native ||
-      previous.parts.content !== content ||
-      previous.parts.pages !== pages ||
+      previous.native !== native ||
+      previous.content !== content ||
+      previous.pages !== pageRows ||
       previous.routes !== routeKey
     ) {
       entry.projection = {
-        parts: { native, content, pages },
+        native,
+        content,
+        pages: pageRows,
         routes: routeKey,
         rows: buildCapabilities({
           ...content,
-          pages: pages?.rows ?? content.pages,
+          pages: pageRows,
           ops: availabilityKnown ? (native.operations ?? []) : [],
           availabilityKnown,
           routes,
@@ -345,9 +406,11 @@ export function createCapabilityCatalogSource(options: {
         skills: content.sources?.skills ?? contentStatus,
         pages:
           pages?.status ??
-          (pointer
-            ? unknown("Reading Pages for this project.")
-            : (content.sources?.pages ?? contentStatus)),
+          (pointer === null
+            ? (content.sources?.pages ?? contentStatus)
+            : pointer
+              ? unknown("Reading Pages for this project.")
+              : unknown("The Page target is unavailable.")),
         ...(revit ? { "Revit commands": revit.status } : {}),
       },
       diagnostics: content.diagnostics,
@@ -362,38 +425,56 @@ export function createCapabilityCatalogSource(options: {
   }
 
   return {
-    invalidate: async (part, departed) => {
-      const entries = new Set([...idle.values(), ...flights.values(), ...held.values()]);
-      await Promise.all(
-        [...entries].flatMap((entry) => {
-          const tasks = [];
-          if (!part || part === "native") {
-            if (
-              departed &&
-              (entry.scope.bridgeSessionId === departed ||
-                entry.parts.native?.bridgeSessionId === departed)
-            ) {
-              entry.parts.native = {
-                bridgeCatalogError: "The Revit bridge attachment disconnected.",
-              };
-              notify(entry);
-            }
-            tasks.push(update("native", entry));
-          }
-          if (!part || part === "content")
-            tasks.push(update("content", entry), update("pages", entry));
-          return tasks;
-        }),
-      );
+    invalidate: async (part, session) => {
+      const tasks: Promise<void>[] = [];
+      for (const entry of [...entries.values()]) {
+        const { native, content, pages, revit } = entry.parts;
+        const attached = entry.scope.bridgeSessionId;
+        if ((!part || part === "native") && seen(native)) {
+          const departed =
+            session && (attached === session || native.sample?.value.bridgeSessionId === session);
+          tasks.push(
+            invalidateSource(
+              entry,
+              native,
+              reads.native,
+              departed
+                ? { bridgeCatalogError: "The Revit bridge attachment disconnected." }
+                : undefined,
+            ),
+          );
+        }
+        if (!part || part === "content") {
+          if (seen(content)) tasks.push(invalidateSource(entry, content, reads.content));
+          if (seen(pages)) tasks.push(invalidateSource(entry, pages, reads.pages));
+        }
+        if (
+          (!part || part === "revit") &&
+          seen(revit) &&
+          (!session || !attached || attached === session)
+        ) {
+          tasks.push(
+            invalidateSource(
+              entry,
+              revit,
+              reads.revit,
+              session
+                ? noRibbon("The active Revit target changed while reading ribbon commands.")
+                : undefined,
+            ),
+          );
+        }
+      }
+      await Promise.all(tasks);
     },
     observe: (listener, scope = {}) => {
-      const key = scopeKey(scope);
       const entry = entryFor(scope);
-      idle.delete(key);
-      held.set(key, entry);
-      entry.readers.add(listener);
-      if (entry.readers.size === 1) void commands(scope, false, false);
-      // A held scope can recover without a new HTTP request or a bridge reconnect event.
+      const token = {};
+      entry.readers.set(token, listener);
+      if (entry.readers.size === 1) {
+        entry.routeRevision ??= routeRevision();
+        void commands(entry, false, false);
+      }
       entry.timer ??= setInterval(() => {
         const revision = routeRevision();
         if (entry.routeRevision !== revision) {
@@ -401,60 +482,63 @@ export function createCapabilityCatalogSource(options: {
           notify(entry);
         }
         if (hasCatalogTarget(scope)) {
-          if (entry.parts.native?.bridgeCatalogError) void refresh("native", entry);
-          void refresh("pages", entry);
-          void commands(scope);
+          const { native, pages } = entry.parts;
+          if (native.sample?.value.bridgeCatalogError && due(native))
+            void refresh(entry, native, reads.native);
+          if (options.pages && due(pages)) void refresh(entry, pages, reads.pages);
+          void commands(entry, false, false);
         }
       }, HELD_REFRESH_MS);
       entry.timer.unref();
       return () => {
-        entry.readers.delete(listener);
-        if (entry.readers.size) return;
+        if (!entry.readers.delete(token) || entry.readers.size) return;
         clearInterval(entry.timer);
         entry.timer = undefined;
-        held.delete(key);
-        remember(key, entry);
+        trim();
       };
     },
-    search: async (scope, mode, revalidate = false) => {
-      if (mode === "revit") {
-        const revit = await commands(scope, revalidate, revalidate);
-        return {
-          capabilities: [...(revit?.rows ?? [])],
-          sources: {
-            "Revit commands": revit?.status ?? unknown("The Revit command source is unavailable."),
-          },
-          diagnostics: [],
-        };
+    search: (scope, mode, revalidate = false) =>
+      use(scope, async (entry) => {
+        if (mode === "revit") {
+          await commands(entry, revalidate, revalidate);
+          const revit = ribbonRows(entry);
+          return {
+            capabilities: [...(revit?.rows ?? [])],
+            sources: {
+              "Revit commands":
+                revit?.status ?? unknown("The Revit command source is unavailable."),
+            },
+            diagnostics: [],
+          };
+        }
+        void readParts(entry);
+        const [pointer] = await Promise.all([pageScope(scope), commands(entry, false, false)]);
+        return scopedRows(entry, pointer, ribbonRows(entry));
+      }),
+    revitCommandIcon: (hash) => {
+      for (const { parts } of entries.values()) {
+        const png = parts.revit.sample?.value.icons?.get(hash);
+        if (png) return png;
       }
-      const entry = entryFor(scope);
-      void readParts(entry);
-      const [pointer, revit] = await Promise.all([pageScope(scope), commands(scope, false, false)]);
-      entry.searchServed = true;
-      return scopedRows(entry, pointer, revit);
+      return null;
     },
-    commandsChanged: (session) => {
-      for (const entry of held.values())
-        if (!entry.scope.bridgeSessionId || entry.scope.bridgeSessionId === session) notify(entry);
-    },
-    read: async (scope = {}, revalidateRevit = false) => {
-      const entry = entryFor(scope);
-      const [recent, machine, revit, pointer] = await Promise.all([
-        recents(),
-        options.machine(),
-        commands(scope, revalidateRevit),
-        pageScope(scope),
-        readParts(entry),
-      ]);
-      const scoped = scopedRows(entry, pointer, revit);
-      return {
-        ...scoped,
-        at: new Date().toISOString(),
-        machine: discoveryMachine(machine),
-        recents: recent.recents,
-        sources: { ...scoped.sources, recents: recent.status },
-      };
-    },
+    read: (scope = {}, revalidateRevit = false) =>
+      use(scope, async (entry) => {
+        const [recent, machine] = await Promise.all([
+          recents(),
+          options.machine(),
+          commands(entry, revalidateRevit),
+          readParts(entry),
+        ]);
+        const scoped = scopedRows(entry, await pageScope(scope), ribbonRows(entry));
+        return {
+          ...scoped,
+          at: new Date().toISOString(),
+          machine: discoveryMachine(machine),
+          recents: recent.recents,
+          sources: { ...scoped.sources, recents: recent.status },
+        };
+      }),
   };
 }
 

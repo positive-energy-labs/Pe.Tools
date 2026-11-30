@@ -30,11 +30,7 @@ import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { createCapabilityCatalogSource, createRouteRegistrations } from "@pe/mcps";
 import { Effect, FiberSet, Option } from "effect";
 import { readBridge } from "./bridge.ts";
-import {
-  createRevitCommandCache,
-  getRevitCommandIconPng,
-  loadRevitCommandRows,
-} from "./revit-command-rows.ts";
+import { projectRevitCommandRows } from "./revit-command-rows.ts";
 import { existsSync, unwatchFile, watchFile } from "node:fs";
 import { note, notices as storedNotices, sha256Hex } from "@pe/host-contracts/kinds";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -523,8 +519,10 @@ function* hostPeRoutes(
         scope,
       ),
     );
-  const scopedPointer = async (scope: HostSessionScope) =>
-    (await catalogDocument(scope))?.document.projectHome;
+  const scopedPointer = async (scope: HostSessionScope) => {
+    const selected = await catalogDocument(scope);
+    return selected ? (selected.document.projectHome ?? null) : undefined;
+  };
   const scopedPages = async (scope: HostSessionScope, pointer?: string | null, fresh = false) => {
     const pages = await content.pages(pointer, fresh);
     return pointer
@@ -538,33 +536,23 @@ function* hostPeRoutes(
         }
       : pages;
   };
-  const commandCache = createRevitCommandCache((session) => catalog.commandsChanged(session));
-  const revitCommands = async (
-    scope: HostSessionScope,
-    revalidate: boolean,
-    waitForFirst: boolean,
-  ) => {
-    if (!bridge)
-      return { rows: [], status: { state: "unknown" as const, reason: "Revit is disconnected." } };
+  const revitCommands = async (scope: HostSessionScope) => {
+    if (!bridge) throw Error("Revit is disconnected.");
     const selected = await catalogDocument(scope);
     const document = selected?.document;
     const act = document?.isActive
       ? documentActTargetSchema.safeParse({ key: document.key, fence: document.fence }).data
       : undefined;
-    const target = act && selected ? { ...act, session: selected.sessionId } : null;
-    return loadRevitCommandRows(
-      commandCache,
-      target,
-      (operation, input, opening) =>
-        runCallback(
-          readBridge(bridge, opening, operation, input).pipe(
-            Effect.provideService(CatalogCommand, "route:capabilities.find"),
-            Effect.map((value) => nativeResponseSchema(operation).parse(value)),
-          ),
-        ),
-      revalidate,
-      waitForFirst,
+    if (!act || !selected) throw Error("No active Revit document is available.");
+    const opening = { ...act, session: selected.sessionId };
+    const operation = "revit.read.commands.list";
+    const data = await runCallback(
+      readBridge(bridge, opening, operation, {}).pipe(
+        Effect.provideService(CatalogCommand, "route:capabilities.find"),
+        Effect.map((value) => nativeResponseSchema(operation).parse(value)),
+      ),
     );
+    return projectRevitCommandRows(data, opening.session);
   };
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl,
@@ -586,20 +574,18 @@ function* hostPeRoutes(
       Effect.sync(() =>
         bridge.subscribe((event) => {
           if (event.kind === "connected" || event.kind === "disconnected") {
-            commandCache.invalidate(event.sessionId);
+            void catalog.invalidate("revit", event.sessionId);
             void catalog.invalidate(
               "native",
               event.kind === "disconnected" ? event.sessionId : undefined,
             );
             void catalog.invalidate("content");
-            catalog.commandsChanged(event.sessionId);
           } else if (
             event.kind === "state-sync" &&
             (event.docChanged || event.closedDocuments?.length)
           ) {
-            commandCache.invalidate(event.sessionId);
+            void catalog.invalidate("revit", event.sessionId);
             void catalog.invalidate("content");
-            catalog.commandsChanged(event.sessionId);
           }
         }),
       ),
@@ -641,10 +627,13 @@ function* hostPeRoutes(
     navigation: navigationSources,
     capabilityCatalog: catalog,
     podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
-    revitCommandIcon: (hash) => getRevitCommandIconPng(commandCache, hash),
+    revitCommandIcon: catalog.revitCommandIcon,
     capabilityAct: {
       hostBaseUrl,
-      pages: async (scope) => (await scopedPages(scope, await scopedPointer(scope), true)).rows,
+      pages: async (scope) => {
+        const pointer = scope.documentKey ? await scopedPointer(scope) : null;
+        return pointer === undefined ? [] : (await scopedPages(scope, pointer, true)).rows;
+      },
       postRevit: async (id, target, commandId, caller, parent) => {
         const row = await journal.invoke(
           { id, key: "revit.apply.command.execute", target, input: { commandId } },
