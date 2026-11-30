@@ -27,6 +27,8 @@ import { nativeFixture as workFixture } from "../fans/fans-work-fixture.ts";
 import { closedFan, recordedTables } from "@pe/fans-host/tests/closed-fan.fixture";
 import { elementSubject } from "@pe/ducts-domain/work-subject";
 import { commands } from "@pe/mcps/product-actions";
+import { peRoutes } from "@pe/mcps/product-catalog";
+import { canonicalDo } from "../canonical-do-fixture.mjs";
 import { fakeRuntimeHost } from "../../../../packages/mcps/tests/runtime-host-fixture.ts";
 import { createServer } from "node:http";
 import { once } from "node:events";
@@ -74,6 +76,7 @@ const packages: PackageProjection[] = [
   },
 ];
 const admittedSkills = builtinPeaSkillSnapshots();
+const doPath = peRoutes["capabilities.act"].path;
 
 test("host route read joins the fans field and losses input to their real schemas", () => {
   const host = routeRegistry.fans!.host;
@@ -224,6 +227,11 @@ test.each(["http", "stdio"])(
                 new Request(url, { method: req.method, headers, ...(body ? { body } : {}) }),
               ),
           );
+        if (url.pathname === doPath)
+          return withInvocationContext(
+            { caller: identity.caller, headers: { "x-pe-context": headers["x-pe-context"] ?? "" } },
+            () => act(new Request(url, { method: req.method, headers, body })),
+          );
         if (url.pathname === "/pe/capabilities")
           return Response.json({
             at: new Date().toISOString(),
@@ -316,6 +324,7 @@ test.each(["http", "stdio"])(
     const bound = backend.address();
     if (!bound || typeof bound === "string") throw Error("No fake host port");
     hostBase = fakeRuntimeHost(`http://127.0.0.1:${bound.port}`);
+    const act = canonicalDo(hostBase);
     const clients: Client[] = [];
     const peaToken = mintContext({ kind: "pea", thread: "chat" });
     try {
@@ -597,7 +606,7 @@ test("pe_read route graphs read the real host door before releasing their public
 });
 
 test("Pea discovers the sheet plan, decodes any route's handle, and previews a complete fan", async () => {
-  fakeRuntimeHost("http://127.0.0.1:19999");
+  const act = canonicalDo(fakeRuntimeHost("http://127.0.0.1:19999"));
   const closed = closedFan(100),
     tables = recordedTables();
   const f = await workFixture(
@@ -645,6 +654,7 @@ test("Pea discovers the sheet plan, decodes any route's handle, and previews a c
       paths.push(path);
       if (path === "/pe/capabilities") return Response.json(source);
       if (path === "/ops") return Response.json({ operations: [] });
+      if (path === doPath) return act(request);
       return path.startsWith("/pe/")
         ? f.api.fetch(request)
         : f.request(request, {
@@ -1411,7 +1421,14 @@ test("an admitted route's view rows project keys from its agent policy, never th
 });
 
 test("every document capability in the assembled catalog refuses an omitted key", async () => {
-  fakeRuntimeHost("http://127.0.0.1:9");
+  const act = canonicalDo(fakeRuntimeHost("http://127.0.0.1:9"), async (key) =>
+    key === packages[0]?.contributions[0]?.key
+      ? {
+          mode: "WriteTransaction",
+          sourceBundle: { files: [{ path: "src/Rename.cs", bytesBase64: "YQ==" }] },
+        }
+      : undefined,
+  );
   const routes = Object.values(routeRegistry).flatMap(({ host }) =>
     host.workState ? [host.workState] : [],
   );
@@ -1430,6 +1447,7 @@ test("every document capability in the assembled catalog refuses an omitted key"
     if (url.pathname === "/pe/capabilities") return Response.json(listed);
     if (url.pathname === "/ops") return Response.json({ operations: hostOpCatalog });
     if (url.pathname === "/actions" && init?.method !== "POST") return Response.json([]);
+    if (url.pathname === doPath) return act(new Request(input, init));
     reached.push(url.pathname);
     return Response.json({ error: "Unexpected execution" }, { status: 500 });
   });

@@ -241,7 +241,10 @@ export async function actCapability(
       return executionOutcome(key, receipt, receipt);
     }
     if (operation === "family.temporary.acquire" && caller.kind === "pea")
-      return actRefusal("capability.no-owner", "No turn-owned release is available.");
+      return actRefusal(
+        "capability.no-owner",
+        "Temporary family acquisition has no turn-owned release.",
+      );
     const context = { ...scope, hostBaseUrl: ports.hostBaseUrl };
     let door: CapabilityIntent["door"] | undefined;
     const raw = await runCapability(operation, payload, {
