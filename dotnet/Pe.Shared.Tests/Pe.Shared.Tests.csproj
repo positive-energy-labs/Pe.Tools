@@ -32,6 +32,7 @@
         <Compile Include="..\..\eng\PrivateFixtures.cs" Link="PrivateFixtures.cs" />
         <!-- Portable receipt producer uses the owning build configuration, without a runtime compiler. -->
         <Compile Include="..\Pe.App\Analytics\ReceiptEventIds.cs" Link="Operations\ReceiptEventIds.cs" />
+        <Compile Include="..\Pe.App\Toolbar\ToolbarPageNavigation.cs" Link="Product\ToolbarPageNavigation.cs" />
     </ItemGroup>
 
     <ItemGroup>

@@ -73,8 +73,9 @@ internal sealed class ToolbarWebViews : IDisposable {
 internal sealed class ToolbarPageView : WebView2 {
     private readonly ToolbarWebViews _owner;
     private Uri? _destination;
-    private ulong _navigationId;
+    private ulong? _navigationId;
     private bool _ready;
+    private bool _navigating;
     private bool _disposed;
 
     internal ToolbarPageView(ToolbarWebViews owner) {
@@ -86,19 +87,26 @@ internal sealed class ToolbarPageView : WebView2 {
         this.Dispatcher.VerifyAccess();
         if (!destination.IsAbsoluteUri || destination.Scheme is not ("http" or "https"))
             throw new ArgumentException("Expected an absolute HTTP or HTTPS URL.", nameof(destination));
-        if (Matches(destination, this._destination) && destination.Fragment == this._destination!.Fragment) return;
+        if (ToolbarPageNavigation.ShouldSkipNavigation(destination, this._destination, this._ready, this._navigating)) return;
         this._destination = destination;
-        this._ready = false;
-        this.CoreWebView2?.Navigate(destination.AbsoluteUri);
+        this.NavigateToDestination(destination);
     }
 
     internal bool IsCurrentPage(string? source) =>
-        this._ready && Uri.TryCreate(source, UriKind.Absolute, out var uri) && Matches(uri, this._destination);
+        this._ready && Uri.TryCreate(source, UriKind.Absolute, out var uri) &&
+        ToolbarPageNavigation.MatchesHostedPage(uri, this._destination);
 
-    private static bool Matches(Uri? source, Uri? destination) =>
-        source is not null && destination is not null &&
-        Uri.Compare(source, destination, UriComponents.HttpRequestUrl, UriFormat.UriEscaped,
-            StringComparison.Ordinal) == 0;
+    private void NavigateToDestination(Uri destination) {
+        this._navigationId = null;
+        this._ready = false;
+        this._navigating = true;
+        try {
+            this.CoreWebView2?.Navigate(destination.AbsoluteUri);
+        } catch {
+            this._navigating = false;
+            throw;
+        }
+    }
 
     private async void Initialize(object sender, RoutedEventArgs args) {
         this.Loaded -= this.Initialize;
@@ -113,8 +121,9 @@ internal sealed class ToolbarPageView : WebView2 {
             var core = this.CoreWebView2;
             core.NavigationStarting += this.OnNavigationStarting;
             core.NavigationCompleted += this.OnNavigationCompleted;
-            if (this._destination is { } destination) core.Navigate(destination.AbsoluteUri);
+            if (this._destination is { } destination) this.NavigateToDestination(destination);
         } catch (Exception error) {
+            this._navigating = false;
             if (!this._disposed) Log.Error(error, "Could not initialize the Revit toolbar WebView");
         }
     }
@@ -122,16 +131,20 @@ internal sealed class ToolbarPageView : WebView2 {
     private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs args) {
         this._navigationId = args.NavigationId;
         this._ready = false;
+        this._navigating = true;
     }
 
     private void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args) {
-        if (args.NavigationId == this._navigationId)
-            this._ready = args.IsSuccess && Matches(this.Source, this._destination);
+        if (args.NavigationId != this._navigationId) return;
+        this._navigationId = null;
+        this._navigating = false;
+        this._ready = args.IsSuccess && ToolbarPageNavigation.MatchesHostedPage(this.Source, this._destination);
     }
 
     protected override void Dispose(bool disposing) {
         this._disposed = true;
         this._ready = false;
+        this._navigating = false;
         this.Loaded -= this.Initialize;
         if (this.CoreWebView2 is { } core) {
             core.NavigationStarting -= this.OnNavigationStarting;
