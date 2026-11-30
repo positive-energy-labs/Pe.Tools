@@ -403,6 +403,7 @@ test("a held catalog withdraws a deleted Pod while Page publication is pending, 
   const events: Promise<CapabilityCatalog>[] = [];
   const stop = catalog.observe(() => events.push(catalog.read()));
   try {
+    await content.lifecycle.ready;
     expect((await catalog.read()).capabilities.some((row) => row.key === key)).toBe(true);
     renameSync(folder, join(home, "removed"));
     await content.lifecycle.refresh();
