@@ -122,7 +122,7 @@ const sessionRow = (thread: ShellThread, snoozedUntil: DateTime.Utc | undefined)
 const byId = <T extends { readonly id: string }>(records: readonly T[]) =>
   new Map(records.map((record) => [record.id, record]));
 
-const contextOf = (source: Pick<Message, "context"> | undefined) => {
+export const contextOf = (source: Pick<Message, "context"> | undefined) => {
   for (const candidate of source?.context?.records ?? []) {
     const record = Schema.decodeUnknownOption(Wire.ContextRecord)(candidate);
     if (record._tag === "Some") return record.value;

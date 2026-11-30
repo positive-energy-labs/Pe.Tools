@@ -14,6 +14,7 @@ import {
 } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import {
+  isActiveRun,
   QueuedRef,
   SessionRef,
   type AgentHandle,
@@ -40,7 +41,7 @@ import { BindingProjection, makeBindingFeed } from "./binding-feed.ts";
 import type { RunBindingFeed } from "./run-binding.ts";
 import { startSidecar } from "./sidecar.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
-import { sessionRows, ThreadView, type ViewChange } from "./view.ts";
+import { contextOf, phase, sessionRows, ThreadView, type ViewChange } from "./view.ts";
 import * as Wire from "./wire.ts";
 
 export const builtInClaude = "claudeAgent";
@@ -62,10 +63,20 @@ export interface EngineOptions {
   >;
 }
 
-/** The host owns the thread head. Persist the human selection before T3 can call Pea MCP. */
-export const SetSendTargets = Context.Reference<
-  (session: SessionRef, initial: boolean) => Effect.Effect<void, unknown>
->("T3Engine.SetSendTargets", { defaultValue: () => () => Effect.void });
+/** Stage host-owned document evidence before dispatch. A run event makes it effective. */
+export const StageSendDocuments = Context.Reference<
+  (session: SessionRef, messageId: string) => Effect.Effect<() => void, unknown>
+>("T3Engine.StageSendDocuments", { defaultValue: () => () => Effect.succeed(() => {}) });
+
+export type RunDocuments = {
+  start(ref: RunRef, messageId: string, ordinal: number): void;
+  keys(session: SessionRef): readonly string[];
+  discard(session: SessionRef, messageId: string): void;
+};
+export const RunDocumentContext = Context.Reference<Effect.Effect<RunDocuments | undefined>>(
+  "T3Engine.RunDocumentContext",
+  { defaultValue: () => Effect.succeed(undefined) },
+);
 
 type Observed<T> = (value: T | { readonly error: string }) => void;
 type SessionUpdate = { readonly snapshot: SessionView } | Extract<ViewChange, { kind: "item" }>;
@@ -185,6 +196,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
   const observers = yield* FiberSet.make();
   const observe = yield* FiberSet.runtime(observers)();
   const { bindRuns } = options;
+  const documentContext = yield* RunDocumentContext;
   const binding = bindRuns ? makeBindingFeed() : undefined;
   const authority = binding && bindRuns ? yield* bindRuns(binding.feed) : undefined;
   // Only active work needs an authority feed. A settled watcher can be evicted to admit new work.
@@ -204,6 +216,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       boundThreads.delete(evict[0]);
     }
     let afterSequence: number | undefined;
+    let documents: RunDocuments | undefined;
     const projection = new BindingProjection(
       ref,
       binding.publish,
@@ -211,9 +224,14 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
         binding.publish({ kind: "thread-lineage", thread: childId, parent });
         watchBinding(childId, childActive);
       },
+      (run) => {
+        if (run.status !== "queued" && (isActiveRun(phase(run.status)) || run.startedAt))
+          documents?.start({ thread: ref, turn: run.id }, run.userMessageId, run.ordinal);
+      },
     );
-    const run = Effect.suspend(() =>
-      rpc["orchestration.subscribeThread"]({
+    const run = Effect.gen(function* () {
+      documents = yield* documentContext;
+      yield* rpc["orchestration.subscribeThread"]({
         threadId: ref,
         ...(afterSequence === undefined ? {} : { afterSequence }),
       }).pipe(
@@ -231,8 +249,8 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             }
           }),
         ),
-      ),
-    );
+      );
+    });
     const fiber = observe(
       run.pipe(
         Effect.catchTag("SchemaError", () =>
@@ -885,6 +903,19 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     return ok(choice);
   });
 
+  const changesDocuments = (
+    session: SessionRef,
+    state: ThreadView,
+    targets: MessageDraft["context"]["targets"],
+    documents: RunDocuments | undefined,
+  ) => {
+    const run = state.activeRun;
+    if (!run || targets === undefined) return false;
+    const active = contextOf(state.messages.get(run.userMessageId))?.payload.targets;
+    const keys = new Set(active?.map(({ request }) => request.key) ?? documents?.keys(session));
+    return keys.size !== targets.length || targets.some(({ request }) => !keys.has(request.key));
+  };
+
   const send = Effect.fn("T3Engine.send")(function* (input: Parameters<AgentHandle["send"]>[0]) {
     if (!input.draftRevision.trim()) return refuse("stale", "A draft revision is required");
     const commandId = stableId("send", input.session ?? "", input.draftRevision);
@@ -928,10 +959,22 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
           )
         : undefined;
     const message = { messageId, ...(yield* prepareMessage(input, messageId, state ?? recovered)) };
+    const documents = yield* documentContext;
+    const stageDocuments = yield* StageSendDocuments;
+    const startDocuments = (session: SessionRef, current: ThreadView) => {
+      const run = current.runs.get(current.messages.get(messageId)?.runId ?? "");
+      if (
+        run?.userMessageId === messageId &&
+        run.status !== "queued" &&
+        (isActiveRun(phase(run.status)) || run.startedAt)
+      )
+        documents?.start({ thread: session, turn: run.id }, messageId, run.ordinal);
+    };
     const findSent = (session: SessionRef, current: ThreadView) => {
       const prior = current.messages.get(messageId);
       if (prior && prior.text !== message.text)
         return refuse("stale", "The draft revision already names a different message");
+      startDocuments(session, current);
       const runId = prior?.runId;
       if (!runId) return ok({ session });
       return current.runs.get(runId)?.status === "queued"
@@ -979,7 +1022,7 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       }
       const threadId = initialThread;
       const initialMessage = yield* wireJson(message);
-      yield* (yield* SetSendTargets)(threadId, true);
+      yield* stageDocuments(threadId, messageId);
       const launched = yield* rpc["orchestration.launchThread"]({
         commandId,
         threadId,
@@ -1005,16 +1048,25 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       delivery.busy &&
       !delivery.steerBlocked &&
       (!input.attachments.length || state.steering?.activeSteeringAcceptsAttachments !== false);
-    if (input.mode === "steer" && !stopping && !steerable)
+    const retargeting = changesDocuments(session, state, input.context.targets, documents);
+    if (input.mode === "steer" && !stopping && !steerable && !retargeting)
       return refuse("refused", "This run cannot accept a steer");
-    yield* (yield* SetSendTargets)(session, false);
+    const explicitQueue = input.mode === "queue" || retargeting;
     const queue = {
       dispatchMode: { type: "queue_after_active" },
-      ...(input.mode === "queue" ? { explicitQueue: true } : {}),
+      ...(explicitQueue ? { explicitQueue: true } : {}),
     };
     const payload = { type: "message.dispatch", threadId: session, ...creation, ...message };
-    if (stopping || input.mode === "queue" || (run && !steerable)) {
-      yield* dispatch(yield* wireJson({ ...payload, commandId, ...queue }));
+    const dispatchTurn = Effect.fnUntraced(function* (command: Schema.Json) {
+      const discard = yield* stageDocuments(session, messageId);
+      yield* dispatch(command).pipe(
+        Effect.tapError((error) =>
+          error.refusal === "refused" ? Effect.sync(discard) : Effect.void,
+        ),
+      );
+    });
+    if (stopping || explicitQueue || (run && !steerable)) {
+      yield* dispatchTurn(yield* wireJson({ ...payload, commandId, ...queue }));
     } else if (steerable) {
       yield* dispatch(
         yield* wireJson({
@@ -1033,12 +1085,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
             const current = yield* view(session);
             if (!current.stopRequested.has(delivery.run.turn)) return yield* error;
             const retryId = stableId("send-during-stop", commandId);
-            yield* dispatch(yield* wireJson({ ...payload, commandId: retryId, ...queue }));
+            yield* dispatchTurn(yield* wireJson({ ...payload, commandId: retryId, ...queue }));
           }),
         ),
       );
     } else {
-      yield* dispatch(
+      yield* dispatchTurn(
         yield* wireJson({
           ...payload,
           commandId,
@@ -1057,7 +1109,12 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     if (state.archived) return refuse("closed", "The session is archived");
     const queued = state.queuedMessage(input.id);
     if (!queued) return refuse("missing", "The message has left the queue");
-    const message = yield* prepareMessage(input, queued.id, state);
+    const targets = contextOf(queued)?.payload.targets;
+    const message = yield* prepareMessage(
+      { ...input, context: { ...input.context, targets } },
+      queued.id,
+      state,
+    );
     return yield* dispatch(
       yield* wireJson({
         type: "queued-run.edit",
@@ -1101,9 +1158,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
       );
     };
     if (!matches(state)) return refuse("stale", "The queue destination changed");
+    const documents = yield* documentContext;
     if (
       to.kind === "steer" &&
       (!state.promotionReady ||
+        changesDocuments(session, state, contextOf(message)?.payload.targets, documents) ||
         (message.attachments.length && state.steering?.activeSteeringAcceptsAttachments === false))
     )
       return refuse("refused", "The current run cannot accept this queued message");
@@ -1114,6 +1173,11 @@ export const openEngineOnSidecar = Effect.fn("T3Engine.openOnSidecar")(function*
     return yield* dispatch(
       yield* wireJson({ ...payload, threadId: session, commandId: randomUUID() }),
     ).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          if (to.kind === "steer") documents?.discard(session, message.id);
+        }),
+      ),
       Effect.as(ok(null)),
       Effect.catchTag(
         "ActUnavailable",

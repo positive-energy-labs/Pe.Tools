@@ -12,6 +12,7 @@ import { z } from "zod";
 import { bindWork, documentKeySchema, threadExportSchema } from "@pe/agent-contracts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { HOST_CONTEXT_HEADER } from "@pe/host-contracts/contracts";
+import { T3_CONTEXT_SECRET_VARIABLE } from "@pe/runtime/context";
 import { fixtureModel, fixtureProvider } from "./fixtures/t3-engine/provider.ts";
 import { detachedBridge, effectTest, sessionView } from "./effect-test.ts";
 import { bootHost } from "./real-server.ts";
@@ -926,6 +927,7 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
   const ready = yield* Deferred.make<{
     engine: SessionEngine;
     sidecar: Effect.Success<ReturnType<typeof startSidecar>>;
+    secret: string;
   }>();
   const restore = vi.spyOn(Engine, "openEngine").mockImplementation((options) =>
     Effect.gen(function* () {
@@ -942,7 +944,11 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
       const sidecar = yield* startSidecar(configured.baseDir, configured.env);
       const engine = yield* openEngineOnSidecar(configured, sidecar);
       yield* activateFixture(engine, provider.binaryPath).pipe(Effect.orDie);
-      yield* Deferred.succeed(ready, { engine, sidecar });
+      yield* Deferred.succeed(ready, {
+        engine,
+        sidecar,
+        secret: options.env?.[T3_CONTEXT_SECRET_VARIABLE]!,
+      });
       return omitDelegatedRows
         ? {
             ...engine,
@@ -991,7 +997,9 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
     ),
     (host) => Effect.promise(() => host.close()),
   );
-  const { engine, sidecar } = yield* Deferred.await(ready).pipe(Effect.timeout("90 seconds"));
+  const { engine, sidecar, secret } = yield* Deferred.await(ready).pipe(
+    Effect.timeout("90 seconds"),
+  );
   const exportSession = (session: SessionRef) =>
     Effect.tryPromise(() =>
       fetch(`${host.base}/pe/threads/${encodeURIComponent(session)}/export`, {
@@ -999,7 +1007,7 @@ const hostFixture = Effect.fn("T3Engine.hostFixture")(function* (
         signal: AbortSignal.timeout(15_000),
       }),
     );
-  return { engine, sidecar, exportSession, host };
+  return { engine, sidecar, exportSession, host, secret };
 });
 
 const writePrompt = (work: string, nativeChild = false) =>
@@ -1119,6 +1127,94 @@ effectTest(
           view.runs.some(({ endedAt }) => endedAt !== undefined),
         );
         expect(toolReply(view, view.runs[0]!.ref)).toMatch(/"ok"\s*:\s*true/);
+      }),
+    ),
+  120_000,
+);
+
+effectTest(
+  "a queued document becomes Pea's default only when its turn starts",
+  () =>
+    TestClock.withLive(
+      Effect.gen(function* () {
+        const a = fixtureDocumentKey("queue-document-a");
+        const b = fixtureDocumentKey("queue-document-b");
+        const inventory = sessionView({
+          sessionId: "fixture-revit",
+          connected: true,
+          state: {
+            openDocuments: [
+              { openId: "A", key: a },
+              { openId: "B", key: b },
+            ],
+          },
+        });
+        const { host, engine, secret } = yield* hostFixture(false, inventory);
+        const headers = {
+          "content-type": "application/json",
+          [HOST_CONTEXT_HEADER]: host.terminal,
+        };
+        yield* Effect.tryPromise(() =>
+          expect
+            .poll(async () => {
+              const response = await fetch(`${host.base}/pe/agent-settings`, { headers });
+              await response.text();
+              return response.status;
+            })
+            .toBe(200),
+        );
+        const send = (key: typeof a, session?: SessionRef) =>
+          Effect.tryPromise(async () => {
+            const response = await fetch(`${host.base}/pe/agent-sessions/send`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                draftRevision: crypto.randomUUID(),
+                text: `Keep running in ${key}`,
+                session,
+                attachments: [],
+                context: { targets: [{ request: { kind: "document", key } }] },
+                mode: "auto",
+              }),
+            });
+            return Schema.decodeUnknownSync(SendOutcome)(await response.json());
+          });
+        const first = yield* send(a);
+        if (!first.ok || !first.value.run) return yield* Effect.fail(first);
+        const { session, run } = first.value;
+        const running = (turn: string) =>
+          waitView(engine, session, (view) =>
+            view.runs.some((run) => run.ref.turn === turn && run.phase === "running"),
+          );
+        yield* running(run.turn);
+        const defaultDocument = Effect.gen(function* () {
+          const { context } = yield* exchangeT3Context(secret, { kind: "shell", thread: session });
+          return yield* Effect.tryPromise(async () => {
+            const response = await fetch(`${host.base}/pe/scope/self`, {
+              headers: { [HOST_CONTEXT_HEADER]: context },
+            });
+            expect(response.status).toBe(200);
+            const scope = await response.json();
+            return scope.targets[0]?.request.key;
+          });
+        });
+        expect(yield* defaultDocument).toBe(a);
+        const second = yield* send(b, session);
+        if (!second.ok || !second.value.queued) return yield* Effect.fail(second);
+        expect(yield* defaultDocument).toBe(a);
+
+        expect(yield* engine.handle.cancel({ session, run })).toMatchObject({ ok: true });
+        yield* waitView(engine, session, (view) => !view.delivery.busy);
+        const queued = second.value.queued;
+        expect(
+          yield* engine.handle.promoteQueued({
+            session,
+            id: queued,
+            to: { kind: "start" },
+          }),
+        ).toMatchObject({ ok: true });
+        yield* running(queued);
+        expect(yield* defaultDocument).toBe(b);
       }),
     ),
   120_000,

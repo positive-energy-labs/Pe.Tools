@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { DateTime, Effect, Schema } from "effect";
 import { z } from "zod";
 import {
+  documentActTargetSchema,
   emptyThreadHead,
+  headTargetSchema,
   putTargetSchema,
   readingKey,
   routeAddress,
@@ -31,7 +33,7 @@ import {
 import { documentAcquisition, emitRevoke } from "./control.ts";
 import { Refused } from "@pe/host-internal/refused";
 import type { SessionEnginePort } from "./engine/background.ts";
-import { SetSendTargets } from "./engine/engine.ts";
+import { StageSendDocuments, type RunDocuments } from "./engine/engine.ts";
 import { SendScopeWriter } from "./request-identity.ts";
 import { readTurnElementNames, type TurnElementNamesNativeRead } from "./turn-element-names.ts";
 import { canonicalHostPlace, type AdmittedRoutes } from "./shell-place-intent.ts";
@@ -50,10 +52,17 @@ const pointer = z.object({
   label: z.string(),
   at: z.string(),
 });
+const pendingDocuments = z.object({
+  targets: z.array(documentActTargetSchema).max(32),
+  complete: z.boolean(),
+  selection: z.array(headTargetSchema).optional(),
+});
 const sessionMetadata = z.object({
   head: threadHeadSchema,
   pointers: z.array(pointer),
   work: threadWorkContextSchema,
+  pendingDocuments: z.record(z.string(), pendingDocuments).optional(),
+  targetRunOrdinal: z.number().int().optional(),
   runs: z.array(
     z.object({
       snapshot: turnElementNamesSnapshotSchema,
@@ -141,6 +150,46 @@ export function sessionMetadataOwner(
     },
   };
 
+  const prepareTargets = (
+    input: z.infer<typeof putTargetSchema>["targets"],
+    current: ThreadHead,
+    caller: Extract<Caller, { kind: "human" | "pea" }>,
+    observe: ObserveDocument | undefined,
+  ): ThreadHead["targets"] => {
+    const revision = current.revision + 1;
+    const at = new Date().toISOString();
+    return input.map(({ request, label }) => {
+      const observed = observe?.(request);
+      label ||= observed?.name;
+      const held = current.targets.find(
+        (target) => targetKey(target.request) === targetKey(request),
+      );
+      if (held) return { ...held, ...(label ? { label } : {}) };
+      const lifetime = observed?.lifetime;
+      return {
+        request,
+        ...(label ? { label } : {}),
+        admission:
+          caller.kind === "human" && lifetime && documentAcquisition(lifetime) === null
+            ? {
+                lifetime,
+                revision,
+                at,
+                via: caller.via,
+                ...(caller.device ? { device: caller.device } : {}),
+                ...(caller.login ? { login: caller.login } : {}),
+              }
+            : null,
+      };
+    });
+  };
+  const revokeRemoved = (id: string, previous: ThreadHead, next: ThreadHead) => {
+    const keys = new Set(next.targets.map(({ request }) => targetKey(request)));
+    for (const target of previous.targets)
+      if (target.admission && !keys.has(targetKey(target.request)))
+        emitRevoke(id, target.admission.lifetime);
+  };
+
   const heads = {
     read: readHead,
     subscribe,
@@ -186,36 +235,10 @@ export function sessionMetadataOwner(
           door,
           reason: "A thread targets each document once.",
         });
-      const at = new Date().toISOString();
-      const targets = input.targets.map(({ request, label }) => {
-        const observed = observeDocument?.(request);
-        label ||= observed?.name;
-        const held = current.head.targets.find(
-          (target) => targetKey(target.request) === targetKey(request),
-        );
-        if (held) return { ...held, ...(label ? { label } : {}) };
-        const lifetime = observed?.lifetime;
-        return {
-          request,
-          ...(label ? { label } : {}),
-          admission:
-            caller.kind === "human" && lifetime && documentAcquisition(lifetime) === null
-              ? {
-                  lifetime,
-                  revision,
-                  at,
-                  via: caller.via,
-                  ...(caller.device ? { device: caller.device } : {}),
-                  ...(caller.login ? { login: caller.login } : {}),
-                }
-              : null,
-        };
-      });
+      const targets = prepareTargets(input.targets, current.head, caller, observeDocument);
       const head = { targets, revision };
       set(ref, { ...current, head, work: rememberTargets(current, head) });
-      for (const target of current.head.targets)
-        if (target.admission && !keys.has(targetKey(target.request)))
-          emitRevoke(id, target.admission.lifetime);
+      revokeRemoved(id, current.head, head);
       return { ok: true, why: "set", head } as const;
     },
     observe(
@@ -230,9 +253,67 @@ export function sessionMetadataOwner(
     },
   };
 
+  const discardDocuments = (session: SessionRef, messageId: string) => {
+    const current = get(session);
+    if (!current.pendingDocuments?.[messageId]) return;
+    const { [messageId]: _discarded, ...pending } = current.pendingDocuments;
+    set(session, { ...current, pendingDocuments: pending });
+  };
+  const runDocuments: RunDocuments = {
+    discard: discardDocuments,
+    keys: (session) => readHead(session).targets.map(({ request }) => request.key),
+    start(ref, messageId, ordinal) {
+      const current = get(ref.thread);
+      const pendingByMessage = current.pendingDocuments;
+      const pending = pendingByMessage?.[messageId];
+      if (!pendingByMessage || !pending) return;
+      const { [messageId]: _started, ...remaining } = pendingByMessage;
+      const { selection, ...captured } = pending;
+      const snapshot = turnElementNamesSnapshotSchema.parse({
+        ...captured,
+        thread: ref.thread,
+        turnId: ref.turn,
+      });
+      const previous = current.head;
+      let head = previous;
+      let targetRunOrdinal = current.targetRunOrdinal;
+      if (selection && ordinal >= (targetRunOrdinal ?? -1)) {
+        targetRunOrdinal = ordinal;
+        const revision = previous.revision + 1;
+        const targets = selection.map((target) => {
+          const held = previous.targets.find(
+            ({ request }) => targetKey(request) === targetKey(target.request),
+          );
+          if (held) return { ...held, ...(target.label ? { label: target.label } : {}) };
+          return {
+            ...target,
+            admission: target.admission ? { ...target.admission, revision } : null,
+          };
+        });
+        if (
+          targets.length !== previous.targets.length ||
+          targets.some(({ request, label }, index) => {
+            const held = previous.targets[index];
+            return !held || targetKey(request) !== targetKey(held.request) || label !== held.label;
+          })
+        )
+          head = { targets, revision };
+      }
+      set(ref.thread, {
+        ...current,
+        head,
+        targetRunOrdinal,
+        pendingDocuments: remaining,
+        runs: [...current.runs, { snapshot }],
+      });
+      revokeRemoved(ref.thread, previous, head);
+    },
+  };
+
   const elementReads = new Map<string, Promise<unknown>>();
   return {
     heads,
+    runDocuments,
     pointers,
     subscribe,
     observe(request: ReadingRequest, emit: (frame: ReadingFrame) => void) {
@@ -288,69 +369,44 @@ export function sessionMetadataOwner(
             detail: "A thread targets each document once.",
           } as const;
 
-        const before = input.session
-          ? yield* engine.readSession(input.session).pipe(Effect.option)
-          : undefined;
         const observed = contextTargets.map(({ request, label }) => ({
           request,
           label,
           document: observeDocument?.(request) ?? null,
         }));
-        const capturedAt = Date.now();
+        const targets = observed.flatMap(({ document }) =>
+          document?.lifetime ? [document.lifetime] : [],
+        );
         const result = yield* engine.handle.send(input).pipe(
-          Effect.provideService(SetSendTargets, (session, initial) =>
+          Effect.provideService(StageSendDocuments, (session, messageId) =>
             Effect.try(() => {
-              if (!scopeWriter || input.context.targets === undefined) return;
-              const head = heads.read(session);
-              // A repeated initial send must not overwrite later scope changes.
-              if (initial && head.revision !== 0) return;
-              if (
-                head.targets.length === contextTargets.length &&
-                contextTargets.every(({ request, label }, index) => {
-                  const held = head.targets[index];
-                  return (
-                    held !== undefined &&
-                    targetKey(held.request) === targetKey(request) &&
-                    (!label || held.label === label)
-                  );
-                })
-              )
-                return;
-              heads.set(
-                session,
-                { targets: contextTargets, expectedRevision: head.revision },
-                scopeWriter,
-                "/pe/agent-sessions/send",
-              );
+              const current = get(session);
+              if (current.pendingDocuments?.[messageId]) return () => {};
+              const captured = pendingDocuments.parse({
+                targets: targets.slice(0, 32),
+                complete: targets.length <= 32 && targets.length === observed.length,
+                selection:
+                  scopeWriter && input.context.targets !== undefined
+                    ? prepareTargets(
+                        contextTargets,
+                        emptyThreadHead,
+                        scopeWriter,
+                        (request) =>
+                          observed.find((entry) => targetKey(entry.request) === targetKey(request))
+                            ?.document ?? null,
+                      )
+                    : undefined,
+              });
+              set(session, {
+                ...current,
+                pendingDocuments: { ...current.pendingDocuments, [messageId]: captured },
+              });
+              return () => discardDocuments(session, messageId);
             }),
           ),
         );
         if (!result.ok) return result;
-        const { session, run } = result.value;
-        const alreadyKnown =
-          before?._tag === "Some"
-            ? before.value.runs.some(({ ref }) => ref.turn === run?.turn)
-            : Boolean(input.session);
-        const snapshot =
-          run && !alreadyKnown
-            ? yield* engine.readSession(session).pipe(
-                Effect.map((view) => {
-                  const startedAt = view.runs.find(({ ref }) => ref.turn === run.turn)?.startedAt;
-                  // Replaying a submission must preserve the document lifetimes captured at send.
-                  if (startedAt && DateTime.toEpochMillis(startedAt) < capturedAt) return;
-                  const targets = observed.flatMap(({ document }) =>
-                    document?.lifetime ? [document.lifetime] : [],
-                  );
-                  return turnElementNamesSnapshotSchema.safeParse({
-                    thread: run.thread,
-                    turnId: run.turn,
-                    targets,
-                    complete: targets.length === observed.length,
-                  }).data;
-                }),
-                Effect.orElseSucceed(() => undefined),
-              )
-            : undefined;
+        const { session } = result.value;
         yield* Effect.try(() => {
           const current = get(session);
           let work = current.work;
@@ -366,12 +422,7 @@ export function sessionMetadataOwner(
             const canonical = canonicalHostPlace(route, link, admittedRoutes);
             if (canonical.ok) work = rememberPlace(work, route, canonical.link);
           }
-          if (
-            snapshot &&
-            current.runs.every(({ snapshot: held }) => held.turnId !== snapshot.turnId)
-          )
-            set(session, { ...current, work, runs: [...current.runs, { snapshot }] });
-          else if (work !== current.work) set(session, { ...current, work });
+          if (work !== current.work) set(session, { ...current, work });
         }).pipe(
           Effect.catch((error) => Effect.logWarning("Session metadata could not be kept", error)),
         );
