@@ -6,8 +6,8 @@ import {
   contentHomes,
   ContentHomeUnavailable,
 } from "./content-roots.ts";
-import { targetHomes } from "@pe/host-internal/target-homes";
 import { HOST_RPC_DOCUMENT_FENCE_HEADER, runSdkBoundary, readSessionScope } from "./sdk-session.ts";
+import { targetHomeDocument } from "@pe/host-internal/target-homes";
 import { httpRoutes, peRouteUrl } from "@pe/agent-contracts/pe-api";
 import { servePeRoute, peClientScript, matchPeRoute } from "@pe/mcps/product-catalog";
 import { peRoutes } from "@pe/mcps/product-catalog";
@@ -18,7 +18,7 @@ import { basename, dirname, extname, isAbsolute, join, relative } from "node:pat
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { wrongPodModel } from "./pod-model.ts";
-import { Effect, Option } from "effect";
+import { Context, Effect, Layer, Option } from "effect";
 import { HttpEffect, HttpRouter, HttpServer } from "effect/http";
 import {
   HOST_CONTEXT_HEADER,
@@ -44,8 +44,7 @@ import {
   resolveCallTarget,
   unboundPage,
   readingKey,
-  type ReadingFrame,
-  type ReadingRequest,
+  nameOf,
   type Caller,
   type DocumentActTarget,
   sameOpenFence,
@@ -63,7 +62,7 @@ import {
 import { z } from "zod";
 import { lucideSvg } from "@pe/kit/lucide-svg";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
-import { resourceSnapshot, type DemandValue } from "@pe/runtime";
+import { resourceSnapshot, type DemandValue, type ResourceObserver } from "@pe/runtime";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { hostOwnership, hostState } from "./host-ownership.ts";
 import {
@@ -204,6 +203,50 @@ const SEGMENT = /^[a-z0-9_-][a-z0-9_.-]*$/i;
 const HEARTBEAT_MS = 15_000;
 /** Waits after a discovery expiry before the page-target Reading asks again; then every 10 s. pe.js keeps the same pace. */
 const discoveryRetryMs = [1_000, 2_000, 5_000];
+function followPageTarget(
+  locate: () => Promise<{
+    read: () => Promise<PageTargetReading>;
+    subscribe: (send: () => void) => (() => void)[];
+  }>,
+  publish: (result: DemandValue<PageTargetReading>) => void,
+) {
+  let closed = false;
+  let turn = 0;
+  let stops: (() => void)[] = [];
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const fail = (error: unknown, again: () => void, tries: number) => {
+    if (closed) return;
+    publish({ error: error instanceof Error ? error.message : String(error) });
+    if (error instanceof PackageDiscoveryExceeded)
+      retry = setTimeout(again, discoveryRetryMs[tries] ?? 10_000);
+  };
+  const start = async () => {
+    const { read, subscribe } = await locate();
+    if (closed) return;
+    const send = (tries = 0) => {
+      const mine = ++turn;
+      clearTimeout(retry);
+      void read().then(
+        (value) => {
+          if (!closed && mine === turn) publish({ value });
+        },
+        (error: unknown) => {
+          if (mine === turn) fail(error, () => send(tries + 1), tries);
+        },
+      );
+    };
+    stops = subscribe(send);
+    send();
+  };
+  const boot = (tries = 0) =>
+    void start().catch((error: unknown) => fail(error, () => boot(tries + 1), tries));
+  boot();
+  return () => {
+    closed = true;
+    clearTimeout(retry);
+    for (const stop of stops) stop();
+  };
+}
 const isMissing = (error: unknown) => (error as { code?: string } | null)?.code === "ENOENT";
 
 const pageEventRowSchema = z.object({
@@ -239,6 +282,12 @@ type LiveDocument = {
   address?: string | null;
   isFamilyDocument: boolean;
   isActive: boolean;
+  projectHome?: string | null;
+};
+type PageContentScope = {
+  opening: DocumentActTarget;
+  session: string;
+  pointer: string | null | undefined;
 };
 /** A connected Revit; `documents` is null while its state has not arrived. */
 export type LiveSession = { session: string; documents: readonly LiveDocument[] | null };
@@ -761,11 +810,28 @@ export function createPagesHandler(
     });
   }
 
-  async function target(page: string, state: PageState): Promise<PageTargetReading> {
+  async function target(
+    page: string,
+    state: PageState,
+    content?: PageContentScope,
+  ): Promise<PageTargetReading> {
     const actDoor = pageActDoor(page);
     const binding = state.binding();
     const slot = binding.slots.default;
     const sessions = await live.sessions();
+    if (
+      content &&
+      !sessions
+        .find((s) => s.session === content.session)
+        ?.documents?.some(
+          (doc) =>
+            doc.key === content.opening.key &&
+            doc.fence &&
+            sameOpenFence(doc.fence, content.opening.fence) &&
+            doc.projectHome === content.pointer,
+        )
+    )
+      throw Error("The Page's project scope changed. Reopen the Page.");
     let resolution: PageTargetReading["resolution"] = resolveSlot(slot, sessions);
     const documentKey =
       resolution.kind === "resolved" && resolution.target.kind === "document"
@@ -1074,56 +1140,18 @@ export function createPagesHandler(
     return json(await target(page, state));
   }
 
-  /**
-   * The `page-target` Reading: this Page's target now, and again when its binding moves. The SPA's chip follows it on its one Readings stream, never on a stream of its own.
-   */
-  const observeTarget = (
-    slug: string,
-    publish: (result: DemandValue<PageTargetReading>) => void,
-  ) => {
-    let closed = false;
-    let turn = 0;
-    let stops: (() => void)[] = [];
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    /**
-     * A discovery expiry is a slow folder, not a missing Page: the failure carries the host's words,
-     * and `again` asks after 1 s, 2 s, 5 s, then every 10 s while someone follows. Nothing else is asked twice.
-     */
-    const fail = (error: unknown, again?: () => void, tries = 0) => {
-      if (closed) return;
-      publish({ error: error instanceof Error ? error.message : String(error) });
-      if (again && error instanceof PackageDiscoveryExceeded)
-        retry = setTimeout(again, discoveryRetryMs[tries] ?? 10_000);
-    };
-    const start = async () => {
-      const where = pageKeyOf(slug) ? await dirOf(slug) : null;
-      if (closed) return;
-      if (!where) return fail(`no page ${slug}`);
-      const send = (tries = 0) => {
-        const mine = ++turn;
-        clearTimeout(retry);
-        void target(where.key, stateOf(where)).then(
-          (value) => {
-            if (!closed && mine === turn) publish({ value });
-          },
-          (error: unknown) => fail(error, mine === turn ? () => send(tries + 1) : undefined, tries),
-        );
-      };
-      stops = [
+  const targetReader = async (slug: string, content?: PageContentScope) => {
+    const where = pageKeyOf(slug) ? await dirOf(slug) : null;
+    if (!where) throw Error(`no page ${slug}`);
+    const state = stateOf(where);
+    return {
+      read: () => target(where.key, state, content),
+      subscribe: (send: () => void) => [
         live.subscribeInventory?.(() => send()) ?? (() => {}),
-        stateOf(where).hear((event) => {
+        state.hear((event) => {
           if (event === "binding") send();
         }),
-      ];
-      send();
-    };
-    const boot = (tries = 0) =>
-      void start().catch((error: unknown) => fail(error, () => boot(tries + 1), tries));
-    boot();
-    return () => {
-      closed = true;
-      clearTimeout(retry);
-      for (const stop of stops) stop();
+      ],
     };
   };
 
@@ -1149,7 +1177,11 @@ export function createPagesHandler(
         // The code tells pe.js this 503 is a wait, not a refusal: it asks again by itself.
         return json({ error: error.message, message: error.message, code: error.code }, 503);
       }),
-    { observeTarget },
+    {
+      targetReader,
+      observeTarget: (slug: string, publish: (result: DemandValue<PageTargetReading>) => void) =>
+        followPageTarget(() => targetReader(slug), publish),
+    },
   );
   async function handle(request: Request, requestWait?: DiscoveryWait): Promise<Response> {
     const caller = currentCaller();
@@ -1337,28 +1369,17 @@ export function createPagesHandler(
   }
 }
 
-/**
- * The served pages handler's `page-target` Reading. Module state, as `control.ts` holds its
- * sources: the pages route and the Readings stream compose in separate layers of one host.
- */
-let served: ReturnType<typeof createPagesHandler>["observeTarget"] | undefined;
-/** Serves `{ kind: "page-target" }`; any other request is not this Reading's (undefined). */
-export const observePageTarget = (
-  request: ReadingRequest,
-  publish: (frame: ReadingFrame) => void,
-): (() => void) | undefined => {
-  if (request.kind !== "page-target") return undefined;
-  const key = readingKey(request);
-  if (served) return served(request.slug, (result) => publish(resourceSnapshot(key, result)));
-  publish({ kind: "failure", key, error: "Pages are unavailable on this host" });
-  return () => {};
-};
+export const PageDoors = Context.Service<{
+  fetch: (request: Request) => Promise<Response>;
+  observe: (web: Request, fallback: ResourceObserver) => ResourceObserver;
+}>("PageDoors");
 
-export const pagesRoute = (
+const pageDoors = (
   root: (pointer?: string | null) => PagesRoots = productPagesRoots,
   pods: (pointer?: string | null) => PodsRoots = productPodsRoots,
 ) =>
-  HttpRouter.use((router) =>
+  Layer.effect(
+    PageDoors,
     Effect.gen(function* () {
       const { address } = yield* HttpServer.HttpServer;
       const base = `http://127.0.0.1:${address._tag === "UnixPathAddress" ? 0 : address.port}`;
@@ -1397,7 +1418,25 @@ export const pagesRoute = (
       const rootsOwner = acquireContentRoots();
       yield* Effect.addFinalizer(() => Effect.sync(rootsOwner.close));
       const handlers = new Map<string, ReturnType<typeof createPagesHandler>>();
-      const handler = HttpEffect.fromWebHandler(async (request) => {
+      const findOpening = (scope: ReturnType<typeof readSessionScope>) =>
+        bridge ? runSdkBoundary(targetHomeDocument(bridge, scope)) : undefined;
+      const ready = async (pointer: string | null | undefined) => {
+        if (root !== productPagesRoots && pods !== productPodsRoots) return;
+        await contentRootsReady(pointer);
+        if (!contentHomes().some((home) => home.tier === "user"))
+          throw new ContentHomeUnavailable();
+      };
+      const pagesFor = (pointer: string | null | undefined, podRoots: PodsRoots) => {
+        const roots = root(pointer);
+        const key = JSON.stringify([roots, podRoots]);
+        let pages = handlers.get(key);
+        if (!pages) {
+          pages = createPagesHandler(roots, podRoots, live, journal, undefined, pointer);
+          handlers.set(key, pages);
+        }
+        return pages;
+      };
+      const fetchPage = async (request: Request) => {
         let podRoots = pods();
         let expired = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1440,28 +1479,19 @@ export const pagesRoute = (
                   documentKey,
                   bridgeSessionId: scope.bridgeSessionId ?? query?.get("session") ?? undefined,
                 };
-          const { pointer } = bridge ? await runSdkBoundary(targetHomes(bridge, selected)) : {};
-          if (root === productPagesRoots || pods === productPodsRoots) {
-            await contentRootsReady(pointer);
-            if (!contentHomes().some((home) => home.tier === "user")) {
-              const error = new ContentHomeUnavailable();
-              return json(
-                { code: error.code, error: error.message, message: error.message },
-                error.status,
-              );
-            }
+          const pointer = (await findOpening(selected))?.document.projectHome;
+          try {
+            await ready(pointer);
+          } catch (error) {
+            if (!(error instanceof ContentHomeUnavailable)) throw error;
+            return json(
+              { code: error.code, error: error.message, message: error.message },
+              error.status,
+            );
           }
           if (expired) return timeout;
-          const roots = root(pointer);
           podRoots = pods(pointer);
-          const key = JSON.stringify([roots, podRoots]);
-          let pages = handlers.get(key);
-          if (!pages) {
-            pages = createPagesHandler(roots, podRoots, live, journal, undefined, pointer);
-            handlers.set(key, pages);
-          }
-          served = pages.observeTarget;
-          const pageHandler = pages;
+          const pageHandler = pagesFor(pointer, podRoots);
           const answer = (input: Request) => pageHandler(input, discoveryWait);
           return matchPeRoute(request.method, new URL(request.url).pathname)
             ? servePeRoute(request, answer)
@@ -1472,7 +1502,69 @@ export const pagesRoute = (
         } finally {
           clearTimeout(timer);
         }
-      });
+      };
+      const observe = (web: Request, fallback: ResourceObserver): ResourceObserver => {
+        const caller = currentCaller();
+        const source = URL.parse(web.headers.get("referer") ?? "");
+        const referrer =
+          source?.origin === new URL(web.url).origin ||
+          web.headers.get("sec-fetch-site") === "same-origin"
+            ? source
+            : null;
+        return (request, publish, after) => {
+          if (request.kind !== "page-target") return fallback(request, publish, after);
+          const { slug } = request;
+          const admitted = (async (): Promise<PageContentScope | undefined> => {
+            const bind = routeAddress("bind");
+            const binding =
+              caller.kind === "human" && referrer?.pathname === bind.path
+                ? bind.read(Object.fromEntries(referrer.searchParams)).page
+                : null;
+            if (caller.kind === "page" && (caller.page !== pageKeyOf(slug) || !referrer))
+              throw Error("A Page can follow only its own target.");
+            const query =
+              caller.kind === "page"
+                ? referrer?.searchParams
+                : binding && nameOf(binding.page) === slug
+                  ? new URLSearchParams(binding.query)
+                  : null;
+            if (!query?.has("target")) return;
+            const key = documentKeySchema.parse(query.get("target"));
+            const match = await findOpening({
+              documentKey: key,
+              bridgeSessionId: query.get("session") ?? undefined,
+            });
+            if (!match?.document.fence) throw Error("The Page's document opening is unavailable.");
+            return {
+              opening: { key, fence: match.document.fence },
+              session: match.sessionId,
+              pointer: match.document.projectHome,
+            };
+          })();
+          return followPageTarget(
+            async () => {
+              const content = await admitted;
+              const pointer = content?.pointer;
+              await ready(pointer);
+              return pagesFor(pointer, pods(pointer)).targetReader(slug, content);
+            },
+            (result) => publish(resourceSnapshot(readingKey(request), result)),
+          );
+        };
+      };
+      return PageDoors.of({ fetch: fetchPage, observe });
+    }),
+  );
+
+export const pageDoorsLive = pageDoors();
+export const pagesRoute = (
+  root: (pointer?: string | null) => PagesRoots = productPagesRoots,
+  pods: (pointer?: string | null) => PodsRoots = productPodsRoots,
+) =>
+  HttpRouter.use((router) =>
+    Effect.gen(function* () {
+      const pages = yield* PageDoors;
+      const handler = HttpEffect.fromWebHandler(pages.fetch);
       // One registration claims the bare `/pages` too (a second `add` is refused at boot; see captures).
       const files = requireHostMount("*", "/pages/*", "File");
       yield* router.add(files.method, files.path, handler);
@@ -1488,4 +1580,10 @@ export const pagesRoute = (
         yield* router.add(declared.method, declared.path, handler);
       }
     }),
+  ).pipe(
+    Layer.provide(
+      root === productPagesRoots && pods === productPodsRoots
+        ? pageDoorsLive
+        : pageDoors(root, pods),
+    ),
   );

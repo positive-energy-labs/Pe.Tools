@@ -22,6 +22,7 @@ function page(answer: Answer, { framed = false, html = "" } = {}) {
   const { window } = dom;
   const sent: { url: string; body: unknown }[] = [];
   const native: unknown[] = [];
+  const opened: string[] = [];
   const parent: { message: unknown; origin: string }[] = [];
   window.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(
@@ -52,15 +53,36 @@ function page(answer: Answer, { framed = false, html = "" } = {}) {
   Object.assign(window, {
     chrome: { webview: { postMessage: (message: unknown) => native.push(message) } },
     __frame: own,
+    open: (href: string) => opened.push(href),
   });
   window.eval(`((window) => {${pageLibrary("/pages/pe.js")!}})(window.__frame)`);
-  return { window, document: window.document, sent, native, parent };
+  return { window, document: window.document, sent, native, parent, opened };
 }
 const settle = () => new Promise((ok) => setTimeout(ok, 0));
 const until = async (check: () => boolean) => {
   for (let i = 0; i < 200 && !check(); i++) await new Promise((ok) => setTimeout(ok, 5));
   expect(check()).toBe(true);
 };
+function targetStream(window: Window) {
+  let snapshot = (_value: unknown) => {};
+  Reflect.set(
+    window,
+    "EventSource",
+    class {
+      onmessage?: (event: { data: string }) => void;
+      constructor(url: string) {
+        expect(new URL(url).pathname).toBe("/pe/resources");
+        expect(JSON.parse(new URL(url).searchParams.get("keys")!)).toEqual([
+          { kind: "page-target", slug: "todo" },
+        ]);
+        snapshot = (value) =>
+          this.onmessage?.({ data: JSON.stringify({ kind: "snapshot", value }) });
+      }
+      close() {}
+    },
+  );
+  return (value: unknown) => snapshot(value);
+}
 
 describe("<pe-do>", () => {
   it("draws the catalog's Lucide glyph and falls back when the key is unknown", async () => {
@@ -80,12 +102,23 @@ describe("<pe-do>", () => {
     expect(document.querySelector('pe-do[key="op:unknown"] svg.lucide-zap path')).not.toBeNull();
     expect(document.querySelector("[onload]")).toBeNull();
   });
-  it("draws the exact key's row and sends one act per press while it runs", async () => {
+  it("holds one write through the first equivalent target snapshot and a row refresh", async () => {
     const key = "script:@witness/src/Witness.cs";
     const running = Promise.withResolvers<void>();
-    const { document, sent } = page(async (url) => {
+    const target = {
+      kind: "document",
+      key: "C:/model.rvt",
+      session: "s1",
+      fence: { incarnationId: "s1", openId: "open", keyEpoch: 0 },
+    };
+    const reading = { resolution: { kind: "resolved", target } };
+    let title = `Title of ${key}`;
+    const { window, document, sent } = page(async (url) => {
+      if (url.pathname === "/pages/todo/target") return Response.json(reading);
       if (url.pathname === "/pe/capabilities")
-        return Response.json({ capabilities: [row(`${key}x`), row(key, { mode: "ReadOnly" })] });
+        return Response.json({
+          capabilities: [row(`${key}x`), row(key, { title, needs: "document" })],
+        });
       if (url.pathname === "/pages/todo/act")
         return Response.json({
           kind: "executed",
@@ -98,6 +131,7 @@ describe("<pe-do>", () => {
         ]);
       }
     });
+    const snapshot = targetStream(window);
     document.body.innerHTML = `<pe-do key="${key}" mode="full"></pe-do>`;
     const element = document.querySelector<HTMLElement>("pe-do")!;
     const button = element.querySelector("button")!;
@@ -113,8 +147,14 @@ describe("<pe-do>", () => {
       element.addEventListener("pe-do", (event) => ok(event as CustomEvent)),
     );
     button.click();
+    await until(() => sent.some(({ url }) => url === "/pages/todo/act"));
+    snapshot(reading);
+    await settle();
     button.click();
-    await until(() => element.getAttribute("aria-busy") === "true");
+    title = "Write (refreshed)";
+    snapshot({ ...reading, document: { title: "Model renamed" } });
+    await until(() => button.textContent === title);
+    expect.soft(element.getAttribute("aria-busy")).toBe("true");
     button.click();
     running.resolve();
     const { detail } = await settled;
@@ -122,6 +162,7 @@ describe("<pe-do>", () => {
     expect(sent.find(({ url }) => url === "/pages/todo/act")!.body).toMatchObject({
       key,
       mode: "full",
+      expectedDocument: { key: target.key, fence: target.fence },
     });
     expect(detail).toMatchObject({ key, state: "succeeded", receipt: { id: "r1" } });
     expect(element.dataset.receipt).toBe("r1");
@@ -183,23 +224,7 @@ describe("<pe-do>", () => {
       if (url.pathname === "/pages/todo/act")
         return Response.json({ kind: "posted", commandId: "ID_LINE" });
     });
-    let onTarget: (value: unknown) => void = () => {
-      throw Error("No Page-target listener");
-    };
-    Object.defineProperty(window, "EventSource", {
-      value: class {
-        constructor(url: string) {
-          expect(new URL(url).pathname).toBe("/pe/resources");
-          expect(JSON.parse(new URL(url).searchParams.get("keys")!)).toEqual([
-            { kind: "page-target", slug: "todo" },
-          ]);
-          onTarget = (value) =>
-            this.onmessage?.({ data: JSON.stringify({ kind: "snapshot", value }) });
-        }
-        onmessage?: (event: { data: string }) => void;
-        close() {}
-      },
-    });
+    const onTarget = targetStream(window);
     document.body.innerHTML = `<pe-do key="${key}"></pe-do>`;
     const button = document.querySelector<HTMLButtonElement>("pe-do button")!;
     await until(() => button.textContent === "Line in s2" && !button.disabled);
@@ -213,21 +238,27 @@ describe("<pe-do>", () => {
     });
   });
 
-  it("an old refusal emits its original key and leaves the replacement disabled", async () => {
-    const pending = Promise.withResolvers<Response>();
-    const { document, sent } = page((url) => {
+  it.each([
+    { kind: "refused", reason: "Old refusal" },
+    { kind: "opened", destination: { kind: "tool", href: "/tool" } },
+  ])("a delayed $kind outcome cannot navigate or repaint after a rebind", async (result) => {
+    const pending = Promise.withResolvers<void>();
+    const { window, document, sent, opened } = page((url) => {
       if (url.pathname === "/pe/capabilities")
         return Response.json({
           capabilities: [
-            row("revit:old"),
-            row("revit:new", {
+            row("route:old.open", { kind: "tool" }),
+            row("route:new.open", {
+              kind: "tool",
               availability: { state: "unavailable", reason: "New row disabled" },
             }),
           ],
         });
-      if (url.pathname === "/pages/todo/act") return pending.promise;
+      if (url.pathname === "/pages/todo/act")
+        return pending.promise.then(() => Response.json(result));
     });
-    document.body.innerHTML = '<pe-do key="revit:old"></pe-do>';
+    Reflect.set(window, "__PE_SURFACE__", "revit-strip");
+    document.body.innerHTML = '<pe-do key="route:old.open"></pe-do>';
     const element = document.querySelector<HTMLElement>("pe-do")!;
     const button = element.querySelector("button")!;
     await until(() => !button.disabled);
@@ -238,13 +269,23 @@ describe("<pe-do>", () => {
     );
     button.click();
     await until(() => sent.some(({ url }) => url === "/pages/todo/act"));
-    element.setAttribute("key", "revit:new");
+    element.setAttribute("key", "route:new.open");
     await until(() => element.dataset.state === "refused");
-    pending.resolve(Response.json({ kind: "refused", reason: "Old refusal" }));
-    expect(await event).toMatchObject({ key: "revit:old", state: "refused", error: "Old refusal" });
+    pending.resolve();
+    expect(await event).toMatchObject({
+      key: "route:old.open",
+      ...(result.kind === "opened"
+        ? { state: "succeeded" }
+        : { state: "refused", error: result.reason }),
+    });
     expect(button.disabled).toBe(true);
     expect(element.dataset.receipt).toBeUndefined();
     expect(element.querySelector('[role="status"]')?.textContent).toBe("New row disabled");
+    expect.soft(opened).toEqual([]);
+    if (result.kind === "opened") {
+      expect(await window.eval('pe.do("route:new.open")')).toEqual(result);
+      expect(opened).toEqual(["/tool"]);
+    }
   });
 
   it("ranked and exact Page catalog reads keep the same icon and availability", async () => {

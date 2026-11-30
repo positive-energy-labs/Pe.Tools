@@ -1,6 +1,7 @@
 import { selectedAct } from "./bridge-fixture.ts";
 import type { DocumentKey } from "@pe/agent-contracts";
 import type { Catalogs } from "@pe/ducts-contract/duct-catalog";
+import type { BridgeStateSnapshot } from "@pe/host-contracts/contracts";
 import { actAs } from "./callers.ts";
 import { afterEach, vi } from "vite-plus/test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -16,7 +17,8 @@ afterEach(async () => {
 
 export async function projectFixture(
   family: boolean,
-  routes?: () => NonNullable<Parameters<typeof nativeFixture>[3]>["routes"],
+  routes?: (root: string) => NonNullable<Parameters<typeof nativeFixture>[3]>["routes"],
+  otherDocuments: BridgeStateSnapshot["openDocuments"] = [],
 ) {
   const root = await mkdtemp(join(tmpdir(), "pe-run-pointer-"));
   closes.push(() => rm(root, { recursive: true, force: true }));
@@ -35,7 +37,7 @@ export async function projectFixture(
   await mkdir(pod, { recursive: true });
   await writeFile(join(pod, "pod.json"), JSON.stringify({ id: "project-only" }));
   const f = await nativeFixture("real", undefined, null, {
-    routes: routes?.(),
+    routes: routes?.(root),
     state: {
       activeDocumentIsFamilyDocument: family,
       openDocuments: [
@@ -48,6 +50,7 @@ export async function projectFixture(
           address: null,
           projectHome: "Projects/Example",
         },
+        ...otherDocuments,
       ],
     },
     native: (key) =>
