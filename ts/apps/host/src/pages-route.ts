@@ -1536,11 +1536,21 @@ const pageDoors = (
                 : binding && nameOf(binding.page) === slug
                   ? new URLSearchParams(binding.query)
                   : null;
-            if (!query?.has("target")) return;
-            const key = documentKeySchema.parse(query.get("target"));
+            const target = query?.get("target") ?? null;
+            const session = target === null ? null : (query?.get("session") ?? null);
+            if (
+              request.opening &&
+              (!binding ||
+                !query ||
+                request.opening.target !== target ||
+                request.opening.session !== session)
+            )
+              throw Error("The Page subscription does not match the current Bind opening.");
+            if (target === null) return;
+            const key = documentKeySchema.parse(target);
             const match = await findOpening({
               documentKey: key,
-              bridgeSessionId: query.get("session") ?? undefined,
+              bridgeSessionId: session ?? undefined,
             });
             if (!match?.document.fence) throw Error("The Page's document opening is unavailable.");
             return {

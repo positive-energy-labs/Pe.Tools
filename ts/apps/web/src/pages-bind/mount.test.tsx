@@ -9,7 +9,7 @@ import { mountTypedRoute } from "../shell/typed-mount";
 import { module as bindRoute } from "./route";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
-const stream = vi.hoisted(() => ({ subscribe: vi.fn() }));
+const stream = vi.hoisted(() => ({ subscribe: vi.fn().mockReturnValue(() => {}) }));
 vi.mock("../host/resource-stream", () => ({ peReadings: stream }));
 vi.mock("#/host/resource-state", () => ({
   useInventory: () => ({ state: "absent" }),
@@ -69,10 +69,63 @@ test("a chosen Page's target draws from its Reading without a press, though the 
   expect(await screen.findByText("choose: missing")).toBeTruthy();
   expect(screen.queryByText("no reading yet")).toBeNull();
   expect(stream.subscribe).toHaveBeenCalledWith(
-    { kind: "page-target", slug: "snowdon-pipes--tour" },
+    { kind: "page-target", slug: "snowdon-pipes--tour", opening: { target: null, session: null } },
     expect.any(Function),
   );
 });
+
+test.each(["target", "session"] as const)(
+  "same-slug Bind navigation follows the new %s",
+  (change) => {
+    const target = fixtureDocumentKey("S/A");
+    const a = { target, session: "S" };
+    const b = { ...a, [change]: change === "target" ? fixtureDocumentKey("S/B") : "T" };
+    const stop = vi.fn();
+    stream.subscribe.mockReset().mockReturnValue(stop);
+    const address = routeAddress("bind");
+    const run = vi.fn();
+    const at = (query: Record<string, string>, view = true) => {
+      const href = address.link({ page: oneName("snowdon-pipes--tour"), view, query });
+      const page = address.read(Object.fromEntries(new URL(href, "http://host").searchParams)).page;
+      return (
+        <BindBody ctx={{ page: { read: () => page }, value: {}, verb: () => ({ run }) } as never} />
+      );
+    };
+    const snapshot = (title: string, key = target) => ({
+      kind: "snapshot",
+      value: {
+        ...reading,
+        document: { key, title },
+        resolution: { kind: "resolved", target: { kind: "document", key } },
+        write: { kind: "human" },
+      },
+    });
+    const ui = render(at(a));
+    const fromA = stream.subscribe.mock.calls[0]![1];
+    act(() => fromA(snapshot("Opening A")));
+    expect(ui.getByText("Opening A")).toBeTruthy();
+    ui.rerender(at(b));
+    expect(ui.queryByText("Opening A")).toBeNull();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(stream.subscribe).toHaveBeenLastCalledWith(
+      { kind: "page-target", slug: "snowdon-pipes--tour", opening: b },
+      expect.any(Function),
+    );
+    const fromB = stream.subscribe.mock.calls[1]![1];
+    act(() => {
+      fromB(snapshot("Opening B", b.target));
+      fromA({ kind: "failure", error: "Opening A closed" });
+      fromA(snapshot("Opening A"));
+    });
+    expect(ui.getByText("Opening B")).toBeTruthy();
+    ui.rerender(at({ ...b, walk: "2" }, false));
+    expect(ui.getByTestId("pages-bind")).toBeTruthy();
+    expect(ui.getByText("Opening B")).toBeTruthy();
+    expect(ui.queryByText("Opening A closed")).toBeNull();
+    expect(stream.subscribe).toHaveBeenCalledTimes(2);
+    expect(run).not.toHaveBeenCalled();
+  },
+);
 
 /**
  * D9: a top-level Page open lands on view=true, and the Page's refusal says "Bind it from the chip".
