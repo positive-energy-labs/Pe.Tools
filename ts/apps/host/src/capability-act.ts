@@ -2,15 +2,19 @@ import { randomUUID } from "node:crypto";
 import {
   actionReceiptSchema,
   capabilityActOutcomeSchema,
+  capabilityPrincipals,
+  documentActTargetSchema,
   doCapabilityKindOf,
   pageOpenUrl,
   parseContributionKey,
   parseRouteKey,
   type Caller,
+  type ActionReceipt,
   type Capability,
   type CapabilityActOutcome,
   type CapabilityActRequest,
   type CapabilityDestination,
+  type DocumentExecutionTarget,
 } from "@pe/agent-contracts";
 import type { HostSessionScope } from "@pe/host-contracts/operation-types";
 import {
@@ -21,6 +25,7 @@ import {
 import type { HostOperationCallResult } from "../../../packages/mcps/src/shared/host-rpc-caller.ts";
 import { recoverAction } from "../../../packages/mcps/src/shared/action-client.ts";
 import { Refused } from "@pe/host-internal/refused";
+import { scopedPageUrl } from "./page-libraries.ts";
 
 export const actRefusal = (code: string, reason: string): CapabilityActOutcome => ({
   kind: "refused",
@@ -56,11 +61,23 @@ function executionOutcome(key: string, raw: unknown, immediate: unknown): Capabi
   const receipt = actionReceiptSchema.safeParse(raw).data;
   if (key.startsWith("revit:")) {
     const commandId = key.slice("revit:".length);
+    const failure =
+      receipt?.state === "incomplete"
+        ? receipt.steps.findLast((step) => step.state === "failed")
+        : receipt;
+    if (failure?.state === "failed") {
+      const unavailable = failure.issues?.find(
+        (issue) =>
+          issue.instancePath === "$.commandId" && issue.code === "RibbonCommandUnavailable",
+      );
+      if (unavailable) return actRefusal("revit.command.unavailable", unavailable.message);
+      return actRefusal("revit.command.refused", failure.error);
+    }
     const result = receipt?.state === "succeeded" ? receipt.result : undefined;
     return result &&
       typeof result === "object" &&
-      (("posted" in result && result.posted === true) ||
-        (!("posted" in result) && "commandId" in result && result.commandId === commandId))
+      "commandId" in result &&
+      result.commandId === commandId
       ? { kind: "posted", commandId }
       : actRefusal("capability.post-unconfirmed", "Revit has not confirmed the post.");
   }
@@ -72,7 +89,13 @@ function executionOutcome(key: string, raw: unknown, immediate: unknown): Capabi
 
 export type CapabilityActPorts = {
   hostBaseUrl: string;
-  rows(scope: HostSessionScope): Promise<readonly Capability[]>;
+  postRevit(
+    id: string,
+    target: DocumentExecutionTarget,
+    commandId: string,
+    caller: Caller,
+    parent?: string,
+  ): Promise<ActionReceipt>;
   pages(scope: HostSessionScope): Promise<readonly Capability[]>;
   script(key: string, scope: HostSessionScope): Promise<ScriptSource | undefined>;
   tool(route: string): { address: string } | undefined;
@@ -94,23 +117,35 @@ export async function actCapability(
   if (!kind) return actRefusal("capability.not-actionable", `'${key}' is not a Do key.`);
   if (key === "op:revit.apply.command.execute")
     return actRefusal("capability.not-actionable", "Use the Revit command's catalog key.");
+  if (
+    kind === "revit" &&
+    !capabilityPrincipals(true).some((principal) => principal === caller.kind)
+  )
+    return actRefusal(
+      "capability.unavailable",
+      `Revit command '${key}' is unavailable to this caller.`,
+    );
   try {
     if (kind === "tool" || kind === "page") {
+      const documentQuery =
+        target?.kind === "document" ? `?target=${encodeURIComponent(target.key)}` : "";
       let destination: CapabilityDestination;
       if (kind === "tool") {
         const { route } = parseRouteKey(key)!;
         const registered = ports.tool(route);
         if (!registered)
           return actRefusal("capability.unavailable", `Tool '${route}' is unavailable.`);
-        const href =
-          registered.address +
-          (target?.kind === "document" ? `?target=${encodeURIComponent(target.key)}` : "");
-        destination = { kind, route, href };
+        destination = { kind, route, href: registered.address + documentQuery };
       } else {
-        const href = pageOpenUrl(key)!;
         if (!(await ports.pages(scope)).some((row) => row.key === key && row.kind === kind))
           return actRefusal("capability.unavailable", `Page '${key}' is unavailable.`);
-        destination = { kind, key, href };
+        // The Page browser follows this href directly; Pea's shell validates a canonical Page link.
+        const path = pageOpenUrl(key)!;
+        destination = {
+          kind,
+          key,
+          href: caller.kind === "pea" ? path : scopedPageUrl(path, scope),
+        };
       }
       return (await ports.open(destination, request, caller))
         ? { kind: "opened", destination }
@@ -148,14 +183,25 @@ export async function actCapability(
       };
     }
     if (kind === "revit") {
-      operation = "revit.apply.command.execute";
-      payload = { commandId: key.slice("revit:".length) };
-      const row = (await ports.rows(scope)).find((row) => row.key === key && row.kind === kind);
-      if (
-        row?.availability?.state !== "available" ||
-        !row.principal.some((actor) => actor === caller.kind)
-      )
-        return actRefusal("capability.unavailable", `Revit command '${key}' is unavailable.`);
+      if (target?.kind !== "document")
+        return actRefusal("revit.command.refused", "Choose an open Revit document.");
+      const exact = scope.documentFence
+        ? scope
+        : await resolveDocumentScope(target.key, {
+            ...scope,
+            hostBaseUrl: ports.hostBaseUrl,
+          });
+      const act = documentActTargetSchema.parse({
+        key: exact.documentKey,
+        fence: exact.documentFence,
+      });
+      const receipt = await ports.postRevit(
+        request.id ?? randomUUID(),
+        { kind: "document", ...act, session: exact.bridgeSessionId },
+        key.slice("revit:".length),
+        caller,
+      );
+      return executionOutcome(key, receipt, receipt);
     }
     if (operation === "family.temporary.acquire" && caller.kind === "pea")
       return actRefusal("capability.no-owner", "No turn-owned release is available.");

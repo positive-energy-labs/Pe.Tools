@@ -404,8 +404,11 @@ function hostRouteAxes(
     // Capability publication may write harness skill/config files on a cold cache.
     "capabilities.find": axes("Session", "One", ["Metadata"], "SessionWrite", "Expensive", [
       "host.ops.catalog",
+      "revit.read.commands.list",
     ]),
-    "capabilities.act": axes("Document", "One", ["Metadata"], "ModelWrite", "Expensive", []),
+    "capabilities.act": axes("Document", "One", ["Metadata"], "ModelWrite", "Expensive", [
+      "revit.apply.command.execute",
+    ]),
     "capabilities.opened": axes("Session", "One", ["Metadata"], "SessionWrite", "Cheap", []),
     "contributions.read": axes("None", "One", ["Metadata"], "SessionWrite", "Expensive", []),
     "blobs.put": axes("None", "One", ["Metadata"], "SessionWrite", "Bounded", []),

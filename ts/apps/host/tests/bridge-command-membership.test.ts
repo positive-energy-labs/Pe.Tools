@@ -19,6 +19,17 @@ test("nonempty provenance cannot authorize another command's Internal leaf", () 
   expect(commandLeafRefusal("host.ops.catalog", undefined)).toBeNull();
 });
 
+test("the catalog and Do routes own distinct private ribbon operations", () => {
+  expect(commandLeafRefusal("revit.read.commands.list", "route:capabilities.find")).toBeNull();
+  expect(commandLeafRefusal("revit.apply.command.execute", "route:capabilities.act")).toBeNull();
+  expect(commandLeafRefusal("revit.apply.command.execute", "route:capabilities.find")).toContain(
+    "does not declare",
+  );
+  expect(
+    commandLeafRefusal("revit.apply.command.execute", "revit.apply.command.execute"),
+  ).toContain("does not declare");
+});
+
 import { hostOpCatalog } from "@pe/host-contracts/catalog";
 import { requireEligibleCaller } from "../src/gateway-catalog.ts";
 import { pea } from "./callers.ts";

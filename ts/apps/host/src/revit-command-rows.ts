@@ -5,15 +5,12 @@ import {
   revitCommandKey,
   sameOpenFence,
   type Capability,
-  type CapabilityActOutcome,
   type DocumentActTarget,
 } from "@pe/agent-contracts";
 import type { HostOps } from "@pe/host-contracts/generated";
-import { BridgeError } from "@pe/host-internal/bridge";
 import { createHash } from "node:crypto";
 
 type List = HostOps["revit.read.commands.list"];
-type Post = HostOps["revit.apply.command.execute"];
 export type RevitCommandTarget = DocumentActTarget & { readonly session: string };
 /** The caller binds private command provenance and invokes on this exact attached document. */
 type NativeCall<K extends keyof HostOps> = (
@@ -155,51 +152,4 @@ export function getRevitCommandIconPng(cache: CommandCache, hash: string): Buffe
     if (png) return png;
   }
   return null;
-}
-
-type PostOutcome = Extract<CapabilityActOutcome, { kind: "posted" | "refused" }>;
-const refuse = (code: string, reason: string): PostOutcome => ({
-  kind: "refused",
-  refused: true,
-  code,
-  reason,
-});
-
-/** The supplied post port must use the caller's existing write admission and exact document act. */
-export async function postRevitCommand(
-  target: RevitCommandTarget,
-  key: string,
-  post: NativeCall<"revit.apply.command.execute">,
-): Promise<PostOutcome> {
-  if (doCapabilityKindOf(key) !== "revit")
-    return refuse("revit.command.invalid", "Expected an exact Revit command key.");
-
-  const commandId = key.slice("revit:".length);
-  let receipt: Post["response"];
-  try {
-    receipt = await post("revit.apply.command.execute", { commandId }, target);
-  } catch (error) {
-    if (!(error instanceof BridgeError) || error.statusCode !== 409) throw error;
-    const unavailableCommand = error.evidence.issues?.find(
-      (issue) => issue.instancePath === "$.commandId" && issue.code === "RibbonCommandUnavailable",
-    );
-    if (unavailableCommand) return refuse("revit.command.unavailable", unavailableCommand.message);
-    if (
-      error.evidence.notDispatched ||
-      [
-        "DocumentNotActive",
-        "DocumentHeadless",
-        "stale-fence",
-        "not-found",
-        "document-closed",
-        "ambiguous",
-        "linked-read-only",
-      ].some((code) => code === error.nativeCode)
-    )
-      return refuse("revit.command.refused", error.message);
-    throw error;
-  }
-  if (receipt.commandId !== commandId)
-    throw new Error("Revit acknowledged a different ribbon command.");
-  return { kind: "posted", commandId };
 }

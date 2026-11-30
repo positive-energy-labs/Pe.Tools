@@ -7,6 +7,7 @@ import {
   capabilityRecentSchema,
   type Machine,
   type Capability,
+  type CapabilityIcon,
   type CapabilityCatalog,
   type CapabilityRecent,
   type RouteStateSpec,
@@ -39,6 +40,7 @@ export interface CapabilitySources {
   packages: readonly PackageProjection[];
   skills: readonly SkillSnapshot[];
   pages?: readonly Capability[];
+  scriptIcons?: ReadonlyMap<string, CapabilityIcon>;
   /** Agent policy of an admitted route's fields (the host workspace's admission), else null. */
   /** Live registrations from the workspace's admission owner; withdrawn routes are absent. */
   admittedRoutes?: () => readonly AdmittedView[];
@@ -103,7 +105,10 @@ export interface CapabilityCatalogSource {
   invalidate(): void;
 }
 
-export type CapabilityContent = Pick<CapabilitySources, "packages" | "skills" | "pages"> & {
+export type CapabilityContent = Pick<
+  CapabilitySources,
+  "packages" | "skills" | "pages" | "scriptIcons"
+> & {
   diagnostics: CapabilityCatalog["diagnostics"];
   /** What each source reports, one entry per problem; absent or empty reads "ok". */
   sourceDiagnostics?: { packages: string[]; skills: string[] };
@@ -117,7 +122,9 @@ export function createCapabilityCatalogSource(options: {
   content?: () => Promise<CapabilityContent>;
   /** Scratch Pages read fresh on every catalog read, whatever the cached snapshot holds. */
   pages?: (scope: HostSessionScope) => Promise<readonly Capability[]>;
-  revitCommands?: (scope: HostSessionScope) => Promise<readonly Capability[]>;
+  revitCommands?: (
+    scope: HostSessionScope,
+  ) => Promise<{ rows: readonly Capability[]; status: string }>;
   admittedRoutes?: CapabilitySources["admittedRoutes"];
 }): CapabilityCatalogSource {
   const base = options.hostBaseUrl.replace(/\/$/, "");
@@ -136,10 +143,7 @@ export function createCapabilityCatalogSource(options: {
           console.error("capabilities: asynchronous operation failed", error);
           return undefined;
         }),
-        options.revitCommands?.(scope).then(
-          (rows) => ({ rows, status: "ok" }),
-          (error) => ({ rows: [], status: message(error) }),
-        ),
+        options.revitCommands?.(scope).catch((error) => ({ rows: [], status: message(error) })),
       ]);
       const catalog = pages
         ? {

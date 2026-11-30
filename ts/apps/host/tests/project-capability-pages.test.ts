@@ -3,11 +3,13 @@ import { Effect, Layer } from "effect";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { bootHost } from "./real-server.ts";
 import { detachedBridge, sessionView } from "./effect-test.ts";
 import { RevitBridge } from "@pe/host-internal/bridge";
 import { HOST_RPC_DOCUMENT_KEY_HEADER } from "@pe/host-contracts/contracts";
 import { fixtureDocumentKey } from "../../../packages/agent-contracts/tests/document-fixture.ts";
+import type { Capability } from "@pe/agent-contracts";
 
 vi.mock("../src/pe-revit-launch.ts", async (original) => ({
   ...(await original<typeof import("../src/pe-revit-launch.ts")>()),
@@ -32,6 +34,15 @@ test.each([false, true])(
       join(project, "Pages", "project-page", "index.html"),
       "<title>Project page</title>",
     );
+    const pageDir = join(project, "Pods", "project-pod", "pages", "report");
+    await mkdir(pageDir, { recursive: true });
+    await writeFile(join(pageDir, "..", "..", "pod.json"), '{"id":"project-pod"}');
+    await writeFile(
+      join(pageDir, "index.html"),
+      '<title>Project report</title><link rel="icon" href="mark.svg">',
+    );
+    await writeFile(join(pageDir, "mark.svg"), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    await writeFile(join(pageDir, "details.txt"), "Project Page asset");
     vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
     const key = fixtureDocumentKey("fixture/project");
     const sessions = [
@@ -44,6 +55,7 @@ test.each([false, true])(
     const bridge = detachedBridge({
       list: Effect.sync(() => sessions.slice()),
     });
+
     const host = await bootHost({
       revitCompositionFactory: () => ({
         provider: Layer.succeed(RevitBridge, bridge),
@@ -72,6 +84,27 @@ test.each([false, true])(
       expect(value.capabilities, JSON.stringify(value)).toContainEqual(
         expect.objectContaining({ key: "page:@pages/project-page" }),
       );
+      expect(value.capabilities).toContainEqual(
+        expect.objectContaining({
+          key: "page:@project-pod/pages/report",
+          icon: { image: `/pages/project-pod--report/mark.svg?${query}` },
+        }),
+      );
+      const favicon = await fetch(`${host.base}/pages/project-pod--report/mark.svg?${query}`);
+      expect(favicon.status, await favicon.clone().text()).toBe(200);
+      expect(favicon.headers.get("content-type")).toContain("image/svg+xml");
+      const href = `${host.base}/pages/project-pod--report/?${query}&session=fixture`;
+      const page = await fetch(href, { headers: { "x-pe-context": host.terminal } });
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain("<title>Project report</title>");
+      const asset = await fetch(new URL("details.txt", href), {
+        headers: {
+          "x-pe-context": host.terminal,
+          referer: href,
+        },
+      });
+      expect(asset.status).toBe(200);
+      expect(await asset.text()).toBe("Project Page asset");
       const free = await (
         await fetch(`${host.base}/pe/capabilities`, { headers: { "x-pe-context": host.terminal } })
       ).json();
@@ -98,3 +131,133 @@ test.each([false, true])(
   },
   30000,
 );
+
+test("the live HTTP catalog serves Page, Pod script and Revit command icons", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pe-cap-icons-"));
+  const firm = join(root, "Pe.Tools");
+  const pod = join(firm, "Pods", "icons");
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jPacAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path d="M0 0h1v1H0z"/></svg>';
+  for (const [base, files] of [
+    [
+      firm,
+      {
+        "pe-home.json": '{"tier":"firm"}',
+        "Pages/scratch/index.html": '<title>Scratch</title><link rel="icon" href="mark.svg">',
+        "Pages/scratch/mark.svg": svg,
+      },
+    ],
+    [
+      pod,
+      {
+        "pod.json": JSON.stringify({
+          id: "icons",
+          entrypoints: [
+            { sourcePath: "Run.cs", icon: "command.png" },
+            { sourcePath: "Other.cs", icon: "command.svg" },
+          ],
+        }),
+        "Run.cs": "",
+        "Other.cs": "",
+        "command.png": png,
+        "command.svg": svg,
+        "unused.svg": svg,
+        "pages/tour/index.html": '<title>Tour</title><link rel="icon" href="mark.svg">',
+        "pages/tour/mark.svg": svg,
+      },
+    ],
+  ] as const) {
+    for (const [path, bytes] of Object.entries(files)) {
+      await mkdir(join(base, path, ".."), { recursive: true });
+      await writeFile(join(base, path), bytes);
+    }
+  }
+  vi.stubEnv("PE_TOOLS_SHARED_ROOT", firm);
+  const key = fixtureDocumentKey("fixture/ribbon");
+  const session = sessionView({
+    sessionId: "fixture",
+    connected: true,
+    state: { openDocuments: [{ openId: "ribbon", key, isActive: true }] },
+  });
+  let sessions = [session];
+  const read = vi.fn((operation: string) =>
+    operation === "revit.read.commands.list"
+      ? Effect.succeed({
+          value: {
+            rows: [
+              {
+                id: "ID_LINE",
+                title: "Line",
+                canPost: false,
+                iconPngBase64: png.toString("base64"),
+              },
+            ],
+            page: { totalCount: 1, returnedCount: 1, isTruncated: false },
+          },
+          target: { session: "fixture", document: "ribbon" },
+        })
+      : Effect.succeed({
+          value: { operations: [] },
+          target: { session: "fixture", document: null },
+        }),
+  );
+  const bridge = detachedBridge({ invoke: read, list: Effect.sync(() => sessions) });
+  const host = await bootHost({
+    revitCompositionFactory: () => ({
+      provider: Layer.succeed(RevitBridge, bridge),
+      routes: Layer.empty,
+    }),
+  });
+  try {
+    const get = (path: string) =>
+      fetch(host.base + path, { headers: { "x-pe-context": host.terminal } });
+    const query = new URLSearchParams({ target: key, session: "fixture" });
+    const response = await get(`/pe/capabilities?${query}`);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const { capabilities }: { capabilities: Capability[] } = await response.json();
+    const imageFor = (key: string) => {
+      const rows = capabilities.filter((row) => row.key === key);
+      expect(rows).toHaveLength(1);
+      const icon = rows[0]!.icon;
+      if ("image" in icon) return icon.image;
+      throw Error(`No image for ${key}`);
+    };
+    expect(imageFor("page:@pages/scratch")).toBe("/pages/scratch/mark.svg");
+    expect(imageFor("page:@icons/pages/tour")).toBe("/pages/icons--tour/mark.svg");
+    for (const [key, type] of [
+      ["script:@icons/Run.cs", "image/png"],
+      ["script:@icons/Other.cs", "image/svg+xml"],
+      ["revit:ID_LINE", "image/png"],
+    ]) {
+      const icon = await get(imageFor(key!));
+      expect(icon.status).toBe(200);
+      expect(icon.headers.get("content-type")).toBe(type);
+      expect(icon.headers.get("cache-control")).toBe("private, no-cache");
+      expect(icon.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(Buffer.from(await icon.arrayBuffer())).toEqual(
+        type === "image/png" ? png : Buffer.from(svg),
+      );
+    }
+    const lineRead = read.mock.calls.find(([key]) => key === "revit.read.commands.list");
+    expect(lineRead).toBeDefined();
+    const hash = createHash("sha256").update(svg).digest("hex");
+    expect((await get(`/pe/pod-icons/icons/${hash}/unused.svg`)).status).toBe(404);
+    expect((await get(`/pe/revit-command-icons/${"a".repeat(64)}.png`)).status).toBe(404);
+    sessions = [];
+    const disconnected = await (await get("/pe/capabilities")).json();
+    expect(disconnected.capabilities).not.toContainEqual(
+      expect.objectContaining({ key: "revit:ID_LINE" }),
+    );
+    expect(disconnected.capabilities).toContainEqual(
+      expect.objectContaining({ key: "page:@pages/scratch" }),
+    );
+  } finally {
+    await host.close();
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30_000);

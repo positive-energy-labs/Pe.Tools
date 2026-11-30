@@ -19,6 +19,7 @@ import { peDo } from "../../../packages/mcps/src/pea/capability-tools.ts";
 import { fakeRuntimeHost } from "../../../packages/mcps/tests/runtime-host-fixture.ts";
 import { mkdtemp, stateFixture } from "../../../tests/isolated-home/storage.ts";
 import { createPeRoutes } from "../src/pe-routes.ts";
+import type { CapabilityActPorts } from "../src/capability-act.ts";
 import { createPagesHandler } from "../src/pages-route.ts";
 import { callerOf } from "../src/control.ts";
 import { actAs, human, pea } from "./callers.ts";
@@ -27,6 +28,11 @@ const dispatch = vi.hoisted(() => vi.fn());
 vi.mock("../../../packages/mcps/src/shared/admission.ts", async (original) => ({
   ...(await original<object>()),
   runCapability: dispatch,
+  resolveDocumentScope: async (documentKey: string, scope: { bridgeSessionId?: string }) => ({
+    documentKey,
+    documentFence: fence,
+    bridgeSessionId: scope.bridgeSessionId,
+  }),
 }));
 vi.mock("../../../packages/mcps/src/shared/action-client.ts", async (original) => ({
   ...(await original<object>()),
@@ -43,6 +49,7 @@ const keys = {
   op: "op:revit.context.summary",
   script: "script:@demo/Run.cs",
   page: "page:@pages/todo",
+  projectPage: "page:@project-pod/pages/report",
   tool: "route:fans.open",
   revit: "revit:ID_LINE",
 } as const;
@@ -68,6 +75,33 @@ const catalogRow = (kind: "page" | "revit"): Capability => ({
 });
 
 function host(scriptMode: ScriptMode | null = "ReadOnly") {
+  const postRevit = vi.fn<CapabilityActPorts["postRevit"]>(async (id, exact, commandId) =>
+    actionReceiptSchema.parse({
+      key: "revit.apply.command.execute",
+      input: { commandId },
+      target: exact,
+      id,
+      caller: human,
+      basis: null,
+      state: "succeeded",
+      retirements: "none",
+      steps: [],
+      prepared: { state: "unprepared" },
+      recovery: [],
+      startedAt: new Date().toISOString(),
+      result: { commandId },
+    }),
+  );
+  const read = vi.fn(async () => ({
+    at: "",
+    machine: discoveryMachine(machineFixture()),
+    sources: {},
+    diagnostics: [],
+    capabilities: [
+      catalogRow("page"),
+      { ...catalogRow("revit"), availability: { state: "unavailable" as const, reason: "Stale" } },
+    ],
+  }));
   const routes = createPeRoutes({
     registrations: [],
     store: {
@@ -78,38 +112,16 @@ function host(scriptMode: ScriptMode | null = "ReadOnly") {
     },
     capabilityAct: {
       hostBaseUrl: "http://127.0.0.1:9",
-      pages: async () => [catalogRow("page")],
+      pages: async (scope) => [
+        catalogRow("page"),
+        ...(scope.documentKey === key ? [{ ...catalogRow("page"), key: keys.projectPage }] : []),
+      ],
+      postRevit,
       script: async () => ({ sourceBundle: scriptSource, mode: scriptMode ?? undefined }),
     },
-    capabilityCatalog: {
-      read: async () => ({
-        at: "",
-        machine: discoveryMachine(machineFixture()),
-        sources: {},
-        diagnostics: [],
-        capabilities: [catalogRow("page"), catalogRow("revit")],
-      }),
-    },
+    capabilityCatalog: { read },
   });
-  dispatch.mockImplementation(async (operation, input, scope) => {
-    if (operation === "revit.apply.command.execute")
-      return actionReceiptSchema.parse({
-        key: operation,
-        input,
-        target,
-        id: scope.actionId,
-        caller: human,
-        basis: null,
-        state: "succeeded",
-        retirements: "none",
-        steps: [],
-        prepared: { state: "unprepared" },
-        recovery: [],
-        startedAt: new Date().toISOString(),
-        result: { posted: true },
-      });
-    return { operation, input };
-  });
+  dispatch.mockImplementation(async (operation, input) => ({ operation, input }));
   const post = (body: unknown, caller: Parameters<typeof actAs>[0] = human, path = "/pe/do") =>
     actAs(caller, () =>
       routes.fetch(
@@ -119,7 +131,7 @@ function host(scriptMode: ScriptMode | null = "ReadOnly") {
         }),
       ),
     );
-  return { routes, post };
+  return { routes, post, postRevit, read };
 }
 
 test("the five HTTP keys resolve once and an open with no surface refuses", async () => {
@@ -152,8 +164,55 @@ test("the five HTTP keys resolve once and an open with no surface refuses", asyn
     kind: "refused",
     code: "capability.no-surface",
   });
-  expect(dispatch).toHaveBeenCalledTimes(3);
+  expect(dispatch).toHaveBeenCalledTimes(2);
   expect(dispatch.mock.calls[0]?.[2]).toMatchObject({ documentKey: key, documentFence: fence });
+});
+
+test("a canonical Revit key dispatches with a cold or stale catalog and reports the live refusal", async () => {
+  const { routes, post, postRevit, read } = host();
+  const act = async () => (await post({ key: keys.revit, target })).json();
+  expect(await act()).toEqual({ kind: "posted", commandId: "ID_LINE" });
+  expect(read).not.toHaveBeenCalled();
+  const catalog = await routes.fetch(new Request("http://127.0.0.1:9/pe/capabilities"));
+  expect((await catalog.json()).capabilities).toContainEqual(
+    expect.objectContaining({
+      key: keys.revit,
+      availability: { state: "unavailable", reason: "Stale" },
+    }),
+  );
+  const succeeded = await postRevit.mock.results[0]!.value;
+  if (succeeded.state !== "succeeded") throw Error("Expected a successful post");
+  const { outcome: _outcome, result: _result, ...attempt } = succeeded;
+  postRevit.mockResolvedValueOnce(
+    actionReceiptSchema.parse({
+      ...attempt,
+      state: "failed",
+      status: 409,
+      error: "Cannot post",
+      issues: [
+        {
+          instancePath: "$.commandId",
+          code: "RibbonCommandUnavailable",
+          message: "Cannot post",
+          severity: "error",
+        },
+      ],
+    }),
+  );
+  expect(await act()).toEqual({
+    kind: "refused",
+    refused: true,
+    code: "revit.command.unavailable",
+    reason: "Cannot post",
+  });
+  expect(postRevit).toHaveBeenLastCalledWith(
+    expect.any(String),
+    target,
+    "ID_LINE",
+    human,
+    undefined,
+  );
+  expect(read).toHaveBeenCalledTimes(1);
 });
 
 test.each([
@@ -201,7 +260,7 @@ test("Pea sends the same five keys and its opens settle only on the matching con
     actAs(caller, () => routes.fetch(new Request(input, init))),
   );
   try {
-    for (const [kind, actKey] of Object.entries(keys)) {
+    for (const [kind, actKey] of Object.entries(keys).filter(([kind]) => kind !== "projectPage")) {
       const needsDocument = kind === "op" || kind === "script" || kind === "revit";
       expect(
         await actAs(caller, () =>
@@ -296,6 +355,15 @@ test("the Page door forwards all five keys with its minted identity and exact pi
   expect((await pagePost("/pe/pages/todo/binding", "PUT", { kind: "pinned", key }, human)).ok).toBe(
     true,
   );
+  for (const [actKey, href] of [
+    [keys.projectPage, `/pages/project-pod--report/?target=${encodeURIComponent(key)}`],
+    [keys.tool, `/fans?target=${encodeURIComponent(key)}`],
+  ]) {
+    expect(await (await pagePost("/pages/todo/act", "POST", { key: actKey })).json()).toMatchObject(
+      { kind: "opened", destination: { href } },
+    );
+    expect(sent.at(-1)?.body).toMatchObject({ target: { kind: "document", key, fence } });
+  }
   for (const actKey of [keys.op, keys.script, keys.revit])
     expect(
       await (
@@ -305,6 +373,6 @@ test("the Page door forwards all five keys with its minted identity and exact pi
         })
       ).json(),
     ).toMatchObject({ kind: actKey === keys.revit ? "posted" : "executed" });
-  expect(sent.map(({ path }) => path)).toEqual(Array(5).fill("/pe/do"));
+  expect(sent.map(({ path }) => path)).toEqual(Array(7).fill("/pe/do"));
   expect(sent.at(-1)?.body).toMatchObject({ target: { key, fence } });
 });

@@ -1,12 +1,10 @@
 import { capabilitySchema, documentActTargetSchema } from "@pe/agent-contracts";
 import type { HostOps } from "@pe/host-contracts/generated";
-import { BridgeError } from "@pe/host-internal/bridge";
 import { expect, test, vi } from "vite-plus/test";
 import {
   createRevitCommandCache,
   getRevitCommandIconPng,
   loadRevitCommandRows,
-  postRevitCommand,
 } from "../src/revit-command-rows.ts";
 
 const png = Buffer.from(
@@ -98,105 +96,4 @@ test("an invalidated read or disconnected source cannot publish rows or poison a
     rows: [],
   });
   expect(await loadRevitCommandRows(cache, target("b"), read)).toMatchObject({ kind: "ready" });
-});
-
-const successfulPost = () =>
-  vi.fn<Parameters<typeof postRevitCommand>[2]>(async (_op, input) => ({
-    commandId: input.commandId,
-  }));
-
-test("a cold post dispatches only the native command execution", async () => {
-  const post = successfulPost();
-  expect(await postRevitCommand(target("a"), "revit:ID_WALL", post)).toEqual({
-    kind: "posted",
-    commandId: "ID_WALL",
-  });
-  expect(post).toHaveBeenCalledExactlyOnceWith(
-    "revit.apply.command.execute",
-    { commandId: "ID_WALL" },
-    target("a"),
-  );
-});
-
-test("unavailable search rows do not veto a post to the same open document", async () => {
-  const cache = createRevitCommandCache();
-  const read = vi.fn(async () => list({ ...wall, canPost: false }));
-  const selected = target("a");
-  const search = await loadRevitCommandRows(cache, selected, read);
-  expect(search.rows[0]?.availability?.state).toBe("unavailable");
-
-  const post = successfulPost();
-  expect(await postRevitCommand(selected, "revit:ID_WALL", post)).toEqual({
-    kind: "posted",
-    commandId: "ID_WALL",
-  });
-  expect(post).toHaveBeenCalledExactlyOnceWith(
-    "revit.apply.command.execute",
-    { commandId: "ID_WALL" },
-    selected,
-  );
-  expect(read).toHaveBeenCalledTimes(1);
-});
-
-test.each([
-  "The ribbon command is unavailable in the active Revit window.",
-  "Only supported built-in ribbon commands can be posted.",
-  "This command is held for the person to run in Revit.",
-])("returns the live ribbon refusal: %s", async (reason) => {
-  const post = successfulPost().mockRejectedValueOnce(
-    new BridgeError(reason, 409, {
-      dispatched: true,
-      issues: [
-        {
-          instancePath: "$.commandId",
-          code: "RibbonCommandUnavailable",
-          message: reason,
-          schemaPath: null,
-          severity: "error",
-          suggestion: null,
-        },
-      ],
-    }),
-  );
-  expect(await postRevitCommand(target("a"), "revit:ID_WALL", post)).toEqual({
-    kind: "refused",
-    refused: true,
-    code: "revit.command.unavailable",
-    reason,
-  });
-});
-
-test("returns a refusal when the selected Revit session is no longer attached", async () => {
-  const reason = "document-closed: the named session is no longer attached";
-  const post = successfulPost().mockRejectedValueOnce(
-    new BridgeError(reason, 409, { notDispatched: true }),
-  );
-  expect(await postRevitCommand(target("a"), "revit:ID_WALL", post)).toEqual({
-    kind: "refused",
-    refused: true,
-    code: "revit.command.refused",
-    reason,
-  });
-});
-
-test("invalid command keys are refused before dispatch", async () => {
-  const post = successfulPost();
-  expect(await postRevitCommand(target("a"), "host:open", post)).toEqual({
-    kind: "refused",
-    refused: true,
-    code: "revit.command.invalid",
-    reason: "Expected an exact Revit command key.",
-  });
-  expect(post).not.toHaveBeenCalled();
-});
-
-test("unexpected bridge failures and mismatched receipts reject the post", async () => {
-  const lost = new BridgeError("Reply lost", 409);
-  const post = successfulPost()
-    .mockRejectedValueOnce(lost)
-    .mockResolvedValueOnce({ commandId: "ID_DOOR" });
-  await expect(postRevitCommand(target("a"), "revit:ID_WALL", post)).rejects.toBe(lost);
-  await expect(postRevitCommand(target("a"), "revit:ID_WALL", post)).rejects.toThrow(
-    "Revit acknowledged a different ribbon command.",
-  );
 });

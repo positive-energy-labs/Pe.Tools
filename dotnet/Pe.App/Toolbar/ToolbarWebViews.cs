@@ -3,6 +3,7 @@ using Autodesk.Revit.UI.Events;
 using Autodesk.Windows;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.Wpf;
+using Newtonsoft.Json;
 using Pe.Shared.Product;
 using Serilog;
 using System.IO;
@@ -72,14 +73,17 @@ internal sealed class ToolbarWebViews : IDisposable {
 // environment instead of using the one owned by ToolbarWebViews.
 internal sealed class ToolbarPageView : WebView2 {
     private readonly ToolbarWebViews _owner;
+    private readonly string _surface;
     private Uri? _destination;
     private ulong? _navigationId;
+    private bool _configured;
     private bool _ready;
     private bool _navigating;
     private bool _disposed;
 
-    internal ToolbarPageView(ToolbarWebViews owner) {
+    internal ToolbarPageView(ToolbarWebViews owner, string surface) {
         this._owner = owner;
+        this._surface = surface;
         this.Loaded += this.Initialize;
     }
 
@@ -101,7 +105,7 @@ internal sealed class ToolbarPageView : WebView2 {
         this._ready = false;
         this._navigating = true;
         try {
-            this.CoreWebView2?.Navigate(destination.AbsoluteUri);
+            if (this._configured) this.CoreWebView2.Navigate(destination.AbsoluteUri);
         } catch {
             this._navigating = false;
             throw;
@@ -119,8 +123,11 @@ internal sealed class ToolbarPageView : WebView2 {
             await this.EnsureCoreWebView2Async(environment);
             if (this._disposed) return;
             var core = this.CoreWebView2;
+            await core.AddScriptToExecuteOnDocumentCreatedAsync($"window.__PE_SURFACE__ = {JsonConvert.SerializeObject(this._surface)};");
+            if (this._disposed) return;
             core.NavigationStarting += this.OnNavigationStarting;
             core.NavigationCompleted += this.OnNavigationCompleted;
+            this._configured = true;
             if (this._destination is { } destination) this.NavigateToDestination(destination);
         } catch (Exception error) {
             this._navigating = false;

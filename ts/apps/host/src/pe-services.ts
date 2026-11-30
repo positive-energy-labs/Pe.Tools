@@ -9,6 +9,9 @@ import {
 } from "./content-roots.ts";
 import { homeLogLines } from "@pe/host-contracts/product-paths";
 import { targetHomes } from "@pe/host-internal/target-homes";
+import { CatalogCommand } from "@pe/host-internal/catalog-command-context";
+import type { HostSessionScope } from "@pe/host-contracts/operation-types";
+import { nativeResponseSchema } from "@pe/host-contracts/decoders";
 import { openShellState } from "./places.ts";
 import type { AdmittedRoutes } from "./shell-place-intent.ts";
 import type { ShellVector } from "../../../packages/agent-contracts/src/shell-state.ts";
@@ -19,6 +22,8 @@ import {
   routeAddress,
   discoveryMachine,
   documentKeySchema,
+  documentActTargetSchema,
+  sameOpenFence,
   parseContributionKey,
 } from "@pe/agent-contracts";
 
@@ -26,6 +31,12 @@ import { threadPresenceSchema, type ThreadPresence } from "@pe/host-contracts/pe
 import { matchPeRoute } from "@pe/mcps/product-catalog";
 import { createCapabilityCatalogSource, createRouteRegistrations } from "@pe/mcps";
 import { Effect, FiberSet } from "effect";
+import { readBridge } from "./bridge.ts";
+import {
+  createRevitCommandCache,
+  getRevitCommandIconPng,
+  loadRevitCommandRows,
+} from "./revit-command-rows.ts";
 import { existsSync, unwatchFile, watchFile } from "node:fs";
 import { note, notices as storedNotices, sha256Hex } from "@pe/host-contracts/kinds";
 import { RevitBridge } from "@pe/host-internal/bridge";
@@ -50,7 +61,7 @@ import {
   packageScanLog,
   productPodsRoots,
 } from "./packages.ts";
-import { productPagesRoots } from "./page-libraries.ts";
+import { productPagesRoots, scopedPageUrl } from "./page-libraries.ts";
 import { createPluginsHandler } from "./plugins-handler.ts";
 import { stopPackageDiscovery } from "./pod-capture.ts";
 import { type ReceiptExporter } from "./receipt-export.ts";
@@ -67,7 +78,7 @@ import { readJournalTurnElementNames } from "./turn-element-names.ts";
 import { resourceSnapshot } from "@pe/runtime/resource-stream";
 import { threadHistory } from "./thread-history.ts";
 import { exportThread } from "./thread-export.ts";
-import { callerThread, currentCaller } from "./control.ts";
+import { admitCrossing, callerThread, currentCaller } from "./control.ts";
 import { InvalidRead } from "@pe/host-internal/read-errors";
 import {
   isActiveRun,
@@ -93,7 +104,6 @@ function* hostPeRoutes(
   captures?: ObservationFiles,
   telemetry: ReceiptExporter = missingTelemetry(),
   engine?: SessionEnginePort,
-  revitCommands?: Parameters<typeof createCapabilityCatalogSource>[0]["revitCommands"],
 ) {
   const runtime = yield* Effect.context<never>();
   // Promise-shaped route callbacks share the route scope, including in-flight bridge reads.
@@ -494,9 +504,78 @@ function* hostPeRoutes(
     } satisfies MachineOptions,
   };
   const registrations = hostWork?.registrations ?? registrationsFactory({ hostBaseUrl });
-  const scopedPages = async (
-    scope: import("@pe/host-contracts/operation-types").HostSessionScope,
-  ) => content.pages(bridge ? (await runPods({}, targetHomes(bridge, scope))).pointer : undefined);
+  const scopedPointer = async (scope: HostSessionScope) =>
+    bridge ? (await runCallback(targetHomes(bridge, scope))).pointer : undefined;
+  const scopedPages = async (scope: HostSessionScope) => {
+    const pointer = await scopedPointer(scope);
+    const pages = await content.pages(pointer);
+    return pointer
+      ? pages.map((page) =>
+          "image" in page.icon
+            ? { ...page, icon: { image: scopedPageUrl(page.icon.image, scope) } }
+            : page,
+        )
+      : pages;
+  };
+  const commandCache = createRevitCommandCache();
+  if (bridge)
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        bridge.subscribe((event) => {
+          if (
+            event.kind === "connected" ||
+            event.kind === "disconnected" ||
+            (event.kind === "state-sync" && (event.docChanged || event.closedDocuments?.length))
+          )
+            commandCache.invalidate(event.sessionId);
+        }),
+      ),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    );
+  const revitCommands = async (scope: HostSessionScope) => {
+    if (!bridge) return { rows: [], status: "Revit is disconnected." };
+    const sessions = await runCallback(bridge.list);
+    const targets = sessions.flatMap((session) => {
+      const id = session.sessionId;
+      if (!session.connected || !id || (scope.bridgeSessionId && scope.bridgeSessionId !== id))
+        return [];
+      const sdk = scope.session;
+      if (
+        sdk &&
+        ("id" in sdk
+          ? sdk.id !== session.sdkSessionId
+          : "pid" in sdk
+            ? sdk.pid !== session.processId
+            : sdk.session !== session.sdkSessionId ||
+              sdk.processIncarnation.pid !== session.processId ||
+              sdk.processIncarnation.startedAt !== session.processStartUtcUnixMs)
+      )
+        return [];
+      return (session.state?.openDocuments ?? []).flatMap((document) => {
+        if (scope.documentKey ? scope.documentKey !== document.key : !document.isActive) return [];
+        if (
+          scope.documentFence &&
+          (!document.fence || !sameOpenFence(scope.documentFence, document.fence))
+        )
+          return [];
+        return [{ document, session: id }];
+      });
+    });
+    const selected = targets.length === 1 ? targets[0] : undefined;
+    const document = selected?.document;
+    const act = document?.isActive
+      ? documentActTargetSchema.safeParse({ key: document.key, fence: document.fence }).data
+      : undefined;
+    const target = act && selected ? { ...act, session: selected.session } : null;
+    return loadRevitCommandRows(commandCache, target, (operation, input, opening) =>
+      runCallback(
+        readBridge(bridge, opening, operation, input).pipe(
+          Effect.provideService(CatalogCommand, "route:capabilities.find"),
+          Effect.map((value) => nativeResponseSchema(operation).parse(value)),
+        ),
+      ),
+    );
+  };
   const catalog = createCapabilityCatalogSource({
     hostBaseUrl,
     registrations,
@@ -544,9 +623,19 @@ function* hostPeRoutes(
       }),
     navigation: navigationSources,
     capabilityCatalog: catalog,
+    podIconPackages: async (scope) => content.scopedPackages(await scopedPointer(scope)),
+    revitCommandIcon: (hash) => getRevitCommandIconPng(commandCache, hash),
     capabilityAct: {
       hostBaseUrl,
       pages: scopedPages,
+      postRevit: async (id, target, commandId, caller, parent) => {
+        const row = await journal.invoke(
+          { id, key: "revit.apply.command.execute", target, input: { commandId } },
+          { caller, parent, basis: null },
+          () => admitCrossing(caller, target, "/pe/do"),
+        );
+        return row.state === "running" ? journal.wait(id) : row;
+      },
       script: async (key, scope) => {
         const reference = parseContributionKey(key);
         if (reference?.kind !== "script") return undefined;

@@ -738,6 +738,12 @@ function callRoutes(
       const row = yield* Effect.tryPromise({
         try: () => {
           const input = actionAdmissionSchema.parse(body);
+          if (input.key === "revit.apply.command.execute")
+            throw new CommandRejected({
+              kind: "domain",
+              code: "capability.not-actionable",
+              message: "Use the Revit command's key at /pe/do.",
+            });
           return owner().invoke(
             input,
             { caller, parent: requestId, resent: sentAt !== undefined, sentAt, basis: null },

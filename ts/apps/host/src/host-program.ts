@@ -18,6 +18,7 @@ import { RunRegistry } from "./run-registry.ts";
 import { bindRevoke } from "./revoke.ts";
 import { httpProblems } from "./http-problems.ts";
 import {
+  addCapabilityIconRoutes,
   addPeHttpRoutes,
   peOwnerHandler,
   type HostWork,
@@ -551,6 +552,7 @@ export const peRoutesLayer = (
         pe: peOwnerHandler(routes, invocation),
         plugins: plugins.fetch,
       };
+      if (!inputs || inputs.lane.kind === "live") yield* addCapabilityIconRoutes(router, routes);
       yield* addPeHttpRoutes(
         router,
         handlers,
