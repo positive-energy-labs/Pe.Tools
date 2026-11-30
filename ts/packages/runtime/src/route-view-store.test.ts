@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { routeAddress } from "@pe/agent-contracts";
+import { oneName, routeAddress } from "@pe/agent-contracts";
 import type { RouteViewMount } from "@pe/agent-contracts";
 import { ViewDeliveryBroker } from "./route-view-store.ts";
 
@@ -156,6 +156,40 @@ describe("mounted route view custody", () => {
     await expect(set(store, "acme-fans", lease, { fan: text })).resolves.toMatchObject({
       ok: false,
     });
+  });
+
+  it("opens a builtin on its target and subject in one link; a Pod or a bad subject is refused", () => {
+    const store = new ViewDeliveryBroker(() => [
+      {
+        key: "acme-fans",
+        title: "Acme fans",
+        address: "/tool/acme-fans",
+        fields: {
+          fan: { role: "subject", agent: "set" },
+        } as never,
+      },
+    ]);
+    let link: string | undefined;
+    store.subscribe((value) => {
+      if (value.type === "route-view-open") link = value.link;
+    });
+    const page = routeAddress("page");
+    const subject = page.agent.write({ page: oneName("report") });
+    expect(store.open("page", { thread: "t", target: "chadds", subject })).toMatchObject({
+      ok: true,
+    });
+    expect(page.read(Object.fromEntries(new URL(link!, "http://x").searchParams))).toMatchObject({
+      page: { page: oneName("report") },
+      carry: { target: "chadds" },
+    });
+    link = undefined;
+    for (const [route, bad] of [
+      ["page", { page: "not json" }],
+      ["page", { nope: "x" }],
+      ["acme-fans", { fan: JSON.stringify({ kind: "ids", ids: [7] }) }],
+    ] as const)
+      expect(store.open(route, { thread: "t", subject: bad }), route).toMatchObject({ ok: false });
+    expect(link).toBeUndefined();
   });
 
   it("refuses ambiguity and only acknowledges the rendered patch on the exact context", async () => {

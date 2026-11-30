@@ -64,9 +64,32 @@ export const viewRoutes = (admitted: readonly AdmittedView[]): ViewRoute[] => [
     builtinViewRoute(each.key) ? [] : (viewRoute(each.key, each) ?? []),
   ),
 ];
-/** What an explicit open delivers: the registered address carrying the target. The browser owner decodes. */
-export const viewOpenLink = (view: ViewRoute, target?: string) =>
-  `${view.address}${target ? `?target=${encodeURIComponent(target)}` : ""}`;
+/**
+ * What an explicit open delivers: the registered address carrying the target and, for a builtin,
+ * the subject (its lease patch, as `view.set` takes it), so the Place opens on it in one step. The
+ * browser owner decodes. A registered Pod's link is its owner's bytes, so it opens on a target only.
+ */
+export function viewOpenLink(
+  view: ViewRoute,
+  target?: string,
+  subject?: Record<string, string>,
+): { ok: true; link: string } | { ok: false; error: string } {
+  const carry = target ? `?target=${encodeURIComponent(target)}` : "";
+  if (!subject) return { ok: true, link: `${view.address}${carry}` };
+  if (!view.builtin)
+    return { ok: false, error: `${view.key} opens on a target only; set its subject once mounted` };
+  const address = routeAddress(view.builtin);
+  const checked = address.agent.patch.safeParse(subject);
+  if (!checked.success)
+    return { ok: false, error: `${view.key} subject: ${checked.error.message}` };
+  try {
+    const page = address.agent.read(checked.data);
+    return { ok: true, link: address.link(page as never, target ? { target } : undefined) };
+  } catch (error) {
+    // An agent-only key is not in a link; it is set once the view mounts.
+    return { ok: false, error: `${view.key} subject: ${(error as Error).message}` };
+  }
+}
 
 /**
  * Browser-owned Page state of one mounted, visible view. `page` holds exactly the agent keys.
@@ -101,12 +124,14 @@ export type RouteFacing = z.infer<typeof routeFacingSchema>;
 
 /**
  * An explicit open request. The host builds the link from the route's registered identity
- * (`viewOpenLink`), one path for builtins and Pods; the caller carries only the target, and the
- * face to open it on.
+ * (`viewOpenLink`), one path for builtins and Pods; the caller carries the target, a builtin's
+ * subject, and the face to open it on.
  */
 export const routeViewOpenSchema = z.strictObject({
   thread: z.string().min(1).max(256),
   target: z.string().max(8192).optional(),
+  /** What the tool opens on, as its lease writes it (the `view.set` patch): a builtin only. */
+  subject: z.record(z.string().max(128), z.string().max(8192)).optional(),
   facing: routeFacingSchema.optional(),
 });
 export type RouteViewOpen = z.infer<typeof routeViewOpenSchema>;

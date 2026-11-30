@@ -237,8 +237,8 @@ describe("the thin routes adopt the contract", () => {
       section: "none",
     });
     expect(routeAddress("settings").agent.patch.safeParse({ session: "s" }).success).toBe(false);
-    // Binding is the person's door and Pea does not lease /pea: no lease at all.
-    expect(routeAddress("bind").agent).toBeUndefined();
+    // A Page is a tool (ADR 0062): Pea opens and sets it like any other. Pea does not lease /pea.
+    expect(routeAddress("page").agent.keys).toContain("page");
     expect(routeAddress("chat").agent).toBeUndefined();
     // Ops is the admin door: Pea runs an operation through pe_do, not a second path to it.
     expect(routeAddress("ops").agent).toBeUndefined();

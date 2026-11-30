@@ -89,14 +89,20 @@ async function openToolTab(
   read: (instance: unknown) => Promise<Response>,
   target: Target,
   facing: RouteFacing | undefined,
+  subject: Record<string, string> | undefined,
 ): Promise<
   | { mounted: true; instance: string; mountEpoch: string; revision: number }
   | { mounted: false; outcome: "unmounted"; applied: false; note: string }
 > {
-  // The host builds the link from the route's registered identity; this carries only the target.
+  // The host builds the link from the route's registered identity; this carries the target and subject.
   const opened = await client.response("view.open", {
     params: { route },
-    body: { thread, ...(target ? { target: target.key } : {}), ...(facing ? { facing } : {}) },
+    body: {
+      thread,
+      ...(target ? { target: target.key } : {}),
+      ...(subject ? { subject } : {}),
+      ...(facing ? { facing } : {}),
+    },
   });
   if (!opened.ok) throw Error(`Could not open ${route}: ${await opened.text()}`);
   const { commandId } = (await opened.json()) as { commandId: string };
@@ -735,6 +741,18 @@ async function dispatch(
           const facing = face === undefined ? undefined : routeFacingSchema.parse(face);
           if (facing && instance !== undefined)
             throw Error("facing opens the tool: omit instance, mountEpoch, and revision.");
+          const builtin = builtinViewRoute(route);
+          const spec = builtin && routeAddress(builtin).agent;
+          // A subject already in lease form opens in the link (one step); a name the view's facts
+          // must resolve opens the tool, then sets.
+          const subject =
+            instance === undefined &&
+            spec &&
+            !spec.resolve &&
+            Object.keys(rest).length &&
+            spec.patch.safeParse(rest).success
+              ? (rest as Record<string, string>)
+              : undefined;
           if (instance === undefined) {
             // An explicit open is delivered only to a browser showing this conversation.
             // Acquisition names that command, so an older mounted document cannot satisfy it.
@@ -745,17 +763,16 @@ async function dispatch(
               read,
               documentTarget(input.target) ?? null,
               facing,
+              subject,
             );
             if (!opened.mounted) return { ok: true, target: { session: null }, result: opened };
             ({ instance, mountEpoch, revision } = opened);
           }
-          const builtin = builtinViewRoute(route);
-          const spec = builtin && routeAddress(builtin).agent;
           let patch = rest as Record<string, string>;
           let refused: string | null = null;
-          // An open on a face alone sets nothing: the opened view is the answer.
-          const faceOnly = !!facing && !Object.keys(rest).length;
-          if (spec && spec.resolve && !faceOnly) {
+          // An open on a face alone, or on its subject, sets nothing: the opened view is the answer.
+          const openedOnly = (!!facing && !Object.keys(rest).length) || !!subject;
+          if (spec && spec.resolve && !openedOnly) {
             // The view's own facts say which ids exist; a name resolves against them or not at all.
             const lease = (await (await read(instance)).json()) as {
               facts?: Record<string, unknown>;
@@ -766,7 +783,7 @@ async function dispatch(
           }
           response = refused
             ? Response.json({ ok: false, error: refused }, { status: 409 })
-            : faceOnly
+            : openedOnly
               ? await read(instance)
               : await client.response("view.set", {
                   params: { route },
