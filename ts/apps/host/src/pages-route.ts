@@ -1509,15 +1509,18 @@ const pageDoors = (
         }
       };
       const observe = (web: Request, fallback: ResourceObserver): ResourceObserver => {
-        const caller = currentCaller();
-        const source = URL.parse(web.headers.get("referer") ?? "");
-        const referrer =
-          source?.origin === new URL(web.url).origin ||
-          web.headers.get("sec-fetch-site") === "same-origin"
-            ? source
-            : null;
-        return (request, publish, after) => {
+        const streamCaller = currentCaller();
+        return (request, publish, after, subscription) => {
           if (request.kind !== "page-target") return fallback(request, publish, after);
+          // Bind can change routes while its tab keeps the same connection.
+          const sourceRequest = subscription ?? web;
+          const caller = subscription ? currentCaller() : streamCaller;
+          const source = URL.parse(sourceRequest.headers.get("referer") ?? "");
+          const referrer =
+            source?.origin === new URL(sourceRequest.url).origin ||
+            sourceRequest.headers.get("sec-fetch-site") === "same-origin"
+              ? source
+              : null;
           const { slug } = request;
           const admitted = (async (): Promise<PageContentScope | undefined> => {
             const bind = routeAddress("bind");
