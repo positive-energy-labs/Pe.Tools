@@ -663,6 +663,7 @@ export const ribbonReadRequestSchema = Schema.Struct({
 });
 export const ribbonReadDataSchema = Schema.Struct({
   projectHome: Schema.Literals(["no-project", "needs-folder", "ready"]),
+  projectSettingsHomeId: Schema.NullOr(Schema.String),
   tiers: Schema.Array(
     Schema.Struct({
       tier: settingTier,
@@ -682,6 +683,8 @@ export const settingsTiersWriteRequestSchema = Schema.Struct({
   value: Schema.Unknown,
   /** The tier's `sha256` as read; null when the home holds no file yet. */
   expectedSha256: Schema.NullOr(Schema.String),
+  /** Required for Project toolbar writes, from the same read as expectedSha256. */
+  expectedHomeId: Schema.optional(Schema.String),
 });
 export const settingsTiersWrittenSchema = Schema.Struct({
   tier: settingTier,

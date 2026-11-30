@@ -9,7 +9,7 @@ using System.Text;
 namespace Pe.App.Toolbar;
 
 internal sealed record RibbonTierRead(string Tier, string? Key, string? Href, string? Refusal, string? Sha256);
-internal sealed record RibbonRead(string ProjectHome, RibbonTierRead[] Tiers, string[]? Eligible) {
+internal sealed record RibbonRead(string ProjectHome, string? ProjectSettingsHomeId, RibbonTierRead[] Tiers, string[]? Eligible) {
     internal Uri Host { get; init; } = null!;
 }
 

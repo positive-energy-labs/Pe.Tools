@@ -20,34 +20,25 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
         (HomeTier.User, "user", "Mine")
     ];
     private readonly CancellationTokenSource _lifetime = new();
-    private CancellationTokenSource? _opening;
+    private ToolbarOpening? _opening;
     private CapabilityTarget? _target;
     private ContextMenu? _menu;
     private readonly Dictionary<string, LeadingControl> _controls = new();
-    private bool _working;
-    private bool _reading;
-    private long _nextRead;
-    private int _revision;
-
     internal bool IsTarget(CapabilityTarget target) => this._target == target;
 
     internal void Observe(UIApplication app) {
         var target = CapabilityTarget.Capture(app);
         if (target != this._target) this.Reset(target);
-        if (target.Session is null || this._working || this._reading || Environment.TickCount64 < this._nextRead) return;
-        this._reading = true;
-        var ct = this._opening!.Token;
-        var revision = this._revision;
-        _ = owner.Dispatcher.InvokeAsync(() => this.RefreshAsync(app, target, revision, ct));
+        if (target.Session is null || this._opening is not { } opening || !opening.TryBeginRead(Environment.TickCount64))
+            return;
+        var revision = opening.Revision;
+        _ = owner.Dispatcher.InvokeAsync(() => this.RefreshAsync(app, target, opening, revision));
     }
 
     private void Reset(CapabilityTarget? target) {
-        this._opening?.Cancel();
         this._opening?.Dispose();
         this._opening = target is null ? null : new();
         this._target = target;
-        this._reading = false;
-        this._nextRead = 0;
         if (this._menu is { } menu) menu.IsOpen = false;
         this._menu = null;
         this._controls.Clear();
@@ -65,31 +56,29 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
         }
     }
 
-    private async Task RefreshAsync(UIApplication app, CapabilityTarget target, int revision, CancellationToken ct) {
+    private async Task RefreshAsync(UIApplication app, CapabilityTarget target, ToolbarOpening opening, int revision) {
+        var ct = opening.Token;
         try {
             if (ct.IsCancellationRequested) return;
             var read = await ToolbarContentClient.ReadAsync(target, ct);
-            if (await this.CurrentAsync(app, target, ct) && !this._working && revision == this._revision)
-                this.Render(app, target, read, ct);
+            if (await this.CurrentAsync(app, target, ct) && opening.CanRender(revision))
+                this.Render(app, target, read, opening);
         } catch (Exception error) {
             if (!ct.IsCancellationRequested) Log.Debug(error, "Could not refresh Revit toolbar tiers");
         } finally {
-            if (!ct.IsCancellationRequested) {
-                this._reading = false;
-                this._nextRead = Environment.TickCount64 + 5000;
-            }
+            opening.CompleteRead(Environment.TickCount64);
         }
     }
 
-    private void Render(UIApplication app, CapabilityTarget target, RibbonRead read, CancellationToken ct) {
+    private void Render(UIApplication app, CapabilityTarget target, RibbonRead read, ToolbarOpening opening) {
         foreach (var (tier, wire, title) in Tiers) {
             var strip = owner.Strip(tier);
             var row = read.Tiers.Single(candidate => candidate.Tier == wire);
             if (!this._controls.TryGetValue(wire, out var control)) {
                 control = new();
                 control.Button.Click += async (_, _) => {
-                    if (control.ChoosingFolder) await this.PickFolderAsync(app, target, strip, control, ct);
-                    else await this.PickAsync(app, target, strip, wire, control, ct);
+                    if (control.ChoosingFolder) await this.PickFolderAsync(app, target, strip, control, opening);
+                    else await this.PickAsync(app, target, strip, wire, control, opening);
                 };
                 this._controls.Add(wire, control);
             }
@@ -103,10 +92,11 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
     }
 
     private async Task PickAsync(UIApplication app, CapabilityTarget target, RibbonStripHost strip, string tier,
-        LeadingControl control, CancellationToken ct) {
-        if (this._working || ct.IsCancellationRequested) return;
+        LeadingControl control, ToolbarOpening opening) {
+        var ct = opening.Token;
+        if (!opening.CanAct) return;
         var gear = control.Button;
-        var revision = this._revision;
+        var revision = opening.Revision;
         gear.IsEnabled = false;
         try {
             var pages = (await CapabilityCatalogClient.FindAsync(target, ct))
@@ -114,12 +104,12 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
             var read = await ToolbarContentClient.ReadAsync(target, ct, new() {
                 ["tier"] = tier, ["keys"] = new JArray(pages.Select(page => page.Key))
             });
-            if (!await this.CurrentAsync(app, target, ct) || this._working || revision != this._revision ||
+            if (!await this.CurrentAsync(app, target, ct) || !opening.CanRender(revision) ||
                 control.ChoosingFolder || !gear.IsVisible)
                 return;
             var setting = read.Tiers.Single(row => row.Tier == tier);
             var eligible = (read.Eligible ?? []).ToHashSet(StringComparer.Ordinal);
-            var canSetPage = tier != "project" || read.ProjectHome == "ready";
+            var canSetPage = tier != "project" || read.ProjectSettingsHomeId is not null;
             if (this._menu is { } previous) previous.IsOpen = false;
             var menu = this._menu = new ContextMenu {
                 PlacementTarget = gear, Placement = PlacementMode.Bottom, MaxHeight = 260
@@ -127,10 +117,12 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
             if (setting.Refusal is { } refusal)
                 menu.Items.Add(new MenuItem { Header = refusal, IsEnabled = false });
             void AddPageItem(MenuItem item, string? key) {
-                item.Click += async (_, _) => await this.ApplyAsync(app, target, strip, control, "settings.tiers.write", new() {
+                JObject input = new() {
                     ["owner"] = "toolbar", ["tier"] = tier, ["path"] = new JArray("ribbon"),
                     ["value"] = key is null ? JValue.CreateNull() : new JValue(key), ["expectedSha256"] = setting.Sha256
-                }, ct);
+                };
+                if (tier == "project") input["expectedHomeId"] = read.ProjectSettingsHomeId;
+                item.Click += async (_, _) => await this.ApplyAsync(app, target, strip, control, "settings.tiers.write", input, opening);
                 menu.Items.Add(item);
             }
             foreach (var page in pages.Where(page => eligible.Contains(page.Key)).OrderBy(page => page.Title))
@@ -145,13 +137,13 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
             }, null);
             if (tier == "project") {
                 var item = new MenuItem { Header = "Change project folder", IsEnabled = read.ProjectHome == "ready" };
-                item.Click += async (_, _) => await this.PickFolderAsync(app, target, strip, control, ct);
+                item.Click += async (_, _) => await this.PickFolderAsync(app, target, strip, control, opening);
                 menu.Items.Add(item);
             }
             gear.IsEnabled = true;
             menu.IsOpen = true;
         } catch (Exception error) {
-            if (await this.CurrentAsync(app, target, ct) && revision == this._revision && !control.ChoosingFolder && gear.IsVisible)
+            if (await this.CurrentAsync(app, target, ct) && opening.CanRender(revision) && !control.ChoosingFolder && gear.IsVisible)
                 ReportStatus(strip, control, error.Message);
         } finally {
             gear.IsEnabled = true;
@@ -159,12 +151,12 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
     }
 
     private async Task PickFolderAsync(UIApplication app, CapabilityTarget target, RibbonStripHost strip,
-        LeadingControl control, CancellationToken ct) {
-        if (this._working || ct.IsCancellationRequested) return;
+        LeadingControl control, ToolbarOpening opening) {
+        if (!opening.CanAct) return;
         if (this._menu is { IsOpen: true } menu) menu.IsOpen = false;
         var dialog = new OpenFolderDialog { Title = ChooseFolder };
         if (dialog.ShowDialog() == true)
-            await this.ApplyAsync(app, target, strip, control, "project.home.set", new() { ["path"] = dialog.FolderName }, ct);
+            await this.ApplyAsync(app, target, strip, control, "project.home.set", new() { ["path"] = dialog.FolderName }, opening);
     }
 
     private static void ReportStatus(RibbonStripHost strip, LeadingControl control, string? status) {
@@ -173,10 +165,9 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
     }
 
     private async Task ApplyAsync(UIApplication app, CapabilityTarget target, RibbonStripHost strip,
-        LeadingControl control, string key, JObject input, CancellationToken ct) {
-        if (this._working || ct.IsCancellationRequested) return;
-        this._working = true;
-        this._revision++;
+        LeadingControl control, string key, JObject input, ToolbarOpening opening) {
+        if (!opening.TryBeginAction()) return;
+        var ct = opening.Token;
         control.Button.IsEnabled = false;
         try {
             if (!await this.CurrentAsync(app, target, ct)) return;
@@ -190,13 +181,12 @@ internal sealed class ToolbarContent(ToolbarWebViews owner) : IDisposable {
                 problem = "The folder was saved. The toolbar has yet to confirm the project home.";
             ReportStatus(strip, control, problem);
             if (problem is null && read is not null)
-                this.Render(app, target, read, ct);
+                this.Render(app, target, read, opening);
         } catch (Exception error) {
             if (await this.CurrentAsync(app, target, ct))
                 ReportStatus(strip, control, error.Message);
         } finally {
-            this._working = false;
-            this._nextRead = 0;
+            opening.CompleteAction();
             control.Button.IsEnabled = true;
         }
     }
