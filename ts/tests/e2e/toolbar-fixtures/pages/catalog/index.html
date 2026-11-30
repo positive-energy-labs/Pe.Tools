@@ -1,0 +1,50 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Journey catalog</title>
+<button id="find">Read catalog</button>
+<ul id="catalog"></ul>
+<output aria-live="polite"></output>
+<script defer src="/pages/pe.js"></script>
+<script>
+  const list = document.querySelector("ul");
+  const output = document.querySelector("output");
+  document.querySelector("#find").onclick = async () => {
+    delete list.dataset.settled;
+    list.replaceChildren();
+    output.value = "";
+    try {
+      await pe.target();
+      for (const [kind, phrase] of new URLSearchParams(location.search)) {
+        if (!["revit", "route", "page"].includes(kind)) continue;
+        for (const row of await pe.find(phrase, { kind })) {
+          const li = document.createElement("li");
+          li.dataset.key = row.key;
+          li.dataset.kind = row.kind;
+          const button = document.createElement("button");
+          button.textContent = row.title;
+          button.onclick = async () => {
+            output.value = "";
+            try {
+              output.value = JSON.stringify(await pe.do(row.key, {}, await pe.documentAct()));
+            } catch (error) {
+              output.value = String(error);
+            }
+          };
+          if (row.icon?.image) {
+            const icon = document.createElement("img");
+            icon.alt = "";
+            icon.src = row.icon.image;
+            icon.width = icon.height = 16;
+            li.append(icon);
+          }
+          li.append(button);
+          list.append(li);
+        }
+      }
+    } catch (error) {
+      output.value = String(error);
+    } finally {
+      list.dataset.settled = "";
+    }
+  };
+</script>
