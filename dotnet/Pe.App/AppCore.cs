@@ -4,7 +4,7 @@ using Autodesk.Revit.UI;
 using Pe.App.Analytics;
 using Pe.App.Host;
 using Pe.App.Services.AutoTag;
-using Pe.App.Tasks;
+using Pe.App.Toolbar;
 using Pe.Revit.FamilyFoundry;
 using Pe.Revit.Global.Services.Document;
 using Pe.Revit.Global.Services.Host;
@@ -35,6 +35,7 @@ public sealed class AppCore : IPePayload {
     private RevitTaskQueue? _revitTaskQueue;
     private BridgeConnectionSupervisor? _bridgeConnectionSupervisor;
     private IDisposable? _sdkOperations;
+    internal static ToolbarWebViews? Toolbar { get; private set; }
 
     public void Startup(PePayloadContext context) {
         // The SDK decided the lane and roots at load time; every state path (including the log
@@ -98,7 +99,9 @@ public sealed class AppCore : IPePayload {
         this._bridgeConnectionSupervisor = new BridgeConnectionSupervisor(revitTaskQueue);
         this._bridgeConnectionSupervisor.Start();
 
-        ButtonRegistry.BuildRibbon(context, "PE TOOLS");
+        const string ribbonTab = "PE TOOLS";
+        ButtonRegistry.BuildRibbon(context, ribbonTab);
+        Toolbar = new ToolbarWebViews(app, ribbonTab);
 
         // Every palette gets the switcher for free: the UI layer reads this provider slot.
         PaletteSwitcher.Provider = () => Commands.Palette.PaletteRegistry.Entries;
@@ -111,8 +114,6 @@ public sealed class AppCore : IPePayload {
         } catch (Exception ex) {
             Log.Warning(ex, "Palette dock pane registration failed; dock buttons will be hidden.");
         }
-
-        TaskInitializer.RegisterAllTasks();
 
         // The live reader of a fitting family's own loss coefficient (pressure-drop ledger, 2026-10-08). Revit hands
         // the server an element id with no document, so it resolves across the SDK tracker's open documents.
@@ -127,6 +128,8 @@ public sealed class AppCore : IPePayload {
     }
 
     public void Shutdown() {
+        Toolbar?.Dispose();
+        Toolbar = null;
         AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
         Autodesk.Windows.ComponentManager.ItemExecuted -= OnRibbonItemExecuted;
         RevitTabColorizer.Stop(); // unhook LayoutUpdated from Revit's docking manager (leaked handles are not fine)
