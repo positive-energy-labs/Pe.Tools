@@ -65,27 +65,13 @@ const pointerStore = keptStateKind({
   segments: () => ["thread-pointers.json"],
 });
 
-// Read only the retained pointer records when the new store has never been written.
-const previousPointers = keptStateKind({
-  place: () => "Earlier thread pointers",
-  schema: z.record(z.string(), z.object({ pointers: z.array(pointer) })),
-  segments: () => ["session-metadata.json"],
-});
-
 export function openThreadPointers(
   root: StateRoot | StateDirectory,
   knownSession: (id: string) => boolean,
 ) {
   const file = pointerStore.in(root);
   const saved = read(file);
-  const earlier = saved.kind === "missing" ? read(previousPointers.in(root)) : undefined;
-  const rows = new Map(
-    saved.kind === "ok"
-      ? Object.entries(saved.value)
-      : earlier?.kind === "ok"
-        ? Object.entries(earlier.value).map(([id, { pointers }]) => [id, pointers] as const)
-        : [],
-  );
+  const rows = new Map(saved.kind === "ok" ? Object.entries(saved.value) : []);
   const listeners = new Map<string, Set<(value: DemandValue<Pointers>) => void>>();
   const current = (threadId: string): Pointers => ({
     threadId,
@@ -96,8 +82,7 @@ export function openThreadPointers(
     return current(id);
   };
   const set = (id: string, next: z.output<typeof pointer>[]) => {
-    if (saved.kind === "kept" || earlier?.kind === "kept")
-      throw Error("Thread pointers are unreadable. Their file was kept.");
+    if (saved.kind === "kept") throw Error("Thread pointers are unreadable. Their file was kept.");
     writeState(file, JSON.stringify(Object.fromEntries([...rows, [id, next]])));
     rows.set(id, next);
     const value = current(id);

@@ -620,15 +620,13 @@ export function admitPage(
     return { kind: "person-pin", page: pin.page, boundBy: "human", lifetime: pin.target };
   const acquired = pin ? null : acquisitionBasis(destination);
   if (acquired) return acquired;
-  {
-    const lifetime = destination.kind === "document" ? exact(destination) : null;
-    throw refuse(
-      "grant.required",
-      door,
-      `Refused at ${door}: a pinned Page writes only documents Pea acquired, and ${destination.kind === "session" ? `session '${destination.session}'` : `document ${destination.key}`} is not one.`,
-      lifetime ? { lifetime } : {},
-    );
-  }
+  const lifetime = destination.kind === "document" ? exact(destination) : null;
+  throw refuse(
+    "grant.required",
+    door,
+    `Refused at ${door}: a pinned Page writes only documents Pea acquired, and ${destination.kind === "session" ? `session '${destination.session}'` : `document ${destination.key}`} is not one.`,
+    lifetime ? { lifetime } : {},
+  );
 }
 
 /**

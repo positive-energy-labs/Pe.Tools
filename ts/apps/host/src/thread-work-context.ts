@@ -101,12 +101,6 @@ export function rememberPlace(
   return { ...context, works: [...previous, { key, documentId }] };
 }
 
-const previousWork = keptStateKind({
-  place: () => "Earlier thread Work links",
-  schema: z.record(z.string(), z.object({ work: threadWorkContextSchema })),
-  segments: () => ["session-metadata.json"],
-});
-
 const threadWork = keptStateKind({
   place: () => "Thread Work links",
   schema: z.record(z.string(), threadWorkContextSchema),
@@ -116,25 +110,7 @@ const threadWork = keptStateKind({
 export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes: AdmittedRoutes) {
   const file = threadWork.in(root);
   const saved = read(file);
-  const earlier = saved.kind === "missing" ? read(previousWork.in(root)) : undefined;
-  const entries = new Map(
-    saved.kind === "ok"
-      ? Object.entries(saved.value)
-      : earlier?.kind === "ok"
-        ? Object.entries(earlier.value).map(
-            ([id, { work }]) =>
-              [
-                id,
-                {
-                  ...work,
-                  documents: work.documents.filter((doc) =>
-                    work.works.some(({ documentId }) => documentId === doc.id),
-                  ),
-                },
-              ] as const,
-          )
-        : [],
-  );
+  const entries = new Map(saved.kind === "ok" ? Object.entries(saved.value) : []);
   const listeners = new Set<() => void>();
   return {
     context: (threadId: string) => entries.get(threadId) ?? emptyWorkContext(),
@@ -160,7 +136,7 @@ export function openThreadWork(root: StateRoot | StateDirectory, admittedRoutes:
         if (canonical.ok) context = rememberPlace(context, route, canonical.link, titleOf);
       }
       if (JSON.stringify(prior) === JSON.stringify(context)) return;
-      if (saved.kind === "kept" || earlier?.kind === "kept")
+      if (saved.kind === "kept")
         throw Error("Thread Work links are unreadable. Their file was kept.");
       writeState(file, JSON.stringify(Object.fromEntries([...entries, [threadId, context]])));
       entries.set(threadId, context);
