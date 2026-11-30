@@ -52,14 +52,18 @@ afterAll(async () => {
   }
 }, 65_000);
 
-test("the narrow composer wraps its controls and keeps Send inside the box", async () => {
+test("the narrow composer keeps Attach and Send visible on one line", async () => {
   const dimensions = await page.evaluate(() => {
     const box = document.querySelector(".dl-composer-box")!;
     const lead = box.querySelector("[data-composer-lead]")!.getBoundingClientRect();
+    const attach = box.querySelector('[aria-label="Attach"]')!.getBoundingClientRect();
     const send = box.querySelector('[aria-label="Send"]')!.getBoundingClientRect();
     return {
       leadTop: lead.top,
+      leadRight: lead.right,
+      attachRight: attach.right,
       sendTop: send.top,
+      sendLeft: send.left,
       sendRight: send.right,
       right: box.getBoundingClientRect().right,
       paneWidth: box.closest('[data-slot="pane"]')!.getBoundingClientRect().width,
@@ -68,7 +72,9 @@ test("the narrow composer wraps its controls and keeps Send inside the box", asy
   // 248 less the folded Tools lip (24) and its seam (8).
   expect(dimensions.paneWidth).toBe(216);
   expect(dimensions.sendRight).toBeLessThan(dimensions.right);
-  expect(dimensions.sendTop).toBeGreaterThan(dimensions.leadTop);
+  expect(dimensions.sendTop).toBe(dimensions.leadTop);
+  expect(dimensions.attachRight).toBeLessThanOrEqual(dimensions.leadRight);
+  expect(dimensions.leadRight).toBeLessThan(dimensions.sendLeft);
 });
 
 test("a framed press collapses its resting shadow", async () => {
