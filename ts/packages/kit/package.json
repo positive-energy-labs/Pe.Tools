@@ -101,6 +101,7 @@
   "dependencies": {
     "@base-ui/react": "catalog:",
     "@effect/atom-react": "4.0.2",
+    "@lucide/icons": "catalog:",
     "@pe/agent-contracts": "workspace:*",
     "@tanstack/highlight": "catalog:",
     "@tanstack/react-hotkeys": "catalog:",

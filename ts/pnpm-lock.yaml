@@ -12,6 +12,9 @@ catalogs:
     '@llamaindex/liteparse':
       specifier: 2.18.0
       version: 2.18.0
+    '@lucide/icons':
+      specifier: 1.21.0
+      version: 1.21.0
     '@modelcontextprotocol/client':
       specifier: 2.4.0
       version: 2.4.0
@@ -568,6 +571,9 @@ importers:
       '@effect/atom-react':
         specifier: 4.0.2
         version: 4.0.2(effect@4.0.2)(react@19.2.7)(scheduler@0.27.0)
+      '@lucide/icons':
+        specifier: 'catalog:'
+        version: 1.21.0
       '@pe/agent-contracts':
         specifier: workspace:*
         version: link:../agent-contracts
@@ -2067,6 +2073,9 @@ packages:
 
   '@llamaindex/llama-cloud@2.10.0':
     resolution: {integrity: sha512-xnlRA58dkGgtk8OuTrx3XqAx90+FuqwKAMy+F4MKEZNcFcK+2naRY57mpeM2V+ZmMgu2d/NXB2Tvqk20dSx7QA==}
+
+  '@lucide/icons@1.21.0':
+    resolution: {integrity: sha512-GWALYNpZ3sFFukWtGwHyoz8+Cjxqtz2EyWbLOYcSB/vNm5dYQ50pcvvRwsT4mw2BC0aD+Ug0DrZTMK3+QmyJ8g==}
 
   '@modelcontextprotocol/client@2.4.0':
     resolution: {integrity: sha512-LgrD2OphHuG12vfKFKz6SOnq7bKHQmhGJIAYdD+MZBn2npHEyry6uD8zvktodtl5CQM85MO0anUyD9JwmUmxww==}
@@ -5885,6 +5894,8 @@ snapshots:
       '@llamaindex/liteparse-win32-x64-msvc': 2.18.0
 
   '@llamaindex/llama-cloud@2.10.0': {}
+
+  '@lucide/icons@1.21.0': {}
 
   '@modelcontextprotocol/client@2.4.0':
     dependencies:
