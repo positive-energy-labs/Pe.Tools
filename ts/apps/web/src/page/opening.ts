@@ -4,7 +4,7 @@ import { inventoryOf, previousOf, useInventory, useReading } from "#/host/resour
 import { pagesOf } from "./pages-of";
 
 /** The open documents an inventory reports, as the opener rule reads them. */
-export const openDocumentsOf = (sessions: ReturnType<typeof inventoryOf>) =>
+const openDocumentsOf = (sessions: ReturnType<typeof inventoryOf>) =>
   sessions.flatMap((session) =>
     (session.openDocuments ?? []).flatMap((doc) =>
       doc.key ? [{ key: doc.key, family: doc.isFamilyDocument }] : [],
